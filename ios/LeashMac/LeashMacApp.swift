@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// Leash for Mac: the iPhone app's model and views in a window. A sidebar of conversations, the chat beside it,
@@ -22,6 +23,7 @@ struct LeashMacApp: App {
                 .environment(navigation)
                 .onOpenURL { model.open($0) }
                 .frame(minWidth: 760, minHeight: 480)
+                .background { MainWindowOpener() }
         }
         .defaultSize(width: 1120, height: 760)
         .commands {
@@ -48,11 +50,15 @@ final class MacNavigation {
 struct LeashCommands: Commands {
     let model: AppModel
     let navigation: MacNavigation
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Conversation") { navigation.showNew = true }
-                .keyboardShortcut("n")
+            Button("New Conversation") {
+                openWindow(id: "main")   // it may have been closed; Leash keeps running without it
+                navigation.showNew = true
+            }
+            .keyboardShortcut("n")
         }
         CommandGroup(after: .sidebar) {
             Button("Refresh") { Task { await model.refreshSessions() } }
@@ -61,14 +67,64 @@ struct LeashCommands: Commands {
     }
 }
 
+/// Hands the window's own "open" action to the app delegate, which has to bring the window back after it was closed.
+private struct MainWindowOpener: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Color.clear.onAppear { MacAppDelegate.openMainWindow = { openWindow(id: "main") } }
+    }
+}
+
 @MainActor
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
+    static var openMainWindow: (() -> Void)?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let model = AppModel.shared
-        model.appActiveChanged(NSApp.isActive)
+        model.refreshActivity()
         model.startPresenceClock()
+        trackDockBadge()
+        trackOpenRequests()
+        // "in front" needs an open window: hear about it coming and going (after the change has happened)
+        for name in [NSWindow.didBecomeMainNotification, NSWindow.willCloseNotification,
+                     NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in AppModel.shared.refreshActivity() }
+            }
+        }
     }
 
-    func applicationDidBecomeActive(_ notification: Notification) { AppModel.shared.appActiveChanged(true) }
-    func applicationDidResignActive(_ notification: Notification) { AppModel.shared.appActiveChanged(false) }
+    func applicationDidBecomeActive(_ notification: Notification) { AppModel.shared.refreshActivity() }
+    func applicationDidResignActive(_ notification: Notification) { AppModel.shared.refreshActivity() }
+
+    /// Leash watches agents and posts notifications, like Mail or Messages: closing the window leaves it running.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// A click on the Dock icon (or a notification) with the window closed brings it back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { Self.openMainWindow?() }
+        return true
+    }
+
+    /// The Dock icon counts the requests waiting for an answer, also while the window is closed.
+    private func trackDockBadge() {
+        let waiting = withObservationTracking {
+            AppModel.shared.pending.count
+        } onChange: {
+            Task { @MainActor [weak self] in self?.trackDockBadge() }
+        }
+        NSApp.dockTile.badgeLabel = waiting > 0 ? String(waiting) : nil
+    }
+
+    /// A notification click asks for a conversation (AppModel.openRequest); with the window closed nobody is there
+    /// to show it, so the window comes back first and picks the request up as it appears.
+    private func trackOpenRequests() {
+        let request = withObservationTracking {
+            AppModel.shared.openRequest
+        } onChange: {
+            Task { @MainActor [weak self] in self?.trackOpenRequests() }
+        }
+        if request != nil, !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { Self.openMainWindow?() }
+    }
 }

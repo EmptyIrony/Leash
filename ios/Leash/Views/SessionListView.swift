@@ -102,6 +102,9 @@ struct SessionListView: View {
                         ForEach(model.agents) { a in Text(verbatim: a.label).tag(a.id) }
                     }
                     .pickerStyle(.segmented)
+                    #if os(macOS)
+                    .labelsHidden()   // a Mac picker draws its title beside it
+                    #endif
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
@@ -174,23 +177,20 @@ struct SessionListView: View {
         }
         .navigationTitle("Leash")
         .navigationSubtitle(model.statusText)
-        .searchable(text: $search, prompt: "Search conversations")
         #if os(macOS)
-        // where a Mac sidebar keeps its account or status row: the bridge link, and the way into Settings
-        .safeAreaInset(edge: .bottom, spacing: 0) { connectionRow }
+        // the field filters this list, so it sits on top of it (HIG: search in the sidebar when it filters the sidebar)
+        .searchable(text: $search, placement: .sidebar, prompt: "Search conversations")
+        // ambient status only; a bar, so the list fades out under it instead of showing through
+        .safeAreaBar(edge: .bottom, spacing: 0) { connectionRow }
         .toolbar {
+            // quota is status, not navigation: the chip under the composer shows it
             ToolbarItem(placement: .primaryAction) {
                 Button { showNew = true } label: { Label("New Conversation", systemImage: "square.and.pencil") }
                     .disabled(!model.agentReady)
             }
-            if model.isConnected {
-                ToolbarItem(placement: .automatic) {
-                    Button { showQuota = true } label: { QuotaRings(pool: model.tightestPool, known: !model.quotas.isEmpty) }
-                        .help("Quota")
-                }
-            }
         }
         #else
+        .searchable(text: $search, prompt: "Search conversations")
         .searchToolbarBehavior(.minimize)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -213,21 +213,17 @@ struct SessionListView: View {
     }
 
     #if os(macOS)
+    /// How the link to the bridge is doing. Nothing to click: Settings is in the app menu (⌘,), and a failure also
+    /// shows as a card at the top of the list.
     private var connectionRow: some View {
-        Button { showSettings = true } label: {
-            HStack(spacing: 8) {
-                Circle().fill(model.statusColor).frame(width: 8, height: 8)
-                Text(model.statusText).font(.callout).foregroundStyle(Theme.textSecondary).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 4)
-                Image(systemName: "gearshape").foregroundStyle(Theme.textTertiary)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .contentShape(Rectangle())
+        HStack(spacing: 8) {
+            Circle().fill(model.statusColor).frame(width: 8, height: 8)
+            Text(model.statusText).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.pressable(scale: 1))
-        .help("Settings")
+        .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 12)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Connection: \(model.statusText)"))
-        .accessibilityHint(Text("Opens Settings"))
     }
     #endif
 
@@ -250,9 +246,16 @@ struct SessionListView: View {
         let unreadCount = group.items.filter { model.isUnread($0) }.count
         let ids = Set(grouped.map(\.id))
         return HStack(spacing: 6) {
+            #if os(macOS)
+            // a Mac sidebar row leads with one glyph; the agent's fixed-colour mark follows the title
+            Label(title, systemImage: isGeneral ? "tray" : "folder")
+                .sectionLabelStyle()
+            if multiAgent && filter == "all" { AgentIcon(agent: group.agent, size: 11) }
+            #else
             if multiAgent && filter == "all" { AgentIcon(agent: group.agent, size: 13) }
             Label(title, systemImage: isGeneral ? "tray" : "folder")
                 .sectionLabelStyle()
+            #endif
             Spacer(minLength: 8)
             if !open {
                 if runningCount > 0 { ActivitySpinner(size: 12) }
@@ -433,24 +436,37 @@ struct SessionRow: View {
     var draft: String?
     /// A turn ended here since it was last opened (AppModel.isUnread).
     var unread = false
+    /// The row sits on the accent fill of a selected sidebar row (the Mac): ink turns white, as the system's rows do.
+    @Environment(\.backgroundProminence) private var prominence
+    private var onAccent: Bool { prominence == .increased }
+    #if os(macOS)
+    // the system's label levels follow the selection, an inactive window and the user's accent on their own; only
+    // the fixed-colour pieces below need `onAccent`
+    private var ink: HierarchicalShapeStyle { .primary }
+    private var quietInk: HierarchicalShapeStyle { .secondary }
+    #else
+    private var ink: Color { Theme.textPrimary }
+    private var quietInk: Color { Theme.textSecondary }
+    #endif
+
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             // Mail's unread dot, in a gutter every row keeps so titles never shift; it sits on the title's first line
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Circle().fill(Theme.accent)
+                Circle().fill(onAccent ? .white : Theme.accent)
                     .frame(width: 9, height: 9)
                     .scaleEffect(unread ? 1 : 0.4)
                     .opacity(unread ? 1 : 0)
                     .accessibilityLabel(Text("Unread"))
                     .accessibilityHidden(!unread)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(session.displayTitle).font(.body.weight(.medium)).foregroundStyle(Theme.textPrimary).lineLimit(2)
+                    Text(session.displayTitle).font(.body.weight(.medium)).foregroundStyle(ink).lineLimit(2)
                     HStack(spacing: 5) {
                         if showAgent { AgentIcon(agent: session.agent, size: 11) }
                         if let draft { draftLine(draft) }
                         if let d = session.updatedAt {
                             Text(d, format: .relative(presentation: .named))
-                                .foregroundStyle(Theme.textSecondary)
+                                .foregroundStyle(quietInk)
                                 .fixedSize()
                                 .layoutPriority(1)
                         }
@@ -472,13 +488,13 @@ struct SessionRow: View {
         let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
         let snippet = Text(verbatim: String(first.trimmingCharacters(in: .whitespaces).prefix(120)))
             .fontWeight(.regular)
-            .foregroundStyle(Theme.textSecondary)
+            .foregroundStyle(quietInk)
         Text("Draft: \(snippet)")
             .fontWeight(.semibold)
-            .foregroundStyle(Theme.textPrimary)
+            .foregroundStyle(ink)
             .lineLimit(1)
             .truncationMode(.tail)
-        if session.updatedAt != nil { Text(verbatim: "·").foregroundStyle(Theme.textSecondary) }
+        if session.updatedAt != nil { Text(verbatim: "·").foregroundStyle(quietInk) }
     }
 
     private enum Status: Equatable { case none, needsYou, running, locked }
@@ -493,15 +509,15 @@ struct SessionRow: View {
     @ViewBuilder private var statusGlyph: some View {
         switch status {
         case .needsYou:
-            Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(Theme.attention)
+            Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(onAccent ? .white : Theme.attention)
                 .frame(width: 26, height: 26)
-                .background(Theme.attention.opacity(0.15), in: Circle())
+                .background(onAccent ? Color.white.opacity(0.2) : Theme.attention.opacity(0.15), in: Circle())
                 .transition(Motion.pop)
         case .running:
-            ActivitySpinner(size: 16)
+            ActivitySpinner(size: 16, color: onAccent ? .white.opacity(0.8) : Theme.textSecondary)
                 .transition(Motion.pop)
         case .locked:
-            Image(systemName: "lock.fill").font(.caption).foregroundStyle(Theme.textTertiary)
+            Image(systemName: "lock.fill").font(.caption).foregroundStyle(onAccent ? .white.opacity(0.8) : Theme.textTertiary)
                 .frame(width: 26, height: 26)
                 .accessibilityLabel(Text("Running on your computer"))
                 .transition(Motion.pop)

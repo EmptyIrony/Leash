@@ -19,6 +19,9 @@ struct NewSessionView: View {
                             ForEach(agentIds, id: \.self) { id in Text(verbatim: model.agentLabel(id)).tag(id) }
                         }
                         .pickerStyle(.segmented)
+                        #if os(macOS)
+                        .labelsHidden()   // a Mac picker draws its title beside it
+                        #endif
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
                     }

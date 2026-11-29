@@ -65,7 +65,7 @@ enum Theme {
     /// Reading size for agent text: the Mac's .body is 13 pt, and long answers read better a notch above it.
     static let readingSize: CGFloat = 14
     /// In a wide window the transcript and the composer keep to a readable column.
-    static let readingWidth: CGFloat = 780
+    static let readingWidth: CGFloat = 720
     #endif
 
     static let mono = Font.system(.footnote, design: .monospaced)

@@ -1,13 +1,19 @@
-import Foundation
+import AppKit
 
 /// What the iPhone app ties to its scene phase and to iOS suspending it, as it is on a Mac: the app keeps running
-/// whether or not it is in front, so there is nothing to keep alive and nothing to close before a suspension.
+/// whether or not it is in front (or has its window open), so there is nothing to keep alive and nothing to close
+/// before a suspension.
 extension AppModel {
-    /// Leash came to the front or went behind another app. Behind, it posts its own notifications (LocalNotifier).
-    func appActiveChanged(_ active: Bool) {
+    /// Leash is in front with its window open: the chat shows what happens. Otherwise it posts its own
+    /// notifications (LocalNotifier). Called when the app becomes active or resigns, and by the presence clock.
+    func refreshActivity() {
+        let active = NSApp.isActive && NSApp.windows.contains { $0.isVisible && $0.canBecomeMain }
+        let wasActive = sceneActive
         sceneActive = active
-        updatePresence()
-        guard active else { return }
+        // The bridge holds Bark pushes to the phone back only for a client that is on screen. A Mac counts while
+        // someone is using it; left alone with Leash in front, it must not keep the phone quiet.
+        link.visible = active && Platform.userIsPresent
+        guard active, !wasActive else { return }
         foreground()
         notifier.refresh()
         // back to the chat a turn finished in: that counts as opening it (a notification click that brought the app
@@ -15,18 +21,12 @@ extension AppModel {
         if let sid = visibleSessionId, openRequest == nil { markSeen(sid) }
     }
 
-    /// The bridge holds Bark pushes to the phone back only for a client that is on screen. A Mac counts while Leash
-    /// is in front and someone is using the Mac; left alone with Leash in front, it must not keep the phone quiet.
-    func updatePresence() {
-        link.visible = sceneActive && Platform.userIsPresent
-    }
-
-    /// Nothing tells an app that its user walked away: look every few seconds.
+    /// Nothing tells an app that its user walked away, or that its last window closed: look every few seconds.
     func startPresenceClock() {
         Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(15))
-                self?.updatePresence()
+                self?.refreshActivity()
             }
         }
     }

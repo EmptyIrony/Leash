@@ -2291,16 +2291,6 @@
         }
       }
     },
-    "Opens Settings" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开设置"
-          }
-        }
-      }
-    },
     "Opens the file" : {
       "localizations" : {
         "zh-Hans" : {

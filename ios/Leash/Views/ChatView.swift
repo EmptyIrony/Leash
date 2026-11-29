@@ -109,7 +109,13 @@ struct ChatView: View {
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
             .scrollDismissesKeyboard(.interactively)
+            #if os(macOS)
+            // under a window's title bar the soft edge lets the transcript ghost behind the title
+            .scrollEdgeEffectStyle(.hard, for: .top)
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
+            #else
             .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+            #endif
             .onAppear { scrollHelper.proxy = proxy }
             .onDisappear { scrollHelper.cancel() }
             .onChange(of: store.loading) { was, now in
