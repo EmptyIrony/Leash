@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-面向 **Antigravity（`agy`）** 与 **Claude Code** 的个人原生移动客户端（iPhone & Android）。
+面向 **Antigravity（`agy`）** 与 **Claude Code** 的个人原生客户端（iPhone、Android 与 Mac）。
 手机通过 Tailscale 或局域网连接运行在电脑（macOS、Linux 或 Windows）上的轻量 **bridge**（Node.js 20+），由 bridge 驱动官方 `agy acp` 与 `claude-agent-acp`。所有请求仍走你本机的 CLI 与登录态，不会复制任何 OAuth Token。
 
 ```
@@ -16,10 +16,10 @@ Android (Compose)   ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 | 路径 | 说明 |
 |---|---|
 | `bridge/` | Node.js bridge（macOS、Linux、Windows）：拉起 Agent、缓存会话记录、多端广播与审批；`test/` 使用 mock agent |
-| `ios/` | Xcode 工程（SwiftUI，iOS 26）：主 App、灵动岛/实时活动、Apple Watch App |
+| `ios/` | Xcode 工程（SwiftUI，iOS 26 / macOS 26）：主 App、灵动岛/实时活动、Apple Watch App，以及 Mac App（`LeashMac`，与 iPhone App 共用源码） |
 | `android/` | Gradle 工程（Kotlin、Jetpack Compose，minSdk 29）：主 App 与 `:tailnet` Go 模块；详见 `PLAN.md`、`PROGRESS.md`、`DESIGN.md` |
 | `tailnet/` | Go 模块（`tsnet`）：通过 `gomobile` 编译为 AAR / xcframework 供双端内置 Tailscale 使用；详见 `tailnet/README.md` |
-| `design/` | App 图标 SVG 源文件（`tools/make-icon.mjs` 负责渲染进 iOS 资源目录） |
+| `design/` | App 图标 SVG 源文件（`tools/make-icon.mjs` 负责渲染进 iOS 与 Mac 的图标资源） |
 | `tools/` | 开发者辅助工具：`embed-preview.mjs`（小组件预览）与 `make-icon.mjs` |
 
 ---
@@ -97,6 +97,13 @@ node src/index.mjs bark off                          # 关闭推送
 
 * 使用 Xcode 打开 `ios/Leash.xcodeproj`，为 `Leash`、`LeashLiveActivity`、`LeashWatch` 选择签名团队（个人免费账号即可，通过 `LEASH_BUNDLE_ID` 统一派生 Bundle ID）后真机运行。
 * 实时活动（Live Activity）、灵动岛、后台保活（`BackgroundAudio`）与手表通信细节见 [HANDOFF-personal-cert.md](HANDOFF-personal-cert.md)。
+
+### Mac（`ios/`，scheme `LeashMac`）
+
+* 同一个工程：选择 `LeashMac` scheme，在 My Mac 上运行（macOS 26）。与 iPhone App 共用源码（`ios/Leash`），Mac 专属代码在 `ios/LeashMac`。
+* 侧边栏列对话，右侧是聊天；⌘, 打开设置（粘贴 `node src/index.mjs pair` 输出的 `leash://` 链接配对，或直接打开该链接）。Return 发送，Option-Return 换行。
+* 关闭窗口后 Leash 继续运行：自己发本地通知（带允许 / 拒绝），有请求等待时在 Dock 图标上显示角标。没人在 Mac 前时不再算"在屏幕上"，Bark 仍会推到手机。
+* Mac 上没有实时活动、手表中继和内置 Tailscale（用系统 Tailscale App 或局域网）。
 
 ### Android（`android/`）
 

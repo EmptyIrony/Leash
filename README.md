@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Personal native mobile client (iOS & Android) for **Antigravity (`agy`)** and **Claude Code**.
+Personal native client (iOS, Android and macOS) for **Antigravity (`agy`)** and **Claude Code**.
 The phone connects over Tailscale or LAN to a lightweight **bridge** (Node.js 20+) running on your computer (macOS, Linux, or Windows), which drives official `agy acp` and `claude-agent-acp` using your existing local login—no OAuth tokens are copied anywhere.
 
 ```
@@ -16,10 +16,10 @@ Android (Compose)   ─┘   (system Tailscale app or built-in tsnet)
 | Path | Description |
 |---|---|
 | `bridge/` | Node.js bridge (macOS, Linux, Windows): agent lifecycle, session cache, multi-device fan-out, approvals; `test/` uses a mock agent |
-| `ios/` | Xcode project (SwiftUI, iOS 26): main app, Live Activity, Apple Watch app |
+| `ios/` | Xcode project (SwiftUI, iOS 26 / macOS 26): main app, Live Activity, Apple Watch app, and the Mac app (`LeashMac`, shares the iPhone app's sources) |
 | `android/` | Gradle project (Kotlin, Jetpack Compose, minSdk 29): main app + `:tailnet` Go module; see `PLAN.md`, `PROGRESS.md`, `DESIGN.md` |
 | `tailnet/` | Go module (`tsnet`) compiled via `gomobile` into an AAR / xcframework for built-in Tailscale; see `tailnet/README.md` |
-| `design/` | App icon SVG sources (`tools/make-icon.mjs` renders them into iOS assets) |
+| `design/` | App icon SVG sources (`tools/make-icon.mjs` renders them into the iOS and Mac icon assets) |
 | `tools/` | Developer utilities: `embed-preview.mjs` (widget preview) and `make-icon.mjs` |
 
 ---
@@ -97,6 +97,13 @@ Both apps support English and Simplified Chinese (`zh-Hans`), lock indicators, m
 
 * Open `ios/Leash.xcodeproj`, select your signing team for `Leash`, `LeashLiveActivity`, and `LeashWatch` (free personal team works; `LEASH_BUNDLE_ID` controls bundle IDs), and run on device.
 * See [HANDOFF-personal-cert.md](HANDOFF-personal-cert.md) for Live Activity, Dynamic Island, `BackgroundAudio` keep-alive, and WatchConnectivity details.
+
+### Mac (`ios/`, scheme `LeashMac`)
+
+* Same project: pick the `LeashMac` scheme and run on My Mac (macOS 26). It shares the iPhone app's sources (`ios/Leash`); Mac-only code is in `ios/LeashMac`.
+* Conversations in a sidebar, the chat beside it, Settings with ⌘, (pair by pasting the `leash://` link from `node src/index.mjs pair`, or just open that link). Return sends, Option-Return starts a new line.
+* Closing the window leaves Leash running: it posts its own notifications (with Allow / Deny) and badges the Dock icon while requests wait. With nobody at the Mac it stops counting as "on screen", so Bark still reaches the phone.
+* No Live Activity, watch relay or built-in Tailscale on the Mac (use the system Tailscale app or the LAN).
 
 ### Android (`android/`)
 
