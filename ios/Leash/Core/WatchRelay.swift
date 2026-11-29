@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import WatchConnectivity
 
@@ -139,3 +140,4 @@ private final class ReplyBox: @unchecked Sendable {
         self.reply = reply
     }
 }
+#endif

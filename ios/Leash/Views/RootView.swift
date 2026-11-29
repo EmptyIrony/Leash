@@ -1,5 +1,6 @@
 import SwiftUI
 
+#if os(iOS)
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -58,7 +59,7 @@ struct RootView: View {
                 withTransaction(t) { path.append(id) }
                 showNew = false
             }
-            .presentationDetents([.medium, .large])
+            .sheetDetents([.medium, .large])
         }
         .onAppear {
             if !model.isConfigured {
@@ -103,6 +104,7 @@ struct RootView: View {
         }
     }
 }
+#endif
 
 /// Connection status for toolbars: bridge glyph + a 7pt status dot.
 struct ConnectionDot: View {

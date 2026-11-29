@@ -119,6 +119,12 @@ private struct EmbedFullscreenHost: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.embedPresenter, EmbedPresenter(namespace: ns) { request = $0 })
+            #if os(macOS)
+            // the Mac has no full-screen cover: a large sheet over the window
+            .sheet(item: $request) { req in
+                EmbedFullscreen(request: req).frame(minWidth: 760, idealWidth: 900, minHeight: 560, idealHeight: 680)
+            }
+            #else
             .fullScreenCover(item: $request) { req in
                 // Meant to turn interactive dismiss off: a zoom cover dismisses on a downward drag anywhere (or a pinch)
                 // whenever its content is scrolled to the top, and a widget shorter than the screen always is, so
@@ -129,6 +135,7 @@ private struct EmbedFullscreenHost: ViewModifier {
                     .interactiveDismissDisabled()
                     .navigationTransition(.zoom(sourceID: req.id, in: ns))
             }
+            #endif
     }
 }
 
@@ -191,7 +198,12 @@ struct AgentEmbedView: View {
         }
         // Fallback when no embedFullscreenHost() is above this card.
         .sheet(isPresented: $fullscreen) {
-            if let request { EmbedFullscreen(request: request) }
+            if let request {
+                EmbedFullscreen(request: request)
+                    #if os(macOS)
+                    .frame(minWidth: 760, idealWidth: 900, minHeight: 560, idealHeight: 680)
+                    #endif
+            }
         }
     }
 
@@ -257,7 +269,7 @@ struct EmbedFullscreen: View {
             page
                 .background { SpaceBackground(stars: false) }
                 .navigationTitle(request.title)
-                .navigationBarTitleDisplayMode(.inline)
+                .inlineNavigationTitle()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } }
                     ToolbarItem(placement: .primaryAction) {
@@ -311,7 +323,7 @@ struct EmbedFullscreen: View {
     }
 }
 
-struct EmbedWebView: UIViewRepresentable {
+struct EmbedWebView: PlatformViewRepresentable {
     let content: EmbedContent
     var scrollable: Bool
     var onHeight: (CGFloat) -> Void = { _ in }
@@ -321,6 +333,47 @@ struct EmbedWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    #if os(macOS)
+    func makeNSView(context: Context) -> WKWebView {
+        let c = context.coordinator
+        c.onHeight = onHeight
+        c.onLoaded = onLoaded
+        c.dark = scheme == .dark
+        let ucc = WKUserContentController()
+        ucc.add(WeakMessageHandler(c), name: "agHost")
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController = ucc
+        cfg.websiteDataStore = .nonPersistent()
+        let wv = EmbedHostWebView(frame: .zero, configuration: cfg)
+        // a transparent page, so the widget sits on the transcript like on iPhone (AppKit's WKWebView has no public
+        // switch for it; this key is the long-standing one)
+        wv.setValue(false, forKey: "drawsBackground")
+        wv.underPageBackgroundColor = .clear
+        wv.navigationDelegate = c
+        wv.uiDelegate = c
+        wv.scrollsItself = scrollable
+        load(wv, c)
+        return wv
+    }
+
+    func updateNSView(_ wv: WKWebView, context: Context) {
+        let c = context.coordinator
+        c.onHeight = onHeight
+        c.onLoaded = onLoaded
+        (wv as? EmbedHostWebView)?.scrollsItself = scrollable
+        if c.loaded != content { load(wv, c) }
+        let dark = scheme == .dark
+        if c.dark != dark {
+            c.dark = dark
+            wv.evaluateJavaScript("window.__agApplyTheme && window.__agApplyTheme('\(dark ? "dark" : "light")')")
+        }
+    }
+
+    static func dismantleNSView(_ wv: WKWebView, coordinator: Coordinator) {
+        wv.stopLoading()
+        wv.configuration.userContentController.removeScriptMessageHandler(forName: "agHost")
+    }
+    #else
     func makeUIView(context: Context) -> WKWebView {
         let c = context.coordinator
         c.onHeight = onHeight
@@ -362,6 +415,7 @@ struct EmbedWebView: UIViewRepresentable {
         wv.scrollView.isScrollEnabled = scrollable
         wv.scrollView.bounces = scrollable
     }
+    #endif
 
     private func load(_ wv: WKWebView, _ c: Coordinator) {
         c.loaded = content
@@ -371,10 +425,12 @@ struct EmbedWebView: UIViewRepresentable {
         }
     }
 
+    #if os(iOS)
     static func dismantleUIView(_ wv: WKWebView, coordinator: Coordinator) {
         wv.stopLoading()
         wv.configuration.userContentController.removeScriptMessageHandler(forName: "agHost")
     }
+    #endif
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
@@ -393,7 +449,7 @@ struct EmbedWebView: UIViewRepresentable {
         // Widgets stay put: links open in Safari, nothing navigates the frame away.
         func webView(_ wv: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             if action.navigationType == .linkActivated || action.targetFrame == nil {
-                if let u = action.request.url, ["http", "https"].contains(u.scheme?.lowercased() ?? "") { UIApplication.shared.open(u) }
+                if let u = action.request.url, ["http", "https"].contains(u.scheme?.lowercased() ?? "") { Platform.open(u) }
                 decisionHandler(.cancel)
                 return
             }
@@ -407,11 +463,23 @@ struct EmbedWebView: UIViewRepresentable {
         func webView(_ wv: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { onLoaded() }
 
         func webView(_ wv: WKWebView, createWebViewWith cfg: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if let u = action.request.url, ["http", "https"].contains(u.scheme?.lowercased() ?? "") { UIApplication.shared.open(u) }
+            if let u = action.request.url, ["http", "https"].contains(u.scheme?.lowercased() ?? "") { Platform.open(u) }
             return nil
         }
     }
 }
+
+#if os(macOS)
+/// A widget sized to its content has nothing to scroll: the wheel then belongs to the transcript around it (AppKit's
+/// web view would swallow it).
+private final class EmbedHostWebView: WKWebView {
+    var scrollsItself = false
+
+    override func scrollWheel(with event: NSEvent) {
+        if scrollsItself { super.scrollWheel(with: event) } else { nextResponder?.scrollWheel(with: event) }
+    }
+}
+#endif
 
 /// WKUserContentController retains its handlers; this breaks the cycle with the coordinator.
 @MainActor

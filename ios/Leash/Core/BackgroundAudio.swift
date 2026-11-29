@@ -1,3 +1,4 @@
+#if os(iOS)
 import AVFoundation
 
 /// Keeps Leash running in the background while its Live Activity follows a turn. There is no push (free team), so
@@ -74,3 +75,4 @@ final class BackgroundAudio {
         return d
     }()
 }
+#endif

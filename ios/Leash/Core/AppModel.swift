@@ -1,7 +1,9 @@
 import Foundation
 import Observation
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 import Security
 
 struct AgentInfo: Identifiable, Hashable {
@@ -133,7 +135,6 @@ final class AppModel {
     @ObservationIgnored var turnStarts: [String: Date] = [:]
     @ObservationIgnored private(set) var liveActivity: LiveActivityController!
     @ObservationIgnored var backgroundJobs = 0
-    @ObservationIgnored var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     /// keeps the app running in the background while the Live Activity follows a turn
     @ObservationIgnored let backgroundAudio = BackgroundAudio()
     var notifier: LocalNotifier { .shared }
@@ -401,7 +402,8 @@ final class AppModel {
             if req.sessionId != visibleSessionId { Haptics.warning() }
             // off screen Leash alerts itself (and Bark stays quiet); the Live Activity alerts only when it can't
             let alerted = !sceneActive && notifier.request(req, label: agentLabel(req.agentId), conversation: conversationTitle(req.sessionId))
-            if alerted { noticed(key: key) }
+            // only when someone is there to see it (a Mac left alone lets Bark reach the phone)
+            if alerted && Platform.userIsPresent { noticed(key: key) }
             liveActivity.requestArrived(req, alerted: alerted)
         } else {
             liveActivity.setNeedsUpdate()
@@ -832,7 +834,7 @@ final class AppModel {
     /// How long a removed queued message can be put back. With VoiceOver or Switch Control on, reaching Undo takes
     /// more than a glance and a tap, so the window is longer.
     static var queueUndoWindow: Duration {
-        UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning ? .seconds(20) : .seconds(4)
+        Platform.assistiveNavigation ? .seconds(20) : .seconds(4)
     }
 
     /// Drop a queued message at once; until the undo window ends it can be put back where it was (`undoRemoveQueued`).
@@ -976,6 +978,7 @@ final class AppModel {
     }
 }
 
+#if os(iOS)
 /// Imperative haptics for model-level events (views use `.haptic(...)`). Honors the in-app switch;
 /// the system "Haptics" setting is honored by UIKit automatically.
 @MainActor
@@ -990,6 +993,7 @@ enum Haptics {
     static func warning() { guard enabled else { return }; UINotificationFeedbackGenerator().notificationOccurred(.warning) }
     static func error() { guard enabled else { return }; UINotificationFeedbackGenerator().notificationOccurred(.error) }
 }
+#endif
 
 enum Keychain {
     /// `fallback`: keep the value in UserDefaults when the Keychain refuses it (ad-hoc profiles without keychain

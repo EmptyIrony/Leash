@@ -1,3 +1,4 @@
+#if os(iOS)
 import ActivityKit
 import Foundation
 import SwiftUI
@@ -440,3 +441,4 @@ final class LiveActivityController {
         if let d = try? JSONEncoder().encode(tracked) { UserDefaults.standard.set(d, forKey: Self.defaultsKey) }
     }
 }
+#endif

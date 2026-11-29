@@ -1,6 +1,11 @@
 import Foundation
 import SwiftUI
+#if os(iOS)
 import UIKit
+
+/// The system's finish-what-you-started allowance while `backgroundWork` runs (one at a time).
+@MainActor private var remoteBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+#endif
 
 /// The ways Leash is driven from outside its own screens: leash:// links (Bark, the Live Activity), Live Activity
 /// buttons and the Apple Watch. The last two can wake the app in the background with no scene: they connect, do
@@ -31,6 +36,7 @@ extension AppModel {
         }
     }
 
+    #if os(iOS)
     // MARK: scene
 
     func scenePhaseChanged(_ phase: ScenePhase) {
@@ -64,6 +70,7 @@ extension AppModel {
     var connectionWanted: Bool {
         UIApplication.shared.applicationState != .background || backgroundAudio.isOn || backgroundJobs > 0
     }
+    #endif
 
     /// Connected and `ready` (pending requests and running turns are then current), within `timeout`.
     func awaitConnection(timeout: TimeInterval = 8) async -> Bool {
@@ -80,16 +87,16 @@ extension AppModel {
         return isConnected
     }
 
+    #if os(iOS)
     /// Run work the system woke us for. A background task (the system's finish-what-you-started allowance, not a
     /// keep-alive) covers it; afterwards, if no scene is on screen and nothing keeps us running, the socket is closed.
     func backgroundWork<T>(_ body: () async -> T) async -> T {
         backgroundJobs += 1
-        if backgroundTask == .invalid {
-            backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "leash.remote") { [weak self] in
+        if remoteBackgroundTask == .invalid {
+            remoteBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "leash.remote") {
                 MainActor.assumeIsolated {
-                    guard let self else { return }
-                    UIApplication.shared.endBackgroundTask(self.backgroundTask)
-                    self.backgroundTask = .invalid
+                    UIApplication.shared.endBackgroundTask(remoteBackgroundTask)
+                    remoteBackgroundTask = .invalid
                 }
             }
         }
@@ -104,9 +111,9 @@ extension AppModel {
                     tailnet.stop()
                 }
             }
-            if backgroundJobs == 0 && backgroundTask != .invalid {
-                UIApplication.shared.endBackgroundTask(backgroundTask)
-                backgroundTask = .invalid
+            if backgroundJobs == 0 && remoteBackgroundTask != .invalid {
+                UIApplication.shared.endBackgroundTask(remoteBackgroundTask)
+                remoteBackgroundTask = .invalid
             }
         }
         return result
@@ -146,6 +153,7 @@ extension AppModel {
             await liveActivity.flushNow()
         }
     }
+    #endif
 
     /// Answer a permission request and wait for the bridge to confirm it.
     func answer(key: String, optionId: String?) async -> RemoteOutcome {
@@ -176,7 +184,7 @@ extension AppModel {
     func turnEndedOffScreen(_ sid: String, agent: String?, stopReason: String?, began: Date?) {
         let agent = agent ?? existingStore(sid)?.agent ?? sessions.first(where: { $0.id == sid })?.agent ?? "agy"
         guard notifier.turnEnded(sessionId: sid, agent: agent, label: agentLabel(agent), conversation: conversationTitle(sid),
-                                 stopReason: stopReason, began: began) else { return }
+                                 stopReason: stopReason, began: began), Platform.userIsPresent else { return }
         Task { _ = try? await link.call("bridge/noticed", ["agent": .string(agent), "sessionId": .string(sid), "turnEnd": .bool(true)], timeout: 10) }
     }
 
@@ -203,6 +211,7 @@ extension AppModel {
         Task { _ = try? await link.call("bridge/noticed", .object(params), timeout: 10) }
     }
 
+    #if os(iOS)
     // MARK: watch
 
     /// A dictated reply from the watch: attach if needed, send, and report once the bridge has taken this message
@@ -298,4 +307,5 @@ extension AppModel {
         let recent = sessions.filter { !running.contains($0.id) && $0.pendingCount == 0 }.prefix(6)
         return WatchSnapshot(macName: macName, link: link, sessions: (live + recent).map(row), requests: requests, at: Date())
     }
+    #endif
 }

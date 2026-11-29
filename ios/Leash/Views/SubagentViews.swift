@@ -109,7 +109,7 @@ struct SubagentView: View {
             .background { SpaceBackground(stars: false) }
             .navigationTitle(item?.displayTitle ?? String(localized: "Agent"))
             .navigationSubtitle(subtitle)
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .safeAreaBar(edge: .bottom, spacing: 0) { trays }
             .sheet(item: fileSheet) { f in FileViewer(path: f.path, agent: store.agent, sessionId: store.sessionId) }
             .environment(\.embedAgent, store.agent)

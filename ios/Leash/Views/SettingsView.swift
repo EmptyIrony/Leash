@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import VisionKit
 
@@ -168,3 +169,4 @@ struct QRScanner: UIViewControllerRepresentable {
         }
     }
 }
+#endif

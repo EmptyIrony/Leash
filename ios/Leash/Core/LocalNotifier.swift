@@ -1,4 +1,8 @@
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 import UserNotifications
 
 /// Leash's own notifications while it runs off screen (kept running for its Live Activity, or just backgrounded):

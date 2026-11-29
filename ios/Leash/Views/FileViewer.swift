@@ -38,6 +38,7 @@ struct FileViewer: View {
             NavigationStack {
                 viewer.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             }
+            .sheetDetents([.large])
         }
     }
 
@@ -53,7 +54,7 @@ struct FileViewer: View {
                     } description: {
                         Text(tooLarge)
                     } actions: {
-                        Button("Copy Path") { UIPasteboard.general.string = parsed.path; Haptics.selection() }
+                        Button("Copy Path") { Platform.copy(parsed.path); Haptics.selection() }
                     }
                 } else if let error {
                     ContentUnavailableView("Can't open file", systemImage: "doc.questionmark", description: Text(error))
@@ -66,15 +67,15 @@ struct FileViewer: View {
             if let note { Text(note).font(.caption).foregroundStyle(.secondary).padding(8).frame(maxWidth: .infinity) }
         }
         .navigationTitle(name)
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         .toolbar {
             if isText {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .trailingBar) {
                     Button { wrap.toggle() } label: { Image(systemName: wrap ? "text.alignleft" : "arrow.left.and.right.text.vertical") }
                         .accessibilityLabel(wrap ? Text("Don't wrap lines") : Text("Wrap lines"))
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .trailingBar) {
                 if let fileURL {
                     ShareLink(item: fileURL) { Image(systemName: "square.and.arrow.up") }
                         .accessibilityLabel(Text("Share"))

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Settings › Built-in Tailscale: Leash joins the tailnet itself, for the bridge connection only.
@@ -106,3 +107,4 @@ struct TailnetSettingsSection: View {
         }
     }
 }
+#endif

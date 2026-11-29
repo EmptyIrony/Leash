@@ -90,9 +90,12 @@ private struct ApprovalRequestBody: View {
                 NavigationStack {
                     ScrollView { DiffView(path: d.path, old: d.old, new: d.new, openFile: openFile).padding() }
                         .navigationTitle((d.path as NSString).lastPathComponent)
-                        .navigationBarTitleDisplayMode(.inline)
+                        .inlineNavigationTitle()
+                        #if os(macOS)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showDiff = false } } }
+                        #endif
                 }
-                .presentationDetents([.medium, .large])
+                .sheetDetents([.medium, .large])
             }
         }
     }
@@ -545,13 +548,13 @@ struct QuestionSheet: View {
                 }
             }
             .navigationTitle("Agent asks")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Skip", action: skip) }
                 ToolbarItem(placement: .confirmationAction) { Button("Submit", action: submit).bold() }
             }
         }
-        .presentationDetents([.medium, .large])
+        .sheetDetents([.medium, .large])
     }
 
     @ViewBuilder private func field(_ f: ElicitationSpec.Field) -> some View {
@@ -577,7 +580,9 @@ struct QuestionSheet: View {
             Toggle(f.title, isOn: Binding(get: { answers.values[f.name]?.bool ?? f.defaultValue?.bool ?? false }, set: { answers.values[f.name] = .bool($0) }))
         case .number:
             TextField(f.title, text: Binding(get: { answers.values[f.name]?.double.map { String($0) } ?? "" }, set: { answers.values[f.name] = Double($0).map { .number($0) } ?? .null }))
+                #if os(iOS)
                 .keyboardType(.decimalPad)
+                #endif
         case .text:
             TextField(f.detail ?? f.title, text: text(f), axis: .vertical)
         }

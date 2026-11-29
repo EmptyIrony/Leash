@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 extension View {
     /// Long-press menu for a message: Copy (the original text) and Select Text (a sheet with native
@@ -29,7 +31,7 @@ private struct MessageMenu: ViewModifier {
     }
 
     @ViewBuilder private var items: some View {
-        Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
+        Button { Platform.copy(text) } label: { Label("Copy", systemImage: "doc.on.doc") }
         Button { selecting = true } label: { Label("Select Text", systemImage: "character.cursor.ibeam") }
     }
 }
@@ -58,13 +60,14 @@ struct SelectTextSheet: View {
             SelectableTextView(text: text)
                 .ignoresSafeArea(edges: .bottom)
                 .navigationTitle("Select Text")
-                .navigationBarTitleDisplayMode(.inline)
+                .inlineNavigationTitle()
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.large])   // at medium, dragging selection handles fights sheet resizing
+        .sheetDetents([.large])   // at medium, dragging selection handles fights sheet resizing
     }
 }
 
+#if os(iOS)
 /// Read-only UITextView: system selection handles, loupe and edit menu.
 private struct SelectableTextView: UIViewRepresentable {
     let text: String
@@ -86,6 +89,23 @@ private struct SelectableTextView: UIViewRepresentable {
         if v.text != text { v.text = text }
     }
 }
+#else
+/// On the Mac a SwiftUI Text already selects by range with the pointer.
+private struct SelectableTextView: View {
+    let text: String
+
+    var body: some View {
+        ScrollView {
+            Text(text)
+                .font(.body)
+                .foregroundStyle(Theme.textPrimary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+        }
+    }
+}
+#endif
 
 extension MarkdownView {
     /// The answer as it reads on screen, without markdown syntax: list items on consecutive lines,

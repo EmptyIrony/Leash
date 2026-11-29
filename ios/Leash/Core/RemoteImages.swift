@@ -1,6 +1,10 @@
 import Foundation
 import ImageIO
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 import UniformTypeIdentifiers
 
 // The bridge sends conversation history without image bytes: an image block carries a reference, and the bytes are
@@ -43,7 +47,7 @@ enum ImageSource: Hashable, Sendable {
 /// A fetched image: the original bytes (QuickLook, Copy, Share, Save) and a downscaled bitmap for the transcript.
 struct LoadedImage: Sendable {
     let data: Data
-    let thumbnail: UIImage
+    let thumbnail: PlatformImage
     /// the original's size as displayed: what a tile is sized from, not the thumbnail's
     let pixelSize: CGSize
 
@@ -69,7 +73,7 @@ struct LoadedImage: Sendable {
         guard let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         // EXIF orientations 5...8 are quarter turns
         let turned = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
-        return LoadedImage(data: data, thumbnail: UIImage(cgImage: bitmap),
+        return LoadedImage(data: data, thumbnail: .bitmap(bitmap),
                            pixelSize: turned ? CGSize(width: height, height: width) : CGSize(width: width, height: height))
     }
 }

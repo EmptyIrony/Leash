@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 @main
@@ -24,3 +25,4 @@ struct LeashApp: App {
         }
     }
 }
+#endif

@@ -4,6 +4,12 @@ struct SessionListView: View {
     @Environment(AppModel.self) private var model
     @Binding var showSettings: Bool
     @Binding var showNew: Bool
+    #if os(macOS)
+    /// The conversation shown in the window's detail column (the Mac's sidebar selects; the iPhone's list pushes).
+    @Binding var selection: String?
+    /// Folders whose "Show All" was clicked: the sidebar opens them in place instead of pushing a list.
+    @State private var uncapped: Set<String> = []
+    #endif
     @State private var search = ""
     @State private var showQuota = false
     /// The quota sheet zooms out of (and back into) the toolbar rings.
@@ -72,12 +78,23 @@ struct SessionListView: View {
     private func visibleItems(_ g: FolderGroup) -> (shown: [SessionSummary], hidden: Int) {
         let cap = 5
         if searching || g.items.count <= cap + 2 { return (g.items, 0) }
+        #if os(macOS)
+        if uncapped.contains(g.id) { return (g.items, 0) }
+        #endif
         let shown = Array(g.items.prefix(cap)) + g.items.dropFirst(cap).filter(\.running)
         return (shown, g.items.count - shown.count)
     }
 
-    var body: some View {
-        List {
+    /// The Mac's sidebar selects a conversation for the detail column; the iPhone's list pushes it.
+    @ViewBuilder private var list: some View {
+        #if os(macOS)
+        List(selection: $selection) { sections }
+        #else
+        List { sections }
+        #endif
+    }
+
+    @ViewBuilder private var sections: some View {
             if multiAgent {
                 Section {
                     Picker("Agent", selection: $filter) {
@@ -104,10 +121,17 @@ struct SessionListView: View {
                     let v = visibleItems(group)
                     ForEach(v.shown) { s in row(s) }
                     if v.hidden > 0 {
+                        #if os(macOS)
+                        Button { withAnimation(Motion.disclose) { _ = uncapped.insert(group.id) } } label: {
+                            Text("Show All (\(group.items.count))").foregroundStyle(Theme.accent)
+                        }
+                        .buttonStyle(.plain)
+                        #else
                         NavigationLink(value: FolderRoute(agent: group.agent, folder: group.folder)) {
                             Text("Show All (\(group.items.count))").foregroundStyle(Theme.accent)
                         }
                         .listRowBackground(Theme.bgRaised)
+                        #endif
                     }
                 } header: {
                     folderHeader(group)
@@ -118,7 +142,10 @@ struct SessionListView: View {
                 Section { firstUseEmpty }
                     .listRowBackground(Color.clear)
             }
-        }
+    }
+
+    var body: some View {
+        list
         .listStyle(.sidebar)
         .onAppear {
             loadExpansion()
@@ -126,8 +153,11 @@ struct SessionListView: View {
         }
         .onChange(of: grouped.first?.id) { loadExpansion() }
         .onChange(of: expanded) { _, ids in if expansionLoaded { expandedRaw = ids.sorted().joined(separator: "\n") } }
+        #if os(iOS)
+        // the Mac's sidebar keeps the system's own glass: the space background is the detail column's
         .scrollContentBackground(.hidden)
         .background { SpaceBackground() }
+        #endif
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         .refreshable { await model.refreshSessions() }
         .overlay {
@@ -139,12 +169,28 @@ struct SessionListView: View {
         }
         .sheet(isPresented: $showQuota) {
             QuotaSheet()
-                .navigationTransition(.zoom(sourceID: "quota", in: quotaZoom))
-                .presentationDetents([.medium, .large])
+                .zoomTransition(sourceID: "quota", in: quotaZoom)
+                .sheetDetents([.medium, .large])
         }
         .navigationTitle("Leash")
         .navigationSubtitle(model.statusText)
         .searchable(text: $search, prompt: "Search conversations")
+        #if os(macOS)
+        // where a Mac sidebar keeps its account or status row: the bridge link, and the way into Settings
+        .safeAreaInset(edge: .bottom, spacing: 0) { connectionRow }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { showNew = true } label: { Label("New Conversation", systemImage: "square.and.pencil") }
+                    .disabled(!model.agentReady)
+            }
+            if model.isConnected {
+                ToolbarItem(placement: .automatic) {
+                    Button { showQuota = true } label: { QuotaRings(pool: model.tightestPool, known: !model.quotas.isEmpty) }
+                        .help("Quota")
+                }
+            }
+        }
+        #else
         .searchToolbarBehavior(.minimize)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -163,7 +209,27 @@ struct SessionListView: View {
                     .disabled(!model.agentReady)
             }
         }
+        #endif
     }
+
+    #if os(macOS)
+    private var connectionRow: some View {
+        Button { showSettings = true } label: {
+            HStack(spacing: 8) {
+                Circle().fill(model.statusColor).frame(width: 8, height: 8)
+                Text(model.statusText).font(.callout).foregroundStyle(Theme.textSecondary).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 4)
+                Image(systemName: "gearshape").foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable(scale: 1))
+        .help("Settings")
+        .accessibilityLabel(Text("Connection: \(model.statusText)"))
+        .accessibilityHint(Text("Opens Settings"))
+    }
+    #endif
 
     private var firstUseEmpty: some View {
         ContentUnavailableView {
@@ -214,11 +280,17 @@ struct SessionListView: View {
 
     private func row(_ s: SessionSummary) -> some View {
         let unread = model.isUnread(s)
+        #if os(macOS)
+        return SessionRow(session: s, showAgent: multiAgent && filter == "all", draft: model.drafts[s.id], unread: unread)
+            .tag(s.id)
+            .readStateActions(s.id, unread: unread)
+        #else
         return NavigationLink(value: s.id) {
             SessionRow(session: s, showAgent: multiAgent && filter == "all", draft: model.drafts[s.id], unread: unread)
         }
         .listRowBackground(Theme.bgRaised)
         .readStateActions(s.id, unread: unread)
+        #endif
     }
 
     private var downAgents: [AgentInfo] {
@@ -231,8 +303,18 @@ struct SessionListView: View {
     @ViewBuilder private var statusCard: some View {
         if !model.isConfigured {
             Section {
+                #if os(macOS)
+                Button { showSettings = true } label: { Label("Pair with the bridge", systemImage: "link") }
+                #else
                 Button { showSettings = true } label: { Label("Pair with the bridge", systemImage: "qrcode.viewfinder") }
-            } footer: { Text("Start the bridge, then scan its QR code.") }
+                #endif
+            } footer: {
+                #if os(macOS)
+                Text("Start the bridge, then paste its pairing link in Settings.")
+                #else
+                Text("Start the bridge, then scan its QR code.")
+                #endif
+            }
                 .listRowBackground(Theme.bgRaised)
         } else if case .failed(let msg) = model.connection {
             Section { Label(msg, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.danger) }
@@ -302,6 +384,7 @@ extension AppModel {
     }
 }
 
+#if os(iOS)
 /// Every conversation in one folder, newest first.
 struct FolderSessionsView: View {
     @Environment(AppModel.self) private var model
@@ -334,6 +417,7 @@ struct FolderSessionsView: View {
         .searchable(text: $search, prompt: "Search conversations")
     }
 }
+#endif
 
 private struct FolderGroup: Identifiable {
     let id: String          // agent + "|" + cwd

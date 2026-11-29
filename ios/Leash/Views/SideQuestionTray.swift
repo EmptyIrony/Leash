@@ -62,7 +62,7 @@ struct SideQuestionTray: View {
                                        startPoint: .top, endPoint: .bottom)
                     }
                 HStack(spacing: 8) {
-                    Button { UIPasteboard.general.string = a; Haptics.selection() } label: { Label("Copy", systemImage: "doc.on.doc") }
+                    Button { Platform.copy(a); Haptics.selection() } label: { Label("Copy", systemImage: "doc.on.doc") }
                     if overflows {
                         Button { showFull = true } label: { Label("Show All", systemImage: "arrow.up.left.and.arrow.down.right") }
                     }
@@ -102,18 +102,28 @@ private struct SideAnswerSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .navigationTitle("Side Question")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
+                #if os(macOS)
+                // a Mac sheet shows only its cancel and confirm actions
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Copy") { Platform.copy(item.answer); dismiss() }
+                }
+                #else
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { UIPasteboard.general.string = item.answer; Haptics.selection() } label: { Image(systemName: "doc.on.doc") }
+                    Button { Platform.copy(item.answer); Haptics.selection() } label: { Image(systemName: "doc.on.doc") }
                         .accessibilityLabel("Copy")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .close) { dismiss() }
                 }
+                #endif
             }
         }
-        .presentationDetents([.medium, .large])
+        .sheetDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 }

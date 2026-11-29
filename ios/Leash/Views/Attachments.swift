@@ -1,6 +1,9 @@
 import SwiftUI
 import QuickLook
 import UniformTypeIdentifiers
+#if os(macOS)
+import Quartz
+#endif
 
 // Files in and out of a conversation:
 // * attach any file in the composer: the bridge stores it on the agent's host (bridge/upload, ~/.leash/uploads/…)
@@ -180,6 +183,7 @@ extension AppModel {
 
 // MARK: - QuickLook
 
+#if os(iOS)
 /// QLPreviewController without a navigation controller of its own, so the sheet's toolbar is the only one.
 struct QuickLookView: UIViewControllerRepresentable {
     let url: URL
@@ -203,6 +207,22 @@ struct QuickLookView: UIViewControllerRepresentable {
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
     }
 }
+#else
+/// The Mac's Quick Look preview, inline in the sheet.
+struct QuickLookView: NSViewRepresentable {
+    let url: URL
+
+    func makeNSView(context: Context) -> QLPreviewView {
+        let view: QLPreviewView = QLPreviewView(frame: .zero, style: .normal)
+        view.previewItem = url as NSURL
+        return view
+    }
+
+    func updateNSView(_ view: QLPreviewView, context: Context) {
+        if (view.previewItem as? NSURL) as URL? != url { view.previewItem = url as NSURL }
+    }
+}
+#endif
 
 // MARK: - Chips
 
@@ -233,7 +253,7 @@ struct FileChip: View {
         .buttonStyle(.pressable)
         .contextMenu {
             Button { open = true } label: { Label("Open", systemImage: "eye") }
-            Button { UIPasteboard.general.string = ref.path } label: { Label("Copy Path", systemImage: "doc.on.doc") }
+            Button { Platform.copy(ref.path) } label: { Label("Copy Path", systemImage: "doc.on.doc") }
         }
         .accessibilityLabel(Text("Attachment \(ref.name)"))
         .accessibilityHint(Text("Opens the file"))
@@ -258,7 +278,7 @@ struct ComposerFileChip: View {
         }
         .padding(.leading, 10).padding(.trailing, 14)
         .frame(width: 168, height: 56)
-        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .background(Color.tertiaryFill, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
         .opacity(uploading ? 0.5 : 1)
         .overlay { if uploading { ProgressView() } }
         .overlay(alignment: .topTrailing) {
@@ -307,7 +327,7 @@ struct TranscriptImage: View {
     var body: some View {
         switch source {
         case .local(let data):
-            if let ui = UIImage(data: data) {
+            if let ui = PlatformImage(data: data) {
                 ImageTile(image: ui, data: data, name: "image-\(number).png", maxWidth: maxWidth, maxHeight: maxHeight, cornerRadius: cornerRadius)
             }
         case .remote(let image):
@@ -403,7 +423,7 @@ struct ImageLoadingBox: View {
     var cornerRadius: CGFloat = Theme.Radius.row
 
     var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Color(uiColor: .secondarySystemFill))
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Color.secondaryFill)
             .overlay { ProgressView() }
             .accessibilityLabel(Text("Loading image"))
     }
@@ -439,7 +459,7 @@ struct ImageFailureRow: View {
 @MainActor
 final class InlineImageCache {
     static let shared = InlineImageCache()
-    var images: [String: (image: UIImage, data: Data, name: String)] = [:]
+    var images: [String: (image: PlatformImage, data: Data, name: String)] = [:]
     /// when each key was last fetched: agents rewrite the same file (screenshot.png), so a copy older than this is refetched
     var fetchedAt: [String: Date] = [:]
     /// recent failures (reason, when), so scrolling past a path that doesn't exist (yet) doesn't refetch it every time
@@ -456,7 +476,7 @@ struct MarkdownImage: View {
     @Environment(AppModel.self) private var model
     @Environment(\.embedAgent) private var agent
     @Environment(\.transcriptSession) private var session
-    @State private var loaded: (image: UIImage, data: Data, name: String)?
+    @State private var loaded: (image: PlatformImage, data: Data, name: String)?
     @State private var failure: String?
     @State private var openFile = false
 
@@ -503,7 +523,7 @@ struct MarkdownImage: View {
             cache.fetchedAt[key] = Date()
             cache.failed[key] = nil
             if cache.images[key]?.data == data { return }
-            guard let ui = UIImage(data: data) else { throw BridgeError(code: -3, message: String(localized: "This image format can't be shown inline")) }
+            guard let ui = PlatformImage(data: data) else { throw BridgeError(code: -3, message: String(localized: "This image format can't be shown inline")) }
             let v = (image: ui, data: data, name: name)
             cache.images[key] = v
             loaded = v
@@ -539,7 +559,7 @@ struct MarkdownImage: View {
 /// A decoded image in the transcript: never upscaled, capped at 480×320 (220×220 in a user bubble), tap for
 /// QuickLook (zoom, share).
 struct ImageTile: View {
-    let image: UIImage
+    let image: PlatformImage
     let data: Data
     var name: String = "image.png"
     var alt: String = ""
@@ -554,20 +574,22 @@ struct ImageTile: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        ImageFit(pixelSize: pixelSize ?? image.size, maxWidth: maxWidth, maxHeight: maxHeight) {
-            Image(uiImage: image).resizable()
+        ImageFit(pixelSize: pixelSize ?? image.tileSize, maxWidth: maxWidth, maxHeight: maxHeight) {
+            Image(platformImage: image).resizable()
         }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(Color(uiColor: .separator), lineWidth: 0.5))
+            .overlay(shape.strokeBorder(Color.separatorLine, lineWidth: 0.5))
             .contentShape(shape)
             .onTapGesture { preview = localURL() }
             .contextMenu {
-                Button { UIPasteboard.general.image = original } label: { Label("Copy", systemImage: "doc.on.doc") }
-                ShareLink(item: Image(uiImage: original), preview: SharePreview(name, image: Image(uiImage: image))) {
+                Button { Platform.copy(image: original) } label: { Label("Copy", systemImage: "doc.on.doc") }
+                ShareLink(item: Image(platformImage: original), preview: SharePreview(name, image: Image(platformImage: image))) {
                     Label("Share…", systemImage: "square.and.arrow.up")
                 }
+                #if os(iOS)
                 Button { UIImageWriteToSavedPhotosAlbum(original, nil, nil, nil); Haptics.success() } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
-                if let path { Button { UIPasteboard.general.string = path } label: { Label("Copy Path", systemImage: "link") } }
+                #endif
+                if let path { Button { Platform.copy(path) } label: { Label("Copy Path", systemImage: "link") } }
             }
             .accessibilityElement()
             .accessibilityLabel(alt.isEmpty ? Text("Image") : Text(verbatim: alt))
@@ -577,7 +599,7 @@ struct ImageTile: View {
     }
 
     /// The full-size image, for what leaves the app.
-    private var original: UIImage { pixelSize == nil ? image : UIImage(data: data) ?? image }
+    private var original: PlatformImage { pixelSize == nil ? image : PlatformImage(data: data) ?? image }
 
     /// QuickLook and the share sheet need a file; written once per tile.
     private func localURL() -> URL? {

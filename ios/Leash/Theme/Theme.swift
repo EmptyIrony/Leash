@@ -1,22 +1,41 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
+#else
+import AppKit
+#endif
 
 // "Orbit" design tokens: a dark instrument panel floating over deep space. The values live in `LeashPalette`
 // (SharedDesign), shared with the watch and the Live Activity.
 extension Color {
     /// A dynamic colour: the role's light value in light mode, its dark value in dark mode.
     init(palette p: PaletteColor) {
+        #if os(iOS)
         self.init(uiColor: UIColor { t in
             t.userInterfaceStyle == .dark ? UIColor(hex: p.dark, alpha: CGFloat(p.darkAlpha)) : UIColor(hex: p.light, alpha: CGFloat(p.lightAlpha))
         })
+        #else
+        self.init(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? NSColor(hex: p.dark, alpha: CGFloat(p.darkAlpha)) : NSColor(hex: p.light, alpha: CGFloat(p.lightAlpha))
+        })
+        #endif
     }
 }
 
+#if os(iOS)
 extension UIColor {
     convenience init(hex: UInt32, alpha: CGFloat = 1) {
         self.init(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
     }
 }
+#else
+extension NSColor {
+    convenience init(hex: UInt32, alpha: CGFloat = 1) {
+        self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+    }
+}
+#endif
 
 enum Theme {
     static let bgBase = Color(palette: LeashPalette.bgBase)
@@ -37,8 +56,17 @@ enum Theme {
     /// "!" shell mode (composer, command bubbles).
     static let shell = Color(palette: LeashPalette.shell)
 
+    #if os(iOS)
     /// Reading size for agent text (a notch below .body keeps long answers calm).
     static let readingSize: CGFloat = 16
+    /// The transcript and the composer span the screen.
+    static let readingWidth: CGFloat = .infinity
+    #else
+    /// Reading size for agent text: the Mac's .body is 13 pt, and long answers read better a notch above it.
+    static let readingSize: CGFloat = 14
+    /// In a wide window the transcript and the composer keep to a readable column.
+    static let readingWidth: CGFloat = 780
+    #endif
 
     static let mono = Font.system(.footnote, design: .monospaced)
     static let monoSmall = Font.system(.caption2, design: .monospaced)
@@ -79,7 +107,7 @@ struct SpaceBackground: View {
             Theme.bgBase.ignoresSafeArea()
         } else {
             ZStack {
-                LinearGradient(colors: [Theme.bgBase, Color(uiColor: UIColor(hex: scheme == .dark ? LeashPalette.bgGradientEnd.dark : LeashPalette.bgGradientEnd.light))],
+                LinearGradient(colors: [Theme.bgBase, Color(paletteHex: scheme == .dark ? LeashPalette.bgGradientEnd.dark : LeashPalette.bgGradientEnd.light)],
                                startPoint: .top, endPoint: .bottom)
                 RadialGradient(colors: [Theme.accent.opacity(0.10), .clear], center: .topTrailing, startRadius: 0, endRadius: 320)
                 if stars && scheme == .dark { Starfield() }
@@ -119,7 +147,7 @@ struct SeededRandom {
 /// disclosures and small state changes move the same way everywhere. With Reduce Motion on, movement becomes
 /// a short cross-fade (Apple HIG).
 enum Motion {
-    private static var reduced: Bool { UIAccessibility.isReduceMotionEnabled }
+    private static var reduced: Bool { Platform.reduceMotion }
 
     // The curves themselves are in `LeashMotionCurves` (SharedDesign), shared with the watch and the Live Activity.
     /// Things entering or leaving the layout: trays, banners, the scroll-to-bottom button.

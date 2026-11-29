@@ -422,7 +422,7 @@ private struct CodeBlockView<Content: View>: View {
             HStack {
                 Text(lang.isEmpty ? "code" : lang).font(.caption2).foregroundStyle(.secondary)
                 Spacer()
-                Button { UIPasteboard.general.string = code; Haptics.impact(.light, intensity: 0.6) } label: { Image(systemName: "doc.on.doc").font(.caption2) }
+                Button { Platform.copy(code); Haptics.impact(.light, intensity: 0.6) } label: { Image(systemName: "doc.on.doc").font(.caption2) }
             }
             .padding(.horizontal, 10).padding(.top, 6)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -518,8 +518,13 @@ struct MarkdownTable: View {
     @MainActor private static var lastWidth: CGFloat = 0
 
     // Dynamic Type text styles: body cells .subheadline, header .footnote semibold
+    #if os(iOS)
     private static var cellFont: UIFont { .preferredFont(forTextStyle: .subheadline) }
     private static var headerFont: UIFont { UIFont.systemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .semibold) }
+    #else
+    private static var cellFont: NSFont { .preferredFont(forTextStyle: .subheadline, options: [:]) }
+    private static var headerFont: NSFont { NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .footnote, options: [:]).pointSize, weight: .semibold) }
+    #endif
     @Environment(\.dynamicTypeSize) private var dynamicType   // re-measure when the text size changes
     private static let padH: CGFloat = 12
     private static let padV: CGFloat = 10
@@ -549,7 +554,7 @@ struct MarkdownTable: View {
     }
 
     /// One-line width of a cell's rendered text (markdown markers removed).
-    private static func lineWidth(_ s: String, font: UIFont) -> CGFloat {
+    private static func lineWidth(_ s: String, font: PlatformFont) -> CGFloat {
         guard !s.isEmpty else { return 0 }
         let plain = String(MarkdownView.inline(s, size: font.pointSize).characters)
         return plain.components(separatedBy: "\n").map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) }.max() ?? 0

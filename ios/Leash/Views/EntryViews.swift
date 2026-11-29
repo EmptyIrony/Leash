@@ -118,7 +118,7 @@ struct UserBubble: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(Theme.shell.opacity(0.13), in: Self.bubble)
-                .contextMenu { Button { UIPasteboard.general.string = cmd } label: { Label("Copy", systemImage: "doc.on.doc") } }
+                .contextMenu { Button { Platform.copy(cmd) } label: { Label("Copy", systemImage: "doc.on.doc") } }
                 .accessibilityLabel(Text("Shell command \(cmd)"))
             }
         case .shellOutput(let out, let err, let code):
@@ -160,7 +160,7 @@ struct ShellOutputView: View {
                         .foregroundStyle(Theme.danger)
                 }
                 Spacer()
-                Button { UIPasteboard.general.string = [out, err].filter { !$0.isEmpty }.joined(separator: "\n"); Haptics.impact(.light, intensity: 0.6) } label: {
+                Button { Platform.copy([out, err].filter { !$0.isEmpty }.joined(separator: "\n")); Haptics.impact(.light, intensity: 0.6) } label: {
                     Image(systemName: "doc.on.doc").font(.caption)
                 }
                 .buttonStyle(.pressable)

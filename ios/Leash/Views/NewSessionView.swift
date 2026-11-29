@@ -42,7 +42,7 @@ struct NewSessionView: View {
                 }
             }
             .navigationTitle("New Conversation")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .overlay {
                 if creating != nil {
@@ -113,7 +113,7 @@ struct FolderBrowser: View {
             }
         }
         .navigationTitle(result.map { ($0.path as NSString).lastPathComponent } ?? model.agentLabel(agent))
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         .toolbar {
             if result?.isGit == true { ToolbarItem(placement: .primaryAction) { Label("git", systemImage: "arrow.triangle.branch").labelStyle(.titleAndIcon).font(.caption) } }
         }

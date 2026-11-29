@@ -39,7 +39,7 @@ struct QuotaSheet: View {
             .background { SpaceBackground(stars: false) }
             .scrollEdgeEffectStyle(.soft, for: .top)
             .navigationTitle("Quota")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {

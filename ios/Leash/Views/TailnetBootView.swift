@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Cold-start gate shown while built-in Tailscale joins the tailnet (Android TailnetBootGate).
@@ -279,3 +280,4 @@ private struct OrbitBootEmblem: View {
         }
     }
 }
+#endif

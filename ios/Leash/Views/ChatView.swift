@@ -1,6 +1,9 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import ImageIO
+#endif
 
 struct ChatView: View {
     @Environment(AppModel.self) private var model
@@ -96,6 +99,10 @@ struct ChatView: View {
                         .accessibilityHidden(true)
                         .id(Self.bottomAnchorID)
                 }
+                #if os(macOS)
+                .frame(maxWidth: Theme.readingWidth)
+                .frame(maxWidth: .infinity)
+                #endif
             }
             .environment(\.embedAgent, store.agent)
             .environment(\.transcriptSession, store.sessionId)
@@ -191,15 +198,15 @@ struct ChatView: View {
             .safeAreaBar(edge: .top, spacing: 0) { otherSessionsBanner }
             .navigationTitle(store.title ?? String(localized: "Conversation"))
             .navigationSubtitle(subtitle)
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
         return base
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { moreMenu } }
+            .toolbar { ToolbarItem(placement: .trailingBar) { moreMenu } }
             .navigationDestination(for: SubagentRoute.self) { r in SubagentView(store: model.store(for: r.root), childId: r.child) }
             .sheet(item: fileSheet) { f in FileViewer(path: f.path, agent: store.agent, sessionId: store.sessionId) }
             .sheet(isPresented: $showQuota) {
                 QuotaSheet()
-                    .presentationDetents([.medium, .large])
-                    .navigationTransition(.zoom(sourceID: "quota", in: quotaNS))
+                    .sheetDetents([.medium, .large])
+                    .zoomTransition(sourceID: "quota", in: quotaNS)
             }
             .embedFullscreenHost()
             .confirmationDialog(confirmMode == "bypassPermissions" ? Text("Turn on Bypass permissions?") : Text("Turn on Turbo?"),
@@ -229,7 +236,7 @@ struct ChatView: View {
                 ChangesSheet(changes: c, cwd: store.cwd, agent: store.agent, sessionId: store.sessionId,
                              commit: c.canCommit ? { commitChanges(c) } : nil,
                              commitEnabled: composerEnabled && !store.running && pendingHere.isEmpty)
-                    .presentationDetents([.large])
+                    .sheetDetents([.large])
             }
             .overlay { startingCapsule }
             .alert("Couldn't start a conversation", isPresented: showNewError, presenting: newError) { _ in
@@ -522,6 +529,10 @@ struct ChatView: View {
             .animation(Motion.layout, value: store.runningSubagents.isEmpty)
             .animation(Motion.layout, value: commands.isEmpty)
             .animation(Motion.disclose, value: store.removedQueued)
+            #if os(macOS)
+            .frame(maxWidth: Theme.readingWidth)
+            .frame(maxWidth: .infinity)
+            #endif
         }
         // the queue moved on (a turn ended or started, the queue went out): what was removed stays removed
         .onChange(of: store.running) { _, _ in store.forgetRemovedQueued() }
@@ -634,8 +645,8 @@ struct ChatView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(images.enumerated()), id: \.offset) { i, d in
-                            if let ui = UIImage(data: d) {
-                                Image(uiImage: ui).resizable().scaledToFill().frame(width: 56, height: 56)
+                            if let ui = PlatformImage(data: d) {
+                                Image(platformImage: ui).resizable().scaledToFill().frame(width: 56, height: 56)
                                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
                                     .overlay(alignment: .topTrailing) {
                                         Button { images.remove(at: i) } label: {
@@ -663,8 +674,15 @@ struct ChatView: View {
                     .lineLimit(1...8)
                     .font(isShell ? .body.monospaced() : .body)
                     .autocorrectionDisabled(isShell)
+                    #if os(iOS)
                     .textInputAutocapitalization(isShell ? .never : .sentences)
                     .keyboardType(isShell ? .asciiCapable : .default)
+                    #else
+                    // Return sends, Option-Return starts a new line (as in Messages). onSubmit, not a key press: an
+                    // input method uses Return to confirm what is being composed, and that must not send
+                    .textFieldStyle(.plain)
+                    .onSubmit { send(); composerFocused = true }
+                    #endif
                     .focused($composerFocused)
                     // one line is exactly as tall as the 34 pt buttons; more lines grow upward with the buttons staying
                     // on the last line (the HStack is bottom-aligned). The line box reserves descender room, so the
@@ -739,6 +757,7 @@ struct ChatView: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .menuOrder(.fixed)
+            .customLabelMenu()
             .disabled(!composerEnabled)
             .accessibilityLabel("Add")
         }
@@ -888,6 +907,9 @@ struct ChatView: View {
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
+        #if os(macOS)
+        .menuIndicator(.hidden)
+        #endif
         .disabled(glyph.isDisabled)
         .accessibilityLabel(Text("Send"))
         .accessibilityAction(named: Text("Interrupt and Send"), interruptAndSend)
@@ -1166,6 +1188,7 @@ struct ChatView: View {
                 .foregroundStyle(f > 0.8 ? Theme.attention : Theme.textSecondary)
                 .padding(.horizontal, 12).frame(height: 32)
             }
+            .customLabelMenu()
             .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityLabel("Context \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens")
         }
@@ -1190,6 +1213,7 @@ struct ChatView: View {
             } label: {
                 ChipLabel(icon: modeIcon(current), text: chipText)
             }
+            .customLabelMenu()
             .tint(chipTint)
             .glassEffect(glass, in: .capsule)
             .overlay {
@@ -1257,7 +1281,7 @@ struct ChatView: View {
             Button { draft = "!" + draft; composerFocused = true } label: { Label("Run Shell Command", systemImage: "terminal") }
                 .disabled(isShell || isBtw || !composerEnabled)
             if let cwd = store.cwd {
-                Button { UIPasteboard.general.string = cwd; Haptics.selection() } label: { Label("Copy Folder Path", systemImage: "doc.on.doc") }
+                Button { Platform.copy(cwd); Haptics.selection() } label: { Label("Copy Folder Path", systemImage: "doc.on.doc") }
             }
             if model.hasCliList(store.agent) {
                 Button(action: showInCli) {
@@ -1403,6 +1427,7 @@ struct OptionChip: View {
         } label: {
             ChipLabel(icon: icon, text: label)
         }
+        .customLabelMenu()
         .tint(Theme.textPrimary)
         .glassEffect(.regular.interactive(), in: .capsule)
         .haptic(.selection, trigger: tick)
@@ -1425,12 +1450,27 @@ struct IdentifiedPath: Identifiable { let path: String; var id: String { path } 
 enum ImageTools {
     /// Downscale to max 1600px and re-encode as JPEG so prompts stay small.
     static func jpeg(_ data: Data, maxSide: CGFloat = 1600) -> Data? {
+        #if os(iOS)
         guard let img = UIImage(data: data) else { return nil }
         let scale = min(1, maxSide / max(img.size.width, img.size.height))
         let size = CGSize(width: img.size.width * scale, height: img.size.height * scale)
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
         let out = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
         return out.jpegData(compressionQuality: 0.8)
+        #else
+        // ImageIO: a thumbnail is never larger than its source, and the transform applies the EXIF orientation
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(maxSide),
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
+        #endif
     }
 }
 

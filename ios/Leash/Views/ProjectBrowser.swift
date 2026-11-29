@@ -12,6 +12,7 @@ struct ProjectBrowser: View {
             ProjectFolder(path: root, agent: agent, sessionId: sessionId)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }
+        .sheetDetents([.large])
     }
 }
 
@@ -48,7 +49,7 @@ private struct ProjectFolder: View {
             }
         }
         .navigationTitle((path as NSString).lastPathComponent)
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
         .task {
             guard result == nil else { return }
             do { result = try await model.browse(path, agent: agent) } catch { self.error = error.localizedDescription }
