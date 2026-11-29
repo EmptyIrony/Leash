@@ -1000,6 +1000,16 @@
         }
       }
     },
+    "Choose a conversation in the sidebar, or start a new one." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在边栏选一个对话，或者新建一个。"
+          }
+        }
+      }
+    },
     "Choose Files" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1148,6 +1158,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "连接"
+          }
+        }
+      }
+    },
+    "Connection: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接：%@"
           }
         }
       }
@@ -2099,6 +2119,16 @@
         }
       }
     },
+    "No Conversation Selected" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未选择对话"
+          }
+        }
+      }
+    },
     "No conversations" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2257,6 +2287,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在电脑上打开这个对话可查看全部内容。"
+          }
+        }
+      }
+    },
+    "Opens Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开设置"
           }
         }
       }
@@ -3074,6 +3114,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在这里开始对话"
+          }
+        }
+      }
+    },
+    "Start the bridge, then paste its pairing link in Settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先启动 Bridge，再到设置里粘贴它的配对链接。"
           }
         }
       }

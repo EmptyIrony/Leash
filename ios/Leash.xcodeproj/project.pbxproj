@@ -61,6 +61,9 @@
 		AA000000000000000000010E /* LiveActivity-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "LiveActivity-Info.plist"; sourceTree = "<group>"; };
 		AA0000000000000000000201 /* LeashWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LeashWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA000000000000000000020E /* Watch-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Watch-Info.plist"; sourceTree = "<group>"; };
+		AA0000000000000000000401 /* Leash.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Leash.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA000000000000000000040E /* Mac-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Mac-Info.plist"; sourceTree = "<group>"; };
+		AA000000000000000000040F /* LeashMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LeashMac.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -94,6 +97,11 @@
 			path = SharedDesign;
 			sourceTree = "<group>";
 		};
+		AA0000000000000000000402 /* LeashMac */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LeashMac;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -118,6 +126,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000403 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -130,6 +145,7 @@
 				AA0000000000000000000303 /* SharedDesign */,
 				AA0000000000000000000102 /* LeashLiveActivity */,
 				AA0000000000000000000202 /* LeashWatch */,
+				AA0000000000000000000402 /* LeashMac */,
 				AA0000000000000000000010 /* Config */,
 				AA0000000000000000000005 /* Products */,
 			);
@@ -141,6 +157,7 @@
 				AA0000000000000000000001 /* Leash.app */,
 				AA0000000000000000000101 /* LeashLiveActivity.appex */,
 				AA0000000000000000000201 /* LeashWatch.app */,
+				AA0000000000000000000401 /* Leash.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -152,6 +169,8 @@
 				AA0000000000000000000012 /* Leash.xcconfig */,
 				AA000000000000000000010E /* LiveActivity-Info.plist */,
 				AA000000000000000000020E /* Watch-Info.plist */,
+				AA000000000000000000040E /* Mac-Info.plist */,
+				AA000000000000000000040F /* LeashMac.entitlements */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -236,6 +255,30 @@
 			productReference = AA0000000000000000000201 /* LeashWatch.app */;
 			productType = "com.apple.product-type.application";
 		};
+		AA0000000000000000000406 /* LeashMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000407 /* Build configuration list for PBXNativeTarget "LeashMac" */;
+			buildPhases = (
+				AA0000000000000000000404 /* Sources */,
+				AA0000000000000000000403 /* Frameworks */,
+				AA0000000000000000000405 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AA0000000000000000000402 /* LeashMac */,
+				AA0000000000000000000002 /* Leash */,
+				AA0000000000000000000303 /* SharedDesign */,
+			);
+			name = LeashMac;
+			packageProductDependencies = (
+			);
+			productName = LeashMac;
+			productReference = AA0000000000000000000401 /* Leash.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -253,6 +296,9 @@
 						CreatedOnToolsVersion = 16.0;
 					};
 					AA0000000000000000000206 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					AA0000000000000000000406 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -275,6 +321,7 @@
 				AA0000000000000000000006 /* Leash */,
 				AA0000000000000000000106 /* LeashLiveActivity */,
 				AA0000000000000000000206 /* LeashWatch */,
+				AA0000000000000000000406 /* LeashMac */,
 			);
 		};
 /* End PBXProject section */
@@ -301,6 +348,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000405 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -319,6 +373,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AA0000000000000000000203 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000404 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -616,6 +677,62 @@
 			};
 			name = Release;
 		};
+		AA0000000000000000000408 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/LeashMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = 5L729LQWY5;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Mac-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Leash;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to the Leash bridge.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LEASH_BUNDLE_ID)";
+				PRODUCT_NAME = Leash;
+				SDKROOT = macosx;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		AA0000000000000000000409 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/LeashMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = 5L729LQWY5;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Mac-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Leash;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to the Leash bridge.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LEASH_BUNDLE_ID)";
+				PRODUCT_NAME = Leash;
+				SDKROOT = macosx;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -651,6 +768,15 @@
 			buildConfigurations = (
 				AA0000000000000000000208 /* Debug */,
 				AA0000000000000000000209 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0000000000000000000407 /* Build configuration list for PBXNativeTarget "LeashMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000000408 /* Debug */,
+				AA0000000000000000000409 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
