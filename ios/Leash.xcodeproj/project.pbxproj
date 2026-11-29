@@ -680,6 +680,7 @@
 		AA0000000000000000000408 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Config/LeashMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -690,7 +691,6 @@
 				INFOPLIST_FILE = "Config/Mac-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Leash;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to the Leash bridge.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -708,6 +708,7 @@
 		AA0000000000000000000409 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Config/LeashMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -718,7 +719,6 @@
 				INFOPLIST_FILE = "Config/Mac-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Leash;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to the Leash bridge.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
