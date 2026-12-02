@@ -638,6 +638,16 @@
         }
       }
     },
+    "An agent is operating this iPhone" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "agent 正在操作这台 iPhone"
+          }
+        }
+      }
+    },
     "Another conversation needs approval" : {
       "localizations" : {
         "zh-Hans" : {
@@ -795,6 +805,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动"
+          }
+        }
+      }
+    },
+    "Background Task" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后台任务"
           }
         }
       }
@@ -1766,6 +1786,16 @@
         }
       }
     },
+    "How Leash keeps running behind the app the agent operates, for as long as a Phone Use turn runs. Background Task shows the turn in a Live Activity of the system. Silent Audio can be stopped by a call or Siri. Location asks for permission and shows the location indicator; your position is never read." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操控手机的回合进行期间，Leash 在 agent 操作的 App 后面保持运行的方式。“后台任务”会把这个回合显示在系统的实时活动里。“静音音频”可能被来电或 Siri 打断。“定位”需要授权并会显示定位指示，但不会读取你的位置。"
+          }
+        }
+      }
+    },
     "Image" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1922,6 +1952,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在载入图片"
+          }
+        }
+      }
+    },
+    "Location" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定位"
           }
         }
       }
@@ -2427,6 +2467,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "操控手机"
+          }
+        }
+      }
+    },
+    "Phone Use in the Background" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后台操控手机"
           }
         }
       }
@@ -3134,6 +3184,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顺便问：%@"
+          }
+        }
+      }
+    },
+    "Silent Audio" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "静音音频"
           }
         }
       }

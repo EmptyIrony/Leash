@@ -184,6 +184,9 @@ final class AppModel {
     func agentLabel(_ id: String) -> String { agent(id)?.label ?? (id == "claude" ? "Claude Code" : "Antigravity") }
 
     init() {
+        #if os(iOS)
+        PhoneUseTask.shared.register()   // the system wants launch handlers in place before launch is over
+        #endif
         let d = UserDefaults.standard
         host = d.string(forKey: "host") ?? ""
         let p = d.integer(forKey: "port")

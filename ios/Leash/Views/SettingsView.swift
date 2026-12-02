@@ -66,6 +66,8 @@ struct SettingsView: View {
 
                 PhoneUseSettingsSection()
 
+                PhoneUseKeepRunningSection()
+
                 Section {
                     Toggle("Haptics", isOn: $haptics)
                 } header: { Text("Feedback") } footer: {

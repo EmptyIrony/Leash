@@ -18,7 +18,15 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>location</string>
+		<string>processing</string>
 	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).phoneuse</string>
+	</array>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Keeps Leash running in the background while an agent operates this iPhone. Your location is never read.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

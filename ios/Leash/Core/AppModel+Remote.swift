@@ -48,6 +48,8 @@ extension AppModel {
             notifier.refresh()
             // a turn started while in the background (a watch reply) can get its Live Activity now
             liveActivity.setNeedsUpdate(immediate: true)
+            // and a Phone Use turn what only the foreground can start: its background task, location updates
+            syncKeepRunning()
             // back to the chat it finished in: that counts as opening it
             if let sid = visibleSessionId {
                 liveActivity.conversationOpened(sid)
@@ -68,8 +70,13 @@ extension AppModel {
     /// Leash has a reason to be on the network: on screen, kept running by the Live Activity, or doing work it was
     /// woken for. Built-in Tailscale runs only then (a node left running in a suspended app comes back stale).
     var connectionWanted: Bool {
-        UIApplication.shared.applicationState != .background || backgroundAudio.isOn || backgroundJobs > 0
+        UIApplication.shared.applicationState != .background || keepRunningWanted || backgroundJobs > 0
     }
+
+    /// Something was asked to keep Leash running in the background (syncKeepRunning)…
+    private var keepRunningWanted: Bool { backgroundAudio.isOn || PhoneUseTask.shared.isOn || BackgroundLocation.shared.isOn }
+    /// …and something does.
+    private var keptRunning: Bool { backgroundAudio.isPlaying || PhoneUseTask.shared.isRunning || BackgroundLocation.shared.isRunning }
     #endif
 
     /// Connected and `ready` (pending requests and running turns are then current), within `timeout`.
@@ -106,7 +113,7 @@ extension AppModel {
             if UIApplication.shared.applicationState == .background {
                 // let the last frames (and ActivityKit's update) go out first
                 try? await Task.sleep(for: .milliseconds(600))
-                if backgroundJobs == 0 && UIApplication.shared.applicationState == .background && !backgroundAudio.isPlaying {
+                if backgroundJobs == 0 && UIApplication.shared.applicationState == .background && !keptRunning {
                     link.disconnect()
                     tailnet.stop()
                 }
@@ -127,14 +134,17 @@ extension AppModel {
 
     /// Keep running in the background (BackgroundAudio) while the Live Activity follows a turn, and through a turn
     /// whose agent may operate this iPhone (Phone Use) whatever the Live Activity settings say: Leash is then behind
-    /// the app the agent works in, and a suspended Leash relays nothing. When that stops with Leash in the
+    /// the app the agent works in, and a suspended Leash relays nothing. Such a turn has three ways of running on,
+    /// each with its switch in Settings (PhoneUseKeepAlive.swift). When all of it stops with Leash in the
     /// background, the final update has just gone out: let it land under a background task, then close the socket
     /// before iOS suspends us, as after a Live Activity button.
     func syncKeepRunning() {
-        let on = liveActivityKeepsRunning || (PhoneUse.isSetUp && !running.isDisjoint(with: phoneUseSessions))
-        let was = backgroundAudio.isOn
-        backgroundAudio.set(on)
-        guard was && !on, backgroundJobs == 0, UIApplication.shared.applicationState == .background else { return }
+        let phoneTurn = PhoneUse.isSetUp && !running.isDisjoint(with: phoneUseSessions)
+        let was = keepRunningWanted
+        backgroundAudio.set(liveActivityKeepsRunning || (phoneTurn && PhoneUse.keepsWithAudio))
+        PhoneUseTask.shared.set(phoneTurn && PhoneUse.keepsWithTask)
+        BackgroundLocation.shared.set(phoneTurn && PhoneUse.keepsWithLocation)
+        guard was && !keepRunningWanted, backgroundJobs == 0, UIApplication.shared.applicationState == .background else { return }
         Task { await backgroundWork {} }
     }
 
