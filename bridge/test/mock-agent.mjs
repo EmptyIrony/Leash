@@ -7,7 +7,7 @@ let n = 0; let pid = 1000;
 const pendingClient = new Map();
 const out = m => process.stdout.write(JSON.stringify(m) + '\n');
 const update = (sessionId, u) => { out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: u } }); sessions.get(sessionId)?.history.push(u); };
-const ask = (method, params) => new Promise(res => { const id = pid++; pendingClient.set(id, res); out({ jsonrpc: '2.0', id, method, params }); });
+const ask = (method, params) => { const id = pid++; return Object.assign(new Promise(res => { pendingClient.set(id, res); out({ jsonrpc: '2.0', id, method, params }); }), { id }); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const configOptions = (model = 'gemini-4-hydrogen') => [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }, { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' }] },
@@ -126,8 +126,10 @@ async function prompt(m, p, r) {
       if (text.includes('phone:')) {
         const s = sessions.get(sid);
         const serverId = text.includes('strayserver') ? 'not-declared' : s.mcpServers?.find(x => x.type === 'acp')?.serverId;
-        mockMcp = { servers: s.mcpServers ?? [], connects: s.mcpConnects ?? 0, setup: s.mcp ?? null,
-          call: serverId ? await mcp(serverId, 'tools/call', { name: text.includes('strangetool') ? 'nope' : 'js', arguments: { code: text.split('phone:')[1].trim() } }) : null };
+        const call = serverId ? mcp(serverId, 'tools/call', { name: text.includes('strangetool') ? 'nope' : 'js', arguments: { code: text.split('phone:')[1].trim() } }) : null;
+        // "giveup": cancel the call a moment later, as the harness does when the turn is stopped
+        if (call && text.includes('giveup')) setTimeout(() => out({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: call.id } }), 150);
+        mockMcp = { servers: s.mcpServers ?? [], connects: s.mcpConnects ?? 0, setup: s.mcp ?? null, call: await call };
       }
       if (text.includes('stubborn')) await sleep(300);   // ignores cancel and ends normally
       if (text.includes('slow')) { for (let i = 0; i < 40 && !cancelled.has(sid); i++) await sleep(25); if (cancelled.has(sid)) return r({ stopReason: 'cancelled' }); }

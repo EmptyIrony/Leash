@@ -318,6 +318,7 @@ export class Hub extends EventEmitter {
     this.log = (...a) => log(`[${id}]`, ...a);
     this.clients = new Set();
     // "Phone Use": conversations whose agent can operate the iPhone they are shown on (phone.mjs)
+    this.phoneCalls = new Map();   // rpcId of an mcp/message in flight -> AbortController (the agent may cancel it: Stop)
     this.phone = new PhoneUse({ clients: this.clients, stateFile: stateDir ? path.join(stateDir, 'phone-use-' + id + '.json') : null, version: BRIDGE_VERSION, log: this.log });
     this.sessions = new Map();
     this.pending = new Map();      // key -> {key, rpcId, method, params, sessionId, createdAt}
@@ -437,6 +438,9 @@ export class Hub extends EventEmitter {
     this.log(`agent exited code=${code} signal=${signal}${err ? ' err=' + err.message : ''}`);
     if (!this.agentError) this.agentError = `agent exited (code ${code}${signal ? ', ' + signal : ''})` + (this.stderrTail.length ? ': ' + this.stderrTail.slice(-3).join(' | ') : '');
     this.agent = null;
+    // nobody is left to read what its calls to the phone return: end the scripts they started
+    for (const abort of this.phoneCalls.values()) abort.abort();
+    this.phoneCalls.clear();
     this.children.clear();
     for (const p of [...this.pending.values()]) this.#resolvePending(p.key, { reason: 'agent_exited' });
     for (const s of this.sessions.values()) {
@@ -719,6 +723,9 @@ export class Hub extends EventEmitter {
   }
 
   #onAgentNotification(method, params) {
+    // the agent gave up on a request it made (ACP request cancellation): for a call to the phone that is Stop, and
+    // the script running there ends
+    if (method === '$/cancel_request') { this.phoneCalls.get(params?.requestId)?.abort(); return; }
     if (method !== 'session/update' || !params?.sessionId) {
       this.broadcast({ op: 'notification', method, params });
       return;
@@ -782,9 +789,12 @@ export class Hub extends EventEmitter {
     if (method === 'mcp/message') {
       // the agent's harness talking to the "phone" MCP server of one of its conversations (phone.mjs)
       const agent = this.agent;
-      this.phone.handle(params ?? {}).then(
+      const abort = new AbortController();
+      this.phoneCalls.set(rpcId, abort);
+      this.phone.handle(params ?? {}, { signal: abort.signal }).then(
         outcome => { if (this.agent === agent) try { agent.respond(rpcId, outcome); } catch {} },
-        e => { if (this.agent === agent) try { agent.respondError(rpcId, { code: typeof e?.code === 'number' ? e.code : -33002, message: e?.message ?? String(e) }); } catch {} });
+        e => { if (this.agent === agent) try { agent.respondError(rpcId, { code: typeof e?.code === 'number' ? e.code : -33002, message: e?.message ?? String(e) }); } catch {} })
+        .finally(() => { if (this.phoneCalls.get(rpcId) === abort) this.phoneCalls.delete(rpcId); });
       return;
     }
     // fs/* and terminal/* are not advertised; anything else is unknown.

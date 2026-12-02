@@ -58,6 +58,8 @@ export class PhoneError extends Error {
       case 'timeout': return 'The phone did not answer in time' + d + '. iOS may have suspended Leash in the background, or the script is still running in Swipt.';
       case 'unreachable': return 'Leash could not reach Swipt on the phone' + d + '. Swipt has to be running with its API on (Swipt: Developer, API, Local Network) and its loopback VPN connected, at the URL set in Leash Settings.';
       case 'auth': return 'Swipt refused the token set in Leash Settings (Phone Use)' + d + '.';
+      case 'refused': return 'Swipt refused the request' + d + '. It answers only to a Host it knows: the Swipt URL in Leash Settings has to use 127.0.0.1 as its host.';
+      case 'cancelled': return 'The call was cancelled before it reached the phone.';
       default: return 'Swipt did not give a usable answer' + d + '.';
     }
   }
@@ -146,10 +148,18 @@ export class SwiptClient {
     return h;
   }
 
-  async #exchange(method, params, timeoutMs) {
+  async #exchange(method, params, timeoutMs, signal) {
     const id = this.nextId++;
-    const res = await this.post({ body: JSON.stringify({ jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) }), headers: this.#headers() }, timeoutMs);
+    if (signal?.aborted) throw new PhoneError('cancelled');
+    // Stopped while Swipt works on it: say so (MCP's notifications/cancelled). Swipt then ends the script and answers
+    // the request, so the POST below still returns, with what it has to say about the cancelled call.
+    const cancel = () => { this.post({ body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'stopped' } }), headers: this.#headers() }, 15000).catch(() => {}); };
+    signal?.addEventListener('abort', cancel, { once: true });
+    let res;
+    try { res = await this.post({ body: JSON.stringify({ jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) }), headers: this.#headers() }, timeoutMs); }
+    finally { signal?.removeEventListener('abort', cancel); }
     if (res.status === 401) throw new PhoneError('auth', 'HTTP 401');
+    if (res.status === 403) throw new PhoneError('refused', 'HTTP 403' + (res.body ? ': ' + res.body.trim().slice(0, 200) : ''));
     if (res.status === 404 && this.sessionId) return { expired: true };
     const msg = mcpAnswer(res.headers['content-type'], res.body, id);
     if (!msg) throw new PhoneError('protocol', 'HTTP ' + res.status + (res.body ? ': ' + res.body.trim().slice(0, 200) : ''));
@@ -173,13 +183,14 @@ export class SwiptClient {
   forget() { this.sessionId = null; this.protocol = null; }
 
   /**
-   * Resolves the result of an MCP request. Swipt ends a session that sat idle for an hour (and all of them when it
-   * restarts): the request then goes out once more in a new session, whose JavaScript session starts empty.
+   * Resolves the result of an MCP request; aborting `signal` cancels it in Swipt. Swipt ends a session that sat idle
+   * for an hour (and all of them when it restarts): the request then goes out once more in a new session, whose
+   * JavaScript session starts empty.
    */
-  async request(method, params, { timeoutMs = 30000 } = {}) {
+  async request(method, params, { timeoutMs = 30000, signal = null } = {}) {
     for (let attempt = 0; ; attempt++) {
       await this.#start(Math.min(timeoutMs, 30000));
-      const r = await this.#exchange(method, params, timeoutMs);
+      const r = await this.#exchange(method, params, timeoutMs, signal);
       if (r.expired) {
         this.forget();
         if (attempt === 0) continue;
@@ -258,8 +269,9 @@ export class PhoneUse {
    * An mcp/message request of the agent. Resolves its outcome ({result} or {error}: an inner MCP answer); rejects
    * with an RpcError of the binding when the server is not one of ours. A phone that cannot be used is a tool result
    * the model reads (isError), never a failure of the server: the harness would drop its tools for the conversation.
+   * Aborting `signal` (the agent cancelled the request: Stop) ends a script that is running on the phone.
    */
-  async handle({ serverId, method, params } = {}) {
+  async handle({ serverId, method, params } = {}, { signal = null } = {}) {
     const e = this.servers.get(serverId);
     if (!e) throw new RpcError(-33001, 'no MCP server ' + serverId + ' on this connection');
     switch (method) {
@@ -269,7 +281,7 @@ export class PhoneUse {
       case 'tools/list':
         return { result: { resultType: 'complete', tools: await this.#list(e) } };
       case 'tools/call':
-        return this.#call(e, params ?? {});
+        return this.#call(e, params ?? {}, signal);
       default:
         return { error: { code: -32601, message: 'Method not found: ' + method } };
     }
@@ -288,14 +300,14 @@ export class PhoneUse {
     return this.tools ?? FALLBACK_TOOLS;
   }
 
-  async #call(e, params) {
+  async #call(e, params, signal) {
     const name = params.name;
     const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
     if (!(this.tools ?? FALLBACK_TOOLS).some(t => t.name === name)) return { error: { code: -32602, message: 'Unknown tool: ' + name } };
     const own = Number(args.timeoutMs);
     const timeoutMs = own > 0 ? own + CALL_SLACK_MS : CALL_TIMEOUT_MS;
     try {
-      const r = await e.swipt.request('tools/call', { name, arguments: args }, { timeoutMs });
+      const r = await e.swipt.request('tools/call', { name, arguments: args }, { timeoutMs, signal });
       if (!Array.isArray(r?.content)) return { result: text('Swipt did not answer with a tool result (' + JSON.stringify(r ?? null).slice(0, 200) + ').', true) };
       return { result: { resultType: 'complete', content: r.content, ...(r.structuredContent !== undefined ? { structuredContent: r.structuredContent } : {}), isError: r.isError === true } };
     } catch (err) {

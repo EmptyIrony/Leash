@@ -17,7 +17,7 @@ const SWIPT_TOKEN = 'swipt-secret';
 
 /** Swipt's MCP endpoint as far as the bridge uses it: sessions, a bearer token, answers as JSON or as an event stream. */
 async function fakeSwipt() {
-  const state = { inits: 0, sessions: new Set(), calls: [], seen: [] };
+  const state = { inits: 0, sessions: new Set(), calls: [], seen: [], hanging: new Map() };
   const sse = (res, messages, headers = {}) => { res.writeHead(200, { 'content-type': 'text/event-stream', ...headers }); res.end(messages.map(m => 'event: message\ndata: ' + JSON.stringify(m) + '\n\n').join('')); };
   const srv = http.createServer(async (req, res) => {
     let body = ''; for await (const c of req) body += c;
@@ -32,6 +32,12 @@ async function fakeSwipt() {
     }
     if (!state.sessions.has(sid)) { res.writeHead(404); res.end('session not found\n'); return; }
     if (m.method === 'notifications/initialized') { res.writeHead(202); res.end(); return; }
+    if (m.method === 'notifications/cancelled') {
+      // the script ends, and the call it belonged to is answered
+      const waiting = state.hanging.get(m.params.requestId); state.hanging.delete(m.params.requestId);
+      if (waiting) sse(waiting, [{ jsonrpc: '2.0', id: m.params.requestId, result: { content: [{ type: 'text', text: 'the call was cancelled' }], isError: true } }]);
+      res.writeHead(202); res.end(); return;
+    }
     if (m.method === 'tools/list') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { tools: [
@@ -43,7 +49,7 @@ async function fakeSwipt() {
     if (m.method === 'tools/call') {
       const code = String(m.params.arguments?.code ?? '');
       state.calls.push({ sid, name: m.params.name, code });
-      if (code.includes('hang')) return;   // a script that never ends
+      if (code.includes('hang')) { state.hanging.set(m.id, res); return; }   // a script that never ends by itself
       const result = code.includes('boom') ? { content: [{ type: 'text', text: 'ReferenceError: boom' }], isError: true }
         : code.includes('shot') ? { content: [{ type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png' }, { type: 'text', text: 'done' }] }
         : { content: [{ type: 'text', text: 'ran ' + code + ' in ' + sid }] };
@@ -159,6 +165,11 @@ test('a conversation with Phone Use: the agent lists Swipt\'s tools and runs js 
     // an unknown tool is the agent's mistake (an MCP error), a server it never declared a failure of the binding
     assert.equal((await phoneTurn(phone, ns.sessionId, 'a', 'strangetool ')).call.error.code, -32602);
     assert.equal((await phoneTurn(phone, ns.sessionId, 'b', 'strayserver ')).call.rpcError.code, -33001);
+    // Stop: the agent cancels its request, the script on the phone is ended, and Swipt's word on it is the result
+    const stopped = await phoneTurn(phone, ns.sessionId, 'hang forever', 'giveup ');
+    assert.equal(stopped.call.result.isError, true); assert.equal(textOf(stopped.call), 'the call was cancelled');
+    assert.equal(swipt.state.seen.at(-1).method, 'notifications/cancelled');
+    assert.equal(t.hub.phoneCalls.size, 0);
     // the conversation says so, here and on other devices
     assert.equal((await mac.call('bridge/attach', { sessionId: ns.sessionId })).phoneUse, true);
     const plain = await mac.call('session/new', { cwd: t.home });
@@ -263,5 +274,13 @@ test('SwiptClient: one handshake for requests that start together; a time limit 
     assert.equal(swipt.state.inits, 1);
     await assert.rejects(c.request('tools/call', { name: 'js', arguments: { code: 'hang' } }, { timeoutMs: 150 }), e => e instanceof PhoneError && e.kind === 'timeout');
     await assert.rejects(c.request('nope/nothing', {}), e => e instanceof PhoneError && e.kind === 'protocol' && /Method not found/.test(e.message));
+    // Swipt answers only to a Host it knows (403): the text names the fix
+    const refused = new SwiptClient({ post: async () => ({ status: 403, headers: { 'content-type': 'text/plain' }, body: 'Forbidden: invalid Host header "example:1"\n' }) });
+    await assert.rejects(refused.request('tools/list', {}), e => e.kind === 'refused' && /invalid Host header/.test(e.detail) && /127\.0\.0\.1/.test(e.text()));
+    // already cancelled: nothing is sent
+    const gone = new AbortController(); gone.abort();
+    const calls = swipt.state.calls.length;
+    await assert.rejects(c.request('tools/call', { name: 'js', arguments: { code: 'never' } }, { signal: gone.signal }), e => e.kind === 'cancelled');
+    assert.equal(swipt.state.calls.length, calls);
   } finally { swipt.close(); }
 });
