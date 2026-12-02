@@ -57,6 +57,8 @@ test('operate hands back whatever is not a clear, safe tap', async () => {
   assert.match(r.why, /risky/); assert.equal(r.options[0].risky, true);
   r = await run([screen('S', [{ label: 'Airplane Mode', toggle: true, on: false, y: 0 }])], { 'Airplane Mode': 0.95 });
   assert.match(r.why, /turn on the switch "Airplane Mode".*never flipped/);
+  r = await run([screen('S', [{ label: 'None', choice: true, y: 0 }, { label: 'Screenshot', choice: true, selected: true, y: 1 }])], { None: 0.95 });
+  assert.match(r.why, /choose "None".*changes a setting/);
   r = await run([screen('S', [{ label: 'Search', field: true, y: 0 }])], { Search: 0.95 });
   assert.match(r.why, /typing into "Search"/);
   r = await run([screen('S', ['A']), screen('S', ['A'], { unchanged: true })], { A: 0.95 });
@@ -88,6 +90,18 @@ test('operate: a failed Jev call is an error, never a no; Stop ends the loop; th
   await operate({ goal: 'other' }, { js: phone([screen('T', ['B'])]).js, jev: JEV, memory, fetchImpl: k.fetchImpl });
   assert.deepEqual(k.asked[0].state.steps_done, ['none yet']);
   assert.equal((await operate({ goal: ' ' }, { js: phone([]).js, jev: JEV, memory: {} })).status, 'refused');
+});
+
+test('operate types the search words first, then picks from what they found', async () => {
+  const p = phone([screen('Settings', ['General', { label: 'Search', field: true, y: 0 }]), screen('Settings', ['Back Tap', 'Cancel']), screen('Back Tap', ['Double Tap'])]);
+  const j = jev({ yes: { 'Back Tap': 0.95 }, arrived: t => t === 'Back Tap' ? 0.9 : 0.02 });
+  const r = await operate({ goal: 'Open Back Tap', search: 'Back Tap' }, { js: p.js, jev: JEV, memory: {}, fetchImpl: j.fetchImpl });
+  assert.equal(r.status, 'done');
+  assert.deepEqual(p.steps[1], { search: { tap: 1, text: 'Back Tap' }, first: false });
+  const none = await operate({ goal: 'g', search: 'x' }, { js: phone([screen('S', ['A'])]).js, jev: JEV, memory: {}, fetchImpl: j.fetchImpl });
+  assert.match(none.why, /no search field/);
+  assert.equal(j.asked.length, 2);   // no Jev request for the search itself
+  assert.deepEqual(r.steps.map(s => s.action), ['search for "Back Tap"', 'tap "Back Tap"']);
 });
 
 test('operate is offered only with a TypeSafe key', () => {
