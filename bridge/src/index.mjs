@@ -204,7 +204,7 @@ const hubs = plan.agents.map(p => {
     home: a.home || os.homedir(), sessionMeta: a.sessionMeta ?? null, helper, maxListed: a.maxListed ?? 0,
     // Claude Code (reached through a helper) drops photo-first sessions from an unscoped list; see Hub.listSessions
     listPerCwd: a.listPerCwd ?? !!helper,
-    idleCloseMs: (a.idleCloseMin ?? 20) * 60000, locks, turbo: a.turbo, btw: a.btw, log,
+    idleCloseMs: (a.idleCloseMin ?? 20) * 60000, locks, turbo: a.turbo, btw: a.btw, log, stateDir: CONFIG_DIR,
     unavailable: p.ok ? null : p.hint,
     // "Restart" in the app looks again (the CLI may have been installed meanwhile)
     recheck: () => {

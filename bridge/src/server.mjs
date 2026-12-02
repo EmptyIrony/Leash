@@ -3,6 +3,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { RpcError } from './acp.mjs';
+import { relayAnswer, relayClosed } from './phone.mjs';
 
 function tokenOk(given, expected) {
   if (!given || !expected) return false;
@@ -70,6 +71,10 @@ export function createServer({ hub, token, log = console.log }) {
         client.lastSeen = client.background ? 0 : Date.now();
         return;
       }
+      // Phone Use (phone.mjs): this Leash can reach Swipt on its phone, and its answers to the POSTs it was handed.
+      // Neither says the app is on screen: it relays while another app is in front.
+      if (m.op === 'phone') { client.phoneRelay = m.available === true; return; }
+      if (m.op === 'phone_response') { relayAnswer(client, m); return; }
       seen();
       if (m.op === 'ping') { send({ op: 'pong', t: m.t ?? null }); return; }
       if (m.op === 'reply') {
@@ -88,7 +93,7 @@ export function createServer({ hub, token, log = console.log }) {
       }
       send({ op: 'error', message: 'unknown op ' + m.op });
     });
-    ws.on('close', () => { clearInterval(hb); hub.removeClient(client); log(`client #${client.id} disconnected`); });
+    ws.on('close', () => { clearInterval(hb); relayClosed(client); hub.removeClient(client); log(`client #${client.id} disconnected`); });
     ws.on('error', e => log(`client #${client.id} error: ${e.message}`));
   });
 

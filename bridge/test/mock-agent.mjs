@@ -19,6 +19,18 @@ const cancelled = new Set();
 const STEERING = process.env.MOCK_STEERING === '1';
 const busy = new Set();
 const steered = new Map(); // sessionId -> [text]
+// MOCK_MCP_ACP=1: take MCP servers the client serves over this connection ("type": "acp"), like claude-agent-acp;
+// like its harness, ask each one what it is and what tools it has while the session is set up.
+const MCP_ACP = process.env.MOCK_MCP_ACP === '1';
+const MCP_META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientInfo': { name: 'mock-harness', version: '0' }, 'io.modelcontextprotocol/clientCapabilities': {} };
+let mcpRequests = 0;
+const mcp = (serverId, method, params = {}) => ask('mcp/message', { serverId, requestId: 'mock-mcp-' + (++mcpRequests), method, params: { ...params, _meta: MCP_META } });
+async function connectMcp(s, servers) {
+  s.mcpServers = servers ?? [];
+  s.mcpConnects = (s.mcpConnects ?? 0) + 1;
+  const acp = s.mcpServers.find(x => x.type === 'acp');
+  if (acp) s.mcp = { discover: await mcp(acp.serverId, 'server/discover'), list: await mcp(acp.serverId, 'tools/list') };
+}
 
 // a pre-existing "desktop" conversation
 sessions.set('photo-1', { cwd: '/tmp/proj', title: 'Copy selection', cwdPastHead: true, updatedAt: '2026-11-23T01:00:00Z', history: [] });
@@ -33,7 +45,7 @@ async function handle(m) {
   const e = (code, message) => out({ jsonrpc: '2.0', id: m.id, error: { code, message } });
   const p = m.params || {};
   switch (m.method) {
-    case 'initialize': return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {} } }, authMethods: [], ...(STEERING ? { _meta: { steering: { supported: true } } } : {}) });
+    case 'initialize': return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {} }, ...(MCP_ACP ? { mcpCapabilities: { http: true, acp: true } } : {}) }, authMethods: [], ...(STEERING ? { _meta: { steering: { supported: true } } } : {}) });
     case '_session/steering': {
       if (!STEERING) return e(-32601, 'method not found ' + m.method);
       const text = p.prompt?.find(b => b.type === 'text')?.text ?? '';
@@ -41,7 +53,7 @@ async function handle(m) {
       steered.get(p.sessionId)?.push(text);
       return r({ outcome: 'injected' });
     }
-    case 'session/new': { const id = 's' + (++n); sessions.set(id, { cwd: p.cwd, history: [] }); return r({ sessionId: id, configOptions: configOptions() }); }
+    case 'session/new': { const id = 's' + (++n); const s = { cwd: p.cwd, history: [] }; sessions.set(id, s); await connectMcp(s, p.mcpServers); return r({ sessionId: id, configOptions: configOptions() }); }
     // like Claude Code's SDK: a session whose cwd sits past the head of its transcript (first prompt with a photo)
     // is left out of an unscoped list, but a list scoped to its directory finds it
     case 'session/list': return r({ sessions: [...sessions].filter(([, s]) => p.cwd == null ? !s.cwdPastHead : s.cwd === p.cwd)
@@ -53,6 +65,7 @@ async function handle(m) {
         return r({ configOptions: configOptions() });
       }
       const s = sessions.get(p.sessionId); if (!s) return e(-32602, 'no such session');
+      await connectMcp(s, p.mcpServers);
       const hist = s.history.slice(); s.history = [];
       for (const u of hist) update(p.sessionId, u);
       return r({ configOptions: configOptions() });
@@ -108,12 +121,20 @@ async function prompt(m, p, r) {
         // "bgend": that background subagent finishes a moment after the prompt returned
         if (text.includes('bgend')) setTimeout(() => update(sid, { sessionUpdate: 'subagent_update', sessionId: c, state: { state: 'idle', stopReason: 'end_turn' } }), 300);
       }
+      // "phone: <code>": call the js tool of the session's acp MCP server, as the model would
+      let mockMcp;
+      if (text.includes('phone:')) {
+        const s = sessions.get(sid);
+        const serverId = text.includes('strayserver') ? 'not-declared' : s.mcpServers?.find(x => x.type === 'acp')?.serverId;
+        mockMcp = { servers: s.mcpServers ?? [], connects: s.mcpConnects ?? 0, setup: s.mcp ?? null,
+          call: serverId ? await mcp(serverId, 'tools/call', { name: text.includes('strangetool') ? 'nope' : 'js', arguments: { code: text.split('phone:')[1].trim() } }) : null };
+      }
       if (text.includes('stubborn')) await sleep(300);   // ignores cancel and ends normally
       if (text.includes('slow')) { for (let i = 0; i < 40 && !cancelled.has(sid); i++) await sleep(25); if (cancelled.has(sid)) return r({ stopReason: 'cancelled' }); }
       for (const s of steered.get(sid).splice(0)) update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ' steered: ' + s } });
       // what reached the agent of each picture in the prompt
       const mockImages = p.prompt?.filter(b => b.type === 'image').map(b => crypto.createHash('sha256').update(b.data ?? '').digest('hex'));
-      update(sid, { sessionUpdate: 'session_info_update', title: 'Chat: ' + text.slice(0, 20), _meta: { mockPrompt: text, ...(mockImages?.length ? { mockImages } : {}) } });
+      update(sid, { sessionUpdate: 'session_info_update', title: 'Chat: ' + text.slice(0, 20), _meta: { mockPrompt: text, ...(mockImages?.length ? { mockImages } : {}), ...(mockMcp ? { mockMcp } : {}) } });
       return r({ stopReason: 'end_turn', usage: { inputTokens: 1000, outputTokens: 40, thoughtTokens: 10, totalTokens: 1050 } });
 }
 
@@ -122,5 +143,5 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   const m = JSON.parse(line);
   if (m.method === 'session/cancel') { cancelled.add(m.params.sessionId); return; }
   if (m.method && m.id != null) { handle(m); return; }
-  if (!m.method && pendingClient.has(m.id)) { const f = pendingClient.get(m.id); pendingClient.delete(m.id); f(m.result); }
+  if (!m.method && pendingClient.has(m.id)) { const f = pendingClient.get(m.id); pendingClient.delete(m.id); f(m.error ? { rpcError: m.error } : m.result); }
 });

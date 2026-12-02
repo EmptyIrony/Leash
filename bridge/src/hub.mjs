@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { AcpProcess, RpcError } from './acp.mjs';
 import { safePath, fileUri, isSamePath } from './platform.mjs';
 import { phoneUpdate, MEDIA_CHUNK } from './media.mjs';
+import { PhoneUse } from './phone.mjs';
 
 export const BRIDGE_VERSION = '0.1.0';
 export const BRIDGE_PROTOCOL = 1;
@@ -292,7 +293,7 @@ function guessKind(name) {
 }
 
 export class Hub extends EventEmitter {
-  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, unavailable = null, recheck = null }) {
+  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, unavailable = null, recheck = null, stateDir = null }) {
     super();
     Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs });
     // The agent's command is not on this machine: the hub stays 'down' with this text as its error (no spawn, no restart
@@ -316,6 +317,8 @@ export class Hub extends EventEmitter {
     if (idleCloseMs > 0) { this.idleTimer = setInterval(() => this.closeIdleSessions(), Math.min(60000, idleCloseMs)); this.idleTimer.unref?.(); }
     this.log = (...a) => log(`[${id}]`, ...a);
     this.clients = new Set();
+    // "Phone Use": conversations whose agent can operate the iPhone they are shown on (phone.mjs)
+    this.phone = new PhoneUse({ clients: this.clients, stateFile: stateDir ? path.join(stateDir, 'phone-use-' + id + '.json') : null, version: BRIDGE_VERSION, log: this.log });
     this.sessions = new Map();
     this.pending = new Map();      // key -> {key, rpcId, method, params, sessionId, createdAt}
     this.nextKey = 1;
@@ -385,8 +388,11 @@ export class Hub extends EventEmitter {
 
   setAgentState(state) {
     this.agentState = state;
-    this.broadcast({ op: 'agent', state, error: this.agentError, info: this.agentInfo, label: this.label, home: this.home, steering: this.steers, turbo: this.turbo, btw: this.sideQuestions, cliList: this.cliList });
+    this.broadcast({ op: 'agent', state, error: this.agentError, info: this.agentInfo, label: this.label, home: this.home, steering: this.steers, turbo: this.turbo, btw: this.sideQuestions, cliList: this.cliList, phoneUse: this.phoneUse });
   }
+
+  /** The agent takes MCP servers that its client serves over the ACP connection (mcp/message): what Phone Use needs. */
+  get phoneUse() { return !!this.agentInfo?.agentCapabilities?.mcpCapabilities?.acp; }
 
   /** Merge this agent's _meta (e.g. Claude Code settings) into session/new|load|resume params. */
   withSessionMeta(params) {
@@ -588,7 +594,7 @@ export class Hub extends EventEmitter {
   broadcast(msg) { const m = { ...msg, agentId: this.id }; for (const c of this.clients) c.send(m); }
 
   agentSummary() {
-    return { id: this.id, label: this.label, state: this.agentState, error: this.agentError, info: this.agentInfo, home: this.home, steering: this.steers, turbo: this.turbo, btw: this.sideQuestions, cliList: this.cliList, quota: this.quota?.latest ?? null };
+    return { id: this.id, label: this.label, state: this.agentState, error: this.agentError, info: this.agentInfo, home: this.home, steering: this.steers, turbo: this.turbo, btw: this.sideQuestions, cliList: this.cliList, phoneUse: this.phoneUse, quota: this.quota?.latest ?? null };
   }
 
   info() {
@@ -773,6 +779,14 @@ export class Hub extends EventEmitter {
       this.emit('attention', p);
       return;
     }
+    if (method === 'mcp/message') {
+      // the agent's harness talking to the "phone" MCP server of one of its conversations (phone.mjs)
+      const agent = this.agent;
+      this.phone.handle(params ?? {}).then(
+        outcome => { if (this.agent === agent) try { agent.respond(rpcId, outcome); } catch {} },
+        e => { if (this.agent === agent) try { agent.respondError(rpcId, { code: typeof e?.code === 'number' ? e.code : -33002, message: e?.message ?? String(e) }); } catch {} });
+      return;
+    }
     // fs/* and terminal/* are not advertised; anything else is unknown.
     try { this.agent?.respondError(rpcId, { code: -32601, message: 'Method not supported by Leash bridge: ' + method }); } catch {}
   }
@@ -897,8 +911,15 @@ export class Hub extends EventEmitter {
 
   async newSession(client, params) {
     const agent = this.requireAgent();
-    const cwd = params.cwd || this.home;
-    const r = await agent.call('session/new', this.withSessionMeta({ mcpServers: [], ...params, cwd }));
+    // phoneUse: the conversation gets the "phone" MCP server (phone.mjs); the flag itself is ours, not the agent's
+    const { phoneUse, ...rest } = params;
+    const cwd = rest.cwd || this.home;
+    if (phoneUse && !this.phoneUse) throw new RpcError(-32601, this.label + ' cannot use an MCP server that Leash serves (it has no MCP over ACP)');
+    const phone = phoneUse ? this.phone.declare() : null;
+    let r;
+    try { r = await agent.call('session/new', this.withSessionMeta({ ...rest, mcpServers: [...(rest.mcpServers ?? []), ...(phone ? [phone] : [])], cwd })); }
+    catch (e) { if (phone) this.phone.drop(phone.serverId); throw e; }
+    if (phone) this.phone.bind(phone.serverId, r.sessionId);
     const s = this.#session(r.sessionId, cwd);
     s.loaded = true;
     s.configOptions = r.configOptions ?? null;
@@ -907,7 +928,7 @@ export class Hub extends EventEmitter {
     // any lock snapshot taken before now is a valid baseline for "changed elsewhere since we had it"
     if (this.locksFn) this.foreignLocks({ maxAgeMs: 60000 }).then(lk => { if (lk && s.extBaseline == null) s.extBaseline = lk.now; });
     this.broadcast({ op: 'session_created', sessionId: s.sessionId, cwd });
-    return { ...r, epoch: s.epoch, lastSeq: s.seq };
+    return { ...r, epoch: s.epoch, lastSeq: s.seq, phoneUse: !!phone };
   }
 
   async listSessions(params) {
@@ -970,10 +991,12 @@ export class Hub extends EventEmitter {
     s.resetForReload();
     // the load's replay announces them again
     for (const [id, c] of this.children) if (c.root === sessionId) this.children.delete(id);
+    // a conversation created with Phone Use keeps its "phone" server across reloads (its tools would be gone without)
+    const mcpServers = this.phoneUse ? this.phone.declarations(sessionId) : [];
     s.loading = (async () => {
       let r;
-      if (caps.loadSession) r = await agent.call('session/load', this.withSessionMeta({ sessionId, cwd: useCwd, mcpServers: [] }));
-      else if (caps.sessionCapabilities?.resume) r = await agent.call('session/resume', this.withSessionMeta({ sessionId, cwd: useCwd, mcpServers: [] }));
+      if (caps.loadSession) r = await agent.call('session/load', this.withSessionMeta({ sessionId, cwd: useCwd, mcpServers }));
+      else if (caps.sessionCapabilities?.resume) r = await agent.call('session/resume', this.withSessionMeta({ sessionId, cwd: useCwd, mcpServers }));
       else throw new RpcError(-32003, 'agent cannot load or resume sessions');
       if (this.agent !== agent) throw new RpcError(-32099, 'agent restarted during load');
       s.loaded = true;
@@ -1008,7 +1031,7 @@ export class Hub extends EventEmitter {
     return {
       sessionId, cwd: s.cwd, epoch: s.epoch, lastSeq: s.seq, reset, events,
       running: s.running, subagents: this.#subagentsRunning(s), lastStopReason: s.lastStopReason, turnStartedAt: this.#busy(s) ? s.turnStart || null : null,
-      configOptions: s.configOptions, modes: s.modes, title: s.title, autoApprove: s.autoApprove, queue: this.queueSummary(s),
+      configOptions: s.configOptions, modes: s.modes, title: s.title, autoApprove: s.autoApprove, phoneUse: this.phone.has(sessionId), queue: this.queueSummary(s),
       availableCommands: s.commands ?? null,
       pending: [...this.pending.values()].filter(p => p.sessionId === sessionId).map(p => this.pendingMsg(p)),
     };
