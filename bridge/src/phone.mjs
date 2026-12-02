@@ -27,7 +27,7 @@ const LIST_TIMEOUT_MS = 4000;
 const MAX_REMEMBERED = 500;
 
 const INSTRUCTIONS = [
-  'Controls the iPhone this conversation is shown on, through Swipt. js runs JavaScript on the phone; read js_api once for its API before the first js call.',
+  'Controls the iPhone this conversation is shown on, through Swipt. js runs JavaScript on the phone; read js_api once before the first js call (it gives what operating the phone needs; more by module).',
   'The conversation is shown by the Leash app on that same phone. Leash goes to the background while you operate other apps, and the user may be watching the screen.',
   'Never operate Leash itself: do not tap its Allow or Deny buttons, its notifications or its Live Activity, and do not type into it. Approvals are the user\'s to give.',
   'When a call says the phone is unavailable, tell the user what it said instead of calling again and again.',
@@ -46,6 +46,53 @@ export const FALLBACK_TOOLS = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
 ];
 const TOOL_KEYS = ['name', 'title', 'description', 'inputSchema', 'outputSchema', 'annotations', '_meta'];
+
+/**
+ * js_api: Swipt answers ~100 KB of declarations, over half of it standard Web types (AbortController, Event and the
+ * like) the model knows already. What the agent gets first is what operating the phone needs: the globals, the core
+ * types, accessibility, input, device and screen, with an index of the rest, which it asks for by name (modules).
+ */
+const API_FIRST = ['@swipt/api', '@swipt/api/ios/accessibility', '@swipt/api/ios/input', '@swipt/api/ios/device', '@swipt/api/ios/screen'];
+const API_NOTES = [
+  '// Notes (Leash):',
+  '// - Coordinates (input.tap, frames, points) are in points: device.info().screen gives width x height in points and',
+  '//   the scale. A screenshot shown to you may be scaled to another size: convert by its width, or better, tap the',
+  '//   point or frame of an accessibility element.',
+  '// - show(image) returns the image with the js result.',
+  '// - Standard Web APIs (fetch, setTimeout, AbortController, TextEncoder, URL, structuredClone...) exist as usual;',
+  '//   their declarations are the module "web".',
+].join('\n');
+
+/** The declarations split into the part before any module and one entry per module ("web": the Web types and globals). */
+export function apiModules(full) {
+  const starts = [...full.matchAll(/^declare (?:module "([^"]+)"|namespace (Web)\b)/gm)];
+  const modules = new Map();
+  starts.forEach((m, i) => modules.set(m[1] ?? 'web', full.slice(m.index, starts[i + 1]?.index ?? full.length).trimEnd()));
+  return { preamble: full.slice(0, starts[0]?.index ?? full.length).trimEnd(), modules };
+}
+
+/** What js_api answers: by default the first part and an index; with modules, those (a name may leave out @swipt/api/). */
+export function apiDigest(full, wanted) {
+  const { preamble, modules } = apiModules(full);
+  if (!modules.size) return full;   // not the layout this knows: all of it, as Swipt said it
+  const find = name => [name, '@swipt/api/' + name, '@swipt/api/ios/' + name].find(n => modules.has(n));
+  if (Array.isArray(wanted) && wanted.length) {
+    if (wanted.includes('all')) return full;
+    const found = [], missing = [];
+    for (const w of wanted) { const n = find(String(w)); n ? found.push(modules.get(n)) : missing.push(String(w)); }
+    if (missing.length) found.push('// Not a module: ' + missing.join(', ') + '. Modules: ' + [...modules.keys()].join(', '));
+    return found.join('\n\n');
+  }
+  const first = API_FIRST.filter(n => modules.has(n));
+  const rest = [...modules.keys()].filter(n => !first.includes(n)).map(n => '//   ' + n + ' (' + Math.round(modules.get(n).length / 1000) + ' KB)');
+  return [preamble, ...first.map(n => modules.get(n)), API_NOTES,
+    '// More modules, for js_api with modules: ["name", ...] (or ["all"]):\n' + rest.join('\n')].join('\n\n');
+}
+
+const API_INPUT = { type: 'object', additionalProperties: false, properties: { modules: { type: 'array', items: { type: 'string' },
+  description: 'Modules to declare in full, e.g. ["image"], ["ios/app-intents"], ["web"] or ["all"]. Without it: the globals, accessibility, input, device and screen, and an index of the rest.' } } };
+/** Swipt's js_api as the agent sees it: with modules. */
+const ownApi = t => t.name !== 'js_api' ? t : { ...t, description: 'TypeScript declarations of the js globals and modules: what operating the phone needs first, the rest by module', inputSchema: API_INPUT };
 
 /** Why the phone could not be used; text() is what the agent reads as the tool's result. */
 export class PhoneError extends Error {
@@ -297,7 +344,7 @@ export class PhoneUse {
         if (tools.length) this.tools = tools;
       } catch (err) { this.log('phone use: tools/list from the phone failed (' + err.message + '); using ' + (this.tools ? 'the last list' : 'the built-in list')); }
     }
-    return this.tools ?? FALLBACK_TOOLS;
+    return (this.tools ?? FALLBACK_TOOLS).map(ownApi);
   }
 
   async #call(e, params, signal) {
@@ -307,8 +354,10 @@ export class PhoneUse {
     const own = Number(args.timeoutMs);
     const timeoutMs = own > 0 ? own + CALL_SLACK_MS : CALL_TIMEOUT_MS;
     try {
-      const r = await e.swipt.request('tools/call', { name, arguments: args }, { timeoutMs, signal });
+      // js_api takes no arguments in Swipt: modules is ours
+      const r = await e.swipt.request('tools/call', { name, arguments: name === 'js_api' ? {} : args }, { timeoutMs, signal });
       if (!Array.isArray(r?.content)) return { result: text('Swipt did not answer with a tool result (' + JSON.stringify(r ?? null).slice(0, 200) + ').', true) };
+      if (name === 'js_api' && !r.isError && r.content.length === 1 && r.content[0].type === 'text') return { result: text(apiDigest(r.content[0].text, args.modules)) };
       return { result: { resultType: 'complete', content: r.content, ...(r.structuredContent !== undefined ? { structuredContent: r.structuredContent } : {}), isError: r.isError === true } };
     } catch (err) {
       this.log('phone use: ' + name + ' failed: ' + err.message);

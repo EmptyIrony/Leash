@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { Hub } from '../src/hub.mjs';
 import { createServer } from '../src/server.mjs';
-import { PhoneUse, PhoneError, SwiptClient, mcpAnswer, FALLBACK_TOOLS } from '../src/phone.mjs';
+import { PhoneUse, PhoneError, SwiptClient, mcpAnswer, FALLBACK_TOOLS, apiDigest } from '../src/phone.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TOKEN = 'test-token-123';
@@ -110,6 +110,27 @@ const textOf = call => call.result.content.map(b => b.text ?? '').join('');
 const settle = () => new Promise(r => setTimeout(r, 30));
 async function until(cond, ms = 3000) { for (const end = Date.now() + ms; !cond(); await settle()) if (Date.now() > end) throw new Error('until timeout'); }
 
+test('js_api answers what operating the phone needs first, the rest by module', () => {
+  const full = [
+    'declare const input: typeof import("@swipt/api/ios/input");\ndeclare function show(i: unknown): void;\n',
+    'declare module "@swipt/api" {\n  export type Point = [x: number, y: number];\n}\n',
+    'declare module "@swipt/api/image" {\n  export interface RasterImage {}\n}\n',
+    'declare module "@swipt/api/ios/accessibility" {\n  export function find(): void;\n}\n',
+    'declare module "@swipt/api/ios/input" {\n  export function tap(): void;\n}\n',
+    'declare module "@swipt/api/ios/app-intents" {\n  export function run(): void;\n}\n',
+    'declare namespace Web {\n  interface AbortController {}\n}\ndeclare function setTimeout(h: () => void): number;\n',
+  ].join('\n');
+  const first = apiDigest(full);
+  for (const s of ['declare function show', 'type Point', 'function find', 'function tap', 'in points']) assert.ok(first.includes(s), s);
+  for (const s of ['interface AbortController', 'function run', 'interface RasterImage']) assert.ok(!first.includes(s), s);
+  assert.match(first, /@swipt\/api\/image \(\d+ KB\)/); assert.match(first, /\n\/\/ {3}web /);
+  const some = apiDigest(full, ['image', 'ios/app-intents', 'web', 'nope']);
+  for (const s of ['interface RasterImage', 'function run', 'interface AbortController', 'declare function setTimeout', 'Not a module: nope']) assert.ok(some.includes(s), s);
+  assert.ok(!some.includes('function tap'));
+  assert.equal(apiDigest(full, ['all']), full);
+  assert.equal(apiDigest('declare const x: number;'), 'declare const x: number;');
+});
+
 test('mcpAnswer finds the answer in JSON and in an event stream, past notifications and other ids', () => {
   const answer = { jsonrpc: '2.0', id: 7, result: { ok: true } };
   assert.deepEqual(mcpAnswer('application/json', JSON.stringify(answer), 7), answer);
@@ -145,6 +166,7 @@ test('a conversation with Phone Use: the agent lists Swipt\'s tools and runs js 
     assert.match(d.instructions, /Never operate Leash itself/);
     const tools = mcp.setup.list.result.tools;
     assert.deepEqual(tools.map(x => x.name), ['js', 'js_api']);
+    assert.equal(tools[1].inputSchema.properties.modules.type, 'array');   // js_api takes modules here, not in Swipt
     assert.equal(tools[0].description, 'Run JavaScript on the fake device');
     assert.equal(tools[0].execution, undefined, 'only the fields of a tool definition pass');
     // the call ran in Swipt, in the MCP session the bridge opened for this conversation

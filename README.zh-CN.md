@@ -130,7 +130,7 @@ node src/index.mjs bark off                          # 关闭推送
 agent 的 harness ─ mcp/message（ACP）─▶ bridge ─ WebSocket ─▶ iPhone 上的 Leash ─ loopback HTTP ─▶ Swipt
 ```
 
-* agent 所在的机器不需要能访问手机：请求走 Leash 自己和 bridge 的连接，Leash 能用的地方它就能用。bridge 负责和 Swipt 说 MCP（`bridge/src/phone.mjs`）；Leash 只代发 bridge 交给它的请求并加上 Swipt 的 token，token 只存在手机上。工具就是 Swipt 自己的（`js`、`js_api`、`js_reset`）。
+* agent 所在的机器不需要能访问手机：请求走 Leash 自己和 bridge 的连接，Leash 能用的地方它就能用。bridge 负责和 Swipt 说 MCP（`bridge/src/phone.mjs`）；Leash 只代发 bridge 交给它的请求并加上 Swipt 的 token，token 只存在手机上。工具就是 Swipt 自己的（`js`、`js_api`、`js_reset`）。`js_api` 默认只返回操作手机最先需要的部分（Swipt 约 100 KB 声明里的约 15 KB：全局、accessibility、input、device、screen）和其他模块的索引，其余按名字（`modules`）取。
 * **配置**：在 Swipt 里打开 Developer › API › Local Network，保持 Swipt 和它的 loopback VPN 运行。在 Leash **设置 → 操控手机** 里填 Swipt 的 MCP URL（host 换成 `127.0.0.1`）和 token，"保存并测试"会让 Swipt 应答一次。之后 **新建对话** 里会出现开关。是否开启在创建对话时决定。
 * **Agent**：开关只对声明了 MCP over ACP（`mcpCapabilities.acp`）的 agent 显示。通过 `claude-agent-acp` 运行的 Claude Code 支持（已用 0.109.1 验证）。
 * 这类对话的回合进行期间，Leash 会让自己在后台保持运行，因为它此时在 agent 操作的 App 后面。**设置 → 后台操控手机** 里每种保活方式各有一个开关：continued processing task（`BGContinuedProcessingTask`，会显示在系统的实时活动里；默认开）、"后台更新"用的静音音频（默认开）、最低精度的定位更新（默认关；需要"使用期间"定位权限，不读取位置）。后台任务和定位只能在 Leash 处于前台时启动，也就是发起回合的时候。按停止会结束手机上正在运行的脚本。
