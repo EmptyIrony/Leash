@@ -20,6 +20,8 @@ export const OPERATE_TOOL = {
 };
 
 const MAX_STEPS = 12, HARD_MAX = 30;
+/** The runner-up has to be this far behind: a close call (0.77 against 0.63) is a guess, and a wrong turn costs more than asking. */
+const MARGIN = 0.2;
 const SAME_GOAL_MS = 10 * 60 * 1000;
 
 /** Runs on the phone, inside Swipt's js session: the last action, a settled screen, and what can be done on it. */
@@ -149,7 +151,7 @@ export async function operate({ goal, maxSteps }, { js, jev, memory, signal = nu
     if (arrived >= YES) return finish('done', 'the goal looks achieved (p ' + arrived.toFixed(2) + ')', { jevMs });
     const best = ranked[0];
     if (best.p < YES) return finish('need_help', 'no action is a clear next step', { options, arrived: Math.round(arrived * 100) / 100 });
-    if (ranked[1] && ranked[1].p >= YES) return finish('need_help', 'more than one action looks right: "' + best.a.what + '" and "' + ranked[1].a.what + '"', { options });
+    if (ranked[1] && ranked[1].p > best.p - MARGIN) return finish('need_help', 'more than one action looks right: "' + best.a.what + '" and "' + ranked[1].a.what + '"', { options });
     if (best.a.toggle) return finish('need_help', 'the next step is to ' + best.a.what + ', which is yours to do (switches are never flipped here)', { options });
     if (best.a.risky) return finish('need_help', 'the next step looks like "' + best.a.label + '", which is yours to decide (risky)', { options });
     if (best.a.disabled) return finish('need_help', '"' + best.a.label + '" is the next step but it is disabled', { options });

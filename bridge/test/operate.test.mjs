@@ -51,6 +51,8 @@ test('operate hands back whatever is not a clear, safe tap', async () => {
   assert.equal(r.status, 'need_help'); assert.match(r.why, /no action is a clear/); assert.equal(r.options[0].action, 'tap "A"');
   r = await run([screen('S', ['A', 'B'])], { A: 0.9, B: 0.8 });
   assert.match(r.why, /more than one action/);
+  r = await run([screen('S', ['A', 'B'])], { A: 0.77, B: 0.63 });   // a close call, though only one passes 0.7
+  assert.match(r.why, /more than one action/);
   r = await run([screen('S', [{ label: 'Delete Account', risky: true, y: 0 }])], { 'Delete Account': 0.95 });
   assert.match(r.why, /risky/); assert.equal(r.options[0].risky, true);
   r = await run([screen('S', [{ label: 'Airplane Mode', toggle: true, on: false, y: 0 }])], { 'Airplane Mode': 0.95 });
