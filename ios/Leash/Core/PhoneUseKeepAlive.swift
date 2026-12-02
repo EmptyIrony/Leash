@@ -138,6 +138,7 @@ final class BackgroundLocation: NSObject, CLLocationManagerDelegate {
     }
 
     func set(_ on: Bool) {
+        guard on || isOn || isRunning else { return }   // never asked for: no location manager at all
         isOn = on
         refresh()
     }
@@ -160,7 +161,7 @@ final class BackgroundLocation: NSObject, CLLocationManagerDelegate {
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        Task { @MainActor in self.refresh() }
+        Task { @MainActor in if self.isOn || self.isRunning { self.refresh() } }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {}
