@@ -167,6 +167,10 @@ if (cmd === 'bark') {
   process.exit(ok ? 0 : 1);
 }
 if (cmd === 'remove-claude') { cfg.agents = agentList().filter(a => a.id !== 'claude'); saveConfig(cfg); console.log('removed'); process.exit(0); }
+// Phone Use's operate tool: config.json "typesafe": {"key", "model"}, else TYPESAFE_API_KEY
+const { jevSettings } = await import('./jev.mjs');
+const jev = jevSettings(cfg);
+
 if (cmd !== 'serve') { console.error('usage: index.mjs [serve|doctor|pair|rotate|quota|bark [key|off|encrypt [key|off]]|add-claude [--fn f|prefix…] [--repo p --home h]|add-agy [command]|remove-claude]'); process.exit(2); }
 
 // ---------------------------------------------------------------- serve
@@ -204,7 +208,7 @@ const hubs = plan.agents.map(p => {
     home: a.home || os.homedir(), sessionMeta: a.sessionMeta ?? null, helper, maxListed: a.maxListed ?? 0,
     // Claude Code (reached through a helper) drops photo-first sessions from an unscoped list; see Hub.listSessions
     listPerCwd: a.listPerCwd ?? !!helper,
-    idleCloseMs: (a.idleCloseMin ?? 20) * 60000, locks, turbo: a.turbo, btw: a.btw, log, stateDir: CONFIG_DIR,
+    idleCloseMs: (a.idleCloseMin ?? 20) * 60000, locks, turbo: a.turbo, btw: a.btw, log, stateDir: CONFIG_DIR, jev,
     unavailable: p.ok ? null : p.hint,
     // "Restart" in the app looks again (the CLI may have been installed meanwhile)
     recheck: () => {
@@ -239,6 +243,7 @@ const server = createServer({ hub: router, token: cfg.token, log });
 // Optional Bark notifications; a bad config or module error must never stop the bridge.
 try {
   const { BarkNotifier, barkSettings } = await import('./notify.mjs');
+  if (jev) log('phone use: operate on (TypeSafe ' + jev.model + ')');
   const bs = barkSettings(cfg.bark);
   if (bs) {
     const notifier = new BarkNotifier({ settings: bs, clients: () => router.clients, log });

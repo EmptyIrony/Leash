@@ -11,6 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { RpcError } from './acp.mjs';
+import { OPERATE_TOOL, operate } from './operate.mjs';
+import { JevError } from './jev.mjs';
 
 export const PHONE_SERVER = 'phone';
 /** What the harness speaks over mcp/message (the only revision of that binding). */
@@ -31,6 +33,7 @@ const INSTRUCTIONS = [
   'The conversation is shown by the Leash app on that same phone. Leash goes to the background while you operate other apps, and the user may be watching the screen.',
   'Never operate Leash itself: do not tap its Allow or Deny buttons, its notifications or its Live Activity, and do not type into it. Approvals are the user\'s to give.',
   'When a call says the phone is unavailable, tell the user what it said instead of calling again and again.',
+  'If there is an operate tool, prefer it for getting through an app (navigating, finding a page or a control): it takes many taps per call. Name the way when you know it. Do the rest with js.',
 ].join(' ');
 
 /** Swipt's tools as of its 2026-11 builds, for when the phone cannot be asked (the harness lists tools as it connects). */
@@ -256,8 +259,8 @@ const text = (t, isError = false) => ({ resultType: 'complete', content: [{ type
 /** One per hub: which conversations have the phone, and the answers to their mcp/message requests. */
 export class PhoneUse {
   /** clients: the hub's connected clients (a live Set); stateFile: where the conversations with phone use are kept. */
-  constructor({ clients, stateFile = null, version = '0', log = () => {} }) {
-    Object.assign(this, { clients, stateFile, version, log });
+  constructor({ clients, stateFile = null, version = '0', log = () => {}, jev = null, fetchImpl = undefined }) {
+    Object.assign(this, { clients, stateFile, version, log, jev, fetchImpl });
     this.servers = new Map();     // serverId -> {sessionId, swipt}
     this.bySession = new Map();   // sessionId -> serverId, oldest first (persisted)
     this.tools = null;            // Swipt's own list, once a phone gave it
@@ -269,7 +272,7 @@ export class PhoneUse {
   #server(serverId, sessionId = null) {
     let e = this.servers.get(serverId);
     if (!e) {
-      e = { sessionId, swipt: new SwiptClient({ version: this.version, post: (req, timeoutMs) => relayPost(relayClient(this.clients), req, timeoutMs) }) };
+      e = { sessionId, operate: {}, swipt: new SwiptClient({ version: this.version, post: (req, timeoutMs) => relayPost(relayClient(this.clients), req, timeoutMs) }) };
       this.servers.set(serverId, e);
     }
     return e;
@@ -344,12 +347,14 @@ export class PhoneUse {
         if (tools.length) this.tools = tools;
       } catch (err) { this.log('phone use: tools/list from the phone failed (' + err.message + '); using ' + (this.tools ? 'the last list' : 'the built-in list')); }
     }
-    return (this.tools ?? FALLBACK_TOOLS).map(ownApi);
+    // operate is the bridge's own (operate.mjs): only with a TypeSafe key in the bridge config
+    return [...(this.tools ?? FALLBACK_TOOLS).map(ownApi), ...(this.jev ? [OPERATE_TOOL] : [])];
   }
 
   async #call(e, params, signal) {
     const name = params.name;
     const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+    if (name === 'operate' && this.jev) return this.#operate(e, args, signal);
     if (!(this.tools ?? FALLBACK_TOOLS).some(t => t.name === name)) return { error: { code: -32602, message: 'Unknown tool: ' + name } };
     const own = Number(args.timeoutMs);
     const timeoutMs = own > 0 ? own + CALL_SLACK_MS : CALL_TIMEOUT_MS;
@@ -364,4 +369,26 @@ export class PhoneUse {
       return { result: text(err instanceof PhoneError ? err.text() : 'The phone could not be used: ' + err.message, true) };
     }
   }
+
+  /** operate: the loop runs here, each step one js call on the phone and one Jev request. */
+  async #operate(e, args, signal) {
+    const js = async (code, timeoutMs) => {
+      const r = await e.swipt.request('tools/call', { name: 'js', arguments: { code, timeoutMs } }, { timeoutMs: timeoutMs + CALL_SLACK_MS, signal });
+      const t = (r?.content ?? []).map(b => b.text ?? '').join('');
+      if (r?.isError) throw new PhoneError('protocol', 'the step script failed on the phone: ' + t.slice(0, 300));
+      return t;
+    };
+    const started = Date.now();
+    try {
+      const r = await operate(args, { js, jev: this.jev, memory: e.operate, signal, fetchImpl: this.fetchImpl, log: s => this.log('phone use: ' + s.slice(0, 300)) });
+      this.log('phone use: operate ' + r.status + ' after ' + r.steps.length + ' steps, ' + (Date.now() - started) + ' ms (' + r.why + ')');
+      return { result: text(JSON.stringify({ ...r, ms: Date.now() - started }, null, 1)) };
+    } catch (err) {
+      this.log('phone use: operate failed: ' + err.message);
+      if (err instanceof PhoneError) return { result: text(err.text(), true) };
+      if (err instanceof JevError) return { result: text(err.message + '. operate did not act on it; carry on with js.', true) };
+      return { result: text('operate failed: ' + err.message, true) };
+    }
+  }
 }
+

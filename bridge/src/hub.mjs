@@ -293,7 +293,7 @@ function guessKind(name) {
 }
 
 export class Hub extends EventEmitter {
-  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, unavailable = null, recheck = null, stateDir = null }) {
+  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, unavailable = null, recheck = null, stateDir = null, jev = null }) {
     super();
     Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs });
     // The agent's command is not on this machine: the hub stays 'down' with this text as its error (no spawn, no restart
@@ -319,7 +319,7 @@ export class Hub extends EventEmitter {
     this.clients = new Set();
     // "Phone Use": conversations whose agent can operate the iPhone they are shown on (phone.mjs)
     this.phoneCalls = new Map();   // rpcId of an mcp/message in flight -> AbortController (the agent may cancel it: Stop)
-    this.phone = new PhoneUse({ clients: this.clients, stateFile: stateDir ? path.join(stateDir, 'phone-use-' + id + '.json') : null, version: BRIDGE_VERSION, log: this.log });
+    this.phone = new PhoneUse({ clients: this.clients, stateFile: stateDir ? path.join(stateDir, 'phone-use-' + id + '.json') : null, version: BRIDGE_VERSION, log: this.log, jev });
     this.sessions = new Map();
     this.pending = new Map();      // key -> {key, rpcId, method, params, sessionId, createdAt}
     this.nextKey = 1;
