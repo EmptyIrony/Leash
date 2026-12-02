@@ -122,6 +122,20 @@ node src/index.mjs bark off                          # 关闭推送
 * **iOS 编译**：执行 `cd tailnet && ./build-ios.sh`（需 Go 1.27+ 与 Xcode）生成 `ios/Frameworks/Tailnet.xcframework`（已 git 忽略）。
 * **Android 编译**：检测到 NDK `27.2.12479018` 时由 `:tailnet` 自动编译（可用 `-Ptailnet=on|off` 强制开关；在 macOS/Linux 构建需将对应 Go 安装包补全到 `android/tailnet/build.gradle.kts` 的 `goArchives`）。
 
+### 操控手机（iPhone，配合 Swipt）
+
+新建对话时打开 **操控手机**，这个对话的 agent 就会多出一个名为 `phone` 的 MCP server：它可以通过同一台手机上运行的 [Swipt](https://swipt.io) 查看并操作显示这个对话的 iPhone。
+
+```
+agent 的 harness ─ mcp/message（ACP）─▶ bridge ─ WebSocket ─▶ iPhone 上的 Leash ─ loopback HTTP ─▶ Swipt
+```
+
+* agent 所在的机器不需要能访问手机：请求走 Leash 自己和 bridge 的连接，Leash 能用的地方它就能用。bridge 负责和 Swipt 说 MCP（`bridge/src/phone.mjs`）；Leash 只代发 bridge 交给它的请求并加上 Swipt 的 token，token 只存在手机上。工具就是 Swipt 自己的（`js`、`js_api`、`js_reset`）。
+* **配置**：在 Swipt 里打开 Developer › API › Local Network，保持 Swipt 和它的 loopback VPN 运行。在 Leash **设置 → 操控手机** 里填 Swipt 的 MCP URL（host 换成 `127.0.0.1`）和 token，"保存并测试"会让 Swipt 应答一次。之后 **新建对话** 里会出现开关。是否开启在创建对话时决定。
+* **Agent**：需要支持 MCP over ACP（`mcpCapabilities.acp`），即通过 `claude-agent-acp` 运行的 Claude Code。Antigravity 不支持。
+* 这类对话的回合进行期间，Leash 会让自己在后台保持运行（和"后台更新"一样的方式），因为它此时在 agent 操作的 App 后面。
+* **agent 能点手机上的任何东西，包括 Leash 自己的"允许"按钮。** Leash 没有对此设防。请把开了操控手机的对话当作可以自己批准自己操作的对话。
+
 ---
 
 ## 测试

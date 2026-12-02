@@ -22,6 +22,8 @@ struct AgentInfo: Identifiable, Hashable {
     var btw = false
     /// Conversations can be put in Claude Code's own /resume list on its host.
     var cliList = false
+    /// Takes the "phone" MCP server the bridge serves (Phone Use): the agent can operate the iPhone.
+    var phoneUse = false
     var isReady: Bool { state == "ready" }
 }
 
@@ -135,6 +137,11 @@ final class AppModel {
     @ObservationIgnored var turnStarts: [String: Date] = [:]
     @ObservationIgnored private(set) var liveActivity: LiveActivityController!
     @ObservationIgnored var backgroundJobs = 0
+    /// what the Live Activity asked of keepRunning; a Phone Use turn asks for the same on its own (syncKeepRunning)
+    @ObservationIgnored var liveActivityKeepsRunning = false
+    /// Conversations started with Phone Use (the bridge says so on create and attach), kept across launches: while
+    /// one runs a turn, Leash keeps itself running behind the app the agent operates.
+    @ObservationIgnored private(set) var phoneUseSessions: Set<String> = [] { didSet { UserDefaults.standard.set(Array(phoneUseSessions), forKey: "phoneUseSessions") } }
     /// keeps the app running in the background while the Live Activity follows a turn
     @ObservationIgnored let backgroundAudio = BackgroundAudio()
     var notifier: LocalNotifier { .shared }
@@ -153,6 +160,27 @@ final class AppModel {
     func hasTurbo(_ agentId: String) -> Bool { agent(agentId)?.turbo ?? false }
     func asksSideQuestions(_ agentId: String) -> Bool { agent(agentId)?.btw ?? false }
     func hasCliList(_ agentId: String) -> Bool { agent(agentId)?.cliList ?? false }
+    /// A new conversation can have Phone Use: the agent takes it, and this is an iPhone with Swipt set up (Settings).
+    func offersPhoneUse(_ agentId: String) -> Bool {
+        #if os(iOS)
+        return PhoneUse.isSetUp && (agent(agentId)?.phoneUse ?? false)
+        #else
+        return false
+        #endif
+    }
+
+    func notePhoneUse(_ sessionId: String, _ on: Bool) {
+        guard phoneUseSessions.contains(sessionId) != on else { return }
+        if on { phoneUseSessions.insert(sessionId) } else { phoneUseSessions.remove(sessionId) }
+        phoneUseChanged()
+    }
+
+    /// A Phone Use turn began or ended, or what counts as one changed: see syncKeepRunning (iPhone only).
+    private func phoneUseChanged() {
+        #if os(iOS)
+        syncKeepRunning()
+        #endif
+    }
     func agentLabel(_ id: String) -> String { agent(id)?.label ?? (id == "claude" ? "Claude Code" : "Antigravity") }
 
     init() {
@@ -165,6 +193,7 @@ final class AppModel {
         drafts = d.dictionary(forKey: "drafts") as? [String: String] ?? [:]
         lastSeen = d.dictionary(forKey: "lastSeen") as? [String: Date] ?? [:]
         markedUnread = Set(d.stringArray(forKey: "markedUnread") ?? [])
+        phoneUseSessions = Set(d.stringArray(forKey: "phoneUseSessions") ?? [])
         if let since = d.object(forKey: "unreadSince") as? Date { unreadSince = since } else { d.set(unreadSince, forKey: "unreadSince") }
         link.onState = { [weak self] s in
             guard let self else { return }
@@ -247,6 +276,10 @@ final class AppModel {
 
     // MARK: inbound
     private func handle(_ m: JSON) {
+        #if os(iOS)
+        // Phone Use: an MCP request for Swipt, which the bridge cannot reach itself (PhoneUse.swift)
+        if m["op"]?.string == "phone_request" { relayToSwipt(m); return }
+        #endif
         switch m["op"]?.string {
         case "ready":
             applyAgent(m["agent"])
@@ -259,6 +292,10 @@ final class AppModel {
             running = Set((m["running"]?.array ?? []).compactMap { $0.string })
             turnStarts = turnStarts.filter { running.contains($0.key) }
             liveActivity.reconcile()
+            #if os(iOS)
+            announcePhoneUse()
+            #endif
+            phoneUseChanged()
             Task { await refreshSessions() }
             Task { await refreshQuota() }
             for s in stores.values where s.attached { Task { await attach(s) } }
@@ -274,6 +311,7 @@ final class AppModel {
                 agents[i].turbo = m["turbo"]?.bool ?? false
                 agents[i].btw = m["btw"]?.bool ?? false
                 agents[i].cliList = m["cliList"]?.bool ?? false
+                agents[i].phoneUse = m["phoneUse"]?.bool ?? false
             }
             if m["agentId"]?.string == nil || m["agentId"]?.string == "agy" { applyAgent(m) }
             if agentState == "ready" {
@@ -304,6 +342,7 @@ final class AppModel {
             let wasBusy = running.contains(sid)
             let began = turnStarts[sid] ?? stores[sid]?.turnStartedAt
             if isBusy { running.insert(sid) } else { running.remove(sid) }
+            if phoneUseSessions.contains(sid) { phoneUseChanged() }
             if wasBusy && !isBusy && !sceneActive {
                 turnEndedOffScreen(sid, agent: m["agentId"]?.string, stopReason: m["stopReason"]?.string, began: began)
             }
@@ -376,7 +415,8 @@ final class AppModel {
                          steering: a["steering"]?.bool ?? false,
                          turbo: a["turbo"]?.bool ?? false,
                          btw: a["btw"]?.bool ?? false,
-                         cliList: a["cliList"]?.bool ?? false)
+                         cliList: a["cliList"]?.bool ?? false,
+                         phoneUse: a["phoneUse"]?.bool ?? false)
     }
 
     private func applyAgent(_ a: JSON?) {
@@ -552,6 +592,8 @@ final class AppModel {
             s.setModes(r["modes"])
             s.setCommands(r["availableCommands"])
             s.autoApprove = r["autoApprove"]?.bool ?? false
+            notePhoneUse(s.sessionId, r["phoneUse"]?.bool ?? false)
+            if phoneUseSessions.contains(s.sessionId) { phoneUseChanged() }
             s.queued = QueuedMessage.list(r["queue"])
             for p in r["pending"]?.array ?? [] { addPending(p, notify: false) }
             s.attached = true
@@ -611,9 +653,13 @@ final class AppModel {
         Task { _ = try? await link.call("bridge/detach", ["sessionId": .string(s.sessionId), "agent": .string(s.agent)]) }
     }
 
-    func newSession(cwd: String, agent: String = "agy") async throws -> String {
-        let r = try await link.call("session/new", ["cwd": .string(cwd), "agent": .string(agent)], timeout: 120)
+    /// `phoneUse`: the agent of this conversation can operate this iPhone (PhoneUse.swift); decided here, for good.
+    func newSession(cwd: String, agent: String = "agy", phoneUse: Bool = false) async throws -> String {
+        var params: [String: JSON] = ["cwd": .string(cwd), "agent": .string(agent)]
+        if phoneUse { params["phoneUse"] = .bool(true) }
+        let r = try await link.call("session/new", .object(params), timeout: 120)
         guard let id = r["sessionId"]?.string else { throw BridgeError(code: -3, message: "agent returned no session id") }
+        if r["phoneUse"]?.bool == true { notePhoneUse(id, true) }
         let s = store(for: id)
         s.cwd = cwd
         s.agent = agent

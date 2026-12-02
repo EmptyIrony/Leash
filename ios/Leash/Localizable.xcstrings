@@ -1532,6 +1532,16 @@
         }
       }
     },
+    "Enter an http:// URL" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入 http:// 开头的 URL"
+          }
+        }
+      }
+    },
     "Error" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1876,6 +1886,16 @@
         }
       }
     },
+    "Lets an agent see and operate this iPhone through Swipt, in conversations you start with Phone Use on. In Swipt, turn on Developer › API › Local Network, then enter its MCP URL here with 127.0.0.1 as the host, and its token. Swipt and its loopback VPN must be running. An agent that operates the phone could also tap Allow in Leash, so treat such a conversation as one that approves its own actions." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "让 agent 通过 Swipt 查看并操作这台 iPhone，仅限新建时打开了“操控手机”的对话。在 Swipt 里打开 Developer › API › Local Network，把它的 MCP URL（host 换成 127.0.0.1）和 token 填到这里。Swipt 和它的 loopback VPN 需要保持运行。能操作手机的 agent 也点得到 Leash 里的“允许”，所以这类对话等同于让它自己批准自己的操作。"
+          }
+        }
+      }
+    },
     "Live Activity" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2115,6 +2135,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有收到回答。"
+          }
+        }
+      }
+    },
+    "No answer from Swipt" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Swipt 没有响应"
           }
         }
       }
@@ -2387,6 +2417,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Leash 在后台，已暂停"
+          }
+        }
+      }
+    },
+    "Phone Use" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操控手机"
           }
         }
       }
@@ -2783,6 +2823,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "运行中…"
+          }
+        }
+      }
+    },
+    "Save & check" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存并测试"
           }
         }
       }
@@ -3255,6 +3305,29 @@
         }
       }
     },
+    "Swipt answered HTTP %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Swipt 返回了 HTTP %lld"
+          }
+        }
+      }
+    },
+    "Swipt MCP URL" : {
+
+    },
+    "Swipt refused the token" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Swipt 拒绝了这个 token"
+          }
+        }
+      }
+    },
     "Switch model, %@" : {
 
     },
@@ -3324,6 +3397,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "这不是拴绳的配对二维码"
+          }
+        }
+      }
+    },
+    "The agent can see and operate this iPhone through Swipt during this conversation, also while Leash is in the background." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个对话里，agent 可以通过 Swipt 查看并操作这台 iPhone，Leash 在后台时也可以。"
           }
         }
       }

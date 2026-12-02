@@ -286,6 +286,10 @@ final class BridgeConnection: NSObject {
         }
     }
 
+    /// A frame that is neither a call nor a reply (Phone Use: whether this phone reaches Swipt, and its answers to
+    /// what the bridge asked it to post there).
+    func send(_ frame: JSON) throws { try sendRaw(frame) }
+
     /// Answer an agent -> client request (permission, elicitation).
     func reply(key: String, result: JSON) throws {
         try sendRaw(["op": "reply", "key": .string(key), "result": result])

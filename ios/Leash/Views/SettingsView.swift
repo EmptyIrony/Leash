@@ -64,6 +64,8 @@ struct SettingsView: View {
 
                 TailnetSettingsSection()
 
+                PhoneUseSettingsSection()
+
                 Section {
                     Toggle("Haptics", isOn: $haptics)
                 } header: { Text("Feedback") } footer: {

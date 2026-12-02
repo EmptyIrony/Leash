@@ -122,6 +122,20 @@ Both apps support English and Simplified Chinese (`zh-Hans`), lock indicators, m
 * **iOS build**: `cd tailnet && ./build-ios.sh` (requires Go 1.27+ and Xcode) generates `ios/Frameworks/Tailnet.xcframework` (git-ignored).
 * **Android build**: Built automatically by `:tailnet` when NDK `27.2.12479018` is present (override with `-Ptailnet=on|off`; non-Windows hosts need their Go archive added to `goArchives` in `android/tailnet/build.gradle.kts`).
 
+### Phone Use (iPhone, with Swipt)
+
+A conversation started with **Phone Use** on gives its agent an MCP server named `phone`: the agent can see and operate the iPhone the conversation is shown on, through [Swipt](https://swipt.io) running on that phone.
+
+```
+agent's harness ─ mcp/message (ACP) ─▶ bridge ─ WebSocket ─▶ Leash on the iPhone ─ HTTP on loopback ─▶ Swipt
+```
+
+* The agent's host never has to reach the phone: the requests ride Leash's own connection to the bridge, so it works wherever Leash does. The bridge speaks MCP with Swipt (`bridge/src/phone.mjs`); Leash only posts what it is handed and adds Swipt's token, which stays on the phone. The tools are Swipt's own (`js`, `js_api`, `js_reset`).
+* **Set up**: in Swipt, turn on Developer › API › Local Network and keep Swipt and its loopback VPN running. In Leash **Settings → Phone Use**, enter Swipt's MCP URL with `127.0.0.1` as the host, and its token; "Save & check" asks Swipt to answer. The toggle then shows in **New Conversation**. It is decided when the conversation is created.
+* **Agents**: needs MCP over ACP (`mcpCapabilities.acp`): Claude Code through `claude-agent-acp`. Antigravity does not offer it.
+* While such a turn runs, Leash keeps itself running in the background (as "Update in Background" does), because it is behind the app the agent operates.
+* **The agent can tap anything on the phone, Leash's own Allow button included.** Leash does not guard against that. Treat a Phone Use conversation as one that can approve its own actions.
+
 ---
 
 ## Tests

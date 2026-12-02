@@ -7,6 +7,8 @@ struct NewSessionView: View {
     @AppStorage("lastNewAgent") private var agent = "agy"
     @State private var creating: String?
     @State private var error: String?
+    /// off for every new conversation: letting an agent operate the phone is decided each time
+    @State private var phoneUse = false
 
     private var agentIds: [String] { model.agents.isEmpty ? ["agy"] : model.agents.map(\.id) }
 
@@ -43,6 +45,13 @@ struct NewSessionView: View {
                         Label(agent == "agy" ? "Browse the bridge…" : "Browse \(model.agentLabel(agent)) host…", systemImage: "folder.badge.gearshape")
                     }
                 }
+                if model.offersPhoneUse(agent) {
+                    Section {
+                        Toggle(isOn: $phoneUse) { Label("Phone Use", systemImage: "iphone") }
+                    } footer: {
+                        Text("The agent can see and operate this iPhone through Swipt during this conversation, also while Leash is in the background.")
+                    }
+                }
             }
             .navigationTitle("New Conversation")
             .inlineNavigationTitle()
@@ -75,7 +84,7 @@ struct NewSessionView: View {
         error = nil
         let a = agent
         Task {
-            do { let id = try await model.newSession(cwd: cwd, agent: a); creating = nil; Haptics.impact(.medium); onCreated(id) }
+            do { let id = try await model.newSession(cwd: cwd, agent: a, phoneUse: phoneUse && model.offersPhoneUse(a)); creating = nil; Haptics.impact(.medium); onCreated(id) }
             catch { self.error = error.localizedDescription; creating = nil; Haptics.error() }
         }
     }

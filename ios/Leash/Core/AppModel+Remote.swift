@@ -119,10 +119,19 @@ extension AppModel {
         return result
     }
 
-    /// Keep running in the background while the Live Activity follows a turn (BackgroundAudio). When that stops
-    /// with Leash in the background, the final update has just gone out: let it land under a background task, then
-    /// close the socket before iOS suspends us, as after a Live Activity button.
+    /// The Live Activity asks Leash to keep running in the background while it follows a turn.
     func keepRunning(_ on: Bool) {
+        liveActivityKeepsRunning = on
+        syncKeepRunning()
+    }
+
+    /// Keep running in the background (BackgroundAudio) while the Live Activity follows a turn, and through a turn
+    /// whose agent may operate this iPhone (Phone Use) whatever the Live Activity settings say: Leash is then behind
+    /// the app the agent works in, and a suspended Leash relays nothing. When that stops with Leash in the
+    /// background, the final update has just gone out: let it land under a background task, then close the socket
+    /// before iOS suspends us, as after a Live Activity button.
+    func syncKeepRunning() {
+        let on = liveActivityKeepsRunning || (PhoneUse.isSetUp && !running.isDisjoint(with: phoneUseSessions))
         let was = backgroundAudio.isOn
         backgroundAudio.set(on)
         guard was && !on, backgroundJobs == 0, UIApplication.shared.applicationState == .background else { return }
