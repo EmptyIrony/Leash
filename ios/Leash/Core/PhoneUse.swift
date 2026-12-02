@@ -70,6 +70,8 @@ enum PhoneUse {
         switch r["status"]?.int {
         case 200: return nil
         case 401: return String(localized: "Swipt refused the token")
+        // Swipt answers only to a Host it knows: its own names, 127.0.0.1 and localhost
+        case 403: return String(localized: "Swipt refused this address. Use 127.0.0.1 as the host.")
         case let status?: return String(localized: "Swipt answered HTTP \(status)")
         default: return String(localized: "No answer from Swipt")
         }

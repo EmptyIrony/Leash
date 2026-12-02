@@ -3328,6 +3328,16 @@
         }
       }
     },
+    "Swipt refused this address. Use 127.0.0.1 as the host." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Swipt 拒绝了这个地址。host 请用 127.0.0.1。"
+          }
+        }
+      }
+    },
     "Switch model, %@" : {
 
     },

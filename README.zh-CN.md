@@ -132,8 +132,8 @@ agent 的 harness ─ mcp/message（ACP）─▶ bridge ─ WebSocket ─▶ iPh
 
 * agent 所在的机器不需要能访问手机：请求走 Leash 自己和 bridge 的连接，Leash 能用的地方它就能用。bridge 负责和 Swipt 说 MCP（`bridge/src/phone.mjs`）；Leash 只代发 bridge 交给它的请求并加上 Swipt 的 token，token 只存在手机上。工具就是 Swipt 自己的（`js`、`js_api`、`js_reset`）。
 * **配置**：在 Swipt 里打开 Developer › API › Local Network，保持 Swipt 和它的 loopback VPN 运行。在 Leash **设置 → 操控手机** 里填 Swipt 的 MCP URL（host 换成 `127.0.0.1`）和 token，"保存并测试"会让 Swipt 应答一次。之后 **新建对话** 里会出现开关。是否开启在创建对话时决定。
-* **Agent**：需要支持 MCP over ACP（`mcpCapabilities.acp`），即通过 `claude-agent-acp` 运行的 Claude Code。Antigravity 不支持。
-* 这类对话的回合进行期间，Leash 会让自己在后台保持运行（和"后台更新"一样的方式），因为它此时在 agent 操作的 App 后面。
+* **Agent**：开关只对声明了 MCP over ACP（`mcpCapabilities.acp`）的 agent 显示。通过 `claude-agent-acp` 运行的 Claude Code 支持（已用 0.109.1 验证）。
+* 这类对话的回合进行期间，Leash 会让自己在后台保持运行（和"后台更新"一样的方式），因为它此时在 agent 操作的 App 后面。按停止会结束手机上正在运行的脚本。
 * **agent 能点手机上的任何东西，包括 Leash 自己的"允许"按钮。** Leash 没有对此设防。请把开了操控手机的对话当作可以自己批准自己操作的对话。
 
 ---

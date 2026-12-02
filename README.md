@@ -132,8 +132,8 @@ agent's harness ─ mcp/message (ACP) ─▶ bridge ─ WebSocket ─▶ Leash o
 
 * The agent's host never has to reach the phone: the requests ride Leash's own connection to the bridge, so it works wherever Leash does. The bridge speaks MCP with Swipt (`bridge/src/phone.mjs`); Leash only posts what it is handed and adds Swipt's token, which stays on the phone. The tools are Swipt's own (`js`, `js_api`, `js_reset`).
 * **Set up**: in Swipt, turn on Developer › API › Local Network and keep Swipt and its loopback VPN running. In Leash **Settings → Phone Use**, enter Swipt's MCP URL with `127.0.0.1` as the host, and its token; "Save & check" asks Swipt to answer. The toggle then shows in **New Conversation**. It is decided when the conversation is created.
-* **Agents**: needs MCP over ACP (`mcpCapabilities.acp`): Claude Code through `claude-agent-acp`. Antigravity does not offer it.
-* While such a turn runs, Leash keeps itself running in the background (as "Update in Background" does), because it is behind the app the agent operates.
+* **Agents**: the toggle shows for an agent that advertises MCP over ACP (`mcpCapabilities.acp`). Claude Code through `claude-agent-acp` does; checked with 0.109.1.
+* While such a turn runs, Leash keeps itself running in the background (as "Update in Background" does), because it is behind the app the agent operates. Stop ends a script that is running on the phone.
 * **The agent can tap anything on the phone, Leash's own Allow button included.** Leash does not guard against that. Treat a Phone Use conversation as one that can approve its own actions.
 
 ---
