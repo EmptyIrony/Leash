@@ -64,7 +64,7 @@ enum SampleTeam {
         b.log("39", .agent("agy", text: "二阶段的粒子贴图还没给，先停在这里。", work: nil, note: false), at: ago(70), key: "39a")
         b.log("43", .event("claude", "开了 PR #43，交给 Codex 审核"), at: ago(3), key: "43a")
         b.log("47", .agent("codex", text: "每日 review：1) 存档写入没加锁；2) 日志里有 token；3) 战斗计时器在后台不暂停。", work: nil, note: false), at: ago(20), key: "47a")
-        b.mergedToday = 2
+        b.doneToday = 2
         b.updatedAt = ago(0.5)
         return b
     }
@@ -100,7 +100,7 @@ enum SampleTeam {
         Step(after: 7) { b, now in
             b.log("46", .event("codex", "审核通过并合并了 #46"))
             b.edit("46") { $0.merged = true }
-            b.mergedToday += 1
+            b.doneToday += 1
             b.states["codex"] = .nextRun(Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: now.addingTimeInterval(86_400)) ?? now)
         },
     ]

@@ -40,6 +40,8 @@ struct SessionSummary: Identifiable, Hashable {
     /// how the bridge's last turn here ended, and when (newer bridges; the Live Activity fills in a turn it missed)
     var lastStopReason: String? = nil
     var turnEndedAt: Date? = nil
+    /// The Team thread it belongs to (its title), when it is one agent's conversation in a thread.
+    var thread: String? = nil
 
     var displayTitle: String {
         if let t = title, !t.isEmpty { return t }
@@ -63,6 +65,8 @@ struct PendingRequest: Identifiable, Hashable {
     let sessionId: String?
     let params: JSON
     var subagent: SubagentRef?
+    /// when the agent asked (newer bridges)
+    var createdAt: Date? = nil
     var id: String { key }
     var isPermission: Bool { method == "session/request_permission" }
     var toolTitle: String { params["toolCall"]?["title"]?.string ?? params["message"]?.string ?? String(localized: "Needs your input") }
@@ -122,6 +126,9 @@ final class AppModel {
     /// the conversation currently on screen (set by ChatView)
     @ObservationIgnored var visibleSessionId: String?
     var agents: [AgentInfo] = []
+    /// The bridge keeps Team threads (team.mjs) and this is its latest board ({op: "team"}); the Mac's Team view draws it.
+    var teamSupported = false
+    var teamBoard: JSON?
     var quotas: [String: QuotaInfo] = [:]
     var quotaErrors: [String: String] = [:]
     /// legacy single-agent accessors (Antigravity)
@@ -294,6 +301,8 @@ final class AppModel {
             for p in m["pending"]?.array ?? [] { addPending(p, notify: false) }
             running = Set((m["running"]?.array ?? []).compactMap { $0.string })
             turnStarts = turnStarts.filter { running.contains($0.key) }
+            teamSupported = m["bridge"]?["team"]?.bool == true
+            teamBoard = m["team"]
             liveActivity.reconcile()
             #if os(iOS)
             announcePhoneUse()
@@ -374,6 +383,11 @@ final class AppModel {
             }
             if let s = stores[sid], let t = m["title"]?.string { s.title = t }
             liveActivity.setNeedsUpdate()
+        case "team":
+            let before = AppModel.threadSessions(teamBoard)
+            withAnimation(Motion.layout) { teamBoard = m["board"] }
+            // a conversation joined or left a thread: the list marks it
+            if AppModel.threadSessions(teamBoard) != before { Task { await refreshSessions() } }
         case "queue":
             if let sid = m["sessionId"]?.string, let s = stores[sid] { s.queued = QueuedMessage.list(m["items"]) }
         case "shell":
@@ -435,6 +449,7 @@ final class AppModel {
     private func addPending(_ p: JSON, notify: Bool) {
         guard let key = p["key"]?.string, let method = p["method"]?.string else { return }
         var req = PendingRequest(key: key, agentId: p["agentId"]?.string ?? String(key.split(separator: ":").first ?? "agy"), method: method, sessionId: p["sessionId"]?.string, params: p["params"] ?? .null)
+        req.createdAt = p["createdAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
         if let sub = p["subagent"], let sid = sub["sessionId"]?.string {
             req.subagent = SubagentRef(sessionId: sid, title: sub["title"]?.string, agentType: sub["description"]?.string)
         }
@@ -514,7 +529,22 @@ final class AppModel {
                               pendingCount: j["_leash"]?["pending"]?.int ?? 0,
                               lockedBy: j["_leash"]?["lockedBy"]?.string,
                               lastStopReason: j["_leash"]?["stopReason"]?.string,
-                              turnEndedAt: j["_leash"]?["turnEndedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) })
+                              turnEndedAt: j["_leash"]?["turnEndedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) },
+                              thread: j["_leash"]?["thread"]?["title"]?.string)
+    }
+
+    /// Every conversation in a Team thread ("agent session").
+    private static func threadSessions(_ board: JSON?) -> Set<String> {
+        var out = Set<String>()
+        for t in board?["threads"]?.array ?? [] {
+            for (agent, sid) in t["sessions"]?.object ?? [:] { if let sid = sid.string { out.insert(agent + " " + sid) } }
+        }
+        return out
+    }
+
+    /// A Team call (team/board, team/handOver, …); the board that follows comes as {op: "team"}.
+    func teamCall(_ method: String, _ params: [String: JSON]) async throws -> JSON {
+        try await link.call(method, .object(params))
     }
 
     /// Keeps `text` as the conversation's draft; blank text removes it.

@@ -5,15 +5,18 @@ import SwiftUI
 // issue, a review finding, a feature) that agents pass between them; whoever holds it now has it in their lane. Each
 // agent that works on a thread has its own conversation; handing a thread over has the agent that holds it write a
 // handoff note, pauses its conversation, and starts (or continues) the other one's. The shape is generic: nothing
-// here knows a forge, a label or a role. Until the bridge sends a board, it is the sample in SampleTeam.swift.
+// here knows a forge, a label or a role. The board is the bridge's (team.mjs, as AppModel.teamBoard); a bridge
+// without threads gets the sample in SampleTeam.swift.
 
 /// One agent on the team.
 struct TeamMember: Identifiable, Hashable {
     /// The bridge's agent id ("claude", "codex", "agy").
     let id: String
     var name: String
-    /// What it usually does, in the extension's words: a suggestion, never a rule.
+    /// What it usually does, in the extension's words: a suggestion, never a rule (empty: not known).
     var role: String
+    /// Where it starts a thread it is given without a folder.
+    var home: String? = nil
 }
 
 /// What an agent is doing right now.
@@ -65,6 +68,12 @@ struct TeamThread: Identifiable, Hashable {
     var participants: [String] = []
     var entries: [TeamEntry] = []
     var merged = false
+    /// Why the last hand-over or message did not go through (the thread stayed where it was).
+    var error: String? = nil
+    /// Each participant's conversation in the thread (agent id -> session id).
+    var sessions: [String: String] = [:]
+    /// Its holder is in the middle of a turn.
+    var running = false
 
     var label: String { ref.map { $0 + " " + title } ?? title }
 
@@ -88,6 +97,8 @@ struct TeamEntry: Identifiable, Hashable {
         case round(Int, String)
         /// Something that happened (a PR opened, a merge, a prompt answered).
         case event(String?, String)
+        /// Something that went wrong (a hand-over that failed).
+        case problem(String)
     }
 
     let id: String
@@ -103,6 +114,10 @@ struct TeamPrompt: Identifiable, Hashable {
     /// What it wants to do ("run npm install howler").
     var text: String
     var since: Date
+    /// The conversation it stopped in, and whether Allow/Deny answers it (an elicitation is answered there).
+    var sessionId: String? = nil
+    var conversation: String? = nil
+    var isPermission = true
 }
 
 struct TeamBoard: Hashable {
@@ -110,7 +125,7 @@ struct TeamBoard: Hashable {
     var states: [String: TeamPresence] = [:]
     var threads: [TeamThread] = []
     var prompts: [TeamPrompt] = []
-    var mergedToday = 0
+    var doneToday = 0
     var updatedAt = Date()
 
     func member(_ id: String?) -> TeamMember? { members.first { $0.id == id } }
@@ -142,22 +157,30 @@ struct TeamHandover: Identifiable, Hashable {
     var id: String { thread + ">" + to }
 }
 
-/// The Team board's model. For now it plays the sample while a Team view is on screen; every action changes only
-/// the sample. The bridge's board replaces it once extensions can send one.
+/// The Team board's model: the bridge's board when it keeps threads, the sample (played while a Team view is on screen)
+/// when it does not. Actions go to the bridge; on the sample they change only the sample.
 @Observable
 @MainActor
 final class TeamModel {
     static let shared = TeamModel()
 
-    private(set) var board: TeamBoard
-    private(set) var isSample = true
+    private var app: AppModel { .shared }
+    private var sample: TeamBoard
+
+    /// The bridge has no threads (an older one, or none connected): the board is the sample.
+    var isSample: Bool { !app.teamSupported }
+
+    var board: TeamBoard {
+        guard !isSample else { return sample }
+        return TeamModel.live(app.teamBoard, app: app)
+    }
 
     @ObservationIgnored private var script: Task<Void, Never>?
     @ObservationIgnored private var viewers = 0
     /// The sample's next scripted step (it pauses while no Team view is on screen).
     @ObservationIgnored private var nextStep = 0
 
-    init() { board = SampleTeam.board(now: Date()) }
+    init() { sample = SampleTeam.board(now: Date()) }
 
     func appeared() {
         viewers += 1
@@ -172,7 +195,7 @@ final class TeamModel {
     /// The sample from the top: its starting board, then a minute of the team at work.
     func replay() {
         script?.cancel(); script = nil
-        withAnimation(Motion.layout) { board = SampleTeam.board(now: Date()) }
+        withAnimation(Motion.layout) { sample = SampleTeam.board(now: Date()) }
         nextStep = 0
         if viewers > 0 { play() }
     }
@@ -185,8 +208,8 @@ final class TeamModel {
                 try? await Task.sleep(for: .seconds(step.after))
                 if Task.isCancelled { return }
                 withAnimation(Motion.layout) {
-                    step.apply(&self.board, Date())
-                    self.board.updatedAt = Date()
+                    step.apply(&self.sample, Date())
+                    self.sample.updatedAt = Date()
                 }
                 self.nextStep += 1
             }
@@ -194,76 +217,195 @@ final class TeamModel {
         }
     }
 
-    // MARK: Actions (on the sample: only this board changes)
+    // MARK: Actions
 
-    /// Gives a thread to another agent. If someone held it, that agent first writes a handoff note (its conversation
-    /// pauses meanwhile); then the other one picks it up with the note and your question.
-    func handOver(_ id: String, to agent: String, question: String) {
-        guard let i = index(id), board.threads[i].holder != agent, board.threads[i].handoff == nil else { return }
-        let t = board.threads[i]
+    /// Gives a thread to another agent. If someone holds it, that agent first writes a handoff note (its conversation
+    /// rests meanwhile); then the other one picks it up with the note and your question. folder: where the other agent
+    /// works, when it is on another computer and the bridge does not know yet (it throws BridgeError.needsFolder).
+    func handOver(_ id: String, to agent: String, question: String, folder: String? = nil) async throws {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isSample else { sampleHandOver(id, to: agent, question: q); return }
+        var p: [String: JSON] = ["threadId": .string(id), "to": .string(agent), "question": .string(q)]
+        if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
+        _ = try await app.teamCall("team/handOver", p)
+    }
+
+    /// Something you say in a thread, to whoever holds it.
+    func send(_ text: String, in id: String) async throws {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        guard !isSample else { sampleSend(t, in: id); return }
+        _ = try await app.teamCall("team/send", ["threadId": .string(id), "text": .string(t)])
+    }
+
+    /// A new thread: a new conversation of agent's in folder, started with text; or, with sessionId, a conversation
+    /// you already have.
+    func start(agent: String, folder: String?, text: String, sessionId: String? = nil) async throws {
+        guard !isSample else { return }
+        var p: [String: JSON] = ["agent": .string(agent), "text": .string(text)]
+        if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
+        if let sessionId { p["sessionId"] = .string(sessionId) }
+        _ = try await app.teamCall("team/start", p)
+    }
+
+    func cancelHandOver(_ id: String) async throws {
+        guard !isSample else { return }
+        _ = try await app.teamCall("team/cancelHandOver", ["threadId": .string(id)])
+    }
+
+    func markDone(_ id: String) async throws {
+        guard !isSample else {
+            withAnimation(Motion.layout) { sample.edit(id) { $0.merged = true }; sample.doneToday += 1 }
+            return
+        }
+        _ = try await app.teamCall("team/done", ["threadId": .string(id)])
+    }
+
+    /// Allow or Deny on a permission prompt (by the agent's own allow-once / reject-once option).
+    func answer(_ promptID: String, allow: Bool) {
+        guard !isSample else { sampleAnswer(promptID, allow: allow); return }
+        guard let p = app.pending[promptID] else { return }
+        let options = p.params["options"]?.array ?? []
+        let kinds = allow ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"]
+        let pick = kinds.lazy.compactMap { k in options.first { $0["kind"]?.string == k } }.first
+        app.answerPermission(p, optionId: pick?["optionId"]?.string, kind: pick?["kind"]?.string ?? "")
+    }
+
+    // MARK: The bridge's board
+
+    static func live(_ j: JSON?, app: AppModel) -> TeamBoard {
+        var b = TeamBoard()
+        guard let j else { return b }
+        let date = { (v: JSON?) in Date(timeIntervalSince1970: (v?.double ?? 0) / 1000) }
+        for m in j["members"]?.array ?? [] {
+            guard let id = m["id"]?.string else { continue }
+            b.members.append(TeamMember(id: id, name: m["label"]?.string ?? id, role: "", home: m["home"]?.string))
+            b.states[id] = m["state"]?.string != "ready" ? .offline : m["working"]?.bool == true ? .working : .idle
+        }
+        for t in j["threads"]?.array ?? [] {
+            guard let id = t["id"]?.string else { continue }
+            var th = TeamThread(id: id, ref: nil, title: t["title"]?.string ?? "", holder: t["holder"]?.string, usual: t["usual"]?.string,
+                                step: t["step"]?.string ?? "", from: t["from"]?.string, heldSince: date(t["heldSince"]),
+                                borrowedFrom: t["borrowedFrom"]?.string)
+            if let h = t["handoff"], let from = h["from"]?.string { th.handoff = .writing(from: from, question: h["question"]?.string ?? "") }
+            th.participants = (t["participants"]?.array ?? []).compactMap(\.string)
+            th.sessions = (t["sessions"]?.object ?? [:]).compactMapValues(\.string)
+            th.error = t["error"]?["text"]?.string
+            th.running = t["running"]?.bool == true
+            th.entries = (t["entries"]?.array ?? []).compactMap { e in
+                guard let eid = e["id"]?.string, let kind = entryKind(e) else { return nil }
+                return TeamEntry(id: eid, at: date(e["at"]), kind: kind)
+            }
+            b.threads.append(th)
+        }
+        // every prompt an agent is stopped on, in a thread or not
+        let threadOf = { (agent: String, sid: String?) in b.threads.first { $0.sessions[agent] == sid }?.id }
+        b.prompts = app.pending.values.sorted { $0.key < $1.key }.map { p in
+            TeamPrompt(id: p.key, agent: p.agentId, thread: threadOf(p.agentId, p.sessionId), text: p.toolTitle, since: p.createdAt ?? Date(),
+                       sessionId: p.sessionId, conversation: app.sessions.first { $0.id == p.sessionId }?.displayTitle, isPermission: p.isPermission)
+        }
+        b.doneToday = j["doneToday"]?.int ?? 0
+        b.updatedAt = date(j["updatedAt"])
+        return b
+    }
+
+    private static func entryKind(_ e: JSON) -> TeamEntry.Kind? {
+        switch e["kind"]?.string {
+        case "you": return .you(e["text"]?.string ?? "")
+        case "agent":
+            guard let a = e["agent"]?.string else { return nil }
+            var work: String?
+            if let w = e["work"], let ms = w["ms"]?.double {
+                let took = Duration.seconds(max(1, Int64(ms / 1000))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1))
+                let tools = w["tools"]?.int ?? 0
+                work = tools > 0 ? String(localized: "Worked \(took) · \(tools) tool calls") : String(localized: "Worked \(took)")
+            }
+            return .agent(a, text: e["text"]?.string ?? "", work: work, note: e["note"]?.bool == true)
+        case "handoff":
+            guard let to = e["to"]?.string else { return nil }
+            return .handoff(from: e["from"]?.string, to: to, question: e["question"]?.string ?? "")
+        case "event":
+            let text = e["text"]?.string ?? ""
+            if e["error"]?.bool == true { return .problem(text) }
+            switch text {
+            case "done": return .event(e["agent"]?.string, String(localized: "Marked as done"))
+            case "reopened": return .event(e["agent"]?.string, String(localized: "Reopened"))
+            case "stopped": return .event(e["agent"]?.string, String(localized: "Stopped"))
+            default: return .event(e["agent"]?.string, text)
+            }
+        default: return nil
+        }
+    }
+
+    // MARK: The sample (only it changes)
+
+    private func sampleHandOver(_ id: String, to agent: String, question q: String) {
+        guard let i = index(id), sample.threads[i].holder != agent, sample.threads[i].handoff == nil else { return }
+        let t = sample.threads[i]
         let source = t.holder
         withAnimation(Motion.layout) {
-            board.threads[i].entries.append(entry(.handoff(from: source, to: agent, question: q)))
-            if !t.participants.contains(agent) { board.threads[i].participants.append(agent) }
-            board.threads[i].holder = agent
-            board.threads[i].from = source
-            board.threads[i].heldSince = Date()
-            board.threads[i].ask = nil
+            sample.threads[i].entries.append(entry(.handoff(from: source, to: agent, question: q)))
+            if !t.participants.contains(agent) { sample.threads[i].participants.append(agent) }
+            sample.threads[i].holder = agent
+            sample.threads[i].from = source
+            sample.threads[i].heldSince = Date()
+            sample.threads[i].ask = nil
             if let source {
                 // home again: no longer borrowed; otherwise it stays borrowed from where its flow had it
                 let home = t.borrowedFrom ?? source
-                board.threads[i].borrowedFrom = agent == home ? nil : home
-                board.threads[i].handoff = .writing(from: source, question: q)
-                board.states[source] = .working
-                if board.states[agent] != .working { board.states[agent] = .idle }
+                sample.threads[i].borrowedFrom = agent == home ? nil : home
+                sample.threads[i].handoff = .writing(from: source, question: q)
+                sample.states[source] = .working
+                if sample.states[agent] != .working { sample.states[agent] = .idle }
             } else {
-                board.threads[i].step = q.isEmpty ? String(localized: "Picking up") : q
-                board.states[agent] = .working
+                sample.threads[i].step = q.isEmpty ? String(localized: "Picking up") : q
+                sample.states[agent] = .working
             }
-            board.updatedAt = Date()
+            sample.updatedAt = Date()
         }
-        guard let source else { return }
+        guard source != nil else { return }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(3.5))
-            guard let self, let i = self.index(id), case .writing(let from, let q)? = self.board.threads[i].handoff else { return }
+            guard let self, let i = self.index(id), case .writing(let from, let q)? = self.sample.threads[i].handoff else { return }
             withAnimation(Motion.layout) {
-                let thread = self.board.threads[i]
-                self.board.threads[i].handoff = nil
-                self.board.threads[i].entries.append(self.entry(.agent(from, text: SampleTeam.handoffNote(thread, from: from, question: q, names: self.board), work: nil, note: true)))
-                self.board.threads[i].step = q.isEmpty ? String(localized: "Picking up") : q
-                self.board.states[agent] = .working
-                self.board.states[from] = self.board.lane(from).isEmpty ? .idle : .working
-                self.board.updatedAt = Date()
+                let thread = self.sample.threads[i]
+                self.sample.threads[i].handoff = nil
+                self.sample.threads[i].entries.append(self.entry(.agent(from, text: SampleTeam.handoffNote(thread, from: from, question: q, names: self.sample), work: nil, note: true)))
+                self.sample.threads[i].step = q.isEmpty ? String(localized: "Picking up") : q
+                self.sample.states[agent] = .working
+                self.sample.states[from] = self.sample.lane(from).isEmpty ? .idle : .working
+                self.sample.updatedAt = Date()
             }
         }
     }
 
-    /// A message from you in a thread: to its holder it continues that agent's work; to anyone else it hands the
-    /// thread over, with the message as the question.
-    func send(_ text: String, in id: String, to agent: String) {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, let i = index(id) else { return }
-        guard board.threads[i].holder == agent else { handOver(id, to: agent, question: t); return }
+    private func sampleSend(_ t: String, in id: String) {
+        guard let i = index(id), let holder = sample.threads[i].holder else { return }
         withAnimation(Motion.layout) {
-            board.threads[i].entries.append(entry(.you(t)))
-            board.states[agent] = .working
-            board.updatedAt = Date()
+            sample.threads[i].entries.append(entry(.you(t)))
+            sample.states[holder] = .working
+            sample.updatedAt = Date()
         }
     }
 
-    func answer(_ promptID: String, allow: Bool) {
-        guard let p = board.prompts.first(where: { $0.id == promptID }) else { return }
+    private func sampleAnswer(_ promptID: String, allow: Bool) {
+        guard let p = sample.prompts.first(where: { $0.id == promptID }) else { return }
         withAnimation(Motion.layout) {
-            board.prompts.removeAll { $0.id == promptID }
+            sample.prompts.removeAll { $0.id == promptID }
             if let i = index(p.thread) {
-                board.threads[i].entries.append(entry(.event(nil, allow ? String(localized: "You allowed: \(p.text)") : String(localized: "You denied: \(p.text)"))))
+                sample.threads[i].entries.append(entry(.event(nil, allow ? String(localized: "You allowed: \(p.text)") : String(localized: "You denied: \(p.text)"))))
             }
-            board.states[p.agent] = allow ? .working : .idle
-            board.updatedAt = Date()
+            sample.states[p.agent] = allow ? .working : .idle
+            sample.updatedAt = Date()
         }
     }
 
-    private func index(_ id: String?) -> Int? { board.threads.firstIndex { $0.id == id } }
+    private func index(_ id: String?) -> Int? { sample.threads.firstIndex { $0.id == id } }
     private func entry(_ kind: TeamEntry.Kind) -> TeamEntry { TeamEntry(id: UUID().uuidString, at: Date(), kind: kind) }
+}
+
+extension BridgeError {
+    /// team/handOver: the agent works on another computer and the bridge does not know which folder there has the
+    /// project yet.
+    static let needsFolder = -32047
 }

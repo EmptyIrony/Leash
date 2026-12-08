@@ -71,6 +71,16 @@
         }
       }
     },
+    "%@ works on another computer. Name the folder there that has this project; Leash remembers it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在另一台电脑上工作。填上那边放这个项目的文件夹，Leash 会记住。"
+          }
+        }
+      }
+    },
     "%@ writes a handoff note first. Its conversation pauses; nothing is lost." : {
       "localizations" : {
         "zh-Hans" : {
@@ -133,6 +143,56 @@
     },
     "-%lld" : {
 
+    },
+    "A New Conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新会话"
+          }
+        }
+      }
+    },
+    "Couldn’t Do That" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没能完成"
+          }
+        }
+      }
+    },
+    "Done today: %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今天完成了 %lld 个"
+          }
+        }
+      }
+    },
+    "Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件夹"
+          }
+        }
+      }
+    },
+    "Folder on %@’s computer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 那台电脑上的文件夹"
+          }
+        }
+      }
     },
     "Free to take work" : {
       "localizations" : {
@@ -244,6 +304,16 @@
         }
       }
     },
+    "In thread %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "属于线程 %@"
+          }
+        }
+      }
+    },
     "Looping" : {
       "localizations" : {
         "zh-Hans" : {
@@ -254,12 +324,22 @@
         }
       }
     },
-    "Merged today: %lld" : {
+    "Mark as Done" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "今天已合并 %lld 个"
+            "value" : "标记为完成"
+          }
+        }
+      }
+    },
+    "Marked as done" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已标记为完成"
           }
         }
       }
@@ -284,6 +364,26 @@
         }
       }
     },
+    "New Thread" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建线程"
+          }
+        }
+      }
+    },
+    "New Thread…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建线程…"
+          }
+        }
+      }
+    },
     "Next run %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -304,6 +404,36 @@
         }
       }
     },
+    "Open %@’s Conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 %@ 的会话"
+          }
+        }
+      }
+    },
+    "Open %@’s conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 %@ 的会话"
+          }
+        }
+      }
+    },
+    "Open Thread" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开线程"
+          }
+        }
+      }
+    },
     "Paused" : {
       "localizations" : {
         "zh-Hans" : {
@@ -320,6 +450,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "接手中"
+          }
+        }
+      }
+    },
+    "Reopened" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已重新打开"
           }
         }
       }
@@ -354,12 +494,62 @@
         }
       }
     },
+    "Start From" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从哪里开始"
+          }
+        }
+      }
+    },
+    "Starts a piece of work for one agent" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "给一个 agent 开一项新工作"
+          }
+        }
+      }
+    },
+    "Stop Hand-Over" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止转交"
+          }
+        }
+      }
+    },
     "Stopped for you %@" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "停下等你 %@"
+          }
+        }
+      }
+    },
+    "Takes the thread off the board" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把这个线程从看板上移走"
+          }
+        }
+      }
+    },
+    "The bridge this Mac is connected to has no Team threads yet" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 连接的 bridge 还不支持团队线程"
           }
         }
       }
@@ -410,6 +600,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要它解决什么？"
+          }
+        }
+      }
+    },
+    "Worked %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作了 %@"
+          }
+        }
+      }
+    },
+    "Worked %@ · %lld tool calls" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作了 %1$@ · %2$lld 次工具调用"
           }
         }
       }

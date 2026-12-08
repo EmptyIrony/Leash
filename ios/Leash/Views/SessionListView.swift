@@ -467,6 +467,7 @@ struct SessionRow: View {
                     Text(session.displayTitle).font(.body.weight(.medium)).foregroundStyle(ink).lineLimit(2)
                     HStack(spacing: 5) {
                         if showAgent { AgentIcon(agent: session.agent, size: 11) }
+                        if let thread = session.thread { threadLine(thread) }
                         if let draft { draftLine(draft) }
                         if let d = session.updatedAt {
                             Text(d, format: .relative(presentation: .named))
@@ -484,6 +485,18 @@ struct SessionRow: View {
                 .animation(Motion.quick, value: status)
         }
         .padding(.vertical, 3)
+    }
+
+    /// The Team thread this conversation is one agent's part of: its title after a team glyph.
+    @ViewBuilder private func threadLine(_ title: String) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: "person.3.fill").imageScale(.small)
+            Text(verbatim: title).lineLimit(1).truncationMode(.tail)
+        }
+        .foregroundStyle(quietInk)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("In thread \(title)"))
+        if session.updatedAt != nil { Text(verbatim: "·").foregroundStyle(quietInk) }
     }
 
     /// "Draft: first line of it ·" before the date, as Messages does: the word and its weight say it, no colour;

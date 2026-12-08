@@ -4,7 +4,7 @@ import SwiftUI
 // at full strength, the others paused); the timeline merges what each of them wrote, with your messages as the only
 // bubbles and hand-overs and review rounds as dividers. A prompt the holder is stopped on docks above the composer.
 // The composer talks to the holder; picking someone else in it hands the thread over, your message being the
-// question.
+// question. A participant's name opens that agent's own conversation in the thread.
 
 struct TeamThreadView: View {
     let threadID: String
@@ -12,6 +12,10 @@ struct TeamThreadView: View {
     @State private var draft = ""
     @State private var recipient: String?
     @State private var handingBack = false
+    /// A hand-over the composer asked for (to someone other than the holder), waiting for its confirmation.
+    @State private var handingTo: String?
+    @State private var problem: String?
+    @Environment(MacNavigation.self) private var navigation
     @State private var position = ScrollPosition(edge: .bottom)
     private var team: TeamModel { .shared }
 
@@ -60,6 +64,23 @@ struct TeamThreadView: View {
                 .onChange(of: t.entries.count) { _, _ in withAnimation(Motion.layout) { position.scrollTo(edge: .bottom) } }
                 .navigationTitle(t.label)
                 .navigationSubtitle(subtitle(t, board))
+                .toolbar {
+                    if t.handoff != nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button { act { try await team.cancelHandOver(t.id) } } label: { Label("Stop Hand-Over", systemImage: "stop.circle") }
+                        }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { act { try await team.markDone(t.id) } } label: { Label("Mark as Done", systemImage: "checkmark.circle") }
+                            .disabled(t.handoff != nil)
+                            .help(Text("Takes the thread off the board"))
+                    }
+                }
+                .alert("Couldn’t Do That", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(verbatim: problem ?? "")
+                }
             } else {
                 ContentUnavailableView("Thread Not Found", systemImage: "questionmark.bubble")
             }
@@ -83,7 +104,15 @@ struct TeamThreadView: View {
                 let holding = p == t.holder
                 HStack(spacing: 6) {
                     AgentIcon(agent: p, size: 18)
-                    Text(verbatim: b.name(p)).font(.callout.weight(holding ? .semibold : .regular))
+                    if let sid = t.sessions[p] {
+                        Button { navigation.selection = sid } label: {
+                            Text(verbatim: b.name(p)).font(.callout.weight(holding ? .semibold : .regular))
+                        }
+                        .buttonStyle(.plain)
+                        .help(Text("Open \(b.name(p))’s conversation"))
+                    } else {
+                        Text(verbatim: b.name(p)).font(.callout.weight(holding ? .semibold : .regular))
+                    }
                     Group {
                         if case .writing(let from, _)? = t.handoff, from == p { Text("Writing handoff note…") }
                         else if holding { Text("Has it") }
@@ -100,8 +129,8 @@ struct TeamThreadView: View {
                 Button("Hand Back to \(m.name)", systemImage: "arrow.uturn.backward") { handingBack = true }
                     .buttonStyle(.glass)
                     .popover(isPresented: $handingBack, arrowEdge: .bottom) {
-                        TeamHandoverPopover(thread: t, to: m, fromName: t.holder.map { b.name($0) }) { q in
-                            team.handOver(t.id, to: home, question: q)
+                        TeamHandoverPopover(thread: t, to: m, fromName: t.holder.map { b.name($0) }) { q, folder in
+                            try await team.handOver(t.id, to: home, question: q, folder: folder)
                             handingBack = false
                         } cancel: { handingBack = false }
                     }
@@ -166,6 +195,10 @@ struct TeamThreadView: View {
             }
         case .round(let n, let text):
             divider { Text("Round \(n) · \(text)") }
+        case .problem(let text):
+            Label(text, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(Theme.danger)
         case .event(let who, let text):
             HStack(spacing: 6) {
                 if let who { AgentIcon(agent: who, size: 12) } else { Image(systemName: "person.fill").font(.caption2) }
@@ -233,12 +266,35 @@ struct TeamThreadView: View {
         }
         .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)
         .glassEffect(.regular, in: .rect(cornerRadius: Theme.Radius.composer))
+        .popover(isPresented: Binding(get: { handingTo != nil }, set: { if !$0 { handingTo = nil } }), arrowEdge: .top) {
+            if let to = handingTo, let m = b.member(to) {
+                TeamHandoverPopover(thread: t, to: m, fromName: t.holder.map { b.name($0) }, initialQuestion: draft) { q, folder in
+                    try await team.handOver(t.id, to: to, question: q, folder: folder)
+                    handingTo = nil
+                    draft = ""
+                    recipient = nil
+                } cancel: { handingTo = nil }
+            }
+        }
     }
 
+    /// To the holder it is a message; to anyone else it is a hand-over, confirmed first.
     private func send(_ t: TeamThread, to target: String) {
         guard !target.isEmpty, t.handoff == nil, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        team.send(draft, in: t.id, to: target)
+        guard target == t.holder else { handingTo = target; return }
+        let text = draft
         draft = ""
         recipient = nil
+        Task {
+            do { try await team.send(text, in: t.id) }
+            catch { draft = text; problem = error.localizedDescription }
+        }
+    }
+
+    /// Runs an action on the bridge; a refusal is said in an alert.
+    private func act(_ work: @escaping () async throws -> Void) {
+        Task {
+            do { try await work() } catch { problem = error.localizedDescription }
+        }
     }
 }

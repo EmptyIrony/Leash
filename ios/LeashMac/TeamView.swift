@@ -3,7 +3,8 @@ import SwiftUI
 // The Team board: what needs you on top, then a lane per agent with the threads it holds. Roles are suggestions:
 // drag a thread onto another lane (or use Hand Over To) to give it to that agent; the one holding it writes a handoff
 // note first. Clicking a thread opens it. Motion: a thread moving lanes slides across the board; arrivals pop in,
-// departures fade; nothing loops. On the sample board every action changes only the sample.
+// departures fade; nothing loops. The board is the bridge's (TeamModel); on the sample every action changes only the
+// sample.
 
 extension MacNavigation {
     /// The sidebar's Team row. It shares the conversation selection, so picking Team leaves the conversation and
@@ -26,6 +27,10 @@ struct TeamView: View {
     @State private var targeted: String?
     @State private var hoveredCard: String?
     @State private var narrow = false
+    @State private var showNew = false
+    /// An action the bridge refused, said in an alert.
+    @State private var problem: String?
+    @Environment(MacNavigation.self) private var navigation
     private var team: TeamModel { .shared }
 
     var body: some View {
@@ -34,8 +39,8 @@ struct TeamView: View {
             VStack(alignment: .leading, spacing: 20) {
                 needsYou(board)
                 lanes(board)
-                if board.mergedToday > 0 {
-                    Text("Merged today: \(board.mergedToday)")
+                if board.doneToday > 0 {
+                    Text("Done today: \(board.doneToday)")
                         .font(.callout)
                         .foregroundStyle(Theme.textTertiary)
                         .contentTransition(.numericText())
@@ -49,12 +54,24 @@ struct TeamView: View {
         .navigationTitle("Team")
         .navigationSubtitle(summary(board))
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { showNew = true } label: { Label("New Thread…", systemImage: "plus") }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .disabled(team.isSample)
+                    .help(team.isSample ? Text("The bridge this Mac is connected to has no Team threads yet") : Text("Starts a piece of work for one agent"))
+            }
             if team.isSample {
                 ToolbarItem(placement: .primaryAction) {
                     Button { team.replay() } label: { Label("Replay Sample", systemImage: "arrow.clockwise") }
                         .help(Text("Plays the sample from the start"))
                 }
             }
+        }
+        .sheet(isPresented: $showNew) { TeamNewThreadSheet(members: board.members) }
+        .alert("Couldn’t Do That", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: problem ?? "")
         }
         .navigationDestination(for: TeamThreadRoute.self) { r in TeamThreadView(threadID: r.id) }
         .onGeometryChange(for: Bool.self) { $0.size.width < 760 } action: { narrow = $0 }
@@ -118,7 +135,7 @@ struct TeamView: View {
             }
             Spacer(minLength: 8)
             if let u = t.usual {
-                Button("Give to \(b.name(u))") { team.handOver(t.id, to: u, question: "") }
+                Button("Give to \(b.name(u))") { proposal = TeamHandover(thread: t.id, to: u) }
                     .buttonStyle(.glassProminent)
             }
         }
@@ -177,8 +194,8 @@ struct TeamView: View {
         }
         .popover(item: proposalBinding(for: m.id), arrowEdge: .top) { h in
             if let t = b.thread(h.thread) {
-                TeamHandoverPopover(thread: t, to: m, fromName: t.holder.map { b.name($0) }) { q in
-                    team.handOver(h.thread, to: h.to, question: q)
+                TeamHandoverPopover(thread: t, to: m, fromName: t.holder.map { b.name($0) }) { q, folder in
+                    try await team.handOver(h.thread, to: h.to, question: q, folder: folder)
                     proposal = nil
                 } cancel: { proposal = nil }
             }
@@ -227,6 +244,13 @@ struct TeamView: View {
                 if let flag { TeamFlagBadge(flag: flag) }
             }
             stepLine(t, b)
+            if let error = t.error, t.handoff == nil {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
+                    .lineLimit(2)
+                    .transition(Motion.reveal)
+            }
             metaLine(t, b)
         }
         .padding(10)
@@ -255,6 +279,8 @@ struct TeamView: View {
                     .shimmer()
             } else if t.round > 1 {
                 Text("\(t.step) · Round \(t.round)").foregroundStyle(Theme.textPrimary)
+            } else if t.step.isEmpty {
+                Text(t.running ? LocalizedStringKey("Working") : LocalizedStringKey("Waiting for you")).foregroundStyle(Theme.textSecondary)
             } else {
                 Text(verbatim: t.step).foregroundStyle(Theme.textPrimary)
             }
@@ -284,8 +310,11 @@ struct TeamView: View {
         .lineLimit(1)
     }
 
-    /// Hand Back first when it is borrowed, then every other agent (the usual one marked).
+    /// Hand Back first when it is borrowed, then every other agent (the usual one marked), then the thread itself.
     @ViewBuilder private func handOverMenu(_ t: TeamThread, _ b: TeamBoard) -> some View {
+        if t.handoff != nil {
+            Button("Stop Hand-Over", systemImage: "stop.circle") { act { try await team.cancelHandOver(t.id) } }
+        }
         if let home = t.borrowedFrom, t.handoff == nil {
             Button("Hand Back to \(b.name(home))", systemImage: "arrow.uturn.backward") { proposal = TeamHandover(thread: t.id, to: home) }
         }
@@ -297,6 +326,20 @@ struct TeamView: View {
             }
         }
         .disabled(t.handoff != nil)
+        Divider()
+        Button("Open Thread", systemImage: "text.bubble") { open(t.id) }
+        if let holder = t.holder, let sid = t.sessions[holder] {
+            Button("Open \(b.name(holder))’s Conversation", systemImage: "bubble.left") { navigation.selection = sid }
+        }
+        Button("Mark as Done", systemImage: "checkmark.circle") { act { try await team.markDone(t.id) } }
+            .disabled(t.handoff != nil)
+    }
+
+    /// Runs an action on the bridge; a refusal is said in an alert.
+    private func act(_ work: @escaping () async throws -> Void) {
+        Task {
+            do { try await work() } catch { problem = error.localizedDescription }
+        }
     }
 }
 
@@ -380,6 +423,7 @@ struct TeamFlagBadge: View {
 struct TeamPromptCard: View {
     let prompt: TeamPrompt
     let board: TeamBoard
+    @Environment(MacNavigation.self) private var navigation
 
     var body: some View {
         HStack(spacing: 10) {
@@ -388,15 +432,21 @@ struct TeamPromptCard: View {
                 Text(verbatim: board.name(prompt.agent) + " " + prompt.text).font(.callout.weight(.semibold)).lineLimit(2)
                 HStack(spacing: 4) {
                     if let t = board.thread(prompt.thread) { Text(verbatim: t.label + " ·") }
+                    else if let c = prompt.conversation { Text(verbatim: c + " ·") }
                     TimelineView(.periodic(from: .now, by: 30)) { tl in Text("Stopped for you \(heldText(prompt.since, now: tl.date))") }
                 }
                 .font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            Button("Deny") { TeamModel.shared.answer(prompt.id, allow: false) }
-                .buttonStyle(.glass)
-            Button("Allow") { TeamModel.shared.answer(prompt.id, allow: true) }
-                .buttonStyle(.glassProminent)
+            if prompt.isPermission {
+                Button("Deny") { TeamModel.shared.answer(prompt.id, allow: false) }
+                    .buttonStyle(.glass)
+                Button("Allow") { TeamModel.shared.answer(prompt.id, allow: true) }
+                    .buttonStyle(.glassProminent)
+            } else if let sid = prompt.sessionId {
+                Button("Open") { navigation.selection = sid }
+                    .buttonStyle(.glassProminent)
+            }
         }
         .padding(12)
         .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
@@ -404,16 +454,23 @@ struct TeamPromptCard: View {
     }
 }
 
-/// Confirms a hand-over: who gets it, what it should work on, and that the one holding it writes a note first.
+/// Confirms a hand-over: who gets it, what it should work on, and that the one holding it writes a note first. When
+/// the agent works on another computer the bridge may not know the folder there yet: then it asks for one.
 struct TeamHandoverPopover: View {
     let thread: TeamThread
     let to: TeamMember
     /// Who holds it now (nil: nobody, so it is simply given out).
     let fromName: String?
-    var confirm: (String) -> Void
+    /// What it should work on, to start with (the thread's open question otherwise).
+    var initialQuestion: String? = nil
+    var confirm: (String, String?) async throws -> Void
     var cancel: () -> Void
 
     @State private var question = ""
+    @State private var folder = ""
+    @State private var needsFolder = false
+    @State private var busy = false
+    @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -425,7 +482,19 @@ struct TeamHandoverPopover: View {
             TextField("What should it work on?", text: $question, axis: .vertical)
                 .lineLimit(2...5)
                 .textFieldStyle(.roundedBorder)
-                .onSubmit { confirm(question) }
+                .onSubmit(go)
+            if needsFolder {
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("Folder on \(to.name)’s computer", text: $folder)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(go)
+                    Text("\(to.name) works on another computer. Name the folder there that has this project; Leash remembers it.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .transition(Motion.reveal)
+            }
             if let fromName {
                 Label {
                     Text("\(fromName) writes a handoff note first. Its conversation pauses; nothing is lost.")
@@ -436,18 +505,126 @@ struct TeamHandoverPopover: View {
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
             }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(Motion.reveal)
+            }
             HStack {
+                if busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
-                Button(fromName == nil ? LocalizedStringKey("Start") : LocalizedStringKey("Hand Over")) { confirm(question) }
+                Button(fromName == nil ? LocalizedStringKey("Start") : LocalizedStringKey("Hand Over"), action: go)
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.glassProminent)
+                    .disabled(busy || (needsFolder && folder.trimmingCharacters(in: .whitespaces).isEmpty))
             }
         }
         .padding(16)
-        .frame(width: 360)
-        .onAppear { question = thread.ask ?? "" }
+        .frame(width: 380)
+        .animation(Motion.layout, value: needsFolder)
+        .animation(Motion.layout, value: error)
+        .onAppear {
+            question = initialQuestion ?? thread.ask ?? ""
+            folder = to.home ?? ""
+        }
+    }
+
+    private func go() {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do { try await confirm(question, needsFolder ? folder.trimmingCharacters(in: .whitespaces) : nil) }
+            catch let e as BridgeError where e.code == BridgeError.needsFolder { needsFolder = true }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+/// Starts a thread: a new conversation of one agent's, or one you already have.
+struct TeamNewThreadSheet: View {
+    let members: [TeamMember]
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
+
+    @State private var agent = ""
+    @State private var existing: String?
+    @State private var folder = ""
+    @State private var text = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    /// That agent's conversations not in a thread yet, newest first.
+    private var conversations: [SessionSummary] {
+        model.sessions.filter { $0.agent == agent && $0.thread == nil }.prefix(30).map { $0 }
+    }
+
+    private var ready: Bool {
+        !agent.isEmpty && !busy && (existing != nil || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Agent", selection: $agent) {
+                    ForEach(members) { m in
+                        Label { Text(verbatim: m.name) } icon: { AgentIcon(agent: m.id, size: 14) }.tag(m.id)
+                    }
+                }
+                Picker("Start From", selection: $existing) {
+                    Text("A New Conversation").tag(String?.none)
+                    if !conversations.isEmpty {
+                        Divider()
+                        ForEach(conversations) { s in Text(verbatim: s.displayTitle).tag(Optional(s.id)) }
+                    }
+                }
+                if existing == nil {
+                    TextField("Folder", text: $folder)
+                    TextField("Message", text: $text, prompt: Text("What should it work on?"), axis: .vertical)
+                        .lineLimit(3...8)
+                }
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Theme.danger)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("New Thread")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Start") { start() }
+                        .disabled(!ready)
+                }
+            }
+        }
+        .frame(minWidth: 440, minHeight: 320)
+        .onAppear { if agent.isEmpty { pick(members.first?.id ?? "") } }
+        .onChange(of: agent) { _, a in pick(a) }
+    }
+
+    /// The agent's most recent folder, or its home.
+    private func pick(_ a: String) {
+        agent = a
+        existing = nil
+        folder = model.sessions.first { $0.agent == a && !$0.cwd.isEmpty }?.cwd ?? members.first { $0.id == a }?.home ?? ""
+    }
+
+    private func start() {
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                try await TeamModel.shared.start(agent: agent, folder: existing == nil ? folder : nil, text: existing == nil ? text : "", sessionId: existing)
+                dismiss()
+            } catch { self.error = error.localizedDescription }
+        }
     }
 }
 
