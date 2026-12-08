@@ -629,7 +629,7 @@ struct TeamApprovalCard: View {
         switch a.reason {
         case .limit: board.autoLimit == 0 ? Text("You approve every automatic hand-over") : Text("\(board.autoLimit) automatic hand-overs in a row")
         case .offline: Text("\(board.name(a.to)) is not running")
-        case .folder: Text("\(board.name(a.to)) works on another computer")
+        case .folder: Text("First hand-over to \(board.name(a.to))’s computer: Approve asks for the folder there that has this project (only this once)")
         }
     }
 

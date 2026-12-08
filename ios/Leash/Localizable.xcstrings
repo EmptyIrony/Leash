@@ -5512,6 +5512,16 @@
           }
         }
       }
+    },
+    "First hand-over to %@’s computer: Approve asks for the folder there that has this project (only this once)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第一次交到 %@ 那台电脑上：点批准后填一下项目在那边的文件夹（只问这一次）"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
