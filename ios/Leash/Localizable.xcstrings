@@ -574,6 +574,16 @@
         }
       }
     },
+    "Restart the bridge to list them and reopen one" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启 bridge 后才能列出并重新打开"
+          }
+        }
+      }
+    },
     "Round %lld · %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -600,6 +610,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "示例数据"
+          }
+        }
+      }
+    },
+    "Shows them, to reopen one" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展开列表，可以重新打开"
           }
         }
       }

@@ -96,6 +96,8 @@ struct TeamView: View {
             .font(.callout)
             .foregroundStyle(Theme.textTertiary)
             .disabled(b.done.isEmpty)
+            // a bridge from before the list counts them but does not list them
+            .help(b.done.isEmpty ? Text("Restart the bridge to list them and reopen one") : Text("Shows them, to reopen one"))
             if showDone {
                 ForEach(b.done) { t in
                     HStack(spacing: 8) {
