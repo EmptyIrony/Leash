@@ -4,6 +4,11 @@
 // one it already has in the thread; or, handed over "fresh", a new conversation even of the same agent (a clean
 // context that carries on from the note). Everything here is generic: a thread knows agents, folders and text, nothing of a
 // forge or a role. The board goes to every client as {op: 'team', board} whenever it changes.
+//
+// Schedules start a thread on their own: at a time of day (on this computer's clock), on every day or some weekdays,
+// a new conversation of one agent's in a folder, with a message. A check every half minute runs what is due, so a run
+// the computer slept through starts when it wakes (the same day only), and each schedule runs at most once a day. A
+// run that cannot start (its agent is not running) tries again every few minutes until the day is over.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -15,6 +20,27 @@ const MAX_ENTRIES = 200;
 const MAX_TEXT = 8000;
 /** Done threads count on the board for the day they were done; they are dropped after a week. */
 const KEEP_DONE_MS = 7 * 24 * 3600 * 1000;
+/** How often schedules are checked; and how long a run that could not start waits before it tries again. */
+export const SCHEDULE_TICK_MS = 30 * 1000;
+export const SCHEDULE_RETRY_MS = 5 * 60 * 1000;
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+const pad = n => String(n).padStart(2, '0');
+/** "2026-12-08" in local time */
+export const dayKey = ms => { const d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+/** "8:30" or "08:30" -> "08:30"; null when it is not a time of day */
+export function parseTime(s) {
+  const m = /^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$/.exec(String(s ?? ''));
+  return m ? pad(+m[1]) + ':' + m[2] : null;
+}
+/** The schedule's time on the day of ms (local), as ms. */
+function slotOn(s, ms) {
+  const d = new Date(ms);
+  const [h, m] = s.time.split(':').map(Number);
+  d.setHours(h, m, 0, 0);
+  return d.getTime();
+}
+const runsOn = (s, ms) => !s.days || s.days.includes(new Date(ms).getDay());
 
 const clip = (s, n = MAX_TEXT) => { const t = String(s ?? '').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
 const firstLine = (s, n = 80) => clip(String(s ?? '').trim().split('\n').find(l => l.trim()) ?? '', n);
@@ -45,9 +71,13 @@ export function turnSummary(events, since) {
 
 export class Team {
   /** hubs: Map id -> Hub; order: agent ids; file: where threads are kept (null: memory only). */
-  constructor({ hubs, order, file = null, log = () => {}, broadcast = () => {}, noteTimeoutMs = NOTE_TIMEOUT_MS }) {
-    Object.assign(this, { hubs, order, file, log, broadcast, noteTimeoutMs });
+  constructor({ hubs, order, file = null, log = () => {}, broadcast = () => {}, noteTimeoutMs = NOTE_TIMEOUT_MS, now = () => Date.now(), scheduleTickMs = SCHEDULE_TICK_MS }) {
+    Object.assign(this, { hubs, order, file, log, broadcast, noteTimeoutMs, now });
     this.threads = new Map();
+    /** id -> schedule (see schedule()) */
+    this.schedules = new Map();
+    /** schedules whose run is starting right now (a start takes a moment; a check meanwhile must not start another) */
+    this.firing = new Set();
     /** Folders that are the same project on different agents' computers: [{agentId: dir}] (learned from hand-overs). */
     this.places = [];
     /** "agentId sessionId" -> threadId (agents pick their own ids) */
@@ -59,7 +89,10 @@ export class Team {
     this.client = { id: TEAM_CLIENT, send() {}, subs: new Set(), internal: true };
     this.#load();
     for (const h of hubs.values()) h.on('turn_end', s => this.#turnEnded(h, s));
+    if (scheduleTickMs > 0) { this.scheduleTimer = setInterval(() => this.tick(), scheduleTickMs); this.scheduleTimer.unref?.(); }
   }
+
+  stop() { clearInterval(this.scheduleTimer); this.saveNow(); }
 
   // ------------------------------------------------------------------ state
 
@@ -68,6 +101,7 @@ export class Team {
     let data;
     try { data = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { return; }
     this.places = Array.isArray(data.places) ? data.places : [];
+    for (const s of data.schedules ?? []) if (s?.id) this.schedules.set(s.id, s);
     for (const t of data.threads ?? []) {
       // a hand-over the last run was in the middle of did not finish: the thread stays with the agent it came from
       if (t.handoff) this.#fail(t, 'The bridge restarted while ' + this.#label(t.handoff.from) + ' was writing its handoff note.', { quiet: true });
@@ -90,7 +124,7 @@ export class Team {
     for (const [id, t] of this.threads) if (t.doneAt && now - t.doneAt > KEEP_DONE_MS) { this.threads.delete(id); for (const [a, s] of Object.entries(t.sessions)) this.bySession.delete(key(a, s)); for (const r of t.retired ?? []) this.bySession.delete(key(r.agent, r.sessionId)); }
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file + '.tmp', JSON.stringify({ version: 1, places: this.places, threads: [...this.threads.values()] }));
+      fs.writeFileSync(this.file + '.tmp', JSON.stringify({ version: 1, places: this.places, schedules: [...this.schedules.values()], threads: [...this.threads.values()] }));
       fs.renameSync(this.file + '.tmp', this.file);
     } catch (e) { this.log('team: cannot save threads: ' + e.message); }
   }
@@ -128,6 +162,7 @@ export class Team {
       // done today: counted, and listed so a thread marked done by mistake can be reopened
       done: threads.filter(t => t.doneAt && t.doneAt >= dayStart.getTime()).map(t => this.#view(t)),
       doneToday: threads.filter(t => t.doneAt && t.doneAt >= dayStart.getTime()).length,
+      schedules: [...this.schedules.values()].map(s => this.#scheduleView(s)),
       updatedAt: Date.now(),
     };
   }
@@ -158,6 +193,18 @@ export class Team {
       case 'team/cancelHandOver': return this.cancelHandOver(p);
       case 'team/done': return this.done(p, true);
       case 'team/reopen': return this.done(p, false);
+      case 'team/schedule': return this.schedule(p);
+      case 'team/unschedule': {
+        if (!this.schedules.delete(p.id)) throw new RpcError(-32049, 'no schedule ' + p.id);
+        this.#changed();
+        return {};
+      }
+      case 'team/runSchedule': {
+        const s = this.schedules.get(p.id);
+        if (!s) throw new RpcError(-32049, 'no schedule ' + p.id);
+        if (this.firing.has(s.id)) throw new RpcError(-32050, 'it is starting already');
+        return { thread: await this.#fire(s, { manual: true }) };
+      }
       case 'team/rename': {
         const t = this.#thread(p.threadId);
         if (!String(p.title ?? '').trim()) throw new RpcError(-32602, 'title required');
@@ -186,7 +233,7 @@ export class Team {
    * A new thread. With sessionId it is that conversation (its agent holds it); otherwise a new conversation of
    * agent's in cwd, started with text. Resolves once the thread exists; the agent works on in the background.
    */
-  async start({ agent, cwd, title, text, sessionId }) {
+  async start({ agent, cwd, title, text, sessionId, schedule = null, preface = '' }) {
     const h = this.#hub(agent);
     if (sessionId && this.bySession.has(key(agent, sessionId))) throw new RpcError(-32042, 'that conversation is already in a thread');
     const words = String(text ?? '').trim();
@@ -205,15 +252,114 @@ export class Team {
     const now = Date.now();
     const t = { id: crypto.randomBytes(6).toString('hex'), title: clip(title || firstLine(words, 60) || 'Untitled', 120), createdAt: now, updatedAt: now,
       holder: agent, usual: agent, from: null, heldSince: now, borrowedFrom: null, handoff: null, error: null,
-      sessions: { [agent]: sid }, cwds: { [agent]: dir }, participants: [agent], retired: [], step: words ? firstLine(words) : '', doneAt: null, entries: [] };
+      sessions: { [agent]: sid }, cwds: { [agent]: dir }, participants: [agent], retired: [], step: words ? firstLine(words) : '', doneAt: null, entries: [],
+      ...(schedule ? { schedule } : {}) };
     this.threads.set(t.id, t);
     this.#index(t);
     if (words) {
       this.#entry(t, 'you', { text: clip(words) });
-      this.#prompt(t, agent, words);
+      this.#prompt(t, agent, preface ? preface + '\n\n' + words : words);
     }
     this.#changed(t);
     return { thread: this.#view(t) };
+  }
+
+  // ------------------------------------------------------------------ schedules
+
+  /**
+   * Creates a schedule (no id) or changes one: agent, cwd, text, time ("08:30", this computer's clock), days (null: every
+   * day; or weekday numbers, 0 = Sunday), title, enabled. A schedule made (or moved to a time) that has passed today
+   * first runs on its next day.
+   */
+  schedule(p) {
+    const old = p.id ? this.schedules.get(p.id) : null;
+    if (p.id && !old) throw new RpcError(-32049, 'no schedule ' + p.id);
+    const s = old ? { ...old } : { id: crypto.randomBytes(6).toString('hex'), createdAt: this.now(), enabled: true, lastRunDay: null, lastRunAt: null, lastThreadId: null, error: null };
+    if (p.agent !== undefined) {
+      if (!this.hubs.has(p.agent)) throw new RpcError(-32010, 'unknown agent ' + p.agent);
+      s.agent = p.agent;
+    }
+    if (!s.agent) throw new RpcError(-32602, 'agent required');
+    if (p.text !== undefined) s.text = clip(p.text);
+    if (!s.text) throw new RpcError(-32602, 'text required');
+    if (p.time !== undefined) {
+      const time = parseTime(p.time);
+      if (!time) throw new RpcError(-32602, 'time must be HH:MM');
+      s.time = time;
+    }
+    if (!s.time) throw new RpcError(-32602, 'time required');
+    if (p.days !== undefined) {
+      const days = p.days == null ? null : [...new Set(p.days)].filter(d => Number.isInteger(d) && d >= 0 && d <= 6).sort();
+      if (days && !days.length) throw new RpcError(-32602, 'days must name at least one weekday (0 = Sunday)');
+      s.days = days && days.length === 7 ? null : days;
+    }
+    s.days ??= null;
+    if (p.cwd !== undefined || !old) s.cwd = String(p.cwd ?? '').trim() || this.hubs.get(s.agent).home;
+    if (p.title !== undefined || !old) s.title = clip(String(p.title ?? '').trim() || firstLine(s.text, 60), 120);
+    if (p.enabled !== undefined) s.enabled = !!p.enabled;
+    // from when it may run: a time that has passed already today waits for its next day
+    if (!old || s.time !== old.time || String(s.days) !== String(old.days) || (s.enabled && !old.enabled)) s.armedAt = this.now();
+    if (!s.enabled) s.error = null;
+    s.updatedAt = this.now();
+    this.schedules.set(s.id, s);
+    this.#changed();
+    return { schedule: this.#scheduleView(s) };
+  }
+
+  /** Starts every schedule that is due. Runs on a timer; tests call it with their own clock (this.now). */
+  tick() {
+    const now = this.now();
+    for (const s of this.schedules.values()) if (this.#due(s, now)) this.#fire(s).catch(() => {});
+  }
+
+  #due(s, now) {
+    if (!s.enabled || this.firing.has(s.id) || s.lastRunDay === dayKey(now) || !runsOn(s, now)) return false;
+    const slot = slotOn(s, now);
+    if (now < slot || slot < (s.armedAt ?? 0)) return false;
+    // a run that could not start tries again a while later
+    return !(s.error && s.error.at >= slot && now - s.error.at < SCHEDULE_RETRY_MS);
+  }
+
+  /** When it runs next: today's time while that is still to come or could not start yet, or a coming day's. */
+  #next(s, now = this.now()) {
+    if (!s.enabled) return null;
+    for (let i = 0; i <= 7; i++) {
+      const d = new Date(now); d.setDate(d.getDate() + i);
+      const slot = slotOn(s, d.getTime());
+      if (!runsOn(s, slot) || slot < (s.armedAt ?? 0)) continue;
+      if (i === 0 && s.lastRunDay === dayKey(now)) continue;
+      return slot;
+    }
+    return null;
+  }
+
+  #scheduleView(s) { return { ...s, next: this.#next(s), starting: this.firing.has(s.id) }; }
+
+  /** Starts a schedule's thread. manual (Run Now): an extra run that leaves the day's own run as it is. */
+  async #fire(s, { manual = false } = {}) {
+    this.firing.add(s.id);
+    const at = this.now();
+    try {
+      const { thread } = await this.start({ agent: s.agent, cwd: s.cwd, title: s.title + ' · ' + dayKey(at), text: s.text,
+        schedule: { id: s.id, at, ...(manual ? { manual: true } : {}) }, preface: schedulePreface(s, at, manual) });
+      if (!manual) s.lastRunDay = dayKey(at);
+      s.lastRunAt = at;
+      s.lastThreadId = thread.id;
+      s.error = null;
+      this.log('team: schedule "' + s.title + '" started thread ' + thread.id);
+      this.#changed();
+      return thread;
+    } catch (e) {
+      const again = s.error?.text === e.message;
+      s.error = { text: e.message, at };
+      // said once, not at every try
+      if (!again) this.log('team: schedule "' + s.title + '" could not start: ' + e.message);
+      this.#changed();
+      if (manual) throw e;
+      return null;
+    } finally {
+      this.firing.delete(s.id);
+    }
   }
 
   /** Something you say in a thread: to whoever holds it, in that agent's conversation. */
@@ -476,6 +622,21 @@ export class Team {
     if (!p) { p = {}; this.places.push(p); }
     p[a] = dirA; p[b] = dirB;
   }
+}
+
+/** What goes before a schedule's message, so the agent knows when it runs ("yesterday" is then plain) and that the
+ *  user is probably not watching. */
+export function schedulePreface(s, at, manual = false) {
+  const d = new Date(at);
+  const names = { '1,2,3,4,5': 'every weekday', '0,6': 'every weekend day' };
+  const days = !s.days ? 'every day' : names[String(s.days)] ?? 'every ' + s.days.map(n => WEEKDAYS[n]).join(', ');
+  let tz = '';
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch {}
+  return [
+    '[Leash] ' + (manual ? 'The user started this run of a schedule by hand' : 'A schedule the user set up started this thread') + ': "' + s.title + '", ' + days + ' at ' + s.time + '.',
+    'It is now ' + WEEKDAYS[d.getDay()] + ' ' + dayKey(at) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + (tz ? ' (' + tz + ')' : '') + ' on this computer.',
+    manual ? '' : 'The user is probably not watching as it starts and reads your answer in the thread later: work on your own, and ask only what you cannot decide yourself.',
+  ].filter(Boolean).join('\n');
 }
 
 /** What the agent holding a thread is asked when you hand it over. */

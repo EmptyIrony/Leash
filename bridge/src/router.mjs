@@ -110,5 +110,5 @@ export class Router {
     return hub.reply(client, key, result, error);
   }
 
-  stop() { this.team.saveNow(); for (const h of this.hubs.values()) h.stop(); }
+  stop() { this.team.stop(); for (const h of this.hubs.values()) h.stop(); }
 }

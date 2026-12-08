@@ -9,7 +9,7 @@ import WebSocket from 'ws';
 import { Hub } from '../src/hub.mjs';
 import { Router } from '../src/router.mjs';
 import { createServer } from '../src/server.mjs';
-import { Team, turnSummary, noteRequest, packet, TEAM_CLIENT } from '../src/team.mjs';
+import { Team, turnSummary, noteRequest, packet, schedulePreface, TEAM_CLIENT } from '../src/team.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TOKEN = 'team-token';
@@ -290,4 +290,138 @@ test('turnSummary: what the user typed, the answer after the last tool call; sub
   assert.equal(turnSummary(events.slice(0, 5), 1).reply, 'Let me look.');
   assert.match(noteRequest({ to: 'Codex', question: '', sameComputer: true }), /^\[Leash\] The user is handing this work over to Codex\.\n/);
   assert.equal(packet({ title: 'T', from: null, note: null, question: 'q', back: false }), '[Leash] The user gave you this work: T.\nWhat the user wants from you: q\n\nCarry on from here.');
+});
+
+
+// ------------------------------------------------------------------ schedules
+
+const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime();
+
+test('a schedule starts its thread once a day at its time, not on the day it was made after its time', async () => {
+  const t = await setup();
+  try {
+    const team = t.router.team;
+    let now = at(8, 10);
+    team.now = () => now;
+    const cwd = path.join(t.home, 'game');
+    const { schedule: s } = await t.c.call('team/schedule', { agent: 'claude', cwd, time: '8:30', text: 'Audit all of yesterday\'s commits' });
+    assert.equal(s.time, '08:30');
+    assert.equal(s.title, 'Audit all of yesterday\'s commits');
+    assert.equal(s.next, at(9, 8, 30), 'made at 10:00: first run tomorrow');
+    team.tick();
+    assert.equal(team.threads.size, 0);
+
+    now = at(9, 8, 29); team.tick();
+    assert.equal(team.threads.size, 0);
+    now = at(9, 8, 30); team.tick(); team.tick();   // a second check while the first run starts
+    const b = await t.c.board(x => x.threads.length === 1 && x.schedules[0].lastRunDay === '2026-12-09');
+    const th = b.threads[0];
+    assert.equal(th.title, 'Audit all of yesterday\'s commits · 2026-12-09');
+    assert.equal(th.schedule.id, s.id);
+    assert.equal(th.holder, 'claude');
+    assert.deepEqual(th.entries.map(e => e.kind + ':' + (e.text ?? '')), ['you:Audit all of yesterday\'s commits'], 'the thread shows your message, not the preface');
+    assert.equal(b.schedules[0].lastThreadId, th.id);
+    assert.equal(b.schedules[0].next, at(10, 8, 30));
+    // the agent was told when it runs
+    await t.c.board(x => thread(x, th.id)?.entries.some(e => e.kind === 'agent'));
+    const said = t.userTexts(t.claude, th.sessions.claude).join('');
+    assert.match(said, /A schedule the user set up started this thread: "Audit all of yesterday's commits", every day at 08:30\./);
+    assert.match(said, /It is now Wednesday 2026-12-09 08:30/);
+    assert.match(said, /Audit all of yesterday's commits$/);
+
+    now = at(9, 17); team.tick();
+    assert.equal(team.threads.size, 1, 'once a day');
+    // the computer slept through the next morning: it runs when it wakes, the same day
+    now = at(10, 11, 5); team.tick();
+    await t.c.board(x => x.threads.length === 2);
+  } finally { t.done(); }
+});
+
+test('a schedule\'s run that cannot start (its agent is down) says why and tries again a while later', async () => {
+  const t = await setup();
+  try {
+    const team = t.router.team;
+    let now = at(8, 8);
+    team.now = () => now;
+    const { schedule: s } = await t.c.call('team/schedule', { agent: 'agy', time: '08:30', days: [1, 2, 3, 4, 5], text: 'Make the click sounds' });
+    t.agy.agentState = 'down';
+    now = at(8, 8, 30); team.tick();
+    let b = await t.c.board(x => x.schedules[0]?.error);
+    assert.match(b.schedules[0].error.text, /not running/);
+    assert.equal(b.schedules[0].next, at(8, 8, 30), 'still due today');
+    t.agy.agentState = 'ready';
+    now = at(8, 8, 32); team.tick();
+    assert.equal(team.threads.size, 0, 'waits before it tries again');
+    now = at(8, 8, 36); team.tick();
+    b = await t.c.board(x => x.threads.length === 1 && !x.schedules[0].error);
+    assert.equal(b.schedules[0].lastRunDay, '2026-12-08');
+    // weekdays only: Saturday the 12th is skipped
+    assert.equal(b.schedules[0].next, at(9, 8, 30));
+    now = at(12, 9); team.tick();
+    assert.equal(team.threads.size, 1);
+    assert.equal(team.schedule({ id: s.id }).schedule.next, at(14, 8, 30));
+  } finally { t.done(); }
+});
+
+test('Run Now starts an extra run; pausing, editing and removing a schedule', async () => {
+  const t = await setup();
+  try {
+    const team = t.router.team;
+    let now = at(8, 7);
+    team.now = () => now;
+    const { schedule: s } = await t.c.call('team/schedule', { agent: 'claude', time: '08:30', text: 'Review', title: 'Morning review' });
+    const { thread: th } = await t.c.call('team/runSchedule', { id: s.id });
+    assert.equal(th.schedule.manual, true);
+    assert.equal(th.title, 'Morning review · 2026-12-08');
+    assert.equal(team.schedules.get(s.id).lastRunDay, null, 'the day\'s own run still comes');
+    now = at(8, 8, 30); team.tick();
+    await t.c.board(x => x.threads.length === 2);
+
+    await t.c.call('team/schedule', { id: s.id, enabled: false });
+    let b = await t.c.board(x => x.schedules[0]?.enabled === false);
+    assert.equal(b.schedules[0].next, null);
+    now = at(9, 8, 30); team.tick();
+    assert.equal(team.threads.size, 2);
+    // resumed after its time today: tomorrow
+    now = at(9, 9);
+    await t.c.call('team/schedule', { id: s.id, enabled: true });
+    assert.equal(team.schedule({ id: s.id }).schedule.next, at(10, 8, 30));
+    // moved to a time still to come today: today
+    assert.equal(team.schedule({ id: s.id, time: '21:00' }).schedule.next, at(9, 21));
+
+    await assert.rejects(t.c.call('team/schedule', { agent: 'claude', time: '25:00', text: 'x' }), /HH:MM/);
+    await assert.rejects(t.c.call('team/schedule', { agent: 'nobody', time: '08:00', text: 'x' }), /unknown agent/);
+    await assert.rejects(t.c.call('team/schedule', { agent: 'claude', time: '08:00', text: 'x', days: [] }), /at least one weekday/);
+    await t.c.call('team/unschedule', { id: s.id });
+    b = await t.c.board(x => x.schedules.length === 0);
+    assert.equal(b.threads.length, 2, 'its threads stay');
+  } finally { t.done(); }
+});
+
+test('schedules are kept across restarts and do not run twice on the same day', async () => {
+  const teamFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'leash-team-file-')), 'team.json');
+  let t = await setup({ teamFile });
+  const now = at(8, 8, 40);
+  try {
+    t.router.team.now = () => at(8, 7);
+    await t.c.call('team/schedule', { agent: 'claude', time: '08:30', text: 'Audit' });
+    t.router.team.now = () => now;
+    t.router.team.tick();
+    await t.c.board(x => x.threads.length === 1 && x.schedules[0].lastRunDay);
+  } finally { t.done(); }
+  t = await setup({ teamFile });
+  try {
+    t.router.team.now = () => now;
+    assert.equal(t.router.info().team.schedules.length, 1);
+    t.router.team.tick();
+    assert.equal(t.router.team.threads.size, 1);
+    assert.equal(t.router.team.firing.size, 0);
+  } finally { t.done(); }
+});
+
+test('schedulePreface: when it runs, in words', () => {
+  const p = schedulePreface({ title: 'Sounds', time: '09:00', days: [0, 6] }, at(12, 9), false);
+  assert.match(p, /every weekend day at 09:00/);
+  assert.match(p, /Saturday 2026-12-12 09:00/);
+  assert.match(schedulePreface({ title: 'x', time: '09:00', days: [1, 3] }, at(14, 9), true), /by hand: "x", every Monday, Wednesday at 09:00/);
 });
