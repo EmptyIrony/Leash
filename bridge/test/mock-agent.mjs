@@ -115,7 +115,9 @@ async function handle(m) {
     }
     // like Claude Code's SDK: a session whose cwd sits past the head of its transcript (first prompt with a photo)
     // is left out of an unscoped list, but a list scoped to its directory finds it
+    // MOCK_LIST_PROMPTED=1: like Claude Code, a new conversation is listed only once it has a message
     case 'session/list': return r({ sessions: [...sessions].filter(([, s]) => p.cwd == null ? !s.cwdPastHead : s.cwd === p.cwd)
+      .filter(([, s]) => process.env.MOCK_LIST_PROMPTED !== '1' || s.history.length)
       .map(([id, s]) => ({ sessionId: id, cwd: s.cwd, title: s.title ?? null, updatedAt: s.updatedAt ?? '2026-11-23T00:00:00Z' })) });
     case 'session/load': {
       // a conversation with a picture in its replayed history, left out of session/list

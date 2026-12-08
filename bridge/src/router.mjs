@@ -2,8 +2,13 @@
 import { RpcError } from './acp.mjs';
 import { Team } from './team.mjs';
 
+/** How often connected clients get the session list again, if it changed (conversations started on the computer). */
+const SESSION_SYNC_MS = 30000;
+/** After a turn or a new conversation here: long enough for the agent to have written it down. */
+const SESSION_SYNC_SOON_MS = 1000;
+
 export class Router {
-  constructor({ hubs, log = () => {}, teamFile = null, noteTimeoutMs }) {
+  constructor({ hubs, log = () => {}, teamFile = null, noteTimeoutMs, sessionSyncMs = SESSION_SYNC_MS, sessionSyncSoonMs = SESSION_SYNC_SOON_MS }) {
     if (!hubs?.length) throw new Error('router needs at least one hub');
     this.hubs = new Map(hubs.map(h => [h.id, h]));
     this.order = hubs.map(h => h.id);
@@ -12,7 +17,49 @@ export class Router {
     this.owner = new Map();          // sessionId -> hub id
     this.log = log;
     // threads that agents pass between them (the Team board), across every hub
-    this.team = new Team({ hubs: this.hubs, order: this.order, file: teamFile, log, noteTimeoutMs, broadcast: m => { for (const c of this.clients) c.send(m); } });
+    this.team = new Team({ hubs: this.hubs, order: this.order, file: teamFile, log, noteTimeoutMs, broadcast: m => this.broadcast(m) });
+    // the session list, pushed ({op: 'sessions'}) when it changed: every sessionSyncMs, and soon after something here
+    this.syncSoonMs = sessionSyncSoonMs;
+    this.syncedList = null;          // JSON of what was last pushed
+    this.listVersion = 0;            // moves when a list being gathered is already out of date
+    this.syncing = false;
+    this.syncTimer = null;
+    this.soonTimer = null;
+    if (sessionSyncMs > 0) {
+      this.syncTimer = setInterval(() => this.syncSessions(), sessionSyncMs);
+      this.syncTimer.unref?.();
+      const changed = () => { this.listVersion++; this.syncSoon(); };
+      for (const h of hubs) { h.on('created', changed); h.on('turn', changed); }
+    }
+  }
+
+  broadcast(msg) { for (const c of this.clients) c.send(msg); }
+
+  syncSoon() {
+    if (this.soonTimer) return;
+    this.soonTimer = setTimeout(() => { this.soonTimer = null; this.syncSessions(); }, this.syncSoonMs);
+    this.soonTimer.unref?.();
+  }
+
+  /** Gather the merged list once for everyone connected and send it if it differs from the last one sent. */
+  async syncSessions() {
+    if (!this.clients.size || this.syncing) return;
+    this.syncing = true;
+    const version = this.listVersion;
+    try {
+      const r = await this.listAll(null, {});
+      // a turn or a new conversation while we were asking: this one would undo it on screen
+      if (version !== this.listVersion) return this.syncSoon();
+      const { errors } = r._leash;
+      const json = JSON.stringify([r.sessions, errors]);
+      if (json === this.syncedList) return;
+      this.syncedList = json;
+      this.broadcast({ op: 'sessions', sessions: r.sessions, errors });
+    } catch (e) {
+      this.log('session sync failed: ' + e.message);
+    } finally {
+      this.syncing = false;
+    }
   }
 
   /** New conversations without an agent go to the first agent that can run here (a missing one is skipped). */
@@ -30,6 +77,7 @@ export class Router {
 
   removeClient(client) {
     this.clients.delete(client);
+    if (!this.clients.size) this.syncedList = null;
     for (const h of this.hubs.values()) h.removeClient(client);
   }
 
@@ -110,5 +158,5 @@ export class Router {
     return hub.reply(client, key, result, error);
   }
 
-  stop() { this.team.stop(); for (const h of this.hubs.values()) h.stop(); }
+  stop() { clearInterval(this.syncTimer); clearTimeout(this.soonTimer); this.team.stop(); for (const h of this.hubs.values()) h.stop(); }
 }

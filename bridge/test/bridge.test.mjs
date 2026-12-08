@@ -1301,6 +1301,59 @@ test('listPerCwd adds sessions only a per-directory list finds (photo-first Clau
   }
 });
 
+test('session/list has a new conversation before the agent lists it', async () => {
+  const t = await setup({ agentEnv: { ...process.env, MOCK_LIST_PROMPTED: '1' } });
+  const c = new Client(t.port);
+  try {
+    await c.opened;
+    await c.wait(m => m.op === 'ready');
+    const cwd = path.join(t.home, 'proj');
+    const rows = async (id, params = {}) => (await c.call('session/list', params)).sessions.filter(s => s.sessionId === id);
+    const ns = await c.call('session/new', { cwd });
+    let [row] = await rows(ns.sessionId);
+    assert.equal(row.cwd, cwd);
+    assert.equal(row.title, null);
+    assert.equal((await rows(ns.sessionId))[0].updatedAt, row.updatedAt, 'the same from one list to the next');
+    assert.equal((await rows(ns.sessionId, { cwd })).length, 1);
+    assert.equal((await rows(ns.sessionId, { cwd: '/tmp/proj' })).length, 0);
+    await c.call('session/prompt', { sessionId: ns.sessionId, prompt: [{ type: 'text', text: 'hi there' }] });
+    const listed = await rows(ns.sessionId);
+    assert.equal(listed.length, 1, 'no duplicate once the agent lists it');
+    assert.equal(listed[0].updatedAt, '2026-11-23T00:00:00Z', 'the agent\'s own row');
+
+    // closed with no message in it: gone, there is nothing to open again
+    const empty = await c.call('session/new', { cwd });
+    c.ws.send(JSON.stringify({ op: 'call', id: 900, method: 'bridge/detach', params: { sessionId: empty.sessionId } }));
+    await c.wait(m => m.op === 'result' && m.id === 900);
+    await t.hub.closeIdleSessions(Date.now() + 3600000);
+    assert.equal((await rows(empty.sessionId)).length, 0);
+  } finally { c.close(); t.done(); }
+});
+
+test('connected clients are sent the session list when it changes', async () => {
+  const hub = new Hub({ agentCommand: process.execPath, agentArgs: [path.join(here, 'mock-agent.mjs')], agentEnv: { ...process.env, MOCK_LIST_PROMPTED: '1' }, log: () => {} });
+  const router = new Router({ hubs: [hub], log: () => {}, sessionSyncMs: 60, sessionSyncSoonMs: 20 });
+  const server = createServer({ hub: router, token: TOKEN, log: () => {} });
+  const port = (await server.listen('127.0.0.1', 0)).address().port;
+  await hub.startAgent();
+  const c = new Client(port);
+  const pushes = () => c.msgs.filter(m => m.op === 'sessions');
+  try {
+    await c.opened;
+    await c.wait(m => m.op === 'sessions' && m.sessions.some(s => s.sessionId === 'old-1'));
+    await new Promise(r => setTimeout(r, 250));
+    assert.equal(pushes().length, 1, 'an unchanged list is not sent again');
+
+    const ns = await c.call('session/new', { cwd: '/tmp/proj' });
+    const created = await c.wait(m => m.op === 'sessions' && m.sessions.some(s => s.sessionId === ns.sessionId));
+    assert.deepEqual(created.errors, {});
+
+    // changed without anything happening in the bridge (started on the computer): the next tick has it
+    hub.sessions.get(ns.sessionId).title = 'Renamed';
+    await c.wait(m => m.op === 'sessions' && m.sessions.some(s => s.title === 'Renamed'));
+  } finally { c.close(); router.stop(); server.close(); }
+});
+
 test('session/list tells how the bridge\'s last turn in a conversation ended', async () => {
   const t = await setup();
   const c = new Client(t.port);

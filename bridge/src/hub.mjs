@@ -59,6 +59,7 @@ class SessionState {
     this.chosenMode = null;    // mode picked explicitly via session/set_mode or session/set_config_option
     this.title = null;
     this.updatedAt = null;
+    this.unlisted = null;      // created here and not in the agent's session/list yet: {at, title, prompted}
     this.synthUserText = '';   // text we echoed for the current turn (dedupe agent echoes)
     this.autoApprove = false;  // "Turbo": bridge answers permission prompts with allow_once
     this.queue = [];           // messages sent mid-turn, waiting for it to end: [{id, blocks, text, imageCount, clientId, at}]
@@ -1002,10 +1003,12 @@ export class Hub extends EventEmitter {
     await this.#applyDefaultMode(agent, s);
     if (this.agent !== agent) throw new RpcError(-32099, 'agent restarted during session/new');
     s.loaded = true;
+    s.unlisted = { at: new Date().toISOString(), title: null, prompted: false };
     this.#subscribe(client, s);
     // any lock snapshot taken before now is a valid baseline for "changed elsewhere since we had it"
     if (this.locksFn) this.foreignLocks({ maxAgeMs: 60000 }).then(lk => { if (lk && s.extBaseline == null) s.extBaseline = lk.now; });
     this.broadcast({ op: 'session_created', sessionId: s.sessionId, cwd });
+    this.emit('created', s);
     return {
       ...r,
       ...(s.configOptions !== null ? { configOptions: s.configOptions } : {}),
@@ -1053,9 +1056,12 @@ export class Hub extends EventEmitter {
   async listSessions(params) {
     const agent = this.requireAgent();
     const [r, lk] = await Promise.all([agent.call('session/list', params), this.foreignLocks({ maxAgeMs: 10000 })]);
-    const heldBy = new Map((lk?.held ?? []).map(h => [h.sessionId, h]));
+    // a "busy" mark made by our own turn (the status DB is shared with the desktop app) is not someone else's lock
+    const ours = h => this.#ownBusyEcho(h) || (h.basis === 'busy' && lk.ownWrites && !!this.sessions.get(h.sessionId)?.running);
+    const heldBy = new Map((lk?.held ?? []).filter(h => !ours(h)).map(h => [h.sessionId, h]));
     let list = r?.sessions ?? [];
     if (this.listPerCwd && params?.cwd == null && params?.cursor == null) list = await this.#withScopedLists(agent, list);
+    if (params?.cursor == null) list = this.#withUnlisted(list, params?.cwd);
     for (const it of list) if (it.sessionId && it.cwd) this.knownCwds.set(it.sessionId, it.cwd);
     if (this.maxListed && list.length > this.maxListed) {
       list = [...list].sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''))).slice(0, this.maxListed);
@@ -1072,6 +1078,24 @@ export class Hub extends EventEmitter {
           stopReason: busy ? null : s?.lastStopReason ?? null, turnEndedAt: busy ? null : s?.turnEndedAt ?? null } };
       }),
     };
+  }
+
+  /**
+   * Claude Code lists a conversation only once it has a first message, so a list asked for right after session/new
+   * lacks it (and a phone that replaces its list with that one loses the row). Until the agent lists it, we do.
+   */
+  #withUnlisted(list, cwd) {
+    const seen = new Set(list.map(it => it.sessionId));
+    const extra = [];
+    for (const s of this.sessions.values()) {
+      if (!s.unlisted) continue;
+      if (seen.has(s.sessionId)) { s.unlisted = null; continue; }   // the agent has it now: its word from here on
+      // closed without a message: there is nothing to open again
+      if (!s.loaded && !s.unlisted.prompted) continue;
+      if (cwd != null && s.cwd !== cwd) continue;
+      extra.push({ sessionId: s.sessionId, cwd: s.cwd, title: s.title ?? s.unlisted.title, updatedAt: s.unlisted.at });
+    }
+    return extra.length ? [...list, ...extra] : list;
   }
 
   /**
@@ -1260,6 +1284,10 @@ export class Hub extends EventEmitter {
     const wasRunning = s.running && !continued;
     if (!wasRunning) { s.synthUserText = ''; s.turnSeq = s.seq; }   // the turn's log starts after turnSeq (team.mjs reads it)
     this.#echo(s, items);
+    if (s.unlisted) {
+      const text = items.find(it => it.text)?.text.trim().split('\n')[0].slice(0, 100) || null;
+      s.unlisted = { at: new Date().toISOString(), title: s.unlisted.title ?? text, prompted: true };
+    }
     let prompt = items.flatMap(it => it.blocks);
     // "!" commands run since the last prompt reach the model with this one (already on screen, so not echoed again).
     if (s.shellContext?.length) {
