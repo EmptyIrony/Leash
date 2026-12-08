@@ -584,8 +584,15 @@ struct TeamNewThreadSheet: View {
                 }
                 if existing == nil {
                     TextField("Folder", text: $folder)
-                    TextField("Message", text: $text, prompt: Text("What should it work on?"), axis: .vertical)
-                        .lineLimit(3...8)
+                }
+                if existing == nil {
+                    // its own section, full width and leading: a grouped form right-aligns a field beside its label
+                    Section("Message") {
+                        TextField("Message", text: $text, prompt: Text("What should it work on?"), axis: .vertical)
+                            .labelsHidden()
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(4...10)
+                    }
                 }
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
