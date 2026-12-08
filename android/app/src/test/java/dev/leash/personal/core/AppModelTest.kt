@@ -212,6 +212,16 @@ class AppModelTest {
         assertEquals(listOf(null, "c2"), r.link.callsOf("session/list").map { it["cursor"].string })
     }
 
+    @Test fun aPushedListReplacesTheRowsButKeepsThoseOfAnAgentThatFailed() = runTest {
+        val r = Rig(this)
+        r.link.on("session/list") { jsonObj("sessions" to listOf(session("a"), session("g", agent = "agy"))) }
+        connect(r)
+        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("b")), "errors" to jsonObj("agy" to "down"))); runCurrent()
+        assertEquals(setOf("b", "g"), r.state.sessions.map { it.id }.toSet())
+        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("b")), "errors" to jsonObj())); runCurrent()
+        assertEquals(listOf("b"), r.state.sessions.map { it.id })
+    }
+
     @Test fun aListFailureIsRecordedNotThrown() = runTest {
         val r = Rig(this)
         r.link.on("session/list") { throw BridgeError(-32603, "boom") }

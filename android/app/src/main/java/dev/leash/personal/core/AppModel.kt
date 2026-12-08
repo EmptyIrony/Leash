@@ -222,6 +222,8 @@ class AppModel(
     /** when each running turn began, also for conversations without a store */
     private val turnStarts = mutableMapOf<String, Long>()
     private var unreadSinceMs = Clock.now()
+    /** moves with every list asked for or pushed: only the newest one is applied */
+    private var listVersion = 0
     /** How long a removed queued message can be put back; longer with TalkBack on (reaching Undo takes more than a glance). */
     var queueUndoWindowMs = 4_000L
     private val persistLock = Mutex()
@@ -420,7 +422,10 @@ class AppModel(
     fun foreground() {
         if (!s.isConfigured) { if (s.settingsLoaded) tailnet?.warmUp(); return }
         link.ensureConnected()
-        if (s.isConnected) scope.launch { refreshQuota() }
+        if (s.isConnected) {
+            scope.launch { refreshSessions() }
+            scope.launch { refreshQuota() }
+        }
     }
 
     // MARK: quota
@@ -543,6 +548,11 @@ class AppModel(
                 QuotaInfo.parse(m["quota"])?.let { q -> set { copy(quotas = quotas + (id to q), quotaErrors = quotaErrors - id) } }
             }
             "session_created" -> scope.launch { refreshSessions() }
+            // the bridge sends its whole list when it changed (a conversation started on the computer, say)
+            "sessions" -> {
+                listVersion++   // an answer still on its way is older than this
+                applySessions((m["sessions"].array ?: emptyList()).mapNotNull(::summary), m["errors"].obj?.keys.orEmpty())
+            }
             else -> {}
         }
     }
@@ -636,26 +646,37 @@ class AppModel(
     suspend fun refreshSessions() {
         if (!s.agentReady) return
         set { copy(sessionsLoading = true) }
+        val version = ++listVersion
         try {
             val all = mutableListOf<SessionSummary>()
+            val failed = mutableSetOf<String>()
             var cursor: String? = null
             var pages = 0
             do {
                 val params = if (cursor != null) jsonObj("cursor" to cursor) else JsonObject(emptyMap())
                 val r = link.call("session/list", params)
                 all += (r["sessions"].array ?: emptyList()).mapNotNull(::summary)
+                failed += r["_leash"]["errors"].obj?.keys.orEmpty()
                 cursor = r["nextCursor"].string
                 pages++
             } while (cursor != null && pages < 10)
-            var next = all.sortedByDescending { it.updatedAtMs ?: Long.MIN_VALUE }
-            next = next.map { if (it.id in s.running) it.copy(running = true) else it }
-            next = withPendingCounts(next)
-            set { copy(sessions = next, sessionsError = null) }
+            // a newer one was asked for or pushed meanwhile: this answer would take its rows away again
+            if (version == listVersion) applySessions(all, failed)
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            set { copy(sessionsError = e.toProblem()) }
+            if (version == listVersion) set { copy(sessionsError = e.toProblem()) }
         } finally {
             set { copy(sessionsLoading = false) }
         }
+    }
+
+    /** The bridge's whole list, asked for or pushed. Agents in [failed] could not be asked this time: their rows stay. */
+    private fun applySessions(all: List<SessionSummary>, failed: Set<String>) {
+        val ids = all.mapTo(HashSet()) { it.id }
+        val kept = s.sessions.filter { it.agent in failed && it.id !in ids }
+        var next = (all + kept).sortedByDescending { it.updatedAtMs ?: Long.MIN_VALUE }
+        next = next.map { if (it.id in s.running) it.copy(running = true) else it }
+        next = withPendingCounts(next)
+        set { copy(sessions = next, sessionsError = null) }
     }
 
     /** Keeps [text] as the conversation's draft; blank text removes it. */
@@ -797,7 +818,8 @@ class AppModel(
         st.setConfigOptions(r["configOptions"])
         st.setModes(r["modes"])
         st.attached = true
-        set { copy(sessions = listOf(SessionSummary(id, agent, cwd, null, Clock.now(), false, 0)) + sessions) }
+        // a list that arrived meanwhile may have it already (and the list's keys must be unique)
+        set { if (sessions.any { it.id == id }) this else copy(sessions = listOf(SessionSummary(id, agent, cwd, null, Clock.now(), false, 0)) + sessions) }
         return id
     }
 
