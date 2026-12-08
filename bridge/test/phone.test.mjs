@@ -191,7 +191,7 @@ test('a conversation with Phone Use: the agent lists Swipt\'s tools and runs js 
     const stopped = await phoneTurn(phone, ns.sessionId, 'hang forever', 'giveup ');
     assert.equal(stopped.call.result.isError, true); assert.equal(textOf(stopped.call), 'the call was cancelled');
     assert.equal(swipt.state.seen.at(-1).method, 'notifications/cancelled');
-    assert.equal(t.hub.phoneCalls.size, 0);
+    assert.equal(t.hub.mcpCalls.size, 0);
     // the conversation says so, here and on other devices
     assert.equal((await mac.call('bridge/attach', { sessionId: ns.sessionId })).phoneUse, true);
     const plain = await mac.call('session/new', { cwd: t.home });

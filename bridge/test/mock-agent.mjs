@@ -1,6 +1,7 @@
 // A fake `agy acp` that speaks enough ACP v1 to exercise the bridge.
 import readline from 'node:readline';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 
 const sessions = new Map(); // id -> {cwd, history: [update]}
 let n = 0; let pid = 1000;
@@ -25,11 +26,41 @@ const MCP_ACP = process.env.MOCK_MCP_ACP === '1';
 const MCP_META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientInfo': { name: 'mock-harness', version: '0' }, 'io.modelcontextprotocol/clientCapabilities': {} };
 let mcpRequests = 0;
 const mcp = (serverId, method, params = {}) => ask('mcp/message', { serverId, requestId: 'mock-mcp-' + (++mcpRequests), method, params: { ...params, _meta: MCP_META } });
+// MOCK_SYSPROMPT=1: take ACP's systemPrompt (append), like claude-agent-acp and codex-acp; like codex-acp, refuse a load
+// that would change it when MOCK_SYSPROMPT_STRICT=1
+const SYSPROMPT = process.env.MOCK_SYSPROMPT === '1';
+const SYSPROMPT_STRICT = process.env.MOCK_SYSPROMPT_STRICT === '1';
 async function connectMcp(s, servers) {
+  for (const c of Object.values(s.stdio ?? {})) c.child.kill();
+  s.staleServerId = s.mcpServers?.findLast(x => x.type === 'acp')?.serverId ?? null;   // what the last setup was given
   s.mcpServers = servers ?? [];
   s.mcpConnects = (s.mcpConnects ?? 0) + 1;
   const acp = s.mcpServers.find(x => x.type === 'acp');
   if (acp) s.mcp = { discover: await mcp(acp.serverId, 'server/discover'), list: await mcp(acp.serverId, 'tools/list') };
+  // every server by name, as a harness sets them up: acp ones over this connection, stdio ones as processes (like agy)
+  s.setup = {}; s.stdio = {};
+  for (const x of s.mcpServers) {
+    if (x === acp) s.setup[x.name] = s.mcp;
+    else if (x.type === 'acp') s.setup[x.name] = { discover: await mcp(x.serverId, 'server/discover'), list: await mcp(x.serverId, 'tools/list') };
+    else if (x.command) {
+      const c = stdioClient(x);
+      s.stdio[x.name] = c;
+      const init = await c.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mock-harness', version: '0' } });
+      c.notify('notifications/initialized');
+      s.setup[x.name] = { init, list: await c.request('tools/list') };
+    }
+  }
+}
+/** An MCP client of a stdio server: the command started with the env it was declared with. */
+function stdioClient(server) {
+  const env = { ...process.env };
+  for (const { name, value } of server.env ?? []) env[name] = value;
+  const child = spawn(server.command, server.args ?? [], { env, stdio: ['pipe', 'pipe', 'inherit'] });
+  let next = 1; const waiting = new Map();
+  readline.createInterface({ input: child.stdout }).on('line', l => { const m = JSON.parse(l); waiting.get(m.id)?.(m); waiting.delete(m.id); });
+  const send = m => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+  const request = (method, params = {}) => { const id = next++; return Object.assign(new Promise(res => { waiting.set(id, res); send({ id, method, params }); }), { id }); };
+  return { child, request, notify: (method, params = {}) => send({ method, params }) };
 }
 
 // a pre-existing "desktop" conversation
@@ -45,7 +76,7 @@ async function handle(m) {
   const e = (code, message) => out({ jsonrpc: '2.0', id: m.id, error: { code, message } });
   const p = m.params || {};
   switch (m.method) {
-    case 'initialize': return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {} }, ...(MCP_ACP ? { mcpCapabilities: { http: true, acp: true } } : {}) }, authMethods: [], ...(STEERING ? { _meta: { steering: { supported: true } } } : {}) });
+    case 'initialize': return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {}, ...(SYSPROMPT ? { systemPrompt: {} } : {}) }, ...(MCP_ACP ? { mcpCapabilities: { http: true, acp: true } } : {}) }, authMethods: [], ...(STEERING ? { _meta: { steering: { supported: true } } } : {}) });
     case '_session/steering': {
       if (!STEERING) return e(-32601, 'method not found ' + m.method);
       const text = p.prompt?.find(b => b.type === 'text')?.text ?? '';
@@ -53,7 +84,7 @@ async function handle(m) {
       steered.get(p.sessionId)?.push(text);
       return r({ outcome: 'injected' });
     }
-    case 'session/new': { const id = 's' + (++n); const s = { cwd: p.cwd, history: [] }; sessions.set(id, s); await connectMcp(s, p.mcpServers); return r({ sessionId: id, configOptions: configOptions() }); }
+    case 'session/new': { const id = 's' + (++n); const s = { cwd: p.cwd, history: [], systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null }; sessions.set(id, s); await connectMcp(s, p.mcpServers); return r({ sessionId: id, configOptions: configOptions() }); }
     // like Claude Code's SDK: a session whose cwd sits past the head of its transcript (first prompt with a photo)
     // is left out of an unscoped list, but a list scoped to its directory finds it
     case 'session/list': return r({ sessions: [...sessions].filter(([, s]) => p.cwd == null ? !s.cwdPastHead : s.cwd === p.cwd)
@@ -65,6 +96,9 @@ async function handle(m) {
         return r({ configOptions: configOptions() });
       }
       const s = sessions.get(p.sessionId); if (!s) return e(-32602, 'no such session');
+      if (SYSPROMPT_STRICT && p.systemPrompt && JSON.stringify(p.systemPrompt) !== JSON.stringify(s.systemPrompt)) return e(-32602, 'Changing systemPrompt requires an idle, persisted session; create a new session instead');
+      s.loads = (s.loads ?? 0) + 1;
+      s.loadSystemPrompt = p.systemPrompt ?? null; s.loadMeta = p._meta ?? null;
       await connectMcp(s, p.mcpServers);
       const hist = s.history.slice(); s.history = [];
       for (const u of hist) update(p.sessionId, u);
@@ -131,12 +165,33 @@ async function prompt(m, p, r) {
         if (call && text.includes('giveup')) setTimeout(() => out({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: call.id } }), 150);
         mockMcp = { servers: s.mcpServers ?? [], connects: s.mcpConnects ?? 0, setup: s.mcp ?? null, call: await call };
       }
+      // "ext: <server> <tool> <json arguments>": call a tool of one of the session's MCP servers, acp or stdio
+      let mockExt;
+      if (text.includes('ext:')) {
+        const s = sessions.get(sid);
+        const [server, tool, ...rest] = text.split('ext:')[1].trim().split(' ');
+        const json = rest.filter(w => w !== 'giveup' && w !== 'stale').join(' ');   // flags may follow the arguments
+        const args = json ? JSON.parse(json) : {};
+        const decl = s.mcpServers?.find(x => x.name === server);
+        let call = null;
+        if (decl?.type === 'acp') {
+          const pending = mcp(text.includes('stale') ? s.staleServerId ?? decl.serverId : decl.serverId, 'tools/call', { name: tool, arguments: args });
+          if (text.includes('giveup')) setTimeout(() => out({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: pending.id } }), 150);
+          call = await pending;
+        } else if (decl?.command) {
+          const c = s.stdio[server];
+          const pending = c.request('tools/call', { name: tool, arguments: args });
+          if (text.includes('giveup')) setTimeout(() => c.notify('notifications/cancelled', { requestId: pending.id, reason: 'stopped' }), 150);
+          call = await pending;
+        }
+        mockExt = { servers: s.mcpServers ?? [], setup: s.setup?.[server] ?? null, call, systemPrompt: s.systemPrompt, meta: s.meta, loads: s.loads ?? 0, loadSystemPrompt: s.loadSystemPrompt ?? null, loadMeta: s.loadMeta ?? null };
+      }
       if (text.includes('stubborn')) await sleep(300);   // ignores cancel and ends normally
       if (text.includes('slow')) { for (let i = 0; i < 40 && !cancelled.has(sid); i++) await sleep(25); if (cancelled.has(sid)) return r({ stopReason: 'cancelled' }); }
       for (const s of steered.get(sid).splice(0)) update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ' steered: ' + s } });
       // what reached the agent of each picture in the prompt
       const mockImages = p.prompt?.filter(b => b.type === 'image').map(b => crypto.createHash('sha256').update(b.data ?? '').digest('hex'));
-      update(sid, { sessionUpdate: 'session_info_update', title: 'Chat: ' + text.slice(0, 20), _meta: { mockPrompt: text, ...(mockImages?.length ? { mockImages } : {}), ...(mockMcp ? { mockMcp } : {}) } });
+      update(sid, { sessionUpdate: 'session_info_update', title: 'Chat: ' + text.slice(0, 20), _meta: { mockPrompt: text, ...(mockImages?.length ? { mockImages } : {}), ...(mockMcp ? { mockMcp } : {}), ...(mockExt ? { mockExt } : {}) } });
       return r({ stopReason: 'end_turn', usage: { inputTokens: 1000, outputTokens: 40, thoughtTokens: 10, totalTokens: 1050 } });
 }
 

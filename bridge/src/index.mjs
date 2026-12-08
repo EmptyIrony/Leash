@@ -193,12 +193,16 @@ const { Router } = await import('./router.mjs');
 const { agyLocks } = await import('./agylock.mjs');
 const { QuotaPoller, FnQuotaPoller } = await import('./quota.mjs');
 const { createServer } = await import('./server.mjs');
+const { ExtensionHost, loadExtensions } = await import('./extensions.mjs');
 
 const plan = planAgents(cfg, d);
 const logged = new Set();
 const logOnce = msg => { if (!logged.has(msg)) { logged.add(msg); log(msg); } };
 for (const a of plan.absent) log('not detected: ' + a.id + ' (' + a.label + '). ' + a.hint);
 log(plan.explicit ? 'agents from config: ' + plan.agents.map(a => a.id).join(', ') : 'no "agents" in config; detected: ' + plan.agents.map(a => a.id + (a.ok ? '' : ' (not found)')).join(', '));
+
+// the user's own MCP servers and skill texts (extensions.mjs): only what config.json names, from ~/.leash/extensions
+const extensions = new ExtensionHost({ extensions: await loadExtensions(cfg.extensions, { dir: path.join(CONFIG_DIR, 'extensions'), log, version: BRIDGE_VERSION }), stateDir: CONFIG_DIR, version: BRIDGE_VERSION, log });
 
 const hubs = plan.agents.map(p => {
   const a = p.def;
@@ -222,6 +226,7 @@ const hubs = plan.agents.map(p => {
     // Claude Code (reached through a helper) drops photo-first sessions from an unscoped list; see Hub.listSessions
     listPerCwd: a.listPerCwd ?? !!helper,
     idleCloseMs: (a.idleCloseMin ?? 20) * 60000, locks, turbo: a.turbo, btw: a.btw, log, stateDir: CONFIG_DIR, jev,
+    extensions, promptVia: isAgy ? 'antigravity' : null,
     unavailable: p.ok ? null : p.hint,
     // "Restart" in the app looks again (the CLI may have been installed meanwhile)
     recheck: () => {
@@ -280,6 +285,6 @@ if (cfg.bind === 'auto') setInterval(bindAll, 30000).unref(); // pick up Tailsca
 for (const h of hubs) h.startAgent();
 if (process.stdout.isTTY) await printPairing();
 
-const shutdown = () => { log('shutting down'); router.stop(); server.close(); setTimeout(() => process.exit(0), 500); };
+const shutdown = () => { log('shutting down'); router.stop(); server.close(); extensions.close().catch(() => {}); setTimeout(() => process.exit(0), 500); };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

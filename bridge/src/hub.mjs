@@ -293,7 +293,7 @@ function guessKind(name) {
 }
 
 export class Hub extends EventEmitter {
-  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, unavailable = null, recheck = null, stateDir = null, jev = null }) {
+  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, unavailable = null, recheck = null, stateDir = null, jev = null, extensions = null, promptVia = null }) {
     super();
     Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs });
     // The agent's command is not on this machine: the hub stays 'down' with this text as its error (no spawn, no restart
@@ -318,8 +318,12 @@ export class Hub extends EventEmitter {
     this.log = (...a) => log(`[${id}]`, ...a);
     this.clients = new Set();
     // "Phone Use": conversations whose agent can operate the iPhone they are shown on (phone.mjs)
-    this.phoneCalls = new Map();   // rpcId of an mcp/message in flight -> AbortController (the agent may cancel it: Stop)
+    this.mcpCalls = new Map();     // rpcId of an mcp/message in flight -> AbortController (the agent may cancel it: Stop)
     this.phone = new PhoneUse({ clients: this.clients, stateFile: stateDir ? path.join(stateDir, 'phone-use-' + id + '.json') : null, version: BRIDGE_VERSION, log: this.log, jev });
+    // the user's own MCP servers and skill texts, shared by every hub (extensions.mjs); promptVia: how this agent takes
+    // an addition to its system prompt when it has no ACP systemPrompt ('antigravity': agy's _meta)
+    this.extensions = extensions?.size ? extensions : null;
+    this.promptVia = promptVia;
     this.sessions = new Map();
     this.pending = new Map();      // key -> {key, rpcId, method, params, sessionId, createdAt}
     this.nextKey = 1;
@@ -395,6 +399,41 @@ export class Hub extends EventEmitter {
   /** The agent takes MCP servers that its client serves over the ACP connection (mcp/message): what Phone Use needs. */
   get phoneUse() { return !!this.agentInfo?.agentCapabilities?.mcpCapabilities?.acp; }
 
+  /**
+   * How this agent takes an extension's MCP server: over ACP when it can; else as a stdio server it starts itself
+   * (mcp-relay.mjs), which only works when it runs on this computer; else not at all.
+   */
+  get extensionTransport() { return this.phoneUse ? 'acp' : this.helper ? null : 'stdio'; }
+
+  /** Where extension skill texts go: ACP's systemPrompt (append), agy's own _meta, or nowhere (the MCP instructions). */
+  get promptRoute() {
+    if (this.agentInfo?.agentCapabilities?.sessionCapabilities?.systemPrompt) return 'acp';
+    return this.promptVia === 'antigravity' ? 'antigravity' : null;
+  }
+
+  /** session/new|load|resume params with the skill texts added to the agent's system prompt. */
+  withPrompts(params, prompts) {
+    if (!prompts?.length) return params;
+    const text = prompts.join('\n\n');
+    if (this.promptRoute === 'acp') {
+      const own = params.systemPrompt?.mode === 'append' && Array.isArray(params.systemPrompt.content) ? params.systemPrompt.content : [];
+      return { ...params, systemPrompt: { mode: 'append', content: [...own, { type: 'text', text }] } };
+    }
+    if (this.promptRoute === 'antigravity') {
+      const meta = params._meta ?? {};
+      const before = meta.antigravity?.systemPrompt?.append;
+      return { ...params, _meta: { ...meta, antigravity: { ...(meta.antigravity ?? {}), systemPrompt: { ...(meta.antigravity?.systemPrompt ?? {}), append: before ? before + '\n\n' + text : text } } } };
+    }
+    return params;
+  }
+
+  /** What the extensions add to a conversation being created (or, with sessionId, loaded); nothing without any. */
+  #extensionsFor(cwd, sessionId = null) {
+    if (!this.extensions) return Promise.resolve(null);
+    const args = { hubId: this.id, agentLabel: this.label, cwd, transport: this.extensionTransport, instructionsInMcp: !this.promptRoute };
+    return sessionId ? this.extensions.declarations({ ...args, sessionId }) : this.extensions.declare(args);
+  }
+
   /** Merge this agent's _meta (e.g. Claude Code settings) into session/new|load|resume params. */
   withSessionMeta(params) {
     if (!this.sessionMeta) return params;
@@ -438,9 +477,9 @@ export class Hub extends EventEmitter {
     this.log(`agent exited code=${code} signal=${signal}${err ? ' err=' + err.message : ''}`);
     if (!this.agentError) this.agentError = `agent exited (code ${code}${signal ? ', ' + signal : ''})` + (this.stderrTail.length ? ': ' + this.stderrTail.slice(-3).join(' | ') : '');
     this.agent = null;
-    // nobody is left to read what its calls to the phone return: end the scripts they started
-    for (const abort of this.phoneCalls.values()) abort.abort();
-    this.phoneCalls.clear();
+    // nobody is left to read what its MCP calls return: end the scripts they started on the phone
+    for (const abort of this.mcpCalls.values()) abort.abort();
+    this.mcpCalls.clear();
     this.children.clear();
     for (const p of [...this.pending.values()]) this.#resolvePending(p.key, { reason: 'agent_exited' });
     for (const s of this.sessions.values()) {
@@ -725,7 +764,7 @@ export class Hub extends EventEmitter {
   #onAgentNotification(method, params) {
     // the agent gave up on a request it made (ACP request cancellation): for a call to the phone that is Stop, and
     // the script running there ends
-    if (method === '$/cancel_request') { this.phoneCalls.get(params?.requestId)?.abort(); return; }
+    if (method === '$/cancel_request') { this.mcpCalls.get(params?.requestId)?.abort(); return; }
     if (method !== 'session/update' || !params?.sessionId) {
       this.broadcast({ op: 'notification', method, params });
       return;
@@ -787,14 +826,16 @@ export class Hub extends EventEmitter {
       return;
     }
     if (method === 'mcp/message') {
-      // the agent's harness talking to the "phone" MCP server of one of its conversations (phone.mjs)
+      // the agent's harness talking to an MCP server the bridge serves to one of its conversations: the "phone"
+      // (phone.mjs) or an extension's (extensions.mjs)
       const agent = this.agent;
       const abort = new AbortController();
-      this.phoneCalls.set(rpcId, abort);
-      this.phone.handle(params ?? {}, { signal: abort.signal }).then(
+      this.mcpCalls.set(rpcId, abort);
+      const served = this.extensions?.owns(params?.serverId) ? this.extensions.handle(this.id, params, { signal: abort.signal }) : this.phone.handle(params ?? {}, { signal: abort.signal });
+      served.then(
         outcome => { if (this.agent === agent) try { agent.respond(rpcId, outcome); } catch {} },
         e => { if (this.agent === agent) try { agent.respondError(rpcId, { code: typeof e?.code === 'number' ? e.code : -33002, message: e?.message ?? String(e) }); } catch {} })
-        .finally(() => { if (this.phoneCalls.get(rpcId) === abort) this.phoneCalls.delete(rpcId); });
+        .finally(() => { if (this.mcpCalls.get(rpcId) === abort) this.mcpCalls.delete(rpcId); });
       return;
     }
     // fs/* and terminal/* are not advertised; anything else is unknown.
@@ -926,10 +967,14 @@ export class Hub extends EventEmitter {
     const cwd = rest.cwd || this.home;
     if (phoneUse && !this.phoneUse) throw new RpcError(-32601, this.label + ' cannot use an MCP server that Leash serves (it has no MCP over ACP)');
     const phone = phoneUse ? this.phone.declare() : null;
+    const ext = await this.#extensionsFor(cwd);
     let r;
-    try { r = await agent.call('session/new', this.withSessionMeta({ ...rest, mcpServers: [...(rest.mcpServers ?? []), ...(phone ? [phone] : [])], cwd })); }
-    catch (e) { if (phone) this.phone.drop(phone.serverId); throw e; }
+    try {
+      const mcpServers = [...(rest.mcpServers ?? []), ...(phone ? [phone] : []), ...(ext?.mcpServers ?? [])];
+      r = await agent.call('session/new', this.withSessionMeta(this.withPrompts({ ...rest, mcpServers, cwd }, ext?.prompts)));
+    } catch (e) { if (phone) this.phone.drop(phone.serverId); this.extensions?.drop(ext?.ids); throw e; }
     if (phone) this.phone.bind(phone.serverId, r.sessionId);
+    if (ext) this.extensions.bind(ext.ids, r.sessionId);
     const s = this.#session(r.sessionId, cwd);
     s.loaded = true;
     s.configOptions = r.configOptions ?? null;
@@ -938,7 +983,7 @@ export class Hub extends EventEmitter {
     // any lock snapshot taken before now is a valid baseline for "changed elsewhere since we had it"
     if (this.locksFn) this.foreignLocks({ maxAgeMs: 60000 }).then(lk => { if (lk && s.extBaseline == null) s.extBaseline = lk.now; });
     this.broadcast({ op: 'session_created', sessionId: s.sessionId, cwd });
-    return { ...r, epoch: s.epoch, lastSeq: s.seq, phoneUse: !!phone };
+    return { ...r, epoch: s.epoch, lastSeq: s.seq, phoneUse: !!phone, extensions: ext?.names ?? [] };
   }
 
   async listSessions(params) {
@@ -1002,12 +1047,23 @@ export class Hub extends EventEmitter {
     // the load's replay announces them again
     for (const [id, c] of this.children) if (c.root === sessionId) this.children.delete(id);
     // a conversation created with Phone Use keeps its "phone" server across reloads (its tools would be gone without)
-    const mcpServers = this.phoneUse ? this.phone.declarations(sessionId) : [];
+    // and one created with extensions keeps theirs, with the same bindings
     s.loading = (async () => {
+      const ext = await this.#extensionsFor(useCwd, sessionId);
+      const mcpServers = [...(this.phoneUse ? this.phone.declarations(sessionId) : []), ...(ext?.mcpServers ?? [])];
+      const method = caps.loadSession ? 'session/load' : caps.sessionCapabilities?.resume ? 'session/resume' : null;
+      if (!method) throw new RpcError(-32003, 'agent cannot load or resume sessions');
+      const params = this.withSessionMeta({ sessionId, cwd: useCwd, mcpServers });
       let r;
-      if (caps.loadSession) r = await agent.call('session/load', this.withSessionMeta({ sessionId, cwd: useCwd, mcpServers }));
-      else if (caps.sessionCapabilities?.resume) r = await agent.call('session/resume', this.withSessionMeta({ sessionId, cwd: useCwd, mcpServers }));
-      else throw new RpcError(-32003, 'agent cannot load or resume sessions');
+      try { r = await agent.call(method, this.withPrompts(params, ext?.prompts)); }
+      catch (e) {
+        // an agent may refuse a skill text other than the one the conversation started with (Codex: "Changing
+        // systemPrompt requires ..."): the conversation opens without the change rather than not at all
+        if (!ext?.prompts.length || !/systemPrompt/i.test(e?.message ?? '')) { this.extensions?.drop(ext?.ids); throw e; }
+        this.log('load ' + sessionId + ' without the extensions\' skill text: ' + e.message);
+        try { r = await agent.call(method, params); } catch (e2) { this.extensions?.drop(ext?.ids); throw e2; }
+      }
+      if (ext) this.extensions.retire(this.id, sessionId, ext.ids);
       if (this.agent !== agent) throw new RpcError(-32099, 'agent restarted during load');
       s.loaded = true;
       s.releasedElsewhere = false;
@@ -1041,7 +1097,7 @@ export class Hub extends EventEmitter {
     return {
       sessionId, cwd: s.cwd, epoch: s.epoch, lastSeq: s.seq, reset, events,
       running: s.running, subagents: this.#subagentsRunning(s), lastStopReason: s.lastStopReason, turnStartedAt: this.#busy(s) ? s.turnStart || null : null,
-      configOptions: s.configOptions, modes: s.modes, title: s.title, autoApprove: s.autoApprove, phoneUse: this.phone.has(sessionId), queue: this.queueSummary(s),
+      configOptions: s.configOptions, modes: s.modes, title: s.title, autoApprove: s.autoApprove, phoneUse: this.phone.has(sessionId), extensions: this.extensions?.names(this.id, sessionId) ?? [], queue: this.queueSummary(s),
       availableCommands: s.commands ?? null,
       pending: [...this.pending.values()].filter(p => p.sessionId === sessionId).map(p => this.pendingMsg(p)),
     };
