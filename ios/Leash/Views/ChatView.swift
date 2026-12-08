@@ -28,6 +28,7 @@ struct ChatView: View {
     @State private var scrollHelper = ScrollHelper()
     @State private var userScrolling = false
     @State private var lastAtEnd = true
+    @State private var lastExactAtEnd = true
     /// Keeps transcript rows hidden for one tick until the initial bottom jump lands, avoiding a flash of row 0.
     @State private var initialPositioned = false
     @State private var showPhotoPicker = false
@@ -100,7 +101,10 @@ struct ChatView: View {
         var contentHeight: Int
         var containerHeight: Int
         var bottomInset: Int
+        /// Close enough to the bottom for manual scrolling to re-pin.
         var atEnd: Bool
+        /// Actually flush with the bottom (no small new row like "Thinking…" or a wrapped line clipped below).
+        var exactAtEnd: Bool
         /// The visible area runs past the end: content shrank under a scroll that was at the bottom (a lazy row
         /// measured shorter than its estimate). The scroll view doesn't pull back on its own, so it reads blank
         /// until touched.
@@ -120,7 +124,6 @@ struct ChatView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
-                .padding(.bottom, 4)
                 #if os(macOS)
                 .frame(maxWidth: Theme.readingWidth)
                 .frame(maxWidth: .infinity)
@@ -171,6 +174,10 @@ struct ChatView: View {
                     initialPositioned = true
                 }
             }
+            .onChange(of: bottomTargetID) { _, id in
+                guard id != nil, !store.loading, pinned, !userScrolling else { return }
+                scrollHelper.schedule(animated: false, target: { bottomTargetID }) { pinned && !userScrolling && !lastExactAtEnd }
+            }
             .onScrollPhaseChange { old, phase in
                 userScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
                 if userScrolling {
@@ -189,16 +196,18 @@ struct ChatView: View {
                                      containerHeight: Int(g.containerSize.height.rounded()),
                                      bottomInset: Int(g.contentInsets.bottom.rounded()),
                                      atEnd: visibleEnd >= g.contentSize.height - 32,
+                                     exactAtEnd: visibleEnd >= g.contentSize.height - 2,
                                      pastEnd: visibleEnd > max(g.contentSize.height, g.containerSize.height) + 2)
             } action: { old, new in
                 lastAtEnd = new.atEnd
+                lastExactAtEnd = new.exactAtEnd
                 let fitsOnScreen = new.contentHeight <= new.containerHeight
                 if new.pastEnd && !userScrolling {
                     scrollHelper.schedule(animated: false, bypassAnimating: true, target: { bottomTargetID }) { !userScrolling }
                 } else if userScrolling {
                     if pinned != new.atEnd { pinned = new.atEnd }
-                } else if pinned && !fitsOnScreen && (new.contentHeight != old.contentHeight || new.bottomInset != old.bottomInset) && !new.atEnd {
-                    scrollHelper.schedule(animated: false, target: { bottomTargetID }) { pinned && !userScrolling && !lastAtEnd }
+                } else if pinned && !fitsOnScreen && (new.contentHeight != old.contentHeight || new.bottomInset != old.bottomInset) && !new.exactAtEnd {
+                    scrollHelper.schedule(animated: false, target: { bottomTargetID }) { pinned && !userScrolling && !lastExactAtEnd }
                 } else if new.atEnd && !pinned {
                     pinned = true
                 }
@@ -481,8 +490,12 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity).padding(.top, 80)
         }
-        ForEach(transcriptRows()) { row in
+        let rows = transcriptRows()
+        let lastID = rows.last?.id
+        ForEach(rows) { row in
             transcriptRow(row)
+                // Breathing room belongs on the last row itself so `scrollTo(lastID, anchor: .bottom)` keeps it visible above the composer.
+                .padding(.bottom, row.id == lastID ? 16 : 0)
                 .opacity(initialPositioned ? 1 : 0)
         }
     }
@@ -812,12 +825,17 @@ struct ChatView: View {
                     .onSubmit { send(); composerFocused = true }
                     #endif
                     .focused($composerFocused)
+                    #if os(macOS)
+                    // macOS .body is 13 pt: symmetric vertical padding centres single-line text optically with the 34 pt buttons
+                    .padding(.vertical, 6)
+                    #else
                     // one line is exactly as tall as the 34 pt buttons; more lines grow upward with the buttons staying
                     // on the last line (the HStack is bottom-aligned). The line box reserves descender room, so the
                     // glyphs sit ~2 pt above its centre: the padding is shifted down by that to centre them optically
                     // on the + and send circles.
                     .padding(.top, 8)
                     .padding(.bottom, 4)
+                    #endif
                     .frame(minHeight: 34)
                     .disabled(!composerEnabled)
                     .onKeyPress(.return, phases: .down) { press in
@@ -1649,7 +1667,6 @@ fileprivate final class ScrollHelper {
             let previous = pendingOnFirstPass
             pendingOnFirstPass = { previous?(); onFirstPass() }
         }
-        if !bypassAnimating && !force && Date() < animatingUntil { return }
         if force, task != nil {
             // Upgrade an existing non-forced task so initial/load jumps are never dropped.
             task?.cancel()
@@ -1657,7 +1674,10 @@ fileprivate final class ScrollHelper {
         }
         guard task == nil else { return }
         let sinceLast = Date().timeIntervalSince(lastAutoScrollAt)
-        let delayMs = (force || pendingForce) ? 16 : max(16, Int((0.05 - min(0.05, sinceLast)) * 1000))
+        let baseDelayMs = (force || pendingForce) ? 16 : max(16, Int((0.05 - min(0.05, sinceLast)) * 1000))
+        // Never drop growth that arrives mid-animation (e.g. "Thinking…" appearing right after send): defer until the animation finishes.
+        let animWaitMs = (!bypassAnimating && !force) ? max(0, Int((animatingUntil.timeIntervalSinceNow * 1000).rounded(.up))) : 0
+        let delayMs = max(baseDelayMs, animWaitMs)
         task = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(delayMs))
             guard let self, !Task.isCancelled else { return }

@@ -16,10 +16,15 @@ struct TeamView: View {
     @Environment(MacNavigation.self) private var navigation
     @Namespace private var cards
 
-    /// A drop (or a menu pick) waiting for its confirmation popover on the target lane.
-    @State private var proposal: TeamHandover?
+    /// A drop onto an Orbit Node waiting for confirmation popover on that node.
+    @State private var orbitProposal: TeamHandover?
+    /// A quick-button or menu hand-over waiting for confirmation popover on that card.
+    @State private var cardProposal: TeamHandover?
     @State private var targeted: String?
+    @State private var filterAgent: String?
     @State private var hoveredCard: String?
+    /// Live trajectory preview on the Orbit Stage when hovering a card's direct hand-over avatar button.
+    @State private var previewHandOver: (from: String, to: String)?
     /// Highlighted thread from hovering the Needs You rail (pulses its card below).
     @State private var highlightedThread: String?
     @State private var detailWidth: CGFloat = 1040
@@ -177,18 +182,63 @@ struct TeamView: View {
     // MARK: - Board Pane
 
     private func boardPane(_ board: TeamBoard) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+        let focus = focusThread(in: board)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                TeamOrbitStage(
+                    board: board,
+                    focusedThread: focus,
+                    previewLink: previewHandOver,
+                    filterAgent: $filterAgent,
+                    targetedAgent: $targeted,
+                    onDropThread: { tid, to in orbitProposal = TeamHandover(thread: tid, to: to) },
+                    onNewThread: { openNewThread(agent: $0) },
+                    onNewSchedule: { scheduleEditor = .new(agent: $0) },
+                    onEditRole: { editingRoleFor = $0 },
+                    onOpenSchedules: { navigation.teamTab = .schedules },
+                    popoverBinding: { agent in orbitProposalBinding(for: agent) },
+                    popoverContent: { m, h in
+                        if let t = board.thread(h.thread) {
+                            AnyView(
+                                TeamHandoverPopover(thread: t, to: m, fromName: t.holder.map { board.name($0) }, fresh: h.fresh) { q, folder in
+                                    try await team.handOver(h.thread, to: h.to, question: q, folder: folder, fresh: h.fresh)
+                                    orbitProposal = nil
+                                } cancel: { orbitProposal = nil }
+                            )
+                        } else {
+                            AnyView(EmptyView())
+                        }
+                    },
+                    rolePopoverBinding: { agent in
+                        Binding(get: { editingRoleFor?.id == agent }, set: { if !$0 { editingRoleFor = nil } })
+                    },
+                    rolePopoverContent: { m in
+                        AnyView(TeamMemberRolePopover(member: m) { editingRoleFor = nil })
+                    }
+                )
+
                 if board.needsYouCount > 0 {
                     needsYouRail(board)
                         .transition(Motion.reveal)
                 }
-                lanes(board)
+
+                missionDeck(board)
             }
-            .padding(18)
+            .padding(20)
         }
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         .animation(Motion.layout, value: board.needsYouCount)
+        .animation(Motion.layout, value: filterAgent)
+    }
+
+    private func orbitProposalBinding(for agent: String) -> Binding<TeamHandover?> {
+        Binding(get: { orbitProposal?.to == agent ? orbitProposal : nil },
+                set: { if $0 == nil, orbitProposal?.to == agent { orbitProposal = nil } })
+    }
+
+    private func cardProposalBinding(for threadID: String) -> Binding<TeamHandover?> {
+        Binding(get: { cardProposal?.thread == threadID ? cardProposal : nil },
+                set: { if $0 == nil, cardProposal?.thread == threadID { cardProposal = nil } })
     }
 
     // MARK: - Done Tab
@@ -373,7 +423,7 @@ struct TeamView: View {
             }
             Spacer(minLength: 8)
             if let u = t.usual {
-                Button("Give to \(b.name(u))") { proposal = TeamHandover(thread: t.id, to: u) }
+                Button("Give to \(b.name(u))") { orbitProposal = TeamHandover(thread: t.id, to: u) }
                     .buttonStyle(.glassProminent)
                     .controlSize(.small)
             }
@@ -387,200 +437,123 @@ struct TeamView: View {
         .contextMenu { handOverMenu(t, b) }
     }
 
-    // MARK: - Swimlanes
+    // MARK: - Active Mission Deck (replaces empty swimlanes with focused instrument cards)
 
-    @ViewBuilder private func lanes(_ b: TeamBoard) -> some View {
-        let focus = focusThread(in: b)
-        let layout = narrowBoard ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-        layout {
-            ForEach(b.members) { m in lane(m, b, focus: focus) }
+    private func orderedThreads(_ b: TeamBoard) -> [TeamThread] {
+        let now = Date()
+        let active = b.open.filter { t in
+            guard let f = filterAgent else { return true }
+            return t.holder == f || t.participants.contains(f)
+        }
+        return active.sorted { a, c in
+            let aUrgent = a.approval != nil || a.waiting || a.flag(now: now) != nil
+            let cUrgent = c.approval != nil || c.waiting || c.flag(now: now) != nil
+            if aUrgent != cUrgent { return aUrgent }
+            if a.running != c.running { return a.running }
+            if (a.handoff != nil) != (c.handoff != nil) { return a.handoff != nil }
+            return a.heldSince > c.heldSince
         }
     }
 
-    private func lane(_ m: TeamMember, _ b: TeamBoard, focus: TeamThread?) -> some View {
-        let items = b.lane(m.id)
-        let hot = targeted == m.id
-        let isNextHop = focus?.next == .handOver(to: m.id)
-        let isApprovalTarget = focus?.approval?.to == m.id
-        let isParticipated = focus != nil && focus?.holder != m.id && (focus?.participants.contains(m.id) == true)
-        let borderColor: Color = hot ? Theme.accent : isApprovalTarget ? Theme.attention.opacity(0.75) : isNextHop ? Theme.accent.opacity(0.7) : isParticipated ? Theme.accent.opacity(0.35) : Theme.hairline
-        let isDashed = !hot && (isNextHop || isApprovalTarget)
-
-        return VStack(alignment: .leading, spacing: 8) {
-            laneHeader(m, b, hot: hot, focus: focus, isNextHop: isNextHop, isApprovalTarget: isApprovalTarget, isParticipated: isParticipated, count: items.count)
-            ForEach(items) { t in
-                card(t, b)
-                    .modifier(CardMotion(id: t.id, namespace: cards, enabled: !reduceMotion))
-                    .transition(Motion.pop)
+    @ViewBuilder private func missionDeck(_ b: TeamBoard) -> some View {
+        let items = orderedThreads(b)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text(filterAgent.map { String(localized: "Threads with \(b.name($0))") } ?? String(localized: "Active Missions"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                Text("\(items.count)")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textTertiary)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(Theme.bgSunken, in: .capsule)
+                Spacer()
+                if filterAgent != nil {
+                    Button("Show All") { withAnimation(Motion.quick) { filterAgent = nil } }
+                        .buttonStyle(.borderless)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.accent)
+                }
             }
+            .padding(.horizontal, 2)
+
             if items.isEmpty {
-                HStack(spacing: 6) {
-                    Text(hot ? "Release to hand over to \(m.name)" : "Free to take work")
-                        .font(.callout)
-                        .foregroundStyle(hot ? Theme.accent : Theme.textTertiary)
+                VStack(spacing: 12) {
+                    Image(systemName: filterAgent == nil ? "sparkles" : "line.3.horizontal.decrease.circle")
+                        .font(.title2)
+                        .foregroundStyle(Theme.textTertiary)
+                    Text(filterAgent == nil ? "All agents are standing by" : "No active threads for \(b.name(filterAgent))")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(Theme.textSecondary)
+                    HStack(spacing: 10) {
+                        if filterAgent != nil {
+                            Button("Show All") { withAnimation(Motion.quick) { filterAgent = nil } }
+                                .buttonStyle(.glass)
+                        }
+                        Button("New Thread…") { openNewThread(agent: filterAgent) }
+                            .buttonStyle(.glassProminent)
+                    }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, narrowBoard ? 10 : 20)
-                .transition(.opacity)
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background {
-            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                .fill(hot ? Theme.accent.opacity(0.09) : (isNextHop || isApprovalTarget) ? borderColor.opacity(0.05) : Theme.bgSunken.opacity(0.6))
-        }
-        .overlay {
-            if isDashed {
-                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                    .strokeBorder(borderColor, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                .padding(.vertical, 44)
+                .background(Theme.bgSunken.opacity(0.45), in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                        .strokeBorder(Theme.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                }
             } else {
-                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: hot ? 1.5 : 1)
-            }
-        }
-        .animation(Motion.quick, value: hot)
-        .animation(Motion.quick, value: isNextHop)
-        .animation(Motion.quick, value: isApprovalTarget)
-        .animation(Motion.quick, value: isParticipated)
-        .dropDestination(for: String.self) { ids, _ in
-            guard let id = ids.first, let t = b.thread(id), t.holder != m.id, t.handoff == nil else { return false }
-            proposal = TeamHandover(thread: id, to: m.id)
-            return true
-        } isTargeted: { inside in
-            if inside { targeted = m.id } else if targeted == m.id { targeted = nil }
-        }
-        .popover(item: proposalBinding(for: m.id), arrowEdge: .top) { h in
-            if let t = b.thread(h.thread) {
-                TeamHandoverPopover(thread: t, to: m, fromName: t.holder.map { b.name($0) }, fresh: h.fresh) { q, folder in
-                    try await team.handOver(h.thread, to: h.to, question: q, folder: folder, fresh: h.fresh)
-                    proposal = nil
-                } cancel: { proposal = nil }
-            }
-        }
-        .popover(isPresented: Binding(get: { editingRoleFor?.id == m.id }, set: { if !$0 { editingRoleFor = nil } }), arrowEdge: .top) {
-            TeamMemberRolePopover(member: m) { editingRoleFor = nil }
-        }
-    }
-
-    private func proposalBinding(for agent: String) -> Binding<TeamHandover?> {
-        Binding(get: { proposal?.to == agent ? proposal : nil },
-                set: { if $0 == nil, proposal?.to == agent { proposal = nil } })
-    }
-
-    private func laneHeader(_ m: TeamMember, _ b: TeamBoard, hot: Bool, focus: TeamThread?, isNextHop: Bool, isApprovalTarget: Bool, isParticipated: Bool, count: Int) -> some View {
-        let roleText = team.role(for: m)
-        let presence = b.presence(of: m.id)
-        return HStack(spacing: 8) {
-            AgentIcon(agent: m.id, size: 22)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    Text(verbatim: m.name).font(.headline).lineLimit(1)
-                    if m.isRemote {
-                        Image(systemName: "server.rack")
-                            .font(.caption2)
-                            .foregroundStyle(Theme.textTertiary)
-                            .help(Text("\(m.name) runs on another computer"))
-                    }
-                    if count > 0 {
-                        Text("\(count)")
-                            .font(.caption2.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.textTertiary)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Theme.bgRaised, in: .capsule)
-                    }
-                }
-                if !roleText.isEmpty {
-                    Text(verbatim: roleText).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 4)
-            Group {
-                if hot {
-                    Text("Hand over here")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                } else if isApprovalTarget, let f = focus {
-                    Label("Pending ← \(f.ref ?? f.title)", systemImage: "arrow.right.circle.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Theme.attention)
-                        .lineLimit(1)
-                } else if isNextHop, let f = focus {
-                    Label("Next ← \(f.ref ?? f.title)", systemImage: "arrow.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                        .lineLimit(1)
-                } else if isParticipated {
-                    Text("Participated")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(Theme.accent)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Theme.accent.opacity(0.12), in: .capsule)
-                } else {
-                    if case .nextRun = presence {
-                        Button { navigation.teamTab = .schedules } label: {
-                            TeamPresenceLabel(presence: presence)
-                        }
-                        .buttonStyle(.plain)
-                        .help(Text("Open Schedules"))
-                    } else {
-                        TeamPresenceLabel(presence: presence)
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 340, maximum: 540), spacing: 14, alignment: .top)],
+                    alignment: .leading,
+                    spacing: 14
+                ) {
+                    ForEach(items) { t in
+                        card(t, b)
+                            .modifier(CardMotion(id: t.id, namespace: cards, enabled: !reduceMotion))
+                            .transition(Motion.pop)
                     }
                 }
             }
-            .id(hot ? "hot" : isApprovalTarget ? "app" : isNextHop ? "next" : isParticipated ? "part" : "pres")
-            .transition(Motion.swap)
-
-            Button { openNewThread(agent: m.id) } label: {
-                Image(systemName: "plus")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.bgRaised.opacity(0.8), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help(Text("New thread for \(m.name)"))
         }
-        .padding(.horizontal, 4).padding(.top, 2).padding(.bottom, 4)
-        .contentShape(Rectangle())
-        .contextMenu {
-            Button("New Thread for \(m.name)…", systemImage: "plus.bubble") { openNewThread(agent: m.id) }
-            Button("New Schedule for \(m.name)…", systemImage: "clock") { scheduleEditor = .new(agent: m.id) }
-            Divider()
-            Button("Edit Role Label…", systemImage: "tag") { editingRoleFor = m }
-        }
-        .animation(Motion.quick, value: hot)
     }
 
-    // MARK: - Thread Card
+    // MARK: - Instrument Thread Card
 
     private func card(_ t: TeamThread, _ b: TeamBoard) -> some View {
         let flag = t.flag(now: Date())
-        let isSelected = selectedThreadID == t.id
         let isHovered = hoveredCard == t.id
         let isAlertLinked = highlightedThread == t.id
-        let railColor: Color? = {
-            if t.handoff != nil { return Theme.accent }
+        let holderAura = t.holder.map { AgentAura.color(for: $0) } ?? Theme.accent
+        let accentColor: Color = {
             if t.approval != nil || t.waiting || flag != nil || isAlertLinked { return Theme.attention }
-            if t.running { return Theme.running }
-            return nil
+            return holderAura
         }()
+        let others = b.members.filter { $0.id != t.holder }
 
         // a plain view, not a button: a Mac button takes the mouse-down a drag starts with
-        return HStack(spacing: 0) {
-            if let railColor {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(railColor)
-                    .frame(width: 3)
-                    .padding(.vertical, 8)
-                    .padding(.leading, 4)
+        return VStack(alignment: .leading, spacing: 0) {
+            // Top branded aura bar
+            Group {
+                if let holder = t.holder {
+                    AgentAura.gradient(for: holder)
+                        .opacity(t.running || t.handoff != nil || isHovered ? 0.95 : 0.45)
+                } else {
+                    LinearGradient(colors: [Theme.attention, Theme.attention.opacity(0.4)], startPoint: .leading, endPoint: .trailing)
+                }
             }
-            VStack(alignment: .leading, spacing: 7) {
-                // Row 1: Ref + Title + Flag + Hover Quick Actions
-                HStack(spacing: 5) {
+            .frame(height: 2.5)
+
+            VStack(alignment: .leading, spacing: 9) {
+                // Row 1: Ref + Title + Flag + Mark Done on hover
+                HStack(spacing: 6) {
                     if let ref = t.ref {
-                        Text(verbatim: ref).font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(Theme.textTertiary)
+                        Text(verbatim: ref)
+                            .font(.caption.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(holderAura)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(holderAura.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                     }
                     if t.scheduled {
                         Image(systemName: "clock")
@@ -589,20 +562,29 @@ struct TeamView: View {
                             .help(Text("Started by a schedule"))
                             .accessibilityLabel(Text("Started by a schedule"))
                     }
-                    Text(verbatim: t.title).font(.callout.weight(.semibold)).lineLimit(1)
+                    Text(verbatim: t.title)
+                        .font(.callout.weight(.semibold))
+                        .lineLimit(1)
                     Spacer(minLength: 4)
-                    if isHovered {
-                        cardQuickActions(t, b)
-                            .transition(.opacity)
-                    } else if let flag {
+                    if let flag {
                         TeamFlagBadge(flag: flag)
+                    }
+                    if isHovered {
+                        Button { markDone(t) } label: {
+                            Image(systemName: "checkmark.circle")
+                                .font(.callout)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(Text("Mark as Done"))
+                        .transition(.opacity)
                     }
                 }
 
-                // Row 2: Relay Chain (the linkage signature)
+                // Row 2: Branded Relay Chain
                 TeamRelayChain(thread: t, board: b)
 
-                // Row 3: Live Telemetry / Step / Pending Handoff
+                // Row 3: Embedded Console Ticker / Live Telemetry / Step
                 stepLine(t, b)
 
                 if let error = t.error, t.handoff == nil {
@@ -613,144 +595,174 @@ struct TeamView: View {
                         .transition(Motion.reveal)
                 }
 
-                // Row 4: Quiet Footer
-                metaLine(t, b)
+                // Row 4: Footer — hold duration + auto dots + direct 1-click Hand Over buttons
+                HStack(spacing: 8) {
+                    if let home = t.borrowedFrom {
+                        Button {
+                            cardProposal = TeamHandover(thread: t.id, to: home)
+                        } label: {
+                            Label("Return to \(b.name(home))", systemImage: "arrow.uturn.backward")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(AgentAura.color(for: home))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(t.handoff != nil)
+                        Text(verbatim: "·").foregroundStyle(Theme.textTertiary)
+                    }
+                    TimelineView(.periodic(from: .now, by: 30)) { tl in
+                        Text("held \(heldText(t.heldSince, now: tl.date))")
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    if t.auto > 0 && b.autoLimit > 0 {
+                        TeamAutoDots(used: t.auto, limit: b.autoLimit)
+                    }
+                    Spacer(minLength: 4)
+                    if !others.isEmpty && t.handoff == nil {
+                        HStack(spacing: 4) {
+                            Text("Hand to")
+                                .font(.caption2)
+                                .foregroundStyle(Theme.textTertiary)
+                            ForEach(others) { target in
+                                Button {
+                                    previewHandOver = nil
+                                    cardProposal = TeamHandover(thread: t.id, to: target.id)
+                                } label: {
+                                    AgentIcon(agent: target.id, size: 14)
+                                        .frame(width: 24, height: 22)
+                                        .background(AgentAura.color(for: target.id).opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .strokeBorder(AgentAura.color(for: target.id).opacity(0.35), lineWidth: 0.75)
+                                        }
+                                }
+                                .buttonStyle(.pressable)
+                                .help(Text("Hand over to \(target.name)"))
+                                .onHover { inside in
+                                    withAnimation(Motion.quick) {
+                                        if inside, let from = t.holder {
+                                            previewHandOver = (from: from, to: target.id)
+                                        } else if previewHandOver?.to == target.id && previewHandOver?.from == t.holder {
+                                            previewHandOver = nil
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .font(.caption2)
+                .lineLimit(1)
             }
-            .padding(.leading, railColor != nil ? 8 : 10)
-            .padding(.trailing, 10)
-            .padding(.vertical, 10)
+            .padding(12)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? Theme.accent.opacity(0.12) : isHovered ? Theme.bgSunken : Theme.bgRaised,
-                    in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                    .fill(isHovered ? Theme.bgRaised : Theme.bgRaised.opacity(0.86))
+                if t.running || isHovered {
+                    LinearGradient(
+                        colors: [accentColor.opacity(isHovered ? 0.11 : 0.06), .clear],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                 .strokeBorder(
                     isAlertLinked ? Theme.attention :
-                    isSelected ? Theme.accent.opacity(0.75) :
+                    isHovered ? accentColor.opacity(0.55) :
                     (flag != nil || t.approval != nil) ? Theme.attention.opacity(0.45) :
                     Theme.hairline,
-                    lineWidth: (isSelected || isAlertLinked) ? 1.5 : 1
+                    lineWidth: (isHovered || isAlertLinked) ? 1.25 : 1
                 )
         }
-        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .shadow(color: isHovered ? accentColor.opacity(0.14) : .clear, radius: 12, y: 4)
+        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .onTapGesture { navigation.openThread(t.id) }
         .onHover { inside in
             withAnimation(Motion.quick) {
                 hoveredCard = inside ? t.id : (hoveredCard == t.id ? nil : hoveredCard)
+                if !inside && previewHandOver?.from == t.holder { previewHandOver = nil }
             }
         }
         .accessibilityAddTraits(.isButton)
         .draggable(t.id)
         .contextMenu { handOverMenu(t, b) }
+        .popover(item: cardProposalBinding(for: t.id), arrowEdge: .bottom) { h in
+            if let to = b.member(h.to) {
+                TeamHandoverPopover(thread: t, to: to, fromName: t.holder.map { b.name($0) }, fresh: h.fresh) { q, folder in
+                    try await team.handOver(h.thread, to: h.to, question: q, folder: folder, fresh: h.fresh)
+                    cardProposal = nil
+                } cancel: { cardProposal = nil }
+            }
+        }
         .accessibilityAction(named: Text("Hand Over")) {
-            if let to = b.members.first(where: { $0.id != t.holder })?.id { proposal = TeamHandover(thread: t.id, to: to) }
+            if let to = b.members.first(where: { $0.id != t.holder })?.id { cardProposal = TeamHandover(thread: t.id, to: to) }
         }
     }
 
-    private func cardQuickActions(_ t: TeamThread, _ b: TeamBoard) -> some View {
-        HStack(spacing: 4) {
-            Menu {
-                if let home = t.borrowedFrom, t.handoff == nil {
-                    Button("Hand Back to \(b.name(home))", systemImage: "arrow.uturn.backward") {
-                        proposal = TeamHandover(thread: t.id, to: home)
-                    }
-                    Divider()
-                }
-                ForEach(b.members.filter { $0.id != t.holder }) { m in
-                    Button {
-                        proposal = TeamHandover(thread: t.id, to: m.id)
-                    } label: {
-                        if t.usual == m.id { Text("\(m.name) (usual)") } else { Text(verbatim: m.name) }
-                    }
-                }
-                if let holder = t.holder, t.sessions[holder] != nil || team.isSample {
-                    Divider()
-                    Button("Continue in New Conversation", systemImage: "plus.bubble") {
-                        proposal = TeamHandover(thread: t.id, to: holder, fresh: true)
-                    }
-                }
-            } label: {
-                Image(systemName: "arrow.right.circle.fill")
-                    .font(.callout)
-                    .foregroundStyle(Theme.accent)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(t.handoff != nil)
-            .help(Text("Hand over to another agent"))
-
-            Button { markDone(t) } label: {
-                Image(systemName: "checkmark.circle")
-                    .font(.callout)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            .buttonStyle(.plain)
-            .help(Text("Mark as Done"))
-        }
-    }
-
-    /// What the holder is doing: live running telemetry, handoff progress, pending next hop, or static step.
+    /// Embedded console ticker for active/handoff work, or crisp status inset for waiting threads.
     @ViewBuilder private func stepLine(_ t: TeamThread, _ b: TeamBoard) -> some View {
+        let aura = t.holder.map { AgentAura.color(for: $0) } ?? Theme.accent
         Group {
             if case .writing(let from, _)? = t.handoff {
                 HStack(spacing: 6) {
+                    Image(systemName: "doc.text.fill")
+                        .font(.caption2)
+                        .foregroundStyle(AgentAura.color(for: from))
                     Text("Writing handoff note (\(b.name(from)))…")
-                        .foregroundStyle(Theme.accent)
+                        .font(Theme.mono)
+                        .foregroundStyle(Theme.textPrimary)
                         .shimmer()
                     Spacer(minLength: 4)
                     Button("Stop") { act { try await team.cancelHandOver(t.id) } }
                         .buttonStyle(.plain)
-                        .font(.caption.weight(.medium))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(Theme.danger)
                 }
+                .padding(.horizontal, 9).padding(.vertical, 7)
+                .background(Theme.codeBg.opacity(0.85), in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous).strokeBorder(AgentAura.color(for: from).opacity(0.35)) }
             } else if let a = t.approval {
-                Label("Hand-over to \(b.name(a.to)) awaits approval", systemImage: "hand.raised.fill")
-                    .foregroundStyle(Theme.attention)
+                HStack(spacing: 6) {
+                    Image(systemName: "hand.raised.fill").foregroundStyle(Theme.attention)
+                    Text("Hand-over to \(b.name(a.to)) awaits approval")
+                        .foregroundStyle(Theme.attention)
+                }
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 9).padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.attention.opacity(0.09), in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
             } else if t.running, let holder = t.holder {
                 TeamCardLiveLine(sessionID: t.sessions[holder], agent: holder, fallback: t.step.isEmpty ? String(localized: "Working…") : t.step)
+                    .padding(.horizontal, 9).padding(.vertical, 7)
+                    .background(Theme.codeBg.opacity(0.85), in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous).strokeBorder(aura.opacity(0.28)) }
             } else if case .handOver(let to)? = t.next {
                 Label("Hands to \(b.name(to)) when this turn ends", systemImage: "arrow.turn.down.right")
-                    .foregroundStyle(Theme.accent)
+                    .font(.caption)
+                    .foregroundStyle(AgentAura.color(for: to))
             } else if t.next == .finish {
                 Label("Finishes when this turn ends", systemImage: "checkmark.circle")
+                    .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             } else if t.step.isEmpty {
-                Text("Waiting for you").foregroundStyle(Theme.textSecondary)
+                Text("Waiting for you")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
             } else {
-                Text(verbatim: t.step).foregroundStyle(Theme.textPrimary)
+                Text(verbatim: t.step)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(2)
             }
         }
-        .font(.caption)
-        .lineLimit(2)
-    }
-
-    private func metaLine(_ t: TeamThread, _ b: TeamBoard) -> some View {
-        HStack(spacing: 6) {
-            if let home = t.borrowedFrom {
-                Button {
-                    proposal = TeamHandover(thread: t.id, to: home)
-                } label: {
-                    Label("Return to \(b.name(home))", systemImage: "arrow.uturn.backward")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(Theme.accent)
-                }
-                .buttonStyle(.plain)
-                .disabled(t.handoff != nil)
-                Text(verbatim: "·").foregroundStyle(Theme.textTertiary)
-            }
-            TimelineView(.periodic(from: .now, by: 30)) { tl in
-                Text("held \(heldText(t.heldSince, now: tl.date))").monospacedDigit()
-            }
-            Spacer(minLength: 4)
-            if t.auto > 0 && b.autoLimit > 0 {
-                TeamAutoDots(used: t.auto, limit: b.autoLimit)
-            }
-        }
-        .font(.caption2)
-        .foregroundStyle(Theme.textTertiary)
-        .lineLimit(1)
     }
 
     /// Hand Back first when it is borrowed, then every other agent (the usual one marked), then the thread itself.
@@ -759,21 +771,21 @@ struct TeamView: View {
             Button("Stop Hand-Over", systemImage: "stop.circle") { act { try await team.cancelHandOver(t.id) } }
         }
         if let home = t.borrowedFrom, t.handoff == nil {
-            Button("Hand Back to \(b.name(home))", systemImage: "arrow.uturn.backward") { proposal = TeamHandover(thread: t.id, to: home) }
+            Button("Hand Back to \(b.name(home))", systemImage: "arrow.uturn.backward") { cardProposal = TeamHandover(thread: t.id, to: home) }
         }
         if let holder = t.holder, t.handoff == nil, t.sessions[holder] != nil || team.isSample {
-            Button("Continue in New Conversation", systemImage: "plus.bubble") { proposal = TeamHandover(thread: t.id, to: holder, fresh: true) }
+            Button("Continue in New Conversation", systemImage: "plus.bubble") { cardProposal = TeamHandover(thread: t.id, to: holder, fresh: true) }
         }
         Menu("Hand Over To") {
             ForEach(b.members.filter { $0.id != t.holder }) { m in
-                Button { proposal = TeamHandover(thread: t.id, to: m.id) } label: {
+                Button { cardProposal = TeamHandover(thread: t.id, to: m.id) } label: {
                     if t.usual == m.id { Text("\(m.name) (usual)") } else { Text(verbatim: m.name) }
                 }
             }
         }
         .disabled(t.handoff != nil)
         Divider()
-        Button("Inspect Thread", systemImage: "sidebar.right") { navigation.openThread(t.id) }
+        Button("Open Thread", systemImage: "text.bubble") { navigation.openThread(t.id) }
         if let holder = t.holder, let sid = t.sessions[holder] {
             Button("Open \(b.name(holder))’s Standalone Chat", systemImage: "bubble.left") { navigation.selection = sid }
         }
@@ -812,9 +824,13 @@ struct TeamRelayChain: View {
                         .font(.system(size: 8, weight: .semibold))
                         .foregroundStyle(Theme.textTertiary)
                 }
-                HStack(spacing: 3) {
+                HStack(spacing: 4) {
                     AgentIcon(agent: agent, size: isHolder ? 13 : 11)
                     if isHolder && !compact {
+                        Text(verbatim: board.name(agent))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
                         if thread.running && thread.handoff == nil {
                             Circle().fill(Theme.running).frame(width: 5, height: 5)
                         } else if thread.waiting || thread.approval != nil {
@@ -822,14 +838,21 @@ struct TeamRelayChain: View {
                         }
                     }
                 }
-                .padding(.horizontal, isHolder ? 5 : 2)
-                .padding(.vertical, 2)
+                .padding(.horizontal, isHolder ? 7 : 3)
+                .padding(.vertical, 2.5)
                 .background {
                     if isHolder {
-                        Capsule().fill((thread.running ? Theme.running : Theme.accent).opacity(0.14))
+                        Capsule().fill(AgentAura.color(for: agent).opacity(0.16))
+                    } else {
+                        Capsule().fill(Theme.bgSunken.opacity(0.75))
                     }
                 }
-                .opacity(isHolder ? 1 : 0.58)
+                .overlay {
+                    if isHolder {
+                        Capsule().strokeBorder(AgentAura.color(for: agent).opacity(0.45), lineWidth: 0.75)
+                    }
+                }
+                .opacity(isHolder ? 1 : 0.68)
                 .help(Text(isHolder ? "\(board.name(agent)) (holding)" : "\(board.name(agent)) (participated)"))
             }
 
@@ -916,19 +939,25 @@ struct TeamCardLiveLine: View {
         let live = store.flatMap(Self.liveLine)
         let started = sessionID.flatMap { model.turnStarts[$0] } ?? store?.turnStartedAt
 
-        HStack(spacing: 5) {
-            ActivitySpinner(size: 11, color: Theme.running)
+        let aura = AgentAura.color(for: agent)
+        HStack(spacing: 6) {
+            Text(verbatim: "❯")
+                .font(Theme.mono.weight(.bold))
+                .foregroundStyle(aura)
             Text(verbatim: live ?? fallback)
-                .foregroundStyle(Theme.textPrimary)
+                .font(Theme.mono)
+                .foregroundStyle(Theme.codeInk)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .shimmer()
             Spacer(minLength: 4)
             if let started {
                 Text(started, style: .timer)
-                    .font(.caption2)
+                    .font(Theme.monoSmall)
                     .monospacedDigit()
                     .foregroundStyle(Theme.textTertiary)
+            } else {
+                ActivitySpinner(size: 10, color: aura)
             }
         }
         .task(id: sessionID) {

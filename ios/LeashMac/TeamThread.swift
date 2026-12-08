@@ -221,6 +221,7 @@ struct TeamThreadView: View {
             return false
         }()
 
+        let aura = AgentAura.color(for: p)
         return HStack(spacing: 5) {
             AgentIcon(agent: p, size: 15)
             Text(verbatim: b.name(p))
@@ -229,11 +230,11 @@ struct TeamThreadView: View {
             if writing {
                 Text("Writing note…")
                     .font(.caption2)
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(aura)
                     .shimmer()
             } else if holding {
                 Circle()
-                    .fill(t.running ? Theme.running : Theme.accent)
+                    .fill(t.running ? Theme.running : aura)
                     .frame(width: 6, height: 6)
             } else {
                 Text("Paused")
@@ -241,19 +242,20 @@ struct TeamThreadView: View {
                     .foregroundStyle(Theme.textTertiary)
             }
         }
-        .padding(.horizontal, 8).padding(.vertical, 4)
+        .padding(.horizontal, 9).padding(.vertical, 4)
         .background {
             Capsule().fill(
-                isViewingLive ? Theme.accent.opacity(0.20) :
-                holding ? (t.running ? Theme.running : Theme.accent).opacity(0.12) :
+                isViewingLive ? aura.opacity(0.22) :
+                holding ? aura.opacity(0.14) :
                 Theme.bgSunken.opacity(0.75)
             )
         }
         .overlay {
             Capsule().strokeBorder(
-                isViewingLive ? Theme.accent :
-                holding ? (t.running ? Theme.running : Theme.accent).opacity(0.45) :
-                Theme.hairline
+                isViewingLive ? aura :
+                holding ? aura.opacity(0.55) :
+                Theme.hairline,
+                lineWidth: (holding || isViewingLive) ? 1.25 : 1
             )
         }
         .opacity(holding || writing || isViewingLive ? 1 : 0.72)
@@ -378,29 +380,37 @@ struct TeamThreadView: View {
                     .background(Theme.bgSunken, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
             }
         case .agent(let who, let text, let work, let note):
+            let aura = AgentAura.color(for: who)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     AgentIcon(agent: who, size: 16)
                     Text(verbatim: b.name(who)).font(.callout.weight(.semibold))
                     if note {
-                        Label("Handoff note", systemImage: "doc.text")
+                        Label("Handoff note", systemImage: "doc.text.fill")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(Theme.accent)
-                            .padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(Theme.accent.opacity(0.12), in: .capsule)
+                            .foregroundStyle(aura)
+                            .padding(.horizontal, 7).padding(.vertical, 1.5)
+                            .background(aura.opacity(0.14), in: .capsule)
                     }
                     Text(e.at, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(Theme.textTertiary)
                 }
                 MarkdownView(text: text)
                     .textSelection(.enabled)
-                    .padding(note ? 10 : 0)
+                    .padding(note ? 12 : 0)
                     .background {
                         if note {
-                            RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous)
+                            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
                                 .fill(Theme.bgRaised)
+                                .overlay(alignment: .leading) {
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(AgentAura.gradient(for: who))
+                                        .frame(width: 3)
+                                        .padding(.vertical, 8)
+                                        .padding(.leading, 4)
+                                }
                                 .overlay {
-                                    RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous)
-                                        .strokeBorder(Theme.accent.opacity(0.3))
+                                    RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                                        .strokeBorder(aura.opacity(0.32))
                                 }
                         }
                     }
@@ -414,24 +424,31 @@ struct TeamThreadView: View {
                 }
             }
         case .handoff(let from, let to, let question):
-            divider {
-                if from == nil { Text("You gave it to \(b.name(to))") }
-                else if question.isEmpty { Text("You handed it to \(b.name(to))") }
-                else { Text("You handed it to \(b.name(to)): \(question)") }
-            }
+            handoffBridge(from: from, to: to, badge: from == nil ? String(localized: "Assigned") : String(localized: "Handed Over"), question: question, at: e.at, board: b)
         case .passed(let from, let to, let question):
-            divider {
-                if from == to { Text("\(b.name(from)) moved it to a new conversation of its own") }
-                else if question.isEmpty { Text("\(b.name(from)) handed it to \(b.name(to))") }
-                else { Text("\(b.name(from)) handed it to \(b.name(to)): \(question)") }
-            }
+            handoffBridge(from: from, to: to, badge: from == to ? String(localized: "Fresh Context") : String(localized: "Auto Relay"), question: question, at: e.at, board: b)
         case .restart(let who, let question):
-            divider {
-                if question.isEmpty { Text("You moved it to a new conversation of \(b.name(who))") }
-                else { Text("You moved it to a new conversation of \(b.name(who)): \(question)") }
-            }
+            handoffBridge(from: who, to: who, badge: String(localized: "New Conversation"), question: question, at: e.at, board: b)
         case .round(let n, let text):
-            divider { Text("Round \(n) · \(text)") }
+            HStack(spacing: 10) {
+                Text("↻ Round \(n)")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(n >= 3 ? Theme.attention : Theme.textSecondary)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background((n >= 3 ? Theme.attention : Theme.textTertiary).opacity(0.14), in: .capsule)
+                Text(verbatim: text)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Theme.bgSunken.opacity(0.65), in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous)
+                    .strokeBorder((n >= 3 ? Theme.attention : Theme.hairline).opacity(0.5))
+            }
         case .problem(let text):
             Label(text, systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)
@@ -447,18 +464,68 @@ struct TeamThreadView: View {
         }
     }
 
-    /// A full-width hairline carrying a sentence.
-    private func divider<Content: View>(@ViewBuilder _ label: () -> Content) -> some View {
-        HStack(spacing: 10) {
-            Rectangle().fill(Theme.hairline).frame(height: 1)
-            label()
-                .font(.caption.weight(.medium))
-                .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
-                .layoutPriority(1)
-            Rectangle().fill(Theme.hairline).frame(height: 1)
+    /// Dual-brand gradient bridge card visualizing a baton hand-over between two agents.
+    private func handoffBridge(from: String?, to: String, badge: String, question: String, at: Date, board b: TeamBoard) -> some View {
+        let leftColor = from.map { AgentAura.color(for: $0) } ?? Theme.accent
+        let rightColor = AgentAura.color(for: to)
+        let grad = LinearGradient(colors: [leftColor, rightColor], startPoint: .leading, endPoint: .trailing)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if let from {
+                    HStack(spacing: 4) {
+                        AgentIcon(agent: from, size: 13)
+                        Text(verbatim: b.name(from))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .padding(.horizontal, 7).padding(.vertical, 2.5)
+                    .background(leftColor.opacity(0.14), in: .capsule)
+                }
+                HStack(spacing: 4) {
+                    Rectangle().fill(grad).frame(height: 1.5).frame(maxWidth: 28)
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(rightColor)
+                }
+                HStack(spacing: 4) {
+                    AgentIcon(agent: to, size: 13)
+                    Text(verbatim: b.name(to))
+                        .font(.caption.weight(.semibold))
+                }
+                .padding(.horizontal, 7).padding(.vertical, 2.5)
+                .background(rightColor.opacity(0.16), in: .capsule)
+
+                Text(verbatim: badge)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 4)
+                Text(at, format: .dateTime.hour().minute())
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            if !question.isEmpty {
+                Text(verbatim: question)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 2)
+            }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background {
+            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [leftColor.opacity(0.08), rightColor.opacity(0.08)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                .strokeBorder(grad.opacity(0.4), lineWidth: 1)
+        }
     }
 
     // MARK: - Composer & Inline Hand-Over Bar
@@ -568,12 +635,10 @@ struct TeamThreadView: View {
                     Image(systemName: "arrow.triangle.swap")
                         .font(.callout.weight(.medium))
                         .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 32, height: 32)
                         .background(Theme.bgSunken.opacity(0.8), in: Circle())
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+                .customLabelMenu()
                 .disabled(t.handoff != nil)
                 .help(Text("Hand over this thread to another agent"))
             }
@@ -589,7 +654,8 @@ struct TeamThreadView: View {
             .textFieldStyle(.plain)
             .font(.system(size: Theme.readingSize))
             .lineLimit(1...5)
-            .padding(.bottom, 4)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
             .focused($composerFocused)
             // Return sends, Shift- or Option-Return starts a new line. A thread's message is text only: no pasted files
             .onSubmit { submit(t, target: targetID, isHandOver: isHandOver) }
@@ -690,40 +756,48 @@ private struct TeamWorkingRow: View {
         let store = sessionID.flatMap { model.existingStore($0) }
         let live = store.flatMap(Self.liveLine)
         let started = sessionID.flatMap { model.turnStarts[$0] } ?? store?.turnStartedAt
+        let aura = AgentAura.color(for: agent)
         Button(action: openLive) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 7) {
                     AgentIcon(agent: agent, size: 16)
                     Text("\(name) is working…")
                         .font(.callout.weight(.semibold))
                         .shimmer()
                     if let started {
                         Text(started, style: .timer)
-                            .font(.caption)
+                            .font(Theme.monoSmall)
                             .monospacedDigit()
                             .foregroundStyle(Theme.textTertiary)
                     }
                     if sessionID != nil {
                         Spacer(minLength: 4)
                         Text("Inspect Live →")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(Theme.accent)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(aura)
                     }
                 }
                 if let live {
-                    Text(verbatim: live)
-                        .font(.caption)
-                        .foregroundStyle(Theme.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .padding(.leading, 22)
-                        .contentTransition(.opacity)
-                        .animation(Motion.quick, value: live)
+                    HStack(spacing: 6) {
+                        Text(verbatim: "❯")
+                            .font(Theme.mono.weight(.bold))
+                            .foregroundStyle(aura)
+                        Text(verbatim: live)
+                            .font(Theme.mono)
+                            .foregroundStyle(Theme.codeInk)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .contentTransition(.opacity)
+                            .animation(Motion.quick, value: live)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.codeBg.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
             }
-            .padding(10)
-            .background(Theme.bgRaised.opacity(0.8), in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.running.opacity(0.3)) }
+            .padding(11)
+            .background(Theme.bgRaised.opacity(0.88), in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(aura.opacity(0.38)) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
