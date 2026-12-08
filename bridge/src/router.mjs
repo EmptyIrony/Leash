@@ -6,6 +6,16 @@ import { Team } from './team.mjs';
 const SESSION_SYNC_MS = 30000;
 /** After a turn or a new conversation here: long enough for the agent to have written it down. */
 const SESSION_SYNC_SOON_MS = 1000;
+/** An agent that has not answered a sync's list by then is left out of it, so the others still go out. */
+const SESSION_SYNC_TIMEOUT_MS = 20000;
+
+/** `promise`, or a failure after `ms` (0: however long it takes). */
+function within(promise, ms) {
+  if (!ms) return promise;
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), ms); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
 
 export class Router {
   constructor({ hubs, log = () => {}, teamFile = null, noteTimeoutMs, sessionSyncMs = SESSION_SYNC_MS, sessionSyncSoonMs = SESSION_SYNC_SOON_MS }) {
@@ -47,7 +57,7 @@ export class Router {
     this.syncing = true;
     const version = this.listVersion;
     try {
-      const r = await this.listAll(null, {});
+      const r = await this.listAll(null, {}, { timeoutMs: SESSION_SYNC_TIMEOUT_MS });
       // a turn or a new conversation while we were asking: this one would undo it on screen
       if (version !== this.listVersion) return this.syncSoon();
       const { errors } = r._leash;
@@ -134,11 +144,11 @@ export class Router {
   }
 
   /** Merged session list across agents (newest first); an agent that is down just reports an error. */
-  async listAll(client, params) {
+  async listAll(client, params, { timeoutMs = 0 } = {}) {
     const results = await Promise.all(this.order.map(async id => {
       const h = this.hubs.get(id);
       if (h.agentState !== 'ready') return { id, error: h.agentState + (h.agentError ? ': ' + h.agentError : '') };
-      try { return { id, r: await h.handleCall(client, 'session/list', params) }; }
+      try { return { id, r: await within(h.handleCall(client, 'session/list', params), timeoutMs) }; }
       catch (e) { return { id, error: e.message }; }
     }));
     const sessions = [];
