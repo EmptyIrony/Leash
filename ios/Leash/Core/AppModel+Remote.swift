@@ -7,9 +7,9 @@ import UIKit
 @MainActor private var remoteBackgroundTask: UIBackgroundTaskIdentifier = .invalid
 #endif
 
-/// The ways Leash is driven from outside its own screens: leash:// links (Bark, the Live Activity), Live Activity
-/// buttons and the Apple Watch. The last two can wake the app in the background with no scene: they connect, do
-/// one thing, and let go of the connection again so the bridge's away-detection for Bark stays honest.
+/// The ways Leash is driven from outside its own screens: leash:// links (Bark) and notification actions.
+/// Notification actions can wake the app in the background with no scene: they connect, do one thing, and let go of
+/// the connection again so the bridge's away-detection for Bark stays honest.
 extension AppModel {
     enum RemoteOutcome: Equatable {
         case done
@@ -46,20 +46,16 @@ extension AppModel {
         case .active:
             foreground()
             notifier.refresh()
-            // a turn started while in the background (a watch reply) can get its Live Activity now
-            liveActivity.setNeedsUpdate(immediate: true)
-            // and a Phone Use turn what only the foreground can start: its background task, location updates
+            // a Phone Use turn gets what only the foreground can start: its background task, location updates
             syncKeepRunning()
             // back to the chat it finished in: that counts as opening it
             if let sid = visibleSessionId {
-                liveActivity.conversationOpened(sid)
                 // a tap that brought the app forward to another conversation hasn't shown this one
                 if openRequest == nil { markSeen(sid) }
             }
         case .background:
-            liveActivity.appBackgrounded()
-            // Built-in Tailscale: give the Live Activity keep-alive a moment to start; with nothing keeping Leash
-            // running, backgroundWork then closes the socket and stops the node before iOS suspends the app.
+            // Built-in Tailscale: with nothing keeping Leash running, backgroundWork closes the socket and stops the
+            // node before iOS suspends the app.
             if tailnet.enabled { Task { await backgroundWork { try? await Task.sleep(for: .seconds(2)) } } }
         default: break
         }
@@ -111,7 +107,7 @@ extension AppModel {
         backgroundJobs -= 1
         if backgroundJobs == 0 {
             if UIApplication.shared.applicationState == .background {
-                // let the last frames (and ActivityKit's update) go out first
+                // let the last frames go out first
                 try? await Task.sleep(for: .milliseconds(600))
                 if backgroundJobs == 0 && UIApplication.shared.applicationState == .background && !keptRunning {
                     link.disconnect()
@@ -126,52 +122,18 @@ extension AppModel {
         return result
     }
 
-    /// The Live Activity asks Leash to keep running in the background while it follows a turn.
-    func keepRunning(_ on: Bool) {
-        liveActivityKeepsRunning = on
-        syncKeepRunning()
-    }
-
-    /// Keep running in the background (BackgroundAudio) while the Live Activity follows a turn, and through a turn
-    /// whose agent may operate this iPhone (Phone Use) whatever the Live Activity settings say: Leash is then behind
-    /// the app the agent works in, and a suspended Leash relays nothing. Such a turn has three ways of running on,
-    /// each with its switch in Settings (PhoneUseKeepAlive.swift), and while it runs those switches alone decide. When all of it stops with Leash in the
-    /// background, the final update has just gone out: let it land under a background task, then close the socket
-    /// before iOS suspends us, as after a Live Activity button.
+    /// Keep running in the background through a turn whose agent may operate this iPhone (Phone Use): Leash is then
+    /// behind the app the agent works in, and a suspended Leash relays nothing. Such a turn has three ways of running
+    /// on, each with its switch in Settings (PhoneUseKeepAlive.swift). When all of it stops with Leash in the
+    /// background, let the final update land under a background task, then close the socket before iOS suspends us.
     func syncKeepRunning() {
         let phoneTurn = PhoneUse.isSetUp && !running.isDisjoint(with: phoneUseSessions)
         let was = keepRunningWanted
-        // through a Phone Use turn its own switch decides about the sound, also for a Live Activity that wanted it
-        backgroundAudio.set(phoneTurn ? PhoneUse.keepsWithAudio : liveActivityKeepsRunning)
+        backgroundAudio.set(phoneTurn && PhoneUse.keepsWithAudio)
         PhoneUseTask.shared.set(phoneTurn && PhoneUse.keepsWithTask)
         BackgroundLocation.shared.set(phoneTurn && PhoneUse.keepsWithLocation)
         guard was && !keepRunningWanted, backgroundJobs == 0, UIApplication.shared.applicationState == .background else { return }
         Task { await backgroundWork {} }
-    }
-
-    // MARK: Live Activity buttons
-
-    func perform(_ action: LiveActivityAction) async {
-        await backgroundWork {
-            switch action {
-            case .answer(let key, let optionId, let allow):
-                switch await answer(key: key, optionId: optionId) {
-                case .done: liveActivity.show(allow ? .allowed : .denied)
-                case .alreadyAnswered: liveActivity.show(.alreadyAnswered)
-                case .macUnreachable: liveActivity.show(.unreachable)
-                default: liveActivity.show(.failed)
-                }
-            case .refresh:
-                if await awaitConnection() {
-                    // `ready` reconciled running turns and pending requests (and re-attaches open chats); the list
-                    // says how a turn that ended unseen came out
-                    await refreshSessions()
-                } else {
-                    liveActivity.show(.unreachable)
-                }
-            }
-            await liveActivity.flushNow()
-        }
     }
     #endif
 
@@ -213,13 +175,11 @@ extension AppModel {
         await backgroundWork {
             let outcome = await answer(key: key, optionId: optionId)
             switch outcome {
-            case .done: liveActivity.show(allow ? .allowed : .denied)
-            case .alreadyAnswered: liveActivity.show(.alreadyAnswered)
+            case .done, .alreadyAnswered:
+                break
             default:
-                liveActivity.show(outcome == .macUnreachable ? .unreachable : .failed)
                 notifier.answerFailed(unreachable: outcome == .macUnreachable, url: url)
             }
-            await liveActivity.flushNow()
         }
     }
 
@@ -230,102 +190,4 @@ extension AppModel {
         if let sid = p.sessionId { params["sessionId"] = .string(sid) }
         Task { _ = try? await link.call("bridge/noticed", .object(params), timeout: 10) }
     }
-
-    #if os(iOS)
-    // MARK: watch
-
-    /// A dictated reply from the watch: attach if needed, send, and report once the bridge has taken this message
-    /// (echoed as the turn's first message, queued, or steered into the running turn). Bounded to about 25 s so the
-    /// watch (which waits 45 s) never gives up first and invites a double send.
-    func replyFromWatch(sessionId: String, agent: String, text: String) async -> RemoteOutcome {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return .failed }
-        guard await awaitConnection() else { return .macUnreachable }
-        let s = store(for: sessionId)
-        if !sessions.contains(where: { $0.id == sessionId }) { s.agent = agent }
-        if !s.attached || s.epoch == nil {
-            // opening a conversation the phone never loaded can take a while; don't outlast the watch
-            Task { await attach(s) }
-            let until = Date().addingTimeInterval(12)
-            try? await Task.sleep(for: .milliseconds(100))
-            while s.attaching && Date() < until { try? await Task.sleep(for: .milliseconds(150)) }
-            if s.attaching { return .failed }
-        }
-        if s.lockedBy != nil { return .locked }
-        guard s.attached else { return s.loadError == nil ? .macUnreachable : .failed }
-
-        // what was already there must not count as this message's outcome
-        let draftBefore = s.unsentDraft
-        s.unsentDraft = nil
-        s.composerError = nil
-        let queuedBefore = s.queued.count
-        let wasRunning = s.running
-        send(s, text: text, images: [])
-        let echoId = s.pendingEcho?.id
-        func restore() { s.unsentDraft = draftBefore }   // a refused watch reply never lands in the phone's composer
-
-        let deadline = Date().addingTimeInterval(10)
-        while Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(150))
-            if s.lockedBy != nil { restore(); return .locked }
-            if s.unsentDraft != nil { restore(); return s.composerError == nil ? .changedElsewhere : .failed }
-            if s.queued.count > queuedBefore { restore(); return .done }
-            if !wasRunning, let echoId {
-                // idle: the optimistic bubble is adopted by the bridge's echo of this very message
-                if s.pendingEcho?.id != echoId && s.composerError == nil { restore(); return .done }
-            } else if wasRunning, s.composerError == nil, let last = s.entries.last, case .message(let m) = last, m.role == .user, m.text.contains(text) {
-                // mid-turn with steering: the bridge echoes it into the running turn
-                restore(); return .done
-            }
-            if s.composerError != nil && !s.running { restore(); return .failed }
-        }
-        restore()
-        return isConnected ? .failed : .macUnreachable
-    }
-
-    /// What the watch shows: requests waiting for you, running conversations, a few recent ones.
-    func watchSnapshot() -> WatchSnapshot {
-        let link: WatchSnapshot.Link
-        if !isConfigured { link = .notPaired }
-        else if isConnected { link = .connected }
-        else {
-            switch connection {
-            case .connecting, .waiting: link = .connecting
-            default: link = .offline
-            }
-        }
-        func title(_ sid: String?) -> String {
-            guard let sid else { return String(localized: "Conversation") }
-            return sessions.first(where: { $0.id == sid })?.displayTitle ?? existingStore(sid)?.title ?? String(localized: "Conversation")
-        }
-        let requests: [WatchSnapshot.Request] = pending.values.sorted { $0.key < $1.key }.map { p in
-            let tool = ToolItem(toolCallId: p.params["toolCall"]?["toolCallId"]?.string ?? p.key)
-            tool.apply(p.params["toolCall"] ?? .null)
-            let opts = (p.params["options"]?.array ?? []).compactMap { o -> ApprovalTray.PermOption? in
-                guard let id = o["optionId"]?.string else { return nil }
-                return ApprovalTray.PermOption(id: id, name: o["name"]?.string ?? id, kind: o["kind"]?.string ?? "")
-            }
-            let allow = opts.first { $0.kind == "allow_once" } ?? opts.first { $0.kind.hasPrefix("allow") && $0.kind != "allow_always" }
-            let deny = opts.first { $0.kind == "reject_once" } ?? opts.first { !$0.kind.hasPrefix("allow") }
-            let toolTitle = tool.title == "Tool" ? p.toolTitle : tool.title
-            return WatchSnapshot.Request(
-                id: p.key, sessionId: p.sessionId, agent: p.agentId, agentLabel: agentLabel(p.agentId),
-                sessionTitle: String(title(p.sessionId).prefix(80)),
-                title: String((p.isPermission ? toolTitle : p.toolTitle).prefix(160)),
-                detail: p.isPermission ? tool.commandPreview.map { String($0.prefix(400)) } : nil,
-                isQuestion: !p.isPermission,
-                allow: allow.map { .init(id: $0.id, name: PermissionNames.name($0)) },
-                deny: deny.map { .init(id: $0.id, name: PermissionNames.name($0)) })
-        }
-        func row(_ s: SessionSummary) -> WatchSnapshot.Session {
-            WatchSnapshot.Session(id: s.id, agent: s.agent, agentLabel: agentLabel(s.agent), title: String(s.displayTitle.prefix(80)),
-                                  folder: s.folderName, running: running.contains(s.id),
-                                  startedAt: existingStore(s.id)?.turnStartedAt ?? turnStarts[s.id],
-                                  updatedAt: s.updatedAt, pendingCount: s.pendingCount, lockedBy: s.lockedBy)
-        }
-        let live = sessions.filter { running.contains($0.id) || $0.pendingCount > 0 }
-        let recent = sessions.filter { !running.contains($0.id) && $0.pendingCount == 0 }.prefix(6)
-        return WatchSnapshot(macName: macName, link: link, sessions: (live + recent).map(row), requests: requests, at: Date())
-    }
-    #endif
 }

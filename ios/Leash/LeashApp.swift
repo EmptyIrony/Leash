@@ -7,11 +7,7 @@ struct LeashApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        // Live Activity buttons and watch messages can start the app in the background, before (or without) any
-        // scene: the handlers have to exist from launch.
-        let model = AppModel.shared
-        LiveActivityActions.handler = { action in await model.perform(action) }
-        WatchRelay.shared.start(model: model)
+        // Notification actions can start the app in the background before any scene: keep the delegate in place.
         LocalNotifier.shared.start()
     }
 

@@ -138,18 +138,15 @@ final class AppModel {
     @ObservationIgnored private var stores: [String: ChatStore] = [:]
     /// a conversation RootView should show (consumed there)
     var openRequest: OpenRequest?
-    /// the app's scene is in the foreground (false while launched in the background for an intent or the watch)
+    /// the app's scene is in the foreground (false while launched in the background for a notification action)
     @ObservationIgnored var sceneActive = false
-    /// when each running turn began, also for conversations without a store (watch, Live Activity)
+    /// when each running turn began
     @ObservationIgnored var turnStarts: [String: Date] = [:]
-    @ObservationIgnored private(set) var liveActivity: LiveActivityController!
     @ObservationIgnored var backgroundJobs = 0
-    /// what the Live Activity asked of keepRunning; a Phone Use turn asks for the same on its own (syncKeepRunning)
-    @ObservationIgnored var liveActivityKeepsRunning = false
     /// Conversations started with Phone Use (the bridge says so on create and attach), kept across launches: while
     /// one runs a turn, Leash keeps itself running behind the app the agent operates.
     @ObservationIgnored private(set) var phoneUseSessions: Set<String> = [] { didSet { UserDefaults.standard.set(Array(phoneUseSessions), forKey: "phoneUseSessions") } }
-    /// keeps the app running in the background while the Live Activity follows a turn
+    /// keeps the app running in the background during a Phone Use turn
     @ObservationIgnored let backgroundAudio = BackgroundAudio()
     var notifier: LocalNotifier { .shared }
     let link = BridgeConnection()
@@ -209,10 +206,8 @@ final class AppModel {
             guard let self else { return }
             if case .failed = s, self.connection != s { Haptics.error() }   // e.g. token rejected
             self.connection = s
-            WatchRelay.shared.setNeedsPush()
         }
         link.onMessage = { [weak self] m in self?.handle(m) }
-        liveActivity = LiveActivityController(model: self)
         if isConfigured { reconfigure() }
     }
 
@@ -303,7 +298,6 @@ final class AppModel {
             turnStarts = turnStarts.filter { running.contains($0.key) }
             teamSupported = m["bridge"]?["team"]?.bool == true
             teamBoard = m["team"]
-            liveActivity.reconcile()
             #if os(iOS)
             announcePhoneUse()
             #endif
@@ -337,14 +331,12 @@ final class AppModel {
                 return
             }
             store.ingest(seq: m["seq"]?.int ?? 0, update: m["update"] ?? .null, live: true)
-            liveActivity.setNeedsUpdate()
-            return   // frequent; nothing the watch shows
+            return
         case "request":
             addPending(m, notify: true)
         case "resolved":
             if let k = m["key"]?.string { pending.removeValue(forKey: k); notifier.remove(request: k) }
             refreshPendingCounts()
-            liveActivity.setNeedsUpdate(immediate: true)
         case "turn":
             guard let sid = m["sessionId"]?.string else { return }
             // `running`: a prompt is in flight; with subagents still working the turn isn't over (the list, the
@@ -360,7 +352,6 @@ final class AppModel {
             }
             let startedAt = m["startedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
             if isBusy { turnStarts[sid] = startedAt ?? turnStarts[sid] ?? Date() } else { turnStarts[sid] = nil }
-            defer { liveActivity.turnChanged(sid, running: isBusy, stopReason: m["stopReason"]?.string, startedAt: startedAt) }
             if let s = stores[sid] {
                 if let ms = m["startedAt"]?.double { s.turnStartedAt = Date(timeIntervalSince1970: ms / 1000) }
                 else if isRunning && !s.running { s.turnStartedAt = Date() }
@@ -382,7 +373,6 @@ final class AppModel {
                 withAnimation(Motion.layout) { sessions[i].title = t }
             }
             if let s = stores[sid], let t = m["title"]?.string { s.title = t }
-            liveActivity.setNeedsUpdate()
         case "team":
             let before = AppModel.threadSessions(teamBoard)
             withAnimation(Motion.layout) { teamBoard = m["board"] }
@@ -419,7 +409,6 @@ final class AppModel {
         default:
             break
         }
-        WatchRelay.shared.setNeedsPush()
     }
 
     static func agentInfo(_ a: JSON) -> AgentInfo? {
@@ -458,13 +447,10 @@ final class AppModel {
         if notify {
             lastAttention = req
             if req.sessionId != visibleSessionId { Haptics.warning() }
-            // off screen Leash alerts itself (and Bark stays quiet); the Live Activity alerts only when it can't
+            // off screen Leash alerts itself (and Bark stays quiet)
             let alerted = !sceneActive && notifier.request(req, label: agentLabel(req.agentId), conversation: conversationTitle(req.sessionId))
             // only when someone is there to see it (a Mac left alone lets Bark reach the phone)
             if alerted && Platform.userIsPresent { noticed(key: key) }
-            liveActivity.requestArrived(req, alerted: alerted)
-        } else {
-            liveActivity.setNeedsUpdate()
         }
     }
 
@@ -511,8 +497,6 @@ final class AppModel {
             // the first load just appears; later ones move rows to their new places
             if sessions.isEmpty { sessions = next } else if next != sessions { withAnimation(Motion.layout) { sessions = next } }
             sessionsError = nil
-            liveActivity.sessionsRefreshed()
-            WatchRelay.shared.setNeedsPush()
         } catch {
             sessionsError = error.localizedDescription
         }
@@ -653,7 +637,6 @@ final class AppModel {
     func watch(_ s: ChatStore) {
         watchers[s.sessionId, default: 0] += 1
         visibleSessionId = s.sessionId
-        liveActivity.conversationOpened(s.sessionId)
         if sceneActive { markSeen(s.sessionId) }   // otherwise when the app comes forward (scenePhaseChanged)
     }
 
@@ -668,16 +651,8 @@ final class AppModel {
             try? await Task.sleep(for: .milliseconds(600))
             guard (watchers[s.sessionId] ?? 0) == 0 else { return }
             if visibleSessionId == s.sessionId { visibleSessionId = nil }
-            // the Live Activity follows this turn: stay attached so it can say what the agent does (released at the end)
-            guard !liveActivity.follows(s.sessionId) else { return }
             detach(s)
         }
-    }
-
-    /// A turn the Live Activity followed ended: detach its chat if no view shows it any more.
-    func releaseIfUnwatched(_ sid: String) {
-        guard (watchers[sid] ?? 0) == 0, let s = stores[sid], s.attached else { return }
-        detach(s)
     }
 
     func detach(_ s: ChatStore) {
@@ -728,7 +703,7 @@ final class AppModel {
         }
         s.running = true
         running.insert(s.sessionId)
-        if wasIdle { liveActivity.turnStarted(s); notifier.askPermission() }
+        if wasIdle { notifier.askPermission() }
         Task {
             do {
                 var params: [String: JSON] = ["sessionId": .string(s.sessionId), "prompt": .array(blocks), "agent": .string(s.agent)]
@@ -742,7 +717,7 @@ final class AppModel {
             } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {
                 // opened on the computer meanwhile: nothing was sent; the bubble goes back toward the composer
                 withAnimation(Motion.layout) { dropEcho(s, echoID) }
-                s.running = false; running.remove(s.sessionId); liveActivity.turnAborted(s.sessionId)
+                s.running = false; running.remove(s.sessionId)
                 s.lockedBy = e.holder ?? "other"
                 s.attached = false
                 s.unsentDraft = restore
@@ -751,12 +726,11 @@ final class AppModel {
             } catch let e as BridgeError where e.code == BridgeError.changedElsewhere && !retried {
                 // the conversation moved on elsewhere since we loaded it: reload the transcript, then send on top of it
                 withAnimation(Motion.layout) { dropEcho(s, echoID) }
-                s.running = false; running.remove(s.sessionId)   // the Live Activity keeps following it through the retry
+                s.running = false; running.remove(s.sessionId)
                 await attach(s)
                 if s.attached && s.lockedBy == nil {
                     withAnimation(Motion.layout) { send(s, text: text, images: images, attachments: attachments, interrupt: interrupt, retried: true) }
                 } else {
-                    liveActivity.turnAborted(s.sessionId)
                     if s.lockedBy != nil {
                         s.unsentDraft = restore
                         if !images.isEmpty { s.unsentImages = images }
@@ -768,7 +742,7 @@ final class AppModel {
                 let refused = echoID == nil || s.pendingEcho?.id == echoID
                 if let echoID, s.pendingEcho?.id == echoID {
                     withAnimation(Motion.layout) { dropEcho(s, echoID) }
-                    if wasIdle { s.running = false; running.remove(s.sessionId); liveActivity.turnAborted(s.sessionId) }
+                    if wasIdle { s.running = false; running.remove(s.sessionId) }
                     s.unsentDraft = restore
                     if !images.isEmpty { s.unsentImages = images }
                 }
@@ -866,7 +840,7 @@ final class AppModel {
         if wasIdle { s.turnStartedAt = Date() }
         s.running = true
         running.insert(s.sessionId)
-        if wasIdle { liveActivity.turnStarted(s); notifier.askPermission() }
+        if wasIdle { notifier.askPermission() }
         Task {
             do {
                 _ = try await link.call("session/prompt", ["sessionId": .string(s.sessionId), "prompt": .array([]), "interrupt": .bool(true), "agent": .string(s.agent)], timeout: nil)
@@ -874,13 +848,13 @@ final class AppModel {
                 // connection dropped; the bridge still sends it and we resync on reconnect
             } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {
                 // opened on the computer meanwhile: nothing was sent, the queue stays on the bridge
-                if wasIdle { s.running = false; running.remove(s.sessionId); liveActivity.turnAborted(s.sessionId) }
+                if wasIdle { s.running = false; running.remove(s.sessionId) }
                 s.lockedBy = e.holder ?? "other"
                 s.attached = false
                 Haptics.error()
             } catch {
                 // refused before any turn started (changed elsewhere, agent down, …): no turn op will clear it
-                if wasIdle { s.running = false; running.remove(s.sessionId); liveActivity.turnAborted(s.sessionId) }
+                if wasIdle { s.running = false; running.remove(s.sessionId) }
                 // still queued: nothing went out. Once the bridge has taken the queue, the error is the turn failing,
                 // which it logs as a notice in the transcript
                 if !s.queued.isEmpty { s.composerError = error.localizedDescription }
