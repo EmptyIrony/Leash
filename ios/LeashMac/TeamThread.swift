@@ -40,6 +40,9 @@ struct TeamThreadView: View {
                                     .shimmer()
                             }
                             .transition(Motion.reveal)
+                        } else if t.running, let holder = t.holder {
+                            TeamWorkingRow(agent: holder, name: board.name(holder), sessionID: t.sessions[holder])
+                                .transition(Motion.reveal)
                         }
                     }
                     .frame(maxWidth: Theme.readingWidth, alignment: .leading)
@@ -69,6 +72,7 @@ struct TeamThreadView: View {
                     .animation(Motion.layout, value: t.approval)
                 }
                 .onChange(of: t.entries.count) { _, _ in withAnimation(Motion.layout) { position.scrollTo(edge: .bottom) } }
+                .onChange(of: t.running) { _, _ in withAnimation(Motion.layout) { position.scrollTo(edge: .bottom) } }
                 .navigationTitle(t.label)
                 .navigationSubtitle(subtitle(t, board))
                 .toolbar {
@@ -344,5 +348,88 @@ struct TeamThreadView: View {
         Task {
             do { try await work() } catch { problem = error.localizedDescription }
         }
+    }
+}
+
+// The thread's timeline gets the holder's words only when its turn ends, so while it works this row says so: for how
+// long, and what it is doing right now, read from its conversation's live steps (the view follows that conversation
+// while it is on screen). Clicking it opens the conversation.
+private struct TeamWorkingRow: View {
+    let agent: String
+    let name: String
+    let sessionID: String?
+
+    @Environment(AppModel.self) private var model
+    @Environment(MacNavigation.self) private var navigation
+    @State private var followed: ChatStore?
+
+    var body: some View {
+        let store = sessionID.flatMap { model.existingStore($0) }
+        let live = store.flatMap(Self.liveLine)
+        let started = sessionID.flatMap { model.turnStarts[$0] } ?? store?.turnStartedAt
+        Button {
+            if let sessionID { navigation.selection = sessionID }
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    AgentIcon(agent: agent, size: 16)
+                    Text("\(name) is working…")
+                        .font(.callout.weight(.semibold))
+                        .shimmer()
+                    if let started {
+                        Text(started, style: .timer)
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                }
+                if let live {
+                    Text(verbatim: live)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.leading, 22)
+                        .contentTransition(.opacity)
+                        .animation(Motion.quick, value: live)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(sessionID == nil)
+        .help(Text("Open \(name)’s conversation"))
+        .task(id: sessionID) {
+            if let f = followed { model.unwatch(f); followed = nil }
+            guard let sid = sessionID else { return }
+            let s = model.store(for: sid)
+            // a conversation the list has not shown yet: the store would guess its agent
+            if !s.attached, s.entries.isEmpty, !model.sessions.contains(where: { $0.id == sid }) { s.agent = agent }
+            followed = s
+            model.watch(s)
+            if !s.attached { await model.attach(s) }
+        }
+        .onDisappear {
+            if let f = followed { model.unwatch(f); followed = nil }
+        }
+    }
+
+    /// The current action of the turn still going, or the last thing it said along the way.
+    private static func liveLine(_ s: ChatStore) -> String? {
+        guard s.running else { return nil }
+        for item in s.displayItems().reversed() {
+            switch item {
+            case .segment(let seg):
+                if let line = seg.liveLine { return line }
+            case .answer(let m):
+                let line = m.text.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                if let line { return String(line).trimmingCharacters(in: .whitespaces) }
+            case .user:
+                return nil
+            default:
+                continue
+            }
+        }
+        return nil
     }
 }

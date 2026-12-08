@@ -71,6 +71,16 @@
         }
       }
     },
+    "%@ is working…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 正在干活…"
+          }
+        }
+      }
+    },
     "%@ is writing the handoff note…" : {
       "localizations" : {
         "zh-Hans" : {
