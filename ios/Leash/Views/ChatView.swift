@@ -28,6 +28,8 @@ struct ChatView: View {
     @State private var scrollHelper = ScrollHelper()
     @State private var userScrolling = false
     @State private var lastAtEnd = true
+    /// Keeps transcript rows hidden for one tick until the initial bottom jump lands, avoiding a flash of row 0.
+    @State private var initialPositioned = false
     @State private var showPhotoPicker = false
     @State private var fileToOpen: String?
     /// A turn's "files changed" row was tapped.
@@ -66,7 +68,31 @@ struct ChatView: View {
             .composerKeys(focused: composerFocused && composerEnabled, pastes: !isShell && !isBtw) { takePasted($0) }
     }
 
-    fileprivate static let bottomAnchorID = "chat-bottom-anchor"
+    /// Unified rows inside the lazy transcript stack so programmatic scrolls always resolve a `ForEach` element ID
+    /// (jumping to a trailing sibling or `.bottom` edge on a `LazyVStack` with variable-height rows can strand the
+    /// viewport on an inflated height estimate with no rows realized).
+    fileprivate enum TranscriptRow: Identifiable {
+        case item(DisplayItem, isFirst: Bool)
+        case stop(String)
+        case reloadError(String)
+        case locked(String)
+
+        enum ID: Hashable {
+            case item(UUID)
+            case stop
+            case reloadError
+            case locked
+        }
+
+        var id: ID {
+            switch self {
+            case .item(let item, _): return .item(item.id)
+            case .stop: return .stop
+            case .reloadError: return .reloadError
+            case .locked: return .locked
+            }
+        }
+    }
 
     /// What pinning needs from the scroll view: content height, container height, bottom inset (composer + trays)
     /// and whether the visible area reaches the end.
@@ -81,27 +107,20 @@ struct ChatView: View {
         var pastEnd: Bool
     }
 
-    // Pinning is geometry-based with a lightweight bottom anchor: short conversations sit at the top, long ones open
-    // at the bottom, and growth (streaming, a tray appearing, the keyboard) keeps the end in view only while pinned.
-    // All programmatic scrolling is coalesced asynchronously outside `onScrollGeometryChange` and layout mutations so
-    // LazyVStack height estimation never re-enters into a layout/scroll loop.
+    // Pinning is geometry-based and scrolls directly to the last rendered `ForEach` row ID: short conversations sit
+    // at the top, long ones open at the bottom without `.defaultScrollAnchor(.bottom, for: .initialOffset)` fighting
+    // `LazyVStack` height estimation, and growth (streaming, a tray appearing, the keyboard) keeps the end in view
+    // only while pinned. All programmatic scrolling is coalesced asynchronously outside `onScrollGeometryChange` and
+    // layout mutations so `LazyVStack` height estimation never re-enters into a layout/scroll loop.
     private var scrollArea: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        transcript
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 3)
-
-                    Color.clear
-                        .frame(height: 1)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                        .id(Self.bottomAnchorID)
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    transcript
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
                 #if os(macOS)
                 .frame(maxWidth: Theme.readingWidth)
                 .frame(maxWidth: .infinity)
@@ -109,7 +128,6 @@ struct ChatView: View {
             }
             .environment(\.embedAgent, store.agent)
             .environment(\.transcriptSession, store.sessionId)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
             .scrollDismissesKeyboard(.interactively)
             #if os(macOS)
@@ -119,19 +137,49 @@ struct ChatView: View {
             #else
             .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
             #endif
-            .onAppear { scrollHelper.proxy = proxy }
+            .onAppear {
+                scrollHelper.proxy = proxy
+                if !store.loading && !store.entries.isEmpty && pinned {
+                    positionAtBottom()
+                } else if !store.loading && store.attached {
+                    initialPositioned = true
+                }
+            }
             .onDisappear { scrollHelper.cancel() }
             .onChange(of: store.loading) { was, now in
                 scrollHelper.proxy = proxy
-                if was && !now && pinned && !store.entries.isEmpty {
-                    scrollToBottom(animated: false)
+                if now {
+                    initialPositioned = false
+                } else if was {
+                    if pinned && !store.entries.isEmpty {
+                        positionAtBottom()
+                    } else {
+                        initialPositioned = true
+                    }
                 }
             }
-            .onScrollPhaseChange { _, phase in
+            .onChange(of: store.attached) { _, attached in
+                if attached && !store.loading && store.entries.isEmpty {
+                    initialPositioned = true
+                }
+            }
+            .onChange(of: store.entries.first?.id) { _, firstID in
+                guard firstID != nil, !store.loading else { return }
+                if pinned && !userScrolling {
+                    positionAtBottom()
+                } else {
+                    initialPositioned = true
+                }
+            }
+            .onScrollPhaseChange { old, phase in
                 userScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
-                if userScrolling { scrollHelper.cancel() }
-                // a system scroll (status-bar tap to top) also ends here: follow again only if it ended at the bottom
-                if phase == .idle { pinned = lastAtEnd }
+                if userScrolling {
+                    initialPositioned = true
+                    scrollHelper.cancel()
+                }
+                // a system scroll (status-bar tap to top) also ends here: follow again only if it ended at the bottom;
+                // ignore initial `idle -> idle` emissions and our own animated jump-to-bottom
+                if old != .idle && phase == .idle && !scrollHelper.isAnimating { pinned = lastAtEnd }
             }
             .onScrollGeometryChange(for: ScrollMetrics.self) { g in
                 // contentOffset is UIKit's (−top inset when at the top) and containerSize already leaves out both insets
@@ -146,11 +194,11 @@ struct ChatView: View {
                 lastAtEnd = new.atEnd
                 let fitsOnScreen = new.contentHeight <= new.containerHeight
                 if new.pastEnd && !userScrolling {
-                    scrollHelper.schedule(animated: false, bypassAnimating: true) { !userScrolling }
+                    scrollHelper.schedule(animated: false, bypassAnimating: true, target: { bottomTargetID }) { !userScrolling }
                 } else if userScrolling {
                     if pinned != new.atEnd { pinned = new.atEnd }
                 } else if pinned && !fitsOnScreen && (new.contentHeight != old.contentHeight || new.bottomInset != old.bottomInset) && !new.atEnd {
-                    scrollHelper.schedule(animated: false) { pinned && !userScrolling && !lastAtEnd }
+                    scrollHelper.schedule(animated: false, target: { bottomTargetID }) { pinned && !userScrolling && !lastAtEnd }
                 } else if new.atEnd && !pinned {
                     pinned = true
                 }
@@ -182,13 +230,36 @@ struct ChatView: View {
         .animation(Motion.layout, value: pinned)
     }
 
-    private func jumpToBottom() {
-        pinned = true
-        scrollToBottom(animated: true)
+    private var bottomTargetID: TranscriptRow.ID? { transcriptRows().last?.id }
+
+    private func positionAtBottom() {
+        scrollHelper.schedule(
+            animated: false,
+            force: true,
+            settle: true,
+            bypassAnimating: true,
+            target: { bottomTargetID },
+            canScroll: { pinned && !userScrolling },
+            onFirstPass: { initialPositioned = true }
+        )
     }
 
-    private func scrollToBottom(animated: Bool) {
-        scrollHelper.schedule(animated: animated, force: true, bypassAnimating: true) { pinned && !userScrolling }
+    private func jumpToBottom() {
+        pinned = true
+        initialPositioned = true
+        scrollToBottom(animated: true, settle: true)
+    }
+
+    private func scrollToBottom(animated: Bool, settle: Bool = false) {
+        initialPositioned = true
+        scrollHelper.schedule(
+            animated: animated,
+            force: true,
+            settle: settle,
+            bypassAnimating: true,
+            target: { bottomTargetID },
+            canScroll: { pinned && !userScrolling }
+        )
     }
 
     private var subtitle: String {
@@ -358,6 +429,27 @@ struct ChatView: View {
     }
 
     // MARK: transcript
+    private func transcriptRows() -> [TranscriptRow] {
+        var rows: [TranscriptRow] = []
+        var firstVisible = true
+        for item in store.displayItems() {
+            // tag-only messages (a slash-command caveat, …) render nothing; skip them so the last row is always visible
+            if case .user(let m) = item, !UserBubble.hasContent(m) { continue }
+            rows.append(.item(item, isFirst: firstVisible))
+            firstVisible = false
+        }
+        if let stop = store.lastStopReason, stop != "end_turn", !store.running {
+            rows.append(.stop(stop))
+        }
+        if let e = store.loadError, !store.entries.isEmpty {
+            rows.append(.reloadError(e))
+        }
+        if let by = store.lockedBy {
+            rows.append(.locked(by))
+        }
+        return rows
+    }
+
     @ViewBuilder private var transcript: some View {
         if store.loading {
             HStack(spacing: 10) { Spacer(); ActivitySpinner(size: 18); Text("Loading conversation…").foregroundStyle(Theme.textSecondary); Spacer() }
@@ -389,14 +481,19 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity).padding(.top, 80)
         }
-        let items = store.displayItems()
-        ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-            displayRow(item, isFirst: idx == 0)
+        ForEach(transcriptRows()) { row in
+            transcriptRow(row)
+                .opacity(initialPositioned ? 1 : 0)
         }
-        if let stop = store.lastStopReason, stop != "end_turn", !store.running {
+    }
+
+    @ViewBuilder private func transcriptRow(_ row: TranscriptRow) -> some View {
+        switch row {
+        case .item(let item, let isFirst):
+            displayRow(item, isFirst: isFirst)
+        case .stop(let stop):
             Label(Self.stopText(stop), systemImage: "stop.circle").font(.caption).foregroundStyle(Theme.textTertiary)
-        }
-        if let e = store.loadError, !store.entries.isEmpty {
+        case .reloadError(let e):
             // a reload under a transcript already on screen failed: what is shown may be out of date
             VStack(alignment: .leading, spacing: 8) {
                 Label {
@@ -414,8 +511,7 @@ struct ChatView: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-        }
-        if let by = store.lockedBy {
+        case .locked(let by):
             VStack(alignment: .leading, spacing: 8) {
                 Label(Self.lockText(by), systemImage: "lock.fill").font(.callout).foregroundStyle(Theme.textPrimary)
                 Button("Retry") { Task { await model.attach(store) } }.font(.callout.weight(.semibold))
@@ -1529,33 +1625,88 @@ fileprivate final class ScrollHelper {
     var proxy: ScrollViewProxy?
     private var task: Task<Void, Never>?
     private var pendingAnimated = false
+    private var pendingForce = false
+    private var pendingSettle = false
+    private var pendingOnFirstPass: (@MainActor () -> Void)?
     private var animatingUntil: Date = .distantPast
     private var lastAutoScrollAt: Date = .distantPast
 
-    func schedule(animated: Bool, force: Bool = false, bypassAnimating: Bool = false, canScroll: @escaping @MainActor () -> Bool) {
+    var isAnimating: Bool { Date() < animatingUntil }
+
+    func schedule(
+        animated: Bool,
+        force: Bool = false,
+        settle: Bool = false,
+        bypassAnimating: Bool = false,
+        target: @escaping @MainActor () -> ChatView.TranscriptRow.ID?,
+        canScroll: @escaping @MainActor () -> Bool,
+        onFirstPass: (@MainActor () -> Void)? = nil
+    ) {
         if animated { pendingAnimated = true }
-        if !bypassAnimating && Date() < animatingUntil { return }
+        if force { pendingForce = true }
+        if settle { pendingSettle = true }
+        if let onFirstPass {
+            let previous = pendingOnFirstPass
+            pendingOnFirstPass = { previous?(); onFirstPass() }
+        }
+        if !bypassAnimating && !force && Date() < animatingUntil { return }
+        if force, task != nil {
+            // Upgrade an existing non-forced task so initial/load jumps are never dropped.
+            task?.cancel()
+            task = nil
+        }
         guard task == nil else { return }
         let sinceLast = Date().timeIntervalSince(lastAutoScrollAt)
-        let delayMs = force ? 16 : max(16, Int((0.05 - min(0.05, sinceLast)) * 1000))
+        let delayMs = (force || pendingForce) ? 16 : max(16, Int((0.05 - min(0.05, sinceLast)) * 1000))
         task = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(delayMs))
             guard let self, !Task.isCancelled else { return }
             let useAnimation = self.pendingAnimated
+            let doSettle = self.pendingSettle
+            let onFirst = self.pendingOnFirstPass
             self.pendingAnimated = false
+            self.pendingForce = false
+            self.pendingSettle = false
+            self.pendingOnFirstPass = nil
             self.task = nil
-            guard let proxy = self.proxy, canScroll() else { return }
+            guard let proxy = self.proxy, canScroll(), let id = target() else {
+                onFirst?()
+                return
+            }
             self.lastAutoScrollAt = Date()
             if useAnimation {
                 self.animatingUntil = Date().addingTimeInterval(0.38)
                 withAnimation(Motion.layout) {
-                    proxy.scrollTo(ChatView.bottomAnchorID, anchor: .bottom)
+                    proxy.scrollTo(id, anchor: .bottom)
                 }
+                onFirst?()
             } else {
                 var t = Transaction()
                 t.disablesAnimations = true
                 withTransaction(t) {
-                    proxy.scrollTo(ChatView.bottomAnchorID, anchor: .bottom)
+                    proxy.scrollTo(id, anchor: .bottom)
+                    onFirst?()
+                }
+            }
+            if doSettle {
+                // Follow-up passes settle height estimates after LazyVStack realizes the jumped-to target and neighbors.
+                let delays = useAnimation ? [400] : [40, 80]
+                self.task = Task { @MainActor [weak self] in
+                    for delay in delays {
+                        try? await Task.sleep(for: .milliseconds(delay))
+                        guard let self, !Task.isCancelled else { return }
+                        guard let proxy = self.proxy, canScroll(), let id = target() else {
+                            self.task = nil
+                            return
+                        }
+                        self.lastAutoScrollAt = Date()
+                        var t = Transaction()
+                        t.disablesAnimations = true
+                        withTransaction(t) {
+                            proxy.scrollTo(id, anchor: .bottom)
+                        }
+                    }
+                    self?.task = nil
                 }
             }
         }
@@ -1565,5 +1716,11 @@ fileprivate final class ScrollHelper {
         task?.cancel()
         task = nil
         pendingAnimated = false
+        pendingForce = false
+        pendingSettle = false
+        animatingUntil = .distantPast
+        let onFirst = pendingOnFirstPass
+        pendingOnFirstPass = nil
+        onFirst?()
     }
 }
