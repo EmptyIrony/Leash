@@ -1,0 +1,244 @@
+import SwiftUI
+
+// A thread: one piece of work as a small team's chat. Everyone who worked on it is at the top (whoever holds it now
+// at full strength, the others paused); the timeline merges what each of them wrote, with your messages as the only
+// bubbles and hand-overs and review rounds as dividers. A prompt the holder is stopped on docks above the composer.
+// The composer talks to the holder; picking someone else in it hands the thread over, your message being the
+// question.
+
+struct TeamThreadView: View {
+    let threadID: String
+
+    @State private var draft = ""
+    @State private var recipient: String?
+    @State private var handingBack = false
+    @State private var position = ScrollPosition(edge: .bottom)
+    private var team: TeamModel { .shared }
+
+    var body: some View {
+        let board = team.board
+        Group {
+            if let t = board.thread(threadID) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        ForEach(t.entries) { e in
+                            entry(e, board)
+                                .transition(Motion.sent)
+                        }
+                        if case .writing(let from, _)? = t.handoff {
+                            HStack(spacing: 8) {
+                                AgentIcon(agent: from, size: 16)
+                                Text("\(board.name(from)) is writing the handoff note…")
+                                    .font(.callout)
+                                    .foregroundStyle(Theme.textSecondary)
+                                    .shimmer()
+                            }
+                            .transition(Motion.reveal)
+                        }
+                    }
+                    .frame(maxWidth: Theme.readingWidth, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollPosition($position)
+                .defaultScrollAnchor(.bottom)
+                .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+                .safeAreaBar(edge: .top, spacing: 0) { holders(t, board) }
+                .safeAreaBar(edge: .bottom, spacing: 0) {
+                    VStack(spacing: 8) {
+                        ForEach(board.prompts.filter { $0.thread == t.id }) { p in
+                            TeamPromptCard(prompt: p, board: board)
+                                .transition(Motion.tray)
+                        }
+                        composer(t, board)
+                    }
+                    .frame(maxWidth: Theme.readingWidth)
+                    .padding(.horizontal, 16).padding(.bottom, 12).padding(.top, 4)
+                    .animation(Motion.layout, value: board.prompts.count)
+                }
+                .onChange(of: t.entries.count) { _, _ in withAnimation(Motion.layout) { position.scrollTo(edge: .bottom) } }
+                .navigationTitle(t.label)
+                .navigationSubtitle(subtitle(t, board))
+            } else {
+                ContentUnavailableView("Thread Not Found", systemImage: "questionmark.bubble")
+            }
+        }
+        .background { SpaceBackground() }
+        .onAppear { team.appeared() }
+        .onDisappear { team.disappeared() }
+    }
+
+    private func subtitle(_ t: TeamThread, _ b: TeamBoard) -> String {
+        guard let h = t.holder else { return String(localized: "Unassigned") }
+        if t.borrowedFrom != nil { return String(localized: "\(b.name(h)) has it · handed over by you") }
+        return String(localized: "\(b.name(h)) has it")
+    }
+
+    // MARK: Who is on it
+
+    private func holders(_ t: TeamThread, _ b: TeamBoard) -> some View {
+        HStack(spacing: 14) {
+            ForEach(t.participants, id: \.self) { p in
+                let holding = p == t.holder
+                HStack(spacing: 6) {
+                    AgentIcon(agent: p, size: 18)
+                    Text(verbatim: b.name(p)).font(.callout.weight(holding ? .semibold : .regular))
+                    Group {
+                        if case .writing(let from, _)? = t.handoff, from == p { Text("Writing handoff note…") }
+                        else if holding { Text("Has it") }
+                        else { Text("Paused") }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(holding ? Theme.running : Theme.textTertiary)
+                }
+                .opacity(holding || isWriting(t, p) ? 1 : 0.5)
+                .animation(Motion.quick, value: holding)
+            }
+            Spacer(minLength: 8)
+            if let home = t.borrowedFrom, t.handoff == nil, let m = b.member(home) {
+                Button("Hand Back to \(m.name)", systemImage: "arrow.uturn.backward") { handingBack = true }
+                    .buttonStyle(.glass)
+                    .popover(isPresented: $handingBack, arrowEdge: .bottom) {
+                        TeamHandoverPopover(thread: t, to: m, fromName: t.holder.map { b.name($0) }) { q in
+                            team.handOver(t.id, to: home, question: q)
+                            handingBack = false
+                        } cancel: { handingBack = false }
+                    }
+                    .transition(Motion.pop)
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .animation(Motion.layout, value: t.borrowedFrom)
+    }
+
+    private func isWriting(_ t: TeamThread, _ p: String) -> Bool {
+        if case .writing(let from, _)? = t.handoff { return from == p }
+        return false
+    }
+
+    // MARK: Timeline
+
+    @ViewBuilder private func entry(_ e: TeamEntry, _ b: TeamBoard) -> some View {
+        switch e.kind {
+        case .you(let text):
+            HStack {
+                Spacer(minLength: 80)
+                Text(verbatim: text)
+                    .font(.system(size: Theme.readingSize))
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Theme.bgSunken, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+            }
+        case .agent(let who, let text, let work, let note):
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    AgentIcon(agent: who, size: 16)
+                    Text(verbatim: b.name(who)).font(.callout.weight(.semibold))
+                    if note {
+                        Label("Handoff note", systemImage: "doc.text")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    Text(e.at, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(Theme.textTertiary)
+                }
+                Text(verbatim: text)
+                    .font(.system(size: Theme.readingSize))
+                    .textSelection(.enabled)
+                    .padding(note ? 10 : 0)
+                    .background {
+                        if note { RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous).fill(Theme.bgRaised) }
+                    }
+                    .padding(.leading, 22)
+                if let work {
+                    Label(work, systemImage: "chevron.right")
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textTertiary)
+                        .padding(.leading, 22)
+                }
+            }
+        case .handoff(let from, let to, let question):
+            divider {
+                if from == nil { Text("You gave it to \(b.name(to))") }
+                else if question.isEmpty { Text("You handed it to \(b.name(to))") }
+                else { Text("You handed it to \(b.name(to)): \(question)") }
+            }
+        case .round(let n, let text):
+            divider { Text("Round \(n) · \(text)") }
+        case .event(let who, let text):
+            HStack(spacing: 6) {
+                if let who { AgentIcon(agent: who, size: 12) } else { Image(systemName: "person.fill").font(.caption2) }
+                Text(verbatim: text)
+                Text(e.at, format: .dateTime.hour().minute()).foregroundStyle(Theme.textTertiary)
+            }
+            .font(.caption)
+            .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    /// A full-width hairline carrying a sentence.
+    private func divider<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            label()
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center)
+                .layoutPriority(1)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+        }
+        .padding(.vertical, 2)
+    }
+
+    // MARK: Composer
+
+    private func composer(_ t: TeamThread, _ b: TeamBoard) -> some View {
+        let target = recipient ?? t.holder ?? t.usual ?? b.members.first?.id ?? ""
+        let name = b.name(target)
+        let handsOver = target != t.holder
+        return HStack(alignment: .bottom, spacing: 10) {
+            Menu {
+                ForEach(b.members) { m in
+                    Button { recipient = m.id } label: {
+                        if m.id == t.holder { Text("\(m.name) (has it)") } else { Text(verbatim: m.name) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    AgentIcon(agent: target, size: 14)
+                    Text("To: \(name)")
+                }
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .fixedSize()
+            .padding(.bottom, 4)
+            TextField("Message", text: $draft,
+                      prompt: handsOver ? Text("Message \(name) (hands it over)") : Text("Message \(name)"),
+                      axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: Theme.readingSize))
+                .lineLimit(1...5)
+                .padding(.bottom, 4)
+                .onSubmit { send(t, to: target) }
+            Button { send(t, to: target) } label: {
+                Image(systemName: handsOver ? "arrow.right" : "arrow.up").fontWeight(.semibold).frame(width: 18, height: 18)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || target.isEmpty || t.handoff != nil)
+            .accessibilityLabel(handsOver ? Text("Hand Over") : Text("Send"))
+        }
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)
+        .glassEffect(.regular, in: .rect(cornerRadius: Theme.Radius.composer))
+    }
+
+    private func send(_ t: TeamThread, to target: String) {
+        guard !target.isEmpty, t.handoff == nil, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        team.send(draft, in: t.id, to: target)
+        draft = ""
+        recipient = nil
+    }
+}

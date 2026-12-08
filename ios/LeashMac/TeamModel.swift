@@ -1,156 +1,163 @@
 import Observation
 import SwiftUI
 
-// The Team view's data: who is on the team, the work items they pass around, and what happened. The shape is generic
-// (an extension of the bridge will fill it: members, items, events); nothing here knows a forge, a label or a role
-// name. Until the bridge sends one, the board is the sample in SampleTeam.swift.
+// The Team board's data: the agents, the threads they hold, and what needs you. A thread is one piece of work (an
+// issue, a review finding, a feature) that agents pass between them; whoever holds it now has it in their lane. Each
+// agent that works on a thread has its own conversation; handing a thread over has the agent that holds it write a
+// handoff note, pauses its conversation, and starts (or continues) the other one's. The shape is generic: nothing
+// here knows a forge, a label or a role. Until the bridge sends a board, it is the sample in SampleTeam.swift.
 
-/// One teammate: an agent the bridge runs, or you.
+/// One agent on the team.
 struct TeamMember: Identifiable, Hashable {
-    static let you = "you"
-    /// The bridge's agent id ("claude", "codex", "agy"), or "you".
+    /// The bridge's agent id ("claude", "codex", "agy").
     let id: String
     var name: String
-    /// What it does on this team, in the extension's words ("Backend", "Review").
+    /// What it usually does, in the extension's words: a suggestion, never a rule.
     var role: String
-    var isYou: Bool { id == Self.you }
 }
 
-/// What a teammate is doing right now.
-enum TeamActivity: Hashable {
-    /// A turn is running on a work item (its ref, "#44"), with this many subagents.
-    case working(ref: String?, subagents: Int)
-    /// An agent held up until you answer one of its requests.
-    case waitingForYou(ref: String?)
-    /// You: requests waiting for an answer.
-    case needsYou(count: Int)
-    /// Nothing running; this many items are its to pick up.
-    case idle(queued: Int)
+/// What an agent is doing right now.
+enum TeamPresence: Hashable {
+    case working
+    case idle
+    /// Stopped on a permission prompt only you can answer.
+    case waitingForYou
+    /// Idle until a scheduled run (a daily review).
+    case nextRun(Date)
     case offline
+}
 
-    var wantsYou: Bool {
-        switch self {
-        case .waitingForYou: true
-        case .needsYou(let n): n > 0
-        default: false
-        }
+enum TeamFlag: Hashable {
+    /// Bounced between reviewer and author three times or more.
+    case looping
+    /// Held far longer than usual.
+    case stalled
+}
+
+/// One piece of work passed between agents.
+struct TeamThread: Identifiable, Hashable {
+    enum Handoff: Hashable {
+        /// The agent that held it is writing its handoff note for the next one.
+        case writing(from: String, question: String)
+    }
+
+    let id: String
+    /// "#44" when it is an issue or a pull request.
+    var ref: String?
+    var title: String
+    /// Who has it now; nil: nobody yet (it waits in Needs you).
+    var holder: String?
+    /// The agent its flow usually gives it to.
+    var usual: String?
+    /// What the holder is doing with it, in words ("Fixing findings").
+    var step: String
+    /// Review rounds (author → reviewer → back counts one).
+    var round = 1
+    /// The agent it last came from.
+    var from: String?
+    var heldSince: Date
+    /// You moved it off its flow's agent; Hand Back returns it there.
+    var borrowedFrom: String?
+    var handoff: Handoff?
+    /// An open question its holder raised (prefills a hand-over).
+    var ask: String?
+    /// Everyone who has worked on it, in order of joining.
+    var participants: [String] = []
+    var entries: [TeamEntry] = []
+    var merged = false
+
+    var label: String { ref.map { $0 + " " + title } ?? title }
+
+    func flag(now: Date) -> TeamFlag? {
+        if round >= 3 { return .looping }
+        if now.timeIntervalSince(heldSince) > 45 * 60 { return .stalled }
+        return nil
     }
 }
 
-/// An issue or pull request the team works on.
-struct TeamItem: Identifiable, Hashable {
-    enum Kind: Hashable { case issue, pull }
-    enum State: Hashable { case open, merged, closed }
-
-    let id: String
-    /// How people write it: "#44".
-    var ref: String
-    var kind: Kind
-    var title: String
-    /// Where it stands, in the extension's words ("Review · changes requested").
-    var stage: String
-    var state: State = .open
-    /// The teammate it belongs to.
-    var owner: String?
-    /// Who has to act next ("you" too), and who is held up meanwhile: together they draw an arrow in Now.
-    var waitingOn: String?
-    var heldUp: String?
-    /// What the arrow says ("Handoff", "Review"), and since when it has been waiting.
-    var waitLabel: String?
-    var waitingSince: Date?
-    var updatedAt: Date
-    var url: URL?
-}
-
-/// Something that happened on the board.
-struct TeamEvent: Identifiable, Hashable {
-    enum Style: Hashable {
-        /// Words a teammate wrote (a handoff note, a review): a bubble.
-        case message
-        /// Something it did (claimed, opened a PR, merged): a centred line.
-        case status
+/// A line of a thread's timeline.
+struct TeamEntry: Identifiable, Hashable {
+    enum Kind: Hashable {
+        /// Something you wrote.
+        case you(String)
+        /// Something an agent wrote; work: a summary of what it did meanwhile ("4 min · 6 files"); note: its handoff note.
+        case agent(String, text: String, work: String?, note: Bool)
+        /// You handed it over (from nil: you gave it out).
+        case handoff(from: String?, to: String, question: String)
+        /// A review round began, with what the reviewer sent back.
+        case round(Int, String)
+        /// Something that happened (a PR opened, a merge, a prompt answered).
+        case event(String?, String)
     }
 
     let id: String
     var at: Date
-    var style: Style
-    /// Who did it ("you" too); nil when the extension could not tell.
-    var actor: String?
-    /// Who a message is for, when it names someone.
-    var to: String?
-    var item: String?
-    /// The message itself, or what was done ("claimed", "opened PR #44").
-    var text: String
-    /// A message asking you to decide (approve a merge): it carries the buttons until answered.
-    var asksYou = false
-    var answered: String?
+    var kind: Kind
 }
 
-/// An arrow in Now: one teammate held up by another.
-struct TeamEdge: Identifiable, Hashable {
-    let from: String
-    let to: String
-    var label: String
-    var ref: String
-    var since: Date?
-    /// Items between the same two (the label names the newest).
-    var count: Int
-    var id: String { from + ">" + to }
+/// A permission prompt an agent is stopped on.
+struct TeamPrompt: Identifiable, Hashable {
+    let id: String
+    var agent: String
+    var thread: String?
+    /// What it wants to do ("run npm install howler").
+    var text: String
+    var since: Date
 }
 
 struct TeamBoard: Hashable {
     var members: [TeamMember] = []
-    var activity: [String: TeamActivity] = [:]
-    var items: [TeamItem] = []
-    var events: [TeamEvent] = []
+    var states: [String: TeamPresence] = [:]
+    var threads: [TeamThread] = []
+    var prompts: [TeamPrompt] = []
+    var mergedToday = 0
     var updatedAt = Date()
 
-    static let empty = TeamBoard()
-
     func member(_ id: String?) -> TeamMember? { members.first { $0.id == id } }
-    func item(_ id: String?) -> TeamItem? { items.first { $0.id == id } }
-    func activity(of id: String) -> TeamActivity { activity[id] ?? .offline }
+    func name(_ id: String?) -> String { member(id)?.name ?? id ?? "" }
+    func thread(_ id: String?) -> TeamThread? { threads.first { $0.id == id } }
 
-    /// Open items whose next step is someone else's, one arrow per pair (the newest names it).
-    var edges: [TeamEdge] {
-        var out: [String: TeamEdge] = [:]
-        for i in items.sorted(by: { ($0.waitingSince ?? $0.updatedAt) > ($1.waitingSince ?? $1.updatedAt) }) {
-            guard i.state == .open, let from = i.heldUp, let to = i.waitingOn, from != to,
-                  member(from) != nil, member(to) != nil else { continue }
-            let key = from + ">" + to
-            if out[key] != nil { out[key]!.count += 1; continue }
-            out[key] = TeamEdge(from: from, to: to, label: i.waitLabel ?? i.stage, ref: i.ref, since: i.waitingSince, count: 1)
-        }
-        return out.values.sorted { $0.id < $1.id }
+    func presence(of id: String) -> TeamPresence {
+        if prompts.contains(where: { $0.agent == id }) { return .waitingForYou }
+        return states[id] ?? .offline
     }
 
-    /// Items a teammate has to act on.
-    func queue(of id: String) -> [TeamItem] { items.filter { $0.state == .open && $0.waitingOn == id } }
+    /// What an agent holds: flagged first, then the longest held.
+    func lane(_ agent: String, now: Date = Date()) -> [TeamThread] {
+        threads.filter { !$0.merged && $0.holder == agent }.sorted { a, b in
+            let fa = a.flag(now: now) != nil, fb = b.flag(now: now) != nil
+            return fa != fb ? fa : a.heldSince < b.heldSince
+        }
+    }
+
+    var unassigned: [TeamThread] { threads.filter { !$0.merged && $0.holder == nil } }
+    var open: [TeamThread] { threads.filter { !$0.merged } }
+    var needsYouCount: Int { prompts.count + unassigned.count }
 }
 
-/// The Team view's model. For now it plays the sample board while a Team view is on screen; the bridge's board
-/// replaces it once extensions can send one.
+/// A hand-over waiting for its confirmation.
+struct TeamHandover: Identifiable, Hashable {
+    let thread: String
+    let to: String
+    var id: String { thread + ">" + to }
+}
+
+/// The Team board's model. For now it plays the sample while a Team view is on screen; every action changes only
+/// the sample. The bridge's board replaces it once extensions can send one.
 @Observable
 @MainActor
 final class TeamModel {
     static let shared = TeamModel()
 
-    private(set) var board = TeamBoard.empty
-    /// Sample data: actions only change this board, they reach no agent.
+    private(set) var board: TeamBoard
     private(set) var isSample = true
-    var selectedItem: String?
-    /// The teammate whose activity the feed shows (nil: everyone).
-    var focus: String?
 
     @ObservationIgnored private var script: Task<Void, Never>?
     @ObservationIgnored private var viewers = 0
     /// The sample's next scripted step (it pauses while no Team view is on screen).
     @ObservationIgnored private var nextStep = 0
 
-    init() {
-        board = SampleTeam.board(now: Date())
-        selectedItem = "44"
-    }
+    init() { board = SampleTeam.board(now: Date()) }
 
     func appeared() {
         viewers += 1
@@ -162,13 +169,10 @@ final class TeamModel {
         if viewers == 0 { script?.cancel(); script = nil }
     }
 
-    /// The sample from the top: its starting board, then a minute of the team at work, a step every few seconds.
+    /// The sample from the top: its starting board, then a minute of the team at work.
     func replay() {
         script?.cancel(); script = nil
-        withAnimation(Motion.layout) {
-            board = SampleTeam.board(now: Date())
-            selectedItem = "44"
-        }
+        withAnimation(Motion.layout) { board = SampleTeam.board(now: Date()) }
         nextStep = 0
         if viewers > 0 { play() }
     }
@@ -192,64 +196,74 @@ final class TeamModel {
 
     // MARK: Actions (on the sample: only this board changes)
 
-    func answer(_ eventID: String, approve: Bool) {
-        guard let e = board.events.firstIndex(where: { $0.id == eventID }) else { return }
-        let ev = board.events[e]
+    /// Gives a thread to another agent. If someone held it, that agent first writes a handoff note (its conversation
+    /// pauses meanwhile); then the other one picks it up with the note and your question.
+    func handOver(_ id: String, to agent: String, question: String) {
+        guard let i = index(id), board.threads[i].holder != agent, board.threads[i].handoff == nil else { return }
+        let t = board.threads[i]
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = t.holder
         withAnimation(Motion.layout) {
-            board.events[e].answered = approve ? "approved" : "denied"
-            board.events[e].asksYou = false
-            post(.status, actor: TeamMember.you, item: ev.item, text: approve ? String(localized: "approved") : String(localized: "declined"))
-            if let i = board.items.firstIndex(where: { $0.id == ev.item }) {
-                board.items[i].waitingOn = approve ? ev.actor : board.items[i].owner
-                board.items[i].heldUp = nil
-                board.items[i].waitingSince = Date()
+            board.threads[i].entries.append(entry(.handoff(from: source, to: agent, question: q)))
+            if !t.participants.contains(agent) { board.threads[i].participants.append(agent) }
+            board.threads[i].holder = agent
+            board.threads[i].from = source
+            board.threads[i].heldSince = Date()
+            board.threads[i].ask = nil
+            if let source {
+                // home again: no longer borrowed; otherwise it stays borrowed from where its flow had it
+                let home = t.borrowedFrom ?? source
+                board.threads[i].borrowedFrom = agent == home ? nil : home
+                board.threads[i].handoff = .writing(from: source, question: q)
+                board.states[source] = .working
+                if board.states[agent] != .working { board.states[agent] = .idle }
+            } else {
+                board.threads[i].step = q.isEmpty ? String(localized: "Picking up") : q
+                board.states[agent] = .working
             }
-            if case .needsYou(let n) = board.activity(of: TeamMember.you) { board.activity[TeamMember.you] = .needsYou(count: max(0, n - 1)) }
-            if let a = ev.actor { board.activity[a] = approve ? TeamActivity.working(ref: board.item(ev.item)?.ref, subagents: 0) : TeamActivity.idle(queued: board.queue(of: a).count) }
+            board.updatedAt = Date()
         }
-        guard approve, let actor = ev.actor, let itemID = ev.item else { return }
+        guard let source else { return }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.2))
-            guard let self else { return }
+            try? await Task.sleep(for: .seconds(3.5))
+            guard let self, let i = self.index(id), case .writing(let from, let q)? = self.board.threads[i].handoff else { return }
             withAnimation(Motion.layout) {
-                if let i = self.board.items.firstIndex(where: { $0.id == itemID }) {
-                    self.board.items[i].state = .merged
-                    self.board.items[i].stage = String(localized: "Merged")
-                    self.board.items[i].waitingOn = nil
-                    self.board.items[i].updatedAt = Date()
-                }
-                self.post(.status, actor: actor, item: itemID, text: String(localized: "merged"))
-                self.board.activity[actor] = .idle(queued: self.board.queue(of: actor).count)
+                let thread = self.board.threads[i]
+                self.board.threads[i].handoff = nil
+                self.board.threads[i].entries.append(self.entry(.agent(from, text: SampleTeam.handoffNote(thread, from: from, question: q, names: self.board), work: nil, note: true)))
+                self.board.threads[i].step = q.isEmpty ? String(localized: "Picking up") : q
+                self.board.states[agent] = .working
+                self.board.states[from] = self.board.lane(from).isEmpty ? .idle : .working
+                self.board.updatedAt = Date()
             }
         }
     }
 
-    /// A message from you to one teammate, about an item or not. (With the bridge: continues that agent's
-    /// conversation on the item, or starts one.)
-    func send(_ text: String, to agent: String, about item: String?) {
+    /// A message from you in a thread: to its holder it continues that agent's work; to anyone else it hands the
+    /// thread over, with the message as the question.
+    func send(_ text: String, in id: String, to agent: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
+        guard !t.isEmpty, let i = index(id) else { return }
+        guard board.threads[i].holder == agent else { handOver(id, to: agent, question: t); return }
         withAnimation(Motion.layout) {
-            post(.message, actor: TeamMember.you, to: agent, item: item, text: t)
-            board.activity[agent] = .working(ref: board.item(item)?.ref, subagents: 0)
+            board.threads[i].entries.append(entry(.you(t)))
+            board.states[agent] = .working
+            board.updatedAt = Date()
         }
     }
 
-    /// Start Work: a teammate takes an item. (With the bridge: a new conversation with the prompt.)
-    func start(_ itemID: String, with agent: String) {
-        guard let i = board.items.firstIndex(where: { $0.id == itemID }) else { return }
+    func answer(_ promptID: String, allow: Bool) {
+        guard let p = board.prompts.first(where: { $0.id == promptID }) else { return }
         withAnimation(Motion.layout) {
-            board.items[i].owner = agent
-            board.items[i].waitingOn = agent
-            board.items[i].heldUp = nil
-            board.items[i].updatedAt = Date()
-            post(.status, actor: TeamMember.you, to: agent, item: itemID, text: String(localized: "started work for \(board.member(agent)?.name ?? agent)"))
-            board.activity[agent] = .working(ref: board.items[i].ref, subagents: 0)
+            board.prompts.removeAll { $0.id == promptID }
+            if let i = index(p.thread) {
+                board.threads[i].entries.append(entry(.event(nil, allow ? String(localized: "You allowed: \(p.text)") : String(localized: "You denied: \(p.text)"))))
+            }
+            board.states[p.agent] = allow ? .working : .idle
+            board.updatedAt = Date()
         }
     }
 
-    private func post(_ style: TeamEvent.Style, actor: String?, to: String? = nil, item: String?, text: String) {
-        board.events.append(TeamEvent(id: UUID().uuidString, at: Date(), style: style, actor: actor, to: to, item: item, text: text))
-        board.updatedAt = Date()
-    }
+    private func index(_ id: String?) -> Int? { board.threads.firstIndex { $0.id == id } }
+    private func entry(_ kind: TeamEntry.Kind) -> TeamEntry { TeamEntry(id: UUID().uuidString, at: Date(), kind: kind) }
 }
