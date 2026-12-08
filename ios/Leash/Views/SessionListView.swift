@@ -95,6 +95,10 @@ struct SessionListView: View {
     }
 
     @ViewBuilder private var sections: some View {
+            #if os(macOS)
+            // who is doing what across the agents, above their conversations (LeashMac/TeamView.swift)
+            TeamSidebarSection()
+            #endif
             if multiAgent {
                 Section {
                     Picker("Agent", selection: $filter) {

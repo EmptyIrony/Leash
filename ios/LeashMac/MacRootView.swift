@@ -37,7 +37,10 @@ struct MacRootView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if let id = navigation.selection {
+        if MacNavigation.isTeam(navigation.selection) {
+            // Team shares the sidebar's selection: one of its rows, not a conversation
+            TeamView(focus: MacNavigation.teamFocus(navigation.selection)) { navigation.selection = MacNavigation.teamSelection($0) }
+        } else if let id = navigation.selection {
             ChatView(store: model.store(for: id), openSession: { navigation.selection = $0 })
                 // a new id leaves first (saving its draft under its own conversation) and opens the next one fresh
                 .id(id)

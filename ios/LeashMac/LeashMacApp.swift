@@ -63,6 +63,11 @@ struct LeashCommands: Commands {
         CommandGroup(after: .sidebar) {
             Button("Refresh") { Task { await model.refreshSessions() } }
                 .keyboardShortcut("r")
+            Button("Team") {
+                openWindow(id: "main")
+                navigation.selection = MacNavigation.teamTag
+            }
+            .keyboardShortcut("0")
         }
     }
 }
