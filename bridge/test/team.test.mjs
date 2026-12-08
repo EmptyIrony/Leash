@@ -333,7 +333,11 @@ test('a schedule starts its thread once a day at its time, not on the day it was
     assert.equal(team.threads.size, 1, 'once a day');
     // the computer slept through the next morning: it runs when it wakes, the same day
     now = at(10, 11, 5); team.tick();
-    await t.c.board(x => x.threads.length === 2);
+    // changed while that run starts: still one run that day
+    team.schedule({ id: s.id, text: 'Audit all of yesterday\'s commits, again' });
+    await t.c.board(x => x.threads.length === 2 && x.schedules[0].lastRunDay === '2026-12-10');
+    now = at(10, 11, 6); team.tick();
+    assert.equal(team.threads.size, 2);
   } finally { t.done(); }
 });
 

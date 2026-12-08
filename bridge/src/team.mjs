@@ -301,9 +301,10 @@ export class Team {
     if (!old || s.time !== old.time || String(s.days) !== String(old.days) || (s.enabled && !old.enabled)) s.armedAt = this.now();
     if (!s.enabled) s.error = null;
     s.updatedAt = this.now();
-    this.schedules.set(s.id, s);
+    // the same object: a run starting meanwhile marks the day on the schedule that is kept
+    if (old) Object.assign(old, s); else this.schedules.set(s.id, s);
     this.#changed();
-    return { schedule: this.#scheduleView(s) };
+    return { schedule: this.#scheduleView(old ?? s) };
   }
 
   /** Starts every schedule that is due. Runs on a timer; tests call it with their own clock (this.now). */
