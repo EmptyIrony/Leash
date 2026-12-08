@@ -1,7 +1,8 @@
 // Threads: one piece of work that agents pass between them, for the app's Team board. A thread remembers each agent's
-// conversation in it and who holds it now. Handing it over asks the agent that holds it to write a handoff note (in its
+// conversation in it (its current one, and earlier ones it moved on from) and who holds it now. Handing it over asks the agent that holds it to write a handoff note (in its
 // own conversation, which then rests), and gives that note to the other agent: a new conversation of its own, or the
-// one it already has in the thread. Everything here is generic: a thread knows agents, folders and text, nothing of a
+// one it already has in the thread; or, handed over "fresh", a new conversation even of the same agent (a clean
+// context that carries on from the note). Everything here is generic: a thread knows agents, folders and text, nothing of a
 // forge or a role. The board goes to every client as {op: 'team', board} whenever it changes.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -86,7 +87,7 @@ export class Team {
     if (!this.file) return;
     clearTimeout(this.saveTimer);
     const now = Date.now();
-    for (const [id, t] of this.threads) if (t.doneAt && now - t.doneAt > KEEP_DONE_MS) { this.threads.delete(id); for (const [a, s] of Object.entries(t.sessions)) this.bySession.delete(key(a, s)); }
+    for (const [id, t] of this.threads) if (t.doneAt && now - t.doneAt > KEEP_DONE_MS) { this.threads.delete(id); for (const [a, s] of Object.entries(t.sessions)) this.bySession.delete(key(a, s)); for (const r of t.retired ?? []) this.bySession.delete(key(r.agent, r.sessionId)); }
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       fs.writeFileSync(this.file + '.tmp', JSON.stringify({ version: 1, places: this.places, threads: [...this.threads.values()] }));
@@ -100,7 +101,10 @@ export class Team {
     this.broadcast({ op: 'team', board: this.board() });
   }
 
-  #index(t) { for (const [a, sid] of Object.entries(t.sessions)) this.bySession.set(key(a, sid), t.id); }
+  #index(t) {
+    for (const [a, sid] of Object.entries(t.sessions)) this.bySession.set(key(a, sid), t.id);
+    for (const r of t.retired ?? []) this.bySession.set(key(r.agent, r.sessionId), t.id);
+  }
   #label(agentId) { return this.hubs.get(agentId)?.label ?? agentId; }
 
   #entry(t, kind, fields) {
@@ -121,6 +125,8 @@ export class Team {
           working: [...h.sessions.values()].some(s => s.running) };
       }),
       threads: threads.filter(t => !t.doneAt).map(t => this.#view(t)),
+      // done today: counted, and listed so a thread marked done by mistake can be reopened
+      done: threads.filter(t => t.doneAt && t.doneAt >= dayStart.getTime()).map(t => this.#view(t)),
       doneToday: threads.filter(t => t.doneAt && t.doneAt >= dayStart.getTime()).length,
       updatedAt: Date.now(),
     };
@@ -135,7 +141,8 @@ export class Team {
   mark(sessions) {
     for (const s of sessions ?? []) {
       const t = this.threads.get(this.bySession.get(key(s._leash?.agent, s.sessionId)));
-      if (t) s._leash = { ...(s._leash ?? {}), thread: { id: t.id, title: t.title, done: !!t.doneAt } };
+      const current = t && t.sessions[s._leash?.agent] === s.sessionId;
+      if (t) s._leash = { ...(s._leash ?? {}), thread: { id: t.id, title: t.title, done: !!t.doneAt, ...(current ? {} : { earlier: true }) } };
     }
     return sessions;
   }
@@ -198,7 +205,7 @@ export class Team {
     const now = Date.now();
     const t = { id: crypto.randomBytes(6).toString('hex'), title: clip(title || firstLine(words, 60) || 'Untitled', 120), createdAt: now, updatedAt: now,
       holder: agent, usual: agent, from: null, heldSince: now, borrowedFrom: null, handoff: null, error: null,
-      sessions: { [agent]: sid }, cwds: { [agent]: dir }, participants: [agent], step: words ? firstLine(words) : '', doneAt: null, entries: [] };
+      sessions: { [agent]: sid }, cwds: { [agent]: dir }, participants: [agent], retired: [], step: words ? firstLine(words) : '', doneAt: null, entries: [] };
     this.threads.set(t.id, t);
     this.#index(t);
     if (words) {
@@ -226,13 +233,15 @@ export class Team {
 
   /**
    * Gives a thread to agent "to". The one holding it writes a handoff note first (its turn, in its conversation);
-   * then "to" gets the note and your question. Resolves at once; the board follows the hand-over.
+   * then "to" gets the note and your question. fresh: in a new conversation of its own even if it has one in the
+   * thread, which is how the holder itself carries on with a clean context. Resolves at once; the board follows.
    */
-  async handOver({ threadId, to, question = '', cwd }) {
+  async handOver({ threadId, to, question = '', cwd, fresh = false }) {
     const t = this.#thread(threadId);
     if (t.handoff) throw new RpcError(-32044, 'a hand-over of this thread is already under way');
     if (t.doneAt) throw new RpcError(-32045, 'the thread is done; reopen it first');
-    if (t.holder === to) throw new RpcError(-32046, this.#label(to) + ' holds it already');
+    if (t.holder === to && !fresh) throw new RpcError(-32046, this.#label(to) + ' holds it already');
+    if (t.holder === to && !t.sessions[to]) throw new RpcError(-32048, this.#label(to) + ' has no conversation in this thread yet');
     this.#hub(to);
     const q = clip(question, 2000);
     const from = t.holder;
@@ -241,7 +250,7 @@ export class Team {
     t.error = null;
     // what a hand-over that does not happen puts back
     t.undo = { holder: t.holder, from: t.from, heldSince: t.heldSince, borrowedFrom: t.borrowedFrom };
-    this.#entry(t, 'handoff', { from, to, question: q });
+    this.#entry(t, 'handoff', { from, to, question: q, ...(fresh ? { fresh: true } : {}) });
     if (!t.participants.includes(to)) t.participants.push(to);
     t.from = from;
     t.holder = to;
@@ -250,7 +259,7 @@ export class Team {
       // back home: no longer borrowed; otherwise it stays borrowed from where it started
       const home = t.borrowedFrom ?? from;
       t.borrowedFrom = to === home ? null : home;
-      t.handoff = { from, to, question: q, startedAt: Date.now(), cwd: dir };
+      t.handoff = { from, to, question: q, startedAt: Date.now(), cwd: dir, ...(fresh ? { fresh: true } : {}) };
       this.#changed(t);
       this.#runHandOver(t).catch(e => this.log('team: hand-over failed: ' + e.message));
     } else {
@@ -286,7 +295,7 @@ export class Team {
     const sameComputer = !this.hubs.get(h.from)?.remote && !this.hubs.get(h.to)?.remote;
     let note;
     try {
-      note = await this.ask(h.from, t.sessions[h.from], noteRequest({ to: this.#label(h.to), question: h.question, sameComputer }), { cwd: t.cwds[h.from] });
+      note = await this.ask(h.from, t.sessions[h.from], noteRequest({ to: this.#label(h.to), question: h.question, sameComputer, self: h.from === h.to }), { cwd: t.cwds[h.from] });
     } catch (e) {
       if (t.handoff === h) { this.#fail(t, this.#label(h.from) + ' could not write its handoff note: ' + e.message); this.#changed(t); }
       return;
@@ -296,16 +305,18 @@ export class Team {
     this.#entry(t, 'agent', { agent: h.from, text: note, note: true, work: null });
     t.handoff = null;
     this.#changed(t);
-    try { await this.#give(t, h.to, h.cwd, { note, from: h.from, question: h.question }); }
+    try { await this.#give(t, h.to, h.cwd, { note, from: h.from, question: h.question, fresh: !!h.fresh }); }
     catch (e) { this.#failGive(t, e); }
   }
 
   /** "to" takes the thread: its own conversation in it carries on, or a new one starts with the note. */
-  async #give(t, to, dir, { note, from, question }) {
+  async #give(t, to, dir, { note, from, question, fresh = false }) {
     const h = this.#hub(to);
-    const back = !!t.sessions[to];
+    const back = !!t.sessions[to] && !fresh;
     if (!back) {
       const r = await h.newSession(this.client, { cwd: dir });
+      // the conversation it moves on from stays in the thread (and in the list, marked) as an earlier one
+      if (t.sessions[to]) (t.retired ??= []).push({ agent: to, sessionId: t.sessions[to], cwd: t.cwds[to], until: Date.now() });
       t.sessions[to] = r.sessionId;
       t.cwds[to] = dir;
       this.bySession.set(key(to, r.sessionId), t.id);
@@ -315,7 +326,7 @@ export class Team {
     t.step = question ? firstLine(question) : 'Picking up';
     t.undo = null;
     const sameComputer = !from || (!this.hubs.get(from)?.remote && !h.remote);
-    this.#prompt(t, to, packet({ title: t.title, from: from && this.#label(from), note, question, back, sameComputer }));
+    this.#prompt(t, to, packet({ title: t.title, from: from && this.#label(from), note, question, back, sameComputer, self: from === to }));
     this.#changed(t);
   }
 
@@ -425,7 +436,8 @@ export class Team {
   /** Each turn of a thread's conversation adds what you said there and the agent's answer to the thread. */
   #turnEnded(h, s) {
     const t = this.threads.get(this.bySession.get(key(h.id, s.sessionId)));
-    if (!t) return;
+    // an earlier conversation it moved on from is not the thread's any more
+    if (!t || t.sessions[h.id] !== s.sessionId) return;
     const asked = this.asking.get(s.sessionId);
     if (asked && !waiting(asked, s)) return;
     const sum = turnSummary(s.events, s.turnSeq ?? 0);
@@ -467,7 +479,12 @@ export class Team {
 }
 
 /** What the agent holding a thread is asked when you hand it over. */
-export function noteRequest({ to, question, sameComputer }) {
+export function noteRequest({ to, question, sameComputer, self = false }) {
+  if (self) return [
+    '[Leash] The user is moving this work to a fresh conversation of yours, to start over with a clean context.' + (question ? ' What they want from it: ' + question : ''),
+    'Stop here and reply with a handoff note for that conversation, which will not see this one: the goal, what you did and what is left, the files and branch involved, decisions made and why, and anything open or uncertain.',
+    'Do not start anything else. Your reply is passed on as it is; this conversation stays as it is.',
+  ].join('\n');
   return [
     '[Leash] The user is handing this work over to ' + to + '.' + (question ? ' What they want ' + to + ' to do: ' + question : ''),
     'Stop here and reply with a handoff note for ' + to + ': the goal, what you did and what is left, the files and branch involved, and anything open or uncertain' + (question ? ', including the question above' : '') + '.',
@@ -479,8 +496,15 @@ export function noteRequest({ to, question, sameComputer }) {
 }
 
 /** What the agent taking a thread over is given. */
-export function packet({ title, from, note, question, back, sameComputer = true }) {
+export function packet({ title, from, note, question, back, sameComputer = true, self = false }) {
   const lines = [];
+  if (self) {
+    lines.push('[Leash] You are carrying on this work in a fresh conversation (the user started over with a clean context): ' + title + '.');
+    if (question) lines.push('What the user wants from you: ' + question);
+    if (note) lines.push('', 'The handoff note you wrote in your earlier conversation:', note);
+    lines.push('', 'Carry on from here.');
+    return lines.join('\n');
+  }
   if (!from) lines.push('[Leash] The user gave you this work: ' + title + '.');
   else if (back) lines.push('[Leash] ' + from + ' worked on this after you, and the user hands it back to you: ' + title + '.');
   else lines.push('[Leash] The user handed you this work from ' + from + ': ' + title + '.');

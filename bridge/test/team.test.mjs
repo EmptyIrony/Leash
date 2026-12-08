@@ -117,6 +117,43 @@ test('a thread is handed over: the holder writes a note, the other agent gets it
     await t.c.call('team/done', { threadId: th.id });
     b = await t.c.board(x => !thread(x, th.id));
     assert.equal(b.doneToday, 1);
+    assert.deepEqual(b.done.map(x => x.id), [th.id], 'listed, to reopen');
+    await t.c.call('team/reopen', { threadId: th.id });
+    b = await t.c.board(x => thread(x, th.id));
+    assert.equal(b.done.length, 0);
+  } finally { t.done(); }
+});
+
+test('fresh: the holder carries on in a new conversation of its own; the old one stays as an earlier one', async () => {
+  const t = await setup();
+  try {
+    t.c.ws.on('message', d => { const m = JSON.parse(String(d)); if (m.op === 'request') t.c.reply(m.key, { outcome: { outcome: 'selected', optionId: 'allow' } }); });
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.home, text: 'make the boss' });
+    await t.c.board(x => thread(x, th.id)?.entries.some(e => e.kind === 'agent'));
+    const old = th.sessions.claude;
+    await assert.rejects(t.c.call('team/handOver', { threadId: th.id, to: 'claude' }), /holds it already/);
+    await t.c.call('team/handOver', { threadId: th.id, to: 'claude', question: 'only the second phase now', fresh: true });
+    const b = await t.c.board(x => { const y = thread(x, th.id); return y && !y.handoff && y.sessions.claude !== old && y.entries.at(-1).kind === 'agent' && !y.entries.at(-1).note; });
+    const y = thread(b, th.id);
+    assert.equal(y.holder, 'claude');
+    assert.equal(y.borrowedFrom, null);
+    assert.deepEqual(y.participants, ['claude']);
+    assert.deepEqual(y.retired.map(r => [r.agent, r.sessionId]), [['claude', old]]);
+    assert.equal(y.entries.find(e => e.kind === 'handoff').fresh, true);
+    assert.match(t.userTexts(t.claude, old).at(-1), /moving this work to a fresh conversation of yours/);
+    const given = t.userTexts(t.claude, y.sessions.claude).at(-1);
+    assert.match(given, /^\[Leash\] You are carrying on this work in a fresh conversation .*: make the boss\.\nWhat the user wants from you: only the second phase now/);
+    assert.match(given, /The handoff note you wrote in your earlier conversation:\nSure, editing the file\./);
+    // both are marked in the list; the old one as earlier
+    const list = await t.c.call('session/list', {});
+    assert.equal(list.sessions.find(s => s.sessionId === old && s._leash.agent === 'claude')._leash.thread.earlier, true);
+    assert.equal(list.sessions.find(s => s.sessionId === y.sessions.claude && s._leash.agent === 'claude')._leash.thread.earlier, undefined);
+    // a turn in the old conversation is not the thread's any more
+    const n = y.entries.length;
+    await t.c.call('bridge/attach', { sessionId: old, agent: 'claude' });
+    await t.c.call('session/prompt', { sessionId: old, agent: 'claude', prompt: [{ type: 'text', text: 'hello there' }] });
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(t.router.team.threads.get(th.id).entries.length, n);
   } finally { t.done(); }
 });
 
