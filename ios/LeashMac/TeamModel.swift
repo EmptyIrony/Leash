@@ -348,13 +348,17 @@ final class TeamModel {
     }
 
     /// A new thread: a new conversation of agent's in folder, started with text; or, with sessionId, a conversation
-    /// you already have. Returns the new thread's id when known.
+    /// you already have. Without a title it is named after text's first line or the conversation. Returns the new
+    /// thread's id when known.
     @discardableResult
-    func start(agent: String, folder: String?, text: String, sessionId: String? = nil) async throws -> String? {
+    func start(agent: String, folder: String?, title: String? = nil, text: String, sessionId: String? = nil) async throws -> String? {
+        let name = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !isSample else {
-            return sampleStart(agent: agent, text: text, conversation: sessionId.flatMap { s in app.sessions.first { $0.id == s }?.displayTitle })
+            let conversation = sessionId.flatMap { s in app.sessions.first { $0.id == s }?.displayTitle }
+            return sampleStart(agent: agent, text: text, conversation: name.isEmpty ? conversation : name)
         }
         var p: [String: JSON] = ["agent": .string(agent), "text": .string(text)]
+        if !name.isEmpty { p["title"] = .string(name) }
         if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
         if let sessionId { p["sessionId"] = .string(sessionId) }
         let res = try await app.teamCall("team/start", p)

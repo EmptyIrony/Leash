@@ -233,6 +233,16 @@
         }
       }
     },
+    "%@ has no conversation outside a thread." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 没有线程之外的对话。"
+          }
+        }
+      }
+    },
     "%@ hit an error" : {
       "localizations" : {
         "zh-Hans" : {
@@ -279,6 +289,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 没有运行"
+          }
+        }
+      }
+    },
+    "%@ is offline" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 离线"
           }
         }
       }
@@ -888,16 +908,6 @@
         }
       }
     },
-    "A New Conversation" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新会话"
-          }
-        }
-      }
-    },
     "Accept edits" : {
       "localizations" : {
         "zh-Hans" : {
@@ -934,6 +944,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加"
+          }
+        }
+      }
+    },
+    "Add to Board" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加到看板"
           }
         }
       }
@@ -1478,6 +1498,16 @@
         }
       }
     },
+    "Bring a standalone conversation onto the Team board" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把一个独立对话放到 Team 看板上"
+          }
+        }
+      }
+    },
     "Browse %@ host…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1494,6 +1524,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "浏览文件"
+          }
+        }
+      }
+    },
+    "Browse for a folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "浏览并选择文件夹"
           }
         }
       }
@@ -2474,6 +2514,16 @@
         }
       }
     },
+    "Existing Conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已有对话"
+          }
+        }
+      }
+    },
     "exit %lld" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3314,6 +3364,16 @@
         }
       }
     },
+    "Launch a fresh agent session on the Team board" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Team 看板上开一个全新的 agent 会话"
+          }
+        }
+      }
+    },
     "Leash" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3963,6 +4023,16 @@
         }
       }
     },
+    "No standalone conversations" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有独立对话"
+          }
+        }
+      }
+    },
     "No subfolders" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4140,6 +4210,16 @@
         }
       }
     },
+    "Open in another app right now" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前正在其他应用中打开"
+          }
+        }
+      }
+    },
     "Open in Team" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4228,6 +4308,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选项"
+          }
+        }
+      }
+    },
+    "Optional" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选"
           }
         }
       }
@@ -4875,6 +4965,16 @@
         }
       }
     },
+    "Return starts · Shift-Return adds a line" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回车开始 · Shift-回车换行"
+          }
+        }
+      }
+    },
     "Return to %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5502,16 +5602,6 @@
         }
       }
     },
-    "Start From" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "从哪里开始"
-          }
-        }
-      }
-    },
     "Start the bridge, then paste its pairing link in Settings." : {
       "localizations" : {
         "zh-Hans" : {
@@ -5528,6 +5618,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "先启动 Bridge，再扫描它显示的二维码。"
+          }
+        }
+      }
+    },
+    "Start Thread" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始线程"
           }
         }
       }
@@ -6328,6 +6428,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用模型自己的默认档位。"
+          }
+        }
+      }
+    },
+    "Use This Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用此文件夹"
           }
         }
       }
