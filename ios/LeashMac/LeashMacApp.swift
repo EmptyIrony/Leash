@@ -68,6 +68,11 @@ struct LeashCommands: Commands {
                 navigation.selection = MacNavigation.teamTag
             }
             .keyboardShortcut("0")
+            // temporary: try the board on its sample without agents (TeamModel.forcesSample)
+            Toggle("Sample Team Board", isOn: Binding(get: { TeamModel.shared.forcesSample }, set: { on in
+                withAnimation(Motion.layout) { TeamModel.shared.forcesSample = on }
+                if on { openWindow(id: "main"); navigation.selection = MacNavigation.teamTag }
+            }))
         }
     }
 }

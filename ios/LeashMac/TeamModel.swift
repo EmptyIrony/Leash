@@ -170,8 +170,14 @@ final class TeamModel {
     private var app: AppModel { .shared }
     private var sample: TeamBoard
 
-    /// The bridge has no threads (an older one, or none connected): the board is the sample.
-    var isSample: Bool { !app.teamSupported }
+    /// The bridge has no threads (an older one, or none connected), or you asked for the sample (View > Sample Team
+    /// Board, for trying the board without agents): the board is the sample.
+    var isSample: Bool { forcesSample || !app.teamSupported }
+
+    /// Temporary, until real boards are common: shows the sample even with a bridge that keeps threads.
+    var forcesSample = UserDefaults.standard.bool(forKey: "teamSample") {
+        didSet { UserDefaults.standard.set(forcesSample, forKey: "teamSample") }
+    }
 
     var board: TeamBoard {
         guard !isSample else { return sample }
@@ -182,6 +188,10 @@ final class TeamModel {
     @ObservationIgnored private var viewers = 0
     /// The sample's next scripted step (it pauses while no Team view is on screen).
     @ObservationIgnored private var nextStep = 0
+    /// The sample's agents on another computer whose folder you named once (asked like the bridge asks).
+    @ObservationIgnored private var sampleFolders: Set<String> = []
+    /// What a sample hand-over that is stopped puts back.
+    @ObservationIgnored private var sampleUndo: [String: TeamThread] = [:]
 
     init() { sample = SampleTeam.board(now: Date()) }
 
@@ -200,6 +210,8 @@ final class TeamModel {
         script?.cancel(); script = nil
         withAnimation(Motion.layout) { sample = SampleTeam.board(now: Date()) }
         nextStep = 0
+        sampleFolders = []
+        sampleUndo = [:]
         if viewers > 0 { play() }
     }
 
@@ -227,7 +239,7 @@ final class TeamModel {
     /// works, when it is on another computer and the bridge does not know yet (it throws BridgeError.needsFolder).
     func handOver(_ id: String, to agent: String, question: String, folder: String? = nil) async throws {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isSample else { sampleHandOver(id, to: agent, question: q); return }
+        guard !isSample else { try sampleHandOver(id, to: agent, question: q, folder: folder); return }
         var p: [String: JSON] = ["threadId": .string(id), "to": .string(agent), "question": .string(q)]
         if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
         _ = try await app.teamCall("team/handOver", p)
@@ -244,7 +256,7 @@ final class TeamModel {
     /// A new thread: a new conversation of agent's in folder, started with text; or, with sessionId, a conversation
     /// you already have.
     func start(agent: String, folder: String?, text: String, sessionId: String? = nil) async throws {
-        guard !isSample else { return }
+        guard !isSample else { sampleStart(agent: agent, text: text, conversation: sessionId.flatMap { s in app.sessions.first { $0.id == s }?.displayTitle }); return }
         var p: [String: JSON] = ["agent": .string(agent), "text": .string(text)]
         if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
         if let sessionId { p["sessionId"] = .string(sessionId) }
@@ -252,7 +264,7 @@ final class TeamModel {
     }
 
     func cancelHandOver(_ id: String) async throws {
-        guard !isSample else { return }
+        guard !isSample else { sampleCancel(id); return }
         _ = try await app.teamCall("team/cancelHandOver", ["threadId": .string(id)])
     }
 
@@ -346,10 +358,18 @@ final class TeamModel {
 
     // MARK: The sample (only it changes)
 
-    private func sampleHandOver(_ id: String, to agent: String, question q: String) {
+    private func sampleHandOver(_ id: String, to agent: String, question q: String, folder: String?) throws {
         guard let i = index(id), sample.threads[i].holder != agent, sample.threads[i].handoff == nil else { return }
         let t = sample.threads[i]
         let source = t.holder
+        // like the bridge: an agent on another computer needs the folder there the first time
+        if SampleTeam.remote.contains(agent), !t.participants.contains(agent), !sampleFolders.contains(agent) {
+            guard let folder, !folder.isEmpty else {
+                throw BridgeError(code: BridgeError.needsFolder, message: sample.name(agent) + " works on another computer: say which folder there has this project")
+            }
+            sampleFolders.insert(agent)
+        }
+        sampleUndo[id] = t
         withAnimation(Motion.layout) {
             sample.threads[i].entries.append(entry(.handoff(from: source, to: agent, question: q)))
             if !t.participants.contains(agent) { sample.threads[i].participants.append(agent) }
@@ -383,6 +403,45 @@ final class TeamModel {
                 self.sample.states[from] = self.sample.lane(from).isEmpty ? .idle : .working
                 self.sample.updatedAt = Date()
             }
+            self.sampleUndo[id] = nil
+            self.sampleReply(id, agent: agent, text: "看完了交接文档，接着做。" + (q.isEmpty ? "" : "先看你说的：" + q), after: 2.5)
+        }
+    }
+
+    private func sampleCancel(_ id: String) {
+        guard let i = index(id), sample.threads[i].handoff != nil, var back = sampleUndo.removeValue(forKey: id) else { return }
+        withAnimation(Motion.layout) {
+            back.entries = sample.threads[i].entries + [entry(.problem(String(localized: "You stopped the hand-over.")))]
+            back.error = String(localized: "You stopped the hand-over.")
+            sample.threads[i] = back
+            sample.updatedAt = Date()
+        }
+    }
+
+    private func sampleStart(agent: String, text: String, conversation: String?) {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = conversation ?? words.split(whereSeparator: \.isNewline).first.map { String($0.prefix(60)) } ?? ""
+        var t = TeamThread(id: UUID().uuidString, title: title, holder: agent, usual: agent, step: words.isEmpty ? "" : String(words.prefix(80)), heldSince: Date())
+        t.participants = [agent]
+        if !words.isEmpty { t.entries = [entry(.you(words))] }
+        withAnimation(Motion.layout) {
+            sample.threads.append(t)
+            sample.states[agent] = .working
+            sample.updatedAt = Date()
+        }
+        sampleReply(t.id, agent: agent, text: "好的，开始做了。", after: 2)
+    }
+
+    /// The holder answering on the sample a moment later.
+    private func sampleReply(_ id: String, agent: String, text: String, after seconds: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, let i = self.index(id), self.sample.threads[i].holder == agent, self.sample.threads[i].handoff == nil else { return }
+            withAnimation(Motion.layout) {
+                self.sample.threads[i].entries.append(self.entry(.agent(agent, text: text, work: String(localized: "Worked \("1m")"), note: false)))
+                self.sample.threads[i].step = text
+                self.sample.updatedAt = Date()
+            }
         }
     }
 
@@ -390,9 +449,11 @@ final class TeamModel {
         guard let i = index(id), let holder = sample.threads[i].holder else { return }
         withAnimation(Motion.layout) {
             sample.threads[i].entries.append(entry(.you(t)))
+            sample.threads[i].error = nil
             sample.states[holder] = .working
             sample.updatedAt = Date()
         }
+        sampleReply(id, agent: holder, text: "收到，按你说的改。", after: 2)
     }
 
     private func sampleAnswer(_ promptID: String, allow: Bool) {

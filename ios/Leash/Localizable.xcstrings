@@ -474,6 +474,16 @@
         }
       }
     },
+    "Sample Team Board" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "示例团队看板"
+          }
+        }
+      }
+    },
     "Sample data" : {
       "localizations" : {
         "zh-Hans" : {
@@ -540,16 +550,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "把这个线程从看板上移走"
-          }
-        }
-      }
-    },
-    "The bridge this Mac is connected to has no Team threads yet" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这台 Mac 连接的 bridge 还不支持团队线程"
           }
         }
       }
@@ -680,6 +680,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你把它转交给 %1$@：%2$@"
+          }
+        }
+      }
+    },
+    "You stopped the hand-over." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你停止了转交。"
           }
         }
       }

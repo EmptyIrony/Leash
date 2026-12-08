@@ -57,8 +57,7 @@ struct TeamView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button { showNew = true } label: { Label("New Thread…", systemImage: "plus") }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
-                    .disabled(team.isSample)
-                    .help(team.isSample ? Text("The bridge this Mac is connected to has no Team threads yet") : Text("Starts a piece of work for one agent"))
+                    .help(Text("Starts a piece of work for one agent"))
             }
             if team.isSample {
                 ToolbarItem(placement: .primaryAction) {

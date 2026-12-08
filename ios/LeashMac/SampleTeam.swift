@@ -24,13 +24,17 @@ enum SampleTeam {
         let apply: (inout TeamBoard, Date) -> Void
     }
 
+    /// Agents the sample puts on another computer (Claude Code on a Linux box): handing one a thread it has not
+    /// worked on asks for the folder there the first time, as the bridge does.
+    static let remote: Set<String> = ["claude"]
+
     static func board(now: Date) -> TeamBoard {
         let ago = { (minutes: Double) in now.addingTimeInterval(-minutes * 60) }
         var b = TeamBoard()
         b.members = [
-            TeamMember(id: "claude", name: "Claude Code", role: "通常做后端"),
-            TeamMember(id: "agy", name: "Antigravity", role: "通常做设计和 SFX"),
-            TeamMember(id: "codex", name: "Codex", role: "通常做 review 和合并"),
+            TeamMember(id: "claude", name: "Claude Code", role: "通常做后端", home: "/home/me/game"),
+            TeamMember(id: "agy", name: "Antigravity", role: "通常做设计和 SFX", home: "/Users/me/Projects/game"),
+            TeamMember(id: "codex", name: "Codex", role: "通常做 review 和合并", home: "/Users/me/Projects/game"),
         ]
         b.states = ["claude": .working, "agy": .working, "codex": .working]
         b.threads = [
