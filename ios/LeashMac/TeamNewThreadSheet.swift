@@ -15,6 +15,8 @@ struct TeamNewThreadSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(MacNavigation.self) private var navigation
 
+    private enum Field: Hashable { case message, folder, title }
+
     @State private var agent = ""
     @State private var source = TeamNewThreadSource.new
     @State private var existing: String?
@@ -24,7 +26,7 @@ struct TeamNewThreadSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var browsing = false
-    @FocusState private var messageFocused: Bool
+    @FocusState private var focus: Field?
 
     private var aura: Color { AgentAura.color(for: agent) }
     private var agentName: String { members.first { $0.id == agent }?.name ?? agent }
@@ -70,9 +72,11 @@ struct TeamNewThreadSheet: View {
                 if let error { errorRow(error) }
             }
             .padding(.horizontal, 20)
+            .padding(.bottom, 16)
+            Divider().overlay(Theme.hairline)
             footer
         }
-        .frame(width: 540)
+        .frame(width: 564)
         .fixedSize(horizontal: false, vertical: true)
         .background { backdrop }
         .animation(Motion.quick, value: agent)
@@ -81,7 +85,7 @@ struct TeamNewThreadSheet: View {
         .animation(Motion.layout, value: error)
         .sheet(isPresented: $browsing) { folderPicker }
         .onAppear { if agent.isEmpty { pick(initialAgent ?? members.first?.id ?? "") } }
-        .task { messageFocused = true }
+        .task { focus = .message }
     }
 
     // MARK: Chrome
@@ -152,11 +156,12 @@ struct TeamNewThreadSheet: View {
             Button(source == .new ? LocalizedStringKey("Start Thread") : LocalizedStringKey("Add to Board"), action: start)
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.glassProminent)
+                .tint(aura)
                 .controlSize(.large)
                 .disabled(!ready)
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 16)
+        .padding(.vertical, 14)
     }
 
     // MARK: Agent
@@ -272,14 +277,14 @@ struct TeamNewThreadSheet: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: Theme.readingSize))
                 .lineLimit(5, reservesSpace: true)
-                .focused($messageFocused)
+                .focused($focus, equals: .message)
                 // as in a thread's composer: Return sends, Shift- or Option-Return starts a new line
                 .onSubmit(start)
-                .composerKeys(focused: messageFocused, pastes: false) { _ in }
+                .composerKeys(focused: focus == .message, pastes: false) { _ in }
                 .padding(10)
-                .launchpadField(stroke: messageFocused ? aura.opacity(0.65) : Theme.hairline)
+                .launchpadField(stroke: focus == .message ? aura.opacity(0.65) : Theme.hairline)
                 .contentShape(Rectangle())
-                .onTapGesture { messageFocused = true }
+                .onTapGesture { focus = .message }
         }
     }
 
@@ -291,6 +296,7 @@ struct TeamNewThreadSheet: View {
             TextField("Folder", text: $folder, prompt: remote ? Text("Folder on \(agentName)’s computer") : Text("Folder"))
                 .labelsHidden()
                 .textFieldStyle(.plain)
+                .focused($focus, equals: .folder)
             if !recent.isEmpty {
                 Menu {
                     ForEach(recent, id: \.self) { f in
@@ -306,14 +312,14 @@ struct TeamNewThreadSheet: View {
             }
             Button { browsing = true } label: { rowButtonIcon("folder.badge.plus") }
                 .buttonStyle(.pressable)
-                .disabled(!model.isConnected)
+                .disabled(TeamModel.shared.isSample || !model.isConnected || offline)
                 .help(Text("Browse for a folder"))
                 .accessibilityLabel(Text("Browse for a folder"))
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .frame(height: 34)
-        .launchpadField()
+        .launchpadField(stroke: focus == .folder ? aura.opacity(0.65) : Theme.hairline)
     }
 
     private var titleRow: some View {
@@ -322,21 +328,25 @@ struct TeamNewThreadSheet: View {
             TextField("Title", text: $title, prompt: titlePrompt)
                 .labelsHidden()
                 .textFieldStyle(.plain)
+                .focused($focus, equals: .title)
                 .onSubmit(start)
         }
         .padding(.horizontal, 10)
         .frame(height: 34)
-        .launchpadField()
+        .launchpadField(stroke: focus == .title ? aura.opacity(0.65) : Theme.hairline)
     }
 
     /// What the thread is called if you leave the title empty.
     private var titlePrompt: Text {
         let fallback: String?
         switch source {
-        case .new: fallback = text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(60)) }
-        case .existing: fallback = picked?.displayTitle
+        case .new:
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            fallback = trimmed.split(whereSeparator: \.isNewline).first.map { String($0.prefix(60)) }
+        case .existing:
+            fallback = picked?.displayTitle
         }
-        if let fallback { return Text(verbatim: fallback) }
+        if let fallback, !fallback.isEmpty { return Text(verbatim: fallback) }
         return Text("Optional")
     }
 
@@ -374,48 +384,18 @@ struct TeamNewThreadSheet: View {
     private func conversationRow(_ s: SessionSummary) -> some View {
         let locked = s.lockedBy != nil
         let selected = s.id == existing && !locked
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        return Button { existing = s.id } label: {
-            HStack(spacing: 8) {
-                Image(systemName: locked ? "lock.fill" : selected ? "checkmark.circle.fill" : "circle")
-                    .font(.callout)
-                    .foregroundStyle(selected ? aura : Theme.textTertiary)
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: s.displayTitle)
-                        .font(.callout.weight(selected ? .semibold : .regular))
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                    Text(verbatim: model.shortPath(s.cwd, agent: s.agent))
-                        .font(.caption2)
-                        .foregroundStyle(Theme.textTertiary)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                }
-                Spacer(minLength: 8)
-                if s.running {
-                    Circle()
-                        .fill(Theme.running)
-                        .frame(width: 5.5, height: 5.5)
-                        .accessibilityLabel(Text("Working"))
-                }
-                if let updated = s.updatedAt {
-                    Text(updated, format: .relative(presentation: .named))
-                        .font(.caption2)
-                        .foregroundStyle(Theme.textTertiary)
-                        .lineLimit(1)
-                }
+        return TeamNewThreadConversationRow(
+            session: s,
+            path: model.shortPath(s.cwd, agent: s.agent),
+            aura: aura,
+            locked: locked,
+            selected: selected,
+            onSelect: { existing = s.id },
+            onConfirm: {
+                existing = s.id
+                start()
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(selected ? aura.opacity(0.13) : Color.clear, in: shape)
-            .contentShape(shape)
-        }
-        .buttonStyle(.pressable(scale: 0.98))
-        .disabled(locked)
-        .opacity(locked ? 0.55 : 1)
-        .help(locked ? Text("Open in another app right now") : Text(verbatim: s.displayTitle))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        )
     }
 
     // MARK: Pieces
@@ -494,9 +474,9 @@ struct TeamNewThreadSheet: View {
         error = nil
         switch value {
         case .new:
-            messageFocused = true
+            focus = .message
         case .existing:
-            messageFocused = false
+            focus = nil
             if picked == nil { existing = conversations(of: agent).first { $0.lockedBy == nil }?.id }
         }
     }
@@ -516,6 +496,67 @@ struct TeamNewThreadSheet: View {
                 if let tid { navigation.openThread(tid) }
             } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+/// One standalone conversation row in Existing Conversation mode.
+private struct TeamNewThreadConversationRow: View {
+    let session: SessionSummary
+    let path: String
+    let aura: Color
+    let locked: Bool
+    let selected: Bool
+    let onSelect: () -> Void
+    let onConfirm: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        Button(action: onSelect) {
+            HStack(spacing: 8) {
+                Image(systemName: locked ? "lock.fill" : selected ? "checkmark.circle.fill" : "circle")
+                    .font(.callout)
+                    .foregroundStyle(selected ? aura : Theme.textTertiary)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: session.displayTitle)
+                        .font(.callout.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    Text(verbatim: path)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+                Spacer(minLength: 8)
+                if session.running {
+                    Circle()
+                        .fill(Theme.running)
+                        .frame(width: 5.5, height: 5.5)
+                        .accessibilityLabel(Text("Working"))
+                }
+                if let updated = session.updatedAt {
+                    Text(updated, format: .relative(presentation: .named))
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(selected ? aura.opacity(0.13) : (hovered && !locked ? Theme.bgRaised.opacity(0.65) : Color.clear), in: shape)
+            .contentShape(shape)
+        }
+        .buttonStyle(.pressable(scale: 0.98))
+        .disabled(locked)
+        .opacity(locked ? 0.55 : 1)
+        .simultaneousGesture(TapGesture(count: 2).onEnded { if !locked { onConfirm() } })
+        .onHover { hovered = $0 }
+        .animation(Motion.quick, value: hovered)
+        .animation(Motion.quick, value: selected)
+        .help(locked ? Text("Open in another app right now") : Text(verbatim: session.displayTitle))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -541,7 +582,7 @@ private struct TeamNewThreadAgentPod: View {
                             .font(.callout.weight(.semibold))
                             .foregroundStyle(Theme.textPrimary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                            .minimumScaleFactor(0.9)
                         if member.isRemote {
                             Image(systemName: "server.rack")
                                 .font(.caption2)
@@ -566,14 +607,8 @@ private struct TeamNewThreadAgentPod: View {
                     .font(.caption2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if selected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(aura)
-                        .transition(.opacity)
-                }
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 10)
             .padding(.vertical, 9)
             .background {
                 if selected {
@@ -582,6 +617,15 @@ private struct TeamNewThreadAgentPod: View {
                         .shadow(color: aura.opacity(0.14), radius: 8, y: 2)
                 } else {
                     shape.fill(Theme.bgRaised.opacity(hovered ? 0.88 : 0.62))
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(aura)
+                        .padding(6)
+                        .transition(.opacity)
                 }
             }
             .overlay { shape.strokeBorder(selected ? aura.opacity(0.75) : Theme.hairline, lineWidth: selected ? 1.5 : 1) }
