@@ -154,6 +154,8 @@ final class AppModel {
     /// Built-in Tailscale (Settings): the bridge connection goes through the node it runs in-process.
     let tailnet = TailnetController()
     @ObservationIgnored private var nextCursor: String?
+    /// moves with every list asked for or pushed: only the newest one is applied
+    @ObservationIgnored private var listVersion = 0
 
     var isConfigured: Bool { !host.isEmpty && !token.isEmpty }
     var isConnected: Bool { connection == .connected }
@@ -239,7 +241,10 @@ final class AppModel {
     func foreground() {
         guard isConfigured else { return }
         link.ensureConnected()
-        if isConnected { Task { await refreshQuota() } }
+        if isConnected {
+            Task { await refreshSessions() }
+            Task { await refreshQuota() }
+        }
     }
 
     /// Asks the bridge for quota (it reuses data younger than 2 min unless forced).
@@ -407,6 +412,11 @@ final class AppModel {
             if let q = QuotaInfo(m["quota"]) { quotas[m["agentId"]?.string ?? "agy"] = q; quotaErrors[m["agentId"]?.string ?? "agy"] = nil }
         case "session_created":
             Task { await refreshSessions() }
+        case "sessions":
+            // the bridge sends its whole list when it changed (a conversation started on the computer, say)
+            listVersion += 1   // an answer still on its way is older than this
+            applySessions((m["sessions"]?.array ?? []).compactMap(AppModel.summary),
+                          failed: Set((m["errors"]?.object ?? [:]).keys))
         default:
             break
         }
@@ -480,8 +490,11 @@ final class AppModel {
         guard agentReady else { return }
         sessionsLoading = true
         defer { sessionsLoading = false }
+        listVersion += 1
+        let version = listVersion
         do {
             var all: [SessionSummary] = []
+            var failed = Set<String>()
             var cursor: String? = nil
             var pages = 0
             repeat {
@@ -489,18 +502,27 @@ final class AppModel {
                 if let cursor { params["cursor"] = .string(cursor) }
                 let r = try await link.call("session/list", .object(params))
                 all += (r["sessions"]?.array ?? []).compactMap(AppModel.summary)
+                failed.formUnion((r["_leash"]?["errors"]?.object ?? [:]).keys)
                 cursor = r["nextCursor"]?.string
                 pages += 1
             } while cursor != nil && pages < 10
-            var next = all.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
-            for i in next.indices where running.contains(next[i].id) { next[i].running = true }
-            next = withPendingCounts(next)
-            // the first load just appears; later ones move rows to their new places
-            if sessions.isEmpty { sessions = next } else if next != sessions { withAnimation(Motion.layout) { sessions = next } }
-            sessionsError = nil
+            // a newer one was asked for or pushed meanwhile: this answer would take its rows away again
+            if version == listVersion { applySessions(all, failed: failed) }
         } catch {
-            sessionsError = error.localizedDescription
+            if version == listVersion { sessionsError = error.localizedDescription }
         }
+    }
+
+    /// The bridge's whole list, asked for or pushed. Agents in `failed` could not be asked this time: their rows stay.
+    private func applySessions(_ all: [SessionSummary], failed: Set<String>) {
+        let ids = Set(all.map(\.id))
+        let kept = sessions.filter { failed.contains($0.agent) && !ids.contains($0.id) }
+        var next = (all + kept).sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+        for i in next.indices where running.contains(next[i].id) { next[i].running = true }
+        next = withPendingCounts(next)
+        // the first load just appears; later ones move rows to their new places
+        if sessions.isEmpty { sessions = next } else if next != sessions { withAnimation(Motion.layout) { sessions = next } }
+        sessionsError = nil
     }
 
     private static let iso: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
@@ -678,8 +700,11 @@ final class AppModel {
         s.setConfigOptions(r["configOptions"])
         s.setModes(r["modes"])
         s.attached = true
-        withAnimation(Motion.layout) {
-            sessions.insert(SessionSummary(id: id, agent: agent, cwd: cwd, title: nil, updatedAt: Date(), running: false, pendingCount: 0), at: 0)
+        // a list that arrived meanwhile may have it already
+        if !sessions.contains(where: { $0.id == id }) {
+            withAnimation(Motion.layout) {
+                sessions.insert(SessionSummary(id: id, agent: agent, cwd: cwd, title: nil, updatedAt: Date(), running: false, pendingCount: 0), at: 0)
+            }
         }
         return id
     }
