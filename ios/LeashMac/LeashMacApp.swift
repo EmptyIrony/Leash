@@ -25,7 +25,7 @@ struct LeashMacApp: App {
                 .frame(minWidth: 760, minHeight: 480)
                 .background { MainWindowOpener() }
         }
-        .defaultSize(width: 1120, height: 760)
+        .defaultSize(width: 1280, height: 800)
         .commands {
             SidebarCommands()
             LeashCommands(model: model, navigation: navigation)
@@ -38,15 +38,56 @@ struct LeashMacApp: App {
     }
 }
 
+/// Which tab the Team workspace shows.
+enum TeamTab: String, Hashable, CaseIterable {
+    case board, schedules, done
+}
+
 /// What the window shows, shared with the menu bar's commands.
 @Observable
 @MainActor
 final class MacNavigation {
-    /// The conversation in the detail column.
+    /// The sidebar selection: Team (`teamTag`), a Team thread (`threadTag(id)`), or a conversation (`sessionId`).
     var selection: String?
     var showNew = false
     /// File > New Thread… / New Schedule…: the Team view opens that sheet.
     var teamNew: TeamNewRequest?
+    /// Active tab inside Team workspace.
+    var teamTab: TeamTab = .board
+    /// When true, the selected thread inspector expands to fill the Team detail column.
+    var expandThread = false
+
+    static let teamTag = "leash.team"
+    static let threadTagPrefix = "leash.thread:"
+
+    static func isTeam(_ selection: String?) -> Bool { selection == teamTag }
+    static func threadTag(_ id: String) -> String { threadTagPrefix + id }
+    static func threadID(from selection: String?) -> String? {
+        guard let s = selection, s.hasPrefix(threadTagPrefix) else { return nil }
+        return String(s.dropFirst(threadTagPrefix.count))
+    }
+    static func isTeamArea(_ selection: String?) -> Bool { isTeam(selection) || threadID(from: selection) != nil }
+
+    var selectedThreadID: String? { Self.threadID(from: selection) }
+
+    func openTeam(tab: TeamTab = .board) {
+        teamTab = tab
+        if !Self.isTeamArea(selection) || tab != .board {
+            selection = Self.teamTag
+        }
+    }
+
+    func openThread(_ id: String) {
+        if teamTab == .schedules { teamTab = .board }
+        selection = Self.threadTag(id)
+    }
+
+    func closeThread() {
+        expandThread = false
+        if Self.threadID(from: selection) != nil {
+            selection = Self.teamTag
+        }
+    }
 }
 
 enum TeamNewRequest: Hashable { case thread, schedule }
@@ -73,9 +114,14 @@ struct LeashCommands: Commands {
                 .keyboardShortcut("r")
             Button("Team") {
                 openWindow(id: "main")
-                navigation.selection = MacNavigation.teamTag
+                navigation.openTeam(tab: .board)
             }
             .keyboardShortcut("0")
+            Button("Schedules") {
+                openWindow(id: "main")
+                navigation.openTeam(tab: .schedules)
+            }
+            .keyboardShortcut("9")
             // temporary: try the board on its sample without agents (TeamModel.forcesSample)
             Toggle("Sample Team Board", isOn: Binding(get: { TeamModel.shared.forcesSample }, set: { on in
                 withAnimation(Motion.layout) { TeamModel.shared.forcesSample = on }
@@ -89,7 +135,7 @@ extension LeashCommands {
     /// Team, with a new thread's or schedule's sheet open.
     fileprivate func openTeam(_ what: TeamNewRequest) {
         openWindow(id: "main")
-        navigation.selection = MacNavigation.teamTag
+        navigation.openTeam(tab: what == .schedule ? .schedules : .board)
         navigation.teamNew = what
     }
 }

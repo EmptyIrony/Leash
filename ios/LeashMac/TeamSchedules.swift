@@ -100,6 +100,166 @@ enum TeamScheduleEditor: Identifiable, Hashable {
     }
 }
 
+/// Dedicated Schedules tab: shows every agent's scheduled threads in one overview, with Run Now, Pause/Resume, Edit and Delete.
+struct TeamSchedulesTabView: View {
+    let board: TeamBoard
+    var edit: (TeamScheduleEditor) -> Void
+    var openThread: (String) -> Void
+    var act: (@escaping () async throws -> Void) -> Void
+
+    @State private var deleting: TeamSchedule?
+    private var team: TeamModel { .shared }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if board.schedules.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Schedules Yet", systemImage: "clock.badge.plus")
+                    } description: {
+                        Text("Schedules start a new thread on the bridge computer’s clock—like a daily code audit or morning status check.")
+                    } actions: {
+                        Button("New Schedule…") { edit(.new(agent: board.members.first?.id)) }
+                            .buttonStyle(.glassProminent)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 64)
+                } else {
+                    ForEach(board.members) { m in
+                        let items = board.schedules(of: m.id)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                AgentIcon(agent: m.id, size: 18)
+                                Text(verbatim: m.name).font(.headline)
+                                if !items.isEmpty {
+                                    Text("\(items.count)")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Theme.textSecondary)
+                                        .padding(.horizontal, 6).padding(.vertical, 1)
+                                        .background(Theme.bgSunken, in: .capsule)
+                                }
+                                Spacer()
+                                Button { edit(.new(agent: m.id)) } label: {
+                                    Label("Add", systemImage: "plus")
+                                        .font(.caption.weight(.medium))
+                                }
+                                .buttonStyle(.glass)
+                                .controlSize(.small)
+                            }
+                            if items.isEmpty {
+                                Text("No scheduled runs for \(m.name)")
+                                    .font(.callout)
+                                    .foregroundStyle(Theme.textTertiary)
+                                    .padding(.vertical, 6)
+                                    .padding(.horizontal, 4)
+                            } else {
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
+                                    ForEach(items) { s in scheduleCard(s) }
+                                }
+                            }
+                        }
+                        .padding(14)
+                        .background(Theme.bgSunken.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                                .strokeBorder(Theme.hairline)
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+        .confirmationDialog(Text("Delete “\(deleting?.title ?? "")”?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { s in
+            Button("Delete Schedule", role: .destructive) { act { try await team.removeSchedule(s.id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Threads it started stay on the board.")
+        }
+    }
+
+    private func scheduleCard(_ s: TeamSchedule) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: s.error != nil ? "exclamationmark.triangle.fill" : s.enabled ? "clock.fill" : "pause.circle.fill")
+                    .foregroundStyle(s.error != nil ? Theme.danger : s.enabled ? Theme.accent : Theme.textTertiary)
+                Text(verbatim: s.title).font(.callout.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 4)
+                if s.starting {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text(verbatim: s.whenText)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(s.enabled ? Theme.textSecondary : Theme.textTertiary)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Theme.bgSunken, in: .capsule)
+                }
+            }
+            if !s.text.isEmpty {
+                Text(verbatim: s.text)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(2)
+            }
+            if let error = s.error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
+                    .lineLimit(2)
+            }
+            HStack(spacing: 8) {
+                if let next = s.next, s.enabled {
+                    Label {
+                        Text("Next \(next, format: .relative(presentation: .named))")
+                    } icon: {
+                        Image(systemName: "calendar.badge.clock")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Theme.textTertiary)
+                } else if !s.enabled {
+                    Text("Paused").font(.caption).foregroundStyle(Theme.textTertiary)
+                }
+                if let last = s.lastRun {
+                    Text("· Last \(last.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if let tid = s.lastThread, board.thread(tid) != nil {
+                    Button("Last Thread") { openThread(tid) }
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
+                }
+                Button("Run Now") { act { try await team.runSchedule(s.id) } }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                    .disabled(s.starting)
+                Button(s.enabled ? "Pause" : "Resume") { act { try await team.setSchedule(s.id, enabled: !s.enabled) } }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                .strokeBorder(s.error != nil ? Theme.danger.opacity(0.45) : Theme.hairline)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .onTapGesture { edit(.edit(s)) }
+        .contextMenu {
+            Button("Run Now", systemImage: "play") { act { try await team.runSchedule(s.id) } }.disabled(s.starting)
+            Button(s.enabled ? "Pause" : "Resume", systemImage: s.enabled ? "pause" : "play.circle") {
+                act { try await team.setSchedule(s.id, enabled: !s.enabled) }
+            }
+            Button("Edit…", systemImage: "pencil") { edit(.edit(s)) }
+            Divider()
+            Button("Delete…", systemImage: "trash", role: .destructive) { deleting = s }
+        }
+    }
+}
+
 /// The Scheduled part at the bottom of an agent's lane.
 struct TeamLaneSchedules: View {
     let agent: String

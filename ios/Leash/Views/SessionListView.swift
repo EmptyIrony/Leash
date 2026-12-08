@@ -9,6 +9,10 @@ struct SessionListView: View {
     @Binding var selection: String?
     /// Folders whose "Show All" was clicked: the sidebar opens them in place instead of pushing a list.
     @State private var uncapped: Set<String> = []
+    /// Active thread sessions are shown under Active Threads above; hide duplicates in folder groups by default.
+    @AppStorage("showThreadSessionsInSidebar") private var showThreadSessions = false
+    /// Disclosure state for the Active Threads sidebar section (kept directly in List's owner to avoid NSOutlineView layout glitches).
+    @State private var activeThreadsExpanded = true
     #endif
     @State private var search = ""
     @State private var showQuota = false
@@ -27,8 +31,14 @@ struct SessionListView: View {
     private var showsAllAgents: Bool { multiAgent && filterAgent == nil }
 
     private var filtered: [SessionSummary] {
-        model.sessions.filter { s in
-            (filterAgent == nil || s.agent == filterAgent?.id) &&
+        #if os(macOS)
+        let hiddenThreadSids: Set<String> = (!searching && !showThreadSessions) ? TeamModel.shared.board.activeSessionIds : []
+        #endif
+        return model.sessions.filter { s in
+            #if os(macOS)
+            if hiddenThreadSids.contains(s.id) && s.id != selection && s.pendingCount == 0 { return false }
+            #endif
+            return (filterAgent == nil || s.agent == filterAgent?.id) &&
             (search.isEmpty || s.displayTitle.localizedCaseInsensitiveContains(search) || s.cwd.localizedCaseInsensitiveContains(search))
         }
     }
@@ -59,12 +69,21 @@ struct SessionListView: View {
     private func expansion(_ id: String) -> Binding<Bool> {
         Binding(get: { isExpanded(id) }, set: { open in
             guard !searching else { return }
+            #if os(macOS)
+            // NSOutlineView animates Section(isExpanded:) natively; layering a SwiftUI spring causes rows to overlap.
+            if open { expanded.insert(id) } else { expanded.remove(id) }
+            #else
             withAnimation(Motion.disclose) { if open { expanded.insert(id) } else { expanded.remove(id) } }
+            #endif
         })
     }
 
     private func setExpanded(_ ids: Set<String>) {
+        #if os(macOS)
+        expanded = ids
+        #else
         withAnimation(Motion.disclose) { expanded = ids }
+        #endif
     }
 
     /// First launch: only the folder with the newest conversation starts open.
@@ -102,6 +121,25 @@ struct SessionListView: View {
             #if os(macOS)
             // who is doing what across the agents, above their conversations (LeashMac/TeamView.swift)
             TeamSidebarSection()
+            let openThreads = TeamModel.shared.board.open
+            if !openThreads.isEmpty {
+                Section(isExpanded: $activeThreadsExpanded) {
+                    ForEach(openThreads) { t in
+                        SidebarThreadRow(thread: t, board: TeamModel.shared.board)
+                            .tag(MacNavigation.threadTag(t.id))
+                    }
+                } header: {
+                    HStack(spacing: 6) {
+                        Label("Active Threads", systemImage: "arrow.triangle.branch")
+                            .sectionLabelStyle()
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(openThreads.count)")
+                            .font(.caption).monospacedDigit()
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                }
+            }
             #endif
             #if os(iOS)
             // the Mac filters from the sidebar's toolbar (agentFilterMenu): agent names don't fit as segments there
@@ -133,7 +171,7 @@ struct SessionListView: View {
                     ForEach(v.shown) { s in row(s) }
                     if v.hidden > 0 {
                         #if os(macOS)
-                        Button { withAnimation(Motion.disclose) { _ = uncapped.insert(group.id) } } label: {
+                        Button { _ = uncapped.insert(group.id) } label: {
                             Text("Show All (\(group.items.count))").foregroundStyle(Theme.accent)
                         }
                         .buttonStyle(.plain)
@@ -234,6 +272,8 @@ struct SessionListView: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
+            Divider()
+            Toggle("Show Active Thread Sessions", isOn: $showThreadSessions)
         } label: {
             Label("Agent", systemImage: filterAgent == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
         }
@@ -277,6 +317,7 @@ struct SessionListView: View {
             // a Mac sidebar row leads with one glyph; the agent's fixed-colour mark follows the title
             Label(title, systemImage: isGeneral ? "tray" : "folder")
                 .sectionLabelStyle()
+                .lineLimit(1)
             if showsAllAgents { AgentIcon(agent: group.agent, size: 11) }
             #else
             if showsAllAgents { AgentIcon(agent: group.agent, size: 13) }
@@ -487,7 +528,12 @@ struct SessionRow: View {
                     .accessibilityLabel(Text("Unread"))
                     .accessibilityHidden(!unread)
                 VStack(alignment: .leading, spacing: 3) {
+                    #if os(macOS)
+                    // Single-line title keeps NSOutlineView row height deterministic across sidebar/inspector resizes.
+                    Text(session.displayTitle).font(.body.weight(.medium)).foregroundStyle(ink).lineLimit(1)
+                    #else
                     Text(session.displayTitle).font(.body.weight(.medium)).foregroundStyle(ink).lineLimit(2)
+                    #endif
                     HStack(spacing: 5) {
                         if showAgent { AgentIcon(agent: session.agent, size: 11) }
                         if let thread = session.thread { threadLine(thread) }
@@ -500,6 +546,7 @@ struct SessionRow: View {
                         }
                     }
                     .font(.footnote)
+                    .lineLimit(1)
                 }
             }
             .animation(Motion.quick, value: unread)

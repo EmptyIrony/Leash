@@ -30,18 +30,21 @@ struct MacRootView: View {
             showSettings = false
             openSettings()
         }
-        // another conversation: whatever was pushed on the last one goes with it
-        .onChange(of: navigation.selection) { _, _ in path = NavigationPath() }
+        // leaving conversations clears subagent stack (staying inside Team area keeps board + inspector mounted)
+        .onChange(of: navigation.selection) { old, new in
+            if !(MacNavigation.isTeamArea(old) && MacNavigation.isTeamArea(new)) {
+                path = NavigationPath()
+            }
+        }
         .onChange(of: model.openRequest, initial: true) { _, request in consume(request) }
         .onAppear { if !model.isConfigured { openSettings() } }
     }
 
     @ViewBuilder private var detail: some View {
-        if MacNavigation.isTeam(navigation.selection) {
-            // Team shares the sidebar's selection: one of its rows, not a conversation
-            TeamView { path.append(TeamThreadRoute(id: $0)) }
+        if MacNavigation.isTeamArea(navigation.selection) {
+            TeamView()
         } else if let id = navigation.selection {
-            ChatView(store: model.store(for: id), openSession: { navigation.selection = $0 })
+            MacChatHostView(sessionId: id, openSession: { navigation.selection = $0 })
                 // a new id leaves first (saving its draft under its own conversation) and opens the next one fresh
                 .id(id)
         } else {

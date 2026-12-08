@@ -32,24 +32,24 @@ enum SampleTeam {
         let ago = { (minutes: Double) in now.addingTimeInterval(-minutes * 60) }
         var b = TeamBoard()
         b.members = [
-            TeamMember(id: "claude", name: "Claude Code", role: "通常做后端", home: "/home/me/game"),
+            TeamMember(id: "claude", name: "Claude Code", role: "通常做后端", home: "/home/me/game", isRemote: true),
             TeamMember(id: "agy", name: "Antigravity", role: "通常做设计和 SFX", home: "/Users/me/Projects/game"),
             TeamMember(id: "codex", name: "Codex", role: "通常做 review 和合并", home: "/Users/me/Projects/game"),
         ]
         b.states = ["claude": .working, "agy": .working, "codex": .working]
         b.threads = [
             TeamThread(id: "44", ref: "#44", title: "结算接口幂等", holder: "claude", usual: "claude", step: "修 review 意见", round: 3,
-                       from: "codex", heldSince: ago(12), participants: ["claude", "codex"]),
+                       from: "codex", heldSince: ago(12), participants: ["claude", "codex"], running: true, auto: 2),
             TeamThread(id: "45", ref: "#45", title: "Boss 技能命中事件", holder: "claude", usual: "claude", step: "实现中",
-                       heldSince: ago(25), participants: ["claude"]),
+                       heldSince: ago(25), participants: ["claude"], running: true),
             TeamThread(id: "48", ref: "#48", title: "主菜单按钮手感", holder: "claude", usual: "claude", step: "调按钮回弹",
                        heldSince: ago(6), ask: "回弹曲线用哪种，和整体动效一致？", participants: ["claude"]),
             TeamThread(id: "46", ref: "#46", title: "结算界面音效", holder: "agy", usual: "agy", step: "生成 SFX",
-                       from: "claude", heldSince: ago(5), participants: ["claude", "agy"]),
+                       from: "claude", heldSince: ago(5), participants: ["claude", "agy"], running: true, next: .handOver(to: "codex"), auto: 1),
             TeamThread(id: "39", ref: "#39", title: "Boss 二阶段特效", holder: "agy", usual: "agy", step: "等素材",
                        heldSince: ago(70), participants: ["agy"]),
             TeamThread(id: "43", ref: "#43", title: "存档迁移 PR", holder: "codex", usual: "codex", step: "审核 PR",
-                       from: "claude", heldSince: ago(3), participants: ["claude", "codex"]),
+                       from: "claude", heldSince: ago(3), participants: ["claude", "codex"], running: true),
             TeamThread(id: "47", title: "每日 review：3 个问题", usual: "claude", step: "Codex 每日 review 发现",
                        heldSince: ago(20), participants: ["codex"]),
         ]
@@ -96,8 +96,8 @@ enum SampleTeam {
         // Antigravity finishes the SFX and the flow hands #46 to Codex
         Step(after: 6) { b, now in
             b.log("46", .agent("agy", text: "三个音效都好了，PR 已开。", work: "工作了 9 分钟 · 加了 3 个文件", note: false))
-            b.log("46", .event("agy", "按流程交给 Codex 审核"))
-            b.edit("46") { $0.holder = "codex"; $0.from = "agy"; $0.step = "审核 PR"; $0.heldSince = now; $0.participants.append("codex") }
+            b.log("46", .passed(from: "agy", to: "codex", question: "请审核三个结算音效 PR"))
+            b.edit("46") { $0.holder = "codex"; $0.from = "agy"; $0.step = "审核 PR"; $0.heldSince = now; $0.next = nil; $0.auto = 2; $0.participants.append("codex") }
             b.states["codex"] = .working
         },
         // Claude Code stops on a permission prompt

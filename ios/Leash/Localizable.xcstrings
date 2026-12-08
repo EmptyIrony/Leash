@@ -24,6 +24,26 @@
     "-%lld" : {
 
     },
+    "· %lld agents" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· %lld 个 Agent"
+          }
+        }
+      }
+    },
+    "· Last %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 上次 %@"
+          }
+        }
+      }
+    },
     "· View diff" : {
       "localizations" : {
         "zh-Hans" : {
@@ -78,6 +98,7 @@
       }
     },
     "%@ · Round %lld" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -98,11 +119,32 @@
       }
     },
     "%@ (has it)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@（持有中）"
+          }
+        }
+      }
+    },
+    "%@ (holding)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（当前持棒）"
+          }
+        }
+      }
+    },
+    "%@ (participated)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（曾参与）"
           }
         }
       }
@@ -113,6 +155,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@（通常）"
+          }
+        }
+      }
+    },
+    "%@ → %@ · %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ → %2$@ · %3$@"
           }
         }
       }
@@ -158,6 +210,7 @@
       }
     },
     "%@ has it" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -168,6 +221,7 @@
       }
     },
     "%@ has it · handed over by you" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -183,6 +237,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 出错了"
+          }
+        }
+      }
+    },
+    "%@ holds the baton" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 持棒中"
+          }
+        }
+      }
+    },
+    "%@ holds the baton · handed over by you" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 持棒中 · 由你手动交接"
           }
         }
       }
@@ -247,6 +321,17 @@
         }
       }
     },
+    "%@ Live" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 实时终端"
+          }
+        }
+      }
+    },
     "%@ moved it to a new conversation of its own" : {
       "localizations" : {
         "zh-Hans" : {
@@ -298,6 +383,16 @@
         }
       }
     },
+    "%@ runs on another computer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 运行在另一台电脑上"
+          }
+        }
+      }
+    },
     "%@ stopped" : {
       "localizations" : {
         "zh-Hans" : {
@@ -319,6 +414,7 @@
       }
     },
     "%@ wants to hand %@ to %@" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -349,6 +445,19 @@
         }
       }
     },
+    "%@ works on another computer. Name the project folder there once; Leash remembers it." : {
+
+    },
+    "%@ writes a handoff note first, pauses its conversation, and passes the baton to %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 会先写好交接文档并暂停当前会话，再把接力棒交给 %2$@。"
+          }
+        }
+      }
+    },
     "%@ writes a handoff note first, then a new conversation of it carries on from the note. The old conversation stays as it is." : {
       "localizations" : {
         "zh-Hans" : {
@@ -370,6 +479,7 @@
       }
     },
     "%@ writes a handoff note, and a new conversation of it carries on with a clean context" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -479,6 +589,7 @@
       }
     },
     "%lld looping" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -494,6 +605,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "第 %1$lld / %2$lld 个"
+          }
+        }
+      }
+    },
+    "%lld of %lld automatic hand-overs in a row before asking for approval" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已连续自动交接 %1$lld/%2$lld 次，达到上限后需人工批准"
           }
         }
       }
@@ -529,7 +650,6 @@
       }
     },
     "%lld running" : {
-      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -539,7 +659,18 @@
         }
       }
     },
+    "%lld scheduled" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个定时任务"
+          }
+        }
+      }
+    },
     "%lld stalled" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -570,6 +701,7 @@
       }
     },
     "%lld to approve" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -590,6 +722,7 @@
       }
     },
     "%lld waiting on you" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -628,6 +761,9 @@
           }
         }
       }
+    },
+    "↻ R%lld" : {
+
     },
     "+%lld" : {
 
@@ -749,6 +885,16 @@
         }
       }
     },
+    "Active Threads" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "活跃协作"
+          }
+        }
+      }
+    },
     "Add" : {
       "localizations" : {
         "zh-Hans" : {
@@ -790,6 +936,7 @@
       }
     },
     "After %lld in a Row" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -994,6 +1141,16 @@
         }
       }
     },
+    "Approve → %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待审批 → %@"
+          }
+        }
+      }
+    },
     "Ask" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1035,6 +1192,7 @@
       }
     },
     "Ask Before a Hand-Over" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -1084,12 +1242,32 @@
         }
       }
     },
+    "Ask Every Time" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每次询问"
+          }
+        }
+      }
+    },
     "Asked: %@" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "提问：%@"
+          }
+        }
+      }
+    },
+    "Assigns this thread directly to %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将此线程直接分配给 %@。"
           }
         }
       }
@@ -1125,6 +1303,7 @@
       }
     },
     "auto %lld of %lld" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -1144,12 +1323,33 @@
         }
       }
     },
+    "Auto: %lld" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动接力：%lld"
+          }
+        }
+      }
+    },
     "Automatic Hand-Overs" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动转交"
+          }
+        }
+      }
+    },
+    "Awaiting approval to hand over to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待批准交接给 %@"
           }
         }
       }
@@ -1181,6 +1381,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "二进制文件"
+          }
+        }
+      }
+    },
+    "Board" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "看板"
           }
         }
       }
@@ -1416,6 +1626,36 @@
         }
       }
     },
+    "Clear" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除"
+          }
+        }
+      }
+    },
+    "Click to expand pending approvals & prompts" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击展开待批准的交接与权限请求"
+          }
+        }
+      }
+    },
+    "Click to view %@’s live session in place" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点击原位查看 %@ 的实时会话"
+          }
+        }
+      }
+    },
     "Clipboard does not contain a leash:// link" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1432,6 +1672,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "先关掉一条顺便问，再问新的"
+          }
+        }
+      }
+    },
+    "Close inspector (Esc)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭面板 (Esc)"
           }
         }
       }
@@ -1587,6 +1837,16 @@
         }
       }
     },
+    "Continue in a fresh conversation of %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %@ 的新会话中继续"
+          }
+        }
+      }
+    },
     "Continue in New Conversation" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1733,6 +1993,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法新建对话"
+          }
+        }
+      }
+    },
+    "Couldn’t start a thread from this conversation." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法从此会话创建协作线程。"
+          }
+        }
+      }
+    },
+    "Creates a Team thread from this conversation. %@ writes a handoff note first, then %@ picks up from it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将此会话转为协作线程。%1$@ 会先写交接文档，再由 %2$@ 接力继续。"
           }
         }
       }
@@ -1898,12 +2178,43 @@
         }
       }
     },
+    "Done (%lld)" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已完成 (%lld)"
+          }
+        }
+      }
+    },
+    "Done Today" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今日完成"
+          }
+        }
+      }
+    },
     "Done today: %lld" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "今天完成了 %lld 个"
+          }
+        }
+      }
+    },
+    "Done Today: %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今日完成：%lld"
           }
         }
       }
@@ -1928,6 +2239,16 @@
         }
       }
     },
+    "e.g. Backend, Review, UI & SFX" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "例如：后端、Code Review、设计 & SFX"
+          }
+        }
+      }
+    },
     "Earlier history not shown" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1944,6 +2265,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "编辑"
+          }
+        }
+      }
+    },
+    "Edit Role Label…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑分工标签…"
           }
         }
       }
@@ -2059,6 +2390,7 @@
       }
     },
     "Every Time" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2084,6 +2416,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部展开"
+          }
+        }
+      }
+    },
+    "Expand thread" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全屏展开线程"
           }
         }
       }
@@ -2209,7 +2551,18 @@
         }
       }
     },
+    "First hand-over to %@’s computer: Approve asks for the folder there once" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首次交接到 %@ 所在的电脑：批准时只需填写一次项目路径"
+          }
+        }
+      }
+    },
     "First hand-over to %@’s computer: Approve asks for the folder there that has this project (only this once)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2270,6 +2623,7 @@
       }
     },
     "from %@" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2332,6 +2686,16 @@
         }
       }
     },
+    "Hand “%@” to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将「%1$@」交给 %2$@"
+          }
+        }
+      }
+    },
     "Hand %@ to %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2362,6 +2726,26 @@
         }
       }
     },
+    "Hand over here" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交接给它"
+          }
+        }
+      }
+    },
+    "Hand over this thread to another agent" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将此线程交接给其他 Agent"
+          }
+        }
+      }
+    },
     "Hand Over To" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2382,6 +2766,46 @@
         }
       }
     },
+    "Hand Over to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交接给 %@"
+          }
+        }
+      }
+    },
+    "Hand over to %@ (usual)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交接给 %@（常用）"
+          }
+        }
+      }
+    },
+    "Hand Over to %@…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交接给 %@…"
+          }
+        }
+      }
+    },
+    "Hand over to another agent" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交接给其他 Agent"
+          }
+        }
+      }
+    },
     "Hand to %@ Instead" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2392,7 +2816,18 @@
         }
       }
     },
+    "Hand-over to %@ awaits approval" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交接给 %@ 等待审批"
+          }
+        }
+      }
+    },
     "Hand-over to %@ waits for you" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2403,6 +2838,7 @@
       }
     },
     "Hand-overs the agents made on their own in a row; past %lld the next one waits for you" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2413,11 +2849,22 @@
       }
     },
     "Handed over by you" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "你转交的"
+          }
+        }
+      }
+    },
+    "Handing off from %@…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正从 %@ 交接…"
           }
         }
       }
@@ -2443,11 +2890,22 @@
       }
     },
     "Hands it to %@ when this turn ends" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "这一轮结束后转交给 %@"
+          }
+        }
+      }
+    },
+    "Hands to %@ when this turn ends" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本轮结束后自动交给 %@"
           }
         }
       }
@@ -2463,6 +2921,7 @@
       }
     },
     "Has it" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2512,7 +2971,19 @@
         }
       }
     },
+    "How many hand-overs agents can make on their own before asking you to approve the next" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent 连续自动交接几次后，下一次需要你先批准"
+          }
+        }
+      }
+    },
     "How many hand-overs the agents make on their own in a row before you approve the next" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2572,6 +3043,46 @@
         }
       }
     },
+    "Inspect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看"
+          }
+        }
+      }
+    },
+    "Inspect Live →" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看实时终端 →"
+          }
+        }
+      }
+    },
+    "Inspect Thread" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看线程"
+          }
+        }
+      }
+    },
+    "Instruction for %@ (optional)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "给 %@ 的交接说明（可选）"
+          }
+        }
+      }
+    },
     "Interrupt and Send" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2593,11 +3104,22 @@
       }
     },
     "Its conversation keeps going; the thread only leaves the board. You can reopen it from Done Today." : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "它的会话会继续进行，只是线程离开看板。可以在「今天完成」里重新打开。"
+          }
+        }
+      }
+    },
+    "Its conversation keeps going; the thread only leaves the board. You can reopen it from Done." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对应的底层会话仍会保留，线程只是移出看板，随时可从「已完成」里重新打开。"
           }
         }
       }
@@ -2622,7 +3144,18 @@
         }
       }
     },
+    "Keep" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留"
+          }
+        }
+      }
+    },
     "Keep with %@" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2638,6 +3171,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上次运行"
+          }
+        }
+      }
+    },
+    "Last Thread" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次线程"
           }
         }
       }
@@ -2709,6 +3252,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "让 agent 通过 Swipt 查看并操作这台 iPhone，仅限新建时打开了“操控手机”的对话。在 Swipt 里打开 Developer › API › Local Network，把它的 MCP URL（host 换成 127.0.0.1）和 token 填到这里。Swipt 和它的 loopback VPN 需要保持运行。能操作手机的 agent 也点得到 Leash 里的“允许”，所以这类对话等同于让它自己批准自己的操作。"
+          }
+        }
+      }
+    },
+    "Live" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实时终端"
           }
         }
       }
@@ -2926,6 +3479,7 @@
       }
     },
     "Message %@ (hands it over)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3078,6 +3632,16 @@
         }
       }
     },
+    "New Schedule for %@…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为 %@ 新建定时任务…"
+          }
+        }
+      }
+    },
     "New Schedule…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3098,12 +3662,52 @@
         }
       }
     },
+    "New thread for %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为 %@ 新建线程"
+          }
+        }
+      }
+    },
+    "New Thread for %@…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为 %@ 新建线程…"
+          }
+        }
+      }
+    },
     "New Thread…" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "新建线程…"
+          }
+        }
+      }
+    },
+    "Next %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次 %@"
+          }
+        }
+      }
+    },
+    "Next ← %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一跳 ← %@"
           }
         }
       }
@@ -3119,6 +3723,7 @@
       }
     },
     "Next run %@" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3188,6 +3793,26 @@
         }
       }
     },
+    "No scheduled runs for %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 暂无定时任务"
+          }
+        }
+      }
+    },
+    "No Schedules Yet" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有定时任务"
+          }
+        }
+      }
+    },
     "No subfolders" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3219,7 +3844,18 @@
         }
       }
     },
+    "Nothing Done Yet Today" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今天还没有已完成的线程"
+          }
+        }
+      }
+    },
     "Nothing needs you" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3302,6 +3938,7 @@
       }
     },
     "Open %@’s conversation" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3312,11 +3949,33 @@
       }
     },
     "Open %@’s Conversation" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开 %@ 的会话"
+          }
+        }
+      }
+    },
+    "Open %@’s full standalone conversation" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 %@ 的完整独立会话"
+          }
+        }
+      }
+    },
+    "Open %@’s Standalone Chat" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 %@ 的独立会话"
           }
         }
       }
@@ -3331,6 +3990,16 @@
         }
       }
     },
+    "Open in Team" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Team 中打开"
+          }
+        }
+      }
+    },
     "Open Leash to answer." : {
       "localizations" : {
         "zh-Hans" : {
@@ -3341,12 +4010,32 @@
         }
       }
     },
+    "Open Schedules" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开定时任务"
+          }
+        }
+      }
+    },
     "Open Settings" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "前往设置"
+          }
+        }
+      }
+    },
+    "Open Standalone Conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开独立会话"
           }
         }
       }
@@ -3362,6 +4051,7 @@
       }
     },
     "Open Thread" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3452,6 +4142,16 @@
         }
       }
     },
+    "Participated" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "曾参与"
+          }
+        }
+      }
+    },
     "Paste pairing link" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3498,6 +4198,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Leash 在后台，已暂停"
+          }
+        }
+      }
+    },
+    "Pending ← %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待审批 ← %@"
           }
         }
       }
@@ -3563,6 +4273,7 @@
       }
     },
     "Plays the sample from the start" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3592,7 +4303,18 @@
         }
       }
     },
+    "Put the thread back on the board" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将线程放回看板"
+          }
+        }
+      }
+    },
     "Puts the thread back on the board" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3762,6 +4484,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "刷新"
+          }
+        }
+      }
+    },
+    "Release to hand over to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "松开以交接给 %@"
           }
         }
       }
@@ -3939,7 +4671,18 @@
         }
       }
     },
+    "Restart the bridge to list and reopen threads completed today." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启 Bridge 即可查看并重新打开今天完成的线程。"
+          }
+        }
+      }
+    },
     "Restart the bridge to list them and reopen one" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -3965,6 +4708,57 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重试"
+          }
+        }
+      }
+    },
+    "Return to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交回 %@"
+          }
+        }
+      }
+    },
+    "Return to split view" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回分栏视图"
+          }
+        }
+      }
+    },
+    "Return to Team board" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回 Team 看板"
+          }
+        }
+      }
+    },
+    "Review round %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %lld 轮复核"
+          }
+        }
+      }
+    },
+    "Role for %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的分工标签"
           }
         }
       }
@@ -4060,6 +4854,7 @@
       }
     },
     "Sample data" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4145,6 +4940,37 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "定时"
+          }
+        }
+      }
+    },
+    "Schedules" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定时任务"
+          }
+        }
+      }
+    },
+    "Schedules (%lld)" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定时任务 (%lld)"
+          }
+        }
+      }
+    },
+    "Schedules start a new thread on the bridge computer’s clock—like a daily code audit or morning status check." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定时任务按 Bridge 所在电脑的时钟自动发起新线程，例如每日代码审计或晨间巡检。"
           }
         }
       }
@@ -4289,6 +5115,16 @@
         }
       }
     },
+    "Show Active Thread Sessions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示活跃协作的底层会话"
+          }
+        }
+      }
+    },
     "Show All" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4391,6 +5227,7 @@
       }
     },
     "Shows them, to reopen one" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4466,6 +5303,27 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "开始"
+          }
+        }
+      }
+    },
+    "Start a new thread for an agent, or schedule a daily run" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为 Agent 发起新协作线程，或创建定时任务"
+          }
+        }
+      }
+    },
+    "Start a new thread, schedule a run, or adjust automatic hand-overs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建线程、定时任务或调整自动接力上限"
           }
         }
       }
@@ -4563,6 +5421,7 @@
       }
     },
     "Starts a piece of work for one agent, now or every day" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4623,6 +5482,7 @@
       }
     },
     "Stopped for you %@" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4721,6 +5581,27 @@
         }
       }
     },
+    "Switch Agent" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换 Agent"
+          }
+        }
+      }
+    },
+    "Switch back to collaborative timeline" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切回协作时间线"
+          }
+        }
+      }
+    },
     "Switch model, %@" : {
 
     },
@@ -4785,6 +5666,7 @@
       }
     },
     "Takes the thread off the board" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4984,12 +5866,32 @@
         }
       }
     },
+    "Threads marked as done today appear here and can be reopened anytime." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今天标记完成的线程会显示在这里，随时可以重新打开。"
+          }
+        }
+      }
+    },
     "Time" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "时间"
+          }
+        }
+      }
+    },
+    "Timeline" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "协作时间线"
           }
         }
       }
@@ -5005,6 +5907,7 @@
       }
     },
     "To: %@" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5104,6 +6007,16 @@
         }
       }
     },
+    "Turn this conversation into a Team thread and hand it over to another agent" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将此会话转为协作线程并交接给其他 Agent"
+          }
+        }
+      }
+    },
     "Unassigned" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5170,6 +6083,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不支持的图片来源"
+          }
+        }
+      }
+    },
+    "Up to %lld in a Row" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连续最多 %lld 次"
           }
         }
       }
@@ -5245,7 +6168,41 @@
         }
       }
     },
+    "View" : {
+
+    },
+    "View Live Session Here" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在此查看实时会话"
+          }
+        }
+      }
+    },
+    "Waiting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待处理"
+          }
+        }
+      }
+    },
+    "Waiting %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已等待 %@"
+          }
+        }
+      }
+    },
     "Waiting for %@'s handoff note…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -5271,6 +6228,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "等待你的批准"
+          }
+        }
+      }
+    },
+    "Watch %@’s live session here" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在此查看 %@ 的实时会话"
+          }
+        }
+      }
+    },
+    "Watch %@’s live session inside this inspector" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在当前面板内查看 %@ 的实时执行过程"
           }
         }
       }
@@ -5305,6 +6282,16 @@
         }
       }
     },
+    "What should %@ work on?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "希望 %@ 接着做什么？"
+          }
+        }
+      }
+    },
     "What should it do each time?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5321,6 +6308,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要它解决什么？"
+          }
+        }
+      }
+    },
+    "Will finish when this turn ends" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本轮结束后自动完成"
+          }
+        }
+      }
+    },
+    "Will hand over to %@ when this turn ends" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本轮结束后自动交接给 %@"
           }
         }
       }
@@ -5385,6 +6392,9 @@
         }
       }
     },
+    "Working…" : {
+
+    },
     "Workspace access" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5405,12 +6415,33 @@
         }
       }
     },
+    "Writing handoff note (%@)…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 正在写交接笔记…"
+          }
+        }
+      }
+    },
     "Writing handoff note…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在写交接文档…"
+          }
+        }
+      }
+    },
+    "Writing note…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在写笔记…"
           }
         }
       }

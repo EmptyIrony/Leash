@@ -40,7 +40,8 @@ struct SessionSummary: Identifiable, Hashable {
     /// how the bridge's last turn here ended, and when (newer bridges; the Live Activity fills in a turn it missed)
     var lastStopReason: String? = nil
     var turnEndedAt: Date? = nil
-    /// The Team thread it belongs to (its title), when it is one agent's conversation in a thread.
+    /// The Team thread it belongs to (its id and title), when it is one agent's conversation in a thread.
+    var threadId: String? = nil
     var thread: String? = nil
 
     var displayTitle: String {
@@ -514,6 +515,7 @@ final class AppModel {
                               lockedBy: j["_leash"]?["lockedBy"]?.string,
                               lastStopReason: j["_leash"]?["stopReason"]?.string,
                               turnEndedAt: j["_leash"]?["turnEndedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) },
+                              threadId: j["_leash"]?["thread"]?["id"]?.string,
                               thread: j["_leash"]?["thread"]?["title"]?.string)
     }
 

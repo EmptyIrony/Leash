@@ -11,6 +11,8 @@ struct ChatView: View {
     @Environment(\.undoManager) private var undoManager
     let store: ChatStore
     var openSession: (String) -> Void = { _ in }
+    /// Shown inside a Team thread inspector: skips window navigation title and toolbar so they don't clash with Team's.
+    var embedded = false
 
     @State private var draft = ""
     @State private var images: [Data] = []
@@ -200,14 +202,7 @@ struct ChatView: View {
     }
 
     private func chrome<V: View>(_ content: V) -> some View {
-        let base = content
-            .background { SpaceBackground(stars: false) }
-            .safeAreaBar(edge: .top, spacing: 0) { otherSessionsBanner }
-            .navigationTitle(store.title ?? String(localized: "Conversation"))
-            .navigationSubtitle(subtitle)
-            .inlineNavigationTitle()
-        return base
-            .toolbar { ToolbarItem(placement: .trailingBar) { moreMenu } }
+        chromeTitle(content.background { SpaceBackground(stars: false) })
             .navigationDestination(for: SubagentRoute.self) { r in SubagentView(store: model.store(for: r.root), childId: r.child) }
             .sheet(item: fileSheet) { f in FileViewer(path: f.path, agent: store.agent, sessionId: store.sessionId) }
             .sheet(isPresented: $showQuota) {
@@ -231,6 +226,19 @@ struct ChatView: View {
                     Text("Every command and edit the agent asks for in this conversation will be approved automatically on the computer running the bridge.")
                 }
             }
+    }
+
+    @ViewBuilder private func chromeTitle<V: View>(_ content: V) -> some View {
+        if embedded {
+            content
+        } else {
+            content
+                .safeAreaBar(edge: .top, spacing: 0) { otherSessionsBanner }
+                .navigationTitle(store.title ?? String(localized: "Conversation"))
+                .navigationSubtitle(subtitle)
+                .inlineNavigationTitle()
+                .toolbar { ToolbarItem(placement: .trailingBar) { moreMenu } }
+        }
     }
 
     /// The folder actions of the ⋯ menu (kept out of `chrome` so neither chain grows too long to type-check).

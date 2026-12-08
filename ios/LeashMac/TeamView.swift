@@ -1,97 +1,136 @@
 import SwiftUI
 
-// The Team board: what needs you on top, then a lane per agent with the threads it holds. Roles are suggestions:
-// drag a thread onto another lane (or use Hand Over To) to give it to that agent; the one holding it writes a handoff
-// note first. Clicking a thread opens it. Motion: a thread moving lanes slides across the board; arrivals pop in,
-// departures fade; nothing loops. The board is the bridge's (TeamModel); on the sample every action changes only the
-// sample.
+// The Team Mission Control workspace:
+// - Segmented tabs in the toolbar (Board / Schedules / Done) plus an explicit Auto-Relay control.
+// - On the Board: a collapsible Needs You action rail (hidden when clear, cross-highlights the card below on hover),
+//   followed by Agent swimlanes whose cards visualize the relay chain (participants, holder, next hop, auto-relay
+//   dots), live running telemetry, and hover quick actions.
+// - Clicking any thread opens the right-side Split Inspector without covering the board, so you can steer, approve,
+//   or hand over and watch cards animate across lanes in real time.
 
-extension MacNavigation {
-    /// The sidebar's Team row. It shares the conversation selection, so picking Team leaves the conversation and
-    /// picking a conversation leaves Team.
-    static let teamTag = "leash.team"
-    static func isTeam(_ selection: String?) -> Bool { selection == teamTag }
-}
-
-/// Pushes a thread inside the detail column.
+/// Pushes a thread when navigated imperatively (kept for compatibility).
 struct TeamThreadRoute: Hashable { let id: String }
 
 struct TeamView: View {
-    /// Opens a thread (pushed in the detail column's stack).
-    var open: (String) -> Void
-
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(MacNavigation.self) private var navigation
     @Namespace private var cards
+
     /// A drop (or a menu pick) waiting for its confirmation popover on the target lane.
     @State private var proposal: TeamHandover?
     @State private var targeted: String?
     @State private var hoveredCard: String?
-    @State private var narrow = false
+    /// Highlighted thread from hovering the Needs You rail (pulses its card below).
+    @State private var highlightedThread: String?
+    @State private var detailWidth: CGFloat = 1040
     @State private var showNew = false
+    @State private var newThreadAgent: String?
     @State private var scheduleEditor: TeamScheduleEditor?
-    @State private var showDone = false
+    @State private var editingRoleFor: TeamMember?
+    @State private var needsYouCollapsed = false
     /// A thread whose holder is still at work, waiting for "Mark as Done Anyway".
     @State private var confirmDone: TeamThread?
     /// An action the bridge refused, said in an alert.
     @State private var problem: String?
-    @Environment(MacNavigation.self) private var navigation
     private var team: TeamModel { .shared }
 
+    private var selectedThreadID: String? { navigation.selectedThreadID }
+    private var showingInspector: Bool { selectedThreadID != nil && navigation.teamTab != .schedules }
+    private var isExpandedThread: Bool { showingInspector && navigation.expandThread }
+    /// Horizontal swimlanes when the main board area is wide enough; stacked lanes when split on a laptop screen.
+    private var narrowBoard: Bool { detailWidth < 680 }
+
+    private var inspectorBinding: Binding<Bool> {
+        Binding(
+            get: { showingInspector && !navigation.expandThread },
+            set: { open in
+                if !open && !navigation.expandThread { navigation.closeThread() }
+            }
+        )
+    }
+
+    /// The thread currently driving cross-lane linkage highlights (hovered card, hovered alert, or open inspector).
+    private func focusThread(in b: TeamBoard) -> TeamThread? {
+        if let id = highlightedThread ?? hoveredCard ?? selectedThreadID { return b.thread(id) }
+        return nil
+    }
+
     var body: some View {
+        @Bindable var navigation = navigation
         let board = team.board
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                needsYou(board)
-                lanes(board)
-                if board.doneToday > 0 { doneToday(board) }
+        Group {
+            if isExpandedThread, let tid = selectedThreadID {
+                TeamThreadView(threadID: tid, isSplitInspector: false)
+                    .id(tid)
+                    .transition(.opacity)
+            } else {
+                mainPane(board)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
             }
-            .padding(20)
         }
-        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+        .animation(Motion.layout, value: isExpandedThread)
         .background { SpaceBackground() }
-        .navigationTitle("Team")
-        .navigationSubtitle(summary(board))
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                // ⇧⌘N and ⌥⌘N are the File menu's (LeashCommands)
-                Menu {
-                    Button("New Thread…", systemImage: "plus.bubble") { showNew = true }
-                    Button("New Schedule…", systemImage: "clock") { scheduleEditor = .new(agent: nil) }
-                } label: {
-                    Label("New Thread…", systemImage: "plus")
-                } primaryAction: {
-                    showNew = true
-                }
-                .help(Text("Starts a piece of work for one agent, now or every day"))
+        .inspector(isPresented: inspectorBinding) {
+            if let tid = selectedThreadID {
+                TeamThreadView(threadID: tid, isSplitInspector: true)
+                    .id(tid)
+                    .inspectorColumnWidth(min: 380, ideal: 460, max: 620)
             }
-            if !team.isSample {
+        }
+        .navigationTitle(isExpandedThread ? expandedTitle(board) : navigationTitle)
+        .navigationSubtitle(isExpandedThread ? expandedSubtitle(board) : summary(board))
+        .toolbar {
+            if isExpandedThread {
+                ToolbarItem(placement: .navigation) {
+                    Button { navigation.expandThread = false } label: {
+                        Label("Board", systemImage: "chevron.left")
+                    }
+                    .help(Text("Return to Team board"))
+                }
+            } else {
+                ToolbarItem(placement: .principal) {
+                    Picker("View", selection: $navigation.teamTab) {
+                        Text("Board").tag(TeamTab.board)
+                        Text("Schedules").tag(TeamTab.schedules)
+                        Text("Done").tag(TeamTab.done)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 240)
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Picker("Ask Before a Hand-Over", selection: Binding(get: { board.autoLimit }, set: { n in act { try await team.setAutoLimit(n) } })) {
-                            Text("Every Time").tag(0)
-                            ForEach([3, 6, 10, 20], id: \.self) { n in Text("After \(n) in a Row").tag(n) }
+                        Button("New Thread…", systemImage: "plus.bubble") { openNewThread(agent: nil) }
+                        Button("New Schedule…", systemImage: "clock") { scheduleEditor = .new(agent: nil) }
+                        if !team.isSample {
+                            Divider()
+                            Picker("Automatic Hand-Overs", selection: Binding(get: { board.autoLimit }, set: { n in act { try await team.setAutoLimit(n) } })) {
+                                Text("Ask Every Time").tag(0)
+                                ForEach([3, 6, 10, 20], id: \.self) { n in Text("Up to \(n) in a Row").tag(n) }
+                            }
                         }
-                        .pickerStyle(.inline)
+                        if team.isSample {
+                            Divider()
+                            Button("Replay Sample", systemImage: "arrow.clockwise") { team.replay() }
+                        }
                     } label: {
-                        Label("Automatic Hand-Overs", systemImage: "arrow.triangle.swap")
+                        Label(navigation.teamTab == .schedules ? "New Schedule…" : "New Thread…", systemImage: "plus")
+                    } primaryAction: {
+                        if navigation.teamTab == .schedules { scheduleEditor = .new(agent: nil) }
+                        else { openNewThread(agent: nil) }
                     }
-                    .help(Text("How many hand-overs the agents make on their own in a row before you approve the next"))
-                }
-            }
-            if team.isSample {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { team.replay() } label: { Label("Replay Sample", systemImage: "arrow.clockwise") }
-                        .help(Text("Plays the sample from the start"))
+                    .help(Text("Start a new thread, schedule a run, or adjust automatic hand-overs"))
                 }
             }
         }
-        .sheet(isPresented: $showNew) { TeamNewThreadSheet(members: board.members) }
+        .sheet(isPresented: $showNew) { TeamNewThreadSheet(members: board.members, initialAgent: newThreadAgent) }
         .sheet(item: $scheduleEditor) { e in TeamScheduleSheet(editor: e, members: board.members) }
         .onChange(of: navigation.teamNew, initial: true) { _, what in
             guard let what else { return }
             navigation.teamNew = nil
             switch what {
-            case .thread: showNew = true
+            case .thread: openNewThread(agent: nil)
             case .schedule: scheduleEditor = .new(agent: nil)
             }
         }
@@ -99,50 +138,124 @@ struct TeamView: View {
             Button("Mark as Done Anyway") { act { try await team.markDone(t.id) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Its conversation keeps going; the thread only leaves the board. You can reopen it from Done Today.")
+            Text("Its conversation keeps going; the thread only leaves the board. You can reopen it from Done.")
         }
         .alert("Couldn’t Do That", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(verbatim: problem ?? "")
         }
-        .navigationDestination(for: TeamThreadRoute.self) { r in TeamThreadView(threadID: r.id) }
-        .onGeometryChange(for: Bool.self) { $0.size.width < 760 } action: { narrow = $0 }
+        .onKeyPress(.escape) {
+            guard showingInspector else { return .ignored }
+            if navigation.expandThread { navigation.expandThread = false } else { navigation.closeThread() }
+            return .handled
+        }
         .onAppear { team.appeared() }
         .onDisappear { team.disappeared() }
     }
 
-    /// "Done today: 3", opening the list of them, each reopenable.
-    @ViewBuilder private func doneToday(_ b: TeamBoard) -> some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            Button { withAnimation(Motion.disclose) { showDone.toggle() } } label: {
-                HStack(spacing: 4) {
-                    Text("Done today: \(b.doneToday)").contentTransition(.numericText())
-                    if !b.done.isEmpty {
-                        Image(systemName: "chevron.right").imageScale(.small).rotationEffect(.degrees(showDone ? 90 : 0))
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .font(.callout)
-            .foregroundStyle(Theme.textTertiary)
-            .disabled(b.done.isEmpty)
-            // a bridge from before the list counts them but does not list them
-            .help(b.done.isEmpty ? Text("Restart the bridge to list them and reopen one") : Text("Shows them, to reopen one"))
-            if showDone {
-                ForEach(b.done) { t in
-                    HStack(spacing: 8) {
-                        if let h = t.holder { AgentIcon(agent: h, size: 14) }
-                        Text(verbatim: t.label).font(.callout).lineLimit(1)
-                        Button("Reopen") { act { try await team.reopen(t.id) } }
-                            .buttonStyle(.glass)
-                            .controlSize(.small)
-                    }
-                    .transition(Motion.reveal)
-                }
-            }
+    private var navigationTitle: LocalizedStringKey {
+        switch navigation.teamTab {
+        case .board: "Team"
+        case .schedules: "Schedules"
+        case .done: "Done Today"
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private func expandedTitle(_ b: TeamBoard) -> LocalizedStringKey {
+        guard let t = b.thread(selectedThreadID) else { return "Team" }
+        return LocalizedStringKey(stringLiteral: t.label)
+    }
+
+    private func expandedSubtitle(_ b: TeamBoard) -> String {
+        guard let t = b.thread(selectedThreadID) else { return "" }
+        if t.merged { return String(localized: "Done") }
+        guard let h = t.holder else { return String(localized: "Unassigned") }
+        if t.borrowedFrom != nil { return String(localized: "\(b.name(h)) holds the baton · handed over by you") }
+        return String(localized: "\(b.name(h)) holds the baton")
+    }
+
+    @ViewBuilder private func mainPane(_ board: TeamBoard) -> some View {
+        switch navigation.teamTab {
+        case .board:
+            boardPane(board)
+        case .schedules:
+            TeamSchedulesTabView(board: board, edit: { scheduleEditor = $0 }, openThread: { navigation.openThread($0) }, act: act)
+        case .done:
+            doneTabPane(board)
+        }
+    }
+
+    private func openNewThread(agent: String?) {
+        newThreadAgent = agent
+        showNew = true
+    }
+
+    // MARK: - Board Pane
+
+    private func boardPane(_ board: TeamBoard) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if board.needsYouCount > 0 {
+                    needsYouRail(board)
+                        .transition(Motion.reveal)
+                }
+                lanes(board)
+            }
+            .padding(18)
+        }
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+        .animation(Motion.layout, value: board.needsYouCount)
+    }
+
+    // MARK: - Done Tab
+
+    private func doneTabPane(_ b: TeamBoard) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if b.done.isEmpty {
+                    ContentUnavailableView {
+                        Label(b.doneToday > 0 ? "Done Today: \(b.doneToday)" : "Nothing Done Yet Today", systemImage: "checkmark.circle")
+                    } description: {
+                        Text(b.doneToday > 0
+                             ? "Restart the bridge to list and reopen threads completed today."
+                             : "Threads marked as done today appear here and can be reopened anytime.")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 64)
+                } else {
+                    ForEach(b.done) { t in
+                        let selected = selectedThreadID == t.id
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    if let ref = t.ref {
+                                        Text(verbatim: ref).font(.caption).monospacedDigit().foregroundStyle(Theme.textTertiary)
+                                    }
+                                    Text(verbatim: t.title).font(.callout.weight(.semibold)).lineLimit(1)
+                                }
+                                TeamRelayChain(thread: t, board: b, compact: true)
+                            }
+                            Spacer(minLength: 8)
+                            Button("Reopen") { act { try await team.reopen(t.id) } }
+                                .buttonStyle(.glass)
+                                .controlSize(.small)
+                        }
+                        .padding(12)
+                        .background(selected ? Theme.accent.opacity(0.10) : Theme.bgRaised,
+                                    in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                                .strokeBorder(selected ? Theme.accent.opacity(0.6) : Theme.hairline)
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                        .onTapGesture { navigation.openThread(t.id) }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
     /// Mark as done, asking first while its holder is still at work.
@@ -150,57 +263,97 @@ struct TeamView: View {
         if t.running || t.handoff != nil { confirmDone = t } else { act { try await team.markDone(t.id) } }
     }
 
-    /// "1 waiting on you · 1 looping · 6 threads"
+    /// Concise subtitle for the active tab (empty on tabs where the title speaks for itself).
     private func summary(_ b: TeamBoard) -> String {
-        let now = Date()
-        var parts: [String] = []
-        let waiting = Set(b.prompts.map(\.agent)).count
-        if waiting > 0 { parts.append(String(localized: "\(waiting) waiting on you")) }
-        if !b.approvals.isEmpty { parts.append(String(localized: "\(b.approvals.count) to approve")) }
-        let looping = b.open.filter { $0.flag(now: now) == .looping }.count
-        if looping > 0 { parts.append(String(localized: "\(looping) looping")) }
-        let stalled = b.open.filter { $0.flag(now: now) == .stalled }.count
-        if stalled > 0 { parts.append(String(localized: "\(stalled) stalled")) }
-        parts.append(String(localized: "\(b.open.count) threads"))
-        if team.isSample { parts.append(String(localized: "Sample data")) }
-        return parts.joined(separator: " · ")
+        switch navigation.teamTab {
+        case .schedules:
+            return b.schedules.isEmpty ? "" : String(localized: "\(b.schedules.count) scheduled")
+        case .done:
+            return b.doneToday == 0 ? "" : String(localized: "Done today: \(b.doneToday)")
+        case .board:
+            var parts: [String] = []
+            let working = b.open.filter(\.running).count
+            if working > 0 { parts.append(String(localized: "\(working) running")) }
+            parts.append(String(localized: "\(b.open.count) threads"))
+            if team.isSample { parts.append(String(localized: "Sample")) }
+            return parts.joined(separator: " · ")
+        }
     }
 
-    // MARK: Needs you
+    // MARK: - Needs You Action Rail
 
-    @ViewBuilder private func needsYou(_ b: TeamBoard) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Needs You", systemImage: "hand.raised.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(b.needsYouCount > 0 ? Theme.attention : Theme.textSecondary)
-            if b.needsYouCount == 0 {
-                Text("Nothing needs you")
-                    .font(.callout)
-                    .foregroundStyle(Theme.textTertiary)
-                    .transition(.opacity)
-            } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
+    private func needsYouRail(_ b: TeamBoard) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(Motion.disclose) { needsYouCollapsed.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "hand.raised.fill")
+                            .foregroundStyle(Theme.attention)
+                        Text("Needs You")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text("\(b.needsYouCount)")
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Theme.attention, in: .capsule)
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .rotationEffect(.degrees(needsYouCollapsed ? -90 : 0))
+                    }
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                if needsYouCollapsed {
+                    Text("Click to expand pending approvals & prompts")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+            if !needsYouCollapsed {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: narrowBoard ? 280 : 340), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
                     ForEach(b.prompts) { p in
-                        TeamPromptCard(prompt: p, board: b)
+                        TeamPromptCard(prompt: p, board: b, openThread: p.thread.map { tid in { navigation.openThread(tid) } })
+                            .onHover { inside in highlight(p.thread, inside: inside) }
                             .transition(Motion.pop)
                     }
                     ForEach(b.approvals) { t in
-                        TeamApprovalCard(thread: t, board: b)
+                        TeamApprovalCard(thread: t, board: b, openThread: { navigation.openThread(t.id) })
+                            .onHover { inside in highlight(t.id, inside: inside) }
                             .transition(Motion.pop)
                     }
                     ForEach(b.stopped) { t in
                         stoppedCard(t, b)
+                            .onHover { inside in highlight(t.id, inside: inside) }
                             .transition(Motion.pop)
                     }
                     ForEach(b.unassigned) { t in
                         unassignedCard(t, b)
                             .modifier(CardMotion(id: t.id, namespace: cards, enabled: !reduceMotion))
+                            .onHover { inside in highlight(t.id, inside: inside) }
                             .transition(Motion.pop)
                     }
                 }
             }
         }
-        .animation(Motion.layout, value: b.needsYouCount)
+        .padding(12)
+        .background(Theme.attention.opacity(0.07), in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .strokeBorder(Theme.attention.opacity(0.32))
+        }
+    }
+
+    private func highlight(_ threadID: String?, inside: Bool) {
+        guard let threadID else { return }
+        withAnimation(Motion.quick) {
+            if inside { highlightedThread = threadID }
+            else if highlightedThread == threadID { highlightedThread = nil }
+        }
     }
 
     /// A thread whose holder stopped while nobody drives it (it moved on its own, or a schedule started it).
@@ -213,12 +366,15 @@ struct TeamView: View {
                     .font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            Button("Open") { open(t.id) }
+            Button("Inspect") { navigation.openThread(t.id) }
                 .buttonStyle(.glassProminent)
+                .controlSize(.small)
         }
-        .padding(12)
+        .padding(10)
         .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.hairline) }
+        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .onTapGesture { navigation.openThread(t.id) }
         .contextMenu { handOverMenu(t, b) }
     }
 
@@ -236,59 +392,74 @@ struct TeamView: View {
             if let u = t.usual {
                 Button("Give to \(b.name(u))") { proposal = TeamHandover(thread: t.id, to: u) }
                     .buttonStyle(.glassProminent)
+                    .controlSize(.small)
             }
         }
-        .padding(12)
+        .padding(10)
         .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.hairline) }
+        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .onTapGesture { navigation.openThread(t.id) }
         .draggable(t.id)
         .contextMenu { handOverMenu(t, b) }
     }
 
-    // MARK: Lanes
+    // MARK: - Swimlanes
 
     @ViewBuilder private func lanes(_ b: TeamBoard) -> some View {
-        let layout = narrow ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        let focus = focusThread(in: b)
+        let layout = narrowBoard ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
         layout {
-            ForEach(b.members) { m in lane(m, b) }
+            ForEach(b.members) { m in lane(m, b, focus: focus) }
         }
     }
 
-    private func lane(_ m: TeamMember, _ b: TeamBoard) -> some View {
+    private func lane(_ m: TeamMember, _ b: TeamBoard, focus: TeamThread?) -> some View {
         let items = b.lane(m.id)
         let hot = targeted == m.id
+        let isNextHop = focus?.next == .handOver(to: m.id)
+        let isApprovalTarget = focus?.approval?.to == m.id
+        let isParticipated = focus != nil && focus?.holder != m.id && (focus?.participants.contains(m.id) == true)
+        let borderColor: Color = hot ? Theme.accent : isApprovalTarget ? Theme.attention.opacity(0.75) : isNextHop ? Theme.accent.opacity(0.7) : isParticipated ? Theme.accent.opacity(0.35) : Theme.hairline
+        let isDashed = !hot && (isNextHop || isApprovalTarget)
+
         return VStack(alignment: .leading, spacing: 8) {
-            laneHeader(m, b, hot: hot)
+            laneHeader(m, b, hot: hot, focus: focus, isNextHop: isNextHop, isApprovalTarget: isApprovalTarget, isParticipated: isParticipated, count: items.count)
             ForEach(items) { t in
                 card(t, b)
                     .modifier(CardMotion(id: t.id, namespace: cards, enabled: !reduceMotion))
                     .transition(Motion.pop)
             }
             if items.isEmpty {
-                Text("Free to take work")
-                    .font(.callout)
-                    .foregroundStyle(Theme.textTertiary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
-                    .transition(.opacity)
-            }
-            let schedules = b.schedules(of: m.id)
-            if !schedules.isEmpty {
-                TeamLaneSchedules(agent: m.id, schedules: schedules, edit: { scheduleEditor = $0 }, act: act)
-                    .transition(Motion.reveal)
+                HStack(spacing: 6) {
+                    Text(hot ? "Release to hand over to \(m.name)" : "Free to take work")
+                        .font(.callout)
+                        .foregroundStyle(hot ? Theme.accent : Theme.textTertiary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, narrowBoard ? 10 : 20)
+                .transition(.opacity)
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background {
             RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                .fill(hot ? Theme.accent.opacity(0.08) : Theme.bgSunken.opacity(0.6))
+                .fill(hot ? Theme.accent.opacity(0.09) : (isNextHop || isApprovalTarget) ? borderColor.opacity(0.05) : Theme.bgSunken.opacity(0.6))
         }
         .overlay {
-            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                .strokeBorder(hot ? Theme.accent : Theme.hairline, lineWidth: hot ? 1.5 : 1)
+            if isDashed {
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                    .strokeBorder(borderColor, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+            } else {
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: hot ? 1.5 : 1)
+            }
         }
         .animation(Motion.quick, value: hot)
+        .animation(Motion.quick, value: isNextHop)
+        .animation(Motion.quick, value: isApprovalTarget)
+        .animation(Motion.quick, value: isParticipated)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first, let t = b.thread(id), t.holder != m.id, t.handoff == nil else { return false }
             proposal = TeamHandover(thread: id, to: m.id)
@@ -304,6 +475,9 @@ struct TeamView: View {
                 } cancel: { proposal = nil }
             }
         }
+        .popover(isPresented: Binding(get: { editingRoleFor?.id == m.id }, set: { if !$0 { editingRoleFor = nil } }), arrowEdge: .top) {
+            TeamMemberRolePopover(member: m) { editingRoleFor = nil }
+        }
     }
 
     private func proposalBinding(for agent: String) -> Binding<TeamHandover?> {
@@ -311,124 +485,287 @@ struct TeamView: View {
                 set: { if $0 == nil, proposal?.to == agent { proposal = nil } })
     }
 
-    private func laneHeader(_ m: TeamMember, _ b: TeamBoard, hot: Bool) -> some View {
-        HStack(spacing: 10) {
+    private func laneHeader(_ m: TeamMember, _ b: TeamBoard, hot: Bool, focus: TeamThread?, isNextHop: Bool, isApprovalTarget: Bool, isParticipated: Bool, count: Int) -> some View {
+        let roleText = team.role(for: m)
+        let presence = b.presence(of: m.id)
+        return HStack(spacing: 8) {
             AgentIcon(agent: m.id, size: 22)
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: m.name).font(.headline).lineLimit(1)
-                Text(verbatim: m.role).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
-            }
-            Spacer(minLength: 6)
-            Group {
-                if hot {
-                    Text("Hand over to \(m.name)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                } else {
-                    TeamPresenceLabel(presence: b.presence(of: m.id))
+                HStack(spacing: 5) {
+                    Text(verbatim: m.name).font(.headline).lineLimit(1)
+                    if m.isRemote {
+                        Image(systemName: "server.rack")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.textTertiary)
+                            .help(Text("\(m.name) runs on another computer"))
+                    }
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.textTertiary)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Theme.bgRaised, in: .capsule)
+                    }
+                }
+                if !roleText.isEmpty {
+                    Text(verbatim: roleText).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
                 }
             }
-            .id(hot)
+            Spacer(minLength: 4)
+            Group {
+                if hot {
+                    Text("Hand over here")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                } else if isApprovalTarget, let f = focus {
+                    Label("Pending ← \(f.ref ?? f.title)", systemImage: "arrow.right.circle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.attention)
+                        .lineLimit(1)
+                } else if isNextHop, let f = focus {
+                    Label("Next ← \(f.ref ?? f.title)", systemImage: "arrow.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                        .lineLimit(1)
+                } else if isParticipated {
+                    Text("Participated")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Theme.accent.opacity(0.12), in: .capsule)
+                } else {
+                    if case .nextRun = presence {
+                        Button { navigation.teamTab = .schedules } label: {
+                            TeamPresenceLabel(presence: presence)
+                        }
+                        .buttonStyle(.plain)
+                        .help(Text("Open Schedules"))
+                    } else {
+                        TeamPresenceLabel(presence: presence)
+                    }
+                }
+            }
+            .id(hot ? "hot" : isApprovalTarget ? "app" : isNextHop ? "next" : isParticipated ? "part" : "pres")
             .transition(Motion.swap)
+
+            Button { openNewThread(agent: m.id) } label: {
+                Image(systemName: "plus")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 22, height: 22)
+                    .background(Theme.bgRaised.opacity(0.8), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help(Text("New thread for \(m.name)"))
         }
         .padding(.horizontal, 4).padding(.top, 2).padding(.bottom, 4)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("New Thread for \(m.name)…", systemImage: "plus.bubble") { openNewThread(agent: m.id) }
+            Button("New Schedule for \(m.name)…", systemImage: "clock") { scheduleEditor = .new(agent: m.id) }
+            Divider()
+            Button("Edit Role Label…", systemImage: "tag") { editingRoleFor = m }
+        }
         .animation(Motion.quick, value: hot)
     }
 
+    // MARK: - Thread Card
+
     private func card(_ t: TeamThread, _ b: TeamBoard) -> some View {
         let flag = t.flag(now: Date())
+        let isSelected = selectedThreadID == t.id
+        let isHovered = hoveredCard == t.id
+        let isAlertLinked = highlightedThread == t.id
+        let railColor: Color? = {
+            if t.handoff != nil { return Theme.accent }
+            if t.approval != nil || t.waiting || flag != nil || isAlertLinked { return Theme.attention }
+            if t.running { return Theme.running }
+            return nil
+        }()
+
         // a plain view, not a button: a Mac button takes the mouse-down a drag starts with
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                if let ref = t.ref {
-                    Text(verbatim: ref).font(.caption).monospacedDigit().foregroundStyle(Theme.textTertiary)
+        return HStack(spacing: 0) {
+            if let railColor {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(railColor)
+                    .frame(width: 3)
+                    .padding(.vertical, 8)
+                    .padding(.leading, 4)
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                // Row 1: Ref + Title + Flag + Hover Quick Actions
+                HStack(spacing: 5) {
+                    if let ref = t.ref {
+                        Text(verbatim: ref).font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(Theme.textTertiary)
+                    }
+                    if t.scheduled {
+                        Image(systemName: "clock")
+                            .font(.caption)
+                            .foregroundStyle(Theme.textTertiary)
+                            .help(Text("Started by a schedule"))
+                            .accessibilityLabel(Text("Started by a schedule"))
+                    }
+                    Text(verbatim: t.title).font(.callout.weight(.semibold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if isHovered {
+                        cardQuickActions(t, b)
+                            .transition(.opacity)
+                    } else if let flag {
+                        TeamFlagBadge(flag: flag)
+                    }
                 }
-                if t.scheduled {
-                    Image(systemName: "clock")
+
+                // Row 2: Relay Chain (the linkage signature)
+                TeamRelayChain(thread: t, board: b)
+
+                // Row 3: Live Telemetry / Step / Pending Handoff
+                stepLine(t, b)
+
+                if let error = t.error, t.handoff == nil {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
-                        .foregroundStyle(Theme.textTertiary)
-                        .help(Text("Started by a schedule"))
-                        .accessibilityLabel(Text("Started by a schedule"))
+                        .foregroundStyle(Theme.danger)
+                        .lineLimit(2)
+                        .transition(Motion.reveal)
                 }
-                Text(verbatim: t.title).font(.callout.weight(.semibold)).lineLimit(1)
-                Spacer(minLength: 4)
-                if let flag { TeamFlagBadge(flag: flag) }
+
+                // Row 4: Quiet Footer
+                metaLine(t, b)
             }
-            stepLine(t, b)
-            if let error = t.error, t.handoff == nil {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(Theme.danger)
-                    .lineLimit(2)
-                    .transition(Motion.reveal)
-            }
-            metaLine(t, b)
+            .padding(.leading, railColor != nil ? 8 : 10)
+            .padding(.trailing, 10)
+            .padding(.vertical, 10)
         }
-        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(hoveredCard == t.id ? Theme.bgSunken : Theme.bgRaised,
+        .background(isSelected ? Theme.accent.opacity(0.12) : isHovered ? Theme.bgSunken : Theme.bgRaised,
                     in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                .strokeBorder(flag != nil ? Theme.attention.opacity(0.45) : Theme.hairline)
+                .strokeBorder(
+                    isAlertLinked ? Theme.attention :
+                    isSelected ? Theme.accent.opacity(0.75) :
+                    (flag != nil || t.approval != nil) ? Theme.attention.opacity(0.45) :
+                    Theme.hairline,
+                    lineWidth: (isSelected || isAlertLinked) ? 1.5 : 1
+                )
         }
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-        .onTapGesture { open(t.id) }
-        .onHover { inside in withAnimation(Motion.quick) { hoveredCard = inside ? t.id : (hoveredCard == t.id ? nil : hoveredCard) } }
+        .onTapGesture { navigation.openThread(t.id) }
+        .onHover { inside in
+            withAnimation(Motion.quick) {
+                hoveredCard = inside ? t.id : (hoveredCard == t.id ? nil : hoveredCard)
+            }
+        }
         .accessibilityAddTraits(.isButton)
         .draggable(t.id)
         .contextMenu { handOverMenu(t, b) }
-        .accessibilityAction(named: Text("Hand Over")) { if let to = b.members.first(where: { $0.id != t.holder })?.id { proposal = TeamHandover(thread: t.id, to: to) } }
+        .accessibilityAction(named: Text("Hand Over")) {
+            if let to = b.members.first(where: { $0.id != t.holder })?.id { proposal = TeamHandover(thread: t.id, to: to) }
+        }
     }
 
-    /// What the holder is doing, or that it is waiting for the last holder's handoff note.
+    private func cardQuickActions(_ t: TeamThread, _ b: TeamBoard) -> some View {
+        HStack(spacing: 4) {
+            Menu {
+                if let home = t.borrowedFrom, t.handoff == nil {
+                    Button("Hand Back to \(b.name(home))", systemImage: "arrow.uturn.backward") {
+                        proposal = TeamHandover(thread: t.id, to: home)
+                    }
+                    Divider()
+                }
+                ForEach(b.members.filter { $0.id != t.holder }) { m in
+                    Button {
+                        proposal = TeamHandover(thread: t.id, to: m.id)
+                    } label: {
+                        if t.usual == m.id { Text("\(m.name) (usual)") } else { Text(verbatim: m.name) }
+                    }
+                }
+                if let holder = t.holder, t.sessions[holder] != nil || team.isSample {
+                    Divider()
+                    Button("Continue in New Conversation", systemImage: "plus.bubble") {
+                        proposal = TeamHandover(thread: t.id, to: holder, fresh: true)
+                    }
+                }
+            } label: {
+                Image(systemName: "arrow.right.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(Theme.accent)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(t.handoff != nil)
+            .help(Text("Hand over to another agent"))
+
+            Button { markDone(t) } label: {
+                Image(systemName: "checkmark.circle")
+                    .font(.callout)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .buttonStyle(.plain)
+            .help(Text("Mark as Done"))
+        }
+    }
+
+    /// What the holder is doing: live running telemetry, handoff progress, pending next hop, or static step.
     @ViewBuilder private func stepLine(_ t: TeamThread, _ b: TeamBoard) -> some View {
         Group {
             if case .writing(let from, _)? = t.handoff {
-                Text("Waiting for \(b.name(from))'s handoff note…")
-                    .foregroundStyle(Theme.textSecondary)
-                    .shimmer()
+                HStack(spacing: 6) {
+                    Text("Writing handoff note (\(b.name(from)))…")
+                        .foregroundStyle(Theme.accent)
+                        .shimmer()
+                    Spacer(minLength: 4)
+                    Button("Stop") { act { try await team.cancelHandOver(t.id) } }
+                        .buttonStyle(.plain)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.danger)
+                }
             } else if let a = t.approval {
-                Text("Hand-over to \(b.name(a.to)) waits for you").foregroundStyle(Theme.attention)
+                Label("Hand-over to \(b.name(a.to)) awaits approval", systemImage: "hand.raised.fill")
+                    .foregroundStyle(Theme.attention)
+            } else if t.running, let holder = t.holder {
+                TeamCardLiveLine(sessionID: t.sessions[holder], agent: holder, fallback: t.step.isEmpty ? String(localized: "Working…") : t.step)
             } else if case .handOver(let to)? = t.next {
-                Text("Hands it to \(b.name(to)) when this turn ends").foregroundStyle(Theme.textSecondary)
+                Label("Hands to \(b.name(to)) when this turn ends", systemImage: "arrow.turn.down.right")
+                    .foregroundStyle(Theme.accent)
             } else if t.next == .finish {
-                Text("Finishes when this turn ends").foregroundStyle(Theme.textSecondary)
-            } else if t.round > 1 {
-                Text("\(t.step) · Round \(t.round)").foregroundStyle(Theme.textPrimary)
+                Label("Finishes when this turn ends", systemImage: "checkmark.circle")
+                    .foregroundStyle(Theme.textSecondary)
             } else if t.step.isEmpty {
-                Text(t.running ? LocalizedStringKey("Working") : LocalizedStringKey("Waiting for you")).foregroundStyle(Theme.textSecondary)
+                Text("Waiting for you").foregroundStyle(Theme.textSecondary)
             } else {
                 Text(verbatim: t.step).foregroundStyle(Theme.textPrimary)
             }
         }
-        .font(.callout)
+        .font(.caption)
         .lineLimit(2)
-        .id(t.handoff != nil ? "writing" : t.approval != nil ? "approval" : t.next != nil ? "next" : t.step + String(t.round))
-        .transition(Motion.swap)
     }
 
     private func metaLine(_ t: TeamThread, _ b: TeamBoard) -> some View {
-        HStack(spacing: 4) {
-            if t.borrowedFrom != nil {
-                Image(systemName: "hand.point.right").accessibilityHidden(true)
-                Text("Handed over by you")
-                Text(verbatim: "·")
-            } else if let from = t.from {
-                Text("from \(b.name(from))")
-                Text(verbatim: "·")
-            }
-            if t.auto > 0 {
-                Text("auto \(t.auto) of \(b.autoLimit)")
-                    .monospacedDigit()
-                    .help(Text("Hand-overs the agents made on their own in a row; past \(b.autoLimit) the next one waits for you"))
-                Text(verbatim: "·")
+        HStack(spacing: 6) {
+            if let home = t.borrowedFrom {
+                Button {
+                    proposal = TeamHandover(thread: t.id, to: home)
+                } label: {
+                    Label("Return to \(b.name(home))", systemImage: "arrow.uturn.backward")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(Theme.accent)
+                }
+                .buttonStyle(.plain)
+                .disabled(t.handoff != nil)
+                Text(verbatim: "·").foregroundStyle(Theme.textTertiary)
             }
             TimelineView(.periodic(from: .now, by: 30)) { tl in
                 Text("held \(heldText(t.heldSince, now: tl.date))").monospacedDigit()
             }
+            Spacer(minLength: 4)
+            if t.auto > 0 && b.autoLimit > 0 {
+                TeamAutoDots(used: t.auto, limit: b.autoLimit)
+            }
         }
-        .font(.caption)
+        .font(.caption2)
         .foregroundStyle(Theme.textTertiary)
         .lineLimit(1)
     }
@@ -453,9 +790,9 @@ struct TeamView: View {
         }
         .disabled(t.handoff != nil)
         Divider()
-        Button("Open Thread", systemImage: "text.bubble") { open(t.id) }
+        Button("Inspect Thread", systemImage: "sidebar.right") { navigation.openThread(t.id) }
         if let holder = t.holder, let sid = t.sessions[holder] {
-            Button("Open \(b.name(holder))’s Conversation", systemImage: "bubble.left") { navigation.selection = sid }
+            Button("Open \(b.name(holder))’s Standalone Chat", systemImage: "bubble.left") { navigation.selection = sid }
         }
         Button("Mark as Done", systemImage: "checkmark.circle") { markDone(t) }
     }
@@ -465,6 +802,222 @@ struct TeamView: View {
         Task {
             do { try await work() } catch { problem = error.localizedDescription }
         }
+    }
+}
+
+// MARK: - Relay Chain, Live Telemetry & Auto Dots
+
+/// Visualizes how a thread travels between agents: past participants → current holder (with live dot) ⇢ next hop.
+struct TeamRelayChain: View {
+    let thread: TeamThread
+    let board: TeamBoard
+    var compact = false
+
+    /// Ordered trail ending at the current holder (if any).
+    private var trail: [String] {
+        var list = thread.participants.filter { $0 != thread.holder }
+        if let h = thread.holder { list.append(h) }
+        return list
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(trail.enumerated()), id: \.offset) { idx, agent in
+                let isHolder = agent == thread.holder
+                if idx > 0 {
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                HStack(spacing: 3) {
+                    AgentIcon(agent: agent, size: isHolder ? 13 : 11)
+                    if isHolder && !compact {
+                        if thread.running && thread.handoff == nil {
+                            Circle().fill(Theme.running).frame(width: 5, height: 5)
+                        } else if thread.waiting || thread.approval != nil {
+                            Circle().fill(Theme.attention).frame(width: 5, height: 5)
+                        }
+                    }
+                }
+                .padding(.horizontal, isHolder ? 5 : 2)
+                .padding(.vertical, 2)
+                .background {
+                    if isHolder {
+                        Capsule().fill((thread.running ? Theme.running : Theme.accent).opacity(0.14))
+                    }
+                }
+                .opacity(isHolder ? 1 : 0.58)
+                .help(Text(isHolder ? "\(board.name(agent)) (holding)" : "\(board.name(agent)) (participated)"))
+            }
+
+            if let a = thread.approval {
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.attention)
+                HStack(spacing: 3) {
+                    AgentIcon(agent: a.to, size: 11)
+                    Image(systemName: "hand.raised.fill").font(.system(size: 8)).foregroundStyle(Theme.attention)
+                }
+                .padding(.horizontal, 5).padding(.vertical, 2)
+                .background(Theme.attention.opacity(0.14), in: .capsule)
+                .help(Text("Awaiting approval to hand over to \(board.name(a.to))"))
+            } else if case .handOver(let to)? = thread.next {
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                AgentIcon(agent: to, size: 11)
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .overlay {
+                        Capsule().strokeBorder(Theme.accent.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                    }
+                    .help(Text("Will hand over to \(board.name(to)) when this turn ends"))
+            } else if thread.next == .finish {
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.success)
+                    .help(Text("Will finish when this turn ends"))
+            }
+
+            Spacer(minLength: 4)
+
+            if thread.round > 1 {
+                Text("↻ R\(thread.round)")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(thread.round >= 3 ? Theme.attention : Theme.textSecondary)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background((thread.round >= 3 ? Theme.attention : Theme.textTertiary).opacity(0.14), in: .capsule)
+                    .help(Text("Review round \(thread.round)"))
+            }
+        }
+    }
+}
+
+/// Tiny dot gauge showing automatic hand-overs used out of the board's limit (e.g., ●●○○○○ 2/6).
+struct TeamAutoDots: View {
+    let used: Int
+    let limit: Int
+
+    var body: some View {
+        let slots = min(limit, 8)
+        let warn = used >= max(1, limit - 1)
+        HStack(spacing: 2.5) {
+            ForEach(0..<slots, id: \.self) { i in
+                Circle()
+                    .fill(i < used ? (warn ? Theme.attention : Theme.accent) : Theme.textTertiary.opacity(0.3))
+                    .frame(width: 4.5, height: 4.5)
+            }
+            Text("\(used)/\(limit)")
+                .font(.caption2)
+                .monospacedDigit()
+                .foregroundStyle(warn ? Theme.attention : Theme.textTertiary)
+        }
+        .help(Text("\(used) of \(limit) automatic hand-overs in a row before asking for approval"))
+    }
+}
+
+/// Live telemetry line on a running board card: follows the active conversation's live step and timer.
+struct TeamCardLiveLine: View {
+    let sessionID: String?
+    let agent: String
+    let fallback: String
+
+    @Environment(AppModel.self) private var model
+    @State private var followed: ChatStore?
+
+    var body: some View {
+        let store = sessionID.flatMap { model.existingStore($0) }
+        let live = store.flatMap(Self.liveLine)
+        let started = sessionID.flatMap { model.turnStarts[$0] } ?? store?.turnStartedAt
+
+        HStack(spacing: 5) {
+            ActivitySpinner(size: 11, color: Theme.running)
+            Text(verbatim: live ?? fallback)
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .shimmer()
+            Spacer(minLength: 4)
+            if let started {
+                Text(started, style: .timer)
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textTertiary)
+            }
+        }
+        .task(id: sessionID) {
+            if let f = followed { model.unwatch(f); followed = nil }
+            guard let sid = sessionID else { return }
+            let s = model.store(for: sid)
+            if !s.attached, s.entries.isEmpty, !model.sessions.contains(where: { $0.id == sid }) { s.agent = agent }
+            followed = s
+            model.watch(s)
+            if !s.attached { await model.attach(s) }
+        }
+        .onDisappear {
+            if let f = followed { model.unwatch(f); followed = nil }
+        }
+    }
+
+    private static func liveLine(_ s: ChatStore) -> String? {
+        guard s.running else { return nil }
+        for item in s.displayItems().reversed() {
+            switch item {
+            case .segment(let seg):
+                if let line = seg.liveLine { return line }
+            case .answer(let m):
+                let line = m.text.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                if let line { return String(line).trimmingCharacters(in: .whitespaces) }
+            case .user:
+                return nil
+            default:
+                continue
+            }
+        }
+        return nil
+    }
+}
+
+/// Inline popover to set a local custom role label for an agent (e.g., "Backend & API", "Design & SFX").
+private struct TeamMemberRolePopover: View {
+    let member: TeamMember
+    var dismiss: () -> Void
+    @State private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                AgentIcon(agent: member.id, size: 16)
+                Text("Role for \(member.name)").font(.headline)
+            }
+            TextField("e.g. Backend, Review, UI & SFX", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(save)
+            HStack {
+                if !TeamModel.shared.customRoles[member.id, default: ""].isEmpty {
+                    Button("Clear") {
+                        TeamModel.shared.setRole("", for: member.id)
+                        dismiss()
+                    }
+                }
+                Spacer()
+                Button("Cancel", role: .cancel, action: dismiss)
+                Button("Save", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.glassProminent)
+            }
+        }
+        .padding(14)
+        .frame(width: 280)
+        .onAppear { text = TeamModel.shared.role(for: member) }
+    }
+
+    private func save() {
+        TeamModel.shared.setRole(text, for: member.id)
+        dismiss()
     }
 }
 
@@ -521,8 +1074,8 @@ struct TeamPresenceLabel: View {
         switch presence {
         case .working: Text("Working")
         case .idle: Text("Idle")
-        case .waitingForYou: Text("Waiting for you")
-        case .nextRun(let d): Text("Next run \(d.formatted(date: .omitted, time: .shortened))")
+        case .waitingForYou: Text("Waiting")
+        case .nextRun(let d): Text("Next \(d.formatted(date: .omitted, time: .shortened))")
         case .offline: Text("Offline")
         }
     }
@@ -549,6 +1102,7 @@ struct TeamFlagBadge: View {
 struct TeamApprovalCard: View {
     let thread: TeamThread
     let board: TeamBoard
+    var openThread: (() -> Void)? = nil
 
     @State private var busy = false
     @State private var error: String?
@@ -561,21 +1115,37 @@ struct TeamApprovalCard: View {
     var body: some View {
         if let a = thread.approval {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    AgentIcon(agent: a.from, size: 22)
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        AgentIcon(agent: a.from, size: 18)
+                        Image(systemName: "arrow.right").font(.caption2.weight(.bold)).foregroundStyle(Theme.attention)
+                        AgentIcon(agent: a.to, size: 18)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(board.name(a.from)) wants to hand \(thread.label) to \(board.name(a.to))")
-                            .font(.callout.weight(.semibold))
-                            .lineLimit(2)
+                        Group {
+                            if let openThread {
+                                Button(action: openThread) {
+                                    Text("\(board.name(a.from)) → \(board.name(a.to)) · \(thread.label)")
+                                        .font(.callout.weight(.semibold))
+                                        .lineLimit(2)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                Text("\(board.name(a.from)) → \(board.name(a.to)) · \(thread.label)")
+                                    .font(.callout.weight(.semibold))
+                                    .lineLimit(2)
+                            }
+                        }
                         reason(a)
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
                             .lineLimit(2)
                     }
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 6)
                     if busy { ProgressView().controlSize(.small) }
-                    Button("Keep with \(board.name(a.from))") { run { try await team.decline(thread.id) } }
+                    Button("Keep") { run { try await team.decline(thread.id) } }
                         .buttonStyle(.glass)
+                        .controlSize(.small)
                         .disabled(busy)
                         .help(Text("\(board.name(a.from)) keeps it and waits for you"))
                     Menu {
@@ -589,6 +1159,7 @@ struct TeamApprovalCard: View {
                     }
                     .menuStyle(.button)
                     .buttonStyle(.glassProminent)
+                    .controlSize(.small)
                     .fixedSize()
                     .disabled(busy)
                     .popover(isPresented: Binding(get: { folderFor != nil }, set: { if !$0 { folderFor = nil } }), arrowEdge: .bottom) {
@@ -600,7 +1171,6 @@ struct TeamApprovalCard: View {
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(2)
-                        .padding(.leading, 32)
                 }
                 DisclosureGroup("Handoff Note", isExpanded: $showNote) {
                     MarkdownView(text: a.note)
@@ -609,16 +1179,14 @@ struct TeamApprovalCard: View {
                         .padding(.top, 4)
                 }
                 .font(.caption)
-                .padding(.leading, 32)
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(Theme.danger)
-                        .padding(.leading, 32)
                         .transition(Motion.reveal)
                 }
             }
-            .padding(12)
+            .padding(10)
             .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.attention.opacity(0.5)) }
             .animation(Motion.layout, value: error)
@@ -629,7 +1197,7 @@ struct TeamApprovalCard: View {
         switch a.reason {
         case .limit: board.autoLimit == 0 ? Text("You approve every automatic hand-over") : Text("\(board.autoLimit) automatic hand-overs in a row")
         case .offline: Text("\(board.name(a.to)) is not running")
-        case .folder: Text("First hand-over to \(board.name(a.to))’s computer: Approve asks for the folder there that has this project (only this once)")
+        case .folder: Text("First hand-over to \(board.name(a.to))’s computer: Approve asks for the folder there once")
         }
     }
 
@@ -686,32 +1254,41 @@ struct TeamApprovalCard: View {
 struct TeamPromptCard: View {
     let prompt: TeamPrompt
     let board: TeamBoard
+    var openThread: (() -> Void)? = nil
     @Environment(MacNavigation.self) private var navigation
 
     var body: some View {
         HStack(spacing: 10) {
-            AgentIcon(agent: prompt.agent, size: 22)
+            AgentIcon(agent: prompt.agent, size: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: board.name(prompt.agent) + " " + prompt.text).font(.callout.weight(.semibold)).lineLimit(2)
                 HStack(spacing: 4) {
                     if let t = board.thread(prompt.thread) { Text(verbatim: t.label + " ·") }
                     else if let c = prompt.conversation { Text(verbatim: c + " ·") }
-                    TimelineView(.periodic(from: .now, by: 30)) { tl in Text("Stopped for you \(heldText(prompt.since, now: tl.date))") }
+                    TimelineView(.periodic(from: .now, by: 30)) { tl in Text("Waiting \(heldText(prompt.since, now: tl.date))") }
                 }
                 .font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
-            Spacer(minLength: 8)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if let openThread { openThread() }
+                else if let sid = prompt.sessionId { navigation.selection = sid }
+            }
+            Spacer(minLength: 6)
             if prompt.isPermission {
                 Button("Deny") { TeamModel.shared.answer(prompt.id, allow: false) }
                     .buttonStyle(.glass)
+                    .controlSize(.small)
                 Button("Allow") { TeamModel.shared.answer(prompt.id, allow: true) }
                     .buttonStyle(.glassProminent)
+                    .controlSize(.small)
             } else if let sid = prompt.sessionId {
                 Button("Open") { navigation.selection = sid }
                     .buttonStyle(.glassProminent)
+                    .controlSize(.small)
             }
         }
-        .padding(12)
+        .padding(10)
         .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.attention.opacity(0.5)) }
     }
@@ -827,8 +1404,10 @@ struct TeamHandoverPopover: View {
 /// Starts a thread: a new conversation of one agent's, or one you already have.
 struct TeamNewThreadSheet: View {
     let members: [TeamMember]
+    var initialAgent: String? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
+    @Environment(MacNavigation.self) private var navigation
 
     @State private var agent = ""
     @State private var existing: String?
@@ -889,7 +1468,7 @@ struct TeamNewThreadSheet: View {
             }
         }
         .frame(minWidth: 440, minHeight: 320)
-        .onAppear { if agent.isEmpty { pick(members.first?.id ?? "") } }
+        .onAppear { if agent.isEmpty { pick(initialAgent ?? members.first?.id ?? "") } }
         .onChange(of: agent) { _, a in pick(a) }
     }
 
@@ -906,8 +1485,9 @@ struct TeamNewThreadSheet: View {
         Task {
             defer { busy = false }
             do {
-                try await TeamModel.shared.start(agent: agent, folder: existing == nil ? folder : nil, text: existing == nil ? text : "", sessionId: existing)
+                let tid = try await TeamModel.shared.start(agent: agent, folder: existing == nil ? folder : nil, text: existing == nil ? text : "", sessionId: existing)
                 dismiss()
+                if let tid { navigation.openThread(tid) }
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -915,28 +1495,102 @@ struct TeamNewThreadSheet: View {
 
 // MARK: - Sidebar
 
-/// The sidebar's one Team row, counting what needs you.
+/// The sidebar's Team Command Center row. Active Threads live in their own Section in SessionListView so List owns
+/// each Section directly (preventing macOS NSOutlineView multi-section overlap glitches).
 struct TeamSidebarSection: View {
     private var team: TeamModel { .shared }
 
     var body: some View {
+        let board = team.board
+        let runningCount = board.open.filter(\.running).count
+
         Section {
-            Label {
-                HStack(spacing: 6) {
-                    Text("Team")
-                    if team.isSample {
-                        Text("Sample")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(Theme.textTertiary)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Theme.bgSunken, in: .capsule)
+            HStack(spacing: 8) {
+                Label {
+                    HStack(spacing: 6) {
+                        Text("Team")
+                            .font(.body.weight(.medium))
+                            .lineLimit(1)
+                        if team.isSample {
+                            Text("Sample")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(Theme.textTertiary)
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(Theme.bgSunken, in: .capsule)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "person.3")
+                }
+                Spacer(minLength: 4)
+                if runningCount > 0 && board.needsYouCount == 0 {
+                    HStack(spacing: 4) {
+                        ActivitySpinner(size: 11, color: Theme.running)
+                        Text("\(runningCount)")
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.textSecondary)
                     }
                 }
-            } icon: {
-                Image(systemName: "person.3")
             }
-            .badge(team.board.needsYouCount)
+            .badge(board.needsYouCount)
             .tag(MacNavigation.teamTag)
+        }
+    }
+}
+
+struct SidebarThreadRow: View {
+    let thread: TeamThread
+    let board: TeamBoard
+    @Environment(\.backgroundProminence) private var prominence
+    private var onAccent: Bool { prominence == .increased }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if let h = thread.holder {
+                AgentIcon(agent: h, size: 14)
+            } else {
+                Image(systemName: "tray")
+                    .font(.caption)
+                    .foregroundStyle(onAccent ? .white.opacity(0.85) : Theme.textSecondary)
+                    .frame(width: 14)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: thread.label)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if case .writing(let from, _)? = thread.handoff {
+                        Text("Handing off from \(board.name(from))…")
+                    } else if let a = thread.approval {
+                        Text("Approve → \(board.name(a.to))")
+                    } else if let h = thread.holder {
+                        Text(verbatim: board.name(h))
+                        if thread.participants.count > 1 {
+                            Text("· \(thread.participants.count) agents")
+                        }
+                    } else {
+                        Text("Unassigned")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(onAccent ? .white.opacity(0.8) : Theme.textSecondary)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            statusDot
+                .frame(width: 14, height: 14)
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder private var statusDot: some View {
+        if thread.approval != nil || thread.waiting || board.prompts.contains(where: { $0.thread == thread.id }) {
+            Circle()
+                .fill(onAccent ? .white : Theme.attention)
+                .frame(width: 7, height: 7)
+        } else if thread.running || thread.handoff != nil {
+            ActivitySpinner(size: 12, color: onAccent ? .white.opacity(0.85) : Theme.running)
         }
     }
 }

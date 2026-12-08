@@ -17,6 +17,8 @@ struct TeamMember: Identifiable, Hashable {
     var role: String
     /// Where it starts a thread it is given without a folder.
     var home: String? = nil
+    /// Runs on another computer (machine != "local").
+    var isRemote: Bool = false
 }
 
 /// What an agent is doing right now.
@@ -185,6 +187,24 @@ struct TeamBoard: Hashable {
     func name(_ id: String?) -> String { member(id)?.name ?? id ?? "" }
     func thread(_ id: String?) -> TeamThread? { threads.first { $0.id == id } ?? done.first { $0.id == id } }
 
+    /// The thread (open or done) that owns this agent conversation (current or retired).
+    func thread(forSession sid: String) -> TeamThread? {
+        let match: (TeamThread) -> Bool = { t in
+            t.sessions.values.contains(sid) || t.earlier.values.contains(where: { $0.contains(sid) })
+        }
+        return threads.first(where: match) ?? done.first(where: match)
+    }
+
+    /// Conversation IDs belonging to currently open threads (used to declutter the sidebar).
+    var activeSessionIds: Set<String> {
+        var ids = Set<String>()
+        for t in open {
+            for sid in t.sessions.values { ids.insert(sid) }
+            for list in t.earlier.values { for sid in list { ids.insert(sid) } }
+        }
+        return ids
+    }
+
     func presence(of id: String) -> TeamPresence {
         if prompts.contains(where: { $0.agent == id }) { return .waitingForYou }
         // idle until its next scheduled run
@@ -235,6 +255,21 @@ final class TeamModel {
     /// Temporary, until real boards are common: shows the sample even with a bridge that keeps threads.
     var forcesSample = UserDefaults.standard.bool(forKey: "teamSample") {
         didSet { UserDefaults.standard.set(forcesSample, forKey: "teamSample") }
+    }
+
+    /// User-defined role notes per agent (shown under the agent's name on the board).
+    var customRoles: [String: String] = (UserDefaults.standard.dictionary(forKey: "teamMemberRoles") as? [String: String]) ?? [:] {
+        didSet { UserDefaults.standard.set(customRoles, forKey: "teamMemberRoles") }
+    }
+
+    func role(for m: TeamMember) -> String {
+        if let custom = customRoles[m.id]?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty { return custom }
+        return m.role
+    }
+
+    func setRole(_ text: String, for agentId: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { customRoles.removeValue(forKey: agentId) } else { customRoles[agentId] = trimmed }
     }
 
     var board: TeamBoard {
@@ -313,13 +348,32 @@ final class TeamModel {
     }
 
     /// A new thread: a new conversation of agent's in folder, started with text; or, with sessionId, a conversation
-    /// you already have.
-    func start(agent: String, folder: String?, text: String, sessionId: String? = nil) async throws {
-        guard !isSample else { sampleStart(agent: agent, text: text, conversation: sessionId.flatMap { s in app.sessions.first { $0.id == s }?.displayTitle }); return }
+    /// you already have. Returns the new thread's id when known.
+    @discardableResult
+    func start(agent: String, folder: String?, text: String, sessionId: String? = nil) async throws -> String? {
+        guard !isSample else {
+            return sampleStart(agent: agent, text: text, conversation: sessionId.flatMap { s in app.sessions.first { $0.id == s }?.displayTitle })
+        }
         var p: [String: JSON] = ["agent": .string(agent), "text": .string(text)]
         if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
         if let sessionId { p["sessionId"] = .string(sessionId) }
-        _ = try await app.teamCall("team/start", p)
+        let res = try await app.teamCall("team/start", p)
+        return res["thread"]?["id"]?.string
+    }
+
+    /// Promotes a standalone conversation into a thread (if not already in one) and hands it over to another agent.
+    func promoteAndHandOver(sessionId: String, fromAgent: String, to target: String, question: String, folder: String? = nil) async throws -> String {
+        let tid: String
+        if let existing = board.thread(forSession: sessionId) {
+            tid = existing.id
+        } else {
+            guard let created = try await start(agent: fromAgent, folder: nil, text: "", sessionId: sessionId) else {
+                throw BridgeError(code: -1, message: String(localized: "Couldn’t start a thread from this conversation."))
+            }
+            tid = created
+        }
+        try await handOver(tid, to: target, question: question, folder: folder)
+        return tid
     }
 
     // MARK: Schedules
@@ -424,7 +478,8 @@ final class TeamModel {
         let date = { (v: JSON?) in Date(timeIntervalSince1970: (v?.double ?? 0) / 1000) }
         for m in j["members"]?.array ?? [] {
             guard let id = m["id"]?.string else { continue }
-            b.members.append(TeamMember(id: id, name: m["label"]?.string ?? id, role: "", home: m["home"]?.string))
+            let remote = m["machine"]?.string?.hasPrefix("remote:") == true
+            b.members.append(TeamMember(id: id, name: m["label"]?.string ?? id, role: "", home: m["home"]?.string, isRemote: remote))
             b.states[id] = m["state"]?.string != "ready" ? .offline : m["working"]?.bool == true ? .working : .idle
         }
         b.threads = (j["threads"]?.array ?? []).compactMap { thread($0) }
@@ -604,12 +659,14 @@ final class TeamModel {
         }
     }
 
-    private func sampleStart(agent: String, text: String, conversation: String?, scheduled: Bool = false) {
+    @discardableResult
+    private func sampleStart(agent: String, text: String, conversation: String?, scheduled: Bool = false) -> String {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = conversation ?? words.split(whereSeparator: \.isNewline).first.map { String($0.prefix(60)) } ?? ""
         var t = TeamThread(id: UUID().uuidString, title: title, holder: agent, usual: agent, step: words.isEmpty ? "" : String(words.prefix(80)), heldSince: Date())
         t.participants = [agent]
         t.scheduled = scheduled
+        t.running = true
         if !words.isEmpty { t.entries = [entry(.you(words))] }
         withAnimation(Motion.layout) {
             sample.threads.append(t)
@@ -617,6 +674,7 @@ final class TeamModel {
             sample.updatedAt = Date()
         }
         sampleReply(t.id, agent: agent, text: "好的，开始做了。", after: 2)
+        return t.id
     }
 
     /// The holder answering on the sample a moment later.
