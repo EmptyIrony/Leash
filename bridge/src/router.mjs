@@ -1,8 +1,9 @@
 // Routes phone clients across several agent hubs (Antigravity, Claude Code, …).
 import { RpcError } from './acp.mjs';
+import { Team } from './team.mjs';
 
 export class Router {
-  constructor({ hubs, log = () => {} }) {
+  constructor({ hubs, log = () => {}, teamFile = null, noteTimeoutMs }) {
     if (!hubs?.length) throw new Error('router needs at least one hub');
     this.hubs = new Map(hubs.map(h => [h.id, h]));
     this.order = hubs.map(h => h.id);
@@ -10,6 +11,8 @@ export class Router {
     this.nextClientId = 1;
     this.owner = new Map();          // sessionId -> hub id
     this.log = log;
+    // threads that agents pass between them (the Team board), across every hub
+    this.team = new Team({ hubs: this.hubs, order: this.order, file: teamFile, log, noteTimeoutMs, broadcast: m => { for (const c of this.clients) c.send(m); } });
   }
 
   /** New conversations without an agent go to the first agent that can run here (a missing one is skipped). */
@@ -34,12 +37,13 @@ export class Router {
     const hubs = this.order.map(id => this.hubs.get(id));
     const first = this.hubs.get(this.defaultId).info();
     return {
-      bridge: { ...first.bridge, multiAgent: true },
+      bridge: { ...first.bridge, multiAgent: true, team: true },
       agent: first.agent,                              // legacy single-agent field
       agents: hubs.map(h => h.agentSummary()),
       pending: hubs.flatMap(h => [...h.pending.values()].map(p => h.pendingMsg(p))),
       running: hubs.flatMap(h => h.info().running),   // a turn waiting on its subagents counts
       quota: first.quota,
+      team: this.team.board(),
     };
   }
 
@@ -62,6 +66,7 @@ export class Router {
   async handleCall(client, method, params = {}) {
     if (method === 'bridge/info') return this.info();
     if (method === 'bridge/agents') return { agents: this.order.map(id => this.hubs.get(id).agentSummary()) };
+    if (method.startsWith('team/')) return this.team.handle(client, method, params ?? {});
     const { agent, ...rest } = params ?? {};
 
     if (method === 'session/list' && !agent) return this.listAll(client, rest);
@@ -75,7 +80,7 @@ export class Router {
     const hub = this.hubFor(params);
     const r = await hub.handleCall(client, method, rest);
     if (method === 'session/new' && r?.sessionId) this.owner.set(r.sessionId, hub.id);
-    if (method === 'session/list') for (const s of r?.sessions ?? []) this.owner.set(s.sessionId, hub.id);
+    if (method === 'session/list') { for (const s of r?.sessions ?? []) this.owner.set(s.sessionId, hub.id); this.team.mark(r?.sessions); }
     if ((method === 'bridge/attach' || method === 'session/load') && rest.sessionId) this.owner.set(rest.sessionId, hub.id);
     return r;
   }
@@ -95,6 +100,7 @@ export class Router {
       for (const s of r?.sessions ?? []) { this.owner.set(s.sessionId, id); sessions.push(s); }
     }
     sessions.sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
+    this.team.mark(sessions);
     return { sessions, nextCursor: null, _leash: { errors } };
   }
 
@@ -104,5 +110,5 @@ export class Router {
     return hub.reply(client, key, result, error);
   }
 
-  stop() { for (const h of this.hubs.values()) h.stop(); }
+  stop() { this.team.saveNow(); for (const h of this.hubs.values()) h.stop(); }
 }

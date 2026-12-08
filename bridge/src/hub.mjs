@@ -1196,7 +1196,7 @@ export class Hub extends EventEmitter {
   async #runTurn(s, items, params, { continued = false } = {}) {
     const agent = this.requireAgent();
     const wasRunning = s.running && !continued;
-    if (!wasRunning) s.synthUserText = '';
+    if (!wasRunning) { s.synthUserText = ''; s.turnSeq = s.seq; }   // the turn's log starts after turnSeq (team.mjs reads it)
     this.#echo(s, items);
     let prompt = items.flatMap(it => it.blocks);
     // "!" commands run since the last prompt reach the model with this one (already on screen, so not echoed again).

@@ -255,7 +255,7 @@ function runEnv(a) {
   return env;
 }
 
-const router = new Router({ hubs, log });
+const router = new Router({ hubs, log, teamFile: path.join(CONFIG_DIR, 'team.json') });
 const server = createServer({ hub: router, token: cfg.token, log });
 
 // Optional Bark notifications; a bad config or module error must never stop the bridge.
