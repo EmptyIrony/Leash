@@ -61,9 +61,9 @@ node src/index.mjs rotate     # 重置鉴权 token（需重新扫码配对）
   * **远端（SSH / zsh）**：`node src/index.mjs add-claude --fn <zsh-fn> --repo <远端仓库路径> --home <远端家目录> [--code-mode]`（也可用 `ssh -T user@host` 替代 `--fn`），通过远端 `bridge/remote/helper.mjs` 提供文件读写、`/btw` 与额度查询（`claude -p /usage`）。
   * 支持回合中注入（steering）、子 Agent（subagents）、`/btw <问题>` 无痕旁白提问，以及他端忙碌锁（Linux PID namespace）。
 * **Codex**：
-  * **本机**：执行 `npm install --prefix ~/.leash/codex-acp @agentclientprotocol/codex-acp`，用 `codex login` 登录一次（ChatGPT 账号；忽略 `OPENAI_API_KEY` / `CODEX_API_KEY`），再执行 `node src/index.mjs add-codex` 并重启 bridge，不使用 `npx`。
+  * **本机**：执行 `npm install --prefix ~/.leash/codex-acp @agentclientprotocol/codex-acp`，确认 Codex 已登录（`~/.codex`，与 CLI、桌面端共用；未登录时执行 `codex login`，没有 CLI 可用 `~/.leash/codex-acp/node_modules/.bin/codex login`；忽略 `OPENAI_API_KEY` / `CODEX_API_KEY`，手机端无法登录），再执行 `node src/index.mjs add-codex` 并重启 bridge，不使用 `npx`。
   * 适配器运行它自带的 Codex，与 CLI 共用 `~/.codex`（登录、配置、会话）；如需改用已安装的 Codex，在该条目上设置 `"env": {"CODEX_PATH": "/path/to/codex"}`。
-  * 使用 Codex 自己的审批模式（只读、工作区写入、自动审查、完全访问），不提供 Turbo。支持回合中注入、子 Agent、Phone Use，以及续接 CLI 的交互式会话。
+  * 使用 Codex 自己的审批模式（只读、工作区写入、自动审查、完全访问），不提供 Turbo。支持回合中注入、子 Agent 与 Phone Use。可列出并续接 Codex 的交互式会话（CLI、桌面端），`codex exec` 的运行不在列表中。会话重新加载后，模型、推理强度和模式会回到 Codex 默认值。
 
 ### 平台功能矩阵
 

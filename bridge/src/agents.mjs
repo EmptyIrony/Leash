@@ -78,7 +78,7 @@ const AGY_HINT = 'agy not found: install the Antigravity CLI and open a new term
 export function installHint(entry, d) {
   const dir = pathApi(d.platform).join(d.home, '.leash', 'claude-acp');
   if (entry.kind === 'claude-local') return 'Claude Code adapter not found: npm install --prefix "' + dir + '" ' + CLAUDE_ADAPTER_PKG + ' (needs the claude CLI, logged in); the bridge finds it on its next start';
-  if (entry.kind === 'codex-local') return 'Codex adapter not found: npm install --prefix "' + pathApi(d.platform).join(d.home, '.leash', 'codex-acp') + '" ' + CODEX_ADAPTER_PKG + ' (signs in with your Codex login: run codex login once); the bridge finds it on its next start';
+  if (entry.kind === 'codex-local') return 'Codex adapter not found: npm install --prefix "' + pathApi(d.platform).join(d.home, '.leash', 'codex-acp') + '" ' + CODEX_ADAPTER_PKG + ' (uses your Codex sign-in in ~/.codex: if there is none, run codex login, or the bundled node_modules/.bin/codex login in that folder); the bridge finds it on its next start';
   if (entry.id === 'agy' || /^agy(\.|$)/i.test(path.basename(String(entry.command ?? '')))) return AGY_HINT;
   return 'command "' + entry.command + '" not found: fix "command" of agent "' + entry.id + '" in ' + d.configPath;
 }

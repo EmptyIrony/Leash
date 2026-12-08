@@ -61,9 +61,9 @@ node src/index.mjs rotate     # rotate auth token (requires re-pairing)
   * **Remote (SSH / zsh)**: `node src/index.mjs add-claude --fn <zsh-fn> --repo <remote-leash-path> --home <remote-home> [--code-mode]` (or pass `ssh -T user@host` instead of `--fn`). Uses `bridge/remote/helper.mjs` for browsing, uploads, `/btw`, and quota (`claude -p /usage`).
   * Supports ACP mid-turn steering, subagents, `/btw <question>` (throwaway fork), and external session busy locks (Linux PID namespace).
 * **Codex**:
-  * **Local**: Install `@agentclientprotocol/codex-acp` into `~/.leash/codex-acp` (`npm install --prefix ~/.leash/codex-acp @agentclientprotocol/codex-acp`), sign in once with `codex login` (ChatGPT account; `OPENAI_API_KEY` / `CODEX_API_KEY` are ignored), then run `node src/index.mjs add-codex` and restart the bridge. Never uses `npx`.
+  * **Local**: Install `@agentclientprotocol/codex-acp` into `~/.leash/codex-acp` (`npm install --prefix ~/.leash/codex-acp @agentclientprotocol/codex-acp`), make sure Codex is signed in (`~/.codex`, shared with the CLI and app; otherwise `codex login`, or `~/.leash/codex-acp/node_modules/.bin/codex login` without a CLI; `OPENAI_API_KEY` / `CODEX_API_KEY` are ignored, and the phone cannot sign in), then run `node src/index.mjs add-codex` and restart the bridge. Never uses `npx`.
   * The adapter runs the Codex it bundles and shares `~/.codex` (login, config, sessions) with the CLI; set `"env": {"CODEX_PATH": "/path/to/codex"}` on the entry to run the installed one instead.
-  * Uses Codex's own approval modes (Read-only, Workspace access, Auto review, Full access) instead of Turbo. Supports mid-turn steering, subagents, Phone Use, and resuming the CLI's interactive sessions.
+  * Uses Codex's own approval modes (Read-only, Workspace access, Auto review, Full access) instead of Turbo. Supports mid-turn steering, subagents, and Phone Use. Lists and resumes Codex's interactive conversations (CLI, app); `codex exec` runs are not listed. Model, effort and mode reset to Codex's defaults when a conversation is reloaded.
 
 ### Platform Support Matrix
 
