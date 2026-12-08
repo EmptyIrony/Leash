@@ -14,8 +14,8 @@
 // hand_over and finish; see teamExtension). A hand-over an agent asks for happens when its turn ends, with the note it
 // gave, so it needs no second turn for the note. After autoLimit automatic hand-overs in a row (none of yours in
 // between: a message, a hand-over, an approval) the next one waits for your approval, so two agents cannot bounce a
-// thread between them for ever. A turn that ends without passing the thread on while nobody is driving it (it moved on
-// its own, or a schedule started it) waits for you.
+// thread between them for ever. A turn that ends without passing the thread on while nobody is driving it (you gave
+// it work and left it, it moved on its own, or a schedule started it; not while you talk in it) waits for you.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -271,11 +271,12 @@ export class Team {
     if (!sessionId && !words) throw new RpcError(-32602, 'text required');
     let sid = sessionId, dir = cwd, tools = false;
     if (sid) {
+      // a conversation you had already: the team tools come with its next load (this one, when it is not open yet)
+      this.#grant(agent, sid);
       const s = await h.ensureLoaded(sid, cwd);
       dir = s.cwd;
       title = title || s.title;
-      // a conversation you had already: the team tools come with its next load
-      this.#grant(agent, sid);
+      tools = !!h.extensions?.serves(h.id, sid, TEAM_SERVER);
     } else {
       dir = dir || h.home;
       const r = await h.newSession(this.client, { cwd: dir, teamThread: true });
@@ -287,7 +288,8 @@ export class Team {
     const t = { id: crypto.randomBytes(6).toString('hex'), title: clip(title || firstLine(words, 60) || 'Untitled', 120), createdAt: now, updatedAt: now,
       holder: agent, usual: agent, from: null, heldSince: now, borrowedFrom: null, handoff: null, error: null,
       sessions: { [agent]: sid }, cwds: { [agent]: dir }, participants: [agent], retired: [], step: words ? firstLine(words) : '', doneAt: null, entries: [],
-      auto: 0, unattended: !!schedule, waiting: null, approval: null, next: null,
+      // given work and left to it: a turn that ends without passing it on waits for you
+      auto: 0, unattended: !!words, waiting: null, approval: null, next: null,
       ...(schedule ? { schedule } : {}) };
     this.threads.set(t.id, t);
     this.#index(t);
@@ -505,7 +507,9 @@ export class Team {
     t.step = question ? firstLine(question) : 'Picking up';
     t.undo = null;
     const sameComputer = !from || (!this.hubs.get(from)?.remote && !h.remote);
-    const tools = !!h.extensions?.names(h.id, t.sessions[to]).includes(TEAM_SERVER);
+    // a conversation that is open now has the tools only if it was opened with them; one that is not opens with them
+    const sid = t.sessions[to];
+    const tools = !!h.extensions?.names(h.id, sid).includes(TEAM_SERVER) && (!h.sessions.get(sid)?.loaded || h.extensions.serves(h.id, sid, TEAM_SERVER));
     this.#prompt(t, to, packet({ title: t.title, from: from && this.#label(from), note, question, back, sameComputer, self: from === to, auto, tools }));
     this.#changed(t);
   }

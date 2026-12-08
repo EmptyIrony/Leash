@@ -39,14 +39,15 @@ class Client {
   close() { this.ws.close(); }
 }
 
-async function setup({ teamFile = null } = {}) {
+async function setup({ teamFile = null, agyRemote = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-team-auto-'));
   fs.mkdirSync(path.join(home, 'game'));
   let router;
   const extensions = new ExtensionHost({ extensions: [teamExtension(() => router.team)], stateDir: path.join(home, '.leash'), log: () => {} });
-  const mk = (id, label) => new Hub({ id, label, agentCommand: process.execPath, agentArgs: [path.join(here, 'mock-agent.mjs')], log: () => {}, home,
-    agentEnv: { ...process.env, MOCK_MCP_ACP: '', MOCK_SYSPROMPT: '' }, extensions, locks: false });
-  const claude = mk('claude', 'Claude Code'), agy = mk('agy', 'Antigravity');
+  // agyRemote: Antigravity stands for an agent on another computer, which takes the team tools over ACP (MCP over ACP)
+  const mk = (id, label, remote = false) => new Hub({ id, label, agentCommand: process.execPath, agentArgs: [path.join(here, 'mock-agent.mjs')], log: () => {}, home,
+    agentEnv: { ...process.env, MOCK_MCP_ACP: remote ? '1' : '', MOCK_SYSPROMPT: '' }, extensions, locks: false, remote });
+  const claude = mk('claude', 'Claude Code'), agy = mk('agy', 'Antigravity', agyRemote);
   router = new Router({ hubs: [claude, agy], teamFile });
   const server = createServer({ hub: router, token: TOKEN, log: () => {} });
   const srv = await server.listen('127.0.0.1', 0);
@@ -222,6 +223,45 @@ test('a hand-over that waits for you is kept across restarts; the limit too', as
     assert.equal(thread(b, id).approval.note, 'kept note');
     // the old conversations get the team tools when they load next
     assert.deepEqual(t.extensions.names('claude', thread(b, id).sessions.claude), ['team']);
+  } finally { await t.done(); }
+});
+
+test('an agent on another computer: the first hand-over to it waits for its folder, then it passes the thread back over ACP, and the folder is remembered', async () => {
+  const t = await setup({ agyRemote: true });
+  try {
+    const there = path.join(t.home, 'remote-game');
+    fs.mkdirSync(there);
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Far', text: pass({ to: 'agy', note: 'pushed branch menu', question: pass({ to: 'claude', note: 'reviewed', question: 'thanks' }) }) });
+    let b = await t.c.board(x => thread(x, th.id)?.approval);
+    assert.equal(thread(b, th.id).approval.reason, 'folder');
+    assert.equal(thread(b, th.id).holder, 'claude');
+    await assert.rejects(t.c.call('team/approve', { threadId: th.id }), e => e.code === -32047);
+    await t.c.call('team/approve', { threadId: th.id, cwd: there });
+    // Antigravity takes it in that folder, and passes it back with its own tool call over ACP
+    b = await t.c.board(x => { const y = thread(x, th.id); return y?.holder === 'claude' && y.entries.some(e => e.kind === 'handoff' && e.from === 'agy'); });
+    const x = thread(b, th.id);
+    assert.equal(x.cwds.agy, there);
+    assert.equal(x.auto, 1, 'the approved one does not count, the one back does');
+    assert.match(t.userTexts(t.agy, x.sessions.agy).at(-1), /works on another computer: fetch the branch/);
+    assert.deepEqual(t.extensions.names('agy', x.sessions.agy), ['team']);
+    // a new thread in the same folder: the folder there is known now, so no approval
+    const { thread: th2 } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Far 2', text: pass({ to: 'agy', note: 'n' }) });
+    b = await t.c.board(y => thread(y, th2.id)?.holder === 'agy' && thread(y, th2.id).sessions.agy);
+    assert.equal(thread(b, th2.id).approval, null);
+    assert.equal(thread(b, th2.id).cwds.agy, there);
+  } finally { await t.done(); }
+});
+
+test('given work and left to it, an agent that ends its turn without passing it on waits for you; talking in the thread does not', async () => {
+  const t = await setup();
+  try {
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Plain', text: 'Look at the menu' });
+    let b = await t.c.board(x => thread(x, th.id)?.waiting);
+    assert.equal(thread(b, th.id).holder, 'claude');
+    assert.equal(t.router.team.board().threads.length, 1);
+    await t.c.call('team/send', { threadId: th.id, text: 'And the footer' });
+    b = await t.c.board(x => thread(x, th.id)?.entries.filter(e => e.kind === 'agent').length === 2);
+    assert.equal(thread(b, th.id).waiting, false);
   } finally { await t.done(); }
 });
 

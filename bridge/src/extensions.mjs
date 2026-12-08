@@ -194,6 +194,12 @@ export class ExtensionHost {
     return true;
   }
 
+  /** Whether a conversation that is open now was given this extension's server (a granted one gets it on its next load). */
+  serves(hubId, sessionId, name) {
+    for (const e of this.servers.values()) if (e.hubId === hubId && e.sessionId === sessionId && e.ext.name === name) return true;
+    return false;
+  }
+
   names(hubId, sessionId) { return Object.keys(this.state[hubId]?.[sessionId] ?? {}).filter(n => this.extensions.has(n)); }
 
   owns(serverId) { return this.servers.has(serverId); }
