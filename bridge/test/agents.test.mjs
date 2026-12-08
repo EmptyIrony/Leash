@@ -7,8 +7,8 @@ import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
-import { planAgents, systemDeps, materialize, findClaudeAdapter, quotaSupport, lockSupport, diagnose, formatDiagnosis, detectedEntries, defaultAgyEntry } from '../src/agents.mjs';
-import { claudeAgentConfig, loadConfig, localClaudeEntry } from '../src/config.mjs';
+import { planAgents, systemDeps, materialize, findClaudeAdapter, findCodexAdapter, quotaSupport, lockSupport, diagnose, formatDiagnosis, detectedEntries, defaultAgyEntry } from '../src/agents.mjs';
+import { claudeAgentConfig, loadConfig, localClaudeEntry, localCodexEntry } from '../src/config.mjs';
 import { Hub } from '../src/hub.mjs';
 import { Router } from '../src/router.mjs';
 
@@ -29,7 +29,7 @@ test('no agents in config: only agy exists -> only agy, no claude entry and no b
   assert.equal(plan.explicit, false);
   assert.deepEqual(ids(plan), ['agy']);
   assert.equal(plan.agents[0].command, '/usr/bin/agy');
-  assert.deepEqual(plan.absent.map(a => a.id), ['claude']);
+  assert.deepEqual(plan.absent.map(a => a.id), ['claude', 'codex']);
 });
 
 test('agy args: --app-data-dir antigravity only when the desktop data dir exists', () => {
@@ -86,6 +86,35 @@ test('claude adapter search order: env dir, ~/.leash/claude-acp, next to the bri
   assert.deepEqual(findClaudeAdapter(machine({ cmds: { 'claude-agent-acp': '/usr/local/bin/claude-agent-acp' } })), { kind: 'bin', path: '/usr/local/bin/claude-agent-acp', version: null });
   assert.equal(findClaudeAdapter(machine({ cmds: { npx: '/usr/bin/npx' } })), null);
   assert.equal(materialize(localClaudeEntry(), machine()).command, null);
+});
+
+const CODEX = '/home/u/.leash/codex-acp/node_modules/@agentclientprotocol/codex-acp/dist/index.js';
+
+test('local Codex: detected from ~/.leash/codex-acp, run with this node, on the ChatGPT login, no Turbo', () => {
+  const plan = planAgents({}, machine({ cmds: { agy: '/usr/bin/agy' }, files: [CODEX] }));
+  assert.deepEqual(ids(plan), ['agy', 'codex']);
+  const c = plan.agents[1].def;
+  assert.equal(c.label, 'Codex');
+  assert.equal(c.command, process.execPath);
+  assert.deepEqual(c.args, [CODEX]);
+  assert.deepEqual(c.envUnset, ['OPENAI_API_KEY', 'CODEX_API_KEY']);
+  assert.equal(c.env.NO_BROWSER, '1');
+  assert.equal(c.turbo, false);
+  assert.equal(c.helper, undefined);
+  assert.deepEqual(detectedEntries(plan).at(-1), localCodexEntry());
+  // an entry's own env wins (CODEX_PATH: the host's Codex instead of the bundled one)
+  assert.equal(materialize({ ...localCodexEntry(), env: { CODEX_PATH: '/opt/codex' } }, machine({ files: [CODEX] })).env.CODEX_PATH, '/opt/codex');
+});
+
+test('local Codex: search order and install hint; never npx', () => {
+  const rel = 'node_modules/@agentclientprotocol/codex-acp/dist/index.js';
+  assert.equal(findCodexAdapter(machine({ env: { LEASH_CODEX_ACP_DIR: '/e' }, files: ['/e/' + rel, CODEX] })).path, '/e/' + rel);
+  assert.equal(findCodexAdapter(machine({ files: ['/opt/leash/bridge/' + rel] })).path, '/opt/leash/bridge/' + rel);
+  assert.deepEqual(findCodexAdapter(machine({ cmds: { 'codex-acp': '/usr/local/bin/codex-acp' } })), { kind: 'bin', path: '/usr/local/bin/codex-acp', version: null });
+  assert.equal(findCodexAdapter(machine({ cmds: { npx: '/usr/bin/npx', codex: '/usr/bin/codex' } })), null);
+  const plan = planAgents({ agents: [localCodexEntry()] }, machine());
+  assert.equal(plan.agents[0].ok, false);
+  assert.match(plan.agents[0].hint, /npm install --prefix ".*codex-acp" @agentclientprotocol\/codex-acp/);
 });
 
 test('claudeAgentConfig: the saved remote setup is unchanged; a fresh one carries no personal defaults', () => {

@@ -8,6 +8,7 @@ import { findCommand } from './platform.mjs';
 export const CONFIG_DIR = process.env.LEASH_HOME || path.join(os.homedir(), '.leash');
 export const CONFIG_PATH = path.join(CONFIG_DIR, 'config.json');
 export const CLAUDE_ADAPTER_PKG = '@agentclientprotocol/claude-agent-acp';
+export const CODEX_ADAPTER_PKG = '@agentclientprotocol/codex-acp';
 
 /**
  * Reads config.json (missing is fine). Fills in token / port / bind and, unless persist is false (doctor), writes them back.
@@ -31,6 +32,14 @@ export function loadConfig(dir = CONFIG_DIR, { persist = true } = {}) {
 /** Claude Code on this machine: claude-agent-acp is found when the bridge starts (agents.mjs), so nothing machine-specific is saved. */
 export function localClaudeEntry() {
   return { id: 'claude', label: 'Claude Code', kind: 'claude-local', quota: 'helper', maxListed: 200 };
+}
+
+/**
+ * Codex on this machine: codex-acp (which runs its bundled Codex app server on the user's ChatGPT login) is found when the
+ * bridge starts. No Turbo: Codex has its own approval modes (Full access runs everything without asking).
+ */
+export function localCodexEntry() {
+  return { id: 'codex', label: 'Codex', kind: 'codex-local', turbo: false };
 }
 
 /**

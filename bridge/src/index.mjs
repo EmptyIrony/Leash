@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Leash bridge: exposes the coding agents on this computer (Antigravity "agy", Claude Code) to the Leash phone app.
+// Leash bridge: exposes the coding agents on this computer (Antigravity "agy", Claude Code, Codex) to the Leash phone app.
 //   node src/index.mjs            start the bridge
 //   node src/index.mjs doctor     check this machine (Node, agents, addresses, Bark); run this first on a new computer
 //   node src/index.mjs pair       print pairing info / QR code
@@ -9,7 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { loadConfig, saveConfig, tailscaleIPs, tailscaleDNSName, lanIPs, resolveCommand, bindHosts, CONFIG_DIR, CONFIG_PATH, claudeAgentConfig } from './config.mjs';
+import { loadConfig, saveConfig, tailscaleIPs, tailscaleDNSName, lanIPs, resolveCommand, bindHosts, CONFIG_DIR, CONFIG_PATH, claudeAgentConfig, localCodexEntry } from './config.mjs';
 import { systemDeps, planAgents, detectedEntries, defaultAgyEntry, materialize, quotaSupport, lockSupport, agyDataDir, diagnose, formatDiagnosis } from './agents.mjs';
 
 const ts = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
@@ -167,11 +167,24 @@ if (cmd === 'bark') {
   process.exit(ok ? 0 : 1);
 }
 if (cmd === 'remove-claude') { cfg.agents = agentList().filter(a => a.id !== 'claude'); saveConfig(cfg); console.log('removed'); process.exit(0); }
+if (cmd === 'add-codex') {
+  // node src/index.mjs add-codex    Codex on THIS computer (codex-acp, see README), after the agents already listed
+  const entry = localCodexEntry();
+  const before = agentList().filter(a => a.id !== 'codex');
+  cfg.agents = [...before, entry];
+  saveConfig(cfg);
+  console.log('codex agent written to', CONFIG_PATH, '\n' + JSON.stringify(entry, null, 2));
+  const p = planAgents(cfg, d).agents.find(a => a.id === 'codex');
+  if (!p.ok) console.log('\nNot usable yet: ' + p.hint);
+  console.log('Restart the bridge to pick it up.');
+  process.exit(0);
+}
+if (cmd === 'remove-codex') { cfg.agents = agentList().filter(a => a.id !== 'codex'); saveConfig(cfg); console.log('removed'); process.exit(0); }
 // Phone Use's operate tool: config.json "typesafe": {"key", "model"}, else TYPESAFE_API_KEY
 const { jevSettings } = await import('./jev.mjs');
 const jev = jevSettings(cfg);
 
-if (cmd !== 'serve') { console.error('usage: index.mjs [serve|doctor|pair|rotate|quota|bark [key|off|encrypt [key|off]]|add-claude [--fn f|prefix…] [--repo p --home h]|add-agy [command]|remove-claude]'); process.exit(2); }
+if (cmd !== 'serve') { console.error('usage: index.mjs [serve|doctor|pair|rotate|quota|bark [key|off|encrypt [key|off]]|add-claude [--fn f|prefix…] [--repo p --home h]|add-agy [command]|add-codex|remove-claude|remove-codex]'); process.exit(2); }
 
 // ---------------------------------------------------------------- serve
 // Heavy modules load only now, so doctor / pair still run on a machine where npm install has not.

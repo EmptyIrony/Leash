@@ -3,11 +3,11 @@
 [English](README.md)
 
 面向 **Antigravity（`agy`）** 与 **Claude Code** 的个人原生客户端（iPhone、Android 与 Mac）。
-手机通过 Tailscale 或局域网连接运行在电脑（macOS、Linux 或 Windows）上的轻量 **bridge**（Node.js 20+），由 bridge 驱动官方 `agy acp` 与 `claude-agent-acp`。所有请求仍走你本机的 CLI 与登录态，不会复制任何 OAuth Token。
+手机通过 Tailscale 或局域网连接运行在电脑（macOS、Linux 或 Windows）上的轻量 **bridge**（Node.js 20+），由 bridge 驱动官方 `agy acp`、`claude-agent-acp` 与 `codex-acp`。所有请求仍走你本机的 CLI 与登录态，不会复制任何 OAuth Token。
 
 ```
 iPhone (SwiftUI)    ─┐
-                     ├─ WebSocket + Bearer token（Tailscale / LAN）─▶  bridge (Node)  ─stdio JSON-RPC─▶  agy acp, claude-agent-acp
+                     ├─ WebSocket + Bearer token（Tailscale / LAN）─▶  bridge (Node)  ─stdio JSON-RPC─▶  agy acp, claude-agent-acp, codex-acp
 Android (Compose)   ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 ```
 
@@ -39,7 +39,7 @@ node src/index.mjs rotate     # 重置鉴权 token（需重新扫码配对）
 
 * **配置**：`~/.leash/config.json`（Windows 下为 `%USERPROFILE%\.leash\config.json`），保存 `port`、`token`、`bind` 及可选的 `agents`、`bark`、`quota`。
 * **网络**：`bind: "auto"` 自动监听 `127.0.0.1`、Tailscale（`100.x`）和局域网（`192.168.x`），不可用时回退 `0.0.0.0`。Windows 首次弹防火墙提示时请允许**专用网络（Private）**。
-* **自动检测与显式配置**：未配置 `agents` 时会自动检测 `agy` 与本地 Claude Code 适配器；执行 `add-agy`、`add-claude`、`remove-claude` 后会写入权威 `agents` 列表。
+* **自动检测与显式配置**：未配置 `agents` 时会自动检测 `agy` 与本地 Claude Code、Codex 适配器；执行 `add-agy`、`add-claude`、`add-codex`、`remove-claude`、`remove-codex` 后会写入权威 `agents` 列表。
 
 ### 后台自启
 
@@ -60,6 +60,10 @@ node src/index.mjs rotate     # 重置鉴权 token（需重新扫码配对）
   * **本机**：登录 `claude` CLI 后执行 `npm install --prefix ~/.leash/claude-acp @agentclientprotocol/claude-agent-acp` 并重启 bridge（或执行 `node src/index.mjs add-claude`），不使用 `npx`。
   * **远端（SSH / zsh）**：`node src/index.mjs add-claude --fn <zsh-fn> --repo <远端仓库路径> --home <远端家目录> [--code-mode]`（也可用 `ssh -T user@host` 替代 `--fn`），通过远端 `bridge/remote/helper.mjs` 提供文件读写、`/btw` 与额度查询（`claude -p /usage`）。
   * 支持回合中注入（steering）、子 Agent（subagents）、`/btw <问题>` 无痕旁白提问，以及他端忙碌锁（Linux PID namespace）。
+* **Codex**：
+  * **本机**：执行 `npm install --prefix ~/.leash/codex-acp @agentclientprotocol/codex-acp`，用 `codex login` 登录一次（ChatGPT 账号；忽略 `OPENAI_API_KEY` / `CODEX_API_KEY`），再执行 `node src/index.mjs add-codex` 并重启 bridge，不使用 `npx`。
+  * 适配器运行它自带的 Codex，与 CLI 共用 `~/.codex`（登录、配置、会话）；如需改用已安装的 Codex，在该条目上设置 `"env": {"CODEX_PATH": "/path/to/codex"}`。
+  * 使用 Codex 自己的审批模式（只读、工作区写入、自动审查、完全访问），不提供 Turbo。支持回合中注入、子 Agent、Phone Use，以及续接 CLI 的交互式会话。
 
 ### 平台功能矩阵
 

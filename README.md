@@ -39,7 +39,7 @@ node src/index.mjs rotate     # rotate auth token (requires re-pairing)
 
 * **Config**: `~/.leash/config.json` (`%USERPROFILE%\.leash\config.json` on Windows) stores `port`, `token`, `bind`, optional `agents`, `bark`, and `quota`.
 * **Networking**: `bind: "auto"` listens on `127.0.0.1`, Tailscale (`100.x`), and LAN (`192.168.x`) addresses (falling back to `0.0.0.0`). On Windows, allow Node.js on **Private** networks when Windows Firewall prompts.
-* **Auto-detection vs. explicit config**: Without `agents` in `config.json`, the bridge auto-detects `agy` and a local Claude Code adapter. Running `add-agy`, `add-claude`, or `remove-claude` writes an authoritative `agents` list.
+* **Auto-detection vs. explicit config**: Without `agents` in `config.json`, the bridge auto-detects `agy` and local Claude Code and Codex adapters. Running `add-agy`, `add-claude`, `add-codex`, `remove-claude`, or `remove-codex` writes an authoritative `agents` list.
 
 ### Background Autostart
 
@@ -60,6 +60,10 @@ node src/index.mjs rotate     # rotate auth token (requires re-pairing)
   * **Local**: Install `@agentclientprotocol/claude-agent-acp` into `~/.leash/claude-acp` (`npm install --prefix ~/.leash/claude-acp @agentclientprotocol/claude-agent-acp`) with `claude` CLI logged in, then restart the bridge (or run `node src/index.mjs add-claude`). Never uses `npx`.
   * **Remote (SSH / zsh)**: `node src/index.mjs add-claude --fn <zsh-fn> --repo <remote-leash-path> --home <remote-home> [--code-mode]` (or pass `ssh -T user@host` instead of `--fn`). Uses `bridge/remote/helper.mjs` for browsing, uploads, `/btw`, and quota (`claude -p /usage`).
   * Supports ACP mid-turn steering, subagents, `/btw <question>` (throwaway fork), and external session busy locks (Linux PID namespace).
+* **Codex**:
+  * **Local**: Install `@agentclientprotocol/codex-acp` into `~/.leash/codex-acp` (`npm install --prefix ~/.leash/codex-acp @agentclientprotocol/codex-acp`), sign in once with `codex login` (ChatGPT account; `OPENAI_API_KEY` / `CODEX_API_KEY` are ignored), then run `node src/index.mjs add-codex` and restart the bridge. Never uses `npx`.
+  * The adapter runs the Codex it bundles and shares `~/.codex` (login, config, sessions) with the CLI; set `"env": {"CODEX_PATH": "/path/to/codex"}` on the entry to run the installed one instead.
+  * Uses Codex's own approval modes (Read-only, Workspace access, Auto review, Full access) instead of Turbo. Supports mid-turn steering, subagents, Phone Use, and resuming the CLI's interactive sessions.
 
 ### Platform Support Matrix
 

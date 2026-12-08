@@ -1,6 +1,6 @@
 // Which agents can this machine run? Detection, the plan the bridge starts from, and the data behind "doctor".
 // Explicit config ("agents" in config.json) is authoritative; without it the bridge starts whatever it detects
-// (Antigravity "agy", a local Claude Code ACP adapter). Nothing here installs anything.
+// (Antigravity "agy", local Claude Code and Codex ACP adapters). Nothing here installs anything.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findCommand, pathApi, spawnSpec, shellSpec } from './platform.mjs';
 import { hasNodeSqlite } from './agylock.mjs';
-import { CONFIG_PATH, CLAUDE_ADAPTER_PKG, localClaudeEntry } from './config.mjs';
+import { CONFIG_PATH, CLAUDE_ADAPTER_PKG, CODEX_ADAPTER_PKG, localClaudeEntry, localCodexEntry } from './config.mjs';
 
 const BRIDGE_DIR = fileURLToPath(new URL('..', import.meta.url));
 
@@ -34,37 +34,51 @@ export function defaultAgyEntry(d) {
   return { id: 'agy', label: 'Antigravity', command: 'agy', args, quota: 'statusline' };
 }
 
+/** An npm-installed ACP adapter: under $<envDir>, ~/.leash/<dir>, next to the bridge, or its global command. Never npx. */
+function findAdapter(d, { pkg, envDir, dir, bin }) {
+  const api = pathApi(d.platform);
+  const rel = [...pkg.split('/'), 'dist', 'index.js'];
+  const roots = [d.env[envDir], api.join(d.home, '.leash', dir), d.bridgeDir].filter(Boolean);
+  for (const r of roots) {
+    const js = api.join(r, 'node_modules', ...rel);
+    if (d.exists(js)) return { kind: 'node', path: js, version: d.readJson(api.join(r, 'node_modules', ...pkg.split('/'), 'package.json'))?.version ?? null };
+  }
+  const found = d.find(bin);
+  return found ? { kind: 'bin', path: found, version: null } : null;
+}
+
 /**
  * Where a local claude-agent-acp lives: $LEASH_CLAUDE_ACP_DIR or ~/.leash/claude-acp (what the README installs), next to
  * the bridge (bridge/node_modules), or a global "claude-agent-acp" command. Never npx: nothing is downloaded behind your back.
  */
-export function findClaudeAdapter(d) {
-  const api = pathApi(d.platform);
-  const rel = [...CLAUDE_ADAPTER_PKG.split('/'), 'dist', 'index.js'];
-  const roots = [d.env.LEASH_CLAUDE_ACP_DIR, api.join(d.home, '.leash', 'claude-acp'), d.bridgeDir].filter(Boolean);
-  for (const r of roots) {
-    const js = api.join(r, 'node_modules', ...rel);
-    if (d.exists(js)) return { kind: 'node', path: js, version: d.readJson(api.join(r, 'node_modules', ...CLAUDE_ADAPTER_PKG.split('/'), 'package.json'))?.version ?? null };
-  }
-  const bin = d.find('claude-agent-acp');
-  return bin ? { kind: 'bin', path: bin, version: null } : null;
-}
+export const findClaudeAdapter = d => findAdapter(d, { pkg: CLAUDE_ADAPTER_PKG, envDir: 'LEASH_CLAUDE_ACP_DIR', dir: 'claude-acp', bin: 'claude-agent-acp' });
 
-/** Fill in what a "claude-local" entry leaves out (adapter location, local helper, env); other entries pass through. */
+/** Where a local codex-acp lives: $LEASH_CODEX_ACP_DIR, ~/.leash/codex-acp, next to the bridge, or a global "codex-acp". */
+export const findCodexAdapter = d => findAdapter(d, { pkg: CODEX_ADAPTER_PKG, envDir: 'LEASH_CODEX_ACP_DIR', dir: 'codex-acp', bin: 'codex-acp' });
+
+const adapterRun = adapter => !adapter ? { command: null, args: [] } : adapter.kind === 'node' ? { command: process.execPath, args: [adapter.path] } : { command: adapter.path, args: [] };
+
+/** Fill in what a "claude-local" / "codex-local" entry leaves out (adapter location, local helper, env); other entries pass through. */
 export function materialize(entry, d) {
+  if (entry.kind === 'codex-local') {
+    const adapter = findCodexAdapter(d);
+    // the ChatGPT login (~/.codex/auth.json), not an API key from the environment; no browser sign-in from a phone.
+    // The adapter runs the Codex it bundles; "env": {"CODEX_PATH": …} in the entry picks another one.
+    return { home: d.home, env: { NO_BROWSER: '1' }, envUnset: ['OPENAI_API_KEY', 'CODEX_API_KEY'], ...adapterRun(adapter), ...entry, adapter };
+  }
   if (entry.kind !== 'claude-local') return entry;
   const adapter = findClaudeAdapter(d);
   const claude = d.find('claude');
   const base = { home: d.home, helper: [process.execPath, pathApi(d.platform).join(d.bridgeDir, 'remote', 'helper.mjs')],
     env: claude ? { CLAUDE_CODE_EXECUTABLE: claude } : {}, envUnset: ['ANTHROPIC_API_KEY'] };   // the subscription login, not an API key from the environment
-  const run = !adapter ? { command: null, args: [] } : adapter.kind === 'node' ? { command: process.execPath, args: [adapter.path] } : { command: adapter.path, args: [] };
-  return { ...base, ...run, ...entry, adapter, claudeCli: claude };
+  return { ...base, ...adapterRun(adapter), ...entry, adapter, claudeCli: claude };
 }
 
 const AGY_HINT = 'agy not found: install the Antigravity CLI and open a new terminal so PATH is refreshed, or set "command" to its full path';
 export function installHint(entry, d) {
   const dir = pathApi(d.platform).join(d.home, '.leash', 'claude-acp');
   if (entry.kind === 'claude-local') return 'Claude Code adapter not found: npm install --prefix "' + dir + '" ' + CLAUDE_ADAPTER_PKG + ' (needs the claude CLI, logged in); the bridge finds it on its next start';
+  if (entry.kind === 'codex-local') return 'Codex adapter not found: npm install --prefix "' + pathApi(d.platform).join(d.home, '.leash', 'codex-acp') + '" ' + CODEX_ADAPTER_PKG + ' (signs in with your Codex login: run codex login once); the bridge finds it on its next start';
   if (entry.id === 'agy' || /^agy(\.|$)/i.test(path.basename(String(entry.command ?? '')))) return AGY_HINT;
   return 'command "' + entry.command + '" not found: fix "command" of agent "' + entry.id + '" in ' + d.configPath;
 }
@@ -72,7 +86,7 @@ export function installHint(entry, d) {
 /**
  * What the bridge starts. Returns {explicit, agents: [{id, label, def, command, ok, hint, source}], absent}.
  *  - agents in config: all of them, in order; a missing command is reported as unavailable, never dropped
- *  - no agents in config: only what is detected (agy, local Claude Code); none found -> one unavailable agy so the bridge
+ *  - no agents in config: only what is detected (agy, local Claude Code, local Codex); none found -> one unavailable agy so the bridge
  *    still runs and the phone shows why
  * LEASH_AGENT_CMD / LEASH_AGENT_ARGS replace the first agent's command (tests, single-agent debugging).
  */
@@ -91,7 +105,7 @@ export function planAgents(cfg, d = systemDeps()) {
     explicit = true;
   }
   if (explicit) return { explicit, agents: defs.map(a => probe(a, 'config')), absent: [] };
-  const found = [probe(defaultAgyEntry(d), 'detected'), probe(localClaudeEntry(), 'detected')];
+  const found = [probe(defaultAgyEntry(d), 'detected'), probe(localClaudeEntry(), 'detected'), probe(localCodexEntry(), 'detected')];
   const ok = found.filter(a => a.ok);
   if (ok.length) return { explicit, agents: ok, absent: found.filter(a => !a.ok) };
   const [agy, claude] = found;
@@ -144,7 +158,7 @@ export async function diagnose(cfg, d = systemDeps(), { net, bark, configExists,
   const agents = [];
   for (const a of plan.agents) {
     let version = null;
-    if (a.ok && a.def.kind === 'claude-local') version = a.def.adapter?.version ?? null;
+    if (a.ok && (a.def.kind === 'claude-local' || a.def.kind === 'codex-local')) version = a.def.adapter?.version ?? null;
     else if (a.ok && !a.def.helper) version = (await probeVersion(a.command, ['--version'], d)).out ?? null;
     agents.push({ id: a.id, label: a.label, ok: a.ok, command: a.command, args: a.def.args ?? [], version, source: a.source, hint: a.hint, fallback: a.source === 'default',
       remote: !!a.def.helper && a.def.kind !== 'claude-local', note: a.def.kind === 'claude-local' && a.ok && !a.def.claudeCli ? 'claude CLI not found: the adapter needs it (install Claude Code and log in)' : null });
