@@ -61,7 +61,7 @@ struct ChatView: View {
     // Split into small pieces so the type checker stays fast.
     var body: some View {
         lifecycle(folderActions(chrome(scrollArea)))
-            .pastesAttachments(active: composerFocused && composerEnabled && !isShell && !isBtw) { takePasted($0) }
+            .composerKeys(focused: composerFocused && composerEnabled, pastes: !isShell && !isBtw) { takePasted($0) }
     }
 
     fileprivate static let bottomAnchorID = "chat-bottom-anchor"
@@ -702,7 +702,7 @@ struct ChatView: View {
                     .textInputAutocapitalization(isShell ? .never : .sentences)
                     .keyboardType(isShell ? .asciiCapable : .default)
                     #else
-                    // Return sends, Option-Return starts a new line (as in Messages). onSubmit, not a key press: an
+                    // Return sends, Shift- or Option-Return starts a new line (composerKeys). onSubmit, not a key press: an
                     // input method uses Return to confirm what is being composed, and that must not send
                     .textFieldStyle(.plain)
                     .onSubmit { send(); composerFocused = true }

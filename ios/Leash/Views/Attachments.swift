@@ -154,12 +154,16 @@ extension ImageTools {
     }
 }
 
+// MARK: - Composer keys (Mac)
+
 extension View {
-    /// ⌘V while `active` (the composer has focus) hands a clipboard holding files or a picture to `take` instead of
-    /// pasting it as text. Mac only: there the text field's own editor answers Paste before any SwiftUI handler.
-    func pastesAttachments(active: Bool, take: @escaping (PastedAttachment) -> Void) -> some View {
+    /// Keys the Mac composer takes before its text field does, while `focused` (it has focus):
+    /// * ⇧Return starts a new line (Return sends; ⌥Return already makes a new line);
+    /// * ⌘V with files or a picture on the clipboard hands them to `take` instead of pasting them as text (only when
+    ///   `pastes`). There the field editor answers Paste before any SwiftUI handler would.
+    func composerKeys(focused: Bool, pastes: Bool, take: @escaping (PastedAttachment) -> Void) -> some View {
         #if os(macOS)
-        return background { PasteAttachmentMonitor(active: active, take: take).frame(width: 0, height: 0) }
+        return background { ComposerKeyMonitor(focused: focused, pastes: pastes, take: take).frame(width: 0, height: 0) }
         #else
         return self
         #endif
@@ -167,10 +171,11 @@ extension View {
 }
 
 #if os(macOS)
-/// Watches the window's key presses for ⌘V (a local event monitor sees them before the Edit menu and the field
-/// editor do) and takes the ones that carry an attachment; any other paste goes on as usual.
-private struct PasteAttachmentMonitor: NSViewRepresentable {
-    var active: Bool
+/// Watches the window's key presses (a local event monitor sees them before the Edit menu, the input method and the
+/// field editor do) and takes the composer's own; every other key goes on as usual.
+private struct ComposerKeyMonitor: NSViewRepresentable {
+    var focused: Bool
+    var pastes: Bool
     var take: (PastedAttachment) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -183,7 +188,8 @@ private struct PasteAttachmentMonitor: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSView, context: Context) {
-        context.coordinator.active = active
+        context.coordinator.focused = focused
+        context.coordinator.pastes = pastes
         context.coordinator.take = take
     }
 
@@ -191,7 +197,8 @@ private struct PasteAttachmentMonitor: NSViewRepresentable {
 
     @MainActor final class Coordinator {
         weak var view: NSView?
-        var active = false
+        var focused = false
+        var pastes = false
         var take: (PastedAttachment) -> Void = { _ in }
         private var monitor: Any?
 
@@ -209,13 +216,23 @@ private struct PasteAttachmentMonitor: NSViewRepresentable {
         }
 
         private func handle(_ event: NSEvent) -> Bool {
-            // only this chat's window (several can be open), and plain ⌘V (not ⌥⇧⌘V, Paste and Match Style)
-            guard active, let window = view?.window, event.window === window,
-                  event.modifierFlags.intersection([.command, .option, .shift, .control]) == .command,   // Caps Lock doesn't count
-                  event.charactersIgnoringModifiers?.lowercased() == "v",
-                  let pasted = PastedAttachment.read(.general) else { return false }
-            take(pasted)
-            return true
+            // only this chat's window (several can be open)
+            guard focused, let window = view?.window, event.window === window else { return false }
+            let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])   // Caps Lock doesn't count
+            // ⇧Return (or ⇧Enter on a keypad): a new line where the cursor is, undoable, as ⌥Return does. Not while an
+            // input method is composing: there Return belongs to it
+            if modifiers == .shift, event.keyCode == 36 || event.keyCode == 76 {
+                guard let editor = window.firstResponder as? NSTextView, !editor.hasMarkedText() else { return false }
+                editor.insertNewlineIgnoringFieldEditor(nil)
+                return true
+            }
+            // plain ⌘V (not ⌥⇧⌘V, Paste and Match Style)
+            if pastes, modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "v",
+               let pasted = PastedAttachment.read(.general) {
+                take(pasted)
+                return true
+            }
+            return false
         }
     }
 
