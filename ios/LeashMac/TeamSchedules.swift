@@ -76,9 +76,9 @@ enum TeamRepeat: Hashable {
 
     var text: String {
         switch self {
-        case .everyDay: String(localized: "Every day")
-        case .weekdays: String(localized: "Weekdays")
-        case .weekends: String(localized: "Weekends")
+        case .everyDay: return String(localized: "Every day")
+        case .weekdays: return String(localized: "Weekdays")
+        case .weekends: return String(localized: "Weekends")
         case .custom(let d):
             let names = Calendar.current.shortWeekdaySymbols
             return d.compactMap { names.indices.contains($0) ? names[$0] : nil }.formatted(.list(type: .and, width: .narrow))
