@@ -469,7 +469,12 @@ final class AppModel {
     private func refreshPendingCounts() {
         let next = withPendingCounts(sessions)
         guard next != sessions else { return }
+        #if os(macOS)
+        // NSOutlineView leaves departing rows stuck on top of incoming rows when animated at the cap=5 boundary.
+        sessions = next
+        #else
         withAnimation(Motion.layout) { sessions = next }
+        #endif
     }
 
     private func withPendingCounts(_ list: [SessionSummary]) -> [SessionSummary] {
@@ -520,8 +525,12 @@ final class AppModel {
         var next = (all + kept).sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
         for i in next.indices where running.contains(next[i].id) { next[i].running = true }
         next = withPendingCounts(next)
-        // the first load just appears; later ones move rows to their new places
+        // the first load just appears; on iOS later ones move rows to their new places (macOS NSOutlineView overlaps rows under SwiftUI spring diffs)
+        #if os(macOS)
+        if next != sessions { sessions = next }
+        #else
         if sessions.isEmpty { sessions = next } else if next != sessions { withAnimation(Motion.layout) { sessions = next } }
+        #endif
         sessionsError = nil
     }
 

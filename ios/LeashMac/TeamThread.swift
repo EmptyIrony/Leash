@@ -9,8 +9,6 @@ import SwiftUI
 
 struct TeamThreadView: View {
     let threadID: String
-    /// True when hosted inside TeamView's split inspector (renders its own compact header instead of overriding window toolbar).
-    var isSplitInspector = false
 
     private enum ContentMode: Hashable {
         case timeline
@@ -40,51 +38,46 @@ struct TeamThreadView: View {
         Group {
             if let t = board.thread(threadID) {
                 VStack(spacing: 0) {
-                    if isSplitInspector {
-                        inspectorTitleRow(t, board)
-                    }
                     batonAndModeBar(t, board)
                     Divider()
                     contentBody(t, board)
                 }
                 .toolbar {
-                    if !isSplitInspector {
-                        if t.handoff != nil {
-                            ToolbarItem(placement: .primaryAction) {
-                                Button { act { try await team.cancelHandOver(t.id) } } label: {
-                                    Label("Stop Hand-Over", systemImage: "stop.circle")
-                                }
-                            }
-                        }
-                        if let holder = t.holder, !t.merged, let m = board.member(holder) {
-                            ToolbarItem(placement: .primaryAction) {
-                                Button { restarting = true } label: {
-                                    Label("Continue in New Conversation", systemImage: "plus.bubble")
-                                }
-                                .disabled(t.handoff != nil || (t.sessions[holder] == nil && !team.isSample))
-                                .help(Text("Continue in a fresh conversation of \(m.name)"))
-                                .popover(isPresented: $restarting, arrowEdge: .bottom) {
-                                    TeamHandoverPopover(thread: t, to: m, fromName: m.name, fresh: true) { q, _ in
-                                        try await team.handOver(t.id, to: holder, question: q, fresh: true)
-                                        restarting = false
-                                    } cancel: { restarting = false }
-                                }
-                            }
-                        }
+                    if t.handoff != nil {
                         ToolbarItem(placement: .primaryAction) {
-                            if t.merged {
-                                Button { act { try await team.reopen(t.id) } } label: {
-                                    Label("Reopen", systemImage: "arrow.uturn.backward.circle")
-                                }
-                                .help(Text("Put the thread back on the board"))
-                            } else {
-                                Button {
-                                    if t.running || t.handoff != nil { confirmDone = true } else { act { try await team.markDone(t.id) } }
-                                } label: {
-                                    Label("Mark as Done", systemImage: "checkmark.circle")
-                                }
-                                .help(Text("Mark as Done"))
+                            Button { act { try await team.cancelHandOver(t.id) } } label: {
+                                Label("Stop Hand-Over", systemImage: "stop.circle")
                             }
+                        }
+                    }
+                    if let holder = t.holder, !t.merged, let m = board.member(holder) {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button { restarting = true } label: {
+                                Label("Continue in New Conversation", systemImage: "plus.bubble")
+                            }
+                            .disabled(t.handoff != nil || (t.sessions[holder] == nil && !team.isSample))
+                            .help(Text("Continue in a fresh conversation of \(m.name)"))
+                            .popover(isPresented: $restarting, arrowEdge: .bottom) {
+                                TeamHandoverPopover(thread: t, to: m, fromName: m.name, fresh: true) { q, _ in
+                                    try await team.handOver(t.id, to: holder, question: q, fresh: true)
+                                    restarting = false
+                                } cancel: { restarting = false }
+                            }
+                        }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        if t.merged {
+                            Button { act { try await team.reopen(t.id) } } label: {
+                                Label("Reopen", systemImage: "arrow.uturn.backward.circle")
+                            }
+                            .help(Text("Put the thread back on the board"))
+                        } else {
+                            Button {
+                                if t.running || t.handoff != nil { confirmDone = true } else { act { try await team.markDone(t.id) } }
+                            } label: {
+                                Label("Mark as Done", systemImage: "checkmark.circle")
+                            }
+                            .help(Text("Mark as Done"))
                         }
                     }
                 }
@@ -106,100 +99,11 @@ struct TeamThreadView: View {
                     }
                 }
             } else {
-                VStack(spacing: 12) {
-                    if isSplitInspector {
-                        HStack {
-                            Spacer()
-                            Button { navigation.closeThread() } label: { Image(systemName: "xmark") }
-                                .buttonStyle(.plain)
-                                .padding(12)
-                        }
-                    }
-                    Spacer()
-                    ContentUnavailableView("Thread Not Found", systemImage: "questionmark.bubble")
-                    Spacer()
-                }
+                ContentUnavailableView("Thread Not Found", systemImage: "questionmark.bubble")
             }
         }
-        .background { if !isSplitInspector { SpaceBackground() } }
         .onAppear { team.appeared() }
         .onDisappear { team.disappeared() }
-    }
-
-    // MARK: - Inspector Title Row (single compact line inside native .inspector column)
-
-    private func inspectorTitleRow(_ t: TeamThread, _ b: TeamBoard) -> some View {
-        HStack(spacing: 8) {
-            if let ref = t.ref {
-                Text(verbatim: ref)
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.textTertiary)
-            }
-            Text(verbatim: t.title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            Spacer(minLength: 6)
-            if t.handoff != nil {
-                Button("Stop") { act { try await team.cancelHandOver(t.id) } }
-                    .buttonStyle(.borderless)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Theme.danger)
-            }
-            Menu {
-                if let holder = t.holder, !t.merged, let m = b.member(holder) {
-                    Button("Continue in New Conversation", systemImage: "plus.bubble") { restarting = true }
-                        .disabled(t.handoff != nil || (t.sessions[holder] == nil && !team.isSample))
-                }
-                if t.merged {
-                    Button("Reopen", systemImage: "arrow.uturn.backward.circle") { act { try await team.reopen(t.id) } }
-                } else {
-                    Button("Mark as Done", systemImage: "checkmark.circle") {
-                        if t.running || t.handoff != nil { confirmDone = true } else { act { try await team.markDone(t.id) } }
-                    }
-                }
-                if case .session(_, let sid) = mode {
-                    Divider()
-                    Button("Open Standalone Conversation", systemImage: "arrow.up.right.square") {
-                        navigation.selection = sid
-                    }
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.callout)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .popover(isPresented: $restarting, arrowEdge: .bottom) {
-                if let holder = t.holder, let m = b.member(holder) {
-                    TeamHandoverPopover(thread: t, to: m, fromName: m.name, fresh: true) { q, _ in
-                        try await team.handOver(t.id, to: holder, question: q, fresh: true)
-                        restarting = false
-                    } cancel: { restarting = false }
-                }
-            }
-
-            Button { navigation.expandThread = true } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            .buttonStyle(.borderless)
-            .help(Text("Expand thread"))
-
-            Button { navigation.closeThread() } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            .buttonStyle(.borderless)
-            .help(Text("Close inspector (Esc)"))
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
     }
 
     // MARK: - Unified Baton + Live Session Bar
@@ -233,7 +137,7 @@ struct TeamThreadView: View {
                         Menu {
                             ForEach(b.members.filter { $0.id != t.holder }) { m in
                                 Button { beginHandOver(to: m.id, thread: t, board: b) } label: {
-                                    if t.usual == m.id { Text("\(m.name) (usual)") } else { Text(verbatim: m.name) }
+                                    Text(verbatim: handOverOptionLabel(m, thread: t, board: b))
                                 }
                             }
                         } label: {
@@ -288,6 +192,18 @@ struct TeamThreadView: View {
         .padding(.vertical, 7)
         .animation(Motion.layout, value: t.borrowedFrom)
         .animation(Motion.quick, value: t.holder)
+    }
+
+    private func handOverOptionLabel(_ m: TeamMember, thread t: TeamThread, board b: TeamBoard) -> String {
+        var tags: [String] = []
+        if t.usual == m.id { tags.append(String(localized: "usual")) }
+        switch b.presence(of: m.id) {
+        case .working: tags.append(String(localized: "Working"))
+        case .idle, .nextRun: tags.append(String(localized: "Idle"))
+        case .waitingForYou: tags.append(String(localized: "Waiting"))
+        case .offline: tags.append(String(localized: "Offline"))
+        }
+        return tags.isEmpty ? m.name : "\(m.name) · " + tags.joined(separator: " · ")
     }
 
     private func orderedParticipants(_ t: TeamThread) -> [String] {

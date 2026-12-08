@@ -1677,6 +1677,7 @@
       }
     },
     "Close inspector (Esc)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -2421,6 +2422,7 @@
       }
     },
     "Expand thread" : {
+      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -6164,6 +6166,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用了 1 个工具"
+          }
+        }
+      }
+    },
+    "usual" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常用"
           }
         }
       }

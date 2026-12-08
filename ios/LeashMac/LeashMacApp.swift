@@ -54,8 +54,6 @@ final class MacNavigation {
     var teamNew: TeamNewRequest?
     /// Active tab inside Team workspace.
     var teamTab: TeamTab = .board
-    /// When true, the selected thread inspector expands to fill the Team detail column.
-    var expandThread = false
 
     static let teamTag = "leash.team"
     static let threadTagPrefix = "leash.thread:"
@@ -83,7 +81,6 @@ final class MacNavigation {
     }
 
     func closeThread() {
-        expandThread = false
         if Self.threadID(from: selection) != nil {
             selection = Self.teamTag
         }

@@ -112,6 +112,12 @@ struct SessionListView: View {
     @ViewBuilder private var list: some View {
         #if os(macOS)
         List(selection: $selection) { sections }
+            // Prevent SwiftUI spring transactions (e.g. teamBoard / sessions updates) from triggering NSOutlineView
+            // animated batch diffs that leave evicted rows overlapping incoming rows at the same index.
+            .transaction { t in
+                t.disablesAnimations = true
+                t.animation = nil
+            }
         #else
         List { sections }
         #endif

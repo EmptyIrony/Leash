@@ -35,23 +35,13 @@ struct TeamView: View {
     private var team: TeamModel { .shared }
 
     private var selectedThreadID: String? { navigation.selectedThreadID }
-    private var showingInspector: Bool { selectedThreadID != nil && navigation.teamTab != .schedules }
-    private var isExpandedThread: Bool { showingInspector && navigation.expandThread }
-    /// Horizontal swimlanes when the main board area is wide enough; stacked lanes when split on a laptop screen.
+    private var showingThread: Bool { selectedThreadID != nil && navigation.teamTab != .schedules }
+    /// Horizontal swimlanes when the board is wide enough; stacked lanes only when the whole window is narrow.
     private var narrowBoard: Bool { detailWidth < 680 }
 
-    private var inspectorBinding: Binding<Bool> {
-        Binding(
-            get: { showingInspector && !navigation.expandThread },
-            set: { open in
-                if !open && !navigation.expandThread { navigation.closeThread() }
-            }
-        )
-    }
-
-    /// The thread currently driving cross-lane linkage highlights (hovered card, hovered alert, or open inspector).
+    /// The thread currently driving cross-lane linkage highlights (hovered card or hovered Needs You alert).
     private func focusThread(in b: TeamBoard) -> TeamThread? {
-        if let id = highlightedThread ?? hoveredCard ?? selectedThreadID { return b.thread(id) }
+        if let id = highlightedThread ?? hoveredCard { return b.thread(id) }
         return nil
     }
 
@@ -59,8 +49,8 @@ struct TeamView: View {
         @Bindable var navigation = navigation
         let board = team.board
         Group {
-            if isExpandedThread, let tid = selectedThreadID {
-                TeamThreadView(threadID: tid, isSplitInspector: false)
+            if showingThread, let tid = selectedThreadID {
+                TeamThreadView(threadID: tid)
                     .id(tid)
                     .transition(.opacity)
             } else {
@@ -69,22 +59,15 @@ struct TeamView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
             }
         }
-        .animation(Motion.layout, value: isExpandedThread)
+        .animation(Motion.layout, value: showingThread)
         .background { SpaceBackground() }
-        .inspector(isPresented: inspectorBinding) {
-            if let tid = selectedThreadID {
-                TeamThreadView(threadID: tid, isSplitInspector: true)
-                    .id(tid)
-                    .inspectorColumnWidth(min: 380, ideal: 460, max: 620)
-            }
-        }
-        .navigationTitle(isExpandedThread ? expandedTitle(board) : navigationTitle)
-        .navigationSubtitle(isExpandedThread ? expandedSubtitle(board) : summary(board))
+        .navigationTitle(showingThread ? threadTitle(board) : navigationTitle)
+        .navigationSubtitle(showingThread ? threadSubtitle(board) : summary(board))
         .toolbar {
-            if isExpandedThread {
+            if showingThread {
                 ToolbarItem(placement: .navigation) {
-                    Button { navigation.expandThread = false } label: {
-                        Label("Board", systemImage: "chevron.left")
+                    Button { navigation.closeThread() } label: {
+                        Label("Team", systemImage: "chevron.left")
                     }
                     .help(Text("Return to Team board"))
                 }
@@ -146,8 +129,8 @@ struct TeamView: View {
             Text(verbatim: problem ?? "")
         }
         .onKeyPress(.escape) {
-            guard showingInspector else { return .ignored }
-            if navigation.expandThread { navigation.expandThread = false } else { navigation.closeThread() }
+            guard showingThread else { return .ignored }
+            navigation.closeThread()
             return .handled
         }
         .onAppear { team.appeared() }
@@ -162,12 +145,12 @@ struct TeamView: View {
         }
     }
 
-    private func expandedTitle(_ b: TeamBoard) -> LocalizedStringKey {
+    private func threadTitle(_ b: TeamBoard) -> LocalizedStringKey {
         guard let t = b.thread(selectedThreadID) else { return "Team" }
         return LocalizedStringKey(stringLiteral: t.label)
     }
 
-    private func expandedSubtitle(_ b: TeamBoard) -> String {
+    private func threadSubtitle(_ b: TeamBoard) -> String {
         guard let t = b.thread(selectedThreadID) else { return "" }
         if t.merged { return String(localized: "Done") }
         guard let h = t.holder else { return String(localized: "Unassigned") }
@@ -1574,7 +1557,7 @@ struct SidebarThreadRow: View {
                     }
                 }
                 .font(.caption2)
-                .foregroundStyle(onAccent ? .white.opacity(0.8) : Theme.textSecondary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
             Spacer(minLength: 4)
