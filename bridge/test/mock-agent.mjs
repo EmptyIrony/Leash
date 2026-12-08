@@ -10,9 +10,26 @@ const out = m => process.stdout.write(JSON.stringify(m) + '\n');
 const update = (sessionId, u) => { out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: u } }); sessions.get(sessionId)?.history.push(u); };
 const ask = (method, params) => { const id = pid++; return Object.assign(new Promise(res => { pendingClient.set(id, res); out({ jsonrpc: '2.0', id, method, params }); }), { id }); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const configOptions = (model = 'gemini-4-hydrogen') => [
+// MOCK_MODES: "1" (agy-like configOptions + modes, starting in "default"), "modes-only" (no mode configOption),
+// "no-auto" (no "auto" choice), or "plan" (starts in "plan"). In "auto" mode, plain edits run without asking.
+const MOCK_MODES = process.env.MOCK_MODES || '';
+const modeChoices = () => {
+  const all = [
+    { id: 'default', name: 'Default' },
+    { id: 'accept-edits', name: 'Accept edits' },
+    ...(MOCK_MODES === 'no-auto' ? [] : [{ id: 'auto', name: 'Auto' }]),
+    { id: 'plan', name: 'Plan' },
+  ];
+  return all;
+};
+const initialMode = () => MOCK_MODES === 'plan' ? 'plan' : 'default';
+const modesObj = (mode = initialMode()) => MOCK_MODES ? { currentModeId: mode, availableModes: modeChoices() } : null;
+const configOptions = (model = 'gemini-4-hydrogen', mode = initialMode()) => [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }, { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' }] },
   { id: 'thought_level', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
+  ...(MOCK_MODES && MOCK_MODES !== 'modes-only'
+    ? [{ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: modeChoices().map(m => ({ value: m.id, name: m.name })) }]
+    : []),
 ];
 const cancelled = new Set();
 // MOCK_STEERING=1: advertise ACP steering (like Claude Code's adapter). Without it, like agy, a second
@@ -89,7 +106,13 @@ async function handle(m) {
       steered.get(p.sessionId)?.push(text);
       return r({ outcome: 'injected' });
     }
-    case 'session/new': { const id = 's' + (++n); const s = { cwd: p.cwd, history: [], systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null }; sessions.set(id, s); await connectMcp(s, p.mcpServers); return r({ sessionId: id, configOptions: configOptions() }); }
+    case 'session/new': {
+      const id = 's' + (++n);
+      const s = { cwd: p.cwd, history: [], systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, model: 'gemini-4-hydrogen', mode: initialMode() };
+      sessions.set(id, s);
+      await connectMcp(s, p.mcpServers);
+      return r({ sessionId: id, configOptions: configOptions(s.model, s.mode), ...(MOCK_MODES ? { modes: modesObj(s.mode) } : {}) });
+    }
     // like Claude Code's SDK: a session whose cwd sits past the head of its transcript (first prompt with a photo)
     // is left out of an unscoped list, but a list scoped to its directory finds it
     case 'session/list': return r({ sessions: [...sessions].filter(([, s]) => p.cwd == null ? !s.cwdPastHead : s.cwd === p.cwd)
@@ -104,12 +127,31 @@ async function handle(m) {
       if (SYSPROMPT_STRICT && p.systemPrompt && JSON.stringify(p.systemPrompt) !== JSON.stringify(s.systemPrompt)) return e(-32602, 'Changing systemPrompt requires an idle, persisted session; create a new session instead');
       s.loads = (s.loads ?? 0) + 1;
       s.loadSystemPrompt = p.systemPrompt ?? null; s.loadMeta = p._meta ?? null;
+      // like agy acp: reloading a closed session starts back in initialMode()
+      s.mode = initialMode();
       await connectMcp(s, p.mcpServers);
       const hist = s.history.slice(); s.history = [];
       for (const u of hist) update(p.sessionId, u);
-      return r({ configOptions: configOptions() });
+      return r({ configOptions: configOptions(s.model, s.mode), ...(MOCK_MODES ? { modes: modesObj(s.mode) } : {}) });
     }
-    case 'session/set_config_option': return r({ configOptions: configOptions(p.value) });
+    case 'session/set_config_option': {
+      const s = sessions.get(p.sessionId);
+      if (p.configId === 'mode') {
+        if (s) s.mode = p.value;
+        const opts = configOptions(s?.model, p.value);
+        update(p.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: p.value });
+        update(p.sessionId, { sessionUpdate: 'config_option_update', configOptions: opts });
+        return r({ configOptions: opts });
+      }
+      if (s && p.configId === 'model') s.model = p.value;
+      return r({ configOptions: configOptions(p.value, s?.mode) });
+    }
+    case 'session/set_mode': {
+      const s = sessions.get(p.sessionId);
+      if (s) s.mode = p.modeId;
+      update(p.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: p.modeId });
+      return r({});
+    }
     case 'session/close': return r({});
     case 'session/prompt': {
       if (busy.has(p.sessionId) && !STEERING) return e(-32000, 'a prompt is already running in this session');
@@ -130,10 +172,14 @@ async function prompt(m, p, r) {
       for (const w of ['Sure', ', ', 'editing ', 'the file.']) { update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: w } }); await sleep(5); }
       if (text.includes('edit')) {
         update(sid, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit README.md', kind: 'edit', status: 'pending', locations: [{ path: '/tmp/proj/README.md' }], content: [{ type: 'diff', path: '/tmp/proj/README.md', oldText: 'a\nb\n', newText: 'a\nc\n' }] });
-        const res = await ask('session/request_permission', { sessionId: sid, toolCall: { toolCallId: 't1', title: 'Edit README.md' }, options: [
-          { optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Always allow', kind: 'allow_always' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
-        if (res?.outcome?.outcome === 'cancelled' || cancelled.has(sid)) return r({ stopReason: 'cancelled' });
-        const ok = res?.outcome?.optionId !== 'deny';
+        const autoOk = sessions.get(sid)?.mode === 'auto' && !text.includes('risky');
+        let ok = true;
+        if (!autoOk) {
+          const res = await ask('session/request_permission', { sessionId: sid, toolCall: { toolCallId: 't1', title: 'Edit README.md' }, options: [
+            { optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Always allow', kind: 'allow_always' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
+          if (res?.outcome?.outcome === 'cancelled' || cancelled.has(sid)) return r({ stopReason: 'cancelled' });
+          ok = res?.outcome?.optionId !== 'deny';
+        }
         update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: ok ? 'completed' : 'failed' });
         update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ok ? ' Done.' : ' Skipped.' } });
       }

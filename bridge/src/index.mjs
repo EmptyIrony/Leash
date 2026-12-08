@@ -228,7 +228,10 @@ const hubs = plan.agents.map(p => {
     // Claude Code (reached through a helper) drops photo-first sessions from an unscoped list; see Hub.listSessions
     listPerCwd: a.listPerCwd ?? !!helper,
     idleCloseMs: (a.idleCloseMin ?? 20) * 60000, locks, turbo: a.turbo, btw: a.btw, log, stateDir: CONFIG_DIR, jev,
-    extensions, promptVia: isAgy ? 'antigravity' : null, remote: !!a.helper && a.kind !== 'claude-local',
+    extensions, promptVia: isAgy ? 'antigravity' : null,
+    // agy acp starts every new/loaded session in "default" (ask before every edit/command); match the CLI's "auto" default
+    defaultMode: a.defaultMode !== undefined ? a.defaultMode : (isAgy ? 'auto' : null),
+    remote: !!a.helper && a.kind !== 'claude-local',
     unavailable: p.ok ? null : p.hint,
     // "Restart" in the app looks again (the CLI may have been installed meanwhile)
     recheck: () => {

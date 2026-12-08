@@ -56,6 +56,7 @@ class SessionState {
     this.lastStopReason = null;
     this.configOptions = null;
     this.modes = null;
+    this.chosenMode = null;    // mode picked explicitly via session/set_mode or session/set_config_option
     this.title = null;
     this.updatedAt = null;
     this.synthUserText = '';   // text we echoed for the current turn (dedupe agent echoes)
@@ -293,9 +294,9 @@ function guessKind(name) {
 }
 
 export class Hub extends EventEmitter {
-  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, unavailable = null, recheck = null, stateDir = null, jev = null, extensions = null, promptVia = null, remote = undefined }) {
+  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, unavailable = null, recheck = null, stateDir = null, jev = null, extensions = null, promptVia = null, defaultMode = null, remote = undefined }) {
     super();
-    Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs });
+    Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs, defaultMode });
     // The agent's command is not on this machine: the hub stays 'down' with this text as its error (no spawn, no restart
     // loop) until "Restart" in the app finds the command (recheck() -> {command, args?, env?} or null).
     this.unavailable = unavailable; this.recheck = recheck;
@@ -950,13 +951,27 @@ export class Hub extends EventEmitter {
       case 'session/set_config_option': {
         const r = await this.requireAgent().call(method, params);
         const s = this.sessions.get(params.sessionId);
-        if (s && r?.configOptions) { s.configOptions = r.configOptions; this.#record(s, { sessionUpdate: 'config_option_update', configOptions: r.configOptions, _meta: { leash: { synthetic: true } } }); }
+        if (s) {
+          const opt = (r?.configOptions ?? s.configOptions)?.find(o => o.id === params.configId);
+          if ((opt?.category === 'mode' || params.configId === 'mode') && typeof params.value === 'string') {
+            s.chosenMode = params.value;
+            if (s.modes) s.modes = { ...s.modes, currentModeId: params.value };
+          }
+          if (r?.configOptions) { s.configOptions = r.configOptions; this.#record(s, { sessionUpdate: 'config_option_update', configOptions: r.configOptions, _meta: { leash: { synthetic: true } } }); }
+        }
         return r;
       }
       case 'session/set_mode': {
         const r = await this.requireAgent().call(method, params);
         const s = this.sessions.get(params.sessionId);
-        if (s) { if (s.modes) s.modes = { ...s.modes, currentModeId: params.modeId }; this.#record(s, { sessionUpdate: 'current_mode_update', currentModeId: params.modeId, _meta: { leash: { synthetic: true } } }); }
+        if (s) {
+          if (typeof params.modeId === 'string') s.chosenMode = params.modeId;
+          if (s.modes) s.modes = { ...s.modes, currentModeId: params.modeId };
+          if (s.configOptions && typeof params.modeId === 'string') {
+            s.configOptions = s.configOptions.map(o => (o.category === 'mode' || o.id === 'mode') ? { ...o, currentValue: params.modeId } : o);
+          }
+          this.#record(s, { sessionUpdate: 'current_mode_update', currentModeId: params.modeId, _meta: { leash: { synthetic: true } } });
+        }
         return r;
       }
       default:
@@ -982,14 +997,57 @@ export class Hub extends EventEmitter {
     if (phone) this.phone.bind(phone.serverId, r.sessionId);
     if (ext) this.extensions.bind(ext.ids, r.sessionId);
     const s = this.#session(r.sessionId, cwd);
-    s.loaded = true;
     s.configOptions = r.configOptions ?? null;
     s.modes = r.modes ?? null;
+    await this.#applyDefaultMode(agent, s);
+    if (this.agent !== agent) throw new RpcError(-32099, 'agent restarted during session/new');
+    s.loaded = true;
     this.#subscribe(client, s);
     // any lock snapshot taken before now is a valid baseline for "changed elsewhere since we had it"
     if (this.locksFn) this.foreignLocks({ maxAgeMs: 60000 }).then(lk => { if (lk && s.extBaseline == null) s.extBaseline = lk.now; });
     this.broadcast({ op: 'session_created', sessionId: s.sessionId, cwd });
-    return { ...r, epoch: s.epoch, lastSeq: s.seq, phoneUse: !!phone, extensions: ext?.names ?? [] };
+    return {
+      ...r,
+      ...(s.configOptions !== null ? { configOptions: s.configOptions } : {}),
+      ...(s.modes !== null ? { modes: s.modes } : {}),
+      epoch: s.epoch, lastSeq: s.seq, phoneUse: !!phone, extensions: ext?.names ?? [],
+    };
+  }
+
+  #modeOption(s) {
+    return s.configOptions?.find(o => o.category === 'mode' || o.id === 'mode') ?? null;
+  }
+
+  /**
+   * Switch a freshly created or loaded session to `this.defaultMode` (for agy: "auto", matching the CLI, since
+   * `agy acp` starts every new/loaded session in "default"). Preserves a mode the user explicitly chose earlier
+   * in this bridge lifetime, and leaves non-default modes reported by the agent untouched.
+   */
+  async #applyDefaultMode(agent, s) {
+    if (!this.defaultMode) return;
+    const opt = this.#modeOption(s);
+    const current = opt?.currentValue ?? s.modes?.currentModeId ?? null;
+    const target = s.chosenMode ?? (current == null || current === 'default' ? this.defaultMode : null);
+    if (!target || target === current) return;
+    const flatOpts = (opt?.options ?? []).flatMap(o => o.options ?? [o]);
+    const inConfig = !!(opt && flatOpts.some(o => o.value === target));
+    const inModes = (s.modes?.availableModes ?? []).some(m => m.id === target);
+    if (!inConfig && !inModes) return;
+    try {
+      if (inConfig) {
+        const res = await agent.call('session/set_config_option', { sessionId: s.sessionId, configId: opt.id, value: target });
+        if (this.agent !== agent) return;
+        if (res?.configOptions) s.configOptions = res.configOptions;
+        else if (s.configOptions) s.configOptions = s.configOptions.map(o => o.id === opt.id ? { ...o, currentValue: target } : o);
+        if (s.modes) s.modes = { ...s.modes, currentModeId: target };
+      } else {
+        await agent.call('session/set_mode', { sessionId: s.sessionId, modeId: target });
+        if (this.agent !== agent) return;
+        if (s.modes) s.modes = { ...s.modes, currentModeId: target };
+      }
+    } catch (e) {
+      this.log(`default mode "${target}" failed for ${s.sessionId}: ${e.message}`);
+    }
   }
 
   async listSessions(params) {
@@ -1071,10 +1129,12 @@ export class Hub extends EventEmitter {
       }
       if (ext) this.extensions.retire(this.id, sessionId, ext.ids);
       if (this.agent !== agent) throw new RpcError(-32099, 'agent restarted during load');
-      s.loaded = true;
-      s.releasedElsewhere = false;
       if (r?.configOptions) s.configOptions = r.configOptions;
       if (r?.modes) s.modes = r.modes;
+      await this.#applyDefaultMode(agent, s);
+      if (this.agent !== agent) throw new RpcError(-32099, 'agent restarted during load');
+      s.loaded = true;
+      s.releasedElsewhere = false;
       return r;
     })();
     try { await s.loading; } finally { s.loading = null; }

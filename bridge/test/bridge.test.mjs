@@ -1483,3 +1483,70 @@ test('subagents: a turn whose prompt returned while a background subagent works 
     assert.deepEqual(t.hub.info().running, []);
   } finally { c.close(); t.done(); }
 });
+
+test('defaultMode: agy sessions switch from default to auto on new and load, while honoring explicit user choices', async () => {
+  const modeOf = r => r.configOptions?.find(o => o.id === 'mode')?.currentValue;
+  const t = await setup({ defaultMode: 'auto', agentEnv: { ...process.env, MOCK_MODES: '1' } });
+  const c = new Client(t.port);
+  try {
+    await c.opened;
+    // 1. session/new starts in auto and edits run without a permission prompt
+    const ns = await c.call('session/new', { cwd: t.home });
+    assert.equal(modeOf(ns), 'auto');
+    assert.equal(ns.modes.currentModeId, 'auto');
+    const r1 = await c.call('session/prompt', { sessionId: ns.sessionId, prompt: [{ type: 'text', text: 'edit it' }] });
+    assert.equal(r1.stopReason, 'end_turn');
+    assert.ok(!c.msgs.some(m => m.op === 'request'), 'auto mode runs safe edits without asking');
+    // 2. pre-existing session loaded via bridge/attach also switches from default to auto
+    const att = await c.call('bridge/attach', { sessionId: 'old-1' });
+    assert.equal(modeOf(att), 'auto');
+    assert.equal(att.modes.currentModeId, 'auto');
+    // 3. user explicitly chooses "default": preserved across idle close + reload, and edits now ask
+    await c.call('session/set_config_option', { sessionId: ns.sessionId, configId: 'mode', value: 'default' });
+    await c.call('bridge/detach', { sessionId: ns.sessionId });
+    assert.deepEqual(await t.hub.closeIdleSessions(Date.now() + 60 * 60 * 1000), [ns.sessionId]);
+    const reloaded = await c.call('bridge/attach', { sessionId: ns.sessionId });
+    assert.equal(modeOf(reloaded), 'default');
+    assert.equal(reloaded.modes.currentModeId, 'default');
+    const p2 = c.call('session/prompt', { sessionId: ns.sessionId, prompt: [{ type: 'text', text: 'edit again' }] });
+    const req = await c.wait(m => m.op === 'request' && m.method === 'session/request_permission');
+    c.reply(req.key, { outcome: { outcome: 'selected', optionId: 'allow' } });
+    assert.equal((await p2).stopReason, 'end_turn');
+    // 4. user explicitly chooses "plan": restored after idle close + reload when agent resets to default
+    await c.call('session/set_mode', { sessionId: ns.sessionId, modeId: 'plan' });
+    await c.call('bridge/detach', { sessionId: ns.sessionId });
+    assert.deepEqual(await t.hub.closeIdleSessions(Date.now() + 60 * 60 * 1000), [ns.sessionId]);
+    const planReload = await c.call('bridge/attach', { sessionId: ns.sessionId });
+    assert.equal(modeOf(planReload), 'plan');
+    assert.equal(planReload.modes.currentModeId, 'plan');
+  } finally { c.close(); t.done(); }
+
+  // modes-only agent (no mode configOption): falls back to session/set_mode
+  const tm = await setup({ defaultMode: 'auto', agentEnv: { ...process.env, MOCK_MODES: 'modes-only' } });
+  const cm = new Client(tm.port);
+  try {
+    await cm.opened;
+    const ns = await cm.call('session/new', { cwd: tm.home });
+    assert.equal(ns.modes.currentModeId, 'auto');
+  } finally { cm.close(); tm.done(); }
+
+  // agent without "auto" available: stays in default without failing
+  const tn = await setup({ defaultMode: 'auto', agentEnv: { ...process.env, MOCK_MODES: 'no-auto' } });
+  const cn = new Client(tn.port);
+  try {
+    await cn.opened;
+    const ns = await cn.call('session/new', { cwd: tn.home });
+    assert.equal(modeOf(ns), 'default');
+    assert.equal(ns.modes.currentModeId, 'default');
+  } finally { cn.close(); tn.done(); }
+
+  // agent already reporting a non-default mode ("plan"): defaultMode does not clobber it
+  const tp = await setup({ defaultMode: 'auto', agentEnv: { ...process.env, MOCK_MODES: 'plan' } });
+  const cp = new Client(tp.port);
+  try {
+    await cp.opened;
+    const ns = await cp.call('session/new', { cwd: tp.home });
+    assert.equal(modeOf(ns), 'plan');
+    assert.equal(ns.modes.currentModeId, 'plan');
+  } finally { cp.close(); tp.done(); }
+});
