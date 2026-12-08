@@ -21,10 +21,14 @@ struct SessionListView: View {
     @AppStorage("expandedFolders") private var expandedRaw: String?
 
     private var multiAgent: Bool { model.agents.count > 1 }
+    /// The agent the list is narrowed to; nil shows every agent (also when the saved one is no longer connected).
+    private var filterAgent: AgentInfo? { multiAgent ? model.agents.first(where: { $0.id == filter }) : nil }
+    /// Every agent's conversations are listed, so each row and folder says whose it is.
+    private var showsAllAgents: Bool { multiAgent && filterAgent == nil }
 
     private var filtered: [SessionSummary] {
         model.sessions.filter { s in
-            (filter == "all" || !multiAgent || s.agent == filter) &&
+            (filterAgent == nil || s.agent == filterAgent?.id) &&
             (search.isEmpty || s.displayTitle.localizedCaseInsensitiveContains(search) || s.cwd.localizedCaseInsensitiveContains(search))
         }
     }
@@ -99,6 +103,8 @@ struct SessionListView: View {
             // who is doing what across the agents, above their conversations (LeashMac/TeamView.swift)
             TeamSidebarSection()
             #endif
+            #if os(iOS)
+            // the Mac filters from the sidebar's toolbar (agentFilterMenu): agent names don't fit as segments there
             if multiAgent {
                 Section {
                     Picker("Agent", selection: $filter) {
@@ -106,13 +112,11 @@ struct SessionListView: View {
                         ForEach(model.agents) { a in Text(verbatim: a.label).tag(a.id) }
                     }
                     .pickerStyle(.segmented)
-                    #if os(macOS)
-                    .labelsHidden()   // a Mac picker draws its title beside it
-                    #endif
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             }
+            #endif
             statusCard
             if !needsYou.isEmpty {
                 Section {
@@ -187,6 +191,9 @@ struct SessionListView: View {
         // ambient status only; a bar, so the list fades out under it instead of showing through
         .safeAreaBar(edge: .bottom, spacing: 0) { connectionRow }
         .toolbar {
+            if multiAgent {
+                ToolbarItem(placement: .primaryAction) { agentFilterMenu }
+            }
             // quota is status, not navigation: the chip under the composer shows it
             ToolbarItem(placement: .primaryAction) {
                 Button { showNew = true } label: { Label("New Conversation", systemImage: "square.and.pencil") }
@@ -217,6 +224,22 @@ struct SessionListView: View {
     }
 
     #if os(macOS)
+    /// Which agent's conversations the sidebar lists, as Mail's filter button: in the toolbar it stays in view while
+    /// the list scrolls, and it fills in while it hides some of them (the choice is remembered across launches).
+    private var agentFilterMenu: some View {
+        Menu {
+            Picker("Agent", selection: $filter) {
+                Text("All").tag("all")
+                ForEach(model.agents) { a in Text(verbatim: a.label).tag(a.id) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Label("Agent", systemImage: filterAgent == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .help(filterAgent.map { Text(verbatim: $0.label) } ?? Text("All"))
+    }
+
     /// How the link to the bridge is doing. Nothing to click: Settings is in the app menu (⌘,), and a failure also
     /// shows as a card at the top of the list.
     private var connectionRow: some View {
@@ -254,9 +277,9 @@ struct SessionListView: View {
             // a Mac sidebar row leads with one glyph; the agent's fixed-colour mark follows the title
             Label(title, systemImage: isGeneral ? "tray" : "folder")
                 .sectionLabelStyle()
-            if multiAgent && filter == "all" { AgentIcon(agent: group.agent, size: 11) }
+            if showsAllAgents { AgentIcon(agent: group.agent, size: 11) }
             #else
-            if multiAgent && filter == "all" { AgentIcon(agent: group.agent, size: 13) }
+            if showsAllAgents { AgentIcon(agent: group.agent, size: 13) }
             Label(title, systemImage: isGeneral ? "tray" : "folder")
                 .sectionLabelStyle()
             #endif
@@ -288,12 +311,12 @@ struct SessionListView: View {
     private func row(_ s: SessionSummary) -> some View {
         let unread = model.isUnread(s)
         #if os(macOS)
-        return SessionRow(session: s, showAgent: multiAgent && filter == "all", draft: model.drafts[s.id], unread: unread)
+        return SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread)
             .tag(s.id)
             .readStateActions(s.id, unread: unread)
         #else
         return NavigationLink(value: s.id) {
-            SessionRow(session: s, showAgent: multiAgent && filter == "all", draft: model.drafts[s.id], unread: unread)
+            SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread)
         }
         .listRowBackground(Theme.bgRaised)
         .readStateActions(s.id, unread: unread)
