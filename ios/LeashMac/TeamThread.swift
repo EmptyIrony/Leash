@@ -29,6 +29,7 @@ struct TeamThreadView: View {
     @State private var restarting = false
     @State private var confirmDone = false
     @State private var position = ScrollPosition(edge: .bottom)
+    @FocusState private var composerFocused: Bool
 
     @Environment(AppModel.self) private var model
     @Environment(MacNavigation.self) private var navigation
@@ -673,7 +674,10 @@ struct TeamThreadView: View {
             .font(.system(size: Theme.readingSize))
             .lineLimit(1...5)
             .padding(.bottom, 4)
+            .focused($composerFocused)
+            // Return sends, Shift- or Option-Return starts a new line. A thread's message is text only: no pasted files
             .onSubmit { submit(t, target: targetID, isHandOver: isHandOver) }
+            .composerKeys(focused: composerFocused, pastes: false) { _ in }
 
             Button { submit(t, target: targetID, isHandOver: isHandOver) } label: {
                 if handOverBusy {
