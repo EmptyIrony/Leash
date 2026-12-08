@@ -57,7 +57,7 @@ class Client {
   close() { this.ws.close(); }
 }
 
-async function setup({ env = {}, id = 'codex', promptVia = null, helper = null, roles = { codex: 'reviewer', agy: 'designer' }, config = null } = {}) {
+async function setup({ env = {}, id = 'codex', promptVia = null, helper = null, remote = undefined, roles = { codex: 'reviewer', agy: 'designer' }, config = null } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-ext-'));
   const stateDir = path.join(home, '.leash');
   const dir = path.join(stateDir, 'extensions');
@@ -68,7 +68,7 @@ async function setup({ env = {}, id = 'codex', promptVia = null, helper = null, 
   const log = (...a) => { logs.push(a.join(' ')); if (process.env.EXT_DEBUG) console.error(a.join(' ')); };
   const extensions = new ExtensionHost({ extensions: await loadExtensions(config ?? { demo: options }, { dir, log }), stateDir, log });
   const hub = new Hub({ id, agentCommand: process.execPath, agentArgs: [path.join(here, 'mock-agent.mjs')], agentEnv: { ...process.env, MOCK_MCP_ACP: '', MOCK_SYSPROMPT: '', ...env },
-    log, home, stateDir, extensions, promptVia, helper, locks: false });
+    log, home, stateDir, extensions, promptVia, helper, remote, locks: false });
   const server = createServer({ hub, token: TOKEN, log: () => {} });
   const srv = await server.listen('127.0.0.1', 0);
   await hub.startAgent();
@@ -216,8 +216,9 @@ test('no way into the system prompt: the skill text rides in the MCP instruction
   } finally { await t.done(); }
 });
 
-test('an agent on this computer that has MCP over ACP still gets the stdio relay (Codex: its MCP over ACP fails)', async () => {
-  const t = await setup({ env: { MOCK_MCP_ACP: '1', MOCK_SYSPROMPT: '1' } });
+test('an agent on this computer that has MCP over ACP still gets the stdio relay (Codex: its MCP over ACP fails), helper or not', async () => {
+  // a local Claude Code has a helper too (run here): it is not remote
+  const t = await setup({ env: { MOCK_MCP_ACP: '1', MOCK_SYSPROMPT: '1' }, helper: [process.execPath, '-e', 'process.exit(1)'], remote: false });
   try {
     assert.equal(t.hub.phoneUse, true);
     const ns = await t.c.call('session/new', { cwd: t.home });

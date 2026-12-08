@@ -293,7 +293,7 @@ function guessKind(name) {
 }
 
 export class Hub extends EventEmitter {
-  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, unavailable = null, recheck = null, stateDir = null, jev = null, extensions = null, promptVia = null }) {
+  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, unavailable = null, recheck = null, stateDir = null, jev = null, extensions = null, promptVia = null, remote = undefined }) {
     super();
     Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs });
     // The agent's command is not on this machine: the hub stays 'down' with this text as its error (no spawn, no restart
@@ -324,6 +324,8 @@ export class Hub extends EventEmitter {
     // an addition to its system prompt when it has no ACP systemPrompt ('antigravity': agy's _meta)
     this.extensions = extensions?.size ? extensions : null;
     this.promptVia = promptVia;
+    // the agent runs on another computer (Claude Code over SSH). A local Claude Code has a helper too, run here.
+    this.remote = remote ?? !!helper;
     this.sessions = new Map();
     this.pending = new Map();      // key -> {key, rpcId, method, params, sessionId, createdAt}
     this.nextKey = 1;
@@ -405,7 +407,7 @@ export class Hub extends EventEmitter {
    * Leash's answer to server/discover, so stdio is used wherever it can be. On another computer the relay cannot reach
    * the bridge: MCP over ACP when the agent has it, else none.
    */
-  get extensionTransport() { return !this.helper ? 'stdio' : this.phoneUse ? 'acp' : null; }
+  get extensionTransport() { return !this.remote ? 'stdio' : this.phoneUse ? 'acp' : null; }
 
   /** Where extension skill texts go: ACP's systemPrompt (append), agy's own _meta, or nowhere (the MCP instructions). */
   get promptRoute() {
