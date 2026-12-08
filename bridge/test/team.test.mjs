@@ -191,6 +191,29 @@ test('a busy holder writes its note after the turn it is in (queued), and the ha
   } finally { t.done(); }
 });
 
+test('the board says who is working as turns start and end, without a thread change', async () => {
+  const t = await setup();
+  try {
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.home, text: 'edit the readme' });
+    const req = await t.c.wait(m => m.op === 'request');
+    // the turn runs (it waits on a permission): its thread and its agent are at work
+    let b = await t.c.board(x => thread(x, th.id)?.running && x.members.find(m => m.id === 'claude').working);
+    assert.equal(b.members.find(m => m.id === 'agy').working, false);
+    const pushes = t.c.msgs.filter(m => m.op === 'team').length;
+    t.c.reply(req.key, { outcome: { outcome: 'selected', optionId: 'allow' } });
+    b = await t.c.board(x => !thread(x, th.id).running && !x.members.find(m => m.id === 'claude').working);
+    assert.ok(thread(b, th.id).entries.some(e => e.kind === 'agent'));
+    // a conversation outside any thread counts for its agent too
+    const { sessionId } = await t.c.call('session/new', { agent: 'agy', cwd: t.home });
+    t.c.call('session/prompt', { agent: 'agy', sessionId, prompt: [{ type: 'text', text: 'edit this' }] }).catch(() => {});
+    const req2 = await t.c.wait(m => m.op === 'request' && m.agentId === 'agy' && m.sessionId === sessionId);
+    await t.c.board(x => x.members.find(m => m.id === 'agy').working);
+    t.c.reply(req2.key, { outcome: { outcome: 'selected', optionId: 'allow' } });
+    await t.c.board(x => !x.members.find(m => m.id === 'agy').working);
+    assert.ok(t.c.msgs.filter(m => m.op === 'team').length - pushes < 10, 'no flood of boards');
+  } finally { t.done(); }
+});
+
 test('a hand-over whose note fails leaves the thread exactly as it was', async () => {
   const t = await setup();
   try {

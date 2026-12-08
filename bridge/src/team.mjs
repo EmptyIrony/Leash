@@ -25,6 +25,8 @@ import { RpcError } from './acp.mjs';
 export const NOTE_TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_ENTRIES = 200;
 const MAX_TEXT = 8000;
+/** how long a turn change waits before the board goes out (a turn handing straight to a queued one is one change) */
+const BUSY_PUSH_MS = 300;
 /** Done threads count on the board for the day they were done; they are dropped after a week. */
 const KEEP_DONE_MS = 7 * 24 * 3600 * 1000;
 /** How often schedules are checked; and how long a run that could not start waits before it tries again. */
@@ -60,6 +62,9 @@ const subagentOf = u => u?._meta?.leash?.subagent ?? null;
 const within = (p, root) => p === root || p.startsWith(root.endsWith('/') ? root : root + '/');
 
 export const TEAM_CLIENT = 'team';
+
+/** Who is working on a board: members' and threads' running flags. */
+const busyOf = b => JSON.stringify([b.members.map(m => [m.id, m.working]), b.threads.map(t => [t.id, t.running])]);
 
 /** A question still queued behind the turn that is ending (it goes out right after). */
 const waiting = (asked, s) => !!asked.itemId && s.queue.some(q => q.id === asked.itemId);
@@ -103,10 +108,12 @@ export class Team {
     // conversations of threads from before the team tools: they get them the next time they load
     for (const t of this.threads.values()) for (const [a, sid] of Object.entries(t.sessions)) this.#grant(a, sid);
     for (const h of hubs.values()) h.on('turn_end', s => this.#turnEnded(h, s));
+    // a turn starting or ending anywhere changes who is working: the board says so without waiting for a thread change
+    for (const h of hubs.values()) h.on('turn', () => this.#busyChanged());
     if (scheduleTickMs > 0) { this.scheduleTimer = setInterval(() => this.tick(), scheduleTickMs); this.scheduleTimer.unref?.(); }
   }
 
-  stop() { clearInterval(this.scheduleTimer); this.saveNow(); }
+  stop() { clearInterval(this.scheduleTimer); clearTimeout(this.busyTimer); this.saveNow(); }
 
   // ------------------------------------------------------------------ state
 
@@ -150,7 +157,24 @@ export class Team {
   #changed(t) {
     if (t) t.updatedAt = Date.now();
     this.#save();
-    this.broadcast({ op: 'team', board: this.board() });
+    const b = this.board();
+    this.lastBusy = busyOf(b);
+    this.broadcast({ op: 'team', board: b });
+  }
+
+  /** Pushes the board when an agent starts or stops working, or a thread's holder does (a short wait folds the burst
+   *  of a turn handing straight to a queued one). */
+  #busyChanged() {
+    if (this.busyTimer) return;
+    this.busyTimer = setTimeout(() => {
+      this.busyTimer = null;
+      const b = this.board();
+      const busy = busyOf(b);
+      if (busy === this.lastBusy) return;
+      this.lastBusy = busy;
+      this.broadcast({ op: 'team', board: b });
+    }, BUSY_PUSH_MS);
+    this.busyTimer.unref?.();
   }
 
   #index(t) {

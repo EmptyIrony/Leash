@@ -880,6 +880,7 @@ export class Hub extends EventEmitter {
     const subagents = this.#subagentsRunning(s);
     const busy = s.running || subagents > 0;
     this.broadcast({ op: 'turn', sessionId: s.sessionId, running: s.running, subagents, stopReason: busy ? null : s.lastStopReason, startedAt: busy ? s.turnStart || null : null, ...extra });
+    this.emit('turn', s);   // the Team board shows who is working (team.mjs)
   }
 
   // ---------------------------------------------------------------- phone -> bridge calls
