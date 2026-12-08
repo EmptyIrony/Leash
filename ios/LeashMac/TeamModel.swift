@@ -74,6 +74,8 @@ struct TeamThread: Identifiable, Hashable {
     var sessions: [String: String] = [:]
     /// Its holder is in the middle of a turn.
     var running = false
+    /// Conversations a participant moved on from (a fresh start), oldest first: agent id -> session ids.
+    var earlier: [String: [String]] = [:]
     /// Long holds count as stalled (the sample's flows). A bridge thread is often held while its agent waits for you,
     /// so holding time says nothing there.
     var stalls = true
@@ -102,6 +104,8 @@ struct TeamEntry: Identifiable, Hashable {
         case event(String?, String)
         /// Something that went wrong (a hand-over that failed).
         case problem(String)
+        /// You moved it to a new conversation of the same agent (a clean context), with what it should do.
+        case restart(String, question: String)
     }
 
     let id: String
@@ -129,11 +133,13 @@ struct TeamBoard: Hashable {
     var threads: [TeamThread] = []
     var prompts: [TeamPrompt] = []
     var doneToday = 0
+    /// Threads done today (reopenable).
+    var done: [TeamThread] = []
     var updatedAt = Date()
 
     func member(_ id: String?) -> TeamMember? { members.first { $0.id == id } }
     func name(_ id: String?) -> String { member(id)?.name ?? id ?? "" }
-    func thread(_ id: String?) -> TeamThread? { threads.first { $0.id == id } }
+    func thread(_ id: String?) -> TeamThread? { threads.first { $0.id == id } ?? done.first { $0.id == id } }
 
     func presence(of id: String) -> TeamPresence {
         if prompts.contains(where: { $0.agent == id }) { return .waitingForYou }
@@ -157,7 +163,9 @@ struct TeamBoard: Hashable {
 struct TeamHandover: Identifiable, Hashable {
     let thread: String
     let to: String
-    var id: String { thread + ">" + to }
+    /// A new conversation even if "to" has one (to its holder: start over with a clean context).
+    var fresh = false
+    var id: String { thread + ">" + to + (fresh ? "+" : "") }
 }
 
 /// The Team board's model: the bridge's board when it keeps threads, the sample (played while a Team view is on screen)
@@ -180,7 +188,7 @@ final class TeamModel {
     }
 
     var board: TeamBoard {
-        guard !isSample else { return sample }
+        guard !isSample else { var b = sample; b.done = b.threads.filter(\.merged); return b }
         return TeamModel.live(app.teamBoard, app: app)
     }
 
@@ -237,11 +245,12 @@ final class TeamModel {
     /// Gives a thread to another agent. If someone holds it, that agent first writes a handoff note (its conversation
     /// rests meanwhile); then the other one picks it up with the note and your question. folder: where the other agent
     /// works, when it is on another computer and the bridge does not know yet (it throws BridgeError.needsFolder).
-    func handOver(_ id: String, to agent: String, question: String, folder: String? = nil) async throws {
+    func handOver(_ id: String, to agent: String, question: String, folder: String? = nil, fresh: Bool = false) async throws {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isSample else { try sampleHandOver(id, to: agent, question: q, folder: folder); return }
+        guard !isSample else { try sampleHandOver(id, to: agent, question: q, folder: folder, fresh: fresh); return }
         var p: [String: JSON] = ["threadId": .string(id), "to": .string(agent), "question": .string(q)]
         if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
+        if fresh { p["fresh"] = true }
         _ = try await app.teamCall("team/handOver", p)
     }
 
@@ -276,6 +285,15 @@ final class TeamModel {
         _ = try await app.teamCall("team/done", ["threadId": .string(id)])
     }
 
+    /// Back on the board (marked done by mistake).
+    func reopen(_ id: String) async throws {
+        guard !isSample else {
+            withAnimation(Motion.layout) { sample.edit(id) { $0.merged = false }; sample.doneToday = max(0, sample.doneToday - 1) }
+            return
+        }
+        _ = try await app.teamCall("team/reopen", ["threadId": .string(id)])
+    }
+
     /// Allow or Deny on a permission prompt (by the agent's own allow-once / reject-once option).
     func answer(_ promptID: String, allow: Bool) {
         guard !isSample else { sampleAnswer(promptID, allow: allow); return }
@@ -297,23 +315,8 @@ final class TeamModel {
             b.members.append(TeamMember(id: id, name: m["label"]?.string ?? id, role: "", home: m["home"]?.string))
             b.states[id] = m["state"]?.string != "ready" ? .offline : m["working"]?.bool == true ? .working : .idle
         }
-        for t in j["threads"]?.array ?? [] {
-            guard let id = t["id"]?.string else { continue }
-            var th = TeamThread(id: id, ref: nil, title: t["title"]?.string ?? "", holder: t["holder"]?.string, usual: t["usual"]?.string,
-                                step: t["step"]?.string ?? "", from: t["from"]?.string, heldSince: date(t["heldSince"]),
-                                borrowedFrom: t["borrowedFrom"]?.string)
-            if let h = t["handoff"], let from = h["from"]?.string { th.handoff = .writing(from: from, question: h["question"]?.string ?? "") }
-            th.participants = (t["participants"]?.array ?? []).compactMap(\.string)
-            th.sessions = (t["sessions"]?.object ?? [:]).compactMapValues(\.string)
-            th.error = t["error"]?["text"]?.string
-            th.running = t["running"]?.bool == true
-            th.stalls = false
-            th.entries = (t["entries"]?.array ?? []).compactMap { e in
-                guard let eid = e["id"]?.string, let kind = entryKind(e) else { return nil }
-                return TeamEntry(id: eid, at: date(e["at"]), kind: kind)
-            }
-            b.threads.append(th)
-        }
+        b.threads = (j["threads"]?.array ?? []).compactMap { thread($0) }
+        b.done = (j["done"]?.array ?? []).compactMap { thread($0) }.map { var t = $0; t.merged = true; return t }
         // every prompt an agent is stopped on, in a thread or not
         let threadOf = { (agent: String, sid: String?) -> String? in
             guard let sid else { return nil }
@@ -326,6 +329,28 @@ final class TeamModel {
         b.doneToday = j["doneToday"]?.int ?? 0
         b.updatedAt = date(j["updatedAt"])
         return b
+    }
+
+    private static func thread(_ t: JSON) -> TeamThread? {
+        let date = { (v: JSON?) in Date(timeIntervalSince1970: (v?.double ?? 0) / 1000) }
+        guard let id = t["id"]?.string else { return nil }
+        var th = TeamThread(id: id, ref: nil, title: t["title"]?.string ?? "", holder: t["holder"]?.string, usual: t["usual"]?.string,
+                            step: t["step"]?.string ?? "", from: t["from"]?.string, heldSince: date(t["heldSince"]),
+                            borrowedFrom: t["borrowedFrom"]?.string)
+        if let h = t["handoff"], let from = h["from"]?.string { th.handoff = .writing(from: from, question: h["question"]?.string ?? "") }
+        th.participants = (t["participants"]?.array ?? []).compactMap(\.string)
+        th.sessions = (t["sessions"]?.object ?? [:]).compactMapValues(\.string)
+        th.error = t["error"]?["text"]?.string
+        th.running = t["running"]?.bool == true
+        th.stalls = false
+        for r in t["retired"]?.array ?? [] {
+            if let a = r["agent"]?.string, let s = r["sessionId"]?.string { th.earlier[a, default: []].append(s) }
+        }
+        th.entries = (t["entries"]?.array ?? []).compactMap { e in
+            guard let eid = e["id"]?.string, let kind = entryKind(e) else { return nil }
+            return TeamEntry(id: eid, at: date(e["at"]), kind: kind)
+        }
+        return th
     }
 
     private static func entryKind(_ e: JSON) -> TeamEntry.Kind? {
@@ -342,6 +367,7 @@ final class TeamModel {
             return .agent(a, text: e["text"]?.string ?? "", work: work, note: e["note"]?.bool == true)
         case "handoff":
             guard let to = e["to"]?.string else { return nil }
+            if e["fresh"]?.bool == true { return .restart(to, question: e["question"]?.string ?? "") }
             return .handoff(from: e["from"]?.string, to: to, question: e["question"]?.string ?? "")
         case "event":
             let text = e["text"]?.string ?? ""
@@ -358,8 +384,8 @@ final class TeamModel {
 
     // MARK: The sample (only it changes)
 
-    private func sampleHandOver(_ id: String, to agent: String, question q: String, folder: String?) throws {
-        guard let i = index(id), sample.threads[i].holder != agent, sample.threads[i].handoff == nil else { return }
+    private func sampleHandOver(_ id: String, to agent: String, question q: String, folder: String?, fresh: Bool) throws {
+        guard let i = index(id), sample.threads[i].holder != agent || fresh, sample.threads[i].handoff == nil else { return }
         let t = sample.threads[i]
         let source = t.holder
         // like the bridge: an agent on another computer needs the folder there the first time
@@ -371,7 +397,7 @@ final class TeamModel {
         }
         sampleUndo[id] = t
         withAnimation(Motion.layout) {
-            sample.threads[i].entries.append(entry(.handoff(from: source, to: agent, question: q)))
+            sample.threads[i].entries.append(entry(fresh && source == agent ? .restart(agent, question: q) : .handoff(from: source, to: agent, question: q)))
             if !t.participants.contains(agent) { sample.threads[i].participants.append(agent) }
             sample.threads[i].holder = agent
             sample.threads[i].from = source

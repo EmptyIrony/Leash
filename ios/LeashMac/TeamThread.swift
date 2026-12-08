@@ -15,6 +15,8 @@ struct TeamThreadView: View {
     /// A hand-over the composer asked for (to someone other than the holder), waiting for its confirmation.
     @State private var handingTo: String?
     @State private var problem: String?
+    @State private var restarting = false
+    @State private var confirmDone = false
     @Environment(MacNavigation.self) private var navigation
     @State private var position = ScrollPosition(edge: .bottom)
     private var team: TeamModel { .shared }
@@ -70,11 +72,36 @@ struct TeamThreadView: View {
                             Button { act { try await team.cancelHandOver(t.id) } } label: { Label("Stop Hand-Over", systemImage: "stop.circle") }
                         }
                     }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button { act { try await team.markDone(t.id) } } label: { Label("Mark as Done", systemImage: "checkmark.circle") }
-                            .disabled(t.handoff != nil)
-                            .help(Text("Takes the thread off the board"))
+                    if let holder = t.holder, !t.merged, let m = board.member(holder) {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button { restarting = true } label: { Label("Continue in New Conversation", systemImage: "plus.bubble") }
+                                .disabled(t.handoff != nil || (t.sessions[holder] == nil && !team.isSample))
+                                .help(Text("\(m.name) writes a handoff note, and a new conversation of it carries on with a clean context"))
+                                .popover(isPresented: $restarting, arrowEdge: .bottom) {
+                                    TeamHandoverPopover(thread: t, to: m, fromName: m.name, fresh: true) { q, _ in
+                                        try await team.handOver(t.id, to: holder, question: q, fresh: true)
+                                        restarting = false
+                                    } cancel: { restarting = false }
+                                }
+                        }
                     }
+                    ToolbarItem(placement: .primaryAction) {
+                        if t.merged {
+                            Button { act { try await team.reopen(t.id) } } label: { Label("Reopen", systemImage: "arrow.uturn.backward.circle") }
+                                .help(Text("Puts the thread back on the board"))
+                        } else {
+                            Button {
+                                if t.running || t.handoff != nil { confirmDone = true } else { act { try await team.markDone(t.id) } }
+                            } label: { Label("Mark as Done", systemImage: "checkmark.circle") }
+                                .help(Text("Takes the thread off the board"))
+                        }
+                    }
+                }
+                .confirmationDialog(Text("\(board.name(t.holder)) is still working on it"), isPresented: $confirmDone) {
+                    Button("Mark as Done Anyway") { act { try await team.markDone(t.id) } }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Its conversation keeps going; the thread only leaves the board. You can reopen it from Done Today.")
                 }
                 .alert("Couldn’t Do That", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                     Button("OK", role: .cancel) {}
@@ -110,6 +137,12 @@ struct TeamThreadView: View {
                         }
                         .buttonStyle(.plain)
                         .help(Text("Open \(b.name(p))’s conversation"))
+                        .contextMenu {
+                            // the conversations it started over from
+                            ForEach(Array((t.earlier[p] ?? []).enumerated().reversed()), id: \.offset) { i, old in
+                                Button("Open Earlier Conversation \(i + 1)") { navigation.selection = old }
+                            }
+                        }
                     } else {
                         Text(verbatim: b.name(p)).font(.callout.weight(holding ? .semibold : .regular))
                     }
@@ -171,8 +204,7 @@ struct TeamThreadView: View {
                     }
                     Text(e.at, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(Theme.textTertiary)
                 }
-                Text(verbatim: text)
-                    .font(.system(size: Theme.readingSize))
+                MarkdownView(text: text)
                     .textSelection(.enabled)
                     .padding(note ? 10 : 0)
                     .background {
@@ -192,6 +224,11 @@ struct TeamThreadView: View {
                 if from == nil { Text("You gave it to \(b.name(to))") }
                 else if question.isEmpty { Text("You handed it to \(b.name(to))") }
                 else { Text("You handed it to \(b.name(to)): \(question)") }
+            }
+        case .restart(let who, let question):
+            divider {
+                if question.isEmpty { Text("You moved it to a new conversation of \(b.name(who))") }
+                else { Text("You moved it to a new conversation of \(b.name(who)): \(question)") }
             }
         case .round(let n, let text):
             divider { Text("Round \(n) · \(text)") }

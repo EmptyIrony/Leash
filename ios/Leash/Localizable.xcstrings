@@ -61,6 +61,16 @@
         }
       }
     },
+    "%@ is still working on it" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 还在处理它"
+          }
+        }
+      }
+    },
     "%@ is writing the handoff note…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -81,12 +91,32 @@
         }
       }
     },
+    "%@ writes a handoff note first, then a new conversation of it carries on from the note. The old conversation stays as it is." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 会先写一份交接文档，然后由它的新会话接着做。原来的会话保持原样。"
+          }
+        }
+      }
+    },
     "%@ writes a handoff note first. Its conversation pauses; nothing is lost." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 会先写一份交接文档。它的会话会暂停，不会丢。"
+          }
+        }
+      }
+    },
+    "%@ writes a handoff note, and a new conversation of it carries on with a clean context" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 写一份交接文档，再由它的新会话在干净的上下文里接着做"
           }
         }
       }
@@ -150,6 +180,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新会话"
+          }
+        }
+      }
+    },
+    "Continue" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续"
+          }
+        }
+      }
+    },
+    "Continue %@ in a new conversation of %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %2$@ 的新会话里继续 %1$@"
+          }
+        }
+      }
+    },
+    "Continue in New Conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在新会话中继续"
           }
         }
       }
@@ -314,6 +374,16 @@
         }
       }
     },
+    "Its conversation keeps going; the thread only leaves the board. You can reopen it from Done Today." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它的会话会继续进行，只是线程离开看板。可以在「今天完成」里重新打开。"
+          }
+        }
+      }
+    },
     "Looping" : {
       "localizations" : {
         "zh-Hans" : {
@@ -330,6 +400,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "标记为完成"
+          }
+        }
+      }
+    },
+    "Mark as Done Anyway" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍然标记为完成"
           }
         }
       }
@@ -424,6 +504,16 @@
         }
       }
     },
+    "Open Earlier Conversation %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开之前的第 %lld 个会话"
+          }
+        }
+      }
+    },
     "Open Thread" : {
       "localizations" : {
         "zh-Hans" : {
@@ -450,6 +540,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "接手中"
+          }
+        }
+      }
+    },
+    "Puts the thread back on the board" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把线程放回看板"
+          }
+        }
+      }
+    },
+    "Reopen" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新打开"
           }
         }
       }
@@ -680,6 +790,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你把它转交给 %1$@：%2$@"
+          }
+        }
+      }
+    },
+    "You moved it to a new conversation of %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你把它移到了 %@ 的新会话"
+          }
+        }
+      }
+    },
+    "You moved it to a new conversation of %@: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你把它移到了 %1$@ 的新会话：%2$@"
           }
         }
       }

@@ -28,6 +28,9 @@ struct TeamView: View {
     @State private var hoveredCard: String?
     @State private var narrow = false
     @State private var showNew = false
+    @State private var showDone = false
+    /// A thread whose holder is still at work, waiting for "Mark as Done Anyway".
+    @State private var confirmDone: TeamThread?
     /// An action the bridge refused, said in an alert.
     @State private var problem: String?
     @Environment(MacNavigation.self) private var navigation
@@ -39,13 +42,7 @@ struct TeamView: View {
             VStack(alignment: .leading, spacing: 20) {
                 needsYou(board)
                 lanes(board)
-                if board.doneToday > 0 {
-                    Text("Done today: \(board.doneToday)")
-                        .font(.callout)
-                        .foregroundStyle(Theme.textTertiary)
-                        .contentTransition(.numericText())
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
+                if board.doneToday > 0 { doneToday(board) }
             }
             .padding(20)
         }
@@ -67,6 +64,12 @@ struct TeamView: View {
             }
         }
         .sheet(isPresented: $showNew) { TeamNewThreadSheet(members: board.members) }
+        .confirmationDialog(Text("\(board.name(confirmDone?.holder)) is still working on it"), isPresented: Binding(get: { confirmDone != nil }, set: { if !$0 { confirmDone = nil } }), presenting: confirmDone) { t in
+            Button("Mark as Done Anyway") { act { try await team.markDone(t.id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Its conversation keeps going; the thread only leaves the board. You can reopen it from Done Today.")
+        }
         .alert("Couldn’t Do That", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -76,6 +79,42 @@ struct TeamView: View {
         .onGeometryChange(for: Bool.self) { $0.size.width < 760 } action: { narrow = $0 }
         .onAppear { team.appeared() }
         .onDisappear { team.disappeared() }
+    }
+
+    /// "Done today: 3", opening the list of them, each reopenable.
+    @ViewBuilder private func doneToday(_ b: TeamBoard) -> some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            Button { withAnimation(Motion.disclose) { showDone.toggle() } } label: {
+                HStack(spacing: 4) {
+                    Text("Done today: \(b.doneToday)").contentTransition(.numericText())
+                    if !b.done.isEmpty {
+                        Image(systemName: "chevron.right").imageScale(.small).rotationEffect(.degrees(showDone ? 90 : 0))
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .font(.callout)
+            .foregroundStyle(Theme.textTertiary)
+            .disabled(b.done.isEmpty)
+            if showDone {
+                ForEach(b.done) { t in
+                    HStack(spacing: 8) {
+                        if let h = t.holder { AgentIcon(agent: h, size: 14) }
+                        Text(verbatim: t.label).font(.callout).lineLimit(1)
+                        Button("Reopen") { act { try await team.reopen(t.id) } }
+                            .buttonStyle(.glass)
+                            .controlSize(.small)
+                    }
+                    .transition(Motion.reveal)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// Mark as done, asking first while its holder is still at work.
+    private func markDone(_ t: TeamThread) {
+        if t.running || t.handoff != nil { confirmDone = t } else { act { try await team.markDone(t.id) } }
     }
 
     /// "1 waiting on you · 1 looping · 6 threads"
@@ -193,8 +232,8 @@ struct TeamView: View {
         }
         .popover(item: proposalBinding(for: m.id), arrowEdge: .top) { h in
             if let t = b.thread(h.thread) {
-                TeamHandoverPopover(thread: t, to: m, fromName: t.holder.map { b.name($0) }) { q, folder in
-                    try await team.handOver(h.thread, to: h.to, question: q, folder: folder)
+                TeamHandoverPopover(thread: t, to: m, fromName: t.holder.map { b.name($0) }, fresh: h.fresh) { q, folder in
+                    try await team.handOver(h.thread, to: h.to, question: q, folder: folder, fresh: h.fresh)
                     proposal = nil
                 } cancel: { proposal = nil }
             }
@@ -317,6 +356,9 @@ struct TeamView: View {
         if let home = t.borrowedFrom, t.handoff == nil {
             Button("Hand Back to \(b.name(home))", systemImage: "arrow.uturn.backward") { proposal = TeamHandover(thread: t.id, to: home) }
         }
+        if let holder = t.holder, t.handoff == nil, t.sessions[holder] != nil || team.isSample {
+            Button("Continue in New Conversation", systemImage: "plus.bubble") { proposal = TeamHandover(thread: t.id, to: holder, fresh: true) }
+        }
         Menu("Hand Over To") {
             ForEach(b.members.filter { $0.id != t.holder }) { m in
                 Button { proposal = TeamHandover(thread: t.id, to: m.id) } label: {
@@ -330,8 +372,7 @@ struct TeamView: View {
         if let holder = t.holder, let sid = t.sessions[holder] {
             Button("Open \(b.name(holder))’s Conversation", systemImage: "bubble.left") { navigation.selection = sid }
         }
-        Button("Mark as Done", systemImage: "checkmark.circle") { act { try await team.markDone(t.id) } }
-            .disabled(t.handoff != nil)
+        Button("Mark as Done", systemImage: "checkmark.circle") { markDone(t) }
     }
 
     /// Runs an action on the bridge; a refusal is said in an alert.
@@ -462,8 +503,13 @@ struct TeamHandoverPopover: View {
     let fromName: String?
     /// What it should work on, to start with (the thread's open question otherwise).
     var initialQuestion: String? = nil
+    /// A new conversation even if "to" has one; to the holder itself: start over with a clean context.
+    var fresh = false
     var confirm: (String, String?) async throws -> Void
     var cancel: () -> Void
+
+    /// The holder starting over in a new conversation of its own.
+    private var restart: Bool { fresh && thread.holder == to.id }
 
     @State private var question = ""
     @State private var folder = ""
@@ -475,7 +521,8 @@ struct TeamHandoverPopover: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 AgentIcon(agent: to.id, size: 18)
-                if fromName == nil { Text("Give \(thread.label) to \(to.name)") } else { Text("Hand \(thread.label) to \(to.name)") }
+                if restart { Text("Continue \(thread.label) in a new conversation of \(to.name)") }
+                else if fromName == nil { Text("Give \(thread.label) to \(to.name)") } else { Text("Hand \(thread.label) to \(to.name)") }
             }
             .font(.headline)
             TextField("What should it work on?", text: $question, axis: .vertical)
@@ -494,7 +541,16 @@ struct TeamHandoverPopover: View {
                 }
                 .transition(Motion.reveal)
             }
-            if let fromName {
+            if restart {
+                Label {
+                    Text("\(to.name) writes a handoff note first, then a new conversation of it carries on from the note. The old conversation stays as it is.")
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "doc.text")
+                }
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+            } else if let fromName {
                 Label {
                     Text("\(fromName) writes a handoff note first. Its conversation pauses; nothing is lost.")
                         .fixedSize(horizontal: false, vertical: true)
@@ -516,7 +572,7 @@ struct TeamHandoverPopover: View {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
-                Button(fromName == nil ? LocalizedStringKey("Start") : LocalizedStringKey("Hand Over"), action: go)
+                Button(restart ? LocalizedStringKey("Continue") : fromName == nil ? LocalizedStringKey("Start") : LocalizedStringKey("Hand Over"), action: go)
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.glassProminent)
                     .disabled(busy || (needsFolder && folder.trimmingCharacters(in: .whitespaces).isEmpty))
