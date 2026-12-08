@@ -61,6 +61,7 @@ struct ChatView: View {
     // Split into small pieces so the type checker stays fast.
     var body: some View {
         lifecycle(folderActions(chrome(scrollArea)))
+            .pastesAttachments(active: composerFocused && composerEnabled && !isShell && !isBtw) { takePasted($0) }
     }
 
     fileprivate static let bottomAnchorID = "chat-bottom-anchor"
@@ -325,6 +326,17 @@ struct ChatView: View {
         guard store.lastStopReason == nil || store.lastStopReason == "end_turn" else { return false }
         guard let start = store.turnStartedAt else { return false }
         return Date().timeIntervalSince(start) >= 8
+    }
+
+    /// ⌘V on the Mac with files or a picture on the clipboard: a picture goes in as a photo when the agent takes
+    /// images, otherwise as a PNG file.
+    private func takePasted(_ p: PastedAttachment) {
+        switch p {
+        case .files(let urls): addFiles(PendingFile.load(.success(urls)))
+        case .image(let data):
+            if imageInput, let jpeg = ImageTools.jpeg(data) { images.append(jpeg) }
+            else if let png = ImageTools.png(data) { files.append(PendingFile(name: "pasted-image.png", data: png)) }
+        }
     }
 
     private func loadPicked(_ items: [PhotosPickerItem]) {
@@ -724,12 +736,14 @@ struct ChatView: View {
             if let e { AccessibilityNotification.Announcement(e).post() }
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            let r = PendingFile.load(result)
-            files += r.files
-            if !r.tooLarge.isEmpty { store.composerError = String(localized: "Files over 25 MB can't be attached: \(r.tooLarge.joined(separator: ", "))"); Haptics.error() }
-            else if !r.unreadable.isEmpty { store.composerError = String(localized: "Couldn't read: \(r.unreadable.joined(separator: ", "))"); Haptics.error() }
-        }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
+    }
+
+    /// Files picked or pasted; the ones that can't go are named in the composer.
+    private func addFiles(_ r: (files: [PendingFile], tooLarge: [String], unreadable: [String])) {
+        files += r.files
+        if !r.tooLarge.isEmpty { store.composerError = String(localized: "Files over 25 MB can't be attached: \(r.tooLarge.joined(separator: ", "))"); Haptics.error() }
+        else if !r.unreadable.isEmpty { store.composerError = String(localized: "Couldn't read: \(r.unreadable.joined(separator: ", "))"); Haptics.error() }
     }
 
     private var slabTint: Color {

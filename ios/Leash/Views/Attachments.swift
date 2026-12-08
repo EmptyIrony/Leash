@@ -1,6 +1,7 @@
 import SwiftUI
 import QuickLook
 import UniformTypeIdentifiers
+import ImageIO
 #if os(macOS)
 import Quartz
 #endif
@@ -113,6 +114,117 @@ struct PendingFile: Identifiable, Equatable {
         return (files, tooLarge, unreadable)
     }
 }
+
+// MARK: - Paste into the composer (Mac)
+
+/// What ⌘V in the composer attaches instead of typing: files copied in the Finder, or a picture (a screenshot taken
+/// to the clipboard, Copy Image in a browser or Preview).
+enum PastedAttachment {
+    case files([URL])
+    /// PNG or TIFF data as the clipboard holds it
+    case image(Data)
+
+    #if os(macOS)
+    /// nil: an ordinary paste. Text wins over a picture that comes with it (cells copied from a spreadsheet, a styled
+    /// snippet carry a rendering of themselves); a browser's Copy Image may add the picture's address, which doesn't count.
+    static func read(_ board: NSPasteboard) -> PastedAttachment? {
+        // first: a Finder copy also carries the files' icon and names
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            return .files(urls)
+        }
+        guard let data = board.data(forType: .png) ?? board.data(forType: .tiff) else { return nil }
+        if let s = board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+            let isAddress = !s.contains(where: \.isWhitespace) && (s.hasPrefix("http://") || s.hasPrefix("https://"))
+            if !isAddress { return nil }
+        }
+        return .image(data)
+    }
+    #endif
+}
+
+extension ImageTools {
+    /// Any image data as PNG (a pasted picture attached as a file to an agent that takes no images).
+    static func png(_ data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out as CFMutableData, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+}
+
+extension View {
+    /// ⌘V while `active` (the composer has focus) hands a clipboard holding files or a picture to `take` instead of
+    /// pasting it as text. Mac only: there the text field's own editor answers Paste before any SwiftUI handler.
+    func pastesAttachments(active: Bool, take: @escaping (PastedAttachment) -> Void) -> some View {
+        #if os(macOS)
+        return background { PasteAttachmentMonitor(active: active, take: take).frame(width: 0, height: 0) }
+        #else
+        return self
+        #endif
+    }
+}
+
+#if os(macOS)
+/// Watches the window's key presses for ⌘V (a local event monitor sees them before the Edit menu and the field
+/// editor do) and takes the ones that carry an attachment; any other paste goes on as usual.
+private struct PasteAttachmentMonitor: NSViewRepresentable {
+    var active: Bool
+    var take: (PastedAttachment) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = PassThroughView()
+        context.coordinator.view = view
+        context.coordinator.install()
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.active = active
+        context.coordinator.take = take
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) { coordinator.remove() }
+
+    @MainActor final class Coordinator {
+        weak var view: NSView?
+        var active = false
+        var take: (PastedAttachment) -> Void = { _ in }
+        private var monitor: Any?
+
+        func install() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let took = MainActor.assumeIsolated { self?.handle(event) ?? false }
+                return took ? nil : event
+            }
+        }
+
+        func remove() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        private func handle(_ event: NSEvent) -> Bool {
+            // only this chat's window (several can be open), and plain ⌘V (not ⌥⇧⌘V, Paste and Match Style)
+            guard active, let window = view?.window, event.window === window,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "v",
+                  let pasted = PastedAttachment.read(.general) else { return false }
+            take(pasted)
+            return true
+        }
+    }
+
+    /// Takes no clicks: it sits behind the whole chat.
+    private final class PassThroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+#endif
 
 // MARK: - Bridge calls
 
