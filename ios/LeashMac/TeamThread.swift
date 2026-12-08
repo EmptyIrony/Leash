@@ -178,7 +178,7 @@ struct TeamThreadView: View {
     }
 
     /// A full-width hairline carrying a sentence.
-    private func divider<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
+    private func divider<Content: View>(@ViewBuilder _ label: () -> Content) -> some View {
         HStack(spacing: 10) {
             Rectangle().fill(Theme.hairline).frame(height: 1)
             label()

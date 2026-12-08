@@ -16,11 +16,15 @@ extension MacNavigation {
 struct TeamThreadRoute: Hashable { let id: String }
 
 struct TeamView: View {
+    /// Opens a thread (pushed in the detail column's stack).
+    var open: (String) -> Void
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var cards
     /// A drop (or a menu pick) waiting for its confirmation popover on the target lane.
     @State private var proposal: TeamHandover?
     @State private var targeted: String?
+    @State private var hoveredCard: String?
     @State private var narrow = false
     private var team: TeamModel { .shared }
 
@@ -212,29 +216,31 @@ struct TeamView: View {
 
     private func card(_ t: TeamThread, _ b: TeamBoard) -> some View {
         let flag = t.flag(now: Date())
-        return NavigationLink(value: TeamThreadRoute(id: t.id)) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    if let ref = t.ref {
-                        Text(verbatim: ref).font(.caption).monospacedDigit().foregroundStyle(Theme.textTertiary)
-                    }
-                    Text(verbatim: t.title).font(.callout.weight(.semibold)).lineLimit(1)
-                    Spacer(minLength: 4)
-                    if let flag { TeamFlagBadge(flag: flag) }
+        // a plain view, not a button: a Mac button takes the mouse-down a drag starts with
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                if let ref = t.ref {
+                    Text(verbatim: ref).font(.caption).monospacedDigit().foregroundStyle(Theme.textTertiary)
                 }
-                stepLine(t, b)
-                metaLine(t, b)
+                Text(verbatim: t.title).font(.callout.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 4)
+                if let flag { TeamFlagBadge(flag: flag) }
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                    .strokeBorder(flag != nil ? Theme.attention.opacity(0.45) : Theme.hairline)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+            stepLine(t, b)
+            metaLine(t, b)
         }
-        .buttonStyle(.pressable(scale: 0.98))
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(hoveredCard == t.id ? Theme.bgSunken : Theme.bgRaised,
+                    in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                .strokeBorder(flag != nil ? Theme.attention.opacity(0.45) : Theme.hairline)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .onTapGesture { open(t.id) }
+        .onHover { inside in withAnimation(Motion.quick) { hoveredCard = inside ? t.id : (hoveredCard == t.id ? nil : hoveredCard) } }
+        .accessibilityAddTraits(.isButton)
         .draggable(t.id)
         .contextMenu { handOverMenu(t, b) }
         .accessibilityAction(named: Text("Hand Over")) { if let to = b.members.first(where: { $0.id != t.holder })?.id { proposal = TeamHandover(thread: t.id, to: to) } }
