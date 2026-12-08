@@ -68,6 +68,10 @@ enum SampleTeam {
         b.log("39", .agent("agy", text: "二阶段的粒子贴图还没给，先停在这里。", work: nil, note: false), at: ago(70), key: "39a")
         b.log("43", .event("claude", "开了 PR #43，交给 Codex 审核"), at: ago(3), key: "43a")
         b.log("47", .agent("codex", text: "每日 review：1) 存档写入没加锁；2) 日志里有 token；3) 战斗计时器在后台不暂停。", work: nil, note: false), at: ago(20), key: "47a")
+        b.schedules = [
+            TeamSchedule(id: "daily-audit", agent: "codex", title: "每日审计", text: "审计昨天的全部提交，把发现的问题开成 issue。", folder: "/Users/me/Projects/game",
+                         hour: 8, minute: 30, days: nil, next: TeamSchedule.firstRun(hour: 8, minute: 30, days: nil, after: now), lastRun: ago(60 * 3)),
+        ]
         b.doneToday = 2
         b.updatedAt = ago(0.5)
         return b
@@ -87,7 +91,7 @@ enum SampleTeam {
         Step(after: 4) { b, now in
             b.edit("43") { $0.holder = "claude"; $0.from = "codex"; $0.round = 2; $0.step = "修 review 意见"; $0.heldSince = now }
             b.log("43", .round(2, "Codex 退回：迁移脚本没处理旧版本的空存档。"))
-            b.states["codex"] = .nextRun(Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: now.addingTimeInterval(86_400)) ?? now)
+            b.states["codex"] = .idle   // until its daily audit (its schedule)
         },
         // Antigravity finishes the SFX and the flow hands #46 to Codex
         Step(after: 6) { b, now in
@@ -105,7 +109,7 @@ enum SampleTeam {
             b.log("46", .event("codex", "审核通过并合并了 #46"))
             b.edit("46") { $0.merged = true }
             b.doneToday += 1
-            b.states["codex"] = .nextRun(Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: now.addingTimeInterval(86_400)) ?? now)
+            b.states["codex"] = .idle   // until its daily audit (its schedule)
         },
     ]
 }

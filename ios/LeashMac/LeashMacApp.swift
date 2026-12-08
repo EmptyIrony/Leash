@@ -45,7 +45,11 @@ final class MacNavigation {
     /// The conversation in the detail column.
     var selection: String?
     var showNew = false
+    /// File > New Thread… / New Schedule…: the Team view opens that sheet.
+    var teamNew: TeamNewRequest?
 }
+
+enum TeamNewRequest: Hashable { case thread, schedule }
 
 struct LeashCommands: Commands {
     let model: AppModel
@@ -59,6 +63,10 @@ struct LeashCommands: Commands {
                 navigation.showNew = true
             }
             .keyboardShortcut("n")
+            Button("New Thread…") { openTeam(.thread) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("New Schedule…") { openTeam(.schedule) }
+                .keyboardShortcut("n", modifiers: [.command, .option])
         }
         CommandGroup(after: .sidebar) {
             Button("Refresh") { Task { await model.refreshSessions() } }
@@ -74,6 +82,15 @@ struct LeashCommands: Commands {
                 if on { openWindow(id: "main"); navigation.selection = MacNavigation.teamTag }
             }))
         }
+    }
+}
+
+extension LeashCommands {
+    /// Team, with a new thread's or schedule's sheet open.
+    fileprivate func openTeam(_ what: TeamNewRequest) {
+        openWindow(id: "main")
+        navigation.selection = MacNavigation.teamTag
+        navigation.teamNew = what
     }
 }
 

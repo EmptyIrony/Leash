@@ -28,6 +28,7 @@ struct TeamView: View {
     @State private var hoveredCard: String?
     @State private var narrow = false
     @State private var showNew = false
+    @State private var scheduleEditor: TeamScheduleEditor?
     @State private var showDone = false
     /// A thread whose holder is still at work, waiting for "Mark as Done Anyway".
     @State private var confirmDone: TeamThread?
@@ -52,9 +53,16 @@ struct TeamView: View {
         .navigationSubtitle(summary(board))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { showNew = true } label: { Label("New Thread…", systemImage: "plus") }
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
-                    .help(Text("Starts a piece of work for one agent"))
+                // ⇧⌘N and ⌥⌘N are the File menu's (LeashCommands)
+                Menu {
+                    Button("New Thread…", systemImage: "plus.bubble") { showNew = true }
+                    Button("New Schedule…", systemImage: "clock") { scheduleEditor = .new(agent: nil) }
+                } label: {
+                    Label("New Thread…", systemImage: "plus")
+                } primaryAction: {
+                    showNew = true
+                }
+                .help(Text("Starts a piece of work for one agent, now or every day"))
             }
             if team.isSample {
                 ToolbarItem(placement: .primaryAction) {
@@ -64,6 +72,15 @@ struct TeamView: View {
             }
         }
         .sheet(isPresented: $showNew) { TeamNewThreadSheet(members: board.members) }
+        .sheet(item: $scheduleEditor) { e in TeamScheduleSheet(editor: e, members: board.members) }
+        .onChange(of: navigation.teamNew, initial: true) { _, what in
+            guard let what else { return }
+            navigation.teamNew = nil
+            switch what {
+            case .thread: showNew = true
+            case .schedule: scheduleEditor = .new(agent: nil)
+            }
+        }
         .confirmationDialog(Text("\(board.name(confirmDone?.holder)) is still working on it"), isPresented: Binding(get: { confirmDone != nil }, set: { if !$0 { confirmDone = nil } }), presenting: confirmDone) { t in
             Button("Mark as Done Anyway") { act { try await team.markDone(t.id) } }
             Button("Cancel", role: .cancel) {}
@@ -213,6 +230,11 @@ struct TeamView: View {
                     .padding(.vertical, 18)
                     .transition(.opacity)
             }
+            let schedules = b.schedules(of: m.id)
+            if !schedules.isEmpty {
+                TeamLaneSchedules(agent: m.id, schedules: schedules, edit: { scheduleEditor = $0 }, act: act)
+                    .transition(Motion.reveal)
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -278,6 +300,13 @@ struct TeamView: View {
             HStack(spacing: 6) {
                 if let ref = t.ref {
                     Text(verbatim: ref).font(.caption).monospacedDigit().foregroundStyle(Theme.textTertiary)
+                }
+                if t.scheduled {
+                    Image(systemName: "clock")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textTertiary)
+                        .help(Text("Started by a schedule"))
+                        .accessibilityLabel(Text("Started by a schedule"))
                 }
                 Text(verbatim: t.title).font(.callout.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 4)

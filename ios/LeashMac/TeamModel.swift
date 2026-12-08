@@ -79,6 +79,8 @@ struct TeamThread: Identifiable, Hashable {
     /// Long holds count as stalled (the sample's flows). A bridge thread is often held while its agent waits for you,
     /// so holding time says nothing there.
     var stalls = true
+    /// A schedule started it (TeamSchedules.swift).
+    var scheduled = false
 
     var label: String { ref.map { $0 + " " + title } ?? title }
 
@@ -135,7 +137,13 @@ struct TeamBoard: Hashable {
     var doneToday = 0
     /// Threads done today (reopenable).
     var done: [TeamThread] = []
+    var schedules: [TeamSchedule] = []
     var updatedAt = Date()
+
+    /// An agent's schedules, earliest in the day first.
+    func schedules(of agent: String) -> [TeamSchedule] {
+        schedules.filter { $0.agent == agent }.sorted { ($0.hour, $0.minute, $0.title) < ($1.hour, $1.minute, $1.title) }
+    }
 
     func member(_ id: String?) -> TeamMember? { members.first { $0.id == id } }
     func name(_ id: String?) -> String { member(id)?.name ?? id ?? "" }
@@ -143,6 +151,8 @@ struct TeamBoard: Hashable {
 
     func presence(of id: String) -> TeamPresence {
         if prompts.contains(where: { $0.agent == id }) { return .waitingForYou }
+        // idle until its next scheduled run
+        if states[id] == .idle, let next = schedules.filter({ $0.agent == id && $0.enabled }).compactMap(\.next).min() { return .nextRun(next) }
         return states[id] ?? .offline
     }
 
@@ -272,6 +282,46 @@ final class TeamModel {
         _ = try await app.teamCall("team/start", p)
     }
 
+    // MARK: Schedules
+
+    /// Makes a schedule (draft.id empty) or changes one.
+    func saveSchedule(_ draft: TeamSchedule) async throws {
+        guard !isSample else { sampleSaveSchedule(draft); return }
+        var p: [String: JSON] = ["agent": .string(draft.agent), "text": .string(draft.text), "title": .string(draft.title), "cwd": .string(draft.folder),
+                                 "time": .string(String(format: "%02d:%02d", draft.hour, draft.minute)),
+                                 "days": draft.days.map { d in JSON.array(d.map { JSON.number(Double($0)) }) } ?? JSON.null, "enabled": .bool(draft.enabled)]
+        if !draft.id.isEmpty { p["id"] = .string(draft.id) }
+        _ = try await app.teamCall("team/schedule", p)
+    }
+
+    func setSchedule(_ id: String, enabled: Bool) async throws {
+        guard !isSample else {
+            withAnimation(Motion.layout) {
+                guard let i = sample.schedules.firstIndex(where: { $0.id == id }) else { return }
+                sample.schedules[i].enabled = enabled
+                let s = sample.schedules[i]
+                sample.schedules[i].next = enabled ? TeamSchedule.firstRun(hour: s.hour, minute: s.minute, days: s.days) : nil
+            }
+            return
+        }
+        _ = try await app.teamCall("team/schedule", ["id": .string(id), "enabled": .bool(enabled)])
+    }
+
+    func removeSchedule(_ id: String) async throws {
+        guard !isSample else { withAnimation(Motion.layout) { sample.schedules.removeAll { $0.id == id } }; return }
+        _ = try await app.teamCall("team/unschedule", ["id": .string(id)])
+    }
+
+    /// An extra run now; the day's own run still comes.
+    func runSchedule(_ id: String) async throws {
+        guard !isSample else {
+            guard let s = sample.schedules.first(where: { $0.id == id }) else { return }
+            sampleStart(agent: s.agent, text: s.text, conversation: s.title + " · " + Date().formatted(date: .numeric, time: .omitted), scheduled: true)
+            return
+        }
+        _ = try await app.teamCall("team/runSchedule", ["id": .string(id)])
+    }
+
     func cancelHandOver(_ id: String) async throws {
         guard !isSample else { sampleCancel(id); return }
         _ = try await app.teamCall("team/cancelHandOver", ["threadId": .string(id)])
@@ -327,8 +377,19 @@ final class TeamModel {
                        sessionId: p.sessionId, conversation: app.sessions.first { $0.id == p.sessionId }?.displayTitle, isPermission: p.isPermission)
         }
         b.doneToday = j["doneToday"]?.int ?? 0
+        b.schedules = (j["schedules"]?.array ?? []).compactMap { schedule($0) }
         b.updatedAt = date(j["updatedAt"])
         return b
+    }
+
+    private static func schedule(_ s: JSON) -> TeamSchedule? {
+        let date = { (v: JSON?) in v?.double.map { Date(timeIntervalSince1970: $0 / 1000) } }
+        guard let id = s["id"]?.string, let agent = s["agent"]?.string else { return nil }
+        let hm = (s["time"]?.string ?? "").split(separator: ":").compactMap { Int($0) }
+        return TeamSchedule(id: id, agent: agent, title: s["title"]?.string ?? "", text: s["text"]?.string ?? "", folder: s["cwd"]?.string ?? "",
+                            hour: hm.first ?? 0, minute: hm.count > 1 ? hm[1] : 0, days: s["days"]?.array?.compactMap(\.int),
+                            enabled: s["enabled"]?.bool != false, next: date(s["next"]), lastRun: date(s["lastRunAt"]),
+                            lastThread: s["lastThreadId"]?.string, error: s["error"]?["text"]?.string, starting: s["starting"]?.bool == true)
     }
 
     private static func thread(_ t: JSON) -> TeamThread? {
@@ -343,6 +404,7 @@ final class TeamModel {
         th.error = t["error"]?["text"]?.string
         th.running = t["running"]?.bool == true
         th.stalls = false
+        th.scheduled = t["schedule"]?["id"]?.string != nil
         for r in t["retired"]?.array ?? [] {
             if let a = r["agent"]?.string, let s = r["sessionId"]?.string { th.earlier[a, default: []].append(s) }
         }
@@ -444,11 +506,27 @@ final class TeamModel {
         }
     }
 
-    private func sampleStart(agent: String, text: String, conversation: String?) {
+    private func sampleSaveSchedule(_ d: TeamSchedule) {
+        var s = d
+        if s.title.isEmpty { s.title = s.text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(60)) } ?? "" }
+        s.next = s.enabled ? TeamSchedule.firstRun(hour: s.hour, minute: s.minute, days: s.days) : nil
+        withAnimation(Motion.layout) {
+            if let i = sample.schedules.firstIndex(where: { $0.id == d.id }) {
+                s.lastRun = sample.schedules[i].lastRun
+                sample.schedules[i] = s
+            } else {
+                sample.schedules.append(TeamSchedule(id: UUID().uuidString, agent: s.agent, title: s.title, text: s.text, folder: s.folder,
+                                                     hour: s.hour, minute: s.minute, days: s.days, enabled: s.enabled, next: s.next))
+            }
+        }
+    }
+
+    private func sampleStart(agent: String, text: String, conversation: String?, scheduled: Bool = false) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = conversation ?? words.split(whereSeparator: \.isNewline).first.map { String($0.prefix(60)) } ?? ""
         var t = TeamThread(id: UUID().uuidString, title: title, holder: agent, usual: agent, step: words.isEmpty ? "" : String(words.prefix(80)), heldSince: Date())
         t.participants = [agent]
+        t.scheduled = scheduled
         if !words.isEmpty { t.entries = [entry(.you(words))] }
         withAnimation(Motion.layout) {
             sample.threads.append(t)
