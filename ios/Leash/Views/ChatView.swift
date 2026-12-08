@@ -256,10 +256,10 @@ struct ChatView: View {
     private func jumpToBottom() {
         pinned = true
         initialPositioned = true
-        scrollToBottom(animated: true, settle: true)
+        scrollToBottom(animated: true)
     }
 
-    private func scrollToBottom(animated: Bool, settle: Bool = false) {
+    private func scrollToBottom(animated: Bool, settle: Bool = true) {
         initialPositioned = true
         scrollHelper.schedule(
             animated: animated,
