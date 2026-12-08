@@ -170,12 +170,13 @@ async function prompt(m, p, r) {
         if (call && text.includes('giveup')) setTimeout(() => out({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: call.id } }), 150);
         mockMcp = { servers: s.mcpServers ?? [], connects: s.mcpConnects ?? 0, setup: s.mcp ?? null, call: await call };
       }
-      // "ext: <server> <tool> <json arguments>": call a tool of one of the session's MCP servers, acp or stdio
+      // "ext: <server> <tool> <json arguments>": call a tool of one of the session's MCP servers, acp or stdio (to the
+      // end of that line, so it may sit inside a longer prompt)
       let mockExt;
       if (text.includes('ext:')) {
         const s = sessions.get(sid);
-        const [server, tool, ...rest] = text.split('ext:')[1].trim().split(' ');
-        const json = rest.filter(w => w !== 'giveup' && w !== 'stale').join(' ');   // flags may follow the arguments
+        const [server, tool, ...rest] = text.slice(text.indexOf('ext:') + 4).split('\n')[0].trim().split(' ');
+        const json = rest.filter(w => w !== 'giveup' && w !== 'stale' && w !== 'slow').join(' ');   // flags may follow the arguments
         const args = json ? JSON.parse(json) : {};
         const decl = s.mcpServers?.find(x => x.name === server);
         let call = null;

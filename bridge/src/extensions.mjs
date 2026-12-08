@@ -14,7 +14,8 @@
 //   export default async function create(options, { name, log, version, dir }) {
 //     return {
 //       title: 'Shown name',                                // optional
-//       attach({ agentId, agentLabel, cwd }) { ... },       // a binding (plain JSON, kept with the conversation) or null: not this one
+//       attach({ agentId, agentLabel, cwd, thread }) { ... }, // a binding (plain JSON, kept with the conversation) or null: not this one;
+//                                                           // thread: the conversation is created for a thread of the Team board
 //       instructions(binding) { return 'skill text'; },     // optional; goes into the agent's system prompt where it takes one
 //       tools(binding) { return [ /* MCP tool definitions */ ]; },
 //       async call(tool, args, { binding, agentId, sessionId, cwd, signal }) { return 'text' | { content, isError } },
@@ -23,6 +24,7 @@
 //   }
 //
 // Only a tool that tools(binding) lists can be called, so an extension can give each binding its own set of tools.
+// The bridge has one of its own, "team" (team.mjs): the tools that let an agent pass a thread on. That name is taken.
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -40,6 +42,8 @@ const TOOL_KEYS = ['name', 'title', 'description', 'inputSchema', 'outputSchema'
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
 const MAX_REMEMBERED = 500;
 const MAX_BODY = 4 * 1024 * 1024;
+/** Names of the bridge's own servers (team.mjs serves "team"). */
+const RESERVED = new Set(['team']);
 
 const text = (t, isError = false) => ({ resultType: 'complete', content: [{ type: 'text', text: t }], isError });
 
@@ -61,6 +65,7 @@ export async function loadExtensions(config, { dir, log = () => {}, version = '0
   for (const [name, options] of Object.entries(config && typeof config === 'object' ? config : {})) {
     if (options?.enabled === false) continue;
     if (!NAME.test(name)) { log('extension "' + name + '" not loaded: a name is letters, digits, - and _ (up to 32)'); continue; }
+    if (RESERVED.has(name)) { log('extension "' + name + '" not loaded: the bridge uses that name itself'); continue; }
     const file = options?.path ? path.resolve(dir, String(options.path)) : path.join(dir, name, 'index.mjs');
     try {
       const mod = await import(pathToFileURL(file).href);
@@ -111,11 +116,11 @@ export class ExtensionHost {
    * so the server's MCP instructions carry it. Resolves {mcpServers, prompts, ids, names}; bind(ids) once the
    * conversation has its id, drop(ids) if it was not created.
    */
-  async declare({ hubId, agentId = hubId, agentLabel = agentId, cwd, transport, instructionsInMcp = false }) {
+  async declare({ hubId, agentId = hubId, agentLabel = agentId, cwd, transport, instructionsInMcp = false, thread = false }) {
     const picked = [];
     for (const ext of this.extensions.values()) {
       let binding = null;
-      try { binding = await ext.attach({ agentId, agentLabel, cwd }); }
+      try { binding = await ext.attach({ agentId, agentLabel, cwd, thread }); }
       catch (e) { this.log('extension ' + ext.name + ': attach failed: ' + e.message); }
       if (binding == null || binding === false) continue;
       if (!transport) { this.log('extension ' + ext.name + ': ' + agentId + ' takes no MCP server from the bridge (no MCP over ACP, and it runs on another computer)'); continue; }
@@ -172,6 +177,21 @@ export class ExtensionHost {
   /** The servers of a conversation that a reload replaces: their old ids and keys stop working. */
   retire(hubId, sessionId, keep = []) {
     for (const [id, e] of this.servers) if (e.hubId === hubId && e.sessionId === sessionId && !keep.includes(id)) this.drop([id]);
+  }
+
+  /**
+   * Gives an existing conversation an extension it was not created with (a conversation that joins a thread): its next
+   * load declares it. False when there is no such extension.
+   */
+  grant(hubId, sessionId, name, binding = {}) {
+    if (!this.extensions.has(name)) return false;
+    const sessions = (this.state[hubId] ??= {});
+    const kept = sessions[sessionId] ?? {};
+    if (kept[name]) return true;
+    delete sessions[sessionId];
+    sessions[sessionId] = { ...kept, [name]: binding };
+    this.#save();
+    return true;
   }
 
   names(hubId, sessionId) { return Object.keys(this.state[hubId]?.[sessionId] ?? {}).filter(n => this.extensions.has(n)); }

@@ -194,6 +194,7 @@ const { agyLocks } = await import('./agylock.mjs');
 const { QuotaPoller, FnQuotaPoller } = await import('./quota.mjs');
 const { createServer } = await import('./server.mjs');
 const { ExtensionHost, loadExtensions } = await import('./extensions.mjs');
+const { teamExtension } = await import('./team.mjs');
 
 const plan = planAgents(cfg, d);
 const logged = new Set();
@@ -202,7 +203,8 @@ for (const a of plan.absent) log('not detected: ' + a.id + ' (' + a.label + '). 
 log(plan.explicit ? 'agents from config: ' + plan.agents.map(a => a.id).join(', ') : 'no "agents" in config; detected: ' + plan.agents.map(a => a.id + (a.ok ? '' : ' (not found)')).join(', '));
 
 // the user's own MCP servers and skill texts (extensions.mjs): only what config.json names, from ~/.leash/extensions
-const extensions = new ExtensionHost({ extensions: await loadExtensions(cfg.extensions, { dir: path.join(CONFIG_DIR, 'extensions'), log, version: BRIDGE_VERSION }), stateDir: CONFIG_DIR, version: BRIDGE_VERSION, log });
+// plus the bridge's own "team" tools, which let an agent in a thread pass it on (team.mjs; the router is made below)
+const extensions = new ExtensionHost({ extensions: [teamExtension(() => router.team), ...await loadExtensions(cfg.extensions, { dir: path.join(CONFIG_DIR, 'extensions'), log, version: BRIDGE_VERSION })], stateDir: CONFIG_DIR, version: BRIDGE_VERSION, log });
 
 const hubs = plan.agents.map(p => {
   const a = p.def;

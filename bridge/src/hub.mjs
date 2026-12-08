@@ -432,10 +432,10 @@ export class Hub extends EventEmitter {
   }
 
   /** What the extensions add to a conversation being created (or, with sessionId, loaded); nothing without any. */
-  #extensionsFor(cwd, sessionId = null) {
+  #extensionsFor(cwd, sessionId = null, { thread = false } = {}) {
     if (!this.extensions) return Promise.resolve(null);
     const args = { hubId: this.id, agentLabel: this.label, cwd, transport: this.extensionTransport, instructionsInMcp: !this.promptRoute };
-    return sessionId ? this.extensions.declarations({ ...args, sessionId }) : this.extensions.declare(args);
+    return sessionId ? this.extensions.declarations({ ...args, sessionId }) : this.extensions.declare({ ...args, thread });
   }
 
   /** Merge this agent's _meta (e.g. Claude Code settings) into session/new|load|resume params. */
@@ -966,12 +966,13 @@ export class Hub extends EventEmitter {
 
   async newSession(client, params) {
     const agent = this.requireAgent();
-    // phoneUse: the conversation gets the "phone" MCP server (phone.mjs); the flag itself is ours, not the agent's
-    const { phoneUse, ...rest } = params;
+    // phoneUse: the conversation gets the "phone" MCP server (phone.mjs); teamThread: it is created for a thread of the
+    // Team board (extensions may attach to it, the bridge's own "team" tools do). The flags are ours, not the agent's.
+    const { phoneUse, teamThread, ...rest } = params;
     const cwd = rest.cwd || this.home;
     if (phoneUse && !this.phoneUse) throw new RpcError(-32601, this.label + ' cannot use an MCP server that Leash serves (it has no MCP over ACP)');
     const phone = phoneUse ? this.phone.declare() : null;
-    const ext = await this.#extensionsFor(cwd);
+    const ext = await this.#extensionsFor(cwd, null, { thread: !!teamThread });
     let r;
     try {
       const mcpServers = [...(rest.mcpServers ?? []), ...(phone ? [phone] : []), ...(ext?.mcpServers ?? [])];

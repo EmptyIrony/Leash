@@ -9,6 +9,13 @@
 // a new conversation of one agent's in a folder, with a message. A check every half minute runs what is due, so a run
 // the computer slept through starts when it wakes (the same day only), and each schedule runs at most once a day. A
 // run that cannot start (its agent is not running) tries again every few minutes until the day is over.
+//
+// Agents pass a thread on themselves too: a conversation of a thread has the bridge's own "team" MCP server (tools
+// hand_over and finish; see teamExtension). A hand-over an agent asks for happens when its turn ends, with the note it
+// gave, so it needs no second turn for the note. After autoLimit automatic hand-overs in a row (none of yours in
+// between: a message, a hand-over, an approval) the next one waits for your approval, so two agents cannot bounce a
+// thread between them for ever. A turn that ends without passing the thread on while nobody is driving it (it moved on
+// its own, or a schedule started it) waits for you.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -23,6 +30,10 @@ const KEEP_DONE_MS = 7 * 24 * 3600 * 1000;
 /** How often schedules are checked; and how long a run that could not start waits before it tries again. */
 export const SCHEDULE_TICK_MS = 30 * 1000;
 export const SCHEDULE_RETRY_MS = 5 * 60 * 1000;
+/** Automatic hand-overs in a row before the next one waits for your approval. */
+export const AUTO_LIMIT = 6;
+/** The bridge's own MCP server in thread conversations (extensions.mjs keeps the name for it). */
+export const TEAM_SERVER = 'team';
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 const pad = n => String(n).padStart(2, '0');
@@ -73,6 +84,7 @@ export class Team {
   /** hubs: Map id -> Hub; order: agent ids; file: where threads are kept (null: memory only). */
   constructor({ hubs, order, file = null, log = () => {}, broadcast = () => {}, noteTimeoutMs = NOTE_TIMEOUT_MS, now = () => Date.now(), scheduleTickMs = SCHEDULE_TICK_MS }) {
     Object.assign(this, { hubs, order, file, log, broadcast, noteTimeoutMs, now });
+    this.autoLimit = AUTO_LIMIT;
     this.threads = new Map();
     /** id -> schedule (see schedule()) */
     this.schedules = new Map();
@@ -88,6 +100,8 @@ export class Team {
     /** the stand-in client the bridge's own prompts go out as */
     this.client = { id: TEAM_CLIENT, send() {}, subs: new Set(), internal: true };
     this.#load();
+    // conversations of threads from before the team tools: they get them the next time they load
+    for (const t of this.threads.values()) for (const [a, sid] of Object.entries(t.sessions)) this.#grant(a, sid);
     for (const h of hubs.values()) h.on('turn_end', s => this.#turnEnded(h, s));
     if (scheduleTickMs > 0) { this.scheduleTimer = setInterval(() => this.tick(), scheduleTickMs); this.scheduleTimer.unref?.(); }
   }
@@ -101,10 +115,14 @@ export class Team {
     let data;
     try { data = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { return; }
     this.places = Array.isArray(data.places) ? data.places : [];
+    const limit = data.settings?.autoLimit;
+    if (Number.isInteger(limit) && limit >= 0) this.autoLimit = limit;
     for (const s of data.schedules ?? []) if (s?.id) this.schedules.set(s.id, s);
     for (const t of data.threads ?? []) {
       // a hand-over the last run was in the middle of did not finish: the thread stays with the agent it came from
       if (t.handoff) this.#fail(t, 'The bridge restarted while ' + this.#label(t.handoff.from) + ' was writing its handoff note.', { quiet: true });
+      // a hand-over asked for in a turn the restart cut off: that turn never ended
+      delete t.next;
       this.threads.set(t.id, t);
       this.#index(t);
     }
@@ -124,7 +142,7 @@ export class Team {
     for (const [id, t] of this.threads) if (t.doneAt && now - t.doneAt > KEEP_DONE_MS) { this.threads.delete(id); for (const [a, s] of Object.entries(t.sessions)) this.bySession.delete(key(a, s)); for (const r of t.retired ?? []) this.bySession.delete(key(r.agent, r.sessionId)); }
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file + '.tmp', JSON.stringify({ version: 1, places: this.places, schedules: [...this.schedules.values()], threads: [...this.threads.values()] }));
+      fs.writeFileSync(this.file + '.tmp', JSON.stringify({ version: 1, settings: { autoLimit: this.autoLimit }, places: this.places, schedules: [...this.schedules.values()], threads: [...this.threads.values()] }));
       fs.renameSync(this.file + '.tmp', this.file);
     } catch (e) { this.log('team: cannot save threads: ' + e.message); }
   }
@@ -163,13 +181,16 @@ export class Team {
       done: threads.filter(t => t.doneAt && t.doneAt >= dayStart.getTime()).map(t => this.#view(t)),
       doneToday: threads.filter(t => t.doneAt && t.doneAt >= dayStart.getTime()).length,
       schedules: [...this.schedules.values()].map(s => this.#scheduleView(s)),
+      autoLimit: this.autoLimit,
       updatedAt: Date.now(),
     };
   }
 
   #view(t) {
     const holderSession = t.holder ? this.hubs.get(t.holder)?.sessions.get(t.sessions[t.holder]) : null;
-    return { ...t, running: !!holderSession?.running };
+    const running = !!holderSession?.running;
+    // waiting: its holder stopped while nobody drives it, and has not started again
+    return { ...t, running, waiting: !!t.waiting && !running && !t.handoff && !t.approval };
   }
 
   /** Marks a conversation list's sessions that belong to a thread (session._leash.thread). */
@@ -191,6 +212,16 @@ export class Team {
       case 'team/send': return this.send(p);
       case 'team/handOver': return this.handOver(p);
       case 'team/cancelHandOver': return this.cancelHandOver(p);
+      case 'team/approve': return this.approve(p);
+      case 'team/decline': return this.decline(p);
+      case 'team/settings': {
+        if (p.autoLimit !== undefined) {
+          if (!Number.isInteger(p.autoLimit) || p.autoLimit < 0 || p.autoLimit > 100) throw new RpcError(-32602, 'autoLimit is a whole number from 0 to 100');
+          this.autoLimit = p.autoLimit;
+        }
+        this.#changed();
+        return { autoLimit: this.autoLimit };
+      }
       case 'team/done': return this.done(p, true);
       case 'team/reopen': return this.done(p, false);
       case 'team/schedule': return this.schedule(p);
@@ -238,27 +269,31 @@ export class Team {
     if (sessionId && this.bySession.has(key(agent, sessionId))) throw new RpcError(-32042, 'that conversation is already in a thread');
     const words = String(text ?? '').trim();
     if (!sessionId && !words) throw new RpcError(-32602, 'text required');
-    let sid = sessionId, dir = cwd;
+    let sid = sessionId, dir = cwd, tools = false;
     if (sid) {
       const s = await h.ensureLoaded(sid, cwd);
       dir = s.cwd;
       title = title || s.title;
+      // a conversation you had already: the team tools come with its next load
+      this.#grant(agent, sid);
     } else {
       dir = dir || h.home;
-      const r = await h.newSession(this.client, { cwd: dir });
+      const r = await h.newSession(this.client, { cwd: dir, teamThread: true });
       sid = r.sessionId;
+      tools = (r.extensions ?? []).includes(TEAM_SERVER);
       this.#unwatch(h, sid);
     }
     const now = Date.now();
     const t = { id: crypto.randomBytes(6).toString('hex'), title: clip(title || firstLine(words, 60) || 'Untitled', 120), createdAt: now, updatedAt: now,
       holder: agent, usual: agent, from: null, heldSince: now, borrowedFrom: null, handoff: null, error: null,
       sessions: { [agent]: sid }, cwds: { [agent]: dir }, participants: [agent], retired: [], step: words ? firstLine(words) : '', doneAt: null, entries: [],
+      auto: 0, unattended: !!schedule, waiting: null, approval: null, next: null,
       ...(schedule ? { schedule } : {}) };
     this.threads.set(t.id, t);
     this.#index(t);
     if (words) {
       this.#entry(t, 'you', { text: clip(words) });
-      this.#prompt(t, agent, preface ? preface + '\n\n' + words : words);
+      this.#prompt(t, agent, [preface, tools ? TEAM_HINT : '', words].filter(Boolean).join('\n\n'));
     }
     this.#changed(t);
     return { thread: this.#view(t) };
@@ -371,6 +406,7 @@ export class Team {
     if (!t.holder) throw new RpcError(-32043, 'nobody holds this thread: hand it to an agent');
     if (t.handoff) throw new RpcError(-32044, 'wait for the hand-over to finish');
     this.#hub(t.holder);
+    this.#touched(t);
     this.#entry(t, 'you', { text: clip(words) });
     t.error = null;
     this.#prompt(t, t.holder, words);
@@ -395,17 +431,11 @@ export class Team {
     const dir = this.#placeFor(t, to, cwd);
     if (!dir) throw new RpcError(-32047, this.#label(to) + ' works on another computer: say which folder there has this project', { needsFolder: true, agent: to });
     t.error = null;
-    // what a hand-over that does not happen puts back
-    t.undo = { holder: t.holder, from: t.from, heldSince: t.heldSince, borrowedFrom: t.borrowedFrom };
-    this.#entry(t, 'handoff', { from, to, question: q, ...(fresh ? { fresh: true } : {}) });
-    if (!t.participants.includes(to)) t.participants.push(to);
-    t.from = from;
-    t.holder = to;
-    t.heldSince = Date.now();
+    this.#touched(t);
+    // a hand-over its holder asked for in the turn it is in gives way to yours
+    t.next = null;
+    this.#moveTo(t, to, { question: q, fresh });
     if (from) {
-      // back home: no longer borrowed; otherwise it stays borrowed from where it started
-      const home = t.borrowedFrom ?? from;
-      t.borrowedFrom = to === home ? null : home;
       t.handoff = { from, to, question: q, startedAt: Date.now(), cwd: dir, ...(fresh ? { fresh: true } : {}) };
       this.#changed(t);
       this.#runHandOver(t).catch(e => this.log('team: hand-over failed: ' + e.message));
@@ -430,6 +460,8 @@ export class Team {
   done({ threadId }, done) {
     const t = this.#thread(threadId);
     t.doneAt = done ? Date.now() : null;
+    this.#touched(t);
+    t.next = null;
     this.#entry(t, 'event', { agent: null, text: done ? 'done' : 'reopened' });
     this.#changed(t);
     return { thread: this.#view(t) };
@@ -457,11 +489,11 @@ export class Team {
   }
 
   /** "to" takes the thread: its own conversation in it carries on, or a new one starts with the note. */
-  async #give(t, to, dir, { note, from, question, fresh = false }) {
+  async #give(t, to, dir, { note, from, question, fresh = false, auto = false }) {
     const h = this.#hub(to);
     const back = !!t.sessions[to] && !fresh;
     if (!back) {
-      const r = await h.newSession(this.client, { cwd: dir });
+      const r = await h.newSession(this.client, { cwd: dir, teamThread: true });
       // the conversation it moves on from stays in the thread (and in the list, marked) as an earlier one
       if (t.sessions[to]) (t.retired ??= []).push({ agent: to, sessionId: t.sessions[to], cwd: t.cwds[to], until: Date.now() });
       t.sessions[to] = r.sessionId;
@@ -473,12 +505,170 @@ export class Team {
     t.step = question ? firstLine(question) : 'Picking up';
     t.undo = null;
     const sameComputer = !from || (!this.hubs.get(from)?.remote && !h.remote);
-    this.#prompt(t, to, packet({ title: t.title, from: from && this.#label(from), note, question, back, sameComputer, self: from === to }));
+    const tools = !!h.extensions?.names(h.id, t.sessions[to]).includes(TEAM_SERVER);
+    this.#prompt(t, to, packet({ title: t.title, from: from && this.#label(from), note, question, back, sameComputer, self: from === to, auto, tools }));
     this.#changed(t);
+  }
+
+  /** Who holds the thread now, for a hand-over (yours or an agent's): the thread's timeline and lanes follow it. */
+  #moveTo(t, to, { question, fresh = false, auto = false }) {
+    const from = t.holder;
+    // what a hand-over that does not happen puts back
+    t.undo = { holder: t.holder, from: t.from, heldSince: t.heldSince, borrowedFrom: t.borrowedFrom };
+    this.#entry(t, 'handoff', { from, to, question, ...(fresh ? { fresh: true } : {}), ...(auto ? { auto: true } : {}) });
+    if (!t.participants.includes(to)) t.participants.push(to);
+    t.from = from;
+    t.holder = to;
+    t.heldSince = Date.now();
+    t.waiting = null;
+    // back home: no longer borrowed; otherwise it stays borrowed from where it started. The agents' own passing is
+    // the work's flow, nothing you borrowed.
+    if (auto) t.borrowedFrom = null;
+    else if (from) { const home = t.borrowedFrom ?? from; t.borrowedFrom = to === home ? null : home; }
+    return from;
+  }
+
+  /** You did something in the thread: the automatic hand-overs count from zero again, and you drive it. */
+  #touched(t) {
+    t.auto = 0;
+    t.unattended = false;
+    t.waiting = null;
+    if (t.approval) {
+      this.#entry(t, 'event', { agent: null, text: 'The hand-over to ' + this.#label(t.approval.to) + ' that waited for you is dropped.' });
+      t.approval = null;
+    }
+  }
+
+  /** The team tools for an existing conversation of the thread (it gets them when it loads next). */
+  #grant(agent, sessionId) {
+    const h = this.hubs.get(agent);
+    h?.extensions?.grant?.(h.id, sessionId, TEAM_SERVER, { agent });
+  }
+
+  // ------------------------------------------------------------------ hand-overs the agents ask for
+
+  /** The team tools as an agent sees them (agent: whose conversation). */
+  toolDefs(agent) {
+    const members = this.order.map(id => {
+      const h = this.hubs.get(id);
+      const me = this.hubs.get(agent);
+      const notes = [id === agent ? 'you: a fresh conversation of yours' : '', id !== agent && (h.remote || me?.remote) ? 'on another computer' : ''].filter(Boolean);
+      return id + ' (' + h.label + (notes.length ? '; ' + notes.join(', ') : '') + ')';
+    });
+    return [
+      { name: 'hand_over', title: 'Hand Over',
+        description: 'Pass this Leash thread to another agent of the team when your part is done and the user\'s instructions (or the thread so far) say who takes it on. '
+          + 'Team: ' + members.join(', ') + '. '
+          + 'It happens when your turn ends: end your turn right after calling it, without working on. '
+          + 'The note is all the other agent gets of your conversation: the goal, what you did and what is left, the files and branch, decisions and why, and anything open. '
+          + 'An agent on another computer cannot see uncommitted changes: push a branch first and name it in the note. '
+          + (this.autoLimit ? 'After ' + this.autoLimit + ' automatic hand-overs in a row the user approves the one after.' : 'The user approves every automatic hand-over.'),
+        inputSchema: { type: 'object', properties: {
+          to: { type: 'string', enum: [...this.order], description: 'The agent that takes it on' },
+          note: { type: 'string', description: 'Your handoff note' },
+          question: { type: 'string', description: 'What you want that agent to do, in a line (a review, a fix, a decision)' },
+        }, required: ['to', 'note'] } },
+      { name: 'finish', title: 'Finish',
+        description: 'Mark this Leash thread done when the whole work is finished (merged, shipped, or nothing is left to do). It happens when your turn ends.',
+        inputSchema: { type: 'object', properties: { summary: { type: 'string', description: 'How it ended, in a line' } } } },
+    ];
+  }
+
+  /** A team tool called in agent's conversation sessionId. Resolves the tool's answer (text, or an error the agent reads). */
+  toolCall(agent, sessionId, tool, args = {}) {
+    const no = text => ({ content: [{ type: 'text', text }], isError: true });
+    const t = this.threads.get(this.bySession.get(key(agent, sessionId)));
+    if (!t) return no('This conversation is not in a Leash thread.');
+    if (t.sessions[agent] !== sessionId) return no('This is an earlier conversation of the thread; it carries on elsewhere.');
+    if (t.doneAt) return no('The thread is done.');
+    if (t.holder !== agent) return no(this.#label(t.holder) + ' holds this thread now, not you.');
+    if (t.handoff || this.asking.has(sessionId)) return no('The user is handing this thread over already.');
+    if (t.approval) return no('A hand-over of this thread waits for the user already.');
+    if (tool === 'finish') {
+      t.next = { finish: true, summary: clip(args.summary, 500), at: Date.now() };
+      this.#changed(t);
+      return 'The thread is marked done when this turn ends.';
+    }
+    if (tool !== 'hand_over') return no('Unknown tool: ' + tool);
+    const to = this.order.find(id => id === args.to) ?? this.order.find(id => this.#label(id).toLowerCase() === String(args.to ?? '').trim().toLowerCase());
+    if (!to) return no('No agent "' + args.to + '" on the team. Team: ' + this.order.join(', ') + '.');
+    const note = clip(args.note);
+    if (!note) return no('Write a handoff note: the other agent sees nothing else of this conversation.');
+    if (this.hubs.get(to).agentState !== 'ready') return no(this.#label(to) + ' is not running, so it cannot take the thread. Tell the user.');
+    t.next = { to, note, question: clip(args.question, 2000), fresh: to === agent, at: Date.now() };
+    this.#changed(t);
+    const waits = (t.auto ?? 0) >= this.autoLimit;
+    return (waits
+      ? 'It waits for the user\'s approval: ' + (t.auto ?? 0) + ' automatic hand-overs in a row. '
+      : 'It goes to ' + this.#label(to) + (to === agent ? ' (a fresh conversation)' : '') + ' when this turn ends. ')
+      + 'End your turn now, with a line on what you passed on.';
+  }
+
+  /** What the holder asked for in the turn that just ended: done, a hand-over, or a hand-over waiting for you. */
+  #carryOut(t, from, next) {
+    if (next.finish) {
+      t.doneAt = Date.now();
+      this.#entry(t, 'event', { agent: from, text: 'finished', ...(next.summary ? { detail: next.summary } : {}) });
+      return;
+    }
+    const { to, note, question, fresh } = next;
+    this.#entry(t, 'agent', { agent: from, text: note, note: true, work: null });
+    let reason = null, why = '';
+    const dir = this.#placeFor(t, to);
+    if ((t.auto ?? 0) >= this.autoLimit) { reason = 'limit'; why = (t.auto ?? 0) + ' automatic hand-overs in a row'; }
+    else if (this.hubs.get(to)?.agentState !== 'ready') { reason = 'offline'; why = this.#label(to) + ' is not running'; }
+    else if (!dir) { reason = 'folder'; why = this.#label(to) + ' works on another computer: say which folder there has this project'; }
+    if (reason) {
+      t.approval = { from, to, note, question, fresh, reason, why, at: Date.now() };
+      this.log('team: ' + this.#label(from) + ' asks to hand "' + t.title + '" to ' + this.#label(to) + '; it waits for you (' + why + ')');
+      return;
+    }
+    this.#pass(t, { to, dir, note, question, fresh });
+  }
+
+  /** An agent's hand-over goes ahead (count: it counts toward autoLimit; one you approved does not). */
+  #pass(t, { to, dir, note, question, fresh, count = true }) {
+    const from = this.#moveTo(t, to, { question, fresh, auto: true });
+    t.error = null;
+    t.unattended = true;
+    if (count) t.auto = (t.auto ?? 0) + 1;
+    this.#give(t, to, dir, { note, from, question, fresh, auto: true }).catch(e => this.#failGive(t, e));
+  }
+
+  /** Lets a hand-over that waits for you go ahead, to the agent it named or to another one (to); cwd: a folder for an
+   *  agent on another computer, as with team/handOver. The automatic hand-overs count from zero again. */
+  async approve({ threadId, to, cwd }) {
+    const t = this.#thread(threadId);
+    const a = t.approval;
+    if (!a) throw new RpcError(-32051, 'nothing waits for approval in this thread');
+    const target = to || a.to;
+    this.#hub(target);
+    const dir = this.#placeFor(t, target, cwd);
+    if (!dir) throw new RpcError(-32047, this.#label(target) + ' works on another computer: say which folder there has this project', { needsFolder: true, agent: target });
+    t.approval = null;
+    t.auto = 0;
+    this.#entry(t, 'event', { agent: null, text: 'approved' });
+    this.#pass(t, { to: target, dir, note: a.note, question: a.question, fresh: a.fresh || target === a.from, count: false });
+    this.#changed(t);
+    return { thread: this.#view(t) };
+  }
+
+  /** The hand-over that waits for you does not happen: the agent that asked keeps the thread, and you drive it. */
+  decline({ threadId }) {
+    const t = this.#thread(threadId);
+    const a = t.approval;
+    if (!a) throw new RpcError(-32051, 'nothing waits for approval in this thread');
+    t.approval = null;
+    this.#touched(t);
+    this.#entry(t, 'event', { agent: null, text: 'declined', detail: this.#label(a.to) });
+    this.#changed(t);
+    return { thread: this.#view(t) };
   }
 
   #failGive(t, e) {
     this.#fail(t, this.#label(t.holder) + ' could not take it over: ' + e.message);
+    // nobody drives it: the agent it stays with waits for you
+    if (t.unattended && t.holder) t.waiting = { agent: t.holder, at: Date.now() };
     this.#changed(t);
   }
 
@@ -595,7 +785,20 @@ export class Team {
       if (t.holder === h.id) t.step = firstLine(sum.reply);
     }
     if (s.lastStopReason === 'cancelled') this.#entry(t, 'event', { agent: h.id, text: 'stopped' });
-    this.#changed(t);
+    // you said something in its conversation itself: you drive it
+    if (sum.you) this.#touched(t);
+    const next = t.next;
+    t.next = null;
+    if (t.holder === h.id && !t.handoff && !t.doneAt) {
+      const normal = !['cancelled', 'error', 'agent_exited'].includes(s.lastStopReason);
+      if (next && normal) this.#carryOut(t, h.id, next);
+      else {
+        if (next) this.#entry(t, 'event', { agent: h.id, text: next.finish ? 'Its turn did not end normally, so the thread stays open.' : 'Its turn did not end normally, so the hand-over to ' + this.#label(next.to) + ' did not happen.' });
+        if (t.unattended && !t.approval) t.waiting = { agent: h.id, at: Date.now() };
+      }
+    }
+    // the hub says the turn ended before it marks the conversation idle: the board goes out once it has
+    setImmediate(() => this.#changed(t));
   }
 
   // ------------------------------------------------------------------ folders
@@ -657,22 +860,48 @@ export function noteRequest({ to, question, sameComputer, self = false }) {
   ].join('\n');
 }
 
-/** What the agent taking a thread over is given. */
-export function packet({ title, from, note, question, back, sameComputer = true, self = false }) {
+/** What the agent taking a thread over is given. auto: the agent that had it passed it on (not the user); tools: this
+ *  conversation has the team tools. */
+export function packet({ title, from, note, question, back, sameComputer = true, self = false, auto = false, tools = false }) {
   const lines = [];
+  const hint = tools ? ['', TEAM_HINT.replace('[Leash] ', '')] : [];
   if (self) {
-    lines.push('[Leash] You are carrying on this work in a fresh conversation (the user started over with a clean context): ' + title + '.');
-    if (question) lines.push('What the user wants from you: ' + question);
+    lines.push(auto
+      ? '[Leash] You passed this work on to a fresh conversation of yours, to carry on with a clean context: ' + title + '.'
+      : '[Leash] You are carrying on this work in a fresh conversation (the user started over with a clean context): ' + title + '.');
+    if (question) lines.push((auto ? 'What you meant to do next: ' : 'What the user wants from you: ') + question);
     if (note) lines.push('', 'The handoff note you wrote in your earlier conversation:', note);
-    lines.push('', 'Carry on from here.');
+    lines.push(...hint, '', 'Carry on from here.');
     return lines.join('\n');
   }
+  const asker = auto ? from : 'the user';
   if (!from) lines.push('[Leash] The user gave you this work: ' + title + '.');
-  else if (back) lines.push('[Leash] ' + from + ' worked on this after you, and the user hands it back to you: ' + title + '.');
-  else lines.push('[Leash] The user handed you this work from ' + from + ': ' + title + '.');
-  if (question) lines.push('What the user wants from you: ' + question);
+  else if (back) lines.push('[Leash] ' + from + ' worked on this after you, and ' + (auto ? 'hands it back to you' : 'the user hands it back to you') + ': ' + title + '.');
+  else lines.push(auto ? '[Leash] ' + from + ' handed you this work: ' + title + '.' : '[Leash] The user handed you this work from ' + from + ': ' + title + '.');
+  if (question) lines.push('What ' + asker + ' wants from you: ' + question);
   if (note) lines.push('', from + '\'s handoff note:', note);
   if (from && !sameComputer) lines.push('', from + ' works on another computer: fetch the branch its note names before you start.');
-  lines.push('', 'Carry on from here.');
+  lines.push(...hint, '', 'Carry on from here.');
   return lines.join('\n');
+}
+
+/** What a thread conversation with the team tools is told (its first prompt, every hand-over, its system prompt). */
+export const TEAM_HINT = '[Leash] This is a thread of the Leash team. When your part is done and the user\'s instructions (or the thread so far) say who takes it on, '
+  + 'pass it on with the hand_over tool of the "team" server; when the whole work is done, end it with finish. Otherwise end your turn and the user decides.';
+
+/** The bridge's own extension (extensions.mjs): the team tools, in conversations created for a thread or granted to
+ *  one (Team.#grant). team(): the Team, which is made after the hubs. */
+export function teamExtension(team) {
+  return {
+    name: TEAM_SERVER,
+    title: 'Leash Team',
+    attach: ({ agentId, thread }) => (thread ? { agent: agentId } : null),
+    instructions: () => TEAM_HINT.replace('[Leash] ', ''),
+    tools: binding => team()?.toolDefs(binding?.agent) ?? [],
+    call: (tool, args, { agentId, sessionId }) => {
+      const t = team();
+      if (!t) throw new Error('the Team board is not running');
+      return t.toolCall(agentId, sessionId, tool, args);
+    },
+  };
 }

@@ -1,0 +1,235 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import os from 'node:os';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
+import { Hub } from '../src/hub.mjs';
+import { Router } from '../src/router.mjs';
+import { createServer } from '../src/server.mjs';
+import { ExtensionHost } from '../src/extensions.mjs';
+import { teamExtension, packet, AUTO_LIMIT, TEAM_HINT } from '../src/team.mjs';
+
+// Agents passing a thread on themselves: the "team" tools in a thread's conversations, the hand-over when the turn
+// ends, and the approval after AUTO_LIMIT of them in a row. The mock calls a tool when its prompt has a line
+// "ext: team <tool> <json>" (mock-agent.mjs), so a hand-over's question can carry the next agent's own call.
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const TOKEN = 'team-auto-token';
+
+class Client {
+  constructor(port) {
+    this.msgs = []; this.waiters = []; this.id = 1;
+    this.ws = new WebSocket('ws://127.0.0.1:' + port + '/ws', { headers: { authorization: 'Bearer ' + TOKEN, 'x-leash-client': 'test' } });
+    this.ws.on('message', d => { this.msgs.push(JSON.parse(String(d))); this.#check(); });
+    this.opened = new Promise((res, rej) => { this.ws.once('open', res); this.ws.once('error', rej); });
+  }
+  #check() { for (const w of [...this.waiters]) { const m = this.msgs.find(w.pred); if (m) { this.waiters.splice(this.waiters.indexOf(w), 1); w.res(m); } } }
+  wait(pred, ms = 8000) { return new Promise((res, rej) => { const w = { pred, res }; this.waiters.push(w); this.#check(); setTimeout(() => rej(new Error('wait timeout')), ms); }); }
+  board(pred, ms = 8000) {
+    const latest = () => this.msgs.findLast(m => m.op === 'team');
+    return new Promise((res, rej) => {
+      const w = { pred: m => m === latest() && pred(m.board), res: m => res(m.board) };
+      this.waiters.push(w); this.#check();
+      setTimeout(() => rej(new Error('board wait timeout; latest: ' + JSON.stringify(latest()?.board.threads.map(t => ({ holder: t.holder, auto: t.auto, approval: t.approval, next: t.next, waiting: t.waiting, entries: t.entries.map(e => e.kind + ':' + (e.agent ?? '') + ':' + String(e.text).slice(0, 50)) }))))), ms);
+    });
+  }
+  async call(method, params) { const id = this.id++; this.ws.send(JSON.stringify({ op: 'call', id, method, params })); const m = await this.wait(x => x.op === 'result' && x.id === id); if (m.error) throw Object.assign(new Error(m.error.message), m.error); return m.result; }
+  close() { this.ws.close(); }
+}
+
+async function setup({ teamFile = null } = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-team-auto-'));
+  fs.mkdirSync(path.join(home, 'game'));
+  let router;
+  const extensions = new ExtensionHost({ extensions: [teamExtension(() => router.team)], stateDir: path.join(home, '.leash'), log: () => {} });
+  const mk = (id, label) => new Hub({ id, label, agentCommand: process.execPath, agentArgs: [path.join(here, 'mock-agent.mjs')], log: () => {}, home,
+    agentEnv: { ...process.env, MOCK_MCP_ACP: '', MOCK_SYSPROMPT: '' }, extensions, locks: false });
+  const claude = mk('claude', 'Claude Code'), agy = mk('agy', 'Antigravity');
+  router = new Router({ hubs: [claude, agy], teamFile });
+  const server = createServer({ hub: router, token: TOKEN, log: () => {} });
+  const srv = await server.listen('127.0.0.1', 0);
+  await Promise.all([claude.startAgent(), agy.startAgent()]);
+  const c = new Client(srv.address().port);
+  await c.opened;
+  await c.wait(m => m.op === 'ready');
+  const userTexts = (hub, sid) => hub.sessions.get(sid).events.filter(e => e.update.sessionUpdate === 'user_message_chunk').map(e => e.update.content.text);
+  return { claude, agy, router, c, home, extensions, userTexts, cwd: path.join(home, 'game'),
+    done: async () => { c.close(); router.stop(); server.close(); await extensions.close(); } };
+}
+
+const thread = (b, id) => b.threads.find(t => t.id === id) ?? b.done.find(t => t.id === id);
+/** A prompt line that has the agent call hand_over with these arguments. */
+const pass = args => 'ext: team hand_over ' + JSON.stringify(args);
+/** A chain of hand-overs: each agent's question has the next one's call, the last one says plain words. */
+function chain(agents, end = 'all good') {
+  let q = end;
+  for (let i = agents.length - 1; i >= 0; i--) q = pass({ to: agents[i], note: 'note ' + (i + 1), question: q });
+  return q;
+}
+
+test('an agent passes its thread on with hand_over: it happens when its turn ends, with its note, and the next agent is told who sent it', async () => {
+  const t = await setup();
+  try {
+    // only a thread's conversations get the team tools
+    const plain = await t.c.call('session/new', { cwd: t.cwd });
+    assert.deepEqual(plain.extensions, []);
+
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Menu', text: pass({ to: 'agy', note: 'Buttons are in, see menu.js', question: 'Review the press curve' }) });
+    const first = t.userTexts(t.claude, th.sessions.claude)[0];
+    assert.ok(first.startsWith(TEAM_HINT), 'the first prompt says how to pass it on');
+    let b = await t.c.board(x => thread(x, th.id)?.holder === 'agy' && thread(x, th.id).entries.some(e => e.kind === 'agent' && e.agent === 'agy'));
+    const moved = thread(b, th.id);
+    assert.equal(moved.auto, 1);
+    assert.equal(moved.from, 'claude');
+    assert.equal(moved.borrowedFrom, null, 'the flow moved it, not you');
+    assert.equal(moved.handoff, null, 'no second turn for a note');
+    assert.deepEqual(moved.entries.map(e => e.kind + (e.note ? ':note' : '') + (e.auto ? ':auto' : '')), ['you', 'agent', 'agent:note', 'handoff:auto', 'agent']);
+    assert.equal(moved.entries[2].text, 'Buttons are in, see menu.js');
+    const given = t.userTexts(t.agy, moved.sessions.agy).at(-1);
+    assert.match(given, /^\[Leash\] Claude Code handed you this work: Menu\./);
+    assert.match(given, /What Claude Code wants from you: Review the press curve/);
+    assert.match(given, /Claude Code's handoff note:\nButtons are in, see menu\.js/);
+    assert.match(given, /pass it on with the hand_over tool/);
+    // Claude Code was asked for no note: one prompt only
+    assert.equal(t.userTexts(t.claude, th.sessions.claude).length, 1);
+    // Antigravity ended its turn without passing it on while nobody drives the thread: it waits for you
+    assert.equal(moved.waiting, true);
+    // you step in: the count starts over and you drive it
+    await t.c.call('team/send', { threadId: th.id, text: 'Looks fine' });
+    b = await t.c.board(x => thread(x, th.id)?.entries.filter(e => e.kind === 'agent' && e.agent === 'agy').length === 2);
+    assert.equal(thread(b, th.id).auto, 0);
+    assert.equal(thread(b, th.id).waiting, false);
+  } finally { await t.done(); }
+});
+
+test(`after ${AUTO_LIMIT} automatic hand-overs in a row the next one waits for your approval; approving lets it go and counts from zero`, async () => {
+  const t = await setup();
+  try {
+    const agents = [];
+    for (let i = 0; i <= AUTO_LIMIT; i++) agents.push(i % 2 ? 'claude' : 'agy');
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Ping', text: chain(agents) });
+    let b = await t.c.board(x => thread(x, th.id)?.approval);
+    let x = thread(b, th.id);
+    assert.equal(x.auto, AUTO_LIMIT);
+    assert.equal(x.approval.reason, 'limit');
+    const asker = agents[AUTO_LIMIT - 1];
+    assert.equal(x.holder, asker, 'it stays with the agent that asked');
+    assert.equal(x.approval.from, asker);
+    assert.equal(x.approval.to, agents[AUTO_LIMIT]);
+    assert.equal(x.approval.note, 'note ' + (AUTO_LIMIT + 1));
+    assert.equal(x.waiting, false, 'an approval is what it waits for');
+    assert.equal(x.entries.filter(e => e.kind === 'handoff').length, AUTO_LIMIT);
+    // while it waits, the holder cannot ask for another one
+    const again = t.router.team.toolCall(asker, x.sessions[asker], 'hand_over', { to: agents[AUTO_LIMIT], note: 'n' });
+    assert.equal(again.isError, true);
+
+    await t.c.call('team/approve', { threadId: th.id });
+    b = await t.c.board(y => { const z = thread(y, th.id); return z && !z.approval && z.holder === agents[AUTO_LIMIT] && z.waiting; });
+    x = thread(b, th.id);
+    assert.equal(x.auto, 0, 'the one you approved does not count');
+    assert.equal(x.entries.filter(e => e.kind === 'handoff').length, AUTO_LIMIT + 1);
+    assert.ok(x.entries.some(e => e.kind === 'event' && e.text === 'approved'));
+    assert.match(t.userTexts(t[agents[AUTO_LIMIT]], x.sessions[agents[AUTO_LIMIT]]).at(-1), /What .+ wants from you: all good/);
+  } finally { await t.done(); }
+});
+
+test('the limit is a setting; declining keeps the thread with the agent that asked and you drive it', async () => {
+  const t = await setup();
+  try {
+    assert.equal((await t.c.call('team/settings', { autoLimit: 1 })).autoLimit, 1);
+    await assert.rejects(t.c.call('team/settings', { autoLimit: -1 }), /whole number/);
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Two', text: chain(['agy', 'claude']) });
+    let b = await t.c.board(x => thread(x, th.id)?.approval);
+    assert.equal(b.autoLimit, 1);
+    assert.equal(thread(b, th.id).holder, 'agy');
+    await t.c.call('team/decline', { threadId: th.id });
+    b = await t.c.board(x => !thread(x, th.id)?.approval);
+    const x = thread(b, th.id);
+    assert.equal(x.holder, 'agy');
+    assert.equal(x.auto, 0);
+    assert.equal(x.unattended, false);
+    assert.equal(x.waiting, false);
+    assert.deepEqual(x.entries.at(-1), { ...x.entries.at(-1), kind: 'event', text: 'declined', detail: 'Claude Code' });
+    await assert.rejects(t.c.call('team/approve', { threadId: th.id }), /nothing waits/);
+  } finally { await t.done(); }
+});
+
+test('finish marks the thread done when the turn ends', async () => {
+  const t = await setup();
+  try {
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Fin', text: 'ext: team finish {"summary":"merged #12"}' });
+    const b = await t.c.board(x => x.done.some(y => y.id === th.id));
+    const x = thread(b, th.id);
+    assert.ok(x.doneAt);
+    assert.deepEqual(x.entries.at(-1), { ...x.entries.at(-1), kind: 'event', agent: 'claude', text: 'finished', detail: 'merged #12' });
+    assert.equal(b.doneToday, 1);
+  } finally { await t.done(); }
+});
+
+test('a turn you stop drops the hand-over it asked for', async () => {
+  const t = await setup();
+  try {
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Stop', text: pass({ to: 'agy', note: 'n' }) + ' slow' });
+    await t.c.board(x => thread(x, th.id)?.next?.to === 'agy');
+    await t.c.call('session/cancel', { sessionId: th.sessions.claude });
+    const b = await t.c.board(x => thread(x, th.id)?.entries.some(e => /did not happen/.test(e.text ?? '')));
+    const x = thread(b, th.id);
+    assert.equal(x.holder, 'claude');
+    assert.equal(x.next, null);
+    assert.equal(x.auto, 0);
+  } finally { await t.done(); }
+});
+
+test('only the conversation that holds the thread can pass it on', async () => {
+  const t = await setup();
+  try {
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Who', text: pass({ to: 'agy', note: 'n' }) });
+    const b = await t.c.board(x => thread(x, th.id)?.holder === 'agy' && thread(x, th.id).sessions.agy && !thread(x, th.id).running);
+    const x = thread(b, th.id);
+    const team = t.router.team;
+    assert.match(team.toolCall('claude', x.sessions.claude, 'hand_over', { to: 'agy', note: 'n' }).content[0].text, /Antigravity holds this thread now/);
+    assert.match(team.toolCall('claude', 'not-a-thread', 'hand_over', { to: 'agy', note: 'n' }).content[0].text, /not in a Leash thread/);
+    assert.match(team.toolCall('agy', x.sessions.agy, 'hand_over', { to: 'codex', note: 'n' }).content[0].text, /No agent "codex"/);
+    assert.match(team.toolCall('agy', x.sessions.agy, 'hand_over', { to: 'claude', note: ' ' }).content[0].text, /Write a handoff note/);
+    // by label works too, and to itself is a fresh conversation
+    assert.match(team.toolCall('agy', x.sessions.agy, 'hand_over', { to: 'Claude Code', note: 'n' }), /goes to Claude Code when this turn ends/);
+    assert.match(team.toolCall('agy', x.sessions.agy, 'hand_over', { to: 'agy', note: 'n' }), /a fresh conversation/);
+    // the tools tell who is on the team
+    const defs = team.toolDefs('agy');
+    assert.deepEqual(defs.map(d => d.name), ['hand_over', 'finish']);
+    assert.deepEqual(defs[0].inputSchema.properties.to.enum, ['claude', 'agy']);
+    assert.match(defs[0].description, /agy \(Antigravity; you: a fresh conversation of yours\)/);
+  } finally { await t.done(); }
+});
+
+test('a hand-over that waits for you is kept across restarts; the limit too', async () => {
+  const teamFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'leash-team-auto-file-')), 'team.json');
+  let t = await setup({ teamFile });
+  let id;
+  try {
+    await t.c.call('team/settings', { autoLimit: 0 });
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Keep', text: pass({ to: 'agy', note: 'kept note' }) });
+    id = th.id;
+    await t.c.board(x => thread(x, th.id)?.approval?.reason === 'limit');
+    t.router.team.saveNow();
+  } finally { await t.done(); }
+  t = await setup({ teamFile });
+  try {
+    const b = t.router.team.board();
+    assert.equal(b.autoLimit, 0);
+    assert.equal(thread(b, id).approval.note, 'kept note');
+    // the old conversations get the team tools when they load next
+    assert.deepEqual(t.extensions.names('claude', thread(b, id).sessions.claude), ['team']);
+  } finally { await t.done(); }
+});
+
+test('packet: an agent\'s hand-over says who sent it and how to pass it on', () => {
+  const p = packet({ title: 'T', from: 'Codex', note: 'N', question: 'Fix it', back: true, auto: true, tools: true });
+  assert.match(p, /^\[Leash\] Codex worked on this after you, and hands it back to you: T\./);
+  assert.match(p, /What Codex wants from you: Fix it/);
+  assert.match(p, /hand_over tool/);
+  assert.doesNotMatch(packet({ title: 'T', from: 'Codex', note: 'N', question: '', back: false }), /hand_over/);
+  assert.match(packet({ title: 'T', from: 'Codex', note: 'N', question: 'Q', back: false, self: true, auto: true }), /^\[Leash\] You passed this work on to a fresh conversation of yours/);
+});
