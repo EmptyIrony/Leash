@@ -47,10 +47,10 @@ fun ProviderIcon(provider: Provider, size: Dp = 16.dp, modifier: Modifier = Modi
     }
 }
 
-/** Agent glyph: Claude Code = the Claude mark, Antigravity (and anything else) = the Gemini mark. */
+/** Agent glyph: Claude Code = the Claude mark, Codex = the OpenAI mark, Antigravity (and anything else) = the Gemini mark. */
 @Composable
 fun AgentIcon(agent: String, size: Dp = 16.dp, modifier: Modifier = Modifier) =
-    ProviderIcon(if (agent == "claude") Provider.Anthropic else Provider.Gemini, size, modifier)
+    ProviderIcon(when (agent) { "claude" -> Provider.Anthropic; "codex" -> Provider.OpenAI; else -> Provider.Gemini }, size, modifier)
 
 
 /** Every row that shows a mutable transcript item reads this: core items change in place and only the store's version moves. */

@@ -114,6 +114,7 @@
     <string name="loading_conversation">Loading conversation…</string>
     <string name="couldnt_load_conversation">Couldn’t load the conversation</string>
     <string name="ask_claude">Ask Claude anything</string>
+    <string name="ask_codex">Ask Codex anything</string>
     <string name="ask_agent">Ask Antigravity anything</string>
     <string name="stop_max_tokens">Stopped: the reply hit its length limit</string>
     <string name="stop_max_turn">Stopped: too many steps in one turn</string>
@@ -134,6 +135,7 @@
 
     <!-- composer -->
     <string name="placeholder_claude">Ask Claude…</string>
+    <string name="placeholder_codex">Ask Codex…</string>
     <string name="placeholder_agent">Ask Antigravity…</string>
     <string name="placeholder_steer">Steer the agent…</string>
     <string name="placeholder_queue">Queue a message…</string>
@@ -190,6 +192,10 @@
     <string name="mode_auto">Auto</string>
     <string name="mode_dont_ask">Don’t ask</string>
     <string name="mode_bypass">Bypass permissions</string>
+    <string name="mode_read_only">Read-only</string>
+    <string name="mode_workspace_access">Workspace access</string>
+    <string name="mode_auto_review">Auto review</string>
+    <string name="mode_full_access">Full access</string>
     <string name="mode_turbo">Turbo</string>
     <string name="mode_turbo_all">Turbo · approve all</string>
     <string name="provider_other">Other</string>

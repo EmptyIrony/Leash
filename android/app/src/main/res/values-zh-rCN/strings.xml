@@ -114,6 +114,7 @@
     <string name="loading_conversation">正在加载对话…</string>
     <string name="couldnt_load_conversation">无法加载对话</string>
     <string name="ask_claude">问 Claude 任何问题</string>
+    <string name="ask_codex">问 Codex 任何问题</string>
     <string name="ask_agent">问 Antigravity 任何问题</string>
     <string name="stop_max_tokens">已停止：回复达到长度上限</string>
     <string name="stop_max_turn">已停止：这一轮的步骤太多</string>
@@ -132,6 +133,7 @@
     <string name="agent_not_loaded">Agent 未加载</string>
     <string name="prompt_label">提示词</string>
     <string name="placeholder_claude">问 Claude…</string>
+    <string name="placeholder_codex">问 Codex…</string>
     <string name="placeholder_agent">问 Antigravity…</string>
     <string name="placeholder_steer">引导 agent…</string>
     <string name="placeholder_queue">排队发送…</string>
@@ -185,6 +187,10 @@
     <string name="mode_auto">自动</string>
     <string name="mode_dont_ask">不询问</string>
     <string name="mode_bypass">跳过权限确认</string>
+    <string name="mode_read_only">只读</string>
+    <string name="mode_workspace_access">工作区写入</string>
+    <string name="mode_auto_review">自动审查</string>
+    <string name="mode_full_access">完全访问</string>
     <string name="mode_turbo">Turbo</string>
     <string name="mode_turbo_all">Turbo · 全部批准</string>
     <string name="provider_other">其他</string>

@@ -10,7 +10,7 @@ enum class ActionGlyph { Stop, Send, Run, Disabled, RunDisabled }
 /** What the draft is: a message for the agent, a "!" shell command, or a "/btw" side question (ios isShell / isBtw). */
 enum class DraftKind { Message, Shell, SideQuestion }
 
-enum class PlaceholderKind { AgentDown, Offline, Steer, Queue, AskClaude, AskAgent }
+enum class PlaceholderKind { AgentDown, Offline, Steer, Queue, AskClaude, AskCodex, AskAgent }
 
 /** The composer's decisions, kept out of the Compose code so they can be tested. */
 object ComposerLogic {
@@ -71,6 +71,7 @@ object ComposerLogic {
         !agentReady -> if (connected) PlaceholderKind.AgentDown else PlaceholderKind.Offline
         running -> if (steers) PlaceholderKind.Steer else PlaceholderKind.Queue
         agent == "claude" -> PlaceholderKind.AskClaude
+        agent == "codex" -> PlaceholderKind.AskCodex
         else -> PlaceholderKind.AskAgent
     }
 

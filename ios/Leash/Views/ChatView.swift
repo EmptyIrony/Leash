@@ -357,7 +357,13 @@ struct ChatView: View {
         } else if store.attached && store.entries.isEmpty && !store.running {
             VStack(spacing: 10) {
                 AgentIcon(agent: store.agent, size: emptyMark)
-                Group { if store.agent == "claude" { Text("Ask Claude anything") } else { Text("Ask Antigravity anything") } }
+                Group {
+                    switch store.agent {
+                    case "claude": Text("Ask Claude anything")
+                    case "codex": Text("Ask Codex anything")
+                    default: Text("Ask Antigravity anything")
+                    }
+                }
                     .font(.headline).fontWidth(.expanded)
                 if let cwd = store.cwd { Text(verbatim: model.shortPath(cwd, agent: store.agent)).font(Theme.mono).foregroundStyle(Theme.textTertiary) }
             }
@@ -825,7 +831,11 @@ struct ChatView: View {
     private var placeholder: String {
         if !model.isReady(store.agent) { return model.isConnected ? String(localized: "\(model.agentLabel(store.agent)) is not running") : String(localized: "Bridge offline…") }
         if store.running { return model.steers(store.agent) ? String(localized: "Steer the agent…") : String(localized: "Queue a message…") }
-        return store.agent == "claude" ? String(localized: "Ask Claude…") : String(localized: "Ask Antigravity…")
+        switch store.agent {
+        case "claude": return String(localized: "Ask Claude…")
+        case "codex": return String(localized: "Ask Codex…")
+        default: return String(localized: "Ask Antigravity…")
+        }
     }
 
     private var hasDraft: Bool {
@@ -1347,9 +1357,19 @@ struct AnswerView: View {
     }
 }
 
-/// Each CLI's own names for its permission modes, localized (both agents send English names).
+/// Each CLI's own names for its permission modes, localized (the agents send English names).
 enum ModeNames {
     static func name(_ id: String, agent: String, fallback: String) -> String {
+        if agent == "codex" {
+            // Codex (codex-acp): its approval presets
+            switch id {
+            case "read-only": return String(localized: "Read-only")
+            case "workspace-write": return String(localized: "Workspace access")
+            case "agent": return String(localized: "Auto review")
+            case "agent-full-access": return String(localized: "Full access")
+            default: return fallback
+            }
+        }
         if agent == "claude" {
             // Claude Code (claude-agent-acp): default = "Manual", the CLI's --permission-mode manual
             switch id {

@@ -49,6 +49,7 @@ class ComposerLogicTest {
         assertEquals(PlaceholderKind.Steer, ComposerLogic.placeholder(true, true, true, true, "claude"))
         assertEquals(PlaceholderKind.Queue, ComposerLogic.placeholder(true, true, true, false, "agy"))
         assertEquals(PlaceholderKind.AskClaude, ComposerLogic.placeholder(true, true, false, true, "claude"))
+        assertEquals(PlaceholderKind.AskCodex, ComposerLogic.placeholder(true, true, false, true, "codex"))
         assertEquals(PlaceholderKind.AskAgent, ComposerLogic.placeholder(true, true, false, false, "agy"))
     }
 

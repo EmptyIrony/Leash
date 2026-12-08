@@ -262,6 +262,7 @@ fun ChatScreen(
         PlaceholderKind.Steer -> stringResource(R.string.placeholder_steer)
         PlaceholderKind.Queue -> stringResource(R.string.placeholder_queue)
         PlaceholderKind.AskClaude -> stringResource(R.string.placeholder_claude)
+        PlaceholderKind.AskCodex -> stringResource(R.string.placeholder_codex)
         PlaceholderKind.AskAgent -> stringResource(R.string.placeholder_agent)
     }
     val buzz = { kind: Haptic -> model.hooks.haptic(kind) }
@@ -436,7 +437,7 @@ fun ChatScreen(
                     } else if (attached && empty && !running) item("empty") {
                         Column(Modifier.fillMaxWidth().padding(top = 120.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             AgentIcon(agent, 32.dp)
-                            Text(stringResource(if (agent == "claude") R.string.ask_claude else R.string.ask_agent), style = Leash.type.title3, color = c.textPrimary)
+                            Text(stringResource(when (agent) { "claude" -> R.string.ask_claude; "codex" -> R.string.ask_codex; else -> R.string.ask_agent }), style = Leash.type.title3, color = c.textPrimary)
                             cwd?.let { Text(state.shortPath(it, agent), style = Leash.type.mono, color = c.textSecondary) }
                         }
                     }

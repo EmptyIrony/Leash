@@ -64,10 +64,17 @@ import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.components.LeashSheet
 import dev.leash.personal.ui.design.components.SectionHeader
 
-/** Each CLI's own names for its permission modes (both agents send English names). */
+/** Each CLI's own names for its permission modes (the agents send English names). */
 @Composable
 fun modeName(id: String, agent: String, fallback: String): String {
-    val res = if (agent == "claude") when (id) {
+    val res = if (agent == "codex") when (id) {
+        // Codex (codex-acp): its approval presets
+        "read-only" -> R.string.mode_read_only
+        "workspace-write" -> R.string.mode_workspace_access
+        "agent" -> R.string.mode_auto_review
+        "agent-full-access" -> R.string.mode_full_access
+        else -> null
+    } else if (agent == "claude") when (id) {
         "default" -> R.string.mode_manual
         "acceptEdits" -> R.string.mode_accept_edits
         "plan" -> R.string.mode_plan

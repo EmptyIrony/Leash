@@ -32,12 +32,12 @@ enum Provider: String, CaseIterable, Identifiable {
     }
 }
 
-/// Agent glyph: Claude Code = the Claude mark, Antigravity (and anything else) = the Gemini mark.
+/// Agent glyph: Claude Code = the Claude mark, Codex = the OpenAI mark, Antigravity (and anything else) = the Gemini mark.
 struct AgentIcon: View {
     let agent: String
     var size: CGFloat = 16
     var body: some View {
-        ProviderIcon(provider: agent == "claude" ? .anthropic : .gemini, size: size)
+        ProviderIcon(provider: agent == "claude" ? .anthropic : agent == "codex" ? .openai : .gemini, size: size)
     }
 }
 
