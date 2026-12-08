@@ -400,10 +400,12 @@ export class Hub extends EventEmitter {
   get phoneUse() { return !!this.agentInfo?.agentCapabilities?.mcpCapabilities?.acp; }
 
   /**
-   * How this agent takes an extension's MCP server: over ACP when it can; else as a stdio server it starts itself
-   * (mcp-relay.mjs), which only works when it runs on this computer; else not at all.
+   * How this agent takes an extension's MCP server. On this computer: a stdio server it starts itself (mcp-relay.mjs),
+   * which every ACP agent takes. Codex's MCP over ACP (codex-acp 2.13, checked 2026-12-08) fails its handshake with
+   * Leash's answer to server/discover, so stdio is used wherever it can be. On another computer the relay cannot reach
+   * the bridge: MCP over ACP when the agent has it, else none.
    */
-  get extensionTransport() { return this.phoneUse ? 'acp' : this.helper ? null : 'stdio'; }
+  get extensionTransport() { return !this.helper ? 'stdio' : this.phoneUse ? 'acp' : null; }
 
   /** Where extension skill texts go: ACP's systemPrompt (append), agy's own _meta, or nowhere (the MCP instructions). */
   get promptRoute() {

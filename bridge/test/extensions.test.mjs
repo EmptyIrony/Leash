@@ -85,8 +85,8 @@ async function extTurn(c, sessionId, line) {
 }
 const textOf = call => call.result.content.map(b => b.text ?? '').join('');
 
-test('over ACP: the extension attaches by its own rule, its skill text goes into the system prompt, its tools are the binding\'s', async () => {
-  const t = await setup({ env: { MOCK_MCP_ACP: '1', MOCK_SYSPROMPT: '1' } });
+test('over ACP (an agent on another computer): the extension attaches by its own rule, its skill text goes into the system prompt, its tools are the binding\'s', async () => {
+  const t = await setup({ env: { MOCK_MCP_ACP: '1', MOCK_SYSPROMPT: '1' }, helper: [process.execPath, '-e', 'process.exit(1)'] });
   try {
     const ns = await t.c.call('session/new', { cwd: t.home });
     assert.deepEqual(ns.extensions, ['demo']);
@@ -118,7 +118,7 @@ test('over ACP: the extension attaches by its own rule, its skill text goes into
 });
 
 test('a reload keeps the binding with new server ids, the old ones stop working, and a later bridge remembers', async () => {
-  const t = await setup({ env: { MOCK_MCP_ACP: '1', MOCK_SYSPROMPT: '1' } });
+  const t = await setup({ env: { MOCK_MCP_ACP: '1', MOCK_SYSPROMPT: '1' }, helper: [process.execPath, '-e', 'process.exit(1)'] });
   try {
     const ns = await t.c.call('session/new', { cwd: t.home });
     const first = await extTurn(t.c, ns.sessionId, 'ext: demo whoami');
@@ -141,7 +141,7 @@ test('a reload keeps the binding with new server ids, the old ones stop working,
 });
 
 test('an agent that refuses a changed skill text on load still opens the conversation', async () => {
-  const t = await setup({ env: { MOCK_MCP_ACP: '1', MOCK_SYSPROMPT: '1', MOCK_SYSPROMPT_STRICT: '1' } });
+  const t = await setup({ env: { MOCK_MCP_ACP: '1', MOCK_SYSPROMPT: '1', MOCK_SYSPROMPT_STRICT: '1' }, helper: [process.execPath, '-e', 'process.exit(1)'] });
   try {
     const ns = await t.c.call('session/new', { cwd: t.home });
     await extTurn(t.c, ns.sessionId, 'ext: demo whoami');
@@ -158,8 +158,8 @@ test('an agent that refuses a changed skill text on load still opens the convers
   } finally { await t.done(); }
 });
 
-test('without MCP over ACP (agy): a stdio relay the agent starts, the skill text in its _meta, the token never in its env', async () => {
-  const t = await setup({ id: 'agy', promptVia: 'antigravity' });
+test('an agent on this computer (agy): a stdio relay it starts, the skill text in its _meta, only a key in its env', async () => {
+  const t = await setup({ id: 'agy', promptVia: 'antigravity', env: { MOCK_STDIO_DISCOVER: '1' } });
   try {
     const ns = await t.c.call('session/new', { cwd: t.home });
     assert.deepEqual(ns.extensions, ['demo']);
@@ -170,9 +170,11 @@ test('without MCP over ACP (agy): a stdio relay the agent starts, the skill text
     assert.match(decl.env[0].value, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
     assert.equal(r.meta.antigravity.systemPrompt.append, 'You are the designer. Only do designer work.');
     assert.equal(r.systemPrompt, null);
-    assert.equal(r.setup.init.result.protocolVersion, '2025-06-18');
-    assert.equal(r.setup.init.result.instructions, undefined);
-    assert.equal(r.setup.init.result.serverInfo.name, 'leash-demo');
+    // agy asks server/discover first (MCP 2026-07-28) and goes on from its answer, no initialize
+    assert.equal(r.setup.init, null);
+    assert.deepEqual(r.setup.discover.result.supportedVersions, ['2026-07-28']);
+    assert.equal(r.setup.discover.result.instructions, undefined);
+    assert.equal(r.setup.discover.result._meta['io.modelcontextprotocol/serverInfo'].name, 'leash-demo');
     assert.deepEqual(r.setup.list.result.tools.map(x => x.name), ['whoami', 'wait', 'boom'], 'no merge for the designer');
     assert.deepEqual(JSON.parse(textOf(r.call)), { role: 'designer', agentId: 'agy', sessionId: ns.sessionId, cwd: t.home, args: {} });
     assert.equal((await extTurn(t.c, ns.sessionId, 'ext: demo merge {"number":1}')).call.error.code, -32602, 'a tool the binding does not list cannot be called');
@@ -185,6 +187,13 @@ test('without MCP over ACP (agy): a stdio relay the agent starts, the skill text
     const bad = await line;
     assert.equal(bad.id, 1); assert.match(bad.error.message, /no longer knows this conversation's key/);
     relay.stdin.end();
+    // a client that opens with initialize (session-ful MCP) gets the revision it asked for
+    const fresh = spawn(process.execPath, [RELAY_SCRIPT], { env: { ...process.env, LEASH_MCP_URL: decl.env[0].value, LEASH_MCP_KEY: decl.env[1].value }, stdio: ['pipe', 'pipe', 'inherit'] });
+    const freshLine = new Promise(res => readline.createInterface({ input: fresh.stdout }).once('line', l => res(JSON.parse(l))));
+    fresh.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 'i', method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '0' } } }) + '\n');
+    const init = await freshLine;
+    assert.equal(init.result.protocolVersion, '2025-03-26'); assert.equal(init.result.serverInfo.name, 'leash-demo'); assert.deepEqual(init.result.capabilities, { tools: {} });
+    fresh.stdin.end();
     // after a reload the old key no longer works either
     await t.c.call('bridge/detach', { sessionId: ns.sessionId });
     await t.hub.closeIdleSessions(Date.now() + 3600e3);
@@ -204,6 +213,19 @@ test('no way into the system prompt: the skill text rides in the MCP instruction
     const r = await extTurn(t.c, ns.sessionId, 'ext: demo whoami');
     assert.equal(r.setup.init.result.instructions, 'You are the designer. Only do designer work.');
     assert.equal(r.meta, null);
+  } finally { await t.done(); }
+});
+
+test('an agent on this computer that has MCP over ACP still gets the stdio relay (Codex: its MCP over ACP fails)', async () => {
+  const t = await setup({ env: { MOCK_MCP_ACP: '1', MOCK_SYSPROMPT: '1' } });
+  try {
+    assert.equal(t.hub.phoneUse, true);
+    const ns = await t.c.call('session/new', { cwd: t.home });
+    const r = await extTurn(t.c, ns.sessionId, 'ext: demo whoami');
+    assert.equal(r.servers[0].command, process.execPath);
+    assert.equal(r.setup.init.result.serverInfo.name, 'leash-demo');
+    assert.deepEqual(r.systemPrompt, { mode: 'append', content: [{ type: 'text', text: 'You are the reviewer. Only do reviewer work.' }] });
+    assert.equal(JSON.parse(textOf(r.call)).role, 'reviewer');
   } finally { await t.done(); }
 });
 

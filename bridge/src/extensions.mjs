@@ -2,8 +2,8 @@
 // optional skill text for the agent. Their code lives outside this repository, in ~/.leash/extensions/<name>/index.mjs,
 // and an extension is on when config.json names it:  "extensions": { "<name>": { ...its options } }
 //
-//   agent with MCP over ACP (Claude Code, Codex) ── mcp/message ──────────────────────────────▶ bridge ─▶ extension
-//   agent without it (agy) ── stdio ─▶ mcp-relay.mjs ── HTTP on 127.0.0.1, a key per conversation ─▶ bridge ─▶ extension
+//   agent on this computer (agy, Codex) ── stdio ─▶ mcp-relay.mjs ── HTTP on 127.0.0.1, a key per conversation ─▶ bridge ─▶ extension
+//   agent on another computer (Claude Code over SSH) ── mcp/message (MCP over ACP) ─────────────────────▶ bridge ─▶ extension
 //
 // Either way the extension's code and secrets stay in the bridge process: the agent sees tools, never a token.
 // Whether a conversation gets an extension is decided when it is created (the extension's attach()), and kept for its

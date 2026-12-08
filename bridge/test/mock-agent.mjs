@@ -45,9 +45,14 @@ async function connectMcp(s, servers) {
     else if (x.command) {
       const c = stdioClient(x);
       s.stdio[x.name] = c;
-      const init = await c.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mock-harness', version: '0' } });
-      c.notify('notifications/initialized');
-      s.setup[x.name] = { init, list: await c.request('tools/list') };
+      // MOCK_STDIO_DISCOVER=1: like agy, ask server/discover first and fall back to initialize only when it fails
+      const discover = process.env.MOCK_STDIO_DISCOVER === '1' ? await c.request('server/discover', { _meta: MCP_META }) : null;
+      let init = null;
+      if (!discover?.result) {
+        init = await c.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mock-harness', version: '0' } });
+        c.notify('notifications/initialized');
+      }
+      s.setup[x.name] = { discover, init, list: await c.request('tools/list') };
     }
   }
 }

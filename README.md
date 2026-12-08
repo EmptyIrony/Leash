@@ -95,18 +95,18 @@ With encryption enabled, `detail` (conversation/tool titles) defaults to on; wit
 
 ### Extensions (your own MCP tools)
 
-An extension is an MCP server of your own that the bridge serves to the conversations it creates, with an optional skill text for the agent. Use it for tools that belong to your setup rather than to Leash: an issue tracker with your token, a role per agent. Its code and secrets stay outside this repository and inside the bridge process; the agent only sees its tools.
+An extension is an MCP server of your own that the bridge serves to the conversations it creates, with an optional skill text for the agent. Use it for tools that belong to your setup rather than to Leash: an issue tracker with your token, a role per agent. Its code and secrets stay outside this repository; the extension runs in the bridge process and the agent reaches it only through its tools. An agent on the same computer runs as the same user, so it could still read the extension's files: keep hard limits (branch protection, say) on the service itself.
 
 ```
-Claude Code, Codex ─ mcp/message (ACP) ───────────────────────────────────────▶ bridge ─▶ extension
-agy ─ stdio ─▶ bridge/src/mcp-relay.mjs ─ HTTP on 127.0.0.1, a key per conversation ─▶ bridge ─▶ extension
+agent on this computer (agy, Codex) ─ stdio ─▶ bridge/src/mcp-relay.mjs ─ HTTP on 127.0.0.1, a key per conversation ─▶ bridge ─▶ extension
+agent on another computer (Claude Code over SSH) ─ mcp/message (MCP over ACP) ───────────────────────────────▶ bridge ─▶ extension
 ```
 
 * **Turn one on**: put the module at `~/.leash/extensions/<name>/index.mjs` and name it in `config.json`: `"extensions": {"<name>": {…options}}` (`"enabled": false` turns it off, `"path"` points elsewhere, relative to `~/.leash/extensions`). The bridge loads extensions when it starts; one that fails to load is logged and left out.
 * **The module**: its default export receives the options and returns `attach({agentId, agentLabel, cwd})`, `tools(binding)`, `call(tool, args, {binding, agentId, sessionId, cwd, signal})`, and optionally `instructions(binding)`, `title` and `close()`. The header of `bridge/src/extensions.mjs` has the full shape.
 * **Which conversations**: `attach()` decides when a conversation is created in Leash. Its answer (the binding: a role, a repository) is kept in `~/.leash/extensions.json` and given again whenever the conversation is reloaded. Conversations started elsewhere (a terminal, the desktop app) never get an extension. Only the tools that `tools(binding)` lists can be called, so each binding can have its own set.
 * **Skill text**: `instructions(binding)` goes into the agent's system prompt. Claude Code and Codex get it through ACP's `systemPrompt` (append), agy through `_meta.antigravity.systemPrompt.append`. An agent with neither gets it as the server's MCP instructions. If an agent refuses a changed text when a conversation is reloaded, the conversation opens without the change.
-* **Agents**: an agent with MCP over ACP (Claude Code; Codex with its `mcp_2026_07_28` feature) takes the server over its ACP connection, wherever it runs. An agent without it gets a stdio server that it starts itself (`mcp-relay.mjs`, Node only), which only works when the agent runs on the same computer as the bridge (agy). A remote agent without MCP over ACP gets no extension, and the log says so.
+* **Agents**: an agent on the bridge's computer gets a stdio server that it starts itself (`mcp-relay.mjs`, Node only). Every ACP agent takes those; Codex's MCP over ACP fails its handshake (codex-acp 2.13). An agent on another computer cannot reach the relay, so it takes the server over its ACP connection when it has MCP over ACP (Claude Code), and gets no extension otherwise; the log says so.
 * The relay's key changes on every reload and every bridge restart. An agent shell that reads it can call only its own conversation's tools.
 
 ## Mobile Clients
