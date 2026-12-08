@@ -5222,6 +5222,286 @@
           }
         }
       }
+    },
+    "Every Time" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每次都问"
+          }
+        }
+      }
+    },
+    "After %lld in a Row" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连续 %lld 次后"
+          }
+        }
+      }
+    },
+    "Ask Before a Hand-Over" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转交前先问我"
+          }
+        }
+      }
+    },
+    "Automatic Hand-Overs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动转交"
+          }
+        }
+      }
+    },
+    "How many hand-overs the agents make on their own in a row before you approve the next" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "agent 连续自己转交几次之后，下一次要你批准"
+          }
+        }
+      }
+    },
+    "%lld to approve" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个待批准"
+          }
+        }
+      }
+    },
+    "%@ stopped and waits for you" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 停下了，在等你"
+          }
+        }
+      }
+    },
+    "Hand-over to %@ waits for you" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转交给 %@，等你批准"
+          }
+        }
+      }
+    },
+    "Hands it to %@ when this turn ends" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这一轮结束后转交给 %@"
+          }
+        }
+      }
+    },
+    "Finishes when this turn ends" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这一轮结束后标记完成"
+          }
+        }
+      }
+    },
+    "auto %lld of %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动 %1$lld/%2$lld"
+          }
+        }
+      }
+    },
+    "Hand-overs the agents made on their own in a row; past %lld the next one waits for you" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "agent 连续自己转交的次数；超过 %lld 次，下一次等你批准"
+          }
+        }
+      }
+    },
+    "%@ wants to hand %@ to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 想把 %2$@ 转交给 %3$@"
+          }
+        }
+      }
+    },
+    "Keep with %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留给 %@"
+          }
+        }
+      }
+    },
+    "%@ keeps it and waits for you" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 继续拿着，等你处理"
+          }
+        }
+      }
+    },
+    "Hand to %@ Instead" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "改交给 %@"
+          }
+        }
+      }
+    },
+    "Approve" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批准"
+          }
+        }
+      }
+    },
+    "Handoff Note" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交接文档"
+          }
+        }
+      }
+    },
+    "You approve every automatic hand-over" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每次自动转交都要你批准"
+          }
+        }
+      }
+    },
+    "%lld automatic hand-overs in a row" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已连续自动转交 %lld 次"
+          }
+        }
+      }
+    },
+    "%@ works on another computer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在另一台电脑上"
+          }
+        }
+      }
+    },
+    "You approved the hand-over" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你批准了转交"
+          }
+        }
+      }
+    },
+    "You kept it here instead of handing it to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你没让它转交给 %@，留在原处"
+          }
+        }
+      }
+    },
+    "Marked it as done" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标记为完成"
+          }
+        }
+      }
+    },
+    "Marked it as done: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标记为完成：%@"
+          }
+        }
+      }
+    },
+    "%@ moved it to a new conversation of its own" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 换到自己的新对话继续"
+          }
+        }
+      }
+    },
+    "%@ handed it to %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 转交给了 %2$@"
+          }
+        }
+      }
+    },
+    "%@ handed it to %@: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 转交给了 %2$@：%3$@"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

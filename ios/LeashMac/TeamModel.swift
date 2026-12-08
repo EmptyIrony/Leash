@@ -30,6 +30,30 @@ enum TeamPresence: Hashable {
     case offline
 }
 
+/// A hand-over an agent asked for that waits for you.
+struct TeamApproval: Hashable {
+    enum Reason: Hashable {
+        /// Too many automatic hand-overs in a row (TeamBoard.autoLimit).
+        case limit
+        /// The agent it goes to is not running.
+        case offline
+        /// The agent it goes to works on another computer, and the folder there is not known yet.
+        case folder
+    }
+
+    var from: String
+    var to: String
+    var note: String
+    var question: String
+    var reason: Reason
+}
+
+/// What a thread's holder asked for in the turn it is in; it happens when the turn ends.
+enum TeamNext: Hashable {
+    case handOver(to: String)
+    case finish
+}
+
 enum TeamFlag: Hashable {
     /// Bounced between reviewer and author three times or more.
     case looping
@@ -81,6 +105,14 @@ struct TeamThread: Identifiable, Hashable {
     var stalls = true
     /// A schedule started it (TeamSchedules.swift).
     var scheduled = false
+    /// A hand-over its holder asked for that waits for you.
+    var approval: TeamApproval? = nil
+    /// What its holder asked for in the turn it is in.
+    var next: TeamNext? = nil
+    /// Hand-overs the agents made on their own in a row since you last stepped in.
+    var auto = 0
+    /// Its holder stopped while nobody drives it (it moved on its own, or a schedule started it).
+    var waiting = false
 
     var label: String { ref.map { $0 + " " + title } ?? title }
 
@@ -100,6 +132,8 @@ struct TeamEntry: Identifiable, Hashable {
         case agent(String, text: String, work: String?, note: Bool)
         /// You handed it over (from nil: you gave it out).
         case handoff(from: String?, to: String, question: String)
+        /// An agent handed it on itself (to itself: a new conversation of its own).
+        case passed(from: String, to: String, question: String)
         /// A review round began, with what the reviewer sent back.
         case round(Int, String)
         /// Something that happened (a PR opened, a merge, a prompt answered).
@@ -138,6 +172,8 @@ struct TeamBoard: Hashable {
     /// Threads done today (reopenable).
     var done: [TeamThread] = []
     var schedules: [TeamSchedule] = []
+    /// Automatic hand-overs in a row before the next one waits for you (0: every one does).
+    var autoLimit = 6
     var updatedAt = Date()
 
     /// An agent's schedules, earliest in the day first.
@@ -165,8 +201,12 @@ struct TeamBoard: Hashable {
     }
 
     var unassigned: [TeamThread] { threads.filter { !$0.merged && $0.holder == nil } }
+    /// Hand-overs agents asked for that wait for you.
+    var approvals: [TeamThread] { threads.filter { !$0.merged && $0.approval != nil } }
+    /// Threads whose holder stopped while nobody drives them.
+    var stopped: [TeamThread] { threads.filter { !$0.merged && $0.waiting && !$0.running && $0.approval == nil && $0.holder != nil } }
     var open: [TeamThread] { threads.filter { !$0.merged } }
-    var needsYouCount: Int { prompts.count + unassigned.count }
+    var needsYouCount: Int { prompts.count + unassigned.count + approvals.count + stopped.count }
 }
 
 /// A hand-over waiting for its confirmation.
@@ -322,6 +362,28 @@ final class TeamModel {
         _ = try await app.teamCall("team/runSchedule", ["id": .string(id)])
     }
 
+    /// Lets a hand-over an agent asked for go ahead: to the agent it named, or to another one. folder: as with handOver,
+    /// for an agent on another computer (throws BridgeError.needsFolder). The automatic hand-overs count from zero again.
+    func approve(_ id: String, to agent: String? = nil, folder: String? = nil) async throws {
+        guard !isSample else { return }
+        var p: [String: JSON] = ["threadId": .string(id)]
+        if let agent { p["to"] = .string(agent) }
+        if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
+        _ = try await app.teamCall("team/approve", p)
+    }
+
+    /// The hand-over an agent asked for does not happen: it keeps the thread, and you drive it.
+    func decline(_ id: String) async throws {
+        guard !isSample else { return }
+        _ = try await app.teamCall("team/decline", ["threadId": .string(id)])
+    }
+
+    /// How many hand-overs agents make on their own in a row before you approve the next (0: every one).
+    func setAutoLimit(_ n: Int) async throws {
+        guard !isSample else { return }
+        _ = try await app.teamCall("team/settings", ["autoLimit": .number(Double(n))])
+    }
+
     func cancelHandOver(_ id: String) async throws {
         guard !isSample else { sampleCancel(id); return }
         _ = try await app.teamCall("team/cancelHandOver", ["threadId": .string(id)])
@@ -378,6 +440,7 @@ final class TeamModel {
         }
         b.doneToday = j["doneToday"]?.int ?? 0
         b.schedules = (j["schedules"]?.array ?? []).compactMap { schedule($0) }
+        b.autoLimit = j["autoLimit"]?.int ?? 6
         b.updatedAt = date(j["updatedAt"])
         return b
     }
@@ -405,6 +468,20 @@ final class TeamModel {
         th.running = t["running"]?.bool == true
         th.stalls = false
         th.scheduled = t["schedule"]?["id"]?.string != nil
+        if let a = t["approval"], let from = a["from"]?.string, let to = a["to"]?.string {
+            let reason: TeamApproval.Reason
+            switch a["reason"]?.string {
+            case "offline": reason = .offline
+            case "folder": reason = .folder
+            default: reason = .limit
+            }
+            th.approval = TeamApproval(from: from, to: to, note: a["note"]?.string ?? "", question: a["question"]?.string ?? "", reason: reason)
+        }
+        if let n = t["next"], n.object != nil {
+            if n["finish"]?.bool == true { th.next = .finish } else if let to = n["to"]?.string { th.next = .handOver(to: to) }
+        }
+        th.auto = t["auto"]?.int ?? 0
+        th.waiting = t["waiting"]?.bool == true
         for r in t["retired"]?.array ?? [] {
             if let a = r["agent"]?.string, let s = r["sessionId"]?.string { th.earlier[a, default: []].append(s) }
         }
@@ -429,6 +506,7 @@ final class TeamModel {
             return .agent(a, text: e["text"]?.string ?? "", work: work, note: e["note"]?.bool == true)
         case "handoff":
             guard let to = e["to"]?.string else { return nil }
+            if e["auto"]?.bool == true, let from = e["from"]?.string { return .passed(from: from, to: to, question: e["question"]?.string ?? "") }
             if e["fresh"]?.bool == true { return .restart(to, question: e["question"]?.string ?? "") }
             return .handoff(from: e["from"]?.string, to: to, question: e["question"]?.string ?? "")
         case "event":
@@ -438,6 +516,11 @@ final class TeamModel {
             case "done": return .event(e["agent"]?.string, String(localized: "Marked as done"))
             case "reopened": return .event(e["agent"]?.string, String(localized: "Reopened"))
             case "stopped": return .event(e["agent"]?.string, String(localized: "Stopped"))
+            case "approved": return .event(nil, String(localized: "You approved the hand-over"))
+            case "declined": return .event(nil, String(localized: "You kept it here instead of handing it to \(e["detail"]?.string ?? "")"))
+            case "finished":
+                let how = e["detail"]?.string ?? ""
+                return .event(e["agent"]?.string, how.isEmpty ? String(localized: "Marked it as done") : String(localized: "Marked it as done: \(how)"))
             default: return .event(e["agent"]?.string, text)
             }
         default: return nil

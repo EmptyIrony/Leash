@@ -53,6 +53,10 @@ struct TeamThreadView: View {
                 .safeAreaBar(edge: .top, spacing: 0) { holders(t, board) }
                 .safeAreaBar(edge: .bottom, spacing: 0) {
                     VStack(spacing: 8) {
+                        if t.approval != nil {
+                            TeamApprovalCard(thread: t, board: board)
+                                .transition(Motion.tray)
+                        }
                         ForEach(board.prompts.filter { $0.thread == t.id }) { p in
                             TeamPromptCard(prompt: p, board: board)
                                 .transition(Motion.tray)
@@ -62,6 +66,7 @@ struct TeamThreadView: View {
                     .frame(maxWidth: Theme.readingWidth)
                     .padding(.horizontal, 16).padding(.bottom, 12).padding(.top, 4)
                     .animation(Motion.layout, value: board.prompts.count)
+                    .animation(Motion.layout, value: t.approval)
                 }
                 .onChange(of: t.entries.count) { _, _ in withAnimation(Motion.layout) { position.scrollTo(edge: .bottom) } }
                 .navigationTitle(t.label)
@@ -224,6 +229,12 @@ struct TeamThreadView: View {
                 if from == nil { Text("You gave it to \(b.name(to))") }
                 else if question.isEmpty { Text("You handed it to \(b.name(to))") }
                 else { Text("You handed it to \(b.name(to)): \(question)") }
+            }
+        case .passed(let from, let to, let question):
+            divider {
+                if from == to { Text("\(b.name(from)) moved it to a new conversation of its own") }
+                else if question.isEmpty { Text("\(b.name(from)) handed it to \(b.name(to))") }
+                else { Text("\(b.name(from)) handed it to \(b.name(to)): \(question)") }
             }
         case .restart(let who, let question):
             divider {

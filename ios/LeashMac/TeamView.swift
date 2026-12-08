@@ -64,6 +64,20 @@ struct TeamView: View {
                 }
                 .help(Text("Starts a piece of work for one agent, now or every day"))
             }
+            if !team.isSample {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker("Ask Before a Hand-Over", selection: Binding(get: { board.autoLimit }, set: { n in act { try await team.setAutoLimit(n) } })) {
+                            Text("Every Time").tag(0)
+                            ForEach([3, 6, 10, 20], id: \.self) { n in Text("After \(n) in a Row").tag(n) }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("Automatic Hand-Overs", systemImage: "arrow.triangle.swap")
+                    }
+                    .help(Text("How many hand-overs the agents make on their own in a row before you approve the next"))
+                }
+            }
             if team.isSample {
                 ToolbarItem(placement: .primaryAction) {
                     Button { team.replay() } label: { Label("Replay Sample", systemImage: "arrow.clockwise") }
@@ -142,6 +156,7 @@ struct TeamView: View {
         var parts: [String] = []
         let waiting = Set(b.prompts.map(\.agent)).count
         if waiting > 0 { parts.append(String(localized: "\(waiting) waiting on you")) }
+        if !b.approvals.isEmpty { parts.append(String(localized: "\(b.approvals.count) to approve")) }
         let looping = b.open.filter { $0.flag(now: now) == .looping }.count
         if looping > 0 { parts.append(String(localized: "\(looping) looping")) }
         let stalled = b.open.filter { $0.flag(now: now) == .stalled }.count
@@ -169,6 +184,14 @@ struct TeamView: View {
                         TeamPromptCard(prompt: p, board: b)
                             .transition(Motion.pop)
                     }
+                    ForEach(b.approvals) { t in
+                        TeamApprovalCard(thread: t, board: b)
+                            .transition(Motion.pop)
+                    }
+                    ForEach(b.stopped) { t in
+                        stoppedCard(t, b)
+                            .transition(Motion.pop)
+                    }
                     ForEach(b.unassigned) { t in
                         unassignedCard(t, b)
                             .modifier(CardMotion(id: t.id, namespace: cards, enabled: !reduceMotion))
@@ -178,6 +201,25 @@ struct TeamView: View {
             }
         }
         .animation(Motion.layout, value: b.needsYouCount)
+    }
+
+    /// A thread whose holder stopped while nobody drives it (it moved on its own, or a schedule started it).
+    private func stoppedCard(_ t: TeamThread, _ b: TeamBoard) -> some View {
+        HStack(spacing: 10) {
+            if let h = t.holder { AgentIcon(agent: h, size: 22) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: t.label).font(.callout.weight(.semibold)).lineLimit(1)
+                Text("\(b.name(t.holder)) stopped and waits for you")
+                    .font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button("Open") { open(t.id) }
+                .buttonStyle(.glassProminent)
+        }
+        .padding(12)
+        .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.hairline) }
+        .contextMenu { handOverMenu(t, b) }
     }
 
     private func unassignedCard(_ t: TeamThread, _ b: TeamBoard) -> some View {
@@ -346,6 +388,12 @@ struct TeamView: View {
                 Text("Waiting for \(b.name(from))'s handoff note…")
                     .foregroundStyle(Theme.textSecondary)
                     .shimmer()
+            } else if let a = t.approval {
+                Text("Hand-over to \(b.name(a.to)) waits for you").foregroundStyle(Theme.attention)
+            } else if case .handOver(let to)? = t.next {
+                Text("Hands it to \(b.name(to)) when this turn ends").foregroundStyle(Theme.textSecondary)
+            } else if t.next == .finish {
+                Text("Finishes when this turn ends").foregroundStyle(Theme.textSecondary)
             } else if t.round > 1 {
                 Text("\(t.step) · Round \(t.round)").foregroundStyle(Theme.textPrimary)
             } else if t.step.isEmpty {
@@ -356,7 +404,7 @@ struct TeamView: View {
         }
         .font(.callout)
         .lineLimit(2)
-        .id(t.handoff == nil ? t.step + String(t.round) : "writing")
+        .id(t.handoff != nil ? "writing" : t.approval != nil ? "approval" : t.next != nil ? "next" : t.step + String(t.round))
         .transition(Motion.swap)
     }
 
@@ -368,6 +416,12 @@ struct TeamView: View {
                 Text(verbatim: "·")
             } else if let from = t.from {
                 Text("from \(b.name(from))")
+                Text(verbatim: "·")
+            }
+            if t.auto > 0 {
+                Text("auto \(t.auto) of \(b.autoLimit)")
+                    .monospacedDigit()
+                    .help(Text("Hand-overs the agents made on their own in a row; past \(b.autoLimit) the next one waits for you"))
                 Text(verbatim: "·")
             }
             TimelineView(.periodic(from: .now, by: 30)) { tl in
@@ -487,6 +541,144 @@ struct TeamFlagBadge: View {
         .foregroundStyle(Theme.attention)
         .padding(.horizontal, 6).padding(.vertical, 1)
         .background(Theme.attention.opacity(0.12), in: .capsule)
+    }
+}
+
+/// A hand-over an agent asked for that waits for you: let it go ahead, give it to another agent instead, or keep it
+/// with the agent that asked (which then waits for you). Its handoff note can be read before you decide.
+struct TeamApprovalCard: View {
+    let thread: TeamThread
+    let board: TeamBoard
+
+    @State private var busy = false
+    @State private var error: String?
+    @State private var showNote = false
+    /// The agent whose folder the bridge asked for (it works on another computer).
+    @State private var folderFor: String?
+    @State private var folder = ""
+    private var team: TeamModel { .shared }
+
+    var body: some View {
+        if let a = thread.approval {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    AgentIcon(agent: a.from, size: 22)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(board.name(a.from)) wants to hand \(thread.label) to \(board.name(a.to))")
+                            .font(.callout.weight(.semibold))
+                            .lineLimit(2)
+                        reason(a)
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 8)
+                    if busy { ProgressView().controlSize(.small) }
+                    Button("Keep with \(board.name(a.from))") { run { try await team.decline(thread.id) } }
+                        .buttonStyle(.glass)
+                        .disabled(busy)
+                        .help(Text("\(board.name(a.from)) keeps it and waits for you"))
+                    Menu {
+                        ForEach(board.members.filter { $0.id != a.to }) { m in
+                            Button("Hand to \(m.name) Instead") { approve(m.id) }
+                        }
+                    } label: {
+                        Text("Approve")
+                    } primaryAction: {
+                        approve(a.to)
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.glassProminent)
+                    .fixedSize()
+                    .disabled(busy)
+                    .popover(isPresented: Binding(get: { folderFor != nil }, set: { if !$0 { folderFor = nil } }), arrowEdge: .bottom) {
+                        if let agent = folderFor { folderPrompt(agent) }
+                    }
+                }
+                if !a.question.isEmpty {
+                    Text(verbatim: a.question)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(2)
+                        .padding(.leading, 32)
+                }
+                DisclosureGroup("Handoff Note", isExpanded: $showNote) {
+                    MarkdownView(text: a.note)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 4)
+                }
+                .font(.caption)
+                .padding(.leading, 32)
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.danger)
+                        .padding(.leading, 32)
+                        .transition(Motion.reveal)
+                }
+            }
+            .padding(12)
+            .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.attention.opacity(0.5)) }
+            .animation(Motion.layout, value: error)
+        }
+    }
+
+    private func reason(_ a: TeamApproval) -> Text {
+        switch a.reason {
+        case .limit: board.autoLimit == 0 ? Text("You approve every automatic hand-over") : Text("\(board.autoLimit) automatic hand-overs in a row")
+        case .offline: Text("\(board.name(a.to)) is not running")
+        case .folder: Text("\(board.name(a.to)) works on another computer")
+        }
+    }
+
+    /// Asks for the folder on the other computer, like a hand-over of yours does.
+    private func folderPrompt(_ agent: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Folder on \(board.name(agent))’s computer", text: $folder)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { approve(agent) }
+            Text("\(board.name(agent)) works on another computer. Name the folder there that has this project; Leash remembers it.")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { folderFor = nil }
+                    .keyboardShortcut(.cancelAction)
+                Button("Approve") { approve(agent) }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.glassProminent)
+                    .disabled(busy || folder.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+    }
+
+    private func approve(_ agent: String) {
+        let named = folderFor == agent ? folder.trimmingCharacters(in: .whitespaces) : nil
+        let other = agent == thread.approval?.to ? nil : agent
+        run {
+            do {
+                try await team.approve(thread.id, to: other, folder: named)
+                folderFor = nil
+            } catch let e as BridgeError where e.code == BridgeError.needsFolder {
+                if folderFor != agent { folder = board.member(agent)?.home ?? "" }
+                folderFor = agent
+            }
+        }
+    }
+
+    private func run(_ work: @escaping () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do { try await work() } catch { self.error = error.localizedDescription }
+        }
     }
 }
 
