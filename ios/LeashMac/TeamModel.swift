@@ -74,12 +74,15 @@ struct TeamThread: Identifiable, Hashable {
     var sessions: [String: String] = [:]
     /// Its holder is in the middle of a turn.
     var running = false
+    /// Long holds count as stalled (the sample's flows). A bridge thread is often held while its agent waits for you,
+    /// so holding time says nothing there.
+    var stalls = true
 
     var label: String { ref.map { $0 + " " + title } ?? title }
 
     func flag(now: Date) -> TeamFlag? {
         if round >= 3 { return .looping }
-        if now.timeIntervalSince(heldSince) > 45 * 60 { return .stalled }
+        if stalls && now.timeIntervalSince(heldSince) > 45 * 60 { return .stalled }
         return nil
     }
 }
@@ -292,6 +295,7 @@ final class TeamModel {
             th.sessions = (t["sessions"]?.object ?? [:]).compactMapValues(\.string)
             th.error = t["error"]?["text"]?.string
             th.running = t["running"]?.bool == true
+            th.stalls = false
             th.entries = (t["entries"]?.array ?? []).compactMap { e in
                 guard let eid = e["id"]?.string, let kind = entryKind(e) else { return nil }
                 return TeamEntry(id: eid, at: date(e["at"]), kind: kind)
@@ -299,7 +303,10 @@ final class TeamModel {
             b.threads.append(th)
         }
         // every prompt an agent is stopped on, in a thread or not
-        let threadOf = { (agent: String, sid: String?) in b.threads.first { $0.sessions[agent] == sid }?.id }
+        let threadOf = { (agent: String, sid: String?) -> String? in
+            guard let sid else { return nil }
+            return b.threads.first { $0.sessions[agent] == sid }?.id
+        }
         b.prompts = app.pending.values.sorted { $0.key < $1.key }.map { p in
             TeamPrompt(id: p.key, agent: p.agentId, thread: threadOf(p.agentId, p.sessionId), text: p.toolTitle, since: p.createdAt ?? Date(),
                        sessionId: p.sessionId, conversation: app.sessions.first { $0.id == p.sessionId }?.displayTitle, isPermission: p.isPermission)

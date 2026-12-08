@@ -239,6 +239,8 @@ export class Team {
     const dir = this.#placeFor(t, to, cwd);
     if (!dir) throw new RpcError(-32047, this.#label(to) + ' works on another computer: say which folder there has this project', { needsFolder: true, agent: to });
     t.error = null;
+    // what a hand-over that does not happen puts back
+    t.undo = { holder: t.holder, from: t.from, heldSince: t.heldSince, borrowedFrom: t.borrowedFrom };
     this.#entry(t, 'handoff', { from, to, question: q });
     if (!t.participants.includes(to)) t.participants.push(to);
     t.from = from;
@@ -262,8 +264,8 @@ export class Team {
   async cancelHandOver({ threadId }) {
     const t = this.#thread(threadId);
     if (!t.handoff) return { thread: this.#view(t) };
-    const h = this.hubs.get(t.handoff.from);
-    h?.handleCall(this.client, 'session/cancel', { sessionId: t.sessions[t.handoff.from] }).catch(() => {});
+    // the note request comes out of the queue it waits in, or the turn writing the note stops
+    this.asking.get(t.sessions[t.handoff.from])?.abort('You stopped the hand-over.');
     this.#fail(t, 'You stopped the hand-over.');
     this.#changed(t);
     return { thread: this.#view(t) };
@@ -284,7 +286,7 @@ export class Team {
     const sameComputer = !this.hubs.get(h.from)?.remote && !this.hubs.get(h.to)?.remote;
     let note;
     try {
-      note = await this.ask(h.from, t.sessions[h.from], noteRequest({ to: this.#label(h.to), question: h.question, sameComputer }));
+      note = await this.ask(h.from, t.sessions[h.from], noteRequest({ to: this.#label(h.to), question: h.question, sameComputer }), { cwd: t.cwds[h.from] });
     } catch (e) {
       if (t.handoff === h) { this.#fail(t, this.#label(h.from) + ' could not write its handoff note: ' + e.message); this.#changed(t); }
       return;
@@ -311,7 +313,9 @@ export class Team {
       if (from && t.cwds[from]) this.#learnPlace(from, t.cwds[from], to, dir);
     }
     t.step = question ? firstLine(question) : 'Picking up';
-    this.#prompt(t, to, packet({ title: t.title, from: from && this.#label(from), note, question, back }));
+    t.undo = null;
+    const sameComputer = !from || (!this.hubs.get(from)?.remote && !h.remote);
+    this.#prompt(t, to, packet({ title: t.title, from: from && this.#label(from), note, question, back, sameComputer }));
     this.#changed(t);
   }
 
@@ -322,12 +326,15 @@ export class Team {
 
   /** A hand-over that did not happen: the thread goes back to the agent it came from (or to nobody), with why. */
   #fail(t, why, { quiet = false } = {}) {
-    const from = t.handoff?.from ?? t.from;
+    if (t.undo) Object.assign(t, t.undo);
+    else {
+      t.holder = t.handoff?.from ?? t.from ?? null;
+      t.from = null;
+      t.heldSince = Date.now();
+      if (t.borrowedFrom === t.holder) t.borrowedFrom = null;
+    }
+    t.undo = null;
     t.handoff = null;
-    t.holder = from ?? null;
-    t.from = null;
-    t.heldSince = Date.now();
-    if (t.borrowedFrom === from) t.borrowedFrom = null;
     t.error = { text: why, at: Date.now() };
     if (!quiet) this.log('team: ' + why);
     this.#entry(t, 'event', { agent: null, text: why, error: true });
@@ -353,37 +360,59 @@ export class Team {
    * Asks agent's conversation something and resolves its answer: the text after its last tool call in the turn that
    * took the question. A busy conversation gets it after its turn (or into it, where the agent takes steering).
    */
-  async ask(agent, sessionId, text, { timeoutMs = this.noteTimeoutMs } = {}) {
+  async ask(agent, sessionId, text, { timeoutMs = this.noteTimeoutMs, cwd } = {}) {
     const h = this.#hub(agent);
-    const s = await h.ensureLoaded(sessionId);
-    const asked = { itemId: null };
+    // asked.abort(why) takes the question back: out of the queue it waits in, or by stopping the turn that has it
+    const asked = { itemId: null, sent: false, aborted: null, abort: why => { asked.aborted ??= why; } };
     this.asking.set(sessionId, asked);
-    let done = () => {};
     try {
+      const s = await h.ensureLoaded(sessionId, cwd);
+      let done = () => {};
       const ended = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { done(); reject(new Error('it took longer than ' + Math.round(timeoutMs / 60000) + ' min')); }, timeoutMs);
+        const timer = setTimeout(() => asked.abort('it took longer than ' + Math.round(timeoutMs / 60000) + ' min'), timeoutMs);
         timer.unref?.();
         const onEnd = x => {
           if (x !== s) return;
-          // the turn before ours ended and ours is still queued behind it (it goes out right after)
-          if (waiting(asked, s)) return;
+          if (waiting(asked, s)) {
+            // the turn before ours ended and ours goes out right after it, unless that turn was stopped and kept
+            // the queue (a plain Stop): then ours never goes
+            setImmediate(() => { if (!s.running && waiting(asked, s)) asked.abort('its conversation was stopped before the note'); });
+            return;
+          }
           done();
           resolve();
         };
         done = () => { clearTimeout(timer); h.off('turn_end', onEnd); };
+        asked.abort = why => {
+          if (asked.aborted) return;
+          asked.aborted = why;
+          done();
+          if (waiting(asked, s)) { try { h.unqueue({ sessionId, id: asked.itemId }); } catch {} }
+          else if (asked.sent) h.handleCall(this.client, 'session/cancel', { sessionId }).catch(() => {});
+          reject(new Error(why));
+        };
         h.on('turn_end', onEnd);
       });
-      let r;
-      try { r = await h.prompt(this.client, { sessionId, prompt: [{ type: 'text', text }] }); }
-      catch (e) { done(); throw e; }
-      if (r?.queued) asked.itemId = r.id;
+      ended.catch(() => {});
+      if (asked.aborted) throw new Error(asked.aborted);
+      asked.sent = true;
+      const sending = h.prompt(this.client, { sessionId, prompt: [{ type: 'text', text }] });
+      // a prompt that failed never ran: nothing to stop
+      const r = await Promise.race([sending.catch(e => { asked.sent = false; throw e; }), ended.then(() => null)])
+        .catch(e => { asked.abort(e.message); throw e; });
+      if (r?.queued) {
+        asked.itemId = r.id;
+        // stopped while the prompt was on its way: take it back now
+        if (asked.aborted) { try { h.unqueue({ sessionId, id: r.id }); } catch {} }
+      }
       await ended;
       if (s.lastStopReason === 'cancelled') throw new Error('its turn was stopped');
       if (s.lastStopReason === 'error') throw new Error('its turn failed');
       if (s.lastStopReason === 'agent_exited') throw new Error('the agent exited');
       return turnSummary(s.events, s.turnSeq ?? 0).reply;
     } finally {
-      this.asking.delete(sessionId);
+      // only ours: a newer question may have taken the place
+      if (this.asking.get(sessionId) === asked) this.asking.delete(sessionId);
     }
   }
 
@@ -450,13 +479,14 @@ export function noteRequest({ to, question, sameComputer }) {
 }
 
 /** What the agent taking a thread over is given. */
-export function packet({ title, from, note, question, back }) {
+export function packet({ title, from, note, question, back, sameComputer = true }) {
   const lines = [];
   if (!from) lines.push('[Leash] The user gave you this work: ' + title + '.');
   else if (back) lines.push('[Leash] ' + from + ' worked on this after you, and the user hands it back to you: ' + title + '.');
   else lines.push('[Leash] The user handed you this work from ' + from + ': ' + title + '.');
   if (question) lines.push('What the user wants from you: ' + question);
   if (note) lines.push('', from + '\'s handoff note:', note);
+  if (from && !sameComputer) lines.push('', from + ' works on another computer: fetch the branch its note names before you start.');
   lines.push('', 'Carry on from here.');
   return lines.join('\n');
 }

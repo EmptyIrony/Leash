@@ -140,11 +140,40 @@ test('a busy holder writes its note after the turn it is in (queued), and the ha
     const { thread: t2 } = await t.c.call('team/start', { agent: 'claude', cwd: t.home, text: 'edit again' });
     await t.c.wait(m => m.op === 'request' && m.sessionId === t2.sessions.claude);
     await t.c.call('team/handOver', { threadId: t2.id, to: 'agy' });
+    await new Promise(r => setTimeout(r, 100));
+    const s2 = t.claude.sessions.get(t2.sessions.claude);
+    assert.equal(s2.queue.length, 1);
     const r = await t.c.call('team/cancelHandOver', { threadId: t2.id });
+    assert.equal(s2.queue.length, 0, 'the note request is taken back, not left for the next message');
+    assert.ok([...t.claude.pending.values()].some(p => p.sessionId === t2.sessions.claude), 'the turn it was in goes on');
     assert.equal(r.thread.holder, 'claude');
+    assert.equal(r.thread.from, null, 'as it was');
     assert.equal(r.thread.handoff, null);
     assert.match(r.thread.error.text, /stopped the hand-over/);
     await assert.rejects(t.c.call('team/handOver', { threadId: t2.id, to: 'claude' }), /holds it already/);
+  } finally { t.done(); }
+});
+
+test('a hand-over whose note fails leaves the thread exactly as it was', async () => {
+  const t = await setup();
+  try {
+    t.c.ws.on('message', d => { const m = JSON.parse(String(d)); if (m.op === 'request') t.c.reply(m.key, { outcome: { outcome: 'selected', optionId: 'allow' } }); });
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.home, text: 'make it' });
+    await t.c.board(x => thread(x, th.id)?.entries.some(e => e.kind === 'agent'));
+    await t.c.call('team/handOver', { threadId: th.id, to: 'agy' });
+    let b = await t.c.board(x => { const y = thread(x, th.id); return y && !y.handoff && y.sessions.agy && y.entries.at(-1).agent === 'agy'; });
+    const before = thread(b, th.id);
+    assert.equal(before.borrowedFrom, 'claude');
+    // Antigravity's note turn fails: it keeps the thread, still borrowed, so Hand Back stays
+    const real = t.agy.prompt.bind(t.agy);
+    t.agy.prompt = async () => { throw Object.assign(new Error('agent busy elsewhere'), { code: -32000 }); };
+    await t.c.call('team/handOver', { threadId: th.id, to: 'claude' });
+    b = await t.c.board(x => thread(x, th.id)?.error);
+    const after = thread(b, th.id);
+    t.agy.prompt = real;
+    for (const k of ['holder', 'from', 'heldSince', 'borrowedFrom']) assert.deepEqual(after[k], before[k], k);
+    assert.match(after.error.text, /Antigravity could not write its handoff note: agent busy elsewhere/);
+    assert.equal(after.handoff, null);
   } finally { t.done(); }
 });
 
