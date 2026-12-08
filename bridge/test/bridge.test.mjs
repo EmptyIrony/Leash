@@ -1330,6 +1330,25 @@ test('session/list has a new conversation before the agent lists it', async () =
   } finally { c.close(); t.done(); }
 });
 
+test('session/list does not call our own running turn someone else\'s lock', async () => {
+  let held = [];
+  const t = await setup({ locks: async () => ({ now: Date.now(), held, ownWrites: true }) });
+  const c = new Client(t.port);
+  try {
+    await c.opened;
+    const ns = await c.call('session/new', { cwd: path.join(t.home, 'proj') });
+    const turn = c.call('session/prompt', { sessionId: ns.sessionId, prompt: [{ type: 'text', text: 'edit it' }] });
+    const req = await c.wait(m => m.op === 'request');
+    held = [ns.sessionId, 'old-1'].map(sessionId => ({ sessionId, basis: 'busy', entrypoint: 'desktop' }));
+    t.hub.locksCache = null;
+    const lockedBy = Object.fromEntries((await c.call('session/list', {})).sessions.map(s => [s.sessionId, s._leash.lockedBy]));
+    assert.equal(lockedBy[ns.sessionId], null);
+    assert.equal(lockedBy['old-1'], 'desktop');
+    c.reply(req.key, { outcome: { outcome: 'selected', optionId: 'allow' } });
+    await turn;
+  } finally { c.close(); t.done(); }
+});
+
 test('connected clients are sent the session list when it changes', async () => {
   const hub = new Hub({ agentCommand: process.execPath, agentArgs: [path.join(here, 'mock-agent.mjs')], agentEnv: { ...process.env, MOCK_LIST_PROMPTED: '1' }, log: () => {} });
   const router = new Router({ hubs: [hub], log: () => {}, sessionSyncMs: 60, sessionSyncSoonMs: 20 });
