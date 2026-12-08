@@ -13,3 +13,6 @@ ios/Frameworks/
 
 # Android release keystore, its passwords and pulled release APKs (back them up, never commit)
 android/signing/
+
+# Device install values for tools/install-leash-ios.command (signing identity, profile, device)
+tools/*.local.env
