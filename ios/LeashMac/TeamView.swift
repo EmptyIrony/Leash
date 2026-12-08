@@ -51,8 +51,8 @@ struct TeamView: View {
         .background { SpaceBackground() }
         .navigationTitle(focus.flatMap { board.member($0)?.name } ?? String(localized: "Team"))
         .navigationSubtitle(team.isSample
-            ? Text("Sample data · updated \(board.updatedAt, style: .relative) ago")
-            : Text("Updated \(board.updatedAt, style: .relative) ago"))
+            ? Text("Sample data · updated \(board.updatedAt.formatted(.relative(presentation: .named)))")
+            : Text("Updated \(board.updatedAt.formatted(.relative(presentation: .named)))"))
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("View", selection: $tab) {
@@ -79,6 +79,11 @@ struct TeamView: View {
         .inspector(isPresented: $showInspector) {
             TeamInspector(board: board, itemID: team.selectedItem, startWork: { startWork = $0 })
                 .inspectorColumnWidth(min: 250, ideal: 300, max: 380)
+        }
+        // the whole detail (inspector included): too narrow for Now beside an inspector, the inspector closes; opened
+        // again by hand it stays, until the window narrows past this again
+        .onGeometryChange(for: Bool.self) { $0.size.width < 900 } action: { narrow in
+            if narrow && showInspector { withAnimation(Motion.layout) { showInspector = false } }
         }
         .sheet(item: Binding(get: { startWork.map(SheetID.init) }, set: { startWork = $0?.id })) { s in
             if let item = board.item(s.id) {
@@ -593,7 +598,16 @@ struct TeamSidebarSection: View {
                 .tag(MacNavigation.teamSelection(m.id))
             }
         } header: {
-            Text("Team")
+            HStack(spacing: 6) {
+                Text("Team")
+                if team.isSample {
+                    Text("Sample")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(Theme.textTertiary)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Theme.bgSunken, in: .capsule)
+                }
+            }
         }
     }
 

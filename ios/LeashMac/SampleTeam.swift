@@ -12,8 +12,8 @@ extension TeamBoard {
     }
 
     mutating func add(_ style: TeamEvent.Style, _ actor: String?, to: String? = nil, item: String?, _ text: String,
-                      at: Date = Date(), asksYou: Bool = false) {
-        events.append(TeamEvent(id: UUID().uuidString, at: at, style: style, actor: actor, to: to, item: item, text: text, asksYou: asksYou))
+                      at: Date = Date(), asksYou: Bool = false, id: String? = nil) {
+        events.append(TeamEvent(id: id ?? UUID().uuidString, at: at, style: style, actor: actor, to: to, item: item, text: text, asksYou: asksYou))
     }
 }
 
@@ -56,13 +56,13 @@ enum SampleTeam {
             TeamMember.you: .needsYou(count: 1),
             "codex": .waitingForYou(ref: "#40"),
         ]
-        b.add(.status, "claude", item: "44", "开了 PR #44", at: ago(48))
-        b.add(.message, "codex", to: "claude", item: "44", "结算时没校验 Boss 是否已经死亡，重复请求会发两次奖励。加一个幂等键再提交。", at: ago(30))
-        b.add(.status, "agy", item: "41", "开了 PR #41", at: ago(25))
-        b.add(.message, "agy", to: "claude", item: "45", "技能特效做完了。技能命中时需要后端发 boss_skill_hit 事件，字段写在 issue 里。", at: ago(12))
-        b.add(.status, "codex", item: "40", "批准了", at: ago(6))
-        b.add(.message, "codex", to: TeamMember.you, item: "40", "#40 检查都过了，可以 squash merge。", at: ago(4), asksYou: true)
-        b.add(.status, "claude", item: "44", "开始改 review 意见", at: ago(2))
+        b.add(.status, "claude", item: "44", "开了 PR #44", at: ago(48), id: "s1")
+        b.add(.message, "codex", to: "claude", item: "44", "结算时没校验 Boss 是否已经死亡，重复请求会发两次奖励。加一个幂等键再提交。", at: ago(30), id: "s2")
+        b.add(.status, "agy", item: "41", "开了 PR #41", at: ago(25), id: "s3")
+        b.add(.message, "agy", to: "claude", item: "45", "技能特效做完了。技能命中时需要后端发 boss_skill_hit 事件，字段写在 issue 里。", at: ago(12), id: "s4")
+        b.add(.status, "codex", item: "40", "批准了", at: ago(6), id: "s5")
+        b.add(.message, "codex", to: TeamMember.you, item: "40", "#40 检查都过了，可以 squash merge。", at: ago(4), asksYou: true, id: "s6")
+        b.add(.status, "claude", item: "44", "开始改 review 意见", at: ago(2), id: "s7")
         b.updatedAt = ago(1)
         return b
     }

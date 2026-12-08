@@ -81,9 +81,11 @@ struct TeamAvatar: View {
 struct TeamStatusLine: View {
     let status: TeamStatus
     var font: Font = .caption
+    /// A narrow tile lets the words wrap once instead of cutting them.
+    var lines = 1
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
             ZStack {
                 if let glyph = status.glyph {
                     Image(systemName: glyph)
@@ -98,7 +100,8 @@ struct TeamStatusLine: View {
             .frame(width: 14)
             status.text
                 .foregroundStyle(status.tint)
-                .lineLimit(1)
+                .lineLimit(lines)
+                .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.numericText())
                 .id(status.kind)
                 .transition(Motion.swap)
@@ -120,7 +123,7 @@ struct TeamNowStrip: View {
 
     var body: some View {
         let edges = board.edges
-        HStack(alignment: .top, spacing: 28) {
+        HStack(alignment: .top, spacing: 20) {
             ForEach(board.members) { m in
                 tile(m)
                     .anchorPreference(key: TileBoundsKey.self, value: .bounds) { [m.id: $0] }
@@ -163,15 +166,15 @@ struct TeamNowStrip: View {
                 HStack(spacing: 8) {
                     TeamAvatar(member: m.id, size: 22, bounce: requests)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: m.name).font(.headline).lineLimit(1)
+                        Text(verbatim: m.name).font(.headline).lineLimit(1).minimumScaleFactor(0.85)
                         Text(verbatim: m.role).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
-                TeamStatusLine(status: status)
+                TeamStatusLine(status: status, lines: 2)
             }
-            .padding(12)
-            .frame(minWidth: 120, maxWidth: 210, alignment: .leading)
+            .padding(10)
+            .frame(minWidth: 96, maxWidth: 210, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                     .fill(hovered == m.id ? Theme.bgSunken : Theme.bgRaised)
