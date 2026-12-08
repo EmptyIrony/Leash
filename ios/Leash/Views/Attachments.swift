@@ -211,7 +211,7 @@ private struct PasteAttachmentMonitor: NSViewRepresentable {
         private func handle(_ event: NSEvent) -> Bool {
             // only this chat's window (several can be open), and plain ⌘V (not ⌥⇧⌘V, Paste and Match Style)
             guard active, let window = view?.window, event.window === window,
-                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.modifierFlags.intersection([.command, .option, .shift, .control]) == .command,   // Caps Lock doesn't count
                   event.charactersIgnoringModifiers?.lowercased() == "v",
                   let pasted = PastedAttachment.read(.general) else { return false }
             take(pasted)
