@@ -154,6 +154,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     /// (reportHeight): opening a long conversation measures only what is near its end.
     private var estimated: [AnyHashable: CGFloat] = [:]
     private var estimate: CGFloat = 120
+    /// Background measurements of estimated rows, held until all are in (applyRefined).
+    private var refined: [AnyHashable: CGFloat] = [:]
     private var refineScheduled = false
     private var lastUserScroll = Date.distantPast
     /// The rows fade in once placed at the end (a conversation opening or switched to).
@@ -243,6 +245,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         indexOf = [:]
         heights = [:]
         estimated = [:]
+        refined = [:]
         pendingHeights = [:]
         prebuilt = [:]
         positioned = false
@@ -336,6 +339,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let live = Set(new)
         heights = heights.filter { live.contains($0.key) }
         estimated = estimated.filter { live.contains($0.key) }
+        refined = refined.filter { live.contains($0.key) }
 
         var removed = IndexSet(), inserted = IndexSet()
         for change in new.difference(from: old) {
@@ -465,6 +469,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         heights.removeAll()
         pendingHeights.removeAll()
         estimated.removeAll()
+        refined.removeAll()
         prebuilt.removeAll()
         guard width > 0, !ids.isEmpty else { return }
         let started = Date()
@@ -504,15 +509,23 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         guard width > 0, !estimated.isEmpty, positioned else { return }
         let sinceScroll = Date().timeIntervalSince(lastUserScroll)
         if sinceScroll < 0.3 { scheduleRefine(after: 0.3 - sinceScroll); return }
-        var batch: [(Int, CGFloat)] = []
+        var measured = 0
         var i = ids.count - 1
         let started = Date()
-        while i >= 0 && (batch.isEmpty || Date().timeIntervalSince(started) < 0.004) {
-            if estimated[ids[i]] != nil { batch.append((i, measure(i))) }
+        while i >= 0 && (measured == 0 || Date().timeIntervalSince(started) < 0.004) {
+            let id = ids[i]
+            if estimated[id] != nil && refined[id] == nil { refined[id] = measure(i); measured += 1 }
             i -= 1
         }
-        applyHeights(batch)
-        scheduleRefine()
+        if estimated.keys.contains(where: { refined[$0] == nil }) { scheduleRefine() } else { applyRefined() }
+    }
+
+    /// The heights measured in the background, applied together: one at a time, each step moved the scroller's knob
+    /// (the table's height and the compensating offset), so it twitched for seconds after opening a long conversation.
+    private func applyRefined() {
+        let updates = refined.compactMap { id, h in estimated[id] != nil ? indexOf[id].map { ($0, h) } : nil }
+        refined.removeAll()
+        applyHeights(updates)
     }
 
     private func fadeInIfPending() {
@@ -743,7 +756,10 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         publishPinned(value)
     }
 
-    private func userWillScroll() { stopFollowing() }
+    private func userWillScroll() {
+        stopFollowing()
+        if !refined.isEmpty { applyRefined() }   // scroll over the real heights already measured
+    }
 
     private func userDidScroll() {
         lastUserScroll = Date()
