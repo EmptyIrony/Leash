@@ -61,11 +61,15 @@ struct MacRootView: View {
         }
     }
 
-    /// A notification click or a leash://session link: show that conversation.
+    /// A notification click or a leash://session (leash://thread) link: show that conversation (Team thread).
     private func consume(_ request: OpenRequest?) {
         guard let request else { return }
         model.openRequest = nil
         navigation.showNew = false
-        navigation.selection = request.sessionId
+        if let thread = request.threadId {
+            navigation.openThread(thread)
+        } else {
+            navigation.selection = request.sessionId
+        }
     }
 }

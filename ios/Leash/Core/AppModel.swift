@@ -85,6 +85,8 @@ struct BrowseResult {
 struct OpenRequest: Equatable {
     let id = UUID()
     let sessionId: String
+    /// a Team thread to show instead (Mac: a Team notification's click, leash://thread)
+    var threadId: String? = nil
 }
 
 @Observable
@@ -306,6 +308,10 @@ final class AppModel {
             teamBoard = m["team"]
             #if os(iOS)
             announcePhoneUse()
+            #else
+            // A Mac often only watches: threads, schedules, turns started on the phone. Asking at the first send (as
+            // the iPhone does) could mean never asking, so it asks once it is connected.
+            notifier.askPermission()
             #endif
             phoneUseChanged()
             Task { await refreshSessions() }

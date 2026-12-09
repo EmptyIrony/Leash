@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UserNotifications
 
 /// Settings (⌘,): pairing, the bridge's address, and how the connection and the agents are doing. The iPhone's
 /// Lock Screen, watch and haptics settings have nothing to set on a Mac.
@@ -8,6 +10,8 @@ struct MacSettingsView: View {
     @State private var port = ""
     @State private var token = ""
     @State private var pasteError: String?
+    /// What the system allows Leash to show (System Settings > Notifications can change it at any time).
+    @State private var notifications: UNNotificationSettings?
 
     var body: some View {
         Form {
@@ -33,6 +37,8 @@ struct MacSettingsView: View {
                 }
                 .disabled(host.isEmpty || token.isEmpty)
             }
+
+            notificationSection
 
             Section("Status") {
                 LabeledContent("Connection") { ConnectionPill() }
@@ -63,8 +69,62 @@ struct MacSettingsView: View {
         .formStyle(.grouped)
         .frame(width: 520, height: 560)
         .onAppear(perform: load)
+        .task { await loadNotifications() }
+        // back from System Settings
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await loadNotifications() }
+        }
         // paired from a leash:// link while this window is open
         .onChange(of: model.token) { _, _ in load() }
+    }
+
+    // MARK: notifications
+
+    private var notificationSection: some View {
+        Section {
+            LabeledContent("Notifications") {
+                Text(notificationState).foregroundStyle(notificationsOn ? Theme.success : Theme.textSecondary)
+            }
+            if notifications?.authorizationStatus == .notDetermined {
+                Button("Turn On Notifications") {
+                    Task {
+                        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+                        LocalNotifier.shared.refresh()
+                        await loadNotifications()
+                    }
+                }
+            } else if notifications != nil, !notificationsOn {
+                Button("Open System Settings") { openNotificationSettings() }
+            }
+        } header: { Text("Notifications") } footer: {
+            Text("While Leash isn’t in front, it tells you when an agent needs approval, asks a question or finishes, and when a Team hand-over or thread waits for you.")
+        }
+    }
+
+    private var notificationsOn: Bool {
+        guard let s = notifications else { return false }
+        return (s.authorizationStatus == .authorized || s.authorizationStatus == .provisional) && s.alertSetting == .enabled
+    }
+
+    private var notificationState: String {
+        switch notifications?.authorizationStatus {
+        case nil: return ""
+        case .notDetermined: return String(localized: "Not Turned On")
+        case .denied: return String(localized: "Off")
+        default: return notificationsOn ? String(localized: "On") : String(localized: "Alerts Off")
+        }
+    }
+
+    private func loadNotifications() async {
+        notifications = await UNUserNotificationCenter.current().notificationSettings()
+    }
+
+    /// System Settings > Notifications, at Leash's own page.
+    private func openNotificationSettings() {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" + id) {
+            Platform.open(url)
+        }
     }
 
     private func load() {

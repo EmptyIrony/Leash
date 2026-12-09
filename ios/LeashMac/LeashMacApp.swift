@@ -156,6 +156,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         model.startPresenceClock()
         trackDockBadge()
         trackOpenRequests()
+        trackTeamAlerts()
         // "in front" needs an open window: hear about it coming and going (after the change has happened)
         for name in [NSWindow.didBecomeMainNotification, NSWindow.willCloseNotification,
                      NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
@@ -185,6 +186,16 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor [weak self] in self?.trackDockBadge() }
         }
         NSApp.dockTile.badgeLabel = waiting > 0 ? String(waiting) : nil
+    }
+
+    /// A hand-over or a thread that waits for you posts a notification while Leash is not in front (TeamAlerts).
+    private func trackTeamAlerts() {
+        _ = withObservationTracking {
+            AppModel.shared.teamBoard
+        } onChange: {
+            Task { @MainActor [weak self] in self?.trackTeamAlerts() }
+        }
+        TeamAlerts.shared.update()
     }
 
     /// A notification click asks for a conversation (AppModel.openRequest); with the window closed nobody is there

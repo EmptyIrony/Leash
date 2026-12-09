@@ -29,6 +29,12 @@ extension AppModel {
             if let agent = items.first(where: { $0.name == "agent" })?.value, !agent.isEmpty,
                !sessions.contains(where: { $0.id == id }) { s.agent = agent }
             openRequest = OpenRequest(sessionId: id)
+        #if os(macOS)
+        case "thread":
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            guard let id = items.first(where: { $0.name == "id" })?.value, !id.isEmpty else { return }
+            openRequest = OpenRequest(sessionId: "", threadId: id)
+        #endif
         case "open":
             break
         default:
