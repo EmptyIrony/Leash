@@ -22,6 +22,7 @@ pub mod ext;
 pub mod notify;
 pub mod agylock;
 pub mod quota;
+pub mod agents;
 #[cfg(test)]
 pub mod golden;
 fn main() {}
