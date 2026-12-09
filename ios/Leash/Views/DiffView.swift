@@ -71,15 +71,26 @@ struct DiffView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Button { openFile?(path) } label: {
+                    #if os(macOS)
+                    Text(path).font(Theme.MacFont.codeMetaMono).lineLimit(1).truncationMode(.head)
+                    #else
                     Text(path).font(.caption.monospaced()).lineLimit(1).truncationMode(.head)
+                    #endif
                 }.buttonStyle(.pressable(scale: 1))
                 Spacer()
                 Text("+\(s.add)").foregroundStyle(.green)
                 Text("-\(s.del)").foregroundStyle(.red)
             }
+            #if os(macOS)
+            .font(Theme.MacFont.codeMetaMono)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(Theme.macHoverBg)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.macHairline).frame(height: 1) }
+            #else
             .font(.caption.monospaced())
             .padding(.horizontal, 8).padding(.vertical, 6)
             .background(Theme.hairline)
+            #endif
 
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -91,12 +102,21 @@ struct DiffView: View {
             }
             if lines.count > maxCollapsedLines && !showAll || full.count != lines.count {
                 Button(showAll ? LocalizedStringKey("Show changes only") : LocalizedStringKey("Show whole file")) { showAll.toggle() }
-                    .font(.caption).padding(8)
+                    #if os(macOS)
+                    .font(Theme.MacFont.meta)
+                    #else
+                    .font(.caption)
+                    #endif
+                    .padding(8)
             }
         }
         .background(Theme.bgSunken)
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
+        #if os(macOS)
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
+        #else
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+        #endif
     }
 
     @ViewBuilder private func row(_ l: DiffLine) -> some View {
@@ -105,16 +125,28 @@ struct DiffView: View {
         case .add(let t): line("+", t, bg: Color.green.opacity(0.15), fg: .primary)
         case .del(let t): line("-", t, bg: Color.red.opacity(0.15), fg: .primary)
         case .gap(let n):
+            #if os(macOS)
+            Text("⋯ \(n) unchanged lines").font(Theme.MacFont.meta).foregroundStyle(Theme.textTertiary).padding(.horizontal, 10).padding(.vertical, 3)
+            #else
             Text("⋯ \(n) unchanged lines").font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.vertical, 3)
+            #endif
         }
     }
 
     private func line(_ sign: String, _ t: String, bg: Color, fg: Color) -> some View {
         Text(sign + " " + t)
+            #if os(macOS)
+            .font(Theme.MacFont.diff)
+            #else
             .font(.caption2.monospaced())
+            #endif
             .foregroundStyle(fg)
             .fixedSize(horizontal: true, vertical: false)
+            #if os(macOS)
+            .padding(.horizontal, 10).padding(.vertical, 1.5)
+            #else
             .padding(.horizontal, 8).padding(.vertical, 1)
+            #endif
             .frame(minWidth: 0, alignment: .leading)
             .background(bg)
     }

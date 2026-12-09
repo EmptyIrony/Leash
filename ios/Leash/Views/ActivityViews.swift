@@ -13,8 +13,21 @@ struct ActivityRow: View {
     @State private var workingWidth: CGFloat = 0
 
     /// The glyph column and the gap after it: where the header's words start, seen from the glyph's leading edge.
+    #if os(macOS)
+    private static let glyphColumn: CGFloat = 16
+    #else
     private static let glyphColumn: CGFloat = 18
+    #endif
     private static let glyphSpacing: CGFloat = 8
+
+    /// A finished turn on the Mac is one line: "✓ Worked for 22s · ran 1 command ⌄".
+    private var inlineSummary: Bool {
+        #if os(macOS)
+        return !group.live
+        #else
+        return false
+        #endif
+    }
 
     private var expanded: Bool { store.expandedGroups.contains(group.id) }
     /// A live turn not opened in full lays its messages and runs out below the header (ChatStore.liveTimeline), with
@@ -34,6 +47,27 @@ struct ActivityRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: Self.glyphSpacing) {
                     leadingGlyph.frame(width: Self.glyphColumn)
                     VStack(alignment: .leading, spacing: 3) {
+                        #if os(macOS)
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            headerText
+                                .font(Theme.MacFont.activityHeader)
+                                .foregroundStyle(Theme.textSecondary)
+                                .layoutPriority(1)
+                            if inlineSummary && !group.summary.isEmpty {
+                                Text(verbatim: "·").foregroundStyle(Theme.textTertiary)
+                                Text(group.summary)
+                                    .foregroundStyle(Theme.textTertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .transition(Motion.swap)
+                            }
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Theme.textTertiary)
+                                .rotationEffect(.degrees(expanded ? 180 : 0))
+                        }
+                        .font(Theme.MacFont.activityDetail)
+                        #else
                         HStack(spacing: 4) {
                             headerText
                                 .font(.subheadline.weight(.medium))
@@ -43,9 +77,14 @@ struct ActivityRow: View {
                                 .foregroundStyle(Theme.textTertiary)
                                 .rotationEffect(.degrees(expanded ? 180 : 0))
                         }
-                        if showsSubLine {
+                        #endif
+                        if showsSubLine && !inlineSummary {
                             subLine
+                                #if os(macOS)
+                                .font(Theme.MacFont.activityDetail)
+                                #else
                                 .font(.footnote)
+                                #endif
                                 .foregroundStyle(blocked ? Theme.attention : (group.live ? Theme.textSecondary : Theme.textTertiary))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -54,6 +93,12 @@ struct ActivityRow: View {
                     }
                     Spacer(minLength: 6)
                 }
+                #if os(macOS)
+                // one hoverable line, its glyph still flush with the reading rail
+                .padding(.vertical, 4).padding(.horizontal, 6)
+                .macHover(cornerRadius: 6)
+                .padding(.horizontal, -6)
+                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.pressable(scale: 1))
@@ -63,18 +108,26 @@ struct ActivityRow: View {
                         HStack(spacing: 5) {
                             RingGauge(fraction: Double(checklist.filter { $0.status == "completed" }.count) / Double(max(1, checklist.count)), size: 13, lineWidth: 1.8, tint: group.live ? Theme.accent : Theme.textTertiary)
                             Text("\(checklist.filter { $0.status == "completed" }.count)/\(checklist.count) steps")
+                                #if os(macOS)
+                                .font(Theme.MacFont.meta.monospacedDigit())
+                                #else
                                 .font(.footnote.monospacedDigit())
+                                #endif
                                 .contentTransition(.numericText())
                                 .foregroundStyle(Theme.textSecondary)
                         }
+                        #if os(macOS)
+                        .padding(.vertical, 4)
+                        #else
                         .padding(.vertical, 2)
+                        #endif
                     }
                     .buttonStyle(.pressable)
                 }
             }
 
             if showChecklist && !checklist.isEmpty {
-                ChecklistView(steps: checklist).padding(.leading, 26)
+                ChecklistView(steps: checklist).padding(.leading, Self.glyphColumn + Self.glyphSpacing)
                     .transition(Motion.reveal)
             }
 
@@ -132,7 +185,11 @@ struct ActivityRow: View {
         group.failedCount > 0 ? Theme.attention : Theme.textTertiary
     }
 
+    #if os(macOS)
+    private var glyphFont: Font { .system(size: 13) }
+    #else
     private var glyphFont: Font { .footnote }   // the dots' box and every end-state ring share one size
+    #endif
 
     private var glyphSwap: ContentTransition { reduceMotion ? .opacity : .symbolEffect(.replace) }
 
@@ -212,20 +269,32 @@ struct SegmentRow: View {
                     ZStack(alignment: .leading) {
                         Text(line).id(line).transition(Motion.swap)
                     }
+                    #if os(macOS)
+                    .font(Theme.MacFont.activityDetail)
+                    #else
                     .font(.footnote)
+                    #endif
                     .foregroundStyle(active ? Theme.textSecondary : Theme.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .shimmer(active && !blocked)
                     if !rows.isEmpty {
                         Image(systemName: "chevron.down")
+                            #if os(macOS)
+                            .font(.system(size: 10, weight: .semibold))
+                            #else
                             .font(.caption2.weight(.semibold))
+                            #endif
                             .foregroundStyle(Theme.textTertiary)
                             .rotationEffect(.degrees(open ? 180 : 0))
                     }
                     Spacer(minLength: 6)
                 }
+                #if os(macOS)
+                .padding(.leading, 24)   // under the header's title, past its glyph column
+                #else
                 .padding(.leading, 26)   // under the header's title, past its glyph column
+                #endif
                 .frame(minHeight: 22)
                 .contentShape(Rectangle())
             }
@@ -257,12 +326,21 @@ struct StepList: View {
         let head = collapsed ? Array(all.prefix(3)) : all
         let tail = collapsed ? Array(all.suffix(10)) : []
         HStack(alignment: .top, spacing: 0) {
+            #if os(macOS)
+            Rectangle().fill(Theme.macHairline).frame(width: 1.5).padding(.leading, 7).padding(.vertical, 4)
+            #else
             Rectangle().fill(Theme.hairline).frame(width: 1.5).padding(.leading, 9).padding(.vertical, 4)
+            #endif
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(head) { r in StepRow(row: r, store: store, openFile: openFile).transition(Motion.reveal) }
                 if collapsed {
                     Button("Show \(all.count - 13) earlier steps") { withAnimation(Motion.disclose) { showAllSteps = true } }
-                        .font(.footnote).padding(.vertical, 6).padding(.leading, 12)
+                        #if os(macOS)
+                        .font(Theme.MacFont.activityDetail)
+                        #else
+                        .font(.footnote)
+                        #endif
+                        .padding(.vertical, 6).padding(.leading, 12)
                     ForEach(tail) { r in StepRow(row: r, store: store, openFile: openFile).transition(Motion.reveal) }
                 }
             }
@@ -327,7 +405,11 @@ struct StepRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Button(action: toggle) {
                 HStack(spacing: 8) {
+                    #if os(macOS)
+                    icon.font(.system(size: 12)).foregroundStyle(Theme.textTertiary).frame(width: 16)
+                    #else
                     icon.font(.caption).foregroundStyle(Theme.textTertiary).frame(width: 16)
+                    #endif
                     title.lineLimit(open ? nil : 1).truncationMode(.middle)
                     Spacer(minLength: 4)
                     trailing
@@ -352,6 +434,24 @@ struct StepRow: View {
         }
     }
 
+    #if os(macOS)
+    @ViewBuilder private var title: some View {
+        switch row.kind {
+        case .thought(let m): Text(Self.inline(m.text)).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary).italic()
+        case .note(let m): Text(Self.inline(m.text)).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary)
+        case .reads(let ts): Text("Read \(ts.count) files").font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary)
+        case .tool(let t):
+            if t.kind == "execute", let cmd = t.commandPreview {
+                Text(cmd).font(Theme.MacFont.stepMono).foregroundStyle(Theme.textPrimary)
+            } else if ["edit", "delete", "move"].contains(t.kind), let p = t.firstDiff?.path ?? t.locations.first {
+                Text((p as NSString).lastPathComponent).font(Theme.MacFont.stepMono).foregroundStyle(Theme.textPrimary)
+            } else {
+                Text(t.title).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textPrimary)
+            }
+        case .subagent(let s): Text(s.displayTitle).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textPrimary)
+        }
+    }
+    #else
     @ViewBuilder private var title: some View {
         switch row.kind {
         case .thought(let m): Text(Self.inline(m.text)).font(.footnote).foregroundStyle(Theme.textSecondary).italic()
@@ -368,6 +468,7 @@ struct StepRow: View {
         case .subagent(let s): Text(s.displayTitle).font(.footnote).foregroundStyle(Theme.textPrimary)
         }
     }
+    #endif
 
     @ViewBuilder private var trailing: some View {
         if case .tool(let t) = row.kind {
@@ -408,7 +509,11 @@ struct StepRow: View {
             }
         case .tool(let t):
             VStack(alignment: .leading, spacing: 6) {
+                #if os(macOS)
+                if t.kind != "execute", let cmd = t.commandPreview { Text(cmd).font(Theme.MacFont.stepMono).foregroundStyle(Theme.textSecondary).textSelection(.enabled) }
+                #else
                 if t.kind != "execute", let cmd = t.commandPreview { Text(cmd).font(Theme.monoSmall).foregroundStyle(Theme.textSecondary).textSelection(.enabled) }
+                #endif
                 if let d = t.firstDiff { DiffView(path: d.path, old: d.old, new: d.new, openFile: openFile, maxCollapsedLines: 12) }
                 // text and images in the tool's own order (by position: two blocks can be identical)
                 ForEach(Array(t.content.enumerated()), id: \.offset) { i, c in
@@ -416,8 +521,13 @@ struct StepRow: View {
                 }
                 if t.content.isEmpty, let out = t.rawOutput, !out.pretty.isEmpty { CodeText(text: out.pretty, maxLines: 12) }
                 ForEach(t.locations.prefix(3), id: \.self) { loc in
+                    #if os(macOS)
+                    Button { openFile(loc) } label: { Label(loc, systemImage: "doc").font(Theme.MacFont.meta).lineLimit(1).truncationMode(.head) }
+                        .buttonStyle(.pressable(scale: 1)).foregroundStyle(Theme.accent)
+                    #else
                     Button { openFile(loc) } label: { Label(loc, systemImage: "doc").font(.caption2).lineLimit(1).truncationMode(.head) }
                         .buttonStyle(.pressable(scale: 1)).foregroundStyle(Theme.accent)
+                    #endif
                 }
             }
         }
@@ -478,11 +588,21 @@ struct ChecklistView: View {
             ForEach(steps) { s in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: s.status == "completed" ? "checkmark.circle.fill" : (s.status == "in_progress" ? "smallcircle.filled.circle" : "circle"))
+                        #if os(macOS)
+                        .font(.system(size: 12.5))
+                        #else
                         .font(.footnote)
+                        #endif
                         .foregroundStyle(s.status == "in_progress" ? Theme.accent : Theme.textTertiary)
+                    #if os(macOS)
+                    Text(s.title).font(Theme.MacFont.stepTitle)
+                        .foregroundStyle(s.status == "completed" ? Theme.textTertiary : Theme.textPrimary)
+                        .strikethrough(s.status == "completed", color: Theme.textTertiary)
+                    #else
                     Text(s.title).font(.footnote)
                         .foregroundStyle(s.status == "completed" ? Theme.textTertiary : Theme.textPrimary)
                         .strikethrough(s.status == "completed", color: Theme.textTertiary)
+                    #endif
                 }
             }
         }
@@ -494,10 +614,28 @@ struct ChecklistView: View {
 struct StatsLine: View {
     let stats: TurnStats
     @State private var open = false
+    #if os(macOS)
+    @State private var hovering = false
+    #endif
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { withAnimation(Motion.disclose) { open.toggle() } } label: {
+                #if os(macOS)
+                // AA-contrast ink at rest, a notch darker with a hint of the details under the pointer
+                HStack(spacing: 4) {
+                    Text(summary).font(Theme.MacFont.stats).lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                        .opacity(hovering || open ? 1 : 0)
+                }
+                .foregroundStyle(hovering ? Theme.textSecondary : Theme.textTertiary)
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .animation(Motion.quick, value: hovering)
+                #else
                 Text(summary).font(Theme.monoSmall).foregroundStyle(Theme.textTertiary).lineLimit(1)
+                #endif
             }
             .buttonStyle(.pressable(scale: 1))
             if open {
@@ -514,7 +652,11 @@ struct StatsLine: View {
     }
     private var summary: String {
         var parts: [String] = []
+        #if os(macOS)
+        if let m = stats.model { parts.append(ModelEffortPopover.conciseModelName(m)) }
+        #else
         if let m = stats.model { parts.append(m.replacingOccurrences(of: "Gemini 4 ", with: "").replacingOccurrences(of: "Claude ", with: "")) }
+        #endif
         if let e = stats.effort { parts.append(e) }
         var tok = ""
         if let i = stats.inputTokens { tok += "↑" + compactNumber(i) }
@@ -523,6 +665,10 @@ struct StatsLine: View {
         if let t = stats.tokensPerSecond { parts.append(String(format: "%.0f tok/s", t)) }
         return parts.joined(separator: " · ")
     }
+    #if os(macOS)
+    private func label(_ s: LocalizedStringKey) -> some View { Text(s).font(Theme.MacFont.meta).foregroundStyle(Theme.textTertiary) }
+    #else
     private func label(_ s: LocalizedStringKey) -> some View { Text(s).font(.caption2).foregroundStyle(Theme.textTertiary) }
+    #endif
     private func value(_ s: String) -> some View { Text(s).font(Theme.monoSmall).foregroundStyle(Theme.textSecondary) }
 }

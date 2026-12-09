@@ -58,6 +58,11 @@ struct ChatView: View {
     @State private var sendingSlow = false
     /// The agent's mark above an empty conversation.
     @ScaledMetric(relativeTo: .title2) private var emptyMark: CGFloat = 28
+    #if os(macOS)
+    /// The detail column's width: the transcript and the composer keep 24 pt margins, 16 pt in a narrow window.
+    @State private var detailWidth: CGFloat = 800
+    private var sideMargin: CGFloat { detailWidth < 560 ? 16 : 24 }
+    #endif
 
     private var pendingHere: [PendingRequest] { model.pendingFor(store.sessionId) }
     private var permissionRequests: [PendingRequest] { pendingHere.filter { $0.isPermission } }
@@ -122,14 +127,22 @@ struct ChatView: View {
     private var scrollArea: some View {
         ScrollViewReader { proxy in
             ScrollView {
+                #if os(macOS)
+                // one reading rail: prompts, activity and answers share the left edge; turns are set apart by the
+                // space above each prompt (displayRow), steps within a turn sit closer
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    transcript
+                }
+                .padding(.horizontal, sideMargin)
+                .padding(.top, 16)
+                .frame(maxWidth: Theme.readingWidth)
+                .frame(maxWidth: .infinity)
+                #else
                 LazyVStack(alignment: .leading, spacing: 12) {
                     transcript
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
-                #if os(macOS)
-                .frame(maxWidth: Theme.readingWidth)
-                .frame(maxWidth: .infinity)
                 #endif
             }
             .environment(\.embedAgent, store.agent)
@@ -138,6 +151,7 @@ struct ChatView: View {
             .defaultScrollAnchor(sizeChangeAnchor, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             #if os(macOS)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
             // under a window's title bar the soft edge lets the transcript ghost behind the title
             .scrollEdgeEffectStyle(.hard, for: .top)
             .scrollEdgeEffectStyle(.soft, for: .bottom)
@@ -309,8 +323,17 @@ struct ChatView: View {
         Binding(get: { fileToOpen.map { IdentifiedPath(path: $0) } }, set: { fileToOpen = $0?.path })
     }
 
+    /// The Mac's chat sits on a plain canvas (crisp text, no gradient or glow behind it); the iPhone's on space.
+    @ViewBuilder private var canvas: some View {
+        #if os(macOS)
+        Theme.macCanvas.ignoresSafeArea()
+        #else
+        SpaceBackground(stars: false)
+        #endif
+    }
+
     private func chrome<V: View>(_ content: V) -> some View {
-        chromeTitle(content.background { SpaceBackground(stars: false) })
+        chromeTitle(content.background { canvas })
             .navigationDestination(for: SubagentRoute.self) { r in SubagentView(store: model.store(for: r.root), childId: r.child) }
             .sheet(item: fileSheet) { f in FileViewer(path: f.path, agent: store.agent, sessionId: store.sessionId) }
             .sheet(isPresented: $showQuota) {
@@ -346,6 +369,12 @@ struct ChatView: View {
                 .navigationSubtitle(subtitle)
                 .inlineNavigationTitle()
                 .toolbar { ToolbarItem(placement: .trailingBar) { moreMenu } }
+                #if os(macOS)
+                // a crisp line under the title bar, so scrolled text never runs into the title
+                .overlay(alignment: .top) {
+                    Rectangle().fill(Theme.macHairline).frame(height: 1).allowsHitTesting(false)
+                }
+                #endif
         }
     }
 
@@ -533,7 +562,11 @@ struct ChatView: View {
         case .item(let item, let isFirst):
             displayRow(item, isFirst: isFirst)
         case .stop(let stop):
+            #if os(macOS)
+            Label(Self.stopText(stop), systemImage: "stop.circle").font(Theme.MacFont.meta).foregroundStyle(Theme.textTertiary)
+            #else
             Label(Self.stopText(stop), systemImage: "stop.circle").font(.caption).foregroundStyle(Theme.textTertiary)
+            #endif
         case .reloadError(let e):
             // a reload under a transcript already on screen failed: what is shown may be out of date
             VStack(alignment: .leading, spacing: 8) {
@@ -567,7 +600,11 @@ struct ChatView: View {
     /// or the Mac is unreachable.
     private var sendingCaption: some View {
         Text("Sending…")
+            #if os(macOS)
+            .font(Theme.MacFont.meta)
+            #else
             .font(.caption)
+            #endif
             .foregroundStyle(Theme.textTertiary)
             .transition(.opacity.animation(Motion.quick))
     }
@@ -585,6 +622,16 @@ struct ChatView: View {
         case .user(let m):
             // tag-only messages (a slash-command caveat, …) render nothing; "!" output stays next to its command
             if UserBubble.hasContent(m) {
+                #if os(macOS)
+                // a prompt opens a turn: 20 pt above it (30 with the stack's spacing) sets turns apart
+                VStack(alignment: .leading, spacing: 4) {
+                    UserBubble(item: m)
+                    if sendingSlow || !model.isConnected, store.pendingEcho?.item === m { sendingCaption }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, isFirst || UserSegment.isContinuation(m.text) ? 0 : 20)
+                .transition(Motion.sent)
+                #else
                 VStack(alignment: .trailing, spacing: 4) {
                     UserBubble(item: m)
                     if sendingSlow || !model.isConnected, store.pendingEcho?.item === m { sendingCaption }
@@ -592,6 +639,7 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.top, isFirst || UserSegment.isContinuation(m.text) ? 0 : 12)
                 .transition(Motion.sent)
+                #endif
             }
         case .activity(let g):
             ActivityRow(group: g, store: store,
@@ -608,7 +656,11 @@ struct ChatView: View {
             }()
             AnswerView(item: m, live: streaming)
         case .stats(let s):
+            #if os(macOS)
+            StatsLine(stats: s).padding(.top, -4)   // 6 pt under its answer
+            #else
             StatsLine(stats: s)
+            #endif
         case .notice(let n):
             NoticeView(item: n)
         case .planDoc(let p):
@@ -1514,6 +1566,10 @@ struct ChatView: View {
 struct AnswerView: View {
     let item: MessageItem
     var live = false
+    #if os(macOS)
+    @State private var hovering = false
+    @State private var copied = false
+    #endif
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             MarkdownView(text: item.text, live: live)
@@ -1521,7 +1577,44 @@ struct AnswerView: View {
         }
             .frame(maxWidth: .infinity, alignment: .leading)
             .messageMenu(item.text, markdown: true)
+            #if os(macOS)
+            // pointer over a finished answer: one click copies its markdown. The button hangs in the strip below the
+            // last line (beside the stats line), inside the hover area but outside the layout, so it never covers text.
+            .padding(.bottom, 32)
+            .overlay(alignment: .bottomTrailing) { if !live { copyButton } }
+            .onHover { hovering = $0 }
+            .padding(.bottom, -32)
+            #endif
     }
+
+    #if os(macOS)
+    private var copyButton: some View {
+        Button {
+            Platform.copy(item.text)
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                copied = false
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(copied ? Theme.success : Theme.textSecondary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 26, height: 26)
+                .background(Theme.macCardBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.macCardBorder, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(hovering || copied ? 1 : 0)
+        .allowsHitTesting(hovering || copied)
+        .animation(Motion.quick, value: hovering)
+        .animation(Motion.quick, value: copied)
+        .help("Copy")
+        .accessibilityLabel("Copy")
+    }
+    #endif
 }
 
 /// Each CLI's own names for its permission modes, localized (the agents send English names).

@@ -9,7 +9,11 @@ struct ChangeCounts: View {
             Text(verbatim: "+\(adds)").foregroundStyle(Theme.success)
             Text(verbatim: "−\(dels)").foregroundStyle(Theme.danger)
         }
+        #if os(macOS)
+        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+        #else
         .font(.footnote.monospacedDigit())
+        #endif
     }
 }
 
@@ -18,7 +22,36 @@ struct ChangeCounts: View {
 struct ChangesRow: View {
     let changes: TurnChanges
     var open: () -> Void
+    #if os(macOS)
+    @State private var hovering = false
 
+    /// A 36 pt desktop bar; the chevron says it opens the diffs.
+    var body: some View {
+        let n = changes.files.count
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+        Button(action: open) {
+            HStack(spacing: 9) {
+                Image(systemName: "plus.forwardslash.minus").font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
+                Group { n == 1 ? Text("1 file changed") : Text("\(n) files changed") }
+                    .font(Theme.MacFont.changesTitle)
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer(minLength: 8)
+                if changes.adds + changes.dels > 0 { ChangeCounts(adds: changes.adds, dels: changes.dels) }
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 36)
+            .background(Theme.macSunkenBg, in: shape)
+            .overlay { if hovering { shape.fill(Theme.macHoverBg) } }
+            .overlay(shape.strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.pressable(scale: 0.99))
+        .onHover { hovering = $0 }
+        .animation(Motion.quick, value: hovering)
+        .accessibilityLabel(Text("\(n) files changed, \(changes.adds) additions, \(changes.dels) deletions"))
+    }
+    #else
     var body: some View {
         let n = changes.files.count
         Button(action: open) {
@@ -39,6 +72,7 @@ struct ChangesRow: View {
         .buttonStyle(.pressable(scale: 0.98))
         .accessibilityLabel(Text("\(n) files changed, \(changes.adds) additions, \(changes.dels) deletions"))
     }
+    #endif
 }
 
 /// A turn's changes file by file, each opening to its diffs. A sheet, so an approval arriving meanwhile still has the

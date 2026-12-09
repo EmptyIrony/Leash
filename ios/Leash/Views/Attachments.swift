@@ -358,13 +358,34 @@ struct QuickLookView: NSViewRepresentable {
 /// An attachment in a sent message (or one the agent handed back): tap opens it, with Share / Save to Files there.
 struct FileChip: View {
     let ref: FileRef
+    #if os(macOS)
+    var fill: Color = Theme.macSunkenBg
+    #else
     var fill: Color = Theme.accent.opacity(0.16)
+    #endif
     @Environment(\.embedAgent) private var agent
     @Environment(\.transcriptSession) private var session
     @State private var open = false
 
     var body: some View {
         Button { open = true } label: {
+            #if os(macOS)
+            // a compact desktop chip on the sunken surface, hairline-bordered
+            HStack(spacing: 8) {
+                Image(systemName: ref.symbol).font(.system(size: 15)).foregroundStyle(Theme.accent).frame(width: 20)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: ref.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1).truncationMode(.middle)
+                    if let size = ref.size { Text(verbatim: FileRef.sizeText(size)).font(.system(size: 11)).foregroundStyle(Theme.textSecondary) }
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .frame(minHeight: 38)
+            .frame(maxWidth: 280, alignment: .leading)
+            .background(fill, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+            #else
             HStack(spacing: 10) {
                 Image(systemName: ref.symbol).font(.title3).foregroundStyle(Theme.accent).frame(width: 28)
                 VStack(alignment: .leading, spacing: 1) {
@@ -378,6 +399,7 @@ struct FileChip: View {
             .frame(maxWidth: 260, alignment: .leading)
             .background(fill, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+            #endif
         }
         .buttonStyle(.pressable)
         .contextMenu {
@@ -398,16 +420,30 @@ struct ComposerFileChip: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            #if os(macOS)
+            Image(systemName: FileRef.symbol(for: file.name)).font(.system(size: 17)).foregroundStyle(Theme.accent).frame(width: 22)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: file.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.textPrimary).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: FileRef.sizeText(file.size)).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+            }
+            #else
             Image(systemName: FileRef.symbol(for: file.name)).font(.system(size: 22)).foregroundStyle(Theme.accent).frame(width: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: file.name).font(.footnote.weight(.medium)).foregroundStyle(Theme.textPrimary).lineLimit(1).truncationMode(.middle)
                 Text(verbatim: FileRef.sizeText(file.size)).font(.caption2).foregroundStyle(Theme.textSecondary)
             }
+            #endif
             Spacer(minLength: 0)
         }
         .padding(.leading, 10).padding(.trailing, 14)
+        #if os(macOS)
+        .frame(width: 168, height: 44)
+        .background(Theme.macSunkenBg, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
+        #else
         .frame(width: 168, height: 56)
         .background(Color.tertiaryFill, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        #endif
         .opacity(uploading ? 0.5 : 1)
         .overlay { if uploading { ProgressView() } }
         .overlay(alignment: .topTrailing) {
