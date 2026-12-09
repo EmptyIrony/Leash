@@ -72,17 +72,19 @@ struct SessionListView: View {
 
     /// Sections keyed by agent + folder ("General" = the agent's home directory); on the Mac by folder alone, its
     /// rows newest first across agents (each row shows its agent's mark).
-    private var grouped: [FolderGroup] {
+    private var grouped: [FolderGroup] { groups(of: filtered) }
+
+    private func groups(of list: [SessionSummary]) -> [FolderGroup] {
         var order: [String] = []
         var map: [String: [SessionSummary]] = [:]
         #if os(macOS)
-        for s in filtered where s.pendingCount == 0 && !s.running {
+        for s in list where s.pendingCount == 0 && !s.running {
             let k = folderKey(s)
             if map[k] == nil { order.append(k) }
             map[k, default: []].append(s)
         }
         #else
-        for s in filtered where s.pendingCount == 0 {
+        for s in list where s.pendingCount == 0 {
             let k = s.agent + "|" + s.cwd
             if map[k] == nil { order.append(k) }
             map[k, default: []].append(s)
@@ -324,6 +326,13 @@ struct SessionListView: View {
 
     @ViewBuilder private var macSidebarRows: some View {
         let board = TeamModel.shared.board
+        // one pass over the conversations per update: each folder header used to group them all again (a click on a
+        // row re-runs this, so with many folders a selection cost tens of ms here)
+        let all = filtered
+        let needsYou = all.filter { $0.pendingCount > 0 }
+        let activeSessions = all.filter { $0.pendingCount == 0 && $0.running }
+        let folders = groups(of: all)
+        let folderIDs = Set(folders.map(\.id))
         // who is doing what across the agents, above their conversations (LeashMac/TeamView.swift)
         MacSidebarRow(selected: MacNavigation.isTeam(selection), action: { select(MacNavigation.teamTag) }) {
             TeamSidebarRow()
@@ -373,8 +382,8 @@ struct SessionListView: View {
             .padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 2)
             ForEach(activeSessions) { s in macRow(s, showFolder: true) }
         }
-        ForEach(grouped) { group in
-            macFolderHeader(group)
+        ForEach(folders) { group in
+            macFolderHeader(group, allIDs: folderIDs)
             if isExpanded(group.id) {
                 let v = visibleItems(group)
                 ForEach(v.shown) { s in macRow(s).transition(Motion.reveal) }
@@ -396,7 +405,7 @@ struct SessionListView: View {
             }
         }
         // an agent picked in the filter has none
-        if !searching && filtered.isEmpty && !model.sessions.isEmpty && !model.sessionsLoading {
+        if !searching && all.isEmpty && !model.sessions.isEmpty && !model.sessionsLoading {
             firstUseEmpty.padding(.top, 24)
         }
     }
@@ -441,12 +450,11 @@ struct SessionListView: View {
 
     /// A project folder: a click anywhere on it opens or closes it. Collapsed, it says whether something in it is
     /// working or unread; its count always shows, quietly. Right-click for Collapse All / Expand All.
-    private func macFolderHeader(_ group: FolderGroup) -> some View {
+    private func macFolderHeader(_ group: FolderGroup, allIDs ids: Set<String>) -> some View {
         let (title, isGeneral) = model.folderTitle(group.folder, agent: group.agent)
         let open = isExpanded(group.id)
         let runningCount = group.items.filter(\.running).count
         let unreadCount = group.items.filter { model.isUnread($0) }.count
-        let ids = Set(grouped.map(\.id))
         return Button {
             guard !searching else { return }
             withAnimation(Motion.disclose) {
@@ -495,9 +503,10 @@ struct SessionListView: View {
     private var macSelectableIDs: [String] {
         var ids = [MacNavigation.teamTag]
         if activeThreadsExpanded { ids += TeamModel.shared.board.open.map { MacNavigation.threadTag($0.id) } }
-        ids += needsYou.map(\.id)
-        ids += activeSessions.map(\.id)
-        for g in grouped where isExpanded(g.id) { ids += visibleItems(g).shown.map(\.id) }
+        let all = filtered
+        ids += all.filter { $0.pendingCount > 0 }.map(\.id)
+        ids += all.filter { $0.pendingCount == 0 && $0.running }.map(\.id)
+        for g in groups(of: all) where isExpanded(g.id) { ids += visibleItems(g).shown.map(\.id) }
         return ids
     }
 
