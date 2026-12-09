@@ -63,11 +63,13 @@ struct QueueTray: View {
                     .transition(Motion.reveal)
                 }
                 if more > 0 {
-                    #if os(macOS)
-                    Text("+\(more) more").font(Theme.MacFont.trayDetail).foregroundStyle(Theme.textSecondary)
-                    #else
-                    Text("+\(more) more").font(.footnote).foregroundStyle(Theme.textSecondary)
-                    #endif
+                    Text("+\(more) more")
+                        #if os(macOS)
+                        .font(Theme.MacFont.trayDetail)
+                        #else
+                        .font(.footnote)
+                        #endif
+                        .foregroundStyle(Theme.textSecondary)
                         .padding(.vertical, 4)
                 }
             }

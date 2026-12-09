@@ -57,9 +57,12 @@ struct SessionListView: View {
     private static let generalFolder = "leash.general"
 
     /// A project directory as a folder id, whichever agent works in it; agents' home directories share "General".
+    /// Normalizes via `shortPath` so the same home-relative project (e.g. `~/workspace/Leash`) merges across local
+    /// macOS and remote Linux agents whose absolute home prefixes differ.
     private func folderKey(_ s: SessionSummary) -> String {
         if model.folderTitle(s.cwd, agent: s.agent).isGeneral { return Self.generalFolder }
-        return s.cwd.count > 1 && s.cwd.hasSuffix("/") ? String(s.cwd.dropLast()) : s.cwd
+        let p = model.shortPath(s.cwd, agent: s.agent)
+        return p.count > 1 && p.hasSuffix("/") ? String(p.dropLast()) : p
     }
     #endif
 

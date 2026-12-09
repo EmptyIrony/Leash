@@ -69,11 +69,13 @@ struct SubagentsTray: View {
                     SubagentStepRow(item: a, rootSessionId: rootSessionId).transition(Motion.reveal)
                 }
                 if agents.count > shown {
-                    #if os(macOS)
-                    Text("+\(agents.count - shown) more").font(Theme.MacFont.trayDetail).foregroundStyle(Theme.textSecondary)
-                    #else
-                    Text("+\(agents.count - shown) more").font(.footnote).foregroundStyle(Theme.textSecondary)
-                    #endif
+                    Text("+\(agents.count - shown) more")
+                        #if os(macOS)
+                        .font(Theme.MacFont.trayDetail)
+                        #else
+                        .font(.footnote)
+                        #endif
+                        .foregroundStyle(Theme.textSecondary)
                         .padding(.leading, 30).padding(.vertical, 4)
                 }
             }

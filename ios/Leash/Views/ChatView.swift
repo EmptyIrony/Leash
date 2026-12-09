@@ -2019,12 +2019,10 @@ struct AnswerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .messageMenu(item.text, markdown: true)
             #if os(macOS)
-            // pointer over a finished answer: one click copies its markdown. The button hangs in the strip below the
-            // last line (beside the stats line), inside the hover area but outside the layout, so it never covers text.
-            .padding(.bottom, 32)
+            // pointer over a finished answer: one click copies its markdown, kept inside the answer's bounds so it
+            // never collides with a following ChangesRow, StatsLine, or prompt card in the LazyVStack.
             .overlay(alignment: .bottomTrailing) { if !live { copyButton } }
             .onHover { hovering = $0 }
-            .padding(.bottom, -32)
             #endif
     }
 
@@ -2045,6 +2043,7 @@ struct AnswerView: View {
                 .frame(width: 26, height: 26)
                 .background(Theme.macCardBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.macCardBorder, lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 1)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
