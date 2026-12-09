@@ -21,7 +21,11 @@ struct SideQuestionTray: View {
             if !collapsed { content.transition(Motion.reveal) }
         }
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 8)
+        #if os(macOS)
+        .macDockedCard()
+        #else
         .glassEffect(.regular, in: .rect(cornerRadius: Theme.Radius.tray))
+        #endif
         .animation(Motion.disclose, value: collapsed)
         .animation(Motion.quick, value: item.pending)
         .sheet(isPresented: $showFull) { SideAnswerSheet(item: item) }
@@ -31,12 +35,22 @@ struct SideQuestionTray: View {
         HStack(spacing: 8) {
             Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(Theme.accent)
                 .accessibilityHidden(true)
+            #if os(macOS)
+            Text(item.question).font(Theme.MacFont.trayTitle).lineLimit(1).truncationMode(.tail)
+                .accessibilityLabel(Text("Side question: \(item.question)"))
+            #else
             Text(item.question).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.tail)
                 .accessibilityLabel(Text("Side question: \(item.question)"))
+            #endif
             Spacer(minLength: 4)
             if total > 1 {
+                #if os(macOS)
+                Text("\(index) of \(total)").font(Theme.MacFont.trayDetail.monospacedDigit()).foregroundStyle(Theme.textSecondary)
+                    .contentTransition(.numericText(countsDown: true))
+                #else
                 Text("\(index) of \(total)").font(.caption.monospacedDigit()).foregroundStyle(Theme.textSecondary)
                     .contentTransition(.numericText(countsDown: true))
+                #endif
             }
             Button(action: close) {
                 Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(Theme.textSecondary)

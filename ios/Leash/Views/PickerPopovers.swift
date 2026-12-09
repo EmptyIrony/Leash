@@ -208,6 +208,18 @@ struct ModelEffortPopover: View {
             .replacingOccurrences(of: "Claude ", with: "")
             .replacingOccurrences(of: "Gemini ", with: "")
     }
+
+    #if os(macOS)
+    /// The short name without a trailing parenthetical: "Default (recommended)" → "Default", for the Mac's
+    /// composer bar and stats line.
+    static func conciseModelName(_ n: String) -> String {
+        var s = shortModelName(n).trimmingCharacters(in: .whitespaces)
+        if s.hasSuffix(")"), let open = s.lastIndex(of: "("), open > s.startIndex {
+            s = String(s[..<open]).trimmingCharacters(in: .whitespaces)
+        }
+        return s
+    }
+    #endif
 }
 
 /// Chunky capsule track with discrete detents and a draggable knob. Haptic tick on every detent.

@@ -63,13 +63,23 @@ struct QueueTray: View {
                     .transition(Motion.reveal)
                 }
                 if more > 0 {
-                    Text("+\(more) more").font(.footnote).foregroundStyle(Theme.textSecondary)
+                    Text("+\(more) more")
+                        #if os(macOS)
+                        .font(Theme.MacFont.trayDetail)
+                        #else
+                        .font(.footnote)
+                        #endif
+                        .foregroundStyle(Theme.textSecondary)
                         .padding(.vertical, 4)
                 }
             }
         }
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 8)
+        #if os(macOS)
+        .macDockedCard()
+        #else
         .glassEffect(.regular, in: .rect(cornerRadius: Theme.Radius.tray))
+        #endif
         .animation(Motion.quick, value: running)
         .animation(Motion.disclose, value: collapsed)
     }
@@ -77,8 +87,13 @@ struct QueueTray: View {
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "clock").foregroundStyle(Theme.textSecondary)
+            #if os(macOS)
+            Text("\(items.count) queued").font(Theme.MacFont.trayTitle)
+                .contentTransition(.numericText())
+            #else
             Text("\(items.count) queued").font(.subheadline.weight(.semibold))
                 .contentTransition(.numericText())
+            #endif
             Spacer(minLength: 4)
             Button(action: sendNow) {
                 (running ? Text("Interrupt and Send") : Text("Send Now")).bold().lineLimit(1)
@@ -123,17 +138,30 @@ struct QueueTray: View {
                         .foregroundStyle(Theme.textPrimary)
                     Spacer(minLength: 0)
                 }
+                #if os(macOS)
+                .font(Theme.MacFont.trayBody)
+                .frame(minHeight: 32)
+                #else
                 .font(.callout)
                 .frame(minHeight: 44)
+                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.pressable(scale: 0.98))
             .disabled(!enabled)
             .accessibilityHint("Moves it back to the message field to edit")
             Button { delete(q) } label: {
+                #if os(macOS)
+                Image(systemName: "xmark").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                    .frame(width: 26, height: 26)
+                    .macHover(cornerRadius: 6)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+                #else
                 Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(Theme.textSecondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
+                #endif
             }
             .buttonStyle(.pressable)
             .disabled(!enabled)

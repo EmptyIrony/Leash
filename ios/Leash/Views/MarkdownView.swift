@@ -170,7 +170,11 @@ struct MarkdownView: View {
             if run.link != nil { linkRanges.append(run.range) }
         }
         for r in codeRanges {
+            #if os(macOS)
+            a[r].font = .system(size: Theme.MacFont.inlineCodeSize(reading: size), weight: .regular, design: .monospaced)
+            #else
             a[r].font = .system(size: size - 2.5, weight: .regular, design: .monospaced)
+            #endif
             a[r].foregroundColor = Theme.codeInk
             a[r].backgroundColor = Theme.codeBg
             // `out/report.pdf`, `src/App.swift:42`: tap opens the file (MarkdownView's openURL handler)
@@ -220,8 +224,10 @@ struct MarkdownView: View {
     var body: some View {
         // parsed once per text change; the reveal cursor lives below, so animating it never re-parses
         let plan = MarkdownView.pieces(MarkdownView.parse(text))
-        MarkdownStream(pieces: plan.pieces, total: plan.total, live: live)
-            .font(.system(size: Theme.readingSize))
+        // read here (the Mac's text zoom changes it) and handed down: the blocks are Equatable and skip redraws
+        let size = Theme.readingSize
+        MarkdownStream(pieces: plan.pieces, total: plan.total, live: live, size: size)
+            .font(.system(size: size))
             .foregroundStyle(Theme.textPrimary)
             .textSelection(.enabled)
             // links to files on the agent's host ([report](out/report.pdf), file:///…) open in the file viewer
@@ -240,6 +246,7 @@ private struct MarkdownStream: View {
     let pieces: [MarkdownView.Piece]
     let total: Double
     let live: Bool
+    let size: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -250,7 +257,7 @@ private struct MarkdownStream: View {
     private var canReveal: Bool { live && !reduceMotion && !voiceOver }
 
     var body: some View {
-        MarkdownReveal(pieces: pieces, cursor: cursor, full: !revealing)
+        MarkdownReveal(pieces: pieces, cursor: cursor, full: !revealing, size: size)
             // what is on screen when the view appears (history, replay, a lazy row scrolled back in) shows at once
             .onAppear { if canReveal { seed(total) } }
             .onChange(of: live) { _, now in
@@ -322,6 +329,7 @@ private struct MarkdownReveal: View, Animatable {
     let pieces: [MarkdownView.Piece]
     var cursor: Double
     let full: Bool
+    let size: CGFloat
 
     var animatableData: Double {
         get { cursor }
@@ -335,13 +343,47 @@ private struct MarkdownReveal: View, Animatable {
     }
 
     var body: some View {
+        #if os(macOS)
+        // spacing by what meets: list items group tight, headings get room above and hug what follows
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(pieces.indices, id: \.self) { i in
+                MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
+                    .equatable()
+                    .padding(.top, i == 0 ? 0 : Self.gap(after: pieces[i - 1].block, before: pieces[i].block))
+            }
+        }
+        #else
         VStack(alignment: .leading, spacing: 10) {
             ForEach(pieces.indices, id: \.self) { i in
-                MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]))
+                MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
                     .equatable()
             }
         }
+        #endif
     }
+
+    #if os(macOS)
+    /// The space between two blocks of an answer on the Mac.
+    static func gap(after previous: MarkdownView.Block, before block: MarkdownView.Block) -> CGFloat {
+        switch block {
+        case .heading(let level, _): return level == 1 ? 22 : (level == 2 ? 20 : 16)
+        default: break
+        }
+        if case .heading = previous { return 6 }
+        switch (previous, block) {
+        case (.bullet, .bullet), (.numbered, .numbered), (.bullet, .numbered), (.numbered, .bullet): return 6
+        default: break
+        }
+        switch block {
+        case .code, .table: return 16
+        default: break
+        }
+        switch previous {
+        case .code, .table: return 16
+        default: return 11
+        }
+    }
+    #endif
 }
 
 /// One markdown block. `shown` runs from 0 to `units + tail`; at the end the block is settled and draws exactly as
@@ -350,6 +392,8 @@ private struct MarkdownBlockView: View, Equatable {
     let block: MarkdownView.Block
     let units: Double
     let shown: Double
+    /// Reading size (the Mac's text zoom): part of equality, so a zoom redraws every block.
+    let size: CGFloat
 
     private var settled: Bool { shown >= units + StreamReveal.tail }
     /// List markers, quote bars and the code card arrive with their first characters.
@@ -369,6 +413,57 @@ private struct MarkdownBlockView: View, Equatable {
         }
     }
 
+    #if os(macOS)
+    var body: some View {
+        let spacing = Theme.MacFont.readingLineSpacing
+        switch block {
+        case .heading(let l, let t):
+            reveal(Text(MarkdownView.inline(t, size: size)).font(.system(size: size + (l == 1 ? 4 : (l == 2 ? 2 : 0.5)), weight: .semibold)))
+                .lineSpacing(4)
+        case .paragraph(let t):
+            reveal(Text(MarkdownView.inline(t, size: size))).lineSpacing(spacing).fixedSize(horizontal: false, vertical: true)
+        case .bullet(let t, let indent):
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Circle().fill(Theme.textSecondary).frame(width: 4.5, height: 4.5).opacity(chrome)
+                    .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + size * 0.25 }
+                reveal(Text(MarkdownView.inline(t, size: size))).lineSpacing(spacing).fixedSize(horizontal: false, vertical: true)
+            }.padding(.leading, 6 + CGFloat(indent) * 18)
+        case .numbered(let n, let t, let indent):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(n + ".").foregroundStyle(Theme.textSecondary).monospacedDigit().opacity(chrome)
+                reveal(Text(MarkdownView.inline(t, size: size))).lineSpacing(spacing).fixedSize(horizontal: false, vertical: true)
+            }.padding(.leading, 2 + CGFloat(indent) * 18)
+        case .quote(let t):
+            HStack(spacing: 10) {
+                Capsule().fill(Theme.accent.opacity(0.35)).frame(width: 2.5).opacity(chrome)
+                reveal(Text(MarkdownView.inline(t, size: size))).lineSpacing(spacing).foregroundStyle(Theme.textSecondary)
+            }
+            .padding(.vertical, 2)
+        case .code(let c, let lang):
+            CodeBlockView(code: c, lang: lang) {
+                reveal(Text(c).font(.system(size: size - 1.5, design: .monospaced)))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(12)
+            }
+            .opacity(chrome)
+        case .rule:
+            Rectangle().fill(Theme.macHairline).frame(height: 1).padding(.vertical, 4).opacity(whole)
+        case .table(let header, let rows, let align):
+            MarkdownTable(header: header, rows: rows, align: align).opacity(whole)
+        case .embed(let src):
+            AgentEmbedView(src: src).padding(.vertical, 2).opacity(whole)
+        case .image(let src, let alt):
+            MarkdownImage(src: src, alt: alt).padding(.vertical, 2).opacity(whole)
+        case .mentionedImages(let srcs):
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(srcs, id: \.self) { MarkdownImage(src: $0, quiet: true) }
+            }
+            .opacity(whole)
+        }
+    }
+    #else
     var body: some View {
         switch block {
         case .heading(let l, let t):
@@ -416,6 +511,7 @@ private struct MarkdownBlockView: View, Equatable {
             .opacity(whole)
         }
     }
+    #endif
 }
 
 /// Fenced code block with horizontal scroll-edge fades only on edges that actually overflow.
@@ -430,15 +526,56 @@ private struct CodeBlockView<Content: View>: View {
     }
 
     @State private var overflow = EdgeOverflow()
+    #if os(macOS)
+    @State private var copied = false
+    #endif
+
+    #if os(macOS)
+    /// A 30 pt bar over the code: its language, and Copy in words that turn into "Copied" for a moment.
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text(lang.isEmpty ? "code" : lang).font(Theme.MacFont.codeMeta).foregroundStyle(Theme.textSecondary)
+            Spacer()
+            Button {
+                Platform.copy(code)
+                copied = true
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    copied = false
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .contentTransition(.symbolEffect(.replace))
+                    if copied { Text("Copied") } else { Text("Copy") }
+                }
+                .font(Theme.MacFont.codeMeta)
+                .foregroundStyle(copied ? Theme.success : Theme.textSecondary)
+                .padding(.horizontal, 7).frame(height: 22)
+                .macHover(cornerRadius: 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .animation(Motion.quick, value: copied)
+        }
+        .padding(.leading, 12).padding(.trailing, 5)
+        .frame(height: 30)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.macHairline).frame(height: 1) }
+    }
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            #if os(macOS)
+            header
+            #else
             HStack {
                 Text(lang.isEmpty ? "code" : lang).font(.caption2).foregroundStyle(.secondary)
                 Spacer()
                 Button { Platform.copy(code); Haptics.impact(.light, intensity: 0.6) } label: { Image(systemName: "doc.on.doc").font(.caption2) }
             }
             .padding(.horizontal, 10).padding(.top, 6)
+            #endif
             ScrollView(.horizontal, showsIndicators: false) {
                 content()
             }
@@ -468,7 +605,11 @@ private struct CodeBlockView<Content: View>: View {
             }
         }
         .background(Theme.bgSunken, in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
+        #if os(macOS)
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
+        #else
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+        #endif
     }
 }
 
@@ -536,8 +677,9 @@ struct MarkdownTable: View {
     private static var cellFont: UIFont { .preferredFont(forTextStyle: .subheadline) }
     private static var headerFont: UIFont { UIFont.systemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .semibold) }
     #else
-    private static var cellFont: NSFont { .preferredFont(forTextStyle: .subheadline, options: [:]) }
-    private static var headerFont: NSFont { NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .footnote, options: [:]).pointSize, weight: .semibold) }
+    // the Mac names its sizes (its .subheadline / .footnote are 11 / 10 pt); measured and drawn with the same fonts
+    private static var cellFont: NSFont { .systemFont(ofSize: 13.5) }
+    private static var headerFont: NSFont { .systemFont(ofSize: 12.5, weight: .semibold) }
     #endif
     @Environment(\.dynamicTypeSize) private var dynamicType   // re-measure when the text size changes
     private static let padH: CGFloat = 12
@@ -614,19 +756,32 @@ struct MarkdownTable: View {
         let hairline = 1 / max(displayScale, 1)
         ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
+                #if os(macOS)
+                row(header, widths: w, aligns: aligns, isHeader: true)
+                    .background(Theme.macSunkenBg)
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                    Rectangle().fill(Theme.macHairline).frame(height: 1)
+                    row(r, widths: w, aligns: aligns, isHeader: false)
+                }
+                #else
                 row(header, widths: w, aligns: aligns, isHeader: true)
                     .background(Theme.textPrimary.opacity(0.045))
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
                     Rectangle().fill(Theme.hairline).frame(height: hairline)
                     row(r, widths: w, aligns: aligns, isHeader: false)
                 }
+                #endif
             }
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        #if os(macOS)
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
+        #else
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(Theme.hairline, lineWidth: hairline))
+        #endif
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0; Self.lastWidth = $0 }
         .padding(.vertical, 4)
     }
@@ -637,7 +792,11 @@ struct MarkdownTable: View {
                 let (frameAlign, textAlign) = aligns[c]
                 let font = isHeader ? Self.headerFont : Self.cellFont
                 Text(MarkdownView.inline(text(cells, c), size: font.pointSize))
+                    #if os(macOS)
+                    .font(isHeader ? .system(size: 12.5, weight: .semibold) : .system(size: 13.5))
+                    #else
                     .font(isHeader ? .footnote.weight(.semibold) : .subheadline)
+                    #endif
                     .monospacedDigit()
                     .foregroundStyle(isHeader ? Theme.textSecondary : Theme.textPrimary)
                     .lineSpacing(isHeader ? 0 : 3)

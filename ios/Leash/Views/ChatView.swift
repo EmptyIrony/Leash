@@ -58,12 +58,20 @@ struct ChatView: View {
     #endif
     @AppStorage("bypassConfirmed") private var bypassConfirmed = false
     @FocusState private var composerFocused: Bool
+    #if os(macOS)
+    @Environment(\.colorScheme) private var colorScheme
+    #endif
     @Namespace private var glassNS
     @Namespace private var quotaNS
     /// The optimistic bubble has waited ≥ 2 s for its echo: show "Sending…" under it.
     @State private var sendingSlow = false
     /// The agent's mark above an empty conversation.
     @ScaledMetric(relativeTo: .title2) private var emptyMark: CGFloat = 28
+    #if os(macOS)
+    /// The detail column's width: the transcript and the composer keep 24 pt margins, 16 pt in a narrow window.
+    @State private var detailWidth: CGFloat = 800
+    private var sideMargin: CGFloat { detailWidth < 560 ? 16 : 24 }
+    #endif
 
     private var pendingHere: [PendingRequest] { model.pendingFor(store.sessionId) }
     private var permissionRequests: [PendingRequest] { pendingHere.filter { $0.isPermission } }
@@ -173,14 +181,22 @@ struct ChatView: View {
     private var swiftUIScrollArea: some View {
         ScrollViewReader { proxy in
             ScrollView {
+                #if os(macOS)
+                // one reading rail: prompts, activity and answers share the left edge; turns are set apart by the
+                // space above each prompt (displayRow), steps within a turn sit closer
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    transcript
+                }
+                .padding(.horizontal, sideMargin)
+                .padding(.top, 16)
+                .frame(maxWidth: Theme.readingWidth)
+                .frame(maxWidth: .infinity)
+                #else
                 LazyVStack(alignment: .leading, spacing: 12) {
                     transcript
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
-                #if os(macOS)
-                .frame(maxWidth: Theme.readingWidth)
-                .frame(maxWidth: .infinity)
                 #endif
             }
             .environment(\.embedAgent, store.agent)
@@ -188,6 +204,7 @@ struct ChatView: View {
             .defaultScrollAnchor(.top, for: .alignment)
             .scrollDismissesKeyboard(.interactively)
             #if os(macOS)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
             // under a window's title bar the soft edge lets the transcript ghost behind the title
             .scrollEdgeEffectStyle(.hard, for: .top)
             .scrollEdgeEffectStyle(.soft, for: .bottom)
@@ -279,7 +296,11 @@ struct ChatView: View {
             #endif
             // floats over the transcript rather than sitting in the bar: in the bar it would raise the bottom inset
             // as it appears, moving the end out of reach of `atEnd` and keeping itself on screen at the bottom
+            #if os(macOS)
+            .overlay(alignment: .bottom) { jumpButton }
+            #else
             .overlay(alignment: .bottomTrailing) { jumpButton }
+            #endif
             // a bar, not just an inset: the system's soft scroll edge effect keeps text legible under the glass
             // (no custom fade, so the glass refracts the transcript like the system's own bars)
             .safeAreaBar(edge: .bottom, spacing: 0) { bottomControls }
@@ -291,16 +312,32 @@ struct ChatView: View {
         ZStack {
             if !pinned {
                 Button(action: jumpToBottom) {
+                    #if os(macOS)
+                    // a crisp elevated circle, centred over the reading column
+                    Image(systemName: "arrow.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                        .frame(width: 32, height: 32)
+                        .background(Theme.macCardBg, in: Circle())
+                        .overlay(Circle().strokeBorder(Theme.macCardBorder, lineWidth: 1))
+                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.3 : 0.08), radius: 6, y: 2)
+                        .contentShape(Circle())
+                    #else
                     Image(systemName: "arrow.down").font(.callout.weight(.semibold)).frame(width: 36, height: 36)
+                    #endif
                 }
                 .buttonStyle(.plain)
+                #if os(iOS)
                 .glassEffect(.regular.interactive(), in: .circle)
+                #endif
                 .accessibilityLabel("Scroll to bottom")
                 .transition(Motion.pop)
             }
         }
+        #if os(macOS)
+        .padding(.bottom, 10)
+        #else
         .padding(.trailing, 12)
         .padding(.bottom, 8)
+        #endif
         .animation(Motion.layout, value: pinned)
     }
 
@@ -359,8 +396,17 @@ struct ChatView: View {
         Binding(get: { fileToOpen.map { IdentifiedPath(path: $0) } }, set: { fileToOpen = $0?.path })
     }
 
+    /// The Mac's chat sits on a plain canvas (crisp text, no gradient or glow behind it); the iPhone's on space.
+    @ViewBuilder private var canvas: some View {
+        #if os(macOS)
+        Theme.macCanvas.ignoresSafeArea()
+        #else
+        SpaceBackground(stars: false)
+        #endif
+    }
+
     private func chrome<V: View>(_ content: V) -> some View {
-        chromeTitle(content.background { SpaceBackground(stars: false) })
+        chromeTitle(content.background { canvas })
             .navigationDestination(for: SubagentRoute.self) { r in SubagentView(store: model.store(for: r.root), childId: r.child) }
             .sheet(item: fileSheet) { f in FileViewer(path: f.path, agent: store.agent, sessionId: store.sessionId) }
             .sheet(isPresented: $showQuota) {
@@ -396,6 +442,12 @@ struct ChatView: View {
                 .navigationSubtitle(subtitle)
                 .inlineNavigationTitle()
                 .toolbar { ToolbarItem(placement: .trailingBar) { moreMenu } }
+                #if os(macOS)
+                // a crisp line under the title bar, so scrolled text never runs into the title
+                .overlay(alignment: .top) {
+                    Rectangle().fill(Theme.macHairline).frame(height: 1).allowsHitTesting(false)
+                }
+                #endif
         }
     }
 
@@ -588,7 +640,11 @@ struct ChatView: View {
         case .item(let item, let isFirst):
             displayRow(item, isFirst: isFirst)
         case .stop(let stop):
+            #if os(macOS)
+            Label(Self.stopText(stop), systemImage: "stop.circle").font(Theme.MacFont.meta).foregroundStyle(Theme.textTertiary)
+            #else
             Label(Self.stopText(stop), systemImage: "stop.circle").font(.caption).foregroundStyle(Theme.textTertiary)
+            #endif
         case .reloadError(let e):
             // a reload under a transcript already on screen failed: what is shown may be out of date
             VStack(alignment: .leading, spacing: 8) {
@@ -622,7 +678,11 @@ struct ChatView: View {
     /// or the Mac is unreachable.
     private var sendingCaption: some View {
         Text("Sending…")
+            #if os(macOS)
+            .font(Theme.MacFont.meta)
+            #else
             .font(.caption)
+            #endif
             .foregroundStyle(Theme.textTertiary)
             .transition(.opacity.animation(Motion.quick))
     }
@@ -640,6 +700,16 @@ struct ChatView: View {
         case .user(let m):
             // tag-only messages (a slash-command caveat, …) render nothing; "!" output stays next to its command
             if UserBubble.hasContent(m) {
+                #if os(macOS)
+                // a prompt opens a turn: 20 pt above it (30 with the stack's spacing) sets turns apart
+                VStack(alignment: .leading, spacing: 4) {
+                    UserBubble(item: m)
+                    if sendingSlow || !model.isConnected, store.pendingEcho?.item === m { sendingCaption }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, isFirst || UserSegment.isContinuation(m.text) ? 0 : 20)
+                .transition(Motion.sent)
+                #else
                 VStack(alignment: .trailing, spacing: 4) {
                     UserBubble(item: m)
                     if sendingSlow || !model.isConnected, store.pendingEcho?.item === m { sendingCaption }
@@ -647,6 +717,7 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.top, isFirst || UserSegment.isContinuation(m.text) ? 0 : 12)
                 .transition(Motion.sent)
+                #endif
             }
         case .activity(let g):
             ActivityRow(group: g, store: store,
@@ -663,7 +734,11 @@ struct ChatView: View {
             }()
             AnswerView(item: m, live: streaming)
         case .stats(let s):
+            #if os(macOS)
+            StatsLine(stats: s).padding(.top, -4)   // 6 pt under its answer
+            #else
             StatsLine(stats: s)
+            #endif
         case .notice(let n):
             NoticeView(item: n)
         case .planDoc(let p):
@@ -690,6 +765,15 @@ struct ChatView: View {
 
     @ViewBuilder private var bottomControls: some View {
         let commands = paletteMatches
+        #if os(macOS)
+        macDock(commands)
+            // the queue moved on (a turn ended or started, the queue went out): what was removed stays removed
+            .onChange(of: store.running) { _, _ in store.forgetRemovedQueued() }
+            .onChange(of: store.turnStartedAt) { _, _ in store.forgetRemovedQueued() }
+            .onChange(of: store.removedQueued) { _, r in
+                if r == nil { undoManager?.removeAllActions(withTarget: store) }
+            }
+        #else
         GlassEffectContainer(spacing: 8) {
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -753,10 +837,6 @@ struct ChatView: View {
             .animation(Motion.layout, value: store.runningSubagents.isEmpty)
             .animation(Motion.layout, value: commands.isEmpty)
             .animation(Motion.disclose, value: store.removedQueued)
-            #if os(macOS)
-            .frame(maxWidth: Theme.readingWidth)
-            .frame(maxWidth: .infinity)
-            #endif
         }
         // the queue moved on (a turn ended or started, the queue went out): what was removed stays removed
         .onChange(of: store.running) { _, _ in store.forgetRemovedQueued() }
@@ -764,7 +844,371 @@ struct ChatView: View {
         .onChange(of: store.removedQueued) { _, r in
             if r == nil { undoManager?.removeAllActions(withTarget: store) }
         }
+        #endif
     }
+
+    #if os(macOS)
+    // MARK: Mac dock: the trays and one desktop composer card (solid surfaces, no glass)
+
+    @ViewBuilder private func macDock(_ commands: [AgentCommand]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let req = permissionRequests.first {
+                ApprovalTray(request: req, index: 1, total: permissionRequests.count, openFile: { fileToOpen = $0 })
+                    .transition(Motion.tray)
+            } else if let req = questionRequests.first {
+                QuestionTray(request: req, index: 1, total: questionRequests.count)
+                    .transition(Motion.tray)
+            }
+            let agents = store.runningSubagents
+            if !agents.isEmpty {
+                SubagentsTray(agents: agents, rootSessionId: store.sessionId, collapsed: trayVisible)
+                    .transition(Motion.tray)
+            }
+            if let side = store.sideQuestions.first {
+                SideQuestionTray(item: side, index: 1, total: store.sideQuestions.count, collapsed: trayVisible,
+                                 close: { withAnimation(Motion.layout) { model.closeSideQuestion(store, side.id) } })
+                    .environment(\.embedAgent, store.agent)
+                    .environment(\.transcriptSession, store.sessionId)
+                    .id(side.id)
+                    .transition(Motion.tray)
+            }
+            if !store.queued.isEmpty || store.removedQueued != nil {
+                QueueTray(items: store.queued, running: store.running, collapsed: trayVisible, enabled: composerEnabled,
+                          removed: store.removedQueued,
+                          edit: { model.unqueue(store, $0); composerFocused = true },
+                          delete: removeQueued,
+                          sendNow: sendQueuedNow,
+                          undo: { model.undoRemoveQueued(store) })
+                    .transition(Motion.tray)
+            }
+            if !commands.isEmpty {
+                CommandPalette(items: commands, compact: trayVisible || !store.queued.isEmpty || !store.sideQuestions.isEmpty,
+                               pick: pickCommand)
+                    .transition(Motion.tray)
+            }
+            macComposer
+        }
+        .padding(.horizontal, sideMargin)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+        .animation(Motion.layout, value: permissionRequests.first?.key)
+        .animation(Motion.layout, value: questionRequests.first?.key)
+        .animation(Motion.layout, value: store.queued)
+        .animation(Motion.layout, value: store.sideQuestions.map(\.id))
+        .animation(Motion.layout, value: store.runningSubagents.isEmpty)
+        .animation(Motion.layout, value: commands.isEmpty)
+        .animation(Motion.disclose, value: store.removedQueued)
+        .frame(maxWidth: Theme.readingWidth)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var macComposerShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Theme.Radius.composer, style: .continuous)
+    }
+
+    /// One bordered card: what the composer is in (shell, side question, a command, an error) and the attachments
+    /// on top, the field, and a control bar along the bottom (+, model and effort, mode, quota, context, send).
+    private var macComposer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            macComposerBanners
+            macComposerField
+            macComposerBar
+        }
+        .background {
+            macComposerShape.fill(Theme.macCardBg)
+                .overlay(macComposerShape.fill(macComposerTint))
+        }
+        .overlay(macComposerShape.strokeBorder(macComposerBorder, lineWidth: composerFocused ? 1.5 : 1))
+        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.06), radius: 10, y: 3)
+        .animation(Motion.quick, value: isShell)
+        .animation(Motion.quick, value: isBtw)
+        .animation(Motion.quick, value: pickedCommand?.name)
+        .animation(Motion.quick, value: store.composerError)
+        .animation(Motion.quick, value: composerFocused)
+        .onChange(of: store.composerError) { _, e in
+            if let e { AccessibilityNotification.Announcement(e).post() }
+        }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
+    }
+
+    private var macComposerTint: Color {
+        if isShell { return Theme.shell.opacity(0.06) }
+        if isBtw { return Theme.accent.opacity(0.05) }
+        return .clear
+    }
+
+    private var macComposerBorder: Color {
+        guard composerFocused else { return Theme.macCardBorder }
+        return isShell ? Theme.shell.opacity(0.75) : Theme.accent.opacity(0.75)
+    }
+
+    private var macHasAttachments: Bool { (!images.isEmpty || !files.isEmpty) && !isShell && !isBtw }
+
+    @ViewBuilder private var macComposerBanners: some View {
+        if store.composerError != nil || isShell || isBtw || pickedCommand != nil || macHasAttachments {
+            VStack(alignment: .leading, spacing: 6) {
+                if let e = store.composerError { composerErrorLine(e).transition(Motion.reveal) }
+                if isShell { shellStatus.transition(Motion.reveal) }
+                if isBtw { btwStatus.transition(Motion.reveal) }
+                if let c = pickedCommand { commandStatus(c).transition(Motion.reveal) }
+                if macHasAttachments { macAttachmentStrip }
+            }
+            .padding(.horizontal, 6).padding(.top, 6)
+        }
+    }
+
+    private var macAttachmentStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(images.enumerated()), id: \.offset) { i, d in
+                    if let ui = PlatformImage(data: d) {
+                        Image(platformImage: ui).resizable().scaledToFill().frame(width: 48, height: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
+                            .overlay(alignment: .topTrailing) {
+                                Button { images.remove(at: i) } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color.white, Color.black.opacity(0.6))
+                                }
+                                .buttonStyle(.plain)
+                                .offset(x: 4, y: -4)
+                                .accessibilityLabel("Remove photo")
+                            }
+                    }
+                }
+                ForEach(files) { f in
+                    ComposerFileChip(file: f, uploading: uploading) {
+                        files.removeAll { $0.id == f.id }
+                        if let e = uploadError, store.composerError == e { store.composerError = nil }
+                        uploadError = nil
+                    }
+                }
+            }
+            .padding(.top, 6).padding(.horizontal, 8)
+        }
+    }
+
+    private var macComposerField: some View {
+        TextField(placeholder, text: $draft, axis: .vertical)
+            .lineLimit(1...10)
+            .font(isShell ? Theme.MacFont.composerMono : Theme.MacFont.composer)
+            .lineSpacing(4)
+            .autocorrectionDisabled(isShell)
+            // Return sends, Shift- or Option-Return starts a new line (composerKeys). onSubmit, not a key press: an
+            // input method uses Return to confirm what is being composed, and that must not send
+            .textFieldStyle(.plain)
+            .onSubmit { send(); composerFocused = true }
+            .focused($composerFocused)
+            .disabled(!composerEnabled)
+            .onKeyPress(.return, phases: .down) { press in
+                if press.modifiers.contains(.command) { send(); return .handled }
+                return .ignored
+            }
+            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
+            .frame(maxWidth: .infinity, minHeight: 42, alignment: .topLeading)
+            // a click in the card's margin around the text also puts the cursor in the field
+            .background {
+                Color.clear.contentShape(Rectangle())
+                    .onTapGesture { if composerEnabled { composerFocused = true } }
+            }
+            .opacity(composerEnabled ? 1 : 0.5)
+    }
+
+    private var macComposerBar: some View {
+        HStack(spacing: 4) {
+            macLeadingButton
+            if store.modelOption != nil || store.effortOption != nil { macModelEffortButton }
+            macModeMenu
+            Spacer(minLength: 6)
+            HStack(spacing: 6) {
+                macQuotaButton
+                macContextIndicator
+                actionButton
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 36)
+        .padding(.bottom, 7)
+    }
+
+    private func macBarIcon(_ symbol: String, tint: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(tint)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: 28, height: 28)
+            .macHover(cornerRadius: 7)
+            .contentShape(Rectangle())
+    }
+
+    /// "+" menu (photos, files, side question); in shell or side-question mode a button that leaves the mode.
+    @ViewBuilder private var macLeadingButton: some View {
+        if isBtw {
+            Button { draft = String(draft.dropFirst(4)).trimmingCharacters(in: .whitespaces) } label: {
+                macBarIcon("bubble.left.and.bubble.right.fill", tint: Theme.accent)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Leave side question")
+        } else if isShell {
+            Button { draft.removeFirst() } label: {
+                macBarIcon("terminal.fill", tint: Theme.shell)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Leave shell mode")
+        } else {
+            Menu {
+                if imageInput {
+                    Button { showPhotoPicker = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
+                }
+                Button { showFileImporter = true } label: { Label("Choose Files", systemImage: "folder") }
+                if model.asksSideQuestions(store.agent) {
+                    Divider()
+                    Button { draft = "/btw " + draft; composerFocused = true } label: { Label("Ask a side question", systemImage: "bubble.left.and.bubble.right") }
+                }
+            } label: {
+                macBarIcon("plus", tint: Theme.textSecondary)
+            }
+            .menuOrder(.fixed)
+            .customLabelMenu()
+            .disabled(!composerEnabled)
+            .accessibilityLabel("Add")
+        }
+    }
+
+    /// Model · effort as one flat control; "Default (recommended)" reads "Default".
+    private var macModelEffortButton: some View {
+        let m = store.modelOption
+        let e = store.effortOption
+        return Button { showModelEffort = true } label: {
+            HStack(spacing: 5) {
+                if let m {
+                    ProviderIcon(provider: store.agent == "claude" ? .anthropic : Provider.of(m.current.string), size: 14)
+                    Text(verbatim: ModelEffortPopover.conciseModelName(m.currentName))
+                        .foregroundStyle(Theme.textPrimary)
+                } else if let e {
+                    Image(systemName: effortIcon(e.current.string))
+                        .foregroundStyle(Theme.textPrimary)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                if let e {
+                    if m != nil { Text(verbatim: "·").foregroundStyle(Theme.textTertiary) }
+                    Text(verbatim: EffortNames.name(e.current.string ?? "", fallback: e.currentName))
+                        .foregroundStyle(m == nil ? Theme.textPrimary : Theme.textSecondary)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .font(Theme.MacFont.composerControl)
+            .lineLimit(1)
+            .padding(.horizontal, 8).frame(height: 28)
+            .macHover(cornerRadius: 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showModelEffort) {
+            ModelEffortPopover(
+                modelOption: store.modelOption,
+                effortOption: store.effortOption,
+                agent: store.agent,
+                onSelectModel: { v in
+                    if let opt = store.modelOption { model.setConfig(store, option: opt, value: .string(v)) }
+                },
+                onSelectEffort: { v in
+                    if let opt = store.effortOption { model.setConfig(store, option: opt, value: .string(v)) }
+                }
+            )
+        }
+    }
+
+    /// The permission mode: neutral normally, tinted in Plan, in the Turbo colour with a hairline when it approves all.
+    @ViewBuilder private var macModeMenu: some View {
+        let modeChoices: [ConfigChoice] = store.modeOption?.choices ?? store.modes.map { ConfigChoice(value: $0.id, name: $0.name, description: nil, group: nil) }
+        let agent = store.agent
+        let turbo = model.hasTurbo(agent)
+        let current = store.autoApprove && turbo ? "turbo" : (store.modeOption?.current.string ?? store.currentMode ?? "default")
+        let approveAll = ModeNames.approvesAll(current)
+        let ink: Color = approveAll ? Theme.turbo : (current == "plan" ? Theme.running : Theme.textSecondary)
+        let fill: Color = approveAll ? Theme.turbo.opacity(0.12) : (current == "plan" ? Theme.running.opacity(0.10) : Color.clear)
+        let text: String = ModeNames.name(current, agent: agent, fallback: modeChoices.first { $0.value == current }?.name ?? String(localized: "Mode"))
+        if !modeChoices.isEmpty {
+            Menu {
+                Picker("Mode", selection: Binding(get: { current }, set: { pickMode($0) })) {
+                    ForEach(modeChoices) { c in Label(ModeNames.name(c.value, agent: agent, fallback: c.name), systemImage: modeIcon(c.value)).tag(c.value) }
+                    // Antigravity only: Claude Code's own list already has Bypass permissions
+                    if turbo { Label("Turbo · approve all", systemImage: "bolt.fill").tag("turbo") }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: modeIcon(current)).font(.system(size: 12, weight: .semibold))
+                    Text(text).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).opacity(0.6)
+                }
+                .font(Theme.MacFont.composerControl)
+                .foregroundStyle(ink)
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay {
+                    if approveAll {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.turbo.opacity(0.35), lineWidth: 0.75)
+                    }
+                }
+                .macHover(cornerRadius: 7)
+                .contentShape(Rectangle())
+            }
+            .customLabelMenu()
+        }
+    }
+
+    /// Remaining quota of the pool the selected model draws from (its tightest window).
+    @ViewBuilder private var macQuotaButton: some View {
+        let limit = model.quotas[store.agent]?.limiting(forModel: store.modelOption?.current.string, agent: store.agent)
+        let pool = limit?.pool
+        if model.isConnected {
+            Button { showQuota = true } label: {
+                HStack(spacing: 5) {
+                    if let b = limit?.bucket, let f = b.fraction {
+                        RingGauge(fraction: f, size: 12, lineWidth: 1.8, tint: f < 0.4 ? quotaTint(f) : Theme.accent)
+                        Text(verbatim: "\(b.shortLabel) \(Int((f * 100).rounded()))%")
+                            .foregroundStyle(f < 0.4 ? quotaTint(f) : Theme.textSecondary)
+                    } else {
+                        RingGauge(fraction: nil, size: 12, lineWidth: 1.8)
+                        Text("Quota").foregroundStyle(Theme.textSecondary)
+                    }
+                }
+                .font(.system(size: 11.5).monospacedDigit())
+                .lineLimit(1)
+                .padding(.horizontal, 7).frame(height: 28)
+                .macHover(cornerRadius: 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(pool.map { p in Text("\(p.label) quota") } ?? Text("Quota"))
+        }
+    }
+
+    /// Context-window usage, with its own glyph so it isn't mistaken for quota; the numbers in a tooltip and a menu.
+    @ViewBuilder private var macContextIndicator: some View {
+        if let u = store.usage, u.size > 0 {
+            let f = Double(u.used) / Double(u.size)
+            Menu {
+                Text("Context: \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens")
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "text.alignleft").font(.system(size: 11))
+                    Text(verbatim: "\(Int((f * 100).rounded()))%").font(.system(size: 11.5).monospacedDigit())
+                }
+                .foregroundStyle(f > 0.8 ? Theme.attention : Theme.textSecondary)
+                .padding(.horizontal, 6).frame(height: 28)
+                .macHover(cornerRadius: 7)
+                .contentShape(Rectangle())
+            }
+            .customLabelMenu()
+            .help(Text("Context: \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens"))
+            .accessibilityLabel("Context \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens")
+        }
+    }
+    #endif
 
     /// One tap removes a queued message; its row offers Undo for a few seconds, and so does shaking the phone.
     private func removeQueued(_ q: QueuedMessage) {
@@ -813,7 +1257,11 @@ struct ChatView: View {
             Image(systemName: "slash.circle")
             Text(verbatim: "/" + c.name + " · " + (c.hint ?? ""))
         }
+        #if os(macOS)
+        .font(Theme.MacFont.composerStatus)
+        #else
         .font(.caption.weight(.medium))
+        #endif
         .foregroundStyle(Theme.textSecondary)
         .lineLimit(1).truncationMode(.tail)
         .padding(.horizontal, 8).padding(.top, 4)
@@ -1011,7 +1459,11 @@ struct ChatView: View {
             .padding(-12)
             .accessibilityLabel("Dismiss")
         }
+        #if os(macOS)
+        .font(Theme.MacFont.composerStatus)
+        #else
         .font(.caption.weight(.medium))
+        #endif
         .padding(.leading, 8).padding(.trailing, 4).padding(.top, 4)
     }
 
@@ -1021,7 +1473,11 @@ struct ChatView: View {
             Image(systemName: sideQuestionsFull ? "hourglass" : "bubble.left.and.bubble.right")
             if sideQuestionsFull { Text("Close a side question to ask another") } else { Text("Side question · not added to the conversation") }
         }
+        #if os(macOS)
+        .font(Theme.MacFont.composerStatus)
+        #else
         .font(.caption.weight(.medium))
+        #endif
         .foregroundStyle(sideQuestionsFull ? Theme.textSecondary : Theme.accent)
         .lineLimit(1).truncationMode(.tail)
         .padding(.horizontal, 8).padding(.top, 4)
@@ -1041,7 +1497,11 @@ struct ChatView: View {
                 Text("Shell · \(store.cwd.map { model.shortPath($0, agent: store.agent) } ?? "~")")
             }
         }
+        #if os(macOS)
+        .font(Theme.MacFont.composerStatus)
+        #else
         .font(.caption.weight(.medium))
+        #endif
         .foregroundStyle(store.running ? Theme.textSecondary : Theme.shell)
         .lineLimit(1).truncationMode(.middle)
         .padding(.horizontal, 8).padding(.top, 4)
@@ -1098,10 +1558,18 @@ struct ChatView: View {
     /// Smaller stop next to send while a draft is waiting; its 28 pt look keeps a 44 pt hit area without growing the row.
     private var secondaryStop: some View {
         Button(action: stopTurn) {
+            #if os(macOS)
+            Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                .frame(width: 28, height: 28)
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.macCardBorder, lineWidth: 1))
+                .padding(8)
+                .contentShape(Rectangle())
+            #else
             Image(systemName: "stop.fill").font(.caption).foregroundStyle(Theme.textSecondary)
                 .frame(width: 28, height: 28).overlay(Circle().stroke(Theme.hairline, lineWidth: 1.5))
                 .padding(8)
                 .contentShape(Rectangle())
+            #endif
         }
         .buttonStyle(.plain)
         .padding(-8)
@@ -1151,7 +1619,17 @@ struct ChatView: View {
     }
 
     private func primaryGlyph(_ glyph: ActionGlyph) -> some View {
-        Image(systemName: glyph.symbol)
+        #if os(macOS)
+        // the Mac's bar: a 30 pt rounded square
+        return Image(systemName: glyph.symbol)
+            .font(.system(size: glyph == .stop ? 11 : 13, weight: .bold))
+            .foregroundStyle(glyphForeground(glyph))
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: 30, height: 30)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(glyphFill(glyph)))
+            .animation(Motion.quick, value: glyph)
+        #else
+        return Image(systemName: glyph.symbol)
             .font(glyph == .stop ? .caption.weight(.bold) : .body.weight(.bold))
             .foregroundStyle(glyphForeground(glyph))
             .contentTransition(.symbolEffect(.replace))
@@ -1159,11 +1637,17 @@ struct ChatView: View {
             .background(Circle().fill(glyphFill(glyph)))
             .scaleEffect(glyph.isDisabled ? 0.92 : 1)
             .animation(Motion.quick, value: glyph)
+        #endif
     }
 
     private func glyphForeground(_ glyph: ActionGlyph) -> Color {
         switch glyph {
-        case .stop: return Theme.bgBase
+        case .stop:
+            #if os(macOS)
+            return Theme.macCanvas
+            #else
+            return Theme.bgBase
+            #endif
         case .send: return Color.white
         case .disabled: return Theme.textTertiary
         }
@@ -1173,7 +1657,12 @@ struct ChatView: View {
         switch glyph {
         case .stop: return Theme.textPrimary
         case .send(let shell): return shell ? Theme.shell : Theme.accent
-        case .disabled: return Theme.hairline
+        case .disabled:
+            #if os(macOS)
+            return Theme.macHoverBg
+            #else
+            return Theme.hairline
+            #endif
         }
     }
 
@@ -1495,7 +1984,11 @@ struct ChatView: View {
                     Group {
                         if others.count > 1 { Text("\(others.count) other conversations need you") } else { Text("Another conversation needs approval") }
                     }
+                    #if os(macOS)
+                    .font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                    #else
                     .font(.subheadline.weight(.medium)).lineLimit(1)
+                    #endif
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.textTertiary)
                 }
@@ -1569,6 +2062,10 @@ struct ChatView: View {
 struct AnswerView: View {
     let item: MessageItem
     var live = false
+    #if os(macOS)
+    @State private var hovering = false
+    @State private var copied = false
+    #endif
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             MarkdownView(text: item.text, live: live)
@@ -1576,7 +2073,43 @@ struct AnswerView: View {
         }
             .frame(maxWidth: .infinity, alignment: .leading)
             .messageMenu(item.text, markdown: true)
+            #if os(macOS)
+            // pointer over a finished answer: one click copies its markdown, kept inside the answer's bounds so it
+            // never collides with a following ChangesRow, StatsLine, or prompt card in the LazyVStack.
+            .overlay(alignment: .bottomTrailing) { if !live { copyButton } }
+            .onHover { hovering = $0 }
+            #endif
     }
+
+    #if os(macOS)
+    private var copyButton: some View {
+        Button {
+            Platform.copy(item.text)
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                copied = false
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(copied ? Theme.success : Theme.textSecondary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 26, height: 26)
+                .background(Theme.macCardBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.macCardBorder, lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 1)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(hovering || copied ? 1 : 0)
+        .allowsHitTesting(hovering || copied)
+        .animation(Motion.quick, value: hovering)
+        .animation(Motion.quick, value: copied)
+        .help("Copy")
+        .accessibilityLabel("Copy")
+    }
+    #endif
 }
 
 /// Each CLI's own names for its permission modes, localized (the agents send English names).

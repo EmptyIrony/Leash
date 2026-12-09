@@ -14,7 +14,8 @@ struct MacRootView: View {
         @Bindable var navigation = navigation
         NavigationSplitView {
             SessionListView(showSettings: $showSettings, showNew: $navigation.showNew, selection: $navigation.selection)
-                .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 460)
+                // narrow enough for a tall half-screen window (~860 pt): the chat keeps ~620 pt
+                .navigationSplitViewColumnWidth(min: 210, ideal: 236, max: 320)
         } detail: {
             NavigationStack(path: $path) { detail }
         }
@@ -57,7 +58,7 @@ struct MacRootView: View {
                     .disabled(!model.agentReady)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { SpaceBackground() }
+            .background { Theme.macCanvas.ignoresSafeArea() }
         }
     }
 
