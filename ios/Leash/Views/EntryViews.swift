@@ -193,8 +193,8 @@ struct UserBubble: View {
 
 #if os(macOS)
 /// A sent prompt on the Mac: a tinted full-width card with a quiet accent bar on its leading edge (so turns scan
-/// at a glance) and a Copy button that shows on hover.
-private struct MacPromptCard: View {
+/// at a glance) and a Copy button that shows on hover. Also a Team thread's "you" entries.
+struct MacPromptCard: View {
     let text: String
     @State private var hovering = false
     @State private var copied = false

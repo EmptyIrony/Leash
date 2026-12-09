@@ -58,9 +58,6 @@ struct ChatView: View {
     #endif
     @AppStorage("bypassConfirmed") private var bypassConfirmed = false
     @FocusState private var composerFocused: Bool
-    #if os(macOS)
-    @Environment(\.colorScheme) private var colorScheme
-    #endif
     @Namespace private var glassNS
     @Namespace private var quotaNS
     /// The optimistic bubble has waited ≥ 2 s for its echo: show "Sending…" under it.
@@ -324,21 +321,16 @@ struct ChatView: View {
             if !pinned {
                 Button(action: jumpToBottom) {
                     #if os(macOS)
-                    // a crisp elevated circle, centred over the reading column
+                    // floating chrome: an interactive glass circle, centred over the reading column
                     Image(systemName: "arrow.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                        .frame(width: 32, height: 32)
-                        .background(Theme.macCardBg, in: Circle())
-                        .overlay(Circle().strokeBorder(Theme.macCardBorder, lineWidth: 1))
-                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.3 : 0.08), radius: 6, y: 2)
+                        .frame(width: 34, height: 34)
                         .contentShape(Circle())
                     #else
                     Image(systemName: "arrow.down").font(.callout.weight(.semibold)).frame(width: 36, height: 36)
                     #endif
                 }
                 .buttonStyle(.plain)
-                #if os(iOS)
                 .glassEffect(.regular.interactive(), in: .circle)
-                #endif
                 .accessibilityLabel("Scroll to bottom")
                 .transition(Motion.pop)
             }
@@ -863,45 +855,59 @@ struct ChatView: View {
     }
 
     #if os(macOS)
-    // MARK: Mac dock: the trays and one desktop composer card (solid surfaces, no glass)
+    // MARK: Mac dock: the trays and one desktop composer card, floating Liquid Glass over the solid transcript
 
     @ViewBuilder private func macDock(_ commands: [AgentCommand]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let req = permissionRequests.first {
-                ApprovalTray(request: req, index: 1, total: permissionRequests.count, openFile: { fileToOpen = $0 })
-                    .transition(Motion.tray)
-            } else if let req = questionRequests.first {
-                QuestionTray(request: req, index: 1, total: questionRequests.count)
-                    .transition(Motion.tray)
+        GlassEffectContainer(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let req = permissionRequests.first {
+                    ApprovalTray(request: req, index: 1, total: permissionRequests.count, openFile: { fileToOpen = $0 })
+                        .glassEffectID("tray", in: glassNS)
+                        .glassEffectTransition(.materialize)
+                        .transition(Motion.tray)
+                } else if let req = questionRequests.first {
+                    QuestionTray(request: req, index: 1, total: questionRequests.count)
+                        .glassEffectID("tray", in: glassNS)
+                        .glassEffectTransition(.materialize)
+                        .transition(Motion.tray)
+                }
+                let agents = store.runningSubagents
+                if !agents.isEmpty {
+                    SubagentsTray(agents: agents, rootSessionId: store.sessionId, collapsed: trayVisible)
+                        .glassEffectID("subagents", in: glassNS)
+                        .glassEffectTransition(.materialize)
+                        .transition(Motion.tray)
+                }
+                if let side = store.sideQuestions.first {
+                    SideQuestionTray(item: side, index: 1, total: store.sideQuestions.count, collapsed: trayVisible,
+                                     close: { withAnimation(Motion.layout) { model.closeSideQuestion(store, side.id) } })
+                        .environment(\.embedAgent, store.agent)
+                        .environment(\.transcriptSession, store.sessionId)
+                        .id(side.id)
+                        .glassEffectID("btw", in: glassNS)
+                        .glassEffectTransition(.materialize)
+                        .transition(Motion.tray)
+                }
+                if !store.queued.isEmpty || store.removedQueued != nil {
+                    QueueTray(items: store.queued, running: store.running, collapsed: trayVisible, enabled: composerEnabled,
+                              removed: store.removedQueued,
+                              edit: { model.unqueue(store, $0); composerFocused = true },
+                              delete: removeQueued,
+                              sendNow: sendQueuedNow,
+                              undo: { model.undoRemoveQueued(store) })
+                        .glassEffectID("queue", in: glassNS)
+                        .glassEffectTransition(.materialize)
+                        .transition(Motion.tray)
+                }
+                if !commands.isEmpty {
+                    CommandPalette(items: commands, compact: trayVisible || !store.queued.isEmpty || !store.sideQuestions.isEmpty,
+                                   pick: pickCommand)
+                        .glassEffectID("commands", in: glassNS)
+                        .glassEffectTransition(.materialize)
+                        .transition(Motion.tray)
+                }
+                macComposer
             }
-            let agents = store.runningSubagents
-            if !agents.isEmpty {
-                SubagentsTray(agents: agents, rootSessionId: store.sessionId, collapsed: trayVisible)
-                    .transition(Motion.tray)
-            }
-            if let side = store.sideQuestions.first {
-                SideQuestionTray(item: side, index: 1, total: store.sideQuestions.count, collapsed: trayVisible,
-                                 close: { withAnimation(Motion.layout) { model.closeSideQuestion(store, side.id) } })
-                    .environment(\.embedAgent, store.agent)
-                    .environment(\.transcriptSession, store.sessionId)
-                    .id(side.id)
-                    .transition(Motion.tray)
-            }
-            if !store.queued.isEmpty || store.removedQueued != nil {
-                QueueTray(items: store.queued, running: store.running, collapsed: trayVisible, enabled: composerEnabled,
-                          removed: store.removedQueued,
-                          edit: { model.unqueue(store, $0); composerFocused = true },
-                          delete: removeQueued,
-                          sendNow: sendQueuedNow,
-                          undo: { model.undoRemoveQueued(store) })
-                    .transition(Motion.tray)
-            }
-            if !commands.isEmpty {
-                CommandPalette(items: commands, compact: trayVisible || !store.queued.isEmpty || !store.sideQuestions.isEmpty,
-                               pick: pickCommand)
-                    .transition(Motion.tray)
-            }
-            macComposer
         }
         .padding(.horizontal, sideMargin)
         .padding(.top, 8)
@@ -921,20 +927,22 @@ struct ChatView: View {
         RoundedRectangle(cornerRadius: Theme.Radius.composer, style: .continuous)
     }
 
-    /// One bordered card: what the composer is in (shell, side question, a command, an error) and the attachments
-    /// on top, the field, and a control bar along the bottom (+, model and effort, mode, quota, context, send).
+    /// One Liquid Glass card: what the composer is in (shell, side question, a command, an error) and the
+    /// attachments on top, the field, and a control bar along the bottom (+, model and effort, mode, quota, context,
+    /// send). A focus ring only while typing; at rest the glass's own edge is enough.
     private var macComposer: some View {
         VStack(alignment: .leading, spacing: 0) {
             macComposerBanners
             macComposerField
             macComposerBar
         }
-        .background {
-            macComposerShape.fill(Theme.macCardBg)
-                .overlay(macComposerShape.fill(macComposerTint))
+        .glassEffect(.regular.tint(macComposerTint), in: .rect(cornerRadius: Theme.Radius.composer))
+        .glassEffectID("slab", in: glassNS)
+        .overlay {
+            if composerFocused {
+                macComposerShape.strokeBorder(macComposerFocusBorder, lineWidth: 1.5).allowsHitTesting(false)
+            }
         }
-        .overlay(macComposerShape.strokeBorder(macComposerBorder, lineWidth: composerFocused ? 1.5 : 1))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.06), radius: 10, y: 3)
         .animation(Motion.quick, value: isShell)
         .animation(Motion.quick, value: isBtw)
         .animation(Motion.quick, value: pickedCommand?.name)
@@ -948,14 +956,13 @@ struct ChatView: View {
     }
 
     private var macComposerTint: Color {
-        if isShell { return Theme.shell.opacity(0.06) }
-        if isBtw { return Theme.accent.opacity(0.05) }
+        if isShell { return Theme.shell.opacity(0.14) }
+        if isBtw { return Theme.accent.opacity(0.12) }
         return .clear
     }
 
-    private var macComposerBorder: Color {
-        guard composerFocused else { return Theme.macCardBorder }
-        return isShell ? Theme.shell.opacity(0.75) : Theme.accent.opacity(0.75)
+    private var macComposerFocusBorder: Color {
+        isShell ? Theme.shell.opacity(0.65) : Theme.accent.opacity(0.55)
     }
 
     private var macHasAttachments: Bool { (!images.isEmpty || !files.isEmpty) && !isShell && !isBtw }

@@ -124,6 +124,67 @@ test('a thread is handed over: the holder writes a note, the other agent gets it
   } finally { t.done(); }
 });
 
+test('team/send with pictures and files: every block reaches the holder; the timeline keeps names and a count, never the picture', async () => {
+  const teamFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'leash-teamfile-')), 'team.json');
+  const t = await setup({ teamFile });
+  try {
+    const sent = [];
+    const orig = t.claude.prompt.bind(t.claude);
+    t.claude.prompt = (client, params) => { sent.push(params.prompt); return orig(client, params); };
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.home, text: 'make the boss' });
+    await t.c.board(x => thread(x, th.id)?.entries.some(e => e.kind === 'agent'));
+    const picture = Buffer.from('a-picture-of-the-boss').toString('base64');
+    const link = { type: 'resource_link', uri: 'file:///tmp/uploads/spec.pdf', name: 'spec.pdf', mimeType: 'application/pdf', size: 1234 };
+    await t.c.call('team/send', { threadId: th.id, text: 'Like this one', images: [{ mimeType: 'image/png', data: picture }], attachments: [link] });
+    const b = await t.c.board(x => thread(x, th.id)?.entries.filter(e => e.kind === 'agent').length === 2);
+    assert.deepEqual(sent.at(-1), [
+      { type: 'text', text: 'Like this one' },
+      { type: 'image', mimeType: 'image/png', data: picture },
+      link,
+    ]);
+    const you = thread(b, th.id).entries.filter(e => e.kind === 'you').at(-1);
+    assert.equal(you.text, 'Like this one');
+    assert.deepEqual(you.files, [{ name: 'spec.pdf', uri: 'file:///tmp/uploads/spec.pdf', size: 1234 }]);
+    assert.equal(you.images, 1);
+    // what the thread said is not taken for something you typed in the conversation itself
+    assert.equal(thread(b, th.id).entries.filter(e => e.kind === 'you').length, 2);
+    t.router.team.saveNow();
+    const kept = fs.readFileSync(teamFile, 'utf8');
+    assert.ok(kept.includes('spec.pdf'));
+    assert.ok(!kept.includes(picture), 'no picture data in team.json');
+
+    // files alone are something to say too; nothing at all is not
+    await t.c.call('team/send', { threadId: th.id, text: '', attachments: [link] });
+    assert.deepEqual(sent.at(-1), [link]);
+    await assert.rejects(t.c.call('team/send', { threadId: th.id, text: '  ' }), e => e.code === -32602);
+    await assert.rejects(t.c.call('team/send', { threadId: th.id, text: '', images: [{ mimeType: 'image/png' }], attachments: [{ type: 'text', text: 'x' }] }), e => e.code === -32602);
+  } finally { t.done(); }
+});
+
+test('a hand-over with a picture and a file: the other agent gets them right after the note, and the timeline says so', async () => {
+  const t = await setup();
+  try {
+    t.c.ws.on('message', d => { const m = JSON.parse(String(d)); if (m.op === 'request') t.c.reply(m.key, { outcome: { outcome: 'selected', optionId: 'allow' } }); });
+    const sent = [];
+    const orig = t.agy.prompt.bind(t.agy);
+    t.agy.prompt = (client, params) => { sent.push(params.prompt); return orig(client, params); };
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: path.join(t.home, 'game'), text: 'make the boss' });
+    await t.c.board(x => thread(x, th.id)?.entries.some(e => e.kind === 'agent'));
+    const picture = Buffer.from('sketch').toString('base64');
+    const link = { type: 'resource_link', uri: 'file:///tmp/uploads/notes.md', name: 'notes.md' };
+    await t.c.call('team/handOver', { threadId: th.id, to: 'agy', question: 'Draw it like the sketch', images: [{ data: picture }], attachments: [link] });
+    const b = await t.c.board(x => { const y = thread(x, th.id); return y && !y.handoff && y.entries.some(e => e.kind === 'agent' && e.agent === 'agy'); });
+    const given = sent.at(-1);
+    assert.equal(given[0].type, 'text');
+    assert.match(given[0].text, /What the user wants from you: Draw it like the sketch/);
+    assert.deepEqual(given.slice(1), [{ type: 'image', mimeType: 'image/jpeg', data: picture }, { type: 'resource_link', uri: link.uri, name: 'notes.md' }]);
+    const handoff = thread(b, th.id).entries.find(e => e.kind === 'handoff');
+    assert.deepEqual(handoff.files, [{ name: 'notes.md', uri: link.uri }]);
+    assert.equal(handoff.images, 1);
+    assert.equal(t.router.team.carry.size, 0, 'nothing left waiting');
+  } finally { t.done(); }
+});
+
 test('fresh: the holder carries on in a new conversation of its own; the old one stays as an earlier one', async () => {
   const t = await setup();
   try {

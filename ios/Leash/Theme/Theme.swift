@@ -165,8 +165,9 @@ enum Theme {
     #if os(macOS)
     /// The Mac's desktop geometry: tighter radii, no bubble tail.
     enum Radius {
-        static let composer: CGFloat = 14
-        static let tray: CGFloat = 12
+        /// Floating chrome (Liquid Glass): a touch rounder than content so the glass refracts cleanly at its edge.
+        static let composer: CGFloat = 16
+        static let tray: CGFloat = 14
         static let bubble: CGFloat = 10
         static let bubbleTail: CGFloat = 10
         static let card: CGFloat = 10
@@ -232,27 +233,23 @@ extension View {
     }
 
     #if os(macOS)
-    /// A crisp elevated card for what docks above the Mac's composer (approval, question, queue, side question,
-    /// subagents, commands): solid surface, hairline border, a soft desktop shadow; no glass.
-    func macDockedCard(cornerRadius: CGFloat = Theme.Radius.tray) -> some View {
-        modifier(MacDockedCard(cornerRadius: cornerRadius))
+    /// What docks above the Mac's composer (approval, question, queue, side question, subagents, commands): floating
+    /// chrome, so Liquid Glass like the composer, with an optional edge stroke. The transcript under it stays solid.
+    func macDockedCard(tint: Color = .clear, border: Color? = nil) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.tray, style: .continuous)
+        return self
+            .clipShape(shape)
+            .glassEffect(.regular.tint(tint), in: .rect(cornerRadius: Theme.Radius.tray))
+            .overlay {
+                if let border {
+                    shape.strokeBorder(border, lineWidth: 1).allowsHitTesting(false)
+                }
+            }
     }
     #endif
 }
 
 #if os(macOS)
-private struct MacDockedCard: ViewModifier {
-    let cornerRadius: CGFloat
-    @Environment(\.colorScheme) private var scheme
-
-    func body(content: Content) -> some View {
-        content
-            .background(Theme.macCardBg, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Theme.macCardBorder, lineWidth: 1))
-            .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.06), radius: 8, y: 2)
-    }
-}
-
 /// Tracks pointer hover for a flat Mac control (rows, toolbar pills); the fill comes and goes quickly.
 struct MacHoverFill: ViewModifier {
     var cornerRadius: CGFloat = 7

@@ -59,6 +59,24 @@ const clip = (s, n = MAX_TEXT) => { const t = String(s ?? '').trim(); return t.l
 const firstLine = (s, n = 80) => clip(String(s ?? '').trim().split('\n').find(l => l.trim()) ?? '', n);
 const key = (agentId, sessionId) => agentId + ' ' + sessionId;
 const subagentOf = u => u?._meta?.leash?.subagent ?? null;
+
+/**
+ * Pictures and attached files that go with something you say in a thread (or a hand-over), as ACP prompt blocks:
+ * images as {mimeType, data} (base64), attachments as resource_link blocks the app uploaded to the agent's computer
+ * first (bridge/upload). Also what the timeline keeps of them: the files' names and places and how many pictures,
+ * never the pictures themselves (team.json stays small).
+ */
+export function extraBlocks(images, attachments) {
+  const imgs = (Array.isArray(images) ? images : []).filter(i => typeof i?.data === 'string' && i.data);
+  const atts = (Array.isArray(attachments) ? attachments : []).filter(a => a?.type === 'resource_link' && typeof a.uri === 'string' && a.uri);
+  const blocks = [
+    ...imgs.map(i => ({ type: 'image', mimeType: String(i.mimeType || 'image/jpeg'), data: i.data })),
+    ...atts.map(a => ({ type: 'resource_link', uri: a.uri, name: String(a.name || path.basename(a.uri)),
+      ...(a.mimeType ? { mimeType: String(a.mimeType) } : {}), ...(a.size != null ? { size: a.size } : {}) })),
+  ];
+  const files = atts.map(a => ({ name: String(a.name || path.basename(a.uri)), uri: a.uri, ...(a.size != null ? { size: a.size } : {}) }));
+  return { blocks, seen: { ...(files.length ? { files } : {}), ...(imgs.length ? { images: imgs.length } : {}) } };
+}
 const within = (p, root) => p === root || p.startsWith(root.endsWith('/') ? root : root + '/');
 
 export const TEAM_CLIENT = 'team';
@@ -104,6 +122,9 @@ export class Team {
     this.asking = new Map();
     /** the stand-in client the bridge's own prompts go out as */
     this.client = { id: TEAM_CLIENT, send() {}, subs: new Set(), internal: true };
+    /** threadId -> pictures and files that go with your hand-over, kept out of the thread (and team.json) until the
+     *  other agent gets them after the note; a restart meanwhile drops them */
+    this.carry = new Map();
     this.#load();
     // conversations of threads from before the team tools: they get them the next time they load
     for (const t of this.threads.values()) for (const [a, sid] of Object.entries(t.sessions)) this.#grant(a, sid);
@@ -425,17 +446,18 @@ export class Team {
   }
 
   /** Something you say in a thread: to whoever holds it, in that agent's conversation. */
-  async send({ threadId, text }) {
+  async send({ threadId, text, images, attachments }) {
     const t = this.#thread(threadId);
     const words = String(text ?? '').trim();
-    if (!words) throw new RpcError(-32602, 'text required');
+    const extra = extraBlocks(images, attachments);
+    if (!words && !extra.blocks.length) throw new RpcError(-32602, 'text or attachment required');
     if (!t.holder) throw new RpcError(-32043, 'nobody holds this thread: hand it to an agent');
     if (t.handoff) throw new RpcError(-32044, 'wait for the hand-over to finish');
     this.#hub(t.holder);
     this.#touched(t);
-    this.#entry(t, 'you', { text: clip(words) });
+    this.#entry(t, 'you', { text: clip(words), ...extra.seen });
     t.error = null;
-    this.#prompt(t, t.holder, words);
+    this.#prompt(t, t.holder, [...(words ? [{ type: 'text', text: words }] : []), ...extra.blocks]);
     this.#changed(t);
     return { thread: this.#view(t) };
   }
@@ -443,9 +465,10 @@ export class Team {
   /**
    * Gives a thread to agent "to". The one holding it writes a handoff note first (its turn, in its conversation);
    * then "to" gets the note and your question. fresh: in a new conversation of its own even if it has one in the
-   * thread, which is how the holder itself carries on with a clean context. Resolves at once; the board follows.
+   * thread, which is how the holder itself carries on with a clean context. images / attachments (see extraBlocks)
+   * go to "to" with the note. Resolves at once; the board follows.
    */
-  async handOver({ threadId, to, question = '', cwd, fresh = false }) {
+  async handOver({ threadId, to, question = '', cwd, fresh = false, images, attachments }) {
     const t = this.#thread(threadId);
     if (t.handoff) throw new RpcError(-32044, 'a hand-over of this thread is already under way');
     if (t.doneAt) throw new RpcError(-32045, 'the thread is done; reopen it first');
@@ -460,14 +483,16 @@ export class Team {
     this.#touched(t);
     // a hand-over its holder asked for in the turn it is in gives way to yours
     t.next = null;
-    this.#moveTo(t, to, { question: q, fresh });
+    const extra = extraBlocks(images, attachments);
+    this.#moveTo(t, to, { question: q, fresh, seen: extra.seen });
     if (from) {
       t.handoff = { from, to, question: q, startedAt: Date.now(), cwd: dir, ...(fresh ? { fresh: true } : {}) };
+      if (extra.blocks.length) this.carry.set(t.id, extra.blocks); else this.carry.delete(t.id);
       this.#changed(t);
       this.#runHandOver(t).catch(e => this.log('team: hand-over failed: ' + e.message));
     } else {
       this.#changed(t);
-      this.#give(t, to, dir, { note: null, from: null, question: q }).catch(e => this.#failGive(t, e));
+      this.#give(t, to, dir, { note: null, from: null, question: q, extra: extra.blocks }).catch(e => this.#failGive(t, e));
     }
     return { thread: this.#view(t) };
   }
@@ -509,13 +534,15 @@ export class Team {
     note = clip(note) || '(' + this.#label(h.from) + ' wrote no note.)';
     this.#entry(t, 'agent', { agent: h.from, text: note, note: true, work: null });
     t.handoff = null;
+    const extra = this.carry.get(t.id) ?? [];
+    this.carry.delete(t.id);
     this.#changed(t);
-    try { await this.#give(t, h.to, h.cwd, { note, from: h.from, question: h.question, fresh: !!h.fresh }); }
+    try { await this.#give(t, h.to, h.cwd, { note, from: h.from, question: h.question, fresh: !!h.fresh, extra }); }
     catch (e) { this.#failGive(t, e); }
   }
 
   /** "to" takes the thread: its own conversation in it carries on, or a new one starts with the note. */
-  async #give(t, to, dir, { note, from, question, fresh = false, auto = false }) {
+  async #give(t, to, dir, { note, from, question, fresh = false, auto = false, extra = [] }) {
     const h = this.#hub(to);
     const back = !!t.sessions[to] && !fresh;
     if (!back) {
@@ -534,16 +561,16 @@ export class Team {
     // a conversation that is open now has the tools only if it was opened with them; one that is not opens with them
     const sid = t.sessions[to];
     const tools = !!h.extensions?.names(h.id, sid).includes(TEAM_SERVER) && (!h.sessions.get(sid)?.loaded || h.extensions.serves(h.id, sid, TEAM_SERVER));
-    this.#prompt(t, to, packet({ title: t.title, from: from && this.#label(from), note, question, back, sameComputer, self: from === to, auto, tools }));
+    this.#prompt(t, to, [{ type: 'text', text: packet({ title: t.title, from: from && this.#label(from), note, question, back, sameComputer, self: from === to, auto, tools }) }, ...extra]);
     this.#changed(t);
   }
 
   /** Who holds the thread now, for a hand-over (yours or an agent's): the thread's timeline and lanes follow it. */
-  #moveTo(t, to, { question, fresh = false, auto = false }) {
+  #moveTo(t, to, { question, fresh = false, auto = false, seen = {} }) {
     const from = t.holder;
     // what a hand-over that does not happen puts back
     t.undo = { holder: t.holder, from: t.from, heldSince: t.heldSince, borrowedFrom: t.borrowedFrom };
-    this.#entry(t, 'handoff', { from, to, question, ...(fresh ? { fresh: true } : {}), ...(auto ? { auto: true } : {}) });
+    this.#entry(t, 'handoff', { from, to, question, ...(fresh ? { fresh: true } : {}), ...(auto ? { auto: true } : {}), ...seen });
     if (!t.participants.includes(to)) t.participants.push(to);
     t.from = from;
     t.holder = to;
@@ -702,6 +729,7 @@ export class Team {
 
   /** A hand-over that did not happen: the thread goes back to the agent it came from (or to nobody), with why. */
   #fail(t, why, { quiet = false } = {}) {
+    this.carry.delete(t.id);
     if (t.undo) Object.assign(t, t.undo);
     else {
       t.holder = t.handoff?.from ?? t.from ?? null;
@@ -718,13 +746,15 @@ export class Team {
 
   // ------------------------------------------------------------------ talking to agents
 
-  /** A prompt from the thread into agent's conversation in it; the agent works on in the background. */
-  #prompt(t, agent, text) {
+  /** A prompt from the thread into agent's conversation in it (text, or ACP prompt blocks); the agent works on in the
+   *  background. */
+  #prompt(t, agent, content) {
     const h = this.hubs.get(agent);
     const sid = t.sessions[agent];
+    const prompt = Array.isArray(content) ? content : [{ type: 'text', text: content }];
     (async () => {
       await h.ensureLoaded(sid, t.cwds[agent]);
-      await h.prompt(this.client, { sessionId: sid, prompt: [{ type: 'text', text }] });
+      await h.prompt(this.client, { sessionId: sid, prompt });
     })().catch(e => {
       t.error = { text: this.#label(agent) + ': ' + e.message, at: Date.now() };
       this.#entry(t, 'event', { agent, text: e.message, error: true });

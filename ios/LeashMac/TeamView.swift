@@ -65,7 +65,10 @@ struct TeamView: View {
             }
         }
         .animation(Motion.layout, value: showingThread)
-        .background { SpaceBackground() }
+        // a thread reads like a conversation: the same solid canvas; the board keeps its backdrop
+        .background {
+            if showingThread { Theme.macCanvas.ignoresSafeArea() } else { SpaceBackground() }
+        }
         .navigationTitle(showingThread ? threadTitle(board) : navigationTitle)
         .navigationSubtitle(showingThread ? threadSubtitle(board) : summary(board))
         .toolbar {
@@ -1115,6 +1118,8 @@ struct TeamApprovalCard: View {
     let thread: TeamThread
     let board: TeamBoard
     var openThread: (() -> Void)? = nil
+    /// Docked above a thread's composer: floating glass like the other trays there.
+    var docked = false
 
     @State private var busy = false
     @State private var error: String?
@@ -1138,18 +1143,18 @@ struct TeamApprovalCard: View {
                             if let openThread {
                                 Button(action: openThread) {
                                     Text("\(board.name(a.from)) → \(board.name(a.to)) · \(thread.label)")
-                                        .font(.callout.weight(.semibold))
+                                        .font(.system(size: 13, weight: .semibold))
                                         .lineLimit(2)
                                 }
                                 .buttonStyle(.plain)
                             } else {
                                 Text("\(board.name(a.from)) → \(board.name(a.to)) · \(thread.label)")
-                                    .font(.callout.weight(.semibold))
+                                    .font(.system(size: 13, weight: .semibold))
                                     .lineLimit(2)
                             }
                         }
                         reason(a)
-                            .font(.caption)
+                            .font(.system(size: 12))
                             .foregroundStyle(Theme.textSecondary)
                             .lineLimit(2)
                     }
@@ -1180,7 +1185,7 @@ struct TeamApprovalCard: View {
                 }
                 if !a.question.isEmpty {
                     Text(verbatim: a.question)
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(2)
                 }
@@ -1190,17 +1195,15 @@ struct TeamApprovalCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 4)
                 }
-                .font(.caption)
+                .font(.system(size: 12))
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(Theme.danger)
                         .transition(Motion.reveal)
                 }
             }
-            .padding(10)
-            .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.attention.opacity(0.5)) }
+            .teamAttentionCard(docked: docked)
             .animation(Motion.layout, value: error)
         }
     }
@@ -1220,7 +1223,7 @@ struct TeamApprovalCard: View {
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { approve(agent) }
             Text("\(board.name(agent)) works on another computer. Name the folder there that has this project; Leash remembers it.")
-                .font(.caption)
+                .font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -1267,19 +1270,21 @@ struct TeamPromptCard: View {
     let prompt: TeamPrompt
     let board: TeamBoard
     var openThread: (() -> Void)? = nil
+    /// Docked above a thread's composer: floating glass like the other trays there.
+    var docked = false
     @Environment(MacNavigation.self) private var navigation
 
     var body: some View {
         HStack(spacing: 10) {
             AgentIcon(agent: prompt.agent, size: 20)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: board.name(prompt.agent) + " " + prompt.text).font(.callout.weight(.semibold)).lineLimit(2)
+                Text(verbatim: board.name(prompt.agent) + " " + prompt.text).font(.system(size: 13, weight: .semibold)).lineLimit(2)
                 HStack(spacing: 4) {
                     if let t = board.thread(prompt.thread) { Text(verbatim: t.label + " ·") }
                     else if let c = prompt.conversation { Text(verbatim: c + " ·") }
                     TimelineView(.periodic(from: .now, by: 30)) { tl in Text("Waiting \(heldText(prompt.since, now: tl.date))") }
                 }
-                .font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                .font(.system(size: 12)).foregroundStyle(Theme.textSecondary).lineLimit(1)
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -1300,9 +1305,20 @@ struct TeamPromptCard: View {
                     .controlSize(.small)
             }
         }
-        .padding(10)
-        .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.attention.opacity(0.5)) }
+        .teamAttentionCard(docked: docked)
+    }
+}
+
+private extension View {
+    /// Something waiting for you: a crisp card on the board's Needs You rail; docked in a thread, a glass tray.
+    @ViewBuilder func teamAttentionCard(docked: Bool) -> some View {
+        if docked {
+            padding(12).macDockedCard(border: Theme.attention.opacity(0.45))
+        } else {
+            padding(10)
+                .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.attention.opacity(0.5)) }
+        }
     }
 }
 
