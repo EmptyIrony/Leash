@@ -366,3 +366,22 @@ fn the_node_sidecar_loads_the_users_extensions_runs_them_and_fetches() {
     sc.close_extensions();
     sc.stop();
 }
+
+#[test]
+fn the_sidecar_reads_antigravity_summaries_with_node_sqlite() {
+    let dir = std::env::temp_dir().join(format!("leash-agy-{}", crate::crypto::random_hex(6))).to_string_lossy().into_owned();
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = format!("{}/conversation_summaries.db", dir);
+    let make = "const { DatabaseSync } = require('node:sqlite'); const d = new DatabaseSync(process.argv[1]);\
+      d.exec(\"create table conversation_summaries (conversation_id text, status text, not_fully_idle integer, last_modified_time text);\
+      insert into conversation_summaries values ('a1', 'CASCADE_RUN_STATUS_RUNNING', 1, '2026-11-23 05:35:14.115698+00:00'), ('b2', 'CASCADE_RUN_STATUS_IDLE', 0, null)\"); d.close();";
+    let st = std::process::Command::new(node()).args(["-e", make, &db]).stderr(std::process::Stdio::null()).status().unwrap();
+    assert!(st.success());
+    let sc = Sidecar::start(&node(), &platform::process_env(), Arc::new(|_| {}));
+    let rows = (sc.summaries_fn())(&db).unwrap();
+    assert_eq!(rows["a1"], crate::agylock::Row { status: "CASCADE_RUN_STATUS_RUNNING".into(), busy: true, modified_at: 1_795_412_114_115 });
+    assert_eq!(rows["b2"], crate::agylock::Row { status: "CASCADE_RUN_STATUS_IDLE".into(), busy: false, modified_at: 0 });
+    assert!((sc.summaries_fn())(&format!("{}/missing.db", dir)).is_err());
+    sc.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}

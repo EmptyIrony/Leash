@@ -9,6 +9,10 @@
 //   ext/call {name, tool, args, binding, agentId, sessionId, cwd} -> {result}   ($/cancel_request aborts its signal)
 //   ext/close                                 -> {}
 //   http/fetch {url, method, headers, body, timeoutMs} -> {status, headers, body}
+//   agy/summaries {db, sql}                   -> {rows: [[id, status, notFullyIdle, modified]]}   (node:sqlite, Node 22.5+)
+import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -56,6 +60,27 @@ async function fetchIt({ url, method = 'GET', headers = {}, body, timeoutMs = 20
   return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() };
 }
 
+// Antigravity's conversation_summaries.db through Node's own SQLite (Windows rarely has the sqlite3 command). A read-only
+// open fails once the app has dropped -wal/-shm, so then a copy is read (the original is untouched).
+async function summaries({ db, sql }) {
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+  const query = (file, opts) => {
+    const conn = new DatabaseSync(file, opts);
+    try { return conn.prepare(sql).all().map(r => [r.conversation_id, r.status, r.not_fully_idle, r.last_modified_time].map(v => v == null ? '' : String(v))); }
+    finally { conn.close(); }
+  };
+  try { return { rows: query(db, { readOnly: true }) }; }
+  catch {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'agr-agy-'));
+    try {
+      const copy = path.join(tmp, 's.db');
+      await fs.copyFile(db, copy);
+      for (const ext of ['-wal', '-shm']) { try { await fs.copyFile(db + ext, copy + ext); } catch {} }
+      return { rows: query(copy) };
+    } finally { await fs.rm(tmp, { recursive: true, force: true }); }
+  }
+}
+
 const methods = {
   'ext/load': p => load(p),
   'ext/attach': async p => { const b = await ext(p.name).attach({ agentId: p.agentId, agentLabel: p.agentLabel, cwd: p.cwd, thread: p.thread === true }); return { binding: b === undefined ? null : b }; },
@@ -67,6 +92,7 @@ const methods = {
   },
   'ext/close': async () => { for (const e of extensions.values()) { try { await e.close?.(); } catch {} } return {}; },
   'http/fetch': (p, signal) => fetchIt(p, signal),
+  'agy/summaries': p => summaries(p),
 };
 
 async function onMessage(m) {

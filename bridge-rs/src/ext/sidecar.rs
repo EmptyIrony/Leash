@@ -58,6 +58,15 @@ impl Sidecar {
         })
     }
 
+    /// Antigravity's conversation summaries through Node's built-in SQLite (for Windows without the sqlite3 command).
+    pub fn summaries_fn(self: &Arc<Self>) -> crate::agylock::ReadDbFn {
+        let me = self.clone();
+        Arc::new(move |db: &str| {
+            let r = me.ask("agy/summaries", obj! { "db" => db, "sql" => crate::agylock::SQL }, 10_000, None)?;
+            Ok(r.get("rows").items().iter().filter_map(|x| { let f = |i: usize| x.idx(i).str_or_empty().to_string(); crate::agylock::row(&f(0), &f(1), &f(2), &f(3)) }).collect())
+        })
+    }
+
     pub fn close_extensions(&self) { let _ = self.ask("ext/close", Value::object(), 10_000, None); }
 }
 

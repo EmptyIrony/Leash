@@ -20,6 +20,7 @@ pub mod operate;
 pub mod phone;
 pub mod ext;
 pub mod notify;
+pub mod agylock;
 #[cfg(test)]
 pub mod golden;
 fn main() {}
