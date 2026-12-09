@@ -899,6 +899,29 @@ test('helper locks: live busy foreign claude only (idle, dead, reused pid, sdk-*
   assert.ok('otherns' in r.touched && 'reused' in r.touched);
 });
 
+test('lock: re-attaching an open copy goes on the last check and re-checks behind it; loading waits for a fresh one', async () => {
+  const st = lockState();
+  let calls = 0;
+  const fn = async () => { calls++; return st.fn(); };
+  const t = await setup({ locks: fn, locksMaxAgeMs: 30, lockSweepMs: 60000 });
+  const c = new Client(t.port);
+  try {
+    await c.opened;
+    const a1 = await c.call('bridge/attach', { sessionId: 'old-1' });
+    assert.equal(calls, 1);
+    await new Promise(r => setTimeout(r, 60));          // the check is stale now
+    st.held = [{ ...desktop('old-1'), status: 'busy' }];
+    const a2 = await c.call('bridge/attach', { sessionId: 'old-1', epoch: a1.epoch, sinceSeq: a1.lastSeq });
+    assert.equal(a2.reset, false, 'shown from the open copy without waiting');
+    await c.wait(m => m.op === 'session_locked' && m.sessionId === 'old-1');
+    assert.equal(calls, 2, 'checked again behind it');
+    assert.equal(t.hub.sessions.get('old-1').loaded, false, 'released');
+    await new Promise(r => setTimeout(r, 60));
+    await assert.rejects(c.call('bridge/attach', { sessionId: 'old-1' }), e => e.code === -32020);
+    assert.equal(calls, 3, 'a copy to load waits for a fresh check');
+  } finally { c.close(); t.done(); }
+});
+
 test('lock sweep: desktop opens a loaded session -> released + broadcast; after it quits a prompt asks for reload', async () => {
   const st = lockState();
   const t = await setup({ locks: st.fn, locksMaxAgeMs: 0, lockSweepMs: 0 });
