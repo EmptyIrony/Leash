@@ -1,0 +1,369 @@
+//! session/new, load and list, and a phone attaching to a conversation.
+
+use super::snapshot::{compact_events, fit_snapshot, is_truncation_marker, Ev, FitOpts, SNAPSHOT_BUDGET};
+use super::state::*;
+use super::util::spread;
+use super::{busy, subagents_running, Core, Hub};
+use crate::acp::{AcpProcess, RpcError, RpcResult};
+use crate::client::ClientRef;
+use crate::json::Value;
+use crate::rt::{self, Deferred};
+use std::collections::HashSet;
+
+fn mode_option(config_options: &Value) -> Value {
+    config_options.items().iter().find(|o| o.get("category").as_str() == Some("mode") || o.get("id").as_str() == Some("mode")).cloned().unwrap_or(Value::Null)
+}
+
+/// An option's choices, groups flattened.
+pub(crate) fn flat_options(opt: &Value) -> Vec<Value> {
+    opt.get("options").items().iter().flat_map(|o| if o.get("options").is_array() { o.get("options").items().to_vec() } else { vec![o.clone()] }).collect()
+}
+
+fn with_current_mode(modes: &Value, id: impl Into<Value>) -> Value {
+    if modes.is_null() { return Value::Null; }
+    let mut m = spread(&Value::object(), modes);
+    m.set("currentModeId", id);
+    m
+}
+
+impl Hub {
+    pub fn new_session(&self, client: Option<&ClientRef>, params: Value) -> RpcResult {
+        let (agent, phone_use_ok) = { let st = self.lock(); (self.require_agent(&st)?, Core::phone_use(&st)) };
+        // phoneUse: the conversation gets the "phone" MCP server (phone.rs); teamThread: it is created for a thread of the
+        // Team board (extensions may attach to it, the bridge's own "team" tools do). The flags are ours, not the agent's.
+        let phone_use = params.get("phoneUse").truthy();
+        let team_thread = params.get("teamThread").truthy();
+        let mut rest = params.clone();
+        rest.remove("phoneUse");
+        rest.remove("teamThread");
+        let cwd = if rest.get("cwd").truthy() { rest.get("cwd").to_js_string() } else { self.home.clone() };
+        if phone_use && !phone_use_ok { return Err(RpcError::new(-32601, format!("{} cannot use an MCP server that Leash serves (it has no MCP over ACP)", self.label))); }
+        let phone = if phone_use { Some(self.phone.declare()) } else { None };
+        let ext = self.extensions_for(&cwd, None, team_thread)?;
+        let drop_all = |phone: &Option<Value>, ext: &Value| {
+            if let Some(p) = phone { self.phone.drop_server(p.get("serverId").str_or_empty()); }
+            if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } }
+        };
+        let mut mcp: Vec<Value> = rest.get("mcpServers").items().to_vec();
+        if let Some(p) = &phone { mcp.push(p.clone()); }
+        mcp.extend(ext.get("mcpServers").items().iter().cloned());
+        rest.set("mcpServers", mcp);
+        rest.set("cwd", cwd.as_str());
+        let call = { let st = self.lock(); self.with_session_meta(self.with_prompts(&st, rest, ext.get("prompts"))) };
+        let r = match agent.call("session/new", call, 0) { Ok(r) => r, Err(e) => { drop_all(&phone, &ext); return Err(e); } };
+        let sid = r.get("sessionId").to_js_string();
+        if let Some(p) = &phone { self.phone.bind(p.get("serverId").str_or_empty(), &sid); }
+        if let Some(e) = &self.extensions { if !ext.is_null() { e.bind(ext.get("ids"), &sid); } }
+        {
+            let mut st = self.lock();
+            let s = self.session_mut(&mut st, &sid, Some(&cwd));
+            s.config_options = r.get("configOptions").clone();
+            s.modes = r.get("modes").clone();
+        }
+        self.apply_default_mode(&agent, &sid);
+        let view = {
+            let mut st = self.lock();
+            if !Self::same_agent(&st, &agent) { return Err(RpcError::new(-32099, "agent restarted during session/new")); }
+            let s = st.sessions.get_mut(&sid).unwrap();
+            s.loaded = true;
+            s.unlisted = Some(Unlisted { at: rt::iso_now(), title: Value::Null, prompted: false });
+            if let Some(c) = client { s.subscribe(c); }
+            let v = s.view();
+            st.outbox.push(super::HubEvent::Created(v.clone()));
+            v
+        };
+        // any lock snapshot taken before now is a valid baseline for "changed elsewhere since we had it"
+        if self.locks_fn.is_some() {
+            let h = self.clone();
+            let sid = sid.clone();
+            rt::spawn("baseline", move || {
+                if let Some(lk) = h.foreign_locks(60000) {
+                    let mut st = h.lock();
+                    if let Some(s) = st.sessions.get_mut(&sid) { if s.ext_baseline.is_none() { s.ext_baseline = lk.get("now").as_f64(); } }
+                }
+            });
+        }
+        self.broadcast(obj! { "op" => "session_created", "sessionId" => sid.as_str(), "cwd" => cwd.as_str() });
+        let _ = view;
+        let st = self.lock();
+        let s = st.sessions.get(&sid).unwrap();
+        let mut out = spread(&Value::object(), &r);
+        if !s.config_options.is_null() { out.set("configOptions", s.config_options.clone()); }
+        if !s.modes.is_null() { out.set("modes", s.modes.clone()); }
+        out.set("epoch", s.epoch.as_str());
+        out.set("lastSeq", s.seq);
+        out.set("phoneUse", phone.is_some());
+        out.set("extensions", if ext.is_null() { Value::Array(vec![]) } else { ext.get("names").clone() });
+        Ok(out)
+    }
+
+    /// Switch a freshly created or loaded session to the default mode (for agy: "auto", matching the CLI, since `agy acp`
+    /// starts every new/loaded session in "default"). Keeps a mode the user chose earlier in this bridge's lifetime, and
+    /// leaves non-default modes the agent reports alone.
+    pub(crate) fn apply_default_mode(&self, agent: &AcpProcess, sid: &str) {
+        let Some(default_mode) = &self.default_mode else { return };
+        let (opt, modes, target, current) = {
+            let st = self.lock();
+            let Some(s) = st.sessions.get(sid) else { return };
+            let opt = mode_option(&s.config_options);
+            let current = if !opt.get("currentValue").is_null() { opt.get("currentValue").clone() } else { s.modes.get("currentModeId").clone() };
+            let target = s.chosen_mode.clone().or_else(|| if current.is_null() || current.as_str() == Some("default") { Some(default_mode.clone()) } else { None });
+            (opt, s.modes.clone(), target, current)
+        };
+        let Some(target) = target else { return };
+        if current.as_str() == Some(target.as_str()) { return; }
+        let in_config = !opt.is_null() && flat_options(&opt).iter().any(|o| o.get("value").as_str() == Some(target.as_str()));
+        let in_modes = modes.get("availableModes").items().iter().any(|m| m.get("id").as_str() == Some(target.as_str()));
+        if !in_config && !in_modes { return; }
+        let r = if in_config {
+            agent.call("session/set_config_option", obj! { "sessionId" => sid, "configId" => opt.get("id").clone(), "value" => target.as_str() }, 0)
+        } else {
+            agent.call("session/set_mode", obj! { "sessionId" => sid, "modeId" => target.as_str() }, 0)
+        };
+        match r {
+            Err(e) => self.log(format!("default mode \"{}\" failed for {}: {}", target, sid, e.message)),
+            Ok(res) => {
+                let mut st = self.lock();
+                if !Self::same_agent(&st, agent) { return; }
+                let Some(s) = st.sessions.get_mut(sid) else { return };
+                if in_config {
+                    if res.get("configOptions").truthy() { s.config_options = res.get("configOptions").clone(); }
+                    else if !s.config_options.is_null() {
+                        let id = opt.get("id");
+                        s.config_options = Value::Array(s.config_options.items().iter().map(|o| if o.get("id") == id { let mut o = spread(&Value::object(), o); o.set("currentValue", target.as_str()); o } else { o.clone() }).collect());
+                    }
+                }
+                s.modes = with_current_mode(&s.modes, target.as_str());
+            }
+        }
+    }
+
+    pub fn list_sessions(&self, params: Value) -> RpcResult {
+        let agent = { let st = self.lock(); self.require_agent(&st)? };
+        let h = self.clone();
+        let locks = rt::background("locks", move || h.foreign_locks(10000));
+        let r = agent.call("session/list", params.clone(), 0);
+        let lk = locks.wait();
+        let r = r?;
+        let mut list: Vec<Value> = r.get("sessions").items().to_vec();
+        let unscoped = params.get("cwd").is_null() && params.get("cursor").is_null();
+        if self.list_per_cwd && unscoped { list = self.with_scoped_lists(&agent, list); }
+        let mut st = self.lock();
+        // a "busy" mark made by our own turn (the status DB is shared with the desktop app) is not someone else's lock
+        let ours = |h: &Value| Self::own_busy_echo(&st, h)
+            || (h.get("basis").as_str() == Some("busy") && lk.as_ref().is_some_and(|l| l.get("ownWrites").truthy()) && st.sessions.get(h.get("sessionId").str_or_empty()).is_some_and(|s| s.running));
+        let held_by: Vec<(String, Value)> = lk.as_ref().map(|l| l.get("held").items().iter().filter(|h| !ours(h)).map(|h| (h.get("sessionId").to_js_string(), h.clone())).collect()).unwrap_or_default();
+        if params.get("cursor").is_null() { list = Self::with_unlisted(&mut st, list, params.get("cwd")); }
+        for it in &list {
+            if it.get("sessionId").truthy() && it.get("cwd").truthy() { st.known_cwds.insert(it.get("sessionId").to_js_string(), it.get("cwd").to_js_string()); }
+        }
+        if self.max_listed > 0 && list.len() > self.max_listed {
+            list.sort_by(|a, b| str_of(b.get("updatedAt")).cmp(&str_of(a.get("updatedAt"))));
+            list.truncate(self.max_listed);
+        }
+        let sessions: Vec<Value> = list.iter().map(|it| {
+            let sid = it.get("sessionId").str_or_empty();
+            let s = st.sessions.get(sid);
+            let h = held_by.iter().rev().find(|(k, _)| k == sid).map(|(_, h)| h);
+            let subagents = if s.is_some() { subagents_running(&st, sid) } else { 0 };
+            let running = s.is_some_and(|s| s.running);
+            let busy = running || subagents > 0;
+            let mut out = spread(&Value::object(), it);
+            out.set("_leash", obj! {
+                "agent" => self.id.as_str(), "running" => running, "subagents" => subagents, "loaded" => s.is_some_and(|s| s.loaded),
+                "lockedBy" => h.map(|h| if h.get("entrypoint").truthy() { h.get("entrypoint").clone() } else { Value::from("other") }),
+                "pending" => st.pending.values().filter(|p| p.session_id == sid).count(),
+                // how this bridge's last turn in it ended (the phone's Live Activity fills in a turn it missed)
+                "stopReason" => if busy { Value::Null } else { s.and_then(|s| s.last_stop_reason.clone()).into() },
+                "turnEndedAt" => if busy { Value::Null } else { s.and_then(|s| s.turn_ended_at).into() },
+            });
+            out
+        }).collect();
+        let mut out = spread(&Value::object(), &r);
+        out.set("sessions", sessions);
+        Ok(out)
+    }
+
+    /// Claude Code lists a conversation only once it has a first message, so a list asked for right after session/new
+    /// lacks it (and a phone that replaces its list with that one loses the row). Until the agent lists it, we do.
+    fn with_unlisted(st: &mut State, list: Vec<Value>, cwd: &Value) -> Vec<Value> {
+        let seen: HashSet<String> = list.iter().map(|it| it.get("sessionId").to_js_string()).collect();
+        let mut extra = Vec::new();
+        for sid in st.sessions.keys() {
+            let s = st.sessions.get_mut(&sid).unwrap();
+            let Some(u) = s.unlisted.clone() else { continue };
+            if seen.contains(&sid) { s.unlisted = None; continue; }   // the agent has it now: its word from here on
+            // closed without a message: there is nothing to open again
+            if !s.loaded && !u.prompted { continue; }
+            if !cwd.is_null() && s.cwd.as_deref() != cwd.as_str() { continue; }
+            let title = if !s.title.is_null() { s.title.clone() } else { u.title.clone() };
+            extra.push(obj! { "sessionId" => sid.as_str(), "cwd" => s.cwd.clone(), "title" => title, "updatedAt" => u.at.as_str() });
+        }
+        if extra.is_empty() { list } else { let mut l = list; l.extend(extra); l }
+    }
+
+    /// Claude Code's SDK looks for a session's cwd only in the first 64 KB of its transcript, so a session whose first
+    /// prompt carries a photo has none there and an unscoped list leaves it out; a list scoped to a directory falls back
+    /// to that directory. Ask each directory we know of once and add what the full list missed.
+    fn with_scoped_lists(&self, agent: &AcpProcess, list: Vec<Value>) -> Vec<Value> {
+        let mut seen: HashSet<String> = list.iter().map(|s| s.get("sessionId").to_js_string()).collect();
+        let mut cwds: Vec<String> = Vec::new();
+        let mut add = |c: Option<String>| { if let Some(c) = c.filter(|c| !c.is_empty()) { if !cwds.contains(&c) { cwds.push(c); } } };
+        for s in &list { add(s.get("cwd").as_str().map(String::from)); }
+        {
+            let st = self.lock();
+            for c in st.known_cwds.values() { add(Some(c.clone())); }
+            for s in st.sessions.values() { add(s.cwd.clone()); }
+        }
+        let pages: Vec<Deferred<Value>> = cwds.into_iter().map(|cwd| {
+            let a = agent.clone();
+            rt::background("list", move || a.call("session/list", obj! { "cwd" => cwd }, 0).unwrap_or(Value::Null))
+        }).collect();
+        let mut extra = Vec::new();
+        for p in pages {
+            for it in p.wait().get("sessions").items() {
+                let sid = it.get("sessionId");
+                if sid.truthy() && seen.insert(sid.to_js_string()) { extra.push(it.clone()); }
+            }
+        }
+        if extra.is_empty() { return list; }
+        self.log(format!("session/list: {} session(s) found only in a per-directory list", extra.len()));
+        let mut l = list;
+        l.extend(extra);
+        l
+    }
+
+    pub fn ensure_loaded(&self, sid: &str, cwd: Option<&str>) -> RpcResult<()> {
+        let (agent, use_cwd, d, caps) = {
+            let mut st = self.lock();
+            let s = self.session_mut(&mut st, sid, cwd);
+            if s.loaded { return Ok(()); }
+            if let Some(d) = s.loading.clone() { drop(st); return d.wait(); }
+            let agent = self.require_agent(&st)?;
+            let caps = Core::caps(&st).clone();
+            let known = st.known_cwds.get(sid).cloned();
+            let s = st.sessions.get_mut(sid).unwrap();
+            let use_cwd = [cwd.map(String::from), s.cwd.clone(), known].into_iter().flatten().find(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone());
+            s.cwd = Some(use_cwd.clone());
+            s.reset_for_reload();
+            let d: Deferred<RpcResult<()>> = Deferred::new();
+            s.loading = Some(d.clone());
+            // the load's replay announces them again
+            st.children.retain(|_, c| c.root != sid);
+            let prefix = format!("{}:", sid);
+            st.synth_tool_children.retain(|k, _| !k.starts_with(&prefix));
+            st.synth_kill_all_tools.retain(|k| !k.starts_with(&prefix));
+            (agent, use_cwd, d, caps)
+        };
+        let r = self.load(&agent, sid, &use_cwd, &caps);
+        {
+            let mut st = self.lock();
+            if let Some(s) = st.sessions.get_mut(sid) {
+                if s.loading.as_ref().is_some_and(|x| x.same(&d)) { s.loading = None; }
+            }
+        }
+        d.resolve(r.clone());
+        r
+    }
+
+    /// session/load (or resume). A conversation created with Phone Use keeps its "phone" server across reloads (its tools
+    /// would be gone without) and one created with extensions keeps theirs, with the same bindings.
+    fn load(&self, agent: &AcpProcess, sid: &str, cwd: &str, caps: &Value) -> RpcResult<()> {
+        let ext = self.extensions_for(cwd, Some(sid), false)?;
+        let phone_use = { let st = self.lock(); Core::phone_use(&st) };
+        let mut mcp: Vec<Value> = if phone_use { self.phone.declarations(sid) } else { vec![] };
+        mcp.extend(ext.get("mcpServers").items().iter().cloned());
+        let method = if caps.get("loadSession").truthy() { "session/load" } else if caps.at(&["sessionCapabilities", "resume"]).truthy() { "session/resume" } else { "" };
+        if method.is_empty() { return Err(RpcError::new(-32003, "agent cannot load or resume sessions")); }
+        let params = self.with_session_meta(obj! { "sessionId" => sid, "cwd" => cwd, "mcpServers" => mcp });
+        let drop_ext = || if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } };
+        let with = { let st = self.lock(); self.with_prompts(&st, params.clone(), ext.get("prompts")) };
+        let r = match agent.call(method, with, 0) {
+            Ok(r) => r,
+            Err(e) => {
+                // an agent may refuse a skill text other than the one the conversation started with (Codex: "Changing
+                // systemPrompt requires ..."): the conversation opens without the change rather than not at all
+                if ext.get("prompts").items().is_empty() || !e.message.to_lowercase().contains("systemprompt") { drop_ext(); return Err(e); }
+                self.log(format!("load {} without the extensions' skill text: {}", sid, e.message));
+                match agent.call(method, params, 0) { Ok(r) => r, Err(e2) => { drop_ext(); return Err(e2); } }
+            }
+        };
+        if let Some(e) = &self.extensions { if !ext.is_null() { e.retire(&self.id, sid, ext.get("ids")); } }
+        {
+            let mut st = self.lock();
+            if !Self::same_agent(&st, agent) { return Err(RpcError::new(-32099, "agent restarted during load")); }
+            let s = st.sessions.get_mut(sid).unwrap();
+            if r.get("configOptions").truthy() { s.config_options = r.get("configOptions").clone(); }
+            if r.get("modes").truthy() { s.modes = r.get("modes").clone(); }
+        }
+        self.apply_default_mode(agent, sid);
+        let mut st = self.lock();
+        if !Self::same_agent(&st, agent) { return Err(RpcError::new(-32099, "agent restarted during load")); }
+        let s = st.sessions.get_mut(sid).unwrap();
+        s.loaded = true;
+        s.released_elsewhere = false;
+        Ok(())
+    }
+
+    pub fn attach(&self, client: Option<&ClientRef>, params: &Value) -> RpcResult {
+        let sid = params.get("sessionId").as_str().filter(|s| !s.is_empty()).ok_or_else(|| RpcError::new(-32602, "sessionId required"))?.to_string();
+        let cwd = params.get("cwd").as_str().filter(|s| !s.is_empty()).map(String::from);
+        let since = params.get("sinceSeq").as_f64().unwrap_or(0.0);
+        let dbg_in = rt::now_ms();
+        // loading a copy (or sending) waits for a fresh check; one still open is shown on a recent one, then checked again
+        let warm = self.lock().sessions.get(&sid).is_some_and(|s| s.loaded);
+        let lk = self.check_lock(&sid, false, if warm { self.lock_reuse_ms } else { self.locks_max_age_ms })?;
+        let dbg_lock = rt::now_ms();
+        let was_loaded = self.lock().sessions.get(&sid).is_some_and(|s| s.loaded);
+        self.ensure_loaded(&sid, cwd.as_deref())?;
+        let dbg_load = rt::now_ms();
+        let mut st = self.lock();
+        let pending: Vec<Value> = st.pending.values().filter(|p| p.session_id == sid).map(|p| self.pending_msg(p)).collect();
+        let subagents = subagents_running(&st, &sid);
+        let sweep = warm && was_loaded && st.locks_cache.as_ref().is_some_and(|c| rt::now_ms().saturating_sub(c.at) >= self.locks_max_age_ms);
+        let s = st.sessions.get_mut(&sid).unwrap();
+        // with ownWrites the load itself may bump "touched": take the baseline after it (local clock, small slack)
+        if !was_loaded {
+            s.ext_baseline = lk.as_ref().map(|l| if l.get("ownWrites").truthy() { (rt::now_ms() + 3000) as f64 } else { l.get("now").as_f64().unwrap_or(0.0) });
+            if lk.as_ref().is_some_and(|l| !l.get("ownWrites").truthy() && l.get("now").is_null()) { s.ext_baseline = None; }
+        }
+        let first_seq = s.events.front().map(|e| e.seq).unwrap_or(s.seq + 1);
+        // only the phone's forms leave the bridge
+        let for_phone = |it: &mut dyn Iterator<Item = &LogEntry>| -> Vec<Ev> { it.map(|e| Ev { seq: e.seq, update: (*e.phone).clone() }).collect() };
+        let epoch = params.get("epoch").as_str().unwrap_or("");
+        let mut events = None;
+        if !epoch.is_empty() && epoch == s.epoch && since >= first_seq as f64 - 1.0 && since <= s.seq as f64 {
+            let missed = fit_snapshot(for_phone(&mut s.events.iter().filter(|e| e.seq as f64 > since)), SNAPSHOT_BUDGET, FitOpts { shed: false, ..Default::default() });
+            // a catch-up never leaves a hole: if some of it would not fit, the phone starts over from a snapshot
+            if !is_truncation_marker(missed.first()) { events = Some(missed); }
+        }
+        let reset = events.is_none();
+        let events = match events {
+            Some(e) => e,
+            None => fit_snapshot(compact_events(for_phone(&mut s.events.iter())), SNAPSHOT_BUDGET, FitOpts { trimmed: s.trimmed, ..Default::default() }),
+        };
+        if let Some(c) = client { s.subscribe(c); }
+        s.last_active = rt::now_ms();
+        let s = st.sessions.get(&sid).unwrap();
+        let out = obj! {
+            "sessionId" => sid.as_str(), "cwd" => s.cwd.clone(), "epoch" => s.epoch.as_str(), "lastSeq" => s.seq, "reset" => reset,
+            "events" => Value::Array(events.iter().map(Ev::to_value).collect()),
+            "running" => s.running, "subagents" => subagents, "lastStopReason" => s.last_stop_reason.clone(),
+            "turnStartedAt" => if busy(&st, s) && s.turn_start > 0 { Value::from(s.turn_start) } else { Value::Null },
+            "configOptions" => s.config_options.clone(), "modes" => s.modes.clone(), "title" => s.title.clone(), "autoApprove" => s.auto_approve,
+            "phoneUse" => self.phone.has(&sid),
+            "extensions" => self.extensions.as_ref().map(|e| Value::from(e.names(&self.id, &sid))).unwrap_or(Value::Array(vec![])),
+            "queue" => s.queue_summary(),
+            "availableCommands" => s.commands.clone(),
+            "pending" => pending,
+            "_dbg" => obj! { "hubIn" => dbg_in, "lock" => dbg_lock - dbg_in, "load" => dbg_load - dbg_lock, "events" => events.len(), "hubOut" => rt::now_ms() },
+        };
+        drop(st);
+        // what turns up is handled as the sweep does: released and, if busy elsewhere, session_locked to the phones
+        if sweep { let h = self.clone(); rt::spawn("sweep", move || { let _ = h.sweep_locks(); }); }
+        Ok(out)
+    }
+}
+
+/// String(v ?? '')
+fn str_of(v: &Value) -> String { if v.is_null() { String::new() } else { v.to_js_string() } }
