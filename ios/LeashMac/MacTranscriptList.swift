@@ -116,8 +116,6 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     private(set) var pinned = true
     /// The first scroll to the end has happened (needs a laid-out, sized scroll view).
     private var positioned = false
-    /// An animated scroll of ours is running: bounds changes until then aren't the person scrolling.
-    private var animatingUntil = Date.distantPast
     private var pendingHeights: [AnyHashable: CGFloat] = [:]
     private var heightFlushScheduled = false
     private var remeasureScheduled = false
@@ -175,6 +173,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     }
 
     func teardown() {
+        stopFollowing()   // the display link holds this coordinator
         NotificationCenter.default.removeObserver(self)
         scrollView?.onWillUserScroll = nil
         scrollView?.onDidUserScroll = nil
@@ -336,7 +335,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         }
         guard positioned else { return }
         if pinned {
-            scrollToEnd(animated: true, duration: 0.18)
+            scrollToEnd(animated: true)
         } else {
             restoreAnchor(anchor)
         }
@@ -394,7 +393,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let old = scroll.contentInsets
         guard abs(old.top - insets.top) >= 0.5 || abs(old.bottom - insets.bottom) >= 0.5 else { return }
         scroll.contentInsets = NSEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
-        if positioned && pinned { scrollToEnd(animated: true, duration: 0.2) }
+        if positioned && pinned { scrollToEnd(animated: true) }
     }
 
     // MARK: scrolling
@@ -418,36 +417,86 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         scrollToEnd(animated: true)
     }
 
-    private func scrollToEnd(animated: Bool, duration: TimeInterval = 0.32) {
+    /// Where following the end puts the clip view's origin.
+    private var endY: CGFloat {
+        guard let scroll = scrollView else { return 0 }
+        return max(-scroll.contentInsets.top, contentHeight + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
+    }
+
+    /// Animated: the end follower takes over, or keeps going if it already is; otherwise a jump.
+    private func scrollToEnd(animated: Bool) {
         guard let scroll = scrollView else { return }
         let clip = scroll.contentView
-        let y = max(-scroll.contentInsets.top, contentHeight + scroll.contentInsets.bottom - clip.bounds.height)
-        let target = NSPoint(x: clip.bounds.origin.x, y: y)
-        guard abs(clip.bounds.origin.y - y) >= 0.5 else { return }
+        let y = endY
         if animated && positioned && !Platform.reduceMotion {
-            ScrollDebug.log("mac scrollToEnd animated from=\(clip.bounds.origin.y) to=\(y) d=\(duration) table=\(tableView?.frame.height ?? -1) content=\(contentHeight) clip=\(clip.bounds.height)")
-            animatingUntil = Date().addingTimeInterval(duration + 0.05)
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = duration
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.9, 0.3, 1)
-                ctx.allowsImplicitAnimation = true
-                clip.animator().setBoundsOrigin(target)
-            }
+            // already gliding: it reads the new end every frame, so the motion bends instead of restarting
+            guard follower == nil, abs(clip.bounds.origin.y - y) >= 0.5 else { return }
+            ScrollDebug.log("mac follow from=\(clip.bounds.origin.y) to=\(y) table=\(tableView?.frame.height ?? -1) content=\(contentHeight) clip=\(clip.bounds.height)")
+            startFollowing()
         } else {
+            stopFollowing()
+            guard abs(clip.bounds.origin.y - y) >= 0.5 else { return }
             ScrollDebug.log("mac scrollToEnd jump from=\(clip.bounds.origin.y) to=\(y) table=\(tableView?.frame.height ?? -1) content=\(contentHeight) clip=\(clip.bounds.height)")
-            stopAnimation()
-            clip.setBoundsOrigin(target)
+            setOrigin(y)
         }
+    }
+
+    private func setOrigin(_ y: CGFloat) {
+        guard let scroll = scrollView else { return }
+        let clip = scroll.contentView
+        clip.setBoundsOrigin(NSPoint(x: clip.bounds.origin.x, y: y))
         scroll.reflectScrolledClipView(clip)
     }
 
-    private func stopAnimation() {
-        guard Date() < animatingUntil, let clip = scrollView?.contentView else { return }
-        animatingUntil = .distantPast
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0
-            clip.animator().setBoundsOrigin(clip.bounds.origin)
+    // MARK: end follower
+
+    // A critically damped spring pulling the clip view toward the end, stepped on the display link. The end is re-read
+    // every frame, so a row arriving or growing mid-glide (the echo's live row right after a send, streamed text)
+    // carries the motion on at its current speed. Chained NSAnimationContext scrolls each eased out to rest and
+    // started again from zero: slide, stop, slide.
+    private var follower: CADisplayLink?
+    private var followY: CGFloat = 0
+    private var followVelocity: CGFloat = 0
+    private var followLastStamp: CFTimeInterval = 0
+    /// Spring stiffness (rad/s): a jump of any size settles in about 0.4 s, without overshoot.
+    private static let followOmega: CGFloat = 12
+
+    private func startFollowing() {
+        guard let scroll = scrollView else { return }
+        followY = scroll.contentView.bounds.origin.y
+        followVelocity = 0
+        followLastStamp = 0
+        let link = scroll.displayLink(target: self, selector: #selector(followStep(_:)))
+        link.add(to: .main, forMode: .common)
+        follower = link
+    }
+
+    private func stopFollowing() {
+        follower?.invalidate()
+        follower = nil
+        followVelocity = 0
+    }
+
+    @objc private func followStep(_ link: CADisplayLink) {
+        guard let scroll = scrollView, pinned else { stopFollowing(); return }
+        // something else moved the clip view (a jump, a clamp after the content shrank): go on from there
+        let current = scroll.contentView.bounds.origin.y
+        if abs(current - followY) >= 1 { followY = current }
+        let dt = CGFloat(followLastStamp == 0 ? 1.0 / 120 : min(max(link.timestamp - followLastStamp, 1.0 / 240), 1.0 / 30))
+        followLastStamp = link.timestamp
+        let target = endY
+        let omega = Self.followOmega
+        let before = target - followY
+        followVelocity += (omega * omega * before - 2 * omega * followVelocity) * dt
+        followY += followVelocity * dt
+        let after = target - followY
+        // arrived, or stepped past the end (the clip view would clamp there anyway)
+        if (abs(after) < 0.5 && abs(followVelocity) < 8) || (before != 0 && (before > 0) != (after > 0)) {
+            setOrigin(target)
+            stopFollowing()
+            return
         }
+        setOrigin(followY)
     }
 
     /// The first row at the top of the visible area and how far its top sits from there.
@@ -465,7 +514,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let clip = scroll.contentView
         let y = table.rect(ofRow: i).minY - anchor.offset - scroll.contentInsets.top
         guard abs(clip.bounds.origin.y - y) >= 0.5 else { return }
-        stopAnimation()
+        stopFollowing()
         clip.setBoundsOrigin(NSPoint(x: clip.bounds.origin.x, y: y))
         scroll.reflectScrolledClipView(clip)
     }
@@ -477,14 +526,14 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         publishPinned(value)
     }
 
-    private func userWillScroll() { stopAnimation() }
+    private func userWillScroll() { stopFollowing() }
 
     private func userDidScroll() { setPinned(distanceToEnd <= Self.repinDistance) }
 
     @objc private func liveScrolled(_ note: Notification) { setPinned(distanceToEnd <= Self.repinDistance) }
 
     @objc private func boundsChanged(_ note: Notification) {
-        // our own animation moving the clip view, or a jump we made: nothing for pinning to learn
-        guard Date() >= animatingUntil else { return }
+        // the follower or a jump of ours moving the clip view: nothing for pinning to learn (a person's scroll comes
+        // through scrollWheel and live scrolling)
     }
 }
