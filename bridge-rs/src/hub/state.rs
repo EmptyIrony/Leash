@@ -1,0 +1,214 @@
+//! What a hub keeps: its sessions with their logs, subagents, permission requests waiting on a phone.
+
+use crate::acp::{AcpProcess, RpcResult};
+use crate::client::ClientRef;
+use crate::json::Value;
+use crate::rt::{self, Deferred, TimerId};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+
+/// A Map that keeps insertion order (JS Map), with a hash index.
+#[derive(Clone)]
+pub struct OMap<V> { keys: Vec<String>, map: HashMap<String, V> }
+
+impl<V> Default for OMap<V> { fn default() -> Self { OMap { keys: Vec::new(), map: HashMap::new() } } }
+
+impl<V> OMap<V> {
+    pub fn get(&self, k: &str) -> Option<&V> { self.map.get(k) }
+    pub fn get_mut(&mut self, k: &str) -> Option<&mut V> { self.map.get_mut(k) }
+    pub fn has(&self, k: &str) -> bool { self.map.contains_key(k) }
+    pub fn insert(&mut self, k: String, v: V) { if self.map.insert(k.clone(), v).is_none() { self.keys.push(k); } }
+    pub fn remove(&mut self, k: &str) -> Option<V> {
+        let v = self.map.remove(k)?;
+        self.keys.retain(|x| x != k);
+        Some(v)
+    }
+    pub fn keys(&self) -> Vec<String> { self.keys.clone() }
+    pub fn values(&self) -> impl Iterator<Item = &V> { self.keys.iter().map(move |k| &self.map[k]) }
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &V)> { self.keys.iter().map(move |k| (k, &self.map[k])) }
+    pub fn len(&self) -> usize { self.keys.len() }
+    pub fn is_empty(&self) -> bool { self.keys.is_empty() }
+    pub fn clear(&mut self) { self.keys.clear(); self.map.clear(); }
+    pub fn retain(&mut self, mut f: impl FnMut(&str, &V) -> bool) {
+        let map = &mut self.map;
+        self.keys.retain(|k| { let keep = f(k, &map[k]); if !keep { map.remove(k); } keep });
+    }
+}
+
+pub struct LogEntry { pub seq: u64, pub update: Arc<Value>, pub phone: Arc<Value>, pub refs: Vec<String> }
+
+pub struct MediaItem { pub mime_type: String, pub data: Arc<String>, pub uses: usize }
+
+#[derive(Clone)]
+pub struct QueueItem {
+    pub id: String,
+    pub blocks: Vec<Value>,
+    pub text: String,
+    pub image_count: usize,
+    pub file_count: usize,
+    pub echo_text: String,
+    pub client_id: Value,
+    pub at: u64,
+    pub echoed: bool,
+}
+
+impl QueueItem {
+    pub fn summary(&self) -> Value {
+        obj! { "id" => self.id.as_str(), "text" => self.text.as_str(), "imageCount" => self.image_count, "fileCount" => self.file_count, "clientId" => self.client_id.clone(), "at" => self.at }
+    }
+}
+
+#[derive(Clone)]
+pub struct Unlisted { pub at: String, pub title: Value, pub prompted: bool }
+
+pub struct Session {
+    pub session_id: String,
+    pub cwd: Option<String>,
+    pub epoch: String,
+    pub events: VecDeque<LogEntry>,
+    pub media: HashMap<String, MediaItem>,
+    pub seq: u64,
+    pub trimmed: bool,
+    pub loaded: bool,
+    pub loading: Option<Deferred<RpcResult<()>>>,
+    pub running: bool,
+    pub last_stop_reason: Option<String>,
+    pub config_options: Value,
+    pub modes: Value,
+    pub chosen_mode: Option<String>,
+    pub title: Value,
+    pub updated_at: Value,
+    pub unlisted: Option<Unlisted>,
+    pub synth_user_text: String,
+    pub auto_approve: bool,
+    pub queue: Vec<QueueItem>,
+    pub flush_after_cancel: bool,
+    pub hold_queue: bool,
+    pub turn_start: u64,
+    pub turn_first_output: u64,
+    pub subscribers: Vec<ClientRef>,
+    pub commands: Option<Value>,
+    pub last_active: u64,
+    pub ext_baseline: Option<f64>,
+    pub released_elsewhere: bool,
+    pub end_pending: bool,
+    pub turn_ended_at: Option<u64>,
+    pub inflight: i64,
+    pub turn_seq: u64,
+    pub shell_context: Vec<String>,
+    pub shell_running: bool,
+    pub end_noticed_at: Option<u64>,
+}
+
+impl Session {
+    pub fn new(session_id: &str, cwd: Option<String>) -> Self {
+        Session {
+            session_id: session_id.to_string(), cwd, epoch: rt_epoch(), events: VecDeque::new(), media: HashMap::new(), seq: 0,
+            trimmed: false, loaded: false, loading: None, running: false, last_stop_reason: None, config_options: Value::Null,
+            modes: Value::Null, chosen_mode: None, title: Value::Null, updated_at: Value::Null, unlisted: None,
+            synth_user_text: String::new(), auto_approve: false, queue: Vec::new(), flush_after_cancel: false, hold_queue: false,
+            turn_start: 0, turn_first_output: 0, subscribers: Vec::new(), commands: None, last_active: 0, ext_baseline: None,
+            released_elsewhere: false, end_pending: false, turn_ended_at: None, inflight: 0, turn_seq: 0, shell_context: Vec::new(),
+            shell_running: false, end_noticed_at: None,
+        }
+    }
+    pub fn reset_for_reload(&mut self) {
+        self.epoch = rt_epoch();
+        self.events.clear();
+        self.media.clear();
+        self.seq = 0;
+        self.trimmed = false;
+    }
+    pub fn subscribe(&mut self, c: &ClientRef) {
+        if !self.subscribers.iter().any(|x| Arc::ptr_eq(x, c)) { self.subscribers.push(c.clone()); }
+        c.subs.lock().unwrap().insert(self.session_id.clone());
+    }
+    pub fn unsubscribe(&mut self, c: &ClientRef) { self.subscribers.retain(|x| !Arc::ptr_eq(x, c)); }
+    pub fn queue_summary(&self) -> Value { Value::Array(self.queue.iter().map(QueueItem::summary).collect()) }
+    pub fn view(&self) -> SessionView {
+        SessionView {
+            session_id: self.session_id.clone(), cwd: self.cwd.clone(), running: self.running, last_stop_reason: self.last_stop_reason.clone(),
+            turn_start: self.turn_start, turn_ended_at: self.turn_ended_at, end_noticed_at: self.end_noticed_at, turn_seq: self.turn_seq,
+            title: self.title.clone(),
+        }
+    }
+}
+
+fn rt_epoch() -> String { crate::crypto::random_hex(6) }
+
+/// A session as hub events carry it (the fields team.rs and notify.rs read, at the moment of the event).
+#[derive(Clone, Debug)]
+pub struct SessionView {
+    pub session_id: String,
+    pub cwd: Option<String>,
+    pub running: bool,
+    pub last_stop_reason: Option<String>,
+    pub turn_start: u64,
+    pub turn_ended_at: Option<u64>,
+    pub end_noticed_at: Option<u64>,
+    pub turn_seq: u64,
+    pub title: Value,
+}
+
+/// A subagent session the agent announced (or the bridge made up from agy's invoke_subagent).
+#[derive(Clone)]
+pub struct Child {
+    pub root: String,
+    pub parent: String,
+    pub title: Value,
+    pub description: Value,
+    pub state: Value,
+    pub live: bool,
+    pub synthetic: bool,
+    pub tool_call_id: Value,
+    pub modeled: bool,
+    pub prompted: bool,
+    pub replied: bool,
+}
+
+#[derive(Clone)]
+pub struct Pending {
+    pub key: String,
+    pub rpc_id: Value,
+    pub method: String,
+    pub params: Value,
+    pub session_id: String,
+    pub subagent: Value,
+    pub created_at: u64,
+    pub noticed_at: Option<u64>,
+}
+
+pub struct LocksCache { pub at: u64, pub value: Value }
+
+pub struct State {
+    pub agent: Option<AcpProcess>,
+    /// which start of the agent `agent` is (exit events of an older one are ignored)
+    pub agent_gen: u64,
+    pub agent_state: &'static str,
+    pub agent_info: Value,
+    pub agent_error: Value,
+    pub agent_command: String,
+    pub agent_args: Vec<String>,
+    pub agent_env: crate::platform::Env,
+    pub unavailable: Option<String>,
+    pub restart_delay: u64,
+    pub restart_timer: Option<TimerId>,
+    pub stopping: bool,
+    pub steering_broken: bool,
+    pub native_subagents: bool,
+    pub stderr_tail: VecDeque<String>,
+    pub sessions: OMap<Session>,
+    pub pending: OMap<Pending>,
+    pub next_key: u64,
+    pub known_cwds: OMap<String>,
+    pub children: OMap<Child>,
+    pub synth_tool_children: OMap<String>,
+    pub synth_kill_all_tools: HashSet<String>,
+    pub mcp_calls: HashMap<String, rt::Cancel>,
+    pub locks_cache: Option<LocksCache>,
+    pub locks_inflight: Option<Deferred<Value>>,
+    pub lock_own_writes: bool,
+    pub locked_notified: OMap<String>,
+    /// hub events to hand to listeners once the lock is let go
+    pub outbox: Vec<super::HubEvent>,
+}

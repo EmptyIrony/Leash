@@ -6,6 +6,7 @@ pub mod platform;
 pub mod acp;
 pub mod media;
 pub mod text;
+pub mod client;
 pub mod hub;
 #[cfg(test)]
 pub mod golden;

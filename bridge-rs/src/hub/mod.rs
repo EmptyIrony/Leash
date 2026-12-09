@@ -1,2 +1,383 @@
+//! The hub owns one agent process (`agy acp`, claude-agent-acp, codex-acp), keeps each session's event log and fans
+//! everything out to the connected phones. hub.mjs in one struct, split by concern:
+//!
+//! - state.rs: what is kept (sessions, logs, subagents, pending requests)
+//! - agent.rs: starting, restarting and stopping the agent; the helper process
+//! - log.rs: recording updates, trimming, bridge/media
+//! - subagents.rs: child sessions, and the ones made up from agy's invoke_subagent
+//! - inbound.rs: what the agent sends (notifications, permission and MCP requests)
+//! - locks.rs: "open elsewhere" locks and idle closing
+//! - sessions.rs: session/new, load, list and attach
+//! - turns.rs: prompts, steering, the queue
+//! - extras.rs: "!" shell, /btw, uploads, browsing and reading files
+//! - calls.rs: the phone's calls, dispatched
+//!
+//! Concurrency: the state sits behind one mutex that is never held across a blocking call (the agent, the helper);
+//! work that waits runs on the caller's thread with the lock let go, and listeners run once it is.
+
 pub mod util;
 pub mod snapshot;
+pub mod state;
+mod agent;
+mod log;
+mod subagents;
+mod inbound;
+mod locks;
+mod sessions;
+mod turns;
+mod extras;
+mod calls;
+
+pub use state::SessionView;
+use crate::acp::{RpcError, RpcResult};
+use crate::client::{ClientRef, Clients};
+use crate::json::Value;
+use crate::platform::{self, Env};
+use crate::rt::{self, Cancel, TimerId};
+use state::*;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+
+pub const BRIDGE_VERSION: &str = "0.1.0";
+pub const BRIDGE_PROTOCOL: u32 = 1;
+/// Phone attachments (base64 grows them by 4/3; the bridge accepts frames up to 48 MiB).
+pub const MAX_UPLOAD: usize = 25 * 1024 * 1024;
+
+pub type LogFn = Arc<dyn Fn(String) + Send + Sync>;
+pub type LocksFn = Arc<dyn Fn() -> RpcResult<Value> + Send + Sync>;
+/// recheck(): the agent's command, now found: {command, args?, env?}
+pub type RecheckFn = Arc<dyn Fn() -> Option<Value> + Send + Sync>;
+
+/// The user's extensions (extensions.rs; the code itself runs in the Node sidecar).
+pub trait ExtensionsApi: Send + Sync {
+    fn size(&self) -> usize;
+    /// {mcpServers, prompts, ids, names} for a conversation being created, or null
+    fn declare(&self, args: Value) -> RpcResult<Value>;
+    /// the same for one being loaded (args has sessionId)
+    fn declarations(&self, args: Value) -> RpcResult<Value>;
+    fn bind(&self, ids: &Value, session_id: &str);
+    fn drop_ids(&self, ids: &Value);
+    fn retire(&self, hub_id: &str, session_id: &str, keep: &Value);
+    fn serves(&self, hub_id: &str, session_id: &str, name: &str) -> bool;
+    fn names(&self, hub_id: &str, session_id: &str) -> Vec<String>;
+    fn owns(&self, server_id: &str) -> bool;
+    fn handle(&self, hub_id: &str, params: Value, cancel: Cancel) -> RpcResult;
+}
+
+/// "Phone Use": the MCP server that operates the iPhone a conversation is shown on (phone.rs).
+pub trait PhoneApi: Send + Sync {
+    fn declare(&self) -> Value;
+    fn bind(&self, server_id: &str, session_id: &str);
+    fn drop_server(&self, server_id: &str);
+    fn has(&self, session_id: &str) -> bool;
+    fn declarations(&self, session_id: &str) -> Vec<Value>;
+    fn handle(&self, params: Value, cancel: Cancel) -> RpcResult;
+}
+
+/// What the phone needs to make a PhoneApi for this hub.
+pub struct PhoneCtx { pub clients: Clients, pub state_file: Option<String>, pub version: &'static str, pub log: LogFn }
+pub type PhoneFactory = Arc<dyn Fn(PhoneCtx) -> Arc<dyn PhoneApi> + Send + Sync>;
+
+/// A quota poller (quota.rs).
+pub trait QuotaApi: Send + Sync {
+    fn latest(&self) -> Value;
+    fn refresh(&self, max_age_ms: u64) -> Result<Value, String>;
+    fn set_on_update(&self, f: Box<dyn Fn(Value) + Send + Sync>);
+}
+
+pub enum Locks { Default, Off, With(LocksFn) }
+
+pub struct HubOptions {
+    pub id: String,
+    pub label: String,
+    pub agent_command: String,
+    pub agent_args: Vec<String>,
+    pub agent_cwd: String,
+    pub agent_env: Env,
+    pub log: LogFn,
+    pub max_events: usize,
+    pub home: String,
+    pub session_meta: Option<Value>,
+    pub helper: Option<Vec<String>>,
+    pub max_listed: usize,
+    pub list_per_cwd: bool,
+    pub idle_close_ms: u64,
+    pub locks: Locks,
+    pub locks_max_age_ms: u64,
+    pub lock_sweep_ms: u64,
+    pub turbo: Option<bool>,
+    pub btw: Option<bool>,
+    pub unavailable: Option<String>,
+    pub recheck: Option<RecheckFn>,
+    pub state_dir: Option<String>,
+    pub extensions: Option<Arc<dyn ExtensionsApi>>,
+    pub prompt_via: Option<String>,
+    pub default_mode: Option<String>,
+    pub remote: Option<bool>,
+    pub phone: Option<PhoneFactory>,
+    /// the helper run on this computer: [node, .../remote/helper.mjs]
+    pub local_helper: Vec<String>,
+}
+
+impl Default for HubOptions {
+    fn default() -> Self {
+        let home = platform::home_dir();
+        HubOptions {
+            id: "agy".into(), label: "Antigravity".into(), agent_command: String::new(), agent_args: vec!["acp".into()],
+            agent_cwd: home.clone(), agent_env: platform::process_env(), log: Arc::new(|s| println!("{}", s)), max_events: 10000,
+            home, session_meta: None, helper: None, max_listed: 0, list_per_cwd: false, idle_close_ms: 20 * 60 * 1000,
+            locks: Locks::Default, locks_max_age_ms: 3000, lock_sweep_ms: 15000, turbo: None, btw: None, unavailable: None,
+            recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, remote: None, phone: None,
+            local_helper: vec!["node".into(), "helper.mjs".into()],
+        }
+    }
+}
+
+/// What a hub tells the rest of the bridge (EventEmitter events of hub.mjs).
+#[derive(Clone, Debug)]
+pub enum HubEvent {
+    /// a turn ended (its prompt returned and its last subagent finished)
+    TurnEnd(SessionView),
+    /// a turn's state changed (the Team board shows who works)
+    Turn(SessionView),
+    Created(SessionView),
+    /// a permission or elicitation request waits on a phone: {key, method, sessionId, params, ...}
+    Attention(Value),
+}
+
+pub type Listener = Arc<dyn Fn(&HubEvent) + Send + Sync>;
+
+pub struct Core {
+    pub id: String,
+    pub label: String,
+    pub home: String,
+    pub agent_cwd: String,
+    pub max_events: usize,
+    pub session_meta: Option<Value>,
+    pub helper: Option<Vec<String>>,
+    pub local_helper: Vec<String>,
+    pub max_listed: usize,
+    pub list_per_cwd: bool,
+    pub idle_close_ms: u64,
+    pub locks_max_age_ms: u64,
+    pub lock_reuse_ms: u64,
+    pub default_mode: Option<String>,
+    pub turbo: bool,
+    pub side_questions: bool,
+    pub cli_list: bool,
+    pub remote: bool,
+    pub prompt_via: Option<String>,
+    pub recheck: Option<RecheckFn>,
+    pub locks_fn: Option<LocksFn>,
+    pub extensions: Option<Arc<dyn ExtensionsApi>>,
+    pub phone: Arc<dyn PhoneApi>,
+    pub quota: Mutex<Option<Arc<dyn QuotaApi>>>,
+    pub clients: Clients,
+    log_fn: LogFn,
+    st: Mutex<State>,
+    listeners: Mutex<Vec<Listener>>,
+    timers: Mutex<Vec<TimerId>>,
+}
+
+/// A hub; clones share it.
+#[derive(Clone)]
+pub struct Hub(Arc<Core>);
+
+impl Deref for Hub { type Target = Core; fn deref(&self) -> &Core { &self.0 } }
+
+/// The locked state. Events queued while it is held go to the listeners when it is let go.
+pub struct Locked<'a> { core: &'a Core, g: Option<MutexGuard<'a, State>> }
+
+impl Deref for Locked<'_> { type Target = State; fn deref(&self) -> &State { self.g.as_ref().unwrap() } }
+impl DerefMut for Locked<'_> { fn deref_mut(&mut self) -> &mut State { self.g.as_mut().unwrap() } }
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        let Some(mut g) = self.g.take() else { return };
+        let events = std::mem::take(&mut g.outbox);
+        drop(g);
+        if events.is_empty() { return; }
+        let ls = self.core.listeners.lock().unwrap().clone();
+        for e in &events { for l in &ls { l(e); } }
+    }
+}
+
+struct NoPhone;
+impl PhoneApi for NoPhone {
+    fn declare(&self) -> Value { obj! { "type" => "acp", "name" => "phone", "serverId" => crate::crypto::uuid() } }
+    fn bind(&self, _: &str, _: &str) {}
+    fn drop_server(&self, _: &str) {}
+    fn has(&self, _: &str) -> bool { false }
+    fn declarations(&self, _: &str) -> Vec<Value> { Vec::new() }
+    fn handle(&self, _: Value, _: Cancel) -> RpcResult { Err(RpcError::new(-32601, "phone use is not available")) }
+}
+
+impl Core {
+    pub fn log(&self, s: impl AsRef<str>) { (self.log_fn)(format!("[{}] {}", self.id, s.as_ref())) }
+    pub fn lock(&self) -> Locked<'_> { Locked { core: self, g: Some(self.st.lock().unwrap()) } }
+
+    /// Send to every client (hub.broadcast: agentId added).
+    pub fn broadcast(&self, msg: Value) {
+        let mut m = msg;
+        m.set("agentId", self.id.as_str());
+        self.clients.send_all(&m);
+    }
+
+    pub fn quota(&self) -> Option<Arc<dyn QuotaApi>> { self.quota.lock().unwrap().clone() }
+    fn quota_latest(&self) -> Value { self.quota().map(|q| q.latest()).unwrap_or(Value::Null) }
+
+    pub fn phone_use(st: &State) -> bool { st.agent_info.at(&["agentCapabilities", "mcpCapabilities", "acp"]).truthy() }
+    pub fn steers(st: &State) -> bool { st.agent_info.at(&["_meta", "steering", "supported"]).truthy() && !st.steering_broken }
+    pub fn caps(st: &State) -> &Value { st.agent_info.get("agentCapabilities") }
+}
+
+impl Hub {
+    pub fn new(o: HubOptions) -> Hub {
+        let lock_reuse_ms = if o.locks_max_age_ms > 0 && o.lock_sweep_ms > 0 { o.locks_max_age_ms.max(o.lock_sweep_ms + 5000) } else { o.locks_max_age_ms };
+        let has_helper = o.helper.is_some();
+        let clients = Clients::new();
+        let id = o.id.clone();
+        let log_fn = o.log.clone();
+        let hub_log: LogFn = { let l = o.log.clone(); let id = id.clone(); Arc::new(move |s| l(format!("[{}] {}", id, s))) };
+        let phone: Arc<dyn PhoneApi> = match &o.phone {
+            Some(f) => f(PhoneCtx { clients: clients.clone(), state_file: o.state_dir.as_ref().map(|d| platform::join(platform::Platform::current(), &[d, &format!("phone-use-{}.json", id)])), version: BRIDGE_VERSION, log: hub_log }),
+            None => Arc::new(NoPhone),
+        };
+        let idle_close_ms = o.idle_close_ms;
+        let lock_sweep_ms = o.lock_sweep_ms;
+        let core = Arc::new_cyclic(|weak: &Weak<Core>| {
+            // "open elsewhere" locks: on for hubs with a helper (Claude Code) unless turned off
+            let locks_fn: Option<LocksFn> = match o.locks {
+                Locks::Off => None,
+                Locks::With(f) => Some(f),
+                Locks::Default if has_helper => {
+                    let w = weak.clone();
+                    Some(Arc::new(move || match w.upgrade() { Some(c) => Hub(c).run_helper(&["locks".to_string()], 10000, None, None), None => Err(RpcError::internal("hub gone")) }))
+                }
+                Locks::Default => None,
+            };
+            Core {
+                id: o.id, label: o.label, home: o.home, agent_cwd: o.agent_cwd, max_events: o.max_events, session_meta: o.session_meta,
+                helper: o.helper, local_helper: o.local_helper, max_listed: o.max_listed, list_per_cwd: o.list_per_cwd, idle_close_ms,
+                locks_max_age_ms: o.locks_max_age_ms, lock_reuse_ms, default_mode: o.default_mode,
+                turbo: o.turbo.unwrap_or(!has_helper), side_questions: o.btw.unwrap_or(has_helper), cli_list: has_helper,
+                remote: o.remote.unwrap_or(has_helper), prompt_via: o.prompt_via, recheck: o.recheck, locks_fn,
+                extensions: o.extensions.filter(|e| e.size() > 0), phone, quota: Mutex::new(None), clients, log_fn,
+                st: Mutex::new(State {
+                    agent: None, agent_gen: 0, agent_state: "down", agent_info: Value::Null, agent_error: Value::Null, agent_command: o.agent_command,
+                    agent_args: o.agent_args, agent_env: o.agent_env, unavailable: o.unavailable, restart_delay: 1000, restart_timer: None,
+                    stopping: false, steering_broken: false, native_subagents: false, stderr_tail: VecDeque::new(), sessions: OMap::default(),
+                    pending: OMap::default(), next_key: 1, known_cwds: OMap::default(), children: OMap::default(),
+                    synth_tool_children: OMap::default(), synth_kill_all_tools: HashSet::new(), mcp_calls: HashMap::new(),
+                    locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
+                }),
+                listeners: Mutex::new(Vec::new()),
+                timers: Mutex::new(Vec::new()),
+            }
+        });
+        let hub = Hub(core);
+        // Claude deletes its session file on a clean exit, so a desktop visit can leave no trace: watch loaded sessions.
+        if hub.locks_fn.is_some() && lock_sweep_ms > 0 {
+            let w = hub.weak();
+            let t = rt::set_interval(lock_sweep_ms, move || { if let Some(c) = w.upgrade() { let _ = Hub(c).sweep_locks(); } });
+            hub.timers.lock().unwrap().push(t);
+        }
+        // Close sessions nobody is watching (each loaded Claude session is a live `claude` process).
+        if idle_close_ms > 0 {
+            let w = hub.weak();
+            let t = rt::set_interval(idle_close_ms.min(60000), move || { if let Some(c) = w.upgrade() { Hub(c).close_idle_sessions(rt::now_ms()); } });
+            hub.timers.lock().unwrap().push(t);
+        }
+        hub
+    }
+
+    pub fn same(&self, o: &Hub) -> bool { Arc::ptr_eq(&self.0, &o.0) }
+    pub(crate) fn weak(&self) -> Weak<Core> { Arc::downgrade(&self.0) }
+    pub(crate) fn from_weak(w: &Weak<Core>) -> Option<Hub> { w.upgrade().map(Hub) }
+
+    pub fn on(&self, l: Listener) { self.listeners.lock().unwrap().push(l); }
+
+    pub fn attach_quota(&self, poller: Arc<dyn QuotaApi>) {
+        let w = self.weak();
+        poller.set_on_update(Box::new(move |q| { if let Some(c) = w.upgrade() { c.broadcast(obj! { "op" => "quota", "quota" => q }); } }));
+        *self.quota.lock().unwrap() = Some(poller);
+    }
+
+    // ------------------------------------------------------------ clients
+
+    /// Standalone use (tests / single agent): own client registry + 'ready'. With a Router, use attach_client.
+    pub fn add_client(&self, c: &ClientRef) {
+        self.clients.add(c);
+        let mut ready = obj! { "op" => "ready" };
+        if let Some(m) = self.info().as_object() { ready.obj_mut().extend(m); }
+        c.send(ready);
+    }
+
+    pub fn attach_client(&self, c: &ClientRef) { self.clients.add(c); }
+
+    pub fn remove_client(&self, c: &ClientRef) {
+        self.clients.remove(c);
+        let subs: Vec<String> = c.subs.lock().unwrap().iter().cloned().collect();
+        let mut st = self.lock();
+        for sid in subs {
+            if let Some(s) = st.sessions.get_mut(&sid) { s.unsubscribe(c); s.last_active = rt::now_ms(); }
+        }
+    }
+
+    pub fn agent_state(&self) -> &'static str { self.lock().agent_state }
+    pub fn is_unavailable(&self) -> bool { self.lock().unavailable.is_some() }
+
+    pub fn agent_summary(&self) -> Value {
+        let st = self.lock();
+        obj! {
+            "id" => self.id.as_str(), "label" => self.label.as_str(), "state" => st.agent_state, "error" => st.agent_error.clone(),
+            "info" => st.agent_info.clone(), "home" => self.home.as_str(), "steering" => Core::steers(&st), "turbo" => self.turbo,
+            "btw" => self.side_questions, "cliList" => self.cli_list, "phoneUse" => Core::phone_use(&st), "quota" => self.quota_latest(),
+        }
+    }
+
+    pub fn info(&self) -> Value {
+        let st = self.lock();
+        let running: Vec<Value> = st.sessions.values().filter(|s| busy(&st, s)).map(|s| Value::from(s.session_id.as_str())).collect();
+        obj! {
+            "bridge" => obj! { "version" => BRIDGE_VERSION, "protocol" => BRIDGE_PROTOCOL, "hostname" => platform::hostname(), "home" => self.home.as_str(), "platform" => platform::Platform::node_name() },
+            "agent" => obj! { "state" => st.agent_state, "error" => st.agent_error.clone(), "info" => st.agent_info.clone() },
+            "pending" => Value::Array(st.pending.values().map(|p| self.pending_msg(p)).collect()),
+            "running" => running,
+            "quota" => self.quota_latest(),
+        }
+    }
+
+    /// The phone's form of a waiting permission / elicitation request.
+    pub fn pending_msg(&self, p: &Pending) -> Value {
+        obj! { "op" => "request", "agentId" => self.id.as_str(), "key" => p.key.as_str(), "method" => p.method.as_str(), "sessionId" => p.session_id.as_str(),
+            "subagent" => p.subagent.clone(), "params" => p.params.clone(), "createdAt" => p.created_at }
+    }
+
+    pub fn pending_msgs(&self) -> Vec<Value> { let st = self.lock(); st.pending.values().map(|p| self.pending_msg(p)).collect() }
+    /// None: no longer waiting; Some(noticed_at)
+    pub fn pending_noticed(&self, key: &str) -> Option<Option<u64>> { self.lock().pending.get(key).map(|p| p.noticed_at) }
+
+    pub fn owns_session(&self, id: &str) -> bool { let st = self.lock(); st.sessions.has(id) || st.known_cwds.has(id) }
+    pub fn session_view(&self, id: &str) -> Option<SessionView> { self.lock().sessions.get(id).map(Session::view) }
+
+    /// The log after `seq`, as recorded (team.rs reads a turn's output).
+    pub fn events_after(&self, id: &str, seq: u64) -> Vec<(u64, Arc<Value>)> {
+        let st = self.lock();
+        st.sessions.get(id).map(|s| s.events.iter().filter(|e| e.seq > seq).map(|e| (e.seq, e.update.clone())).collect()).unwrap_or_default()
+    }
+
+    pub fn stderr_tail(&self) -> Vec<String> { self.lock().stderr_tail.iter().cloned().collect() }
+}
+
+/// Subagents of `s` still working. Only ones heard live count: a load's replay can end on a stale "running".
+pub(crate) fn subagents_running(st: &State, sid: &str) -> usize {
+    st.children.values().filter(|c| c.root == sid && c.live && util::child_busy(&c.state)).count()
+}
+
+/// A prompt is in flight, or a subagent it started is still working (background subagents outlive the turn).
+pub(crate) fn busy(st: &State, s: &Session) -> bool { s.running || subagents_running(st, &s.session_id) > 0 }
+pub(crate) fn busy_id(st: &State, sid: &str) -> bool { st.sessions.get(sid).is_some_and(|s| busy(st, s)) }
+#[cfg(test)]
+mod tests;
