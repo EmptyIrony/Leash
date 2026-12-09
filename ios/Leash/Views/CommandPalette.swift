@@ -27,7 +27,11 @@ struct CommandPalette: View {
         .scrollBounceBehavior(.basedOnSize)
         .frame(height: rows * rowHeight)
         .clipShape(.rect(cornerRadius: Theme.Radius.tray))
+        #if os(macOS)
+        .macDockedCard()
+        #else
         .glassEffect(.regular, in: .rect(cornerRadius: Theme.Radius.tray))
+        #endif
     }
 
     private func row(_ c: AgentCommand) -> some View {
@@ -39,7 +43,11 @@ struct CommandPalette: View {
                 }
                 .lineLimit(1)
                 if !c.description.isEmpty {
+                    #if os(macOS)
+                    Text(verbatim: c.description).font(Theme.MacFont.trayDetail).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    #else
                     Text(verbatim: c.description).font(.footnote).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    #endif
                 }
             }
             .padding(.horizontal, 16)

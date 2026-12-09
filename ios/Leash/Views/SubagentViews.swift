@@ -69,13 +69,21 @@ struct SubagentsTray: View {
                     SubagentStepRow(item: a, rootSessionId: rootSessionId).transition(Motion.reveal)
                 }
                 if agents.count > shown {
+                    #if os(macOS)
+                    Text("+\(agents.count - shown) more").font(Theme.MacFont.trayDetail).foregroundStyle(Theme.textSecondary)
+                    #else
                     Text("+\(agents.count - shown) more").font(.footnote).foregroundStyle(Theme.textSecondary)
+                    #endif
                         .padding(.leading, 30).padding(.vertical, 4)
                 }
             }
         }
         .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, 8)
+        #if os(macOS)
+        .macDockedCard()
+        #else
         .glassEffect(.regular, in: .rect(cornerRadius: Theme.Radius.tray))
+        #endif
         .animation(Motion.layout, value: agents.map(\.sessionId))
         .animation(Motion.disclose, value: collapsed)
     }
@@ -83,8 +91,13 @@ struct SubagentsTray: View {
     private var header: some View {
         HStack(spacing: 8) {
             ActivitySpinner(size: 11).frame(width: 16)
+            #if os(macOS)
+            Text("\(agents.count) agents still running").font(Theme.MacFont.trayTitle)
+                .contentTransition(.numericText())
+            #else
             Text("\(agents.count) agents still running").font(.subheadline.weight(.semibold))
                 .contentTransition(.numericText())
+            #endif
             Spacer(minLength: 0)
         }
         .padding(.leading, 6)

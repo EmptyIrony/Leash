@@ -73,7 +73,11 @@ private struct ApprovalRequestBody: View {
                         Text((d.path as NSString).lastPathComponent).font(Theme.mono)
                         Text("+\(t.diffAdds)").foregroundStyle(Theme.success).font(Theme.monoSmall)
                         Text("−\(t.diffDels)").foregroundStyle(Theme.danger).font(Theme.monoSmall)
+                        #if os(macOS)
+                        Text("· View diff").foregroundStyle(Theme.accent).font(Theme.MacFont.trayDetail)
+                        #else
                         Text("· View diff").foregroundStyle(Theme.accent).font(.footnote)
+                        #endif
                     }
                 }
                 .buttonStyle(.pressable(scale: 1))
@@ -171,7 +175,11 @@ private extension View {
     func requestTrayShell(key: String) -> some View {
         padding(14)
             .clipShape(.rect(cornerRadius: Theme.Radius.tray))
+            #if os(macOS)
+            .macDockedCard()
+            #else
             .glassEffect(.regular, in: .rect(cornerRadius: Theme.Radius.tray))
+            #endif
             .animation(Motion.layout, value: key)
     }
 }
@@ -184,9 +192,15 @@ private struct RequestCounter: View {
     var body: some View {
         Group {
             if total > 1 {
+                #if os(macOS)
+                Text("\(index) of \(total)").font(Theme.MacFont.trayDetail.monospacedDigit()).foregroundStyle(Theme.textSecondary)
+                    .contentTransition(.numericText(countsDown: true))
+                    .transition(.opacity)
+                #else
                 Text("\(index) of \(total)").font(.caption.monospacedDigit()).foregroundStyle(Theme.textSecondary)
                     .contentTransition(.numericText(countsDown: true))
                     .transition(.opacity)
+                #endif
             }
         }
         .animation(Motion.quick, value: total)
@@ -197,7 +211,7 @@ private struct RequestCounter: View {
 /// pointer's denser metrics (13 pt body, ~30 pt rows) and dialog buttons at their own width on the trailing edge.
 enum TrayStyle {
     #if os(macOS)
-    static let titleFont = Font.headline
+    static let titleFont = Theme.MacFont.trayTitle
     static let rowMinHeight: CGFloat = 30
     static let rowVerticalPadding: CGFloat = 6
     static let rowHorizontalPadding: CGFloat = 10
@@ -423,7 +437,11 @@ private struct QuestionRequestBody: View {
         VStack(alignment: .leading, spacing: 10) {
             if let msg = spec.message { Text(MarkdownView.inline(msg)).font(.body).fixedSize(horizontal: false, vertical: true) }
             if let url = spec.url {
+                #if os(macOS)
+                Link(destination: url) { Label(url.absoluteString, systemImage: "safari").lineLimit(1).truncationMode(.middle) }.font(Theme.MacFont.trayDetail)
+                #else
                 Link(destination: url) { Label(url.absoluteString, systemImage: "safari").lineLimit(1).truncationMode(.middle) }.font(.footnote)
+                #endif
             } else if spec.fitsTray, let q = spec.questions.first {
                 if case .single(let choices) = q.kind { options(q, choices) }
                 if case .multi(let choices) = q.kind { options(q, choices) }
@@ -556,7 +574,11 @@ struct OptionRow: View {
                     .contentTransition(.symbolEffect(.replace))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(choice.title).font(.body).foregroundStyle(Theme.textPrimary)
+                    #if os(macOS)
+                    if let d = choice.detail, !d.isEmpty { Text(d).font(Theme.MacFont.trayDetail).foregroundStyle(Theme.textSecondary) }
+                    #else
                     if let d = choice.detail, !d.isEmpty { Text(d).font(.footnote).foregroundStyle(Theme.textSecondary) }
+                    #endif
                 }
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
