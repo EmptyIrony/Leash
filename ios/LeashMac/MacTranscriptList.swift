@@ -125,7 +125,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     private var pendingHeights: [AnyHashable: CGFloat] = [:]
     /// Rows far from the end, placed at `estimate` until measured in idle batches (refineStep) or on screen
     /// (reportHeight): opening a long conversation measures only what is near its end.
-    private var estimated: Set<AnyHashable> = []
+    private var estimated: [AnyHashable: CGFloat] = [:]
     private var estimate: CGFloat = 120
     private var refineScheduled = false
     private var lastUserScroll = Date.distantPast
@@ -152,7 +152,10 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         scroll.contentView.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
-        scroll.autohidesScrollers = true
+        // a legacy scroller ("Show scroll bars: Always") appearing once the rows overflow narrowed the clip view and
+        // re-measured every row a moment after opening; kept from the start, the width holds (overlay scrollers take
+        // no width and still fade out on their own)
+        scroll.autohidesScrollers = false
         scroll.horizontalScrollElasticity = .none
         scroll.automaticallyAdjustsContentInsets = false
 
@@ -243,7 +246,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         guard row < ids.count else { return 1 }
         let id = ids[row]
         if let h = heights[id] { return h }
-        if estimated.contains(id) { return estimate }
+        if let e = estimated[id] { return e }
         // not sized yet: a placeholder, measured for real once the first layout gives a width (layoutChanged)
         guard width > 0 else { return 44 }
         let h = measure(row)
@@ -272,7 +275,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         for (i, id) in new.enumerated() { indexOf[id] = i }
         let live = Set(new)
         heights = heights.filter { live.contains($0.key) }
-        estimated.formIntersection(live)
+        estimated = estimated.filter { live.contains($0.key) }
 
         var removed = IndexSet(), inserted = IndexSet()
         for change in new.difference(from: old) {
@@ -345,7 +348,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     /// expanded): applied on the next main-queue turn, outside the layout pass that reported it.
     private func reportHeight(_ reported: CGFloat, for id: AnyHashable) {
         let h = max(1, ceil(reported))
-        guard let known = heights[id] ?? (estimated.contains(id) ? estimate : nil) else { return }
+        guard let known = heights[id] ?? estimated[id] else { return }
         guard abs(known - h) >= 0.5 else { pendingHeights[id] = nil; return }
         pendingHeights[id] = h
         guard !heightFlushScheduled else { return }
@@ -374,7 +377,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             let old = table.rect(ofRow: i)
             if old.maxY <= top + 0.5 || (!pinned && old.minY < top) { delta += h - old.height }
             heights[ids[i]] = h
-            estimated.remove(ids[i])
+            estimated.removeValue(forKey: ids[i])
             changed.insert(i)
         }
         guard !changed.isEmpty else { return }
@@ -392,7 +395,10 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     }
 
     /// Measures the rows near the end now, at most a few screens' worth; the rest wait as estimates.
+    /// Measures the rows near the end now, at most a few screens' worth; the rest wait as estimates: the height a row
+    /// had before (a width change re-measuring, so the content barely moves) or the average of those just measured.
     private func primeHeights() {
+        let previous = heights.merging(estimated) { exact, _ in exact }
         heights.removeAll()
         pendingHeights.removeAll()
         estimated.removeAll()
@@ -408,8 +414,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             i -= 1
         }
         estimate = max(24, total / CGFloat(ids.count - 1 - i))
-        if i >= 0 { for j in 0...i { estimated.insert(ids[j]) } }
-        ScrollDebug.log("mac primed \(ids.count - 1 - i) rows exactly in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(estimated.count) estimated at \(estimate)")
+        if i >= 0 { for j in 0...i { estimated[ids[j]] = previous[ids[j]] ?? estimate } }
+        ScrollDebug.log("mac primed \(ids.count - 1 - i) rows exactly in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(estimated.count) estimated (\(previous.isEmpty ? "average \(Int(estimate))" : "previous heights")) at width \(Int(width))")
     }
 
     private func scheduleRefine(after delay: TimeInterval = 0.03) {
@@ -427,7 +433,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         var batch: [(Int, CGFloat)] = []
         var i = ids.count - 1
         while i >= 0 && batch.count < 4 {
-            if estimated.contains(ids[i]) { batch.append((i, measure(i))) }
+            if estimated[ids[i]] != nil { batch.append((i, measure(i))) }
             i -= 1
         }
         applyHeights(batch)
@@ -496,6 +502,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         if !loaded {
             initialLoad()
         } else if abs(w - measuredWidth) >= 0.5 {
+            ScrollDebug.log("mac width \(Int(measuredWidth)) -> \(Int(w)) liveResize=\(scroll.inLiveResize)")
             if scroll.inLiveResize {
                 // on-screen rows report their new heights themselves; the rest are measured when the resize ends
                 if pinned { scrollToEnd(animated: false) }
