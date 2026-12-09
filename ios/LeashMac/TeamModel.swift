@@ -128,8 +128,8 @@ struct TeamThread: Identifiable, Hashable {
 /// A line of a thread's timeline.
 struct TeamEntry: Identifiable, Hashable {
     enum Kind: Hashable {
-        /// Something you wrote.
-        case you(String)
+        /// Something you wrote, with the files you attached (on the holder's computer) and how many pictures.
+        case you(String, files: [FileRef] = [], imageCount: Int = 0)
         /// Something an agent wrote; work: a summary of what it did meanwhile ("4 min · 6 files"); note: its handoff note.
         case agent(String, text: String, work: String?, note: Bool)
         /// You handed it over (from nil: you gave it out).
@@ -330,21 +330,37 @@ final class TeamModel {
     /// Gives a thread to another agent. If someone holds it, that agent first writes a handoff note (its conversation
     /// rests meanwhile); then the other one picks it up with the note and your question. folder: where the other agent
     /// works, when it is on another computer and the bridge does not know yet (it throws BridgeError.needsFolder).
-    func handOver(_ id: String, to agent: String, question: String, folder: String? = nil, fresh: Bool = false) async throws {
+    /// images (JPEG) and attachments (resource_link blocks from AppModel.upload) go to the other agent with the note.
+    func handOver(_ id: String, to agent: String, question: String, folder: String? = nil, fresh: Bool = false,
+                  images: [Data] = [], attachments: [JSON] = []) async throws {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isSample else { try sampleHandOver(id, to: agent, question: q, folder: folder, fresh: fresh); return }
         var p: [String: JSON] = ["threadId": .string(id), "to": .string(agent), "question": .string(q)]
         if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
         if fresh { p["fresh"] = true }
+        Self.addExtras(&p, images: images, attachments: attachments)
         _ = try await app.teamCall("team/handOver", p)
     }
 
-    /// Something you say in a thread, to whoever holds it.
-    func send(_ text: String, in id: String) async throws {
+    /// Something you say in a thread, to whoever holds it: text, pictures (JPEG) and files already uploaded to its
+    /// computer (resource_link blocks from AppModel.upload).
+    func send(_ text: String, images: [Data] = [], attachments: [JSON] = [], in id: String) async throws {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        guard !isSample else { sampleSend(t, in: id); return }
-        _ = try await app.teamCall("team/send", ["threadId": .string(id), "text": .string(t)])
+        guard !t.isEmpty || !images.isEmpty || !attachments.isEmpty else { return }
+        guard !isSample else {
+            sampleSend(t, files: attachments.compactMap { FileRef(block: $0) }, imageCount: images.count, in: id)
+            return
+        }
+        var p: [String: JSON] = ["threadId": .string(id), "text": .string(t)]
+        Self.addExtras(&p, images: images, attachments: attachments)
+        _ = try await app.teamCall("team/send", p)
+    }
+
+    private static func addExtras(_ p: inout [String: JSON], images: [Data], attachments: [JSON]) {
+        if !images.isEmpty {
+            p["images"] = .array(images.map { .object(["mimeType": "image/jpeg", "data": .string($0.base64EncodedString())]) })
+        }
+        if !attachments.isEmpty { p["attachments"] = .array(attachments) }
     }
 
     /// A new thread: a new conversation of agent's in folder, started with text; or, with sessionId, a conversation
@@ -553,7 +569,9 @@ final class TeamModel {
 
     private static func entryKind(_ e: JSON) -> TeamEntry.Kind? {
         switch e["kind"]?.string {
-        case "you": return .you(e["text"]?.string ?? "")
+        case "you":
+            let files = (e["files"]?.array ?? []).compactMap { FileRef(block: $0) }
+            return .you(e["text"]?.string ?? "", files: files, imageCount: e["images"]?.int ?? 0)
         case "agent":
             guard let a = e["agent"]?.string else { return nil }
             var work: String?
@@ -694,10 +712,10 @@ final class TeamModel {
         }
     }
 
-    private func sampleSend(_ t: String, in id: String) {
+    private func sampleSend(_ t: String, files: [FileRef] = [], imageCount: Int = 0, in id: String) {
         guard let i = index(id), let holder = sample.threads[i].holder else { return }
         withAnimation(Motion.layout) {
-            sample.threads[i].entries.append(entry(.you(t)))
+            sample.threads[i].entries.append(entry(.you(t, files: files, imageCount: imageCount)))
             sample.threads[i].error = nil
             sample.states[holder] = .working
             sample.updatedAt = Date()

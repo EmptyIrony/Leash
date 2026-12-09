@@ -279,11 +279,18 @@ extension AppModel {
 
     /// Stores a picked file on the agent's host and returns the prompt block that points at it.
     func upload(_ f: PendingFile, to s: ChatStore) async throws -> JSON {
+        try await upload(f, agent: s.agent, sessionId: s.sessionId)
+    }
+
+    /// Stores a picked file on an agent's host (for a conversation, or a Team thread: the folder is named after
+    /// `sessionId`, "misc" without one) and returns the prompt block that points at it.
+    func upload(_ f: PendingFile, agent: String, sessionId: String?) async throws -> JSON {
         guard f.size <= Self.maxUpload else {
             throw BridgeError(code: Self.fileTooLarge, message: String(localized: "\(f.name) is larger than 25 MB"))
         }
-        let r = try await link.call("bridge/upload", ["sessionId": .string(s.sessionId), "name": .string(f.name),
-                                                      "data": .string(f.data.base64EncodedString()), "agent": .string(s.agent)], timeout: 300)
+        var params: [String: JSON] = ["name": .string(f.name), "data": .string(f.data.base64EncodedString()), "agent": .string(agent)]
+        if let sessionId, !sessionId.isEmpty { params["sessionId"] = .string(sessionId) }
+        let r = try await link.call("bridge/upload", .object(params), timeout: 300)
         guard let uri = r["uri"]?.string else { throw BridgeError(code: -3, message: String(localized: "Upload failed")) }
         var b: [String: JSON] = ["type": "resource_link", "uri": .string(uri), "name": .string(r["name"]?.string ?? f.name), "size": JSON(f.size)]
         if let m = r["mimeType"]?.string { b["mimeType"] = .string(m) }
