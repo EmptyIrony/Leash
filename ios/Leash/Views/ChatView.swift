@@ -135,7 +135,7 @@ struct ChatView: View {
             .environment(\.embedAgent, store.agent)
             .environment(\.transcriptSession, store.sessionId)
             .defaultScrollAnchor(.top, for: .alignment)
-            .defaultScrollAnchor(pinned ? UnitPoint.bottom : UnitPoint.top, for: .sizeChanges)
+            .defaultScrollAnchor(sizeChangeAnchor, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             #if os(macOS)
             // under a window's title bar the soft edge lets the transcript ghost behind the title
@@ -244,6 +244,10 @@ struct ChatView: View {
     }
 
     private var bottomTargetID: TranscriptRow.ID? { transcriptRows().last?.id }
+
+    /// Bottom only once the opening jump has landed: while a conversation opens, rows realize under the estimate and a
+    /// bottom anchor would hold the view on a blank estimated end (what ad03d89 moved away from).
+    private var sizeChangeAnchor: UnitPoint { pinned && initialPositioned ? .bottom : .top }
 
     private func positionAtBottom() {
         scrollHelper.schedule(
