@@ -39,7 +39,8 @@ struct MacChatHostView: View {
         let board = team.board
         let thread = owningThread
         ChatView(store: store, openSession: openSession)
-            .onChange(of: sessionId) { escalateTarget = nil; handOverProposal = nil }
+            .onChange(of: sessionId) { escalateTarget = nil; handOverProposal = nil; MacLinkMenu.sessionId = sessionId }
+            .onAppear { MacLinkMenu.sessionId = sessionId }
             .safeAreaBar(edge: .top, spacing: 0) {
                 if let t = thread {
                     threadBanner(t, board)

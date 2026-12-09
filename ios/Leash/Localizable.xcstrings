@@ -5429,6 +5429,16 @@
         }
       }
     },
+    "Show in Finder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在访达中显示"
+          }
+        }
+      }
+    },
     "Show less" : {
       "localizations" : {
         "zh-Hans" : {
