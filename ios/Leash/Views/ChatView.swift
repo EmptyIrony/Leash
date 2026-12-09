@@ -116,9 +116,6 @@ struct ChatView: View {
     // `LazyVStack` height estimation, and growth (streaming, a tray appearing, the keyboard) keeps the end in view
     // only while pinned. All programmatic scrolling is coalesced asynchronously outside `onScrollGeometryChange` and
     // layout mutations so `LazyVStack` height estimation never re-enters into a layout/scroll loop.
-    // While pinned, size changes anchor at the bottom: a row appearing at the end (the sent bubble, "Thinking…") or a
-    // lazy row above re-measuring keeps the end where it is in the same layout pass, instead of the view shifting
-    // with the top offset and a scheduled jump pulling it back down a moment later.
     private var scrollArea: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -135,7 +132,6 @@ struct ChatView: View {
             .environment(\.embedAgent, store.agent)
             .environment(\.transcriptSession, store.sessionId)
             .defaultScrollAnchor(.top, for: .alignment)
-            .defaultScrollAnchor(sizeChangeAnchor, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             #if os(macOS)
             // under a window's title bar the soft edge lets the transcript ghost behind the title
@@ -256,10 +252,6 @@ struct ChatView: View {
 
     private var bottomTargetID: TranscriptRow.ID? { transcriptRows().last?.id }
 
-    /// Bottom only once the opening jump has landed: while a conversation opens, rows realize under the estimate and a
-    /// bottom anchor would hold the view on a blank estimated end (what ad03d89 moved away from).
-    private var sizeChangeAnchor: UnitPoint { pinned && initialPositioned ? .bottom : .top }
-
     private func positionAtBottom() {
         scrollHelper.schedule(
             animated: false,
@@ -278,12 +270,9 @@ struct ChatView: View {
         scrollToBottom(animated: true)
     }
 
-    /// After a send. Already flush with the end, the bottom `sizeChanges` anchor carries the bubble and the turn's live
-    /// row into view as they animate in; a scroll on top of that would chase a moving target and snap at the end.
-    /// Sent from further up, one animated pass goes to the bottom.
+    /// After a send: one animated pass to the bottom. (`wasAtEnd` only feeds the TEMP scroll log.)
     private func followSend(wasAtEnd: Bool) {
         ScrollDebug.log("followSend wasAtEnd=\(wasAtEnd) pinned=\(pinned) exact=\(lastExactAtEnd) atEnd=\(lastAtEnd)")
-        guard !wasAtEnd else { return }
         scrollToBottom(animated: true)
     }
 
