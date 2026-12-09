@@ -174,10 +174,10 @@ private extension View {
     /// never spills past the shrinking glass.
     func requestTrayShell(key: String) -> some View {
         padding(14)
-            .clipShape(.rect(cornerRadius: Theme.Radius.tray))
             #if os(macOS)
-            .macDockedCard()
+            .macDockedCard()   // clips to the tray's shape itself
             #else
+            .clipShape(.rect(cornerRadius: Theme.Radius.tray))
             .glassEffect(.regular, in: .rect(cornerRadius: Theme.Radius.tray))
             #endif
             .animation(Motion.layout, value: key)
