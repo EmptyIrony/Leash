@@ -165,6 +165,10 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     private var builtAt = Date()
     private var heightFlushScheduled = false
     private var remeasureScheduled = false
+    /// Until then the list has just been placed at a conversation's end: what still changes there (the composer bar
+    /// growing for this conversation, a row settling, a catch-up) is followed with a jump, under the fade-in, not
+    /// with a glide that reads as the conversation drifting by itself.
+    private var settlesUntil = Date.distantPast
     /// Cells built while measuring the rows near the end on open, handed to the table when it asks for those rows.
     private var prebuilt: [AnyHashable: TranscriptHostCell] = [:]
 
@@ -365,6 +369,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
                 // rows usually arrive after the first layout (attach is async): don't wait for another one to place them
                 syncColumnWidth()
                 positioned = true
+                settlesUntil = Date().addingTimeInterval(0.6)
                 scrollToEnd(animated: false)
                 fadeInIfPending()
                 scheduleRefine()
@@ -382,7 +387,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         refreshVisible()
         guard positioned else { return }
         if pinned {
-            scrollToEnd(animated: true)
+            followChange()
         } else {
             restoreAnchor(anchor)
         }
@@ -418,7 +423,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let updates = pendingHeights.compactMap { id, h in indexOf[id].map { ($0, h) } }
         pendingHeights.removeAll()
         applyHeights(updates)
-        if positioned && pinned { scrollToEnd(animated: true) }
+        if positioned && pinned { followChange() }
     }
 
     /// New heights for rows. A row starting above the visible top moves the view by its change, so what is on screen
@@ -533,6 +538,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         guard !ids.isEmpty else { return }
         setPinned(true)
         positioned = true
+        settlesUntil = Date().addingTimeInterval(0.6)
         scrollToEnd(animated: false)
         fadeInIfPending()
         scheduleRefine(after: 0.5)   // after the switch has settled: its own updates come first
@@ -599,7 +605,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let old = scroll.contentInsets
         guard abs(old.top - insets.top) >= 0.5 || abs(old.bottom - insets.bottom) >= 0.5 else { return }
         scroll.contentInsets = NSEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
-        if positioned && pinned { scrollToEnd(animated: true) }
+        if positioned && pinned { followChange() }
     }
 
     // MARK: scrolling
@@ -627,6 +633,11 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     private var endY: CGFloat {
         guard let scroll = scrollView else { return 0 }
         return max(-scroll.contentInsets.top, contentHeight + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
+    }
+
+    /// Keeps the end in view after something changed there by itself (not a person asking for it).
+    private func followChange() {
+        scrollToEnd(animated: Date() >= settlesUntil)
     }
 
     /// Animated: the end follower takes over, or keeps going if it already is; otherwise a jump.

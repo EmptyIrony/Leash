@@ -147,7 +147,7 @@ struct ChatView: View {
         return GeometryReader { geo in
             MacTranscriptList(
                 ids: rows.map { AnyHashable($0.id) },
-                content: { i in AnyView(macRow(rows[i])) },
+                content: { i in AnyView(macRow(rows[i], before: i + 1 < rows.count ? rows[i + 1] : nil)) },
                 pinned: $pinned,
                 scrollToEndTick: macScrollTick,
                 layoutVersion: scaleStep,
@@ -177,13 +177,21 @@ struct ChatView: View {
     }
 
     /// One transcript row as the AppKit list hosts it: the reading column, and the stack's 10 pt spacing as padding.
-    private func macRow(_ row: TranscriptRow) -> some View {
+    /// A cell clips what sticks out of it, so the stats line's -4 pt (tucking it 6 pt under its answer) is taken back
+    /// and the answer above it leaves 6 pt instead.
+    private func macRow(_ row: TranscriptRow, before next: TranscriptRow?) -> some View {
         transcriptRow(row)
+            .padding(.top, Self.isStats(row) ? 4 : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, sideMargin)
             .frame(maxWidth: Theme.readingWidth)
             .frame(maxWidth: .infinity)
-            .padding(.bottom, 10)
+            .padding(.bottom, next.map(Self.isStats) == true ? 6 : 10)
+    }
+
+    private static func isStats(_ row: TranscriptRow) -> Bool {
+        if case .item(let item, _) = row, case .stats = item { return true }
+        return false
     }
     #endif
 
