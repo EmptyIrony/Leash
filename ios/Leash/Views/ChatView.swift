@@ -1929,7 +1929,11 @@ struct ChatView: View {
                     Group {
                         if others.count > 1 { Text("\(others.count) other conversations need you") } else { Text("Another conversation needs approval") }
                     }
+                    #if os(macOS)
+                    .font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                    #else
                     .font(.subheadline.weight(.medium)).lineLimit(1)
+                    #endif
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.textTertiary)
                 }

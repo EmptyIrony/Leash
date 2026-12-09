@@ -701,7 +701,7 @@ struct FolderSessionsView: View {
 #endif
 
 private struct FolderGroup: Identifiable {
-    let id: String          // agent + "|" + cwd
+    let id: String          // agent + "|" + cwd (iPhone); the folder alone, or "General" (Mac)
     let agent: String
     let folder: String
     let items: [SessionSummary]
