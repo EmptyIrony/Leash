@@ -288,3 +288,81 @@ fn tool_answers_become_mcp_results() {
     assert_eq!(to_result(&obj! { "a" => 1 }), text_result("{\n \"a\": 1\n}", false));
     assert_eq!(to_result(&Value::Null), text_result("null", false));
 }
+
+/// The extension the Node bridge's tests use, as the user's own ES module.
+const DEMO_JS: &str = r#"
+export default async function create(options, { name, log }) {
+  log('hello from', name);
+  return {
+    title: 'Demo',
+    attach({ agentId, cwd, thread }) { return cwd.endsWith('-skip') ? null : { role: options.roles?.[agentId] ?? 'guest', thread }; },
+    instructions(b) { return 'You are the ' + b.role + '.'; },
+    tools(b) { return [{ name: 'whoami' }, { name: 'wait' }, { name: 'boom' }]; },
+    async call(tool, args, ctx) {
+      if (tool === 'whoami') return JSON.stringify({ role: ctx.binding.role, agentId: ctx.agentId, sessionId: ctx.sessionId, cwd: ctx.cwd, args });
+      if (tool === 'boom') throw new Error('kaboom');
+      if (tool === 'wait') return new Promise(res => ctx.signal.addEventListener('abort', () => res('stopped'), { once: true }));
+      return { content: [{ type: 'text', text: 'other' }] };
+    },
+  };
+}
+"#;
+
+#[test]
+fn the_node_sidecar_loads_the_users_extensions_runs_them_and_fetches() {
+    let dir = std::env::temp_dir().join(format!("leash-sidecar-{}", crate::crypto::random_hex(6))).to_string_lossy().into_owned();
+    std::fs::create_dir_all(format!("{}/demo", dir)).unwrap();
+    std::fs::create_dir_all(format!("{}/half", dir)).unwrap();
+    std::fs::write(format!("{}/demo/index.mjs", dir), DEMO_JS).unwrap();
+    std::fs::write(format!("{}/half/index.mjs", dir), "export default () => ({ attach() {}, tools() { return []; } });").unwrap();
+    std::fs::write(format!("{}/other.mjs", dir), "export function create(o) { return { attach: () => o.x, tools: () => [], call: () => '' }; }").unwrap();
+    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+    let l2 = logs.clone();
+    let sc = Sidecar::start(&node(), &platform::process_env(), Arc::new(move |s| l2.lock().unwrap().push(s)));
+    let config = json::parse(r#"{"bad name!":{},"missing":{},"half":{},"off":{"enabled":false},"team":{},"mine":{"path":"other.mjs","x":1},"demo":{"roles":{"codex":"reviewer"}}}"#).unwrap();
+    let exts = sc.load(&config, &dir, "9");
+    assert_eq!(exts.iter().map(|e| e.name().to_string()).collect::<Vec<_>>(), ["mine", "demo"]);
+    assert_eq!(exts[0].title(), "mine");
+    let logged = |s: &str| logs.lock().unwrap().iter().any(|l| l.contains(s));
+    for s in ["\"bad name!\" not loaded", "missing not loaded", "half not loaded: it has no call()", "\"team\" not loaded: the bridge uses that name itself", "[demo] hello from demo"] { assert!(logged(s), "{}", s); }
+    assert!(!logged("off"));
+    let demo = &exts[1];
+    let b = demo.attach(&AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/w", thread: true }).unwrap();
+    assert_eq!(b, obj! { "role" => "reviewer", "thread" => true });
+    assert!(demo.attach(&AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/w-skip", thread: false }).unwrap().is_null());
+    assert_eq!(exts[0].attach(&AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/w", thread: false }).unwrap(), 1.into());
+    assert_eq!(demo.instructions(&b).unwrap().as_deref(), Some("You are the reviewer."));
+    assert_eq!(exts[0].instructions(&b).unwrap(), None);
+    assert_eq!(demo.tools(&b).unwrap().len(), 3);
+    let cx = CallCtx { binding: &b, agent_id: "codex", session_id: Some("s1"), cwd: "/w" };
+    let who = demo.call("whoami", &obj! { "y" => 2 }, &cx, &Cancel::new()).unwrap();
+    assert_eq!(json::parse(who.as_str().unwrap()).unwrap(), obj! { "role" => "reviewer", "agentId" => "codex", "sessionId" => "s1", "cwd" => "/w", "args" => obj! { "y" => 2 } });
+    assert_eq!(demo.call("boom", &Value::object(), &cx, &Cancel::new()).unwrap_err(), "kaboom");
+    let stop = Cancel::new();
+    let s2 = stop.clone();
+    rt::set_timeout(150, move || s2.cancel());
+    assert_eq!(demo.call("wait", &Value::object(), &cx, &stop).unwrap(), "stopped".into());
+    // outbound HTTPS goes through the sidecar's fetch (a plain loopback server here)
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    rt::spawn("http-test", move || {
+        use std::io::{BufRead, Read, Write};
+        let (s, _) = l.accept().unwrap();
+        let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+        let req = crate::ws::read_request(&mut r).unwrap().unwrap();
+        let mut body = vec![0u8; req.header("content-length").unwrap().parse().unwrap()];
+        r.read_exact(&mut body).unwrap();
+        let echo = format!("{} {} {} {}", req.method, req.target, req.header("x-test").unwrap_or(""), String::from_utf8_lossy(&body));
+        let mut w = s;
+        let _ = write!(w, "HTTP/1.1 201 Created\r\nX-Back: yes\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", echo.len(), echo);
+        let _ = r.fill_buf();
+    });
+    let fetch = sc.fetch_fn();
+    let res = fetch(crate::net::HttpRequest::post(&format!("http://127.0.0.1:{}/x?q=1", port), "{\"a\":1}".into()).header("x-test", "t")).unwrap();
+    assert_eq!(res.status, 201);
+    assert_eq!(res.headers.get("x-back").and_then(|v| v.as_str()), Some("yes"));
+    assert_eq!(res.body, "POST /x?q=1 t {\"a\":1}");
+    assert!(fetch(crate::net::HttpRequest::get(&format!("http://127.0.0.1:{}/", port)).timeout(2000)).is_err(), "nobody listens any more");
+    sc.close_extensions();
+    sc.stop();
+}

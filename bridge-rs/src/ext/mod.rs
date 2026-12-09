@@ -1,6 +1,6 @@
 //! Extensions: MCP servers of the user's own that the bridge serves to the conversations it creates, each with an
 //! optional skill text for the agent. Their code lives outside this repository, in ~/.leash/extensions/<name>/index.mjs,
-//! and runs in the Node sidecar; an extension is on when config.json names it.
+//! and runs in the Node sidecar (sidecar.rs); an extension is on when config.json names it.
 //!
 //!   agent on this computer (agy, Codex) ── stdio ─▶ mcp-relay ── HTTP on 127.0.0.1, a key per conversation ─▶ bridge ─▶ extension
 //!   agent on another computer (Claude Code over SSH) ── mcp/message (MCP over ACP) ─────────────────────▶ bridge ─▶ extension
@@ -15,11 +15,13 @@ use crate::rt::Cancel;
 mod host;
 mod listener;
 pub mod relay;
+mod sidecar;
 mod team;
 #[cfg(test)]
 mod tests;
 
 pub use host::{ExtensionHost, HostOptions};
+pub use sidecar::Sidecar;
 pub use team::TeamExtension;
 
 /// Revision of the stateless MCP the bridge speaks over ACP.
