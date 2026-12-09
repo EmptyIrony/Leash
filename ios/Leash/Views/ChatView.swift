@@ -510,7 +510,7 @@ struct ChatView: View {
                 await model.attach(store)
                 ScrollDebug.log("attach \(store.sessionId.prefix(8)) took \(Int(Date().timeIntervalSince(started) * 1000)) ms")   // TEMP
             }
-            .task { await model.refreshQuota() }
+            .task { await model.refreshQuotaIfStale() }
             .task(id: store.pendingEcho?.id) { await watchSending() }
             // on open and after each turn: a first turn here is what creates the transcript
             .task(id: store.running) { if !store.running { await model.refreshCliListing(store) } }

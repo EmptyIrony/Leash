@@ -263,6 +263,7 @@ final class AppModel {
     /// Asks the bridge for quota (it reuses data younger than 2 min unless forced).
     func refreshQuota(force: Bool = false) async {
         guard isConnected else { return }
+        quotaRefreshedAt = Date()
         let ids = agents.isEmpty ? ["agy"] : agents.map(\.id)
         await withTaskGroup(of: Void.self) { group in
             for id in ids {
@@ -274,9 +275,22 @@ final class AppModel {
     func refreshQuota(agent id: String, force: Bool = false) async {
         do {
             let r = try await link.call("bridge/quota", ["force": .bool(force), "agent": .string(id)], timeout: 75)
-            if let q = QuotaInfo(r["quota"]) { quotas[id] = q }
-            quotaErrors[id] = r["error"]?.string
-        } catch { quotaErrors[id] = error.localizedDescription }
+            // an unchanged answer is not written: every view reading quotas would update for nothing
+            if let q = QuotaInfo(r["quota"]), quotas[id] != q { quotas[id] = q }
+            let err = r["error"]?.string
+            if quotaErrors[id] != err { quotaErrors[id] = err }
+        } catch {
+            if quotaErrors[id] != error.localizedDescription { quotaErrors[id] = error.localizedDescription }
+        }
+    }
+
+    @ObservationIgnored private var quotaRefreshedAt = Date.distantPast
+
+    /// Opening a conversation: the quota is the agents', not the conversation's, so once a minute is plenty (each
+    /// answer landed as its own update while a switch was still drawing).
+    func refreshQuotaIfStale(olderThan age: TimeInterval = 60) async {
+        guard Date().timeIntervalSince(quotaRefreshedAt) >= age else { return }
+        await refreshQuota()
     }
 
     /// The tightest quota pool across all agents (for the list's rings).
@@ -664,7 +678,9 @@ final class AppModel {
             s.running = r["running"]?.bool ?? false
             if !s.running, let reason = r["lastStopReason"]?.string { s.lastStopReason = reason }
             if let ms = r["turnStartedAt"]?.double { s.turnStartedAt = Date(timeIntervalSince1970: ms / 1000) }
-            if s.running || (r["subagents"]?.int ?? 0) > 0 { running.insert(s.sessionId) } else { running.remove(s.sessionId) }
+            // only a real change touches the shared set: the sidebar reads it and redraws on any write
+            let busy = s.running || (r["subagents"]?.int ?? 0) > 0
+            if busy != running.contains(s.sessionId) { if busy { running.insert(s.sessionId) } else { running.remove(s.sessionId) } }
             s.setConfigOptions(r["configOptions"])
             s.setModes(r["modes"])
             s.setCommands(r["availableCommands"])
@@ -860,7 +876,8 @@ final class AppModel {
     func refreshCliListing(_ s: ChatStore) async {
         guard hasCliList(s.agent), isConnected else { return }
         if let r = try? await link.call("bridge/cliVisibility", ["sessionId": .string(s.sessionId), "agent": .string(s.agent)], timeout: 25) {
-            s.listedInCli = r["visible"]?.bool
+            let visible = r["visible"]?.bool
+            if s.listedInCli != visible { s.listedInCli = visible }
         }
     }
 
