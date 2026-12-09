@@ -31,7 +31,7 @@ impl Hub {
             let cwd = s.cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone());
             let n = st.next_key;
             st.next_key += 1;
-            let meta = obj! { "leash" => obj! { "synthetic" => true, "shell" => true, "clientId" => client.map(|c| Value::from(c.id)).unwrap_or(Value::Null) } };
+            let meta = obj! { "leash" => obj! { "synthetic" => true, "shell" => true, "clientId" => client.map(|c| c.wire_id()).unwrap_or(Value::Null) } };
             let input = format!("<bash-input>{}</bash-input>", escape_tag(&cmd));
             self.record(&mut st, &sid, obj! { "sessionUpdate" => "user_message_chunk", "messageId" => format!("leash-sh{}-in", n), "content" => obj! { "type" => "text", "text" => input }, "_meta" => meta.clone() });
             st.sessions.get_mut(&sid).unwrap().shell_running = true;

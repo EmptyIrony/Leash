@@ -62,6 +62,8 @@ pub trait ExtensionsApi: Send + Sync {
     fn serves(&self, hub_id: &str, session_id: &str, name: &str) -> bool;
     fn names(&self, hub_id: &str, session_id: &str) -> Vec<String>;
     fn owns(&self, server_id: &str) -> bool;
+    /// Gives an existing conversation one of the extensions (the Team's tools), from its next load on.
+    fn grant(&self, _hub_id: &str, _session_id: &str, _name: &str, _binding: Value) {}
     fn handle(&self, hub_id: &str, params: Value, cancel: Cancel) -> RpcResult;
 }
 
@@ -369,6 +371,15 @@ impl Hub {
     }
 
     pub fn stderr_tail(&self) -> Vec<String> { self.lock().stderr_tail.iter().cloned().collect() }
+
+    pub fn agent_error(&self) -> Value { self.lock().agent_error.clone() }
+    /// A prompt is in flight in one of its conversations (the Team board's "working").
+    pub fn any_running(&self) -> bool { self.lock().sessions.values().any(|s| s.running) }
+    /// The client no longer keeps the conversation open (the Team's stand-in client: idle closing must close it).
+    pub fn unwatch(&self, sid: &str, c: &ClientRef) {
+        if let Some(s) = self.lock().sessions.get_mut(sid) { s.unsubscribe(c); }
+        c.subs.lock().unwrap().remove(sid);
+    }
 }
 
 /// Subagents of `s` still working. Only ones heard live count: a load's replay can end on a stale "running".

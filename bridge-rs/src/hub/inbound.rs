@@ -181,7 +181,7 @@ impl Hub {
         if let Some(a) = st.agent.clone() {
             if error.truthy() { a.respond_error(&p.rpc_id, error)?; } else { a.respond(&p.rpc_id, result.clone())?; }
         }
-        let by = client.map(|c| Value::from(c.id)).unwrap_or(Value::Null);
+        let by = client.map(|c| c.wire_id()).unwrap_or(Value::Null);
         self.resolve_pending(st, key, obj! { "by" => by, "result" => result });
         Ok(obj! { "ok" => true })
     }

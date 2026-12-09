@@ -105,7 +105,7 @@ impl Hub {
             image_count: blocks.iter().filter(|b| b.get("type").as_str() == Some("image")).count(),
             file_count: links.len(),
             echo_text: echo.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"),
-            text, blocks, client_id: client.map(|c| Value::from(c.id)).unwrap_or(Value::Null), at: rt::now_ms(), echoed: false,
+            text, blocks, client_id: client.map(|c| c.wire_id()).unwrap_or(Value::Null), at: rt::now_ms(), echoed: false,
         }
     }
 

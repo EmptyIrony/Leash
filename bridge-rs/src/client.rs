@@ -9,6 +9,8 @@ pub type RelayResult = Result<Value, (String, String)>;
 
 pub struct Client {
     pub id: u64,
+    /// the bridge's own stand-in clients (the Team's): the id its messages carry, in place of the number
+    pub tag: Option<String>,
     send: Box<dyn Fn(Value) + Send + Sync>,
     /// sessions it is attached to
     pub subs: Mutex<HashSet<String>>,
@@ -22,8 +24,14 @@ pub type ClientRef = Arc<Client>;
 
 impl Client {
     pub fn new(id: u64, send: Box<dyn Fn(Value) + Send + Sync>, meta: Map) -> ClientRef {
-        Arc::new(Client { id, send, subs: Mutex::new(HashSet::new()), props: Mutex::new(meta), relay_waits: Mutex::new(HashMap::new()) })
+        Arc::new(Client { id, tag: None, send, subs: Mutex::new(HashSet::new()), props: Mutex::new(meta), relay_waits: Mutex::new(HashMap::new()) })
     }
+    /// A client that is the bridge itself: sends nowhere.
+    pub fn internal(tag: &str) -> ClientRef {
+        Arc::new(Client { id: 0, tag: Some(tag.to_string()), send: Box::new(|_| {}), subs: Mutex::new(HashSet::new()), props: Mutex::new(Map::new()), relay_waits: Mutex::new(HashMap::new()) })
+    }
+    /// The id its messages carry (clientId in the log).
+    pub fn wire_id(&self) -> Value { match &self.tag { Some(t) => Value::from(t.as_str()), None => Value::from(self.id) } }
     /// Never blocks: the connection queues the frame.
     pub fn send(&self, msg: Value) { (self.send)(msg) }
     pub fn prop(&self, k: &str) -> Value { self.props.lock().unwrap().get(k).cloned().unwrap_or(Value::Null) }

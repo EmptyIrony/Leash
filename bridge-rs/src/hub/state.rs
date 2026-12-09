@@ -129,7 +129,7 @@ impl Session {
         SessionView {
             session_id: self.session_id.clone(), cwd: self.cwd.clone(), running: self.running, last_stop_reason: self.last_stop_reason.clone(),
             turn_start: self.turn_start, turn_ended_at: self.turn_ended_at, end_noticed_at: self.end_noticed_at, turn_seq: self.turn_seq,
-            title: self.title.clone(),
+            title: self.title.clone(), loaded: self.loaded, queue_ids: self.queue.iter().map(|q| q.id.clone()).collect(),
         }
     }
 }
@@ -148,6 +148,9 @@ pub struct SessionView {
     pub end_noticed_at: Option<u64>,
     pub turn_seq: u64,
     pub title: Value,
+    pub loaded: bool,
+    /// what waited in its queue at that moment (a turn that ends hands straight to it)
+    pub queue_ids: Vec<String>,
 }
 
 /// A subagent session the agent announced (or the bridge made up from agy's invoke_subagent).
