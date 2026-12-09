@@ -51,6 +51,10 @@ struct SessionListView: View {
     }
 
     private var needsYou: [SessionSummary] { filtered.filter { $0.pendingCount > 0 } }
+    #if os(macOS)
+    /// Sessions currently running a turn (not blocked on an approval), promoted above the project folders.
+    private var activeSessions: [SessionSummary] { filtered.filter { $0.pendingCount == 0 && $0.running } }
+    #endif
 
     #if os(macOS)
     /// The one "General" folder: every agent's home directory.
@@ -71,15 +75,19 @@ struct SessionListView: View {
     private var grouped: [FolderGroup] {
         var order: [String] = []
         var map: [String: [SessionSummary]] = [:]
-        for s in filtered where s.pendingCount == 0 {
-            #if os(macOS)
+        #if os(macOS)
+        for s in filtered where s.pendingCount == 0 && !s.running {
             let k = folderKey(s)
-            #else
-            let k = s.agent + "|" + s.cwd
-            #endif
             if map[k] == nil { order.append(k) }
             map[k, default: []].append(s)
         }
+        #else
+        for s in filtered where s.pendingCount == 0 {
+            let k = s.agent + "|" + s.cwd
+            if map[k] == nil { order.append(k) }
+            map[k, default: []].append(s)
+        }
+        #endif
         return order.compactMap { k in
             guard let items = map[k], let first = items.first else { return nil }
             return FolderGroup(id: k, agent: first.agent, folder: first.cwd, items: items)
@@ -343,10 +351,27 @@ struct SessionListView: View {
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised.fill").font(.system(size: 11))
                 Text("Needs you").font(Theme.MacFont.sidebarSection)
+                Spacer(minLength: 6)
+                Text(needsYou.count, format: .number)
+                    .font(Theme.MacFont.sidebarMeta.monospacedDigit())
+                    .foregroundStyle(Theme.textTertiary)
             }
             .foregroundStyle(Theme.attention)
             .padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 2)
-            ForEach(needsYou) { s in macRow(s) }
+            ForEach(needsYou) { s in macRow(s, showFolder: true) }
+        }
+        if !activeSessions.isEmpty {
+            HStack(spacing: 6) {
+                Circle().fill(Theme.running).frame(width: 7, height: 7)
+                Text("Working").font(Theme.MacFont.sidebarSection)
+                Spacer(minLength: 6)
+                Text(activeSessions.count, format: .number)
+                    .font(Theme.MacFont.sidebarMeta.monospacedDigit())
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .foregroundStyle(Theme.running)
+            .padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 2)
+            ForEach(activeSessions) { s in macRow(s, showFolder: true) }
         }
         ForEach(grouped) { group in
             macFolderHeader(group)
@@ -381,11 +406,12 @@ struct SessionListView: View {
         sidebarFocused = true
     }
 
-    private func macRow(_ s: SessionSummary) -> some View {
+    private func macRow(_ s: SessionSummary, showFolder: Bool = false) -> some View {
         let unread = model.isUnread(s)
         let selected = selection == s.id
+        let folder = showFolder ? model.folderTitle(s.cwd, agent: s.agent).title : nil
         return MacSidebarRow(selected: selected, action: { select(s.id) }) {
-            SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread, selected: selected)
+            SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread, selected: selected, folderLabel: folder)
         }
         .readStateActions(s.id, unread: unread)
         .id(s.id)
@@ -470,6 +496,7 @@ struct SessionListView: View {
         var ids = [MacNavigation.teamTag]
         if activeThreadsExpanded { ids += TeamModel.shared.board.open.map { MacNavigation.threadTag($0.id) } }
         ids += needsYou.map(\.id)
+        ids += activeSessions.map(\.id)
         for g in grouped where isExpanded(g.id) { ids += visibleItems(g).shown.map(\.id) }
         return ids
     }
@@ -720,6 +747,8 @@ struct SessionRow: View {
     #if os(macOS)
     /// The Mac's sidebar row is selected: the title takes a heavier weight on the calm selection tint.
     var selected = false
+    /// Project folder name shown when the row is promoted above its folder ("Needs you", "Working").
+    var folderLabel: String? = nil
     #endif
     /// The row sits on the accent fill of a selected sidebar row (the Mac): ink turns white, as the system's rows do.
     @Environment(\.backgroundProminence) private var prominence
@@ -753,6 +782,15 @@ struct SessionRow: View {
                 }
                 HStack(spacing: 5) {
                     if showAgent { AgentIcon(agent: session.agent, size: 12) }
+                    if let folderLabel {
+                        Text(verbatim: folderLabel)
+                            .foregroundStyle(quietInk)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if session.thread != nil || draft != nil || session.updatedAt != nil {
+                            Text(verbatim: "·").foregroundStyle(quietInk)
+                        }
+                    }
                     if let thread = session.thread { threadLine(thread) }
                     if let draft { draftLine(draft) }
                     if let d = session.updatedAt {
