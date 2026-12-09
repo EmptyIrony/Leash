@@ -38,6 +38,9 @@ struct TeamThreadView: View {
     @State private var images: [Data] = []
     @State private var files: [PendingFile] = []
     @State private var uploading = false
+    /// Files already stored on an agent's computer ("agent|file id"): a hand-over retried after the folder question
+    /// doesn't upload them again.
+    @State private var uploaded: [String: JSON] = [:]
     @State private var composerError: String?
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showPhotoPicker = false
@@ -189,8 +192,7 @@ struct TeamThreadView: View {
                             .foregroundStyle(Theme.accent)
                             .barButtonChrome(border: Theme.accent.opacity(0.3))
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
+                        .customLabelMenu()
                         .fixedSize()
                     }
 
@@ -1065,6 +1067,7 @@ struct TeamThreadView: View {
                     if images == imgs { images = [] }
                     files.removeAll { f in picked.contains { $0.id == f.id } }
                 }
+                uploaded = [:]
             } catch let e as BridgeError where handing && e.code == BridgeError.needsFolder {
                 withAnimation(Motion.layout) { handOverNeedsFolder = true }
             } catch {
@@ -1079,7 +1082,11 @@ struct TeamThreadView: View {
         guard !team.isSample else {
             return .object(["type": "resource_link", "uri": .string("file:///sample/" + f.name), "name": .string(f.name), "size": JSON(f.size)])
         }
-        return try await model.upload(f, agent: agent, sessionId: t.sessions[agent] ?? t.id)
+        let key = agent + "|" + f.id.uuidString
+        if let done = uploaded[key] { return done }
+        let link = try await model.upload(f, agent: agent, sessionId: t.sessions[agent] ?? t.id)
+        uploaded[key] = link
+        return link
     }
 
     /// Runs an action on the bridge; a refusal is said in an alert.
