@@ -20,6 +20,8 @@ struct MacTranscriptList: NSViewRepresentable {
     @Binding var pinned: Bool
     /// Bumped by the host for an animated scroll to the end that also re-pins (send, the jump button).
     var scrollToEndTick: Int
+    /// Bumped (or changed, e.g. text zoom step) when cached row heights must be re-measured at the current width.
+    var layoutVersion: Int = 0
     /// Room under the title bar and above the composer bar: rows scroll beneath both.
     var insets: EdgeInsets
 
@@ -40,6 +42,8 @@ struct MacTranscriptList: NSViewRepresentable {
         c.content = content
         c.apply(insets: insets)
         c.update(ids: ids)
+        if let prev = c.lastLayoutVersion, prev != layoutVersion { c.invalidateHeights() }
+        c.lastLayoutVersion = layoutVersion
         if let last = c.lastTick, last != scrollToEndTick { c.followEnd() }
         c.lastTick = scrollToEndTick
     }
@@ -101,6 +105,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     var content: (Int) -> AnyView = { _ in AnyView(EmptyView()) }
     var publishPinned: (Bool) -> Void = { _ in }
     var lastTick: Int?
+    var lastLayoutVersion: Int?
 
     private weak var scrollView: TranscriptScrollView?
     private weak var tableView: NSTableView?
@@ -426,6 +431,12 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             scroll.animator().alphaValue = 1
         }
+    }
+
+    /// Re-measures all rows when content metrics change at the same width (e.g. text zoom).
+    func invalidateHeights() {
+        guard width > 0 else { return }
+        remeasureAll()
     }
 
     /// Every row again at the current width (after a width change; once at the end of a live resize).

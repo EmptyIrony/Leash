@@ -143,38 +143,46 @@ struct ChatView: View {
     /// measured height before it is placed and following the end is one animated scroll.
     private var macScrollArea: some View {
         let rows = transcriptRows()
+        let scaleStep = MacTextScale.shared.step
         return GeometryReader { geo in
             MacTranscriptList(
                 ids: rows.map { AnyHashable($0.id) },
                 content: { i in AnyView(macRow(rows[i])) },
                 pinned: $pinned,
                 scrollToEndTick: macScrollTick,
-                // the SwiftUI transcript's 8 pt top padding, and 16 pt under the last row (12 of it is the row's own)
-                insets: EdgeInsets(top: geo.safeAreaInsets.top + 8, leading: 0, bottom: geo.safeAreaInsets.bottom + 4, trailing: 0)
+                layoutVersion: scaleStep,
+                // 16 pt top padding under title bar, and 16 pt under the last row (10 of it is the row's own)
+                insets: EdgeInsets(top: geo.safeAreaInsets.top + 16, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0)
             )
             // under the title bar and the composer bar only: sideways the safe area is the sidebar floating over the
             // detail column, and rows centred across the whole window width would slide under it
             .ignoresSafeArea(.container, edges: .vertical)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
         .overlay {
             if rows.isEmpty {
-                ScrollView { VStack(alignment: .leading, spacing: 12) { transcriptPlaceholder }.padding(.horizontal, 16) }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) { transcriptPlaceholder }
+                        .padding(.horizontal, sideMargin)
+                        .frame(maxWidth: Theme.readingWidth)
+                        .frame(maxWidth: .infinity)
+                }
             }
         }
         .environment(\.embedAgent, store.agent)
         .environment(\.transcriptSession, store.sessionId)
-        .overlay(alignment: .bottomTrailing) { jumpButton }
+        .overlay(alignment: .bottom) { jumpButton }
         .safeAreaBar(edge: .bottom, spacing: 0) { bottomControls }
     }
 
-    /// One transcript row as the AppKit list hosts it: the reading column, and the stack's 12 pt spacing as padding.
+    /// One transcript row as the AppKit list hosts it: the reading column, and the stack's 10 pt spacing as padding.
     private func macRow(_ row: TranscriptRow) -> some View {
         transcriptRow(row)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, sideMargin)
             .frame(maxWidth: Theme.readingWidth)
             .frame(maxWidth: .infinity)
-            .padding(.bottom, 12)
+            .padding(.bottom, 10)
     }
     #endif
 
