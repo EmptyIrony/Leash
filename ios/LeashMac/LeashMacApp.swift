@@ -22,7 +22,7 @@ struct LeashMacApp: App {
                 .environment(model)
                 .environment(navigation)
                 .onOpenURL { model.open($0) }
-                .frame(minWidth: 760, minHeight: 480)
+                .frame(minWidth: 740, minHeight: 520)
                 .background { MainWindowOpener() }
         }
         .defaultSize(width: 1280, height: 800)
@@ -109,21 +109,32 @@ struct LeashCommands: Commands {
         CommandGroup(after: .sidebar) {
             Button("Refresh") { Task { await model.refreshSessions() } }
                 .keyboardShortcut("r")
+            // ⌘0 is the system's Actual Size (text zoom below), so Team and Schedules take Shift
             Button("Team") {
                 openWindow(id: "main")
                 navigation.openTeam(tab: .board)
             }
-            .keyboardShortcut("0")
+            .keyboardShortcut("0", modifiers: [.command, .shift])
             Button("Schedules") {
                 openWindow(id: "main")
                 navigation.openTeam(tab: .schedules)
             }
-            .keyboardShortcut("9")
+            .keyboardShortcut("9", modifiers: [.command, .shift])
             // temporary: try the board on its sample without agents (TeamModel.forcesSample)
             Toggle("Sample Team Board", isOn: Binding(get: { TeamModel.shared.forcesSample }, set: { on in
                 withAnimation(Motion.layout) { TeamModel.shared.forcesSample = on }
                 if on { openWindow(id: "main"); navigation.selection = MacNavigation.teamTag }
             }))
+        }
+        // View menu: the transcript's and the composer's text size, as in Safari, Mail and Notes
+        CommandGroup(after: .toolbar) {
+            Button("Bigger Text") { MacTextScale.shared.zoomIn() }
+                .keyboardShortcut("=")
+            Button("Smaller Text") { MacTextScale.shared.zoomOut() }
+                .keyboardShortcut("-")
+            Button("Actual Size") { MacTextScale.shared.reset() }
+                .keyboardShortcut("0")
+            Divider()
         }
     }
 }
