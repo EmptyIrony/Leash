@@ -71,15 +71,13 @@ enum Platform {
     }
 
     /// Someone is at this device to see an alert Leash posts. An iPhone is with its owner. A Mac can sit running on a
-    /// desk with nobody there: it counts only while keyboard or pointer input is recent, so the bridge keeps pushing
-    /// to the phone (Bark) when the Mac has been left alone.
-    static var userIsPresent: Bool {
+    /// desk with nobody there: it counts while its screen is unlocked and awake (DeskPresence), so a locked Mac leaves
+    /// the alerts to the phone.
+    @MainActor static var userIsPresent: Bool {
         #if os(iOS)
         return true
         #else
-        let inputs: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown, .flagsChanged]
-        let idle = inputs.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
-        return idle < 120
+        return DeskPresence.shared.isPresent
         #endif
     }
 }

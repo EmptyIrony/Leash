@@ -143,6 +143,17 @@ final class AppModel {
     var openRequest: OpenRequest?
     /// the app's scene is in the foreground (false while launched in the background for a notification action)
     @ObservationIgnored var sceneActive = false
+    /// A Mac someone is at (unlocked) runs Leash and takes the alerts; the bridge says so (`desk` in ready, {op: "desk"}).
+    @ObservationIgnored var deskAttended = false
+    /// Leash posts its own alerts here while off screen. One device does, never two: a Mac while someone is at it
+    /// (locked or asleep, it stays quiet and the phone is alerted); an iPhone unless such a Mac has them.
+    var alertsHere: Bool {
+        #if os(iOS)
+        return !deskAttended
+        #else
+        return Platform.userIsPresent
+        #endif
+    }
     /// when each running turn began
     @ObservationIgnored var turnStarts: [String: Date] = [:]
     @ObservationIgnored var backgroundJobs = 0
@@ -306,6 +317,7 @@ final class AppModel {
             turnStarts = turnStarts.filter { running.contains($0.key) }
             teamSupported = m["bridge"]?["team"]?.bool == true
             teamBoard = m["team"]
+            deskAttended = m["desk"]?.bool == true
             #if os(iOS)
             announcePhoneUse()
             #else
@@ -385,6 +397,8 @@ final class AppModel {
                 withAnimation(Motion.layout) { sessions[i].title = t }
             }
             if let s = stores[sid], let t = m["title"]?.string { s.title = t }
+        case "desk":
+            deskAttended = m["attended"]?.bool == true
         case "team":
             let before = AppModel.threadSessions(teamBoard)
             withAnimation(Motion.layout) { teamBoard = m["board"] }
@@ -464,10 +478,9 @@ final class AppModel {
         if notify {
             lastAttention = req
             if req.sessionId != visibleSessionId { Haptics.warning() }
-            // off screen Leash alerts itself (and Bark stays quiet)
-            let alerted = !sceneActive && notifier.request(req, label: agentLabel(req.agentId), conversation: conversationTitle(req.sessionId))
-            // only when someone is there to see it (a Mac left alone lets Bark reach the phone)
-            if alerted && Platform.userIsPresent { noticed(key: key) }
+            // off screen Leash alerts itself (and Bark stays quiet), on the one device that should: alertsHere
+            let alerted = !sceneActive && alertsHere && notifier.request(req, label: agentLabel(req.agentId), conversation: conversationTitle(req.sessionId))
+            if alerted { noticed(key: key) }
         }
     }
 

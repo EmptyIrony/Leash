@@ -11,8 +11,11 @@ extension AppModel {
         let wasActive = sceneActive
         sceneActive = active
         // The bridge holds Bark pushes to the phone back only for a client that is on screen. A Mac counts while
-        // someone is using it; left alone with Leash in front, it must not keep the phone quiet.
-        link.visible = active && Platform.userIsPresent
+        // someone is at it (unlocked); locked with Leash in front, it must not keep the phone quiet.
+        let present = Platform.userIsPresent
+        link.visible = active && present
+        // Someone is at this Mac and it can show alerts (or the chat is in front): the phone's own Leash holds back.
+        link.desk = present && (active || notifier.canAlert)
         guard active, !wasActive else { return }
         foreground()
         notifier.refresh()
@@ -21,8 +24,9 @@ extension AppModel {
         if let sid = visibleSessionId, openRequest == nil { markSeen(sid) }
     }
 
-    /// Nothing tells an app that its user walked away, or that its last window closed: look every few seconds.
+    /// Nothing tells an app that its last window closed, and a lock may go unannounced: look every few seconds too.
     func startPresenceClock() {
+        DeskPresence.shared.start { [weak self] in self?.refreshActivity() }
         Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(15))

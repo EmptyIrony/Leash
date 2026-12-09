@@ -171,8 +171,8 @@ extension AppModel {
     /// A turn ended while Leash runs off screen: say so ourselves and tell the bridge, so Bark doesn't too.
     func turnEndedOffScreen(_ sid: String, agent: String?, stopReason: String?, began: Date?) {
         let agent = agent ?? existingStore(sid)?.agent ?? sessions.first(where: { $0.id == sid })?.agent ?? "agy"
-        guard notifier.turnEnded(sessionId: sid, agent: agent, label: agentLabel(agent), conversation: conversationTitle(sid),
-                                 stopReason: stopReason, began: began), Platform.userIsPresent else { return }
+        guard alertsHere, notifier.turnEnded(sessionId: sid, agent: agent, label: agentLabel(agent), conversation: conversationTitle(sid),
+                                 stopReason: stopReason, began: began) else { return }
         Task { _ = try? await link.call("bridge/noticed", ["agent": .string(agent), "sessionId": .string(sid), "turnEnd": .bool(true)], timeout: 10) }
     }
 

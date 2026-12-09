@@ -40,6 +40,8 @@ final class BridgeConnection: NSObject {
     /// Leash is on screen. The bridge holds Bark pushes back only for a client on screen, so it has to hear when a
     /// Leash kept running in the background (BackgroundAudio) is not.
     var visible = false { didSet { if visible != oldValue { sendPresence() } } }
+    /// Mac only: someone is at it and it alerts, so the phones' Leash holds its own notifications back (nil: an iPhone).
+    var desk: Bool? { didSet { if desk != oldValue { sendPresence() } } }
     private var task: URLSessionWebSocketTask?
     private lazy var urlSession = URLSession(configuration: {
         let c = URLSessionConfiguration.default
@@ -243,7 +245,9 @@ final class BridgeConnection: NSObject {
 
     private func sendPresence() {
         guard state == .connected else { return }
-        try? sendRaw(["op": "presence", "visible": .bool(visible)])
+        var m: [String: JSON] = ["op": "presence", "visible": .bool(visible)]
+        if let desk { m["desk"] = .bool(desk) }
+        try? sendRaw(.object(m))
     }
 
     private func sendRaw(_ obj: JSON) throws {

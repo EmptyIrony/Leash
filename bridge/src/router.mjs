@@ -45,6 +45,20 @@ export class Router {
 
   broadcast(msg) { for (const c of this.clients) c.send(msg); }
 
+  /** A Mac with someone at it is connected ({op: 'presence', desk: true}): it alerts, the phones hold back. */
+  get deskAttended() {
+    for (const c of this.clients) if (c.desk) return true;
+    return false;
+  }
+
+  /** Tell every client when that changes ({op: 'desk', attended}); `ready` carries it as `desk`. */
+  deskChanged() {
+    const now = this.deskAttended;
+    if (now === !!this.lastDesk) return;
+    this.lastDesk = now;
+    this.broadcast({ op: 'desk', attended: now });
+  }
+
   syncSoon() {
     if (this.soonTimer) return;
     this.soonTimer = setTimeout(() => { this.soonTimer = null; this.syncSessions(); }, this.syncSoonMs);
@@ -89,6 +103,7 @@ export class Router {
     this.clients.delete(client);
     if (!this.clients.size) this.syncedList = null;
     for (const h of this.hubs.values()) h.removeClient(client);
+    this.deskChanged();   // the Mac went away (closed, asleep, its socket timed out)
   }
 
   info() {
@@ -102,6 +117,7 @@ export class Router {
       running: hubs.flatMap(h => h.info().running),   // a turn waiting on its subagents counts
       quota: first.quota,
       team: this.team.board(),
+      desk: this.deskAttended,
     };
   }
 

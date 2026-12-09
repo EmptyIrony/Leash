@@ -69,6 +69,9 @@ export function createServer({ hub, token, log = console.log }) {
       if (m.op === 'presence') {
         client.background = m.visible === false;
         client.lastSeen = client.background ? 0 : Date.now();
+        // a Mac says whether someone is at it (unlocked, and it can alert): it takes the alerts, and the phones' own
+        // Leash holds back (router.deskChanged). Bark still waits for bridge/noticed as before.
+        if (typeof m.desk === 'boolean') { client.desk = m.desk; hub.deskChanged?.(); }
         return;
       }
       // Phone Use (phone.mjs): this Leash can reach Swipt on its phone, and its answers to the POSTs it was handed.

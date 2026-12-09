@@ -307,6 +307,67 @@ test('a request the phone alerted about itself (bridge/noticed) is not pushed ag
   assert.equal(r.sent.length, 0);
 });
 
+test('desk: a Mac someone is at alerts itself; locked, the phone gets Bark', async () => {
+  // unlocked, Leash behind other apps: background client that says bridge/noticed
+  const behind = rig({ clients: [{ background: true, desk: true, lastSeen: 0 }] });
+  const p = ask(behind.hub);
+  p.noticedAt = Date.now();
+  await sleep(GRACE + 30);
+  assert.equal(behind.sent.length, 0, 'the Mac alerted: no Bark');
+  // unlocked, Leash in front: it keeps pinging, so the event was seen on screen
+  const front = { background: false, desk: true, lastSeen: Date.now() };
+  const inFront = rig({ clients: [front] });
+  ask(inFront.hub);
+  const ping = setInterval(() => { front.lastSeen = Date.now(); }, 10);
+  await sleep(AWAY + 30);
+  clearInterval(ping);
+  assert.equal(inFront.sent.length, 0, 'on screen: no Bark');
+  // locked: the Mac posts nothing and says so (visible false, desk false): Bark after the grace
+  const locked = rig({ clients: [{ background: true, desk: false, lastSeen: 0 }] });
+  ask(locked.hub);
+  await sleep(GRACE + 30);
+  assert.equal(locked.sent.length, 1, 'nobody at the Mac: Bark');
+});
+
+test('desk: the router tells every client whether a Mac is attended, and forgets a Mac that left', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-desk-'));
+  const mk = (id) => new Hub({ id, label: id, agentCommand: process.execPath, agentArgs: [path.join(here, 'mock-agent.mjs')], log: () => {}, home, idleCloseMs: 0 });
+  const agy = mk('agy');
+  const { Router } = await import('../src/router.mjs');
+  const router = new Router({ hubs: [agy], sessionSyncMs: 0 });
+  const server = createServer({ hub: router, token: 'tok', log: () => {} });
+  const srv = await server.listen('127.0.0.1', 0);
+  const open = () => new Promise((res, rej) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${srv.address().port}/ws`, { headers: { authorization: 'Bearer tok' } });
+    const got = [];
+    ws.on('message', d => got.push(JSON.parse(String(d))));
+    ws.once('open', () => res({ ws, got })); ws.once('error', rej);
+  });
+  const phone = await open(), mac = await open();
+  try {
+    await sleep(30);
+    assert.equal(phone.got.find(m => m.op === 'ready').desk, false);
+    mac.ws.send(JSON.stringify({ op: 'presence', visible: false, desk: true }));
+    await sleep(30);
+    assert.deepEqual(phone.got.filter(m => m.op === 'desk'), [{ op: 'desk', attended: true }]);
+    mac.ws.send(JSON.stringify({ op: 'presence', visible: false, desk: true }));   // no change: no broadcast
+    await sleep(30);
+    assert.equal(phone.got.filter(m => m.op === 'desk').length, 1);
+    // a phone that connects now hears it in ready
+    const late = await open();
+    await sleep(30);
+    assert.equal(late.got.find(m => m.op === 'ready').desk, true);
+    late.ws.close();
+    // the presence message from an iPhone (no desk field) changes nothing
+    phone.ws.send(JSON.stringify({ op: 'presence', visible: false }));
+    await sleep(30);
+    assert.equal(router.deskAttended, true);
+    mac.ws.close();
+    await sleep(50);
+    assert.deepEqual(phone.got.filter(m => m.op === 'desk').at(-1), { op: 'desk', attended: false });
+  } finally { phone.ws.close(); mac.ws.close(); agy.stop(); server.close(); }
+});
+
 test('bridge/noticed marks the pending request on the hub that owns its key', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-noticed-'));
   const mk = (id) => new Hub({ id, label: id, agentCommand: process.execPath, agentArgs: [path.join(here, 'mock-agent.mjs')], log: () => {}, home, idleCloseMs: 0 });
