@@ -78,6 +78,7 @@ impl Server {
             for s in l.incoming() {
                 if me.closed.load(Ordering::SeqCst) { break; }
                 let Ok(s) = s else { continue };
+                let _ = s.set_nodelay(true);   // as Node's http server: small frames go out at once (no 40 ms Nagle wait)
                 let me = me.clone();
                 rt::spawn("conn", move || me.serve(s));
             }
