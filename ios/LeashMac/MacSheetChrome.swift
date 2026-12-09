@@ -4,17 +4,20 @@ import SwiftUI
 // line under it and a round close button, raised cards and sunken wells drawn with a hairline, and a footer of glass
 // buttons under a divider. One accent: selection, focus, healthy capacity and the primary action.
 
-/// A sheet's title, a quieter line under it, and the round close button.
-struct MacSheetHeader<Subtitle: View>: View {
+/// A sheet's title, a quieter line under it, and the round close button (with an optional accessory beside it).
+struct MacSheetHeader<Subtitle: View, Accessory: View>: View {
     let title: LocalizedStringKey
     let cancelShortcut: Bool
     let close: () -> Void
+    @ViewBuilder let accessory: () -> Accessory
     @ViewBuilder let subtitle: () -> Subtitle
 
-    init(_ title: LocalizedStringKey, cancelShortcut: Bool = false, close: @escaping () -> Void, @ViewBuilder subtitle: @escaping () -> Subtitle) {
+    init(_ title: LocalizedStringKey, cancelShortcut: Bool = false, close: @escaping () -> Void,
+         @ViewBuilder accessory: @escaping () -> Accessory, @ViewBuilder subtitle: @escaping () -> Subtitle) {
         self.title = title
         self.cancelShortcut = cancelShortcut
         self.close = close
+        self.accessory = accessory
         self.subtitle = subtitle
     }
 
@@ -31,6 +34,7 @@ struct MacSheetHeader<Subtitle: View>: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            accessory()
             MacSheetCloseButton(cancelShortcut: cancelShortcut, action: close)
         }
         .padding(.horizontal, 20)
@@ -39,7 +43,13 @@ struct MacSheetHeader<Subtitle: View>: View {
     }
 }
 
-extension MacSheetHeader where Subtitle == Text {
+extension MacSheetHeader where Accessory == EmptyView {
+    init(_ title: LocalizedStringKey, cancelShortcut: Bool = false, close: @escaping () -> Void, @ViewBuilder subtitle: @escaping () -> Subtitle) {
+        self.init(title, cancelShortcut: cancelShortcut, close: close, accessory: { EmptyView() }, subtitle: subtitle)
+    }
+}
+
+extension MacSheetHeader where Subtitle == Text, Accessory == EmptyView {
     init(_ title: LocalizedStringKey, subtitle: LocalizedStringKey, cancelShortcut: Bool = false, close: @escaping () -> Void) {
         self.init(title, cancelShortcut: cancelShortcut, close: close) { Text(subtitle) }
     }

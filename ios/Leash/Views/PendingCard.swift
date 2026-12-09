@@ -139,7 +139,7 @@ private struct ApprovalRequestBody: View {
 /// Overlays the content of the request being replaced and the next one's, sized by the current request's content
 /// alone: the outgoing content blurs out over the incoming one instead of pushing the tray open (as a VStack or
 /// ZStack would until the removal ends, then snap), and the tray's height animates from one to the other.
-private struct RequestSwap: Layout {
+struct RequestSwap: Layout {
     let current: String
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -160,15 +160,18 @@ private struct RequestSwap: Layout {
     }
 }
 
-private struct RequestKey: LayoutValueKey {
+struct RequestKey: LayoutValueKey {
     static var defaultValue: String? { nil }
 }
 
-private extension View {
+extension View {
     /// Content belonging to one request inside a `RequestSwap`: a new request replaces it with `transition`.
     func swapped(as key: String, with transition: AnyTransition) -> some View {
         layoutValue(key: RequestKey.self, value: key).id(key).transition(transition)
     }
+}
+
+private extension View {
 
     /// The tray's glass, which stays put across requests; its contents are clipped to it so outgoing content
     /// never spills past the shrinking glass.
@@ -185,7 +188,7 @@ private extension View {
 }
 
 /// "1 of 3", counting down as requests are answered.
-private struct RequestCounter: View {
+struct RequestCounter: View {
     let index: Int
     let total: Int
 
@@ -353,6 +356,31 @@ final class ElicitationAnswers {
 
     var hasAnswer: Bool { values.values.contains { !$0.isNull && $0.string != "" } || multi.values.contains { !$0.isEmpty } }
 
+    /// A question counts as answered once it has a pick, a non-blank text, a number or an explicit switch, or text in
+    /// its "Other" field.
+    func isAnswered(_ q: ElicitationSpec.Field, in spec: ElicitationSpec) -> Bool {
+        func filled(_ j: JSON?) -> Bool {
+            guard let j, !j.isNull else { return false }
+            if let s = j.string { return !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return true
+        }
+        if case .multi = q.kind, !multi[q.name, default: []].isEmpty { return true }
+        if filled(values[q.name]) { return true }
+        if let c = spec.custom(for: q), filled(values[c.name]) { return true }
+        return false
+    }
+
+    func answeredCount(in spec: ElicitationSpec) -> Int {
+        spec.questions.filter { isAnswered($0, in: spec) }.count
+    }
+
+    /// Something would be sent: an answer, a field's default, or only switches (off is an answer too).
+    func canSubmit(_ spec: ElicitationSpec) -> Bool {
+        if hasAnswer { return true }
+        if spec.fields.contains(where: { !($0.defaultValue?.isNull ?? true) }) { return true }
+        return !spec.questions.isEmpty && spec.questions.allSatisfy { if case .bool = $0.kind { return true }; return false }
+    }
+
     func content(_ spec: ElicitationSpec) -> [String: JSON] {
         var content = values.filter { !$0.value.isNull && $0.value.string != "" }
         for (k, s) in multi where !s.isEmpty { content[k] = .array(s.sorted().map { .string($0) }) }
@@ -364,7 +392,7 @@ final class ElicitationAnswers {
 }
 
 /// "⑂ Design the icon · Explore" above a subagent's request; it opens that subagent's transcript (the tray follows).
-private struct SubagentAttribution: View {
+struct SubagentAttribution: View {
     let agent: SubagentRef
     let rootSessionId: String?
 
@@ -394,6 +422,10 @@ struct QuestionTray: View {
     var showsAgent = true
 
     var body: some View {
+        #if os(macOS)
+        // the Mac docks a compact bar (or a tightened inline question) and answers in its own sheet (LeashMac/MacQuestionUI)
+        MacQuestionTray(request: request, index: index, total: total, showsAgent: showsAgent)
+        #else
         VStack(alignment: .leading, spacing: 12) {
             if showsAgent, let a = request.subagent { SubagentAttribution(agent: a, rootSessionId: request.sessionId) }
             HStack(spacing: 8) {
@@ -408,6 +440,7 @@ struct QuestionTray: View {
             }
         }
         .requestTrayShell(key: request.key)
+        #endif
     }
 }
 
@@ -505,7 +538,7 @@ private struct QuestionRequestBody: View {
 
 /// A question's choices in the tray. Owns the namespace the single-choice highlight slides in: one per list, so the
 /// two copies `ViewThatFits` builds never share a matched-geometry id.
-private struct OptionList: View {
+struct OptionList: View {
     let question: ElicitationSpec.Field
     let choices: [ElicitationSpec.Choice]
     let answers: ElicitationAnswers
