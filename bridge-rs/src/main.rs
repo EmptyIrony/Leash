@@ -8,6 +8,8 @@ pub mod media;
 pub mod text;
 pub mod client;
 pub mod hub;
+pub mod ws;
+pub mod server;
 #[cfg(test)]
 pub mod golden;
 fn main() {}
