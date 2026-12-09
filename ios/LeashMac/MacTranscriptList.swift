@@ -131,6 +131,9 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     private var lastUserScroll = Date.distantPast
     /// The rows fade in once placed at the end (a conversation opening or switched to).
     private var fadePending = false
+    /// The table shows rows only once it has a width to measure them at: rows laid out before that at a placeholder
+    /// height built cells at the top of the conversation that the jump to the end then threw away.
+    private var loaded = false
     /// TEMP timing for the [scrolldbg] log: when this list was built.
     private var builtAt = Date()
     private var heightFlushScheduled = false
@@ -234,7 +237,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         return max(1, ceil(size.height))
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { ids.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { loaded ? ids.count : 0 }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         guard row < ids.count else { return 1 }
@@ -281,6 +284,11 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let appendedAtEnd = removed.isEmpty && inserted.first == old.count
         // the first rows, or another conversation in the same view: start over at its end
         let fresh = old.isEmpty || live.isDisjoint(with: old)
+        guard loaded else {
+            // no width yet: the first layout measures and places them (initialLoad)
+            if old.isEmpty, !new.isEmpty, let scroll = scrollView { scroll.alphaValue = 0; fadePending = true }
+            return
+        }
         ScrollDebug.log("mac rows \(old.count) -> \(new.count) removed=\(removed.count) inserted=\(inserted.count) append=\(appendedAtEnd) fresh=\(fresh) pinned=\(pinned)")
         if fresh {
             // a reset re-attach gives every row a new id too: that one keeps the reader's place unless they were at
@@ -370,12 +378,15 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             changed.insert(i)
         }
         guard !changed.isEmpty else { return }
+        // from where the view was before the table re-tiled: a shrinking table clamps the clip view on its own, and
+        // adding the change to the clamped origin moved it twice (opened conversations landed short of the end)
+        let originBefore = scroll.contentView.bounds.origin.y
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0
             table.noteHeightOfRows(withIndexesChanged: changed)
         }
         if positioned && abs(delta) >= 0.5 {
-            setOrigin(scroll.contentView.bounds.origin.y + delta)
+            setOrigin(originBefore + delta)
             followY += delta
         }
     }
@@ -390,7 +401,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let screen = max(scrollView?.contentView.bounds.height ?? 0, 600)
         var total: CGFloat = 0
         var i = ids.count - 1
-        while i >= 0 && (total < screen * 2.5 || ids.count - 1 - i < 12) {
+        while i >= 0 && (total < screen * 1.5 || ids.count - 1 - i < 8) {
             let h = measure(i)
             heights[ids[i]] = h
             total += h
@@ -427,10 +438,28 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         guard fadePending, let scroll = scrollView else { return }
         fadePending = false
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.2
+            ctx.duration = 0.15
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             scroll.animator().alphaValue = 1
         }
+    }
+
+    /// The first real size: rows that arrived before it are measured near the end, loaded, and placed at the end in
+    /// one go, before the table builds any cells.
+    private func initialLoad() {
+        guard let table = tableView, width > 0 else { return }
+        syncColumnWidth()
+        measuredWidth = width
+        primeHeights()
+        loaded = true
+        table.reloadData()
+        ScrollDebug.log("mac initial load rows=\(ids.count), \(Int(Date().timeIntervalSince(builtAt) * 1000)) ms after build")
+        guard !ids.isEmpty else { return }
+        setPinned(true)
+        positioned = true
+        scrollToEnd(animated: false)
+        fadeInIfPending()
+        scheduleRefine()
     }
 
     /// Re-measures all rows when content metrics change at the same width (e.g. text zoom).
@@ -442,7 +471,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     /// Every row again at the current width (after a width change; once at the end of a live resize).
     private func remeasureAll() {
         remeasureScheduled = false
-        guard let table = tableView, width > 0 else { return }
+        guard loaded, let table = tableView, width > 0 else { return }
         let anchor = (pinned || !positioned) ? nil : captureAnchor()
         syncColumnWidth()
         measuredWidth = width
@@ -464,9 +493,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let clipHeight = scroll.contentView.bounds.height
         guard w > 0, clipHeight > 0 else { return }
         syncColumnWidth()
-        if measuredWidth == 0 {
-            // first real size: the rows were placeholders until now
-            remeasureAll()
+        if !loaded {
+            initialLoad()
         } else if abs(w - measuredWidth) >= 0.5 {
             if scroll.inLiveResize {
                 // on-screen rows report their new heights themselves; the rest are measured when the resize ends
