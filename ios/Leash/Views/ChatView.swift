@@ -144,7 +144,9 @@ struct ChatView: View {
                 // the SwiftUI transcript's 8 pt top padding, and 16 pt under the last row (12 of it is the row's own)
                 insets: EdgeInsets(top: geo.safeAreaInsets.top + 8, leading: 0, bottom: geo.safeAreaInsets.bottom + 4, trailing: 0)
             )
-            .ignoresSafeArea()
+            // under the title bar and the composer bar only: sideways the safe area is the sidebar floating over the
+            // detail column, and rows centred across the whole window width would slide under it
+            .ignoresSafeArea(.container, edges: .vertical)
         }
         .overlay {
             if rows.isEmpty {
