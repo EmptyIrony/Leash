@@ -27,7 +27,7 @@ struct ApprovalTray: View {
             HStack(spacing: 8) {
                 Image(systemName: "hand.raised.fill").foregroundStyle(Theme.attention)
                 RequestSwap(current: request.key) {
-                    Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Text(t.title).font(TrayStyle.titleFont).lineLimit(2)
                         .swapped(as: request.key, with: Motion.swap)
                 }
                 Spacer(minLength: 4)
@@ -78,12 +78,18 @@ private struct ApprovalRequestBody: View {
                 }
                 .buttonStyle(.pressable(scale: 1))
             }
+            #if os(macOS)
+            // a Mac dialog's buttons sit at their own width on the trailing edge
+            HStack(spacing: 8) { Spacer(minLength: 0); buttons(opts, prominentFirst: false) }
+                .controlSize(.large)
+            #else
             // side by side when they fit, stacked (prominent first) at large text sizes
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { buttons(opts, prominentFirst: false) }
                 VStack(spacing: 8) { buttons(opts, prominentFirst: true) }
             }
             .controlSize(.large)
+            #endif
         }
         .sheet(isPresented: $showDiff) {
             if let d = t.firstDiff {
@@ -106,11 +112,11 @@ private struct ApprovalRequestBody: View {
         let allow = opts.filter { $0.kind.hasPrefix("allow") && $0.kind != "allow_always" }
         if prominentFirst { allowButtons(allow) }
         ForEach(deny) { o in
-            Button(role: .destructive) { model.answerPermission(request, optionId: o.id, kind: o.kind) } label: { Text(PermissionNames.name(o)).lineLimit(1).frame(maxWidth: .infinity) }
+            Button(role: .destructive) { model.answerPermission(request, optionId: o.id, kind: o.kind) } label: { Text(PermissionNames.name(o)).lineLimit(1).trayButtonWidth() }
                 .buttonStyle(.bordered)
         }
         ForEach(always) { o in
-            Button { model.answerPermission(request, optionId: o.id, kind: o.kind) } label: { Text(PermissionNames.name(o)).lineLimit(1).frame(maxWidth: .infinity) }
+            Button { model.answerPermission(request, optionId: o.id, kind: o.kind) } label: { Text(PermissionNames.name(o)).lineLimit(1).trayButtonWidth() }
                 .buttonStyle(.bordered)
         }
         if !prominentFirst { allowButtons(allow) }
@@ -118,7 +124,7 @@ private struct ApprovalRequestBody: View {
 
     private func allowButtons(_ allow: [ApprovalTray.PermOption]) -> some View {
         ForEach(allow) { o in
-            Button { model.answerPermission(request, optionId: o.id, kind: o.kind) } label: { Text(PermissionNames.name(o)).bold().lineLimit(1).frame(maxWidth: .infinity) }
+            Button { model.answerPermission(request, optionId: o.id, kind: o.kind) } label: { Text(PermissionNames.name(o)).bold().lineLimit(1).trayButtonWidth() }
                 .buttonStyle(.borderedProminent)
         }
     }
@@ -184,6 +190,45 @@ private struct RequestCounter: View {
             }
         }
         .animation(Motion.quick, value: total)
+    }
+}
+
+/// How the docked request trays differ by platform. iPhone: thumb-sized controls, full-width buttons. Mac: the
+/// pointer's denser metrics (13 pt body, ~30 pt rows) and dialog buttons at their own width on the trailing edge.
+enum TrayStyle {
+    #if os(macOS)
+    static let titleFont = Font.headline
+    static let rowMinHeight: CGFloat = 30
+    static let rowVerticalPadding: CGFloat = 6
+    static let rowHorizontalPadding: CGFloat = 10
+    static let rowSpacing: CGFloat = 4
+    #else
+    static let titleFont = Font.subheadline.weight(.semibold)
+    static let rowMinHeight: CGFloat = 44
+    static let rowVerticalPadding: CGFloat = 10
+    static let rowHorizontalPadding: CGFloat = 12
+    static let rowSpacing: CGFloat = 6
+    #endif
+}
+
+extension View {
+    /// A text field in a form that already says what it is for (section header, prompt): a Mac form would otherwise
+    /// draw its title again as a label column beside it.
+    @ViewBuilder func formFieldLabelHidden() -> some View {
+        #if os(macOS)
+        self.labelsHidden()
+        #else
+        self
+        #endif
+    }
+
+    /// A tray button's label: fills its share of the row on iPhone, keeps its own width on the Mac.
+    @ViewBuilder func trayButtonWidth() -> some View {
+        #if os(macOS)
+        self.padding(.horizontal, 4)
+        #else
+        self.frame(maxWidth: .infinity)
+        #endif
     }
 }
 
@@ -339,7 +384,7 @@ struct QuestionTray: View {
             if showsAgent, let a = request.subagent { SubagentAttribution(agent: a, rootSessionId: request.sessionId) }
             HStack(spacing: 8) {
                 Image(systemName: "questionmark.bubble.fill").foregroundStyle(Theme.accent)
-                Text("Agent asks").font(.subheadline.weight(.semibold))
+                Text("Agent asks").font(TrayStyle.titleFont)
                 Spacer(minLength: 4)
                 RequestCounter(index: index, total: total)
             }
@@ -385,7 +430,7 @@ private struct QuestionRequestBody: View {
                 if spec.custom(for: q) != nil {
                     Button { showSheet = true } label: {
                         Label("Other answer…", systemImage: "square.and.pencil").font(.subheadline)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: TrayStyle.rowMinHeight, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.pressable(scale: 1))
@@ -406,19 +451,22 @@ private struct QuestionRequestBody: View {
 
     @ViewBuilder private func actions(_ spec: ElicitationSpec) -> some View {
         HStack(spacing: 8) {
+            #if os(macOS)
+            Spacer(minLength: 0)
+            #endif
             if spec.url != nil {
-                Button(role: .destructive) { model.answerElicitation(request, action: "decline") } label: { Text("Decline").frame(maxWidth: .infinity) }
+                Button(role: .destructive) { model.answerElicitation(request, action: "decline") } label: { Text("Decline").trayButtonWidth() }
                     .buttonStyle(.bordered)
-                Button { model.answerElicitation(request, action: "accept") } label: { Text("Done").bold().frame(maxWidth: .infinity) }
+                Button { model.answerElicitation(request, action: "accept") } label: { Text("Done").bold().trayButtonWidth() }
                     .buttonStyle(.borderedProminent)
             } else {
-                Button(action: skip) { Text("Skip").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                Button(action: skip) { Text("Skip").trayButtonWidth() }.buttonStyle(.bordered)
                 if spec.fitsTray {
-                    Button { submit(spec) } label: { Text("Submit").bold().frame(maxWidth: .infinity) }
+                    Button { submit(spec) } label: { Text("Submit").bold().trayButtonWidth() }
                         .buttonStyle(.borderedProminent)
                         .disabled(!answers.hasAnswer)
                 } else {
-                    Button { showSheet = true } label: { Text("Answer…").bold().frame(maxWidth: .infinity) }
+                    Button { showSheet = true } label: { Text("Answer…").bold().trayButtonWidth() }
                         .buttonStyle(.borderedProminent)
                 }
             }
@@ -455,7 +503,7 @@ private struct OptionList: View {
     private var slideNamespace: Namespace.ID? { multi || reduceMotion ? nil : selection }
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: TrayStyle.rowSpacing) {
             ForEach(choices) { c in
                 OptionRow(choice: c, multi: multi, selected: answers.isSelected(question, c),
                           highlightNamespace: slideNamespace, highlightID: "selection-\(question.id)") {
@@ -475,13 +523,15 @@ struct OptionRow: View {
     var highlightNamespace: Namespace.ID? = nil
     var highlightID: String = "selection"
     let action: () -> Void
+    /// Under the pointer (Mac): the resting fill deepens a little, as a sidebar row does.
+    @State private var hovered = false
 
     private var rowShape: RoundedRectangle { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous) }
 
     /// The resting fill stays on every row, so the moving highlight never uncovers a gap.
     private var rowFill: some View {
         ZStack {
-            rowShape.fill(Theme.textPrimary.opacity(0.04))
+            rowShape.fill(Theme.textPrimary.opacity(hovered && !selected ? 0.08 : 0.04))
             selectionFill
         }
     }
@@ -511,12 +561,15 @@ struct OptionRow: View {
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .frame(minHeight: 44)
+            .padding(.horizontal, TrayStyle.rowHorizontalPadding).padding(.vertical, TrayStyle.rowVerticalPadding)
+            .frame(minHeight: TrayStyle.rowMinHeight)
             .background { rowFill }
             .contentShape(rowShape)
         }
         .buttonStyle(.pressable(scale: 0.98))
+        #if os(macOS)
+        .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
+        #endif
         .accessibilityAddTraits(selected ? .isSelected : [])
         .haptic(.selection, trigger: selected)
     }
@@ -533,12 +586,24 @@ struct QuestionSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                #if os(macOS)
+                // a Mac sheet shows no navigation title, so the sheet names itself
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Agent asks", systemImage: "questionmark.bubble.fill").font(.headline)
+                            .labelStyle(SheetTitleLabelStyle())
+                        if let msg = spec.message { Text(MarkdownView.inline(msg)).font(.body).fixedSize(horizontal: false, vertical: true) }
+                    }
+                }
+                #else
                 if let msg = spec.message { Section { Text(MarkdownView.inline(msg)).font(.body) } }
+                #endif
                 ForEach(spec.questions) { q in
                     Section {
                         field(q)
                         if let c = spec.custom(for: q) {
-                            TextField("Other answer (optional)", text: text(c), axis: .vertical)
+                            TextField("Other answer (optional)", text: text(c), prompt: Text("Other answer (optional)"), axis: .vertical)
+                                .formFieldLabelHidden()
                         }
                     } header: {
                         Text(q.title)
@@ -547,6 +612,9 @@ struct QuestionSheet: View {
                     }
                 }
             }
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
             .navigationTitle("Agent asks")
             .inlineNavigationTitle()
             .toolbar {
@@ -571,8 +639,18 @@ struct QuestionSheet: View {
                             Text(c.title).foregroundStyle(Theme.textPrimary)
                             if let d = c.detail, !d.isEmpty { Text(d).font(.footnote).foregroundStyle(Theme.textSecondary) }
                         }
+                        #if os(macOS)
+                        Spacer(minLength: 0)
+                        #endif
                     }
+                    #if os(macOS)
+                    .contentShape(Rectangle())
+                    #endif
                 }
+                #if os(macOS)
+                // in a Mac form a bare Button is a bezelled push button; these are rows to pick from
+                .buttonStyle(.plain)
+                #endif
                 .accessibilityAddTraits(answers.isSelected(f, c) ? .isSelected : [])
                 .haptic(.selection, trigger: answers.isSelected(f, c))
             }
@@ -584,7 +662,18 @@ struct QuestionSheet: View {
                 .keyboardType(.decimalPad)
                 #endif
         case .text:
-            TextField(f.detail ?? f.title, text: text(f), axis: .vertical)
+            TextField(f.detail ?? f.title, text: text(f), prompt: Text(f.detail ?? f.title), axis: .vertical)
+                .formFieldLabelHidden()
+        }
+    }
+
+    /// The sheet's title row on the Mac: the symbol in the accent colour, the words in the primary one.
+    private struct SheetTitleLabelStyle: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 8) {
+                configuration.icon.foregroundStyle(Theme.accent)
+                configuration.title
+            }
         }
     }
 
