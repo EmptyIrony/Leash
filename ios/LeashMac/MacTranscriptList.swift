@@ -418,13 +418,15 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         ScrollDebug.log("mac primed \(ids.count - 1 - i) rows exactly in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(estimated.count) estimated (\(previous.isEmpty ? "average \(Int(estimate))" : "previous heights")) at width \(Int(width))")
     }
 
-    private func scheduleRefine(after delay: TimeInterval = 0.03) {
+    private func scheduleRefine(after delay: TimeInterval = 0.05) {
         guard !refineScheduled, !estimated.isEmpty else { return }
         refineScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.refineStep() }
     }
 
-    /// A few estimated rows measured, nearest the end first, between frames and never under a person's scroll.
+    /// Estimated rows measured, nearest the end first, a few ms at a time between frames and never under a person's
+    /// scroll. Four rows a step every 30 ms kept the main thread busy for most of a second after opening a long
+    /// conversation, and the switch's own updates (attach result, chat header) waited behind it.
     private func refineStep() {
         refineScheduled = false
         guard width > 0, !estimated.isEmpty, positioned else { return }
@@ -432,7 +434,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         if sinceScroll < 0.3 { scheduleRefine(after: 0.3 - sinceScroll); return }
         var batch: [(Int, CGFloat)] = []
         var i = ids.count - 1
-        while i >= 0 && batch.count < 4 {
+        let started = Date()
+        while i >= 0 && (batch.isEmpty || Date().timeIntervalSince(started) < 0.004) {
             if estimated[ids[i]] != nil { batch.append((i, measure(i))) }
             i -= 1
         }
@@ -465,7 +468,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         positioned = true
         scrollToEnd(animated: false)
         fadeInIfPending()
-        scheduleRefine()
+        scheduleRefine(after: 0.5)   // after the switch has settled: its own updates come first
     }
 
     /// Re-measures all rows when content metrics change at the same width (e.g. text zoom).
