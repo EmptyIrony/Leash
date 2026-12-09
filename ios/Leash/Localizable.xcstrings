@@ -795,6 +795,16 @@
         }
       }
     },
+    "%lld/%lld answered" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已答 %1$lld / %2$lld"
+          }
+        }
+      }
+    },
     "%lld/%lld steps" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1208,6 +1218,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "另一台设备正在这个对话里运行任务，跑完后这里会自动重新打开。"
+          }
+        }
+      }
+    },
+    "Answer %lld questions so the agent can continue" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回答以下 %lld 个问题后 Agent 将继续执行"
           }
         }
       }
@@ -1788,6 +1808,16 @@
         }
       }
     },
+    "Choose an option or write a reply to continue" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择方案或填写回复以继续"
+          }
+        }
+      }
+    },
     "Choose Files" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2077,6 +2107,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在新会话中继续"
+          }
+        }
+      }
+    },
+    "Continue…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续回答…"
           }
         }
       }
@@ -2619,6 +2659,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "错误"
+          }
+        }
+      }
+    },
+    "Esc to close · ⌘Return to submit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esc 暂存关闭 · ⌘Return 提交"
           }
         }
       }
@@ -3880,6 +3930,16 @@
         }
       }
     },
+    "Multi-select" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多选"
+          }
+        }
+      }
+    },
     "Needs a new auth key" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4423,6 +4483,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前正在其他应用中打开"
+          }
+        }
+      }
+    },
+    "Open in full view" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展开完整视图"
           }
         }
       }
