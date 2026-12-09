@@ -1417,53 +1417,57 @@ struct TeamHandoverPopover: View {
 
 /// The sidebar's Team Command Center row. Active Threads live in their own Section in SessionListView so List owns
 /// each Section directly (preventing macOS NSOutlineView multi-section overlap glitches).
-struct TeamSidebarSection: View {
+/// The sidebar's Team entry (the selection and hover are the sidebar row's): how many threads are working, or a
+/// count pill for what waits on you.
+struct TeamSidebarRow: View {
     private var team: TeamModel { .shared }
 
     var body: some View {
         let board = team.board
         let runningCount = board.open.filter(\.running).count
 
-        Section {
-            HStack(spacing: 8) {
-                Label {
-                    HStack(spacing: 6) {
-                        Text("Team")
-                            .font(.body.weight(.medium))
-                            .lineLimit(1)
-                        if team.isSample {
-                            Text("Sample")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(Theme.textTertiary)
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(Theme.bgSunken, in: .capsule)
-                        }
-                    }
-                } icon: {
-                    Image(systemName: "person.3")
-                }
-                Spacer(minLength: 4)
-                if runningCount > 0 && board.needsYouCount == 0 {
-                    HStack(spacing: 4) {
-                        ActivitySpinner(size: 11, color: Theme.running)
-                        Text("\(runningCount)")
-                            .font(.caption.weight(.medium))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.textSecondary)
-                    }
+        HStack(spacing: 8) {
+            Image(systemName: "person.3")
+                .font(.system(size: 12.5))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 18)
+            Text("Team")
+                .font(Theme.MacFont.sidebarTitle)
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+            if team.isSample {
+                Text("Sample")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Theme.textTertiary)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Theme.bgSunken, in: .capsule)
+            }
+            Spacer(minLength: 4)
+            if board.needsYouCount > 0 {
+                Text(board.needsYouCount, format: .number)
+                    .font(Theme.MacFont.sidebarMeta.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(Theme.attention)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(Theme.attention.opacity(0.14), in: .capsule)
+                    .accessibilityLabel(Text("\(board.needsYouCount) need you"))
+            } else if runningCount > 0 {
+                HStack(spacing: 4) {
+                    ActivitySpinner(size: 11, color: Theme.running)
+                    Text("\(runningCount)")
+                        .font(Theme.MacFont.sidebarMeta.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
-            .badge(board.needsYouCount)
-            .tag(MacNavigation.teamTag)
         }
+        .frame(minHeight: 22)
     }
 }
 
 struct SidebarThreadRow: View {
     let thread: TeamThread
     let board: TeamBoard
-    @Environment(\.backgroundProminence) private var prominence
-    private var onAccent: Bool { prominence == .increased }
+    var selected = false
 
     var body: some View {
         HStack(spacing: 7) {
@@ -1471,13 +1475,14 @@ struct SidebarThreadRow: View {
                 AgentIcon(agent: h, size: 14)
             } else {
                 Image(systemName: "tray")
-                    .font(.caption)
-                    .foregroundStyle(onAccent ? .white.opacity(0.85) : Theme.textSecondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
                     .frame(width: 14)
             }
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: thread.label)
-                    .font(.callout.weight(.medium))
+                    .font(selected ? Theme.MacFont.sidebarTitle.weight(.semibold) : Theme.MacFont.sidebarTitle)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                 HStack(spacing: 4) {
                     if case .writing(let from, _)? = thread.handoff {
@@ -1493,24 +1498,23 @@ struct SidebarThreadRow: View {
                         Text("Unassigned")
                     }
                 }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(Theme.MacFont.sidebarMeta)
+                .foregroundStyle(Theme.textTertiary)
                 .lineLimit(1)
             }
             Spacer(minLength: 4)
             statusDot
                 .frame(width: 14, height: 14)
         }
-        .padding(.vertical, 2)
     }
 
     @ViewBuilder private var statusDot: some View {
         if thread.approval != nil || thread.waiting || board.prompts.contains(where: { $0.thread == thread.id }) {
             Circle()
-                .fill(onAccent ? .white : Theme.attention)
+                .fill(Theme.attention)
                 .frame(width: 7, height: 7)
         } else if thread.running || thread.handoff != nil {
-            ActivitySpinner(size: 12, color: onAccent ? .white.opacity(0.85) : Theme.running)
+            ActivitySpinner(size: 12, color: Theme.running)
         }
     }
 }

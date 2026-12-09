@@ -11,8 +11,10 @@ struct SessionListView: View {
     @State private var uncapped: Set<String> = []
     /// Active thread sessions are shown under Active Threads above; hide duplicates in folder groups by default.
     @AppStorage("showThreadSessionsInSidebar") private var showThreadSessions = false
-    /// Disclosure state for the Active Threads sidebar section (kept directly in List's owner to avoid NSOutlineView layout glitches).
+    /// Disclosure state for the Active Threads sidebar section.
     @State private var activeThreadsExpanded = true
+    /// The sidebar takes ↑ / ↓ once a row was clicked.
+    @FocusState private var sidebarFocused: Bool
     #endif
     @State private var search = ""
     @State private var showQuota = false
@@ -22,7 +24,12 @@ struct SessionListView: View {
     /// Open folder sections (group ids). @State drives the disclosure animation; mirrored to defaults below.
     @State private var expanded: Set<String> = []
     @State private var expansionLoaded = false
+    #if os(macOS)
+    // folders are project directories on the Mac (merged across agents), so their ids differ from the phone's
+    @AppStorage("expandedProjectFolders") private var expandedRaw: String?
+    #else
     @AppStorage("expandedFolders") private var expandedRaw: String?
+    #endif
 
     private var multiAgent: Bool { model.agents.count > 1 }
     /// The agent the list is narrowed to; nil shows every agent (also when the saved one is no longer connected).
@@ -45,12 +52,28 @@ struct SessionListView: View {
 
     private var needsYou: [SessionSummary] { filtered.filter { $0.pendingCount > 0 } }
 
-    /// Sections keyed by agent + folder ("General" = the agent's home directory).
+    #if os(macOS)
+    /// The one "General" folder: every agent's home directory.
+    private static let generalFolder = "leash.general"
+
+    /// A project directory as a folder id, whichever agent works in it; agents' home directories share "General".
+    private func folderKey(_ s: SessionSummary) -> String {
+        if model.folderTitle(s.cwd, agent: s.agent).isGeneral { return Self.generalFolder }
+        return s.cwd.count > 1 && s.cwd.hasSuffix("/") ? String(s.cwd.dropLast()) : s.cwd
+    }
+    #endif
+
+    /// Sections keyed by agent + folder ("General" = the agent's home directory); on the Mac by folder alone, its
+    /// rows newest first across agents (each row shows its agent's mark).
     private var grouped: [FolderGroup] {
         var order: [String] = []
         var map: [String: [SessionSummary]] = [:]
         for s in filtered where s.pendingCount == 0 {
+            #if os(macOS)
+            let k = folderKey(s)
+            #else
             let k = s.agent + "|" + s.cwd
+            #endif
             if map[k] == nil { order.append(k) }
             map[k, default: []].append(s)
         }
@@ -66,24 +89,17 @@ struct SessionListView: View {
     private var searching: Bool { !search.isEmpty }
     private func isExpanded(_ id: String) -> Bool { searching || expanded.contains(id) }
 
+    #if os(iOS)
     private func expansion(_ id: String) -> Binding<Bool> {
         Binding(get: { isExpanded(id) }, set: { open in
             guard !searching else { return }
-            #if os(macOS)
-            // NSOutlineView animates Section(isExpanded:) natively; layering a SwiftUI spring causes rows to overlap.
-            if open { expanded.insert(id) } else { expanded.remove(id) }
-            #else
             withAnimation(Motion.disclose) { if open { expanded.insert(id) } else { expanded.remove(id) } }
-            #endif
         })
     }
+    #endif
 
     private func setExpanded(_ ids: Set<String>) {
-        #if os(macOS)
-        expanded = ids
-        #else
         withAnimation(Motion.disclose) { expanded = ids }
-        #endif
     }
 
     /// First launch: only the folder with the newest conversation starts open.
@@ -111,42 +127,14 @@ struct SessionListView: View {
     /// The Mac's sidebar selects a conversation for the detail column; the iPhone's list pushes it.
     @ViewBuilder private var list: some View {
         #if os(macOS)
-        List(selection: $selection) { sections }
-            // Prevent SwiftUI spring transactions (e.g. teamBoard / sessions updates) from triggering NSOutlineView
-            // animated batch diffs that leave evicted rows overlapping incoming rows at the same index.
-            .transaction { t in
-                t.disablesAnimations = true
-                t.animation = nil
-            }
+        macSidebar
         #else
         List { sections }
         #endif
     }
 
+    #if os(iOS)
     @ViewBuilder private var sections: some View {
-            #if os(macOS)
-            // who is doing what across the agents, above their conversations (LeashMac/TeamView.swift)
-            TeamSidebarSection()
-            let openThreads = TeamModel.shared.board.open
-            if !openThreads.isEmpty {
-                Section(isExpanded: $activeThreadsExpanded) {
-                    ForEach(openThreads) { t in
-                        SidebarThreadRow(thread: t, board: TeamModel.shared.board)
-                            .tag(MacNavigation.threadTag(t.id))
-                    }
-                } header: {
-                    HStack(spacing: 6) {
-                        Label("Active Threads", systemImage: "arrow.triangle.branch")
-                            .sectionLabelStyle()
-                            .lineLimit(1)
-                        Spacer()
-                        Text("\(openThreads.count)")
-                            .font(.caption).monospacedDigit()
-                            .foregroundStyle(Theme.textTertiary)
-                    }
-                }
-            }
-            #endif
             #if os(iOS)
             // the Mac filters from the sidebar's toolbar (agentFilterMenu): agent names don't fit as segments there
             if multiAgent {
@@ -176,17 +164,10 @@ struct SessionListView: View {
                     let v = visibleItems(group)
                     ForEach(v.shown) { s in row(s) }
                     if v.hidden > 0 {
-                        #if os(macOS)
-                        Button { _ = uncapped.insert(group.id) } label: {
-                            Text("Show All (\(group.items.count))").foregroundStyle(Theme.accent)
-                        }
-                        .buttonStyle(.plain)
-                        #else
                         NavigationLink(value: FolderRoute(agent: group.agent, folder: group.folder)) {
                             Text("Show All (\(group.items.count))").foregroundStyle(Theme.accent)
                         }
                         .listRowBackground(Theme.bgRaised)
-                        #endif
                     }
                 } header: {
                     folderHeader(group)
@@ -198,6 +179,7 @@ struct SessionListView: View {
                     .listRowBackground(Color.clear)
             }
     }
+    #endif
 
     var body: some View {
         list
@@ -286,17 +268,257 @@ struct SessionListView: View {
         .help(filterAgent.map { Text(verbatim: $0.label) } ?? Text("All"))
     }
 
-    /// How the link to the bridge is doing. Nothing to click: Settings is in the app menu (⌘,), and a failure also
-    /// shows as a card at the top of the list.
+    /// How the link to the bridge is doing; a click opens Settings (also in the app menu, ⌘,).
     private var connectionRow: some View {
-        HStack(spacing: 8) {
-            Circle().fill(model.statusColor).frame(width: 8, height: 8)
-            Text(model.statusText).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 0)
+        Button { showSettings = true } label: {
+            HStack(spacing: 7) {
+                Circle().fill(model.statusColor).frame(width: 7, height: 7)
+                Text(model.statusText).font(Theme.MacFont.sidebarFooter).foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .macHover(cornerRadius: 6)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 12)
-        .accessibilityElement(children: .ignore)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .frame(height: 32)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.macHairline).frame(height: 1) }
         .accessibilityLabel(Text("Connection: \(model.statusText)"))
+    }
+
+    // MARK: Mac sidebar
+
+    /// The Mac's sidebar is drawn here rather than by a sidebar List: a selected row takes a calm tint with an accent
+    /// bar instead of the solid accent, read rows keep no empty unread gutter, and rows never overlap while the
+    /// outline view animates its batch updates. ↑ / ↓ move the selection once the list has focus (a click on a row).
+    private var macSidebar: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    macSidebarRows
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 4).padding(.bottom, 8)
+            }
+            .focusable()
+            .focused($sidebarFocused)
+            .focusEffectDisabled()
+            .onKeyPress(.upArrow) { moveSelection(-1, proxy: proxy); return .handled }
+            .onKeyPress(.downArrow) { moveSelection(1, proxy: proxy); return .handled }
+        }
+    }
+
+    @ViewBuilder private var macSidebarRows: some View {
+        let board = TeamModel.shared.board
+        // who is doing what across the agents, above their conversations (LeashMac/TeamView.swift)
+        MacSidebarRow(selected: MacNavigation.isTeam(selection), action: { select(MacNavigation.teamTag) }) {
+            TeamSidebarRow()
+        }
+        .id(MacNavigation.teamTag)
+        let openThreads = board.open
+        if !openThreads.isEmpty {
+            macSectionHeader(title: Text("Active Threads"), systemImage: "arrow.triangle.branch", count: openThreads.count,
+                             open: activeThreadsExpanded) {
+                withAnimation(Motion.disclose) { activeThreadsExpanded.toggle() }
+            }
+            if activeThreadsExpanded {
+                ForEach(openThreads) { t in
+                    let tag = MacNavigation.threadTag(t.id)
+                    MacSidebarRow(selected: selection == tag, action: { select(tag) }) {
+                        SidebarThreadRow(thread: t, board: board, selected: selection == tag)
+                    }
+                    .id(tag)
+                    .transition(Motion.reveal)
+                }
+            }
+        }
+        macStatusCard
+        if !needsYou.isEmpty {
+            HStack(spacing: 6) {
+                Image(systemName: "hand.raised.fill").font(.system(size: 11))
+                Text("Needs you").font(Theme.MacFont.sidebarSection)
+            }
+            .foregroundStyle(Theme.attention)
+            .padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 2)
+            ForEach(needsYou) { s in macRow(s) }
+        }
+        ForEach(grouped) { group in
+            macFolderHeader(group)
+            if isExpanded(group.id) {
+                let v = visibleItems(group)
+                ForEach(v.shown) { s in macRow(s).transition(Motion.reveal) }
+                if v.hidden > 0 {
+                    Button { withAnimation(Motion.disclose) { _ = uncapped.insert(group.id) } } label: {
+                        HStack(spacing: 3) {
+                            Text("Show All (\(group.items.count))")
+                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .macHover(cornerRadius: 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        // an agent picked in the filter has none
+        if !searching && filtered.isEmpty && !model.sessions.isEmpty && !model.sessionsLoading {
+            firstUseEmpty.padding(.top, 24)
+        }
+    }
+
+    private func select(_ id: String) {
+        selection = id
+        sidebarFocused = true
+    }
+
+    private func macRow(_ s: SessionSummary) -> some View {
+        let unread = model.isUnread(s)
+        let selected = selection == s.id
+        return MacSidebarRow(selected: selected, action: { select(s.id) }) {
+            SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread, selected: selected)
+        }
+        .readStateActions(s.id, unread: unread)
+        .id(s.id)
+    }
+
+    /// A small section title that opens and closes what is under it ("Active Threads").
+    private func macSectionHeader(title: Text, systemImage: String, count: Int, open: Bool, toggle: @escaping () -> Void) -> some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textTertiary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .frame(width: 10)
+                Image(systemName: systemImage).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                title.font(Theme.MacFont.sidebarSection).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                Spacer(minLength: 6)
+                Text(count, format: .number).font(Theme.MacFont.sidebarMeta.monospacedDigit()).foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .macHover(cornerRadius: 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 8)
+        .animation(Motion.quick, value: open)
+    }
+
+    /// A project folder: a click anywhere on it opens or closes it. Collapsed, it says whether something in it is
+    /// working or unread; its count always shows, quietly. Right-click for Collapse All / Expand All.
+    private func macFolderHeader(_ group: FolderGroup) -> some View {
+        let (title, isGeneral) = model.folderTitle(group.folder, agent: group.agent)
+        let open = isExpanded(group.id)
+        let runningCount = group.items.filter(\.running).count
+        let unreadCount = group.items.filter { model.isUnread($0) }.count
+        let ids = Set(grouped.map(\.id))
+        return Button {
+            guard !searching else { return }
+            withAnimation(Motion.disclose) {
+                if expanded.contains(group.id) { expanded.remove(group.id) } else { expanded.insert(group.id) }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textTertiary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .frame(width: 10)
+                Image(systemName: isGeneral ? "tray" : "folder").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                Text(verbatim: title).font(Theme.MacFont.sidebarSection).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                Spacer(minLength: 6)
+                if !open {
+                    if runningCount > 0 { ActivitySpinner(size: 12) }
+                    if unreadCount > 0 {
+                        Circle().fill(Theme.accent).frame(width: 6, height: 6)
+                            .accessibilityLabel(Text("\(unreadCount) unread"))
+                            .transition(Motion.pop)
+                    }
+                }
+                Text(group.items.count, format: .number)
+                    .font(Theme.MacFont.sidebarMeta.monospacedDigit())
+                    .foregroundStyle(Theme.textTertiary)
+                    .contentTransition(.numericText())
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .macHover(cornerRadius: 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 8)
+        .animation(Motion.quick, value: open)
+        .contextMenu {
+            if !searching {
+                Button("Collapse All", systemImage: "rectangle.compress.vertical") { setExpanded(expanded.subtracting(ids)) }
+                    .disabled(ids.isDisjoint(with: expanded))
+                Button("Expand All", systemImage: "rectangle.expand.vertical") { setExpanded(expanded.union(ids)) }
+                    .disabled(ids.isSubset(of: expanded))
+            }
+        }
+    }
+
+    /// Every row ↑ / ↓ can land on, top to bottom as drawn.
+    private var macSelectableIDs: [String] {
+        var ids = [MacNavigation.teamTag]
+        if activeThreadsExpanded { ids += TeamModel.shared.board.open.map { MacNavigation.threadTag($0.id) } }
+        ids += needsYou.map(\.id)
+        for g in grouped where isExpanded(g.id) { ids += visibleItems(g).shown.map(\.id) }
+        return ids
+    }
+
+    private func moveSelection(_ step: Int, proxy: ScrollViewProxy) {
+        let ids = macSelectableIDs
+        guard !ids.isEmpty else { return }
+        let next: Int
+        if let current = selection, let i = ids.firstIndex(of: current) {
+            next = min(max(i + step, 0), ids.count - 1)
+        } else {
+            next = step > 0 ? 0 : ids.count - 1
+        }
+        selection = ids[next]
+        proxy.scrollTo(ids[next])
+    }
+
+    /// Pairing, connection and agent problems, as a quiet card at the top of the list.
+    @ViewBuilder private var macStatusCard: some View {
+        if !model.isConfigured {
+            VStack(alignment: .leading, spacing: 4) {
+                Button { showSettings = true } label: { Label("Pair with the bridge", systemImage: "link") }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                Text("Start the bridge, then paste its pairing link in Settings.")
+                    .font(Theme.MacFont.sidebarMeta).foregroundStyle(Theme.textSecondary)
+            }
+            .macSidebarCard()
+        } else if case .failed(let msg) = model.connection {
+            Label(msg, systemImage: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(Theme.danger)
+                .macSidebarCard()
+        } else if model.isConnected && !downAgents.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(downAgents) { a in
+                    HStack(spacing: 8) {
+                        if a.state == "starting" { ActivitySpinner(size: 14) } else { AgentIcon(agent: a.id, size: 16) }
+                        VStack(alignment: .leading, spacing: 2) {
+                            if a.state == "starting" { Text("Starting \(a.label)…") } else { Text("\(a.label) is not running") }
+                            if let e = a.error { Text(verbatim: e).font(Theme.MacFont.sidebarMeta).foregroundStyle(Theme.textSecondary).lineLimit(3) }
+                        }
+                        .font(.system(size: 12.5))
+                        Spacer(minLength: 4)
+                        if a.state == "down" { Button("Restart") { model.restartAgent(a.id) }.buttonStyle(.bordered).controlSize(.small) }
+                    }
+                }
+            }
+            .macSidebarCard()
+        } else if let e = model.sessionsError {
+            Label(e, systemImage: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(Theme.attention)
+                .macSidebarCard()
+        }
     }
     #endif
 
@@ -310,6 +532,7 @@ struct SessionListView: View {
         }
     }
 
+    #if os(iOS)
     /// The sidebar list draws the disclosure chevron and makes the header toggle. Collapsed, the header shows how
     /// many conversations it holds and whether one is working. Long-press for Collapse All / Expand All.
     private func folderHeader(_ group: FolderGroup) -> some View {
@@ -319,17 +542,9 @@ struct SessionListView: View {
         let unreadCount = group.items.filter { model.isUnread($0) }.count
         let ids = Set(grouped.map(\.id))
         return HStack(spacing: 6) {
-            #if os(macOS)
-            // a Mac sidebar row leads with one glyph; the agent's fixed-colour mark follows the title
-            Label(title, systemImage: isGeneral ? "tray" : "folder")
-                .sectionLabelStyle()
-                .lineLimit(1)
-            if showsAllAgents { AgentIcon(agent: group.agent, size: 11) }
-            #else
             if showsAllAgents { AgentIcon(agent: group.agent, size: 13) }
             Label(title, systemImage: isGeneral ? "tray" : "folder")
                 .sectionLabelStyle()
-            #endif
             Spacer(minLength: 8)
             if !open {
                 if runningCount > 0 { ActivitySpinner(size: 12) }
@@ -357,18 +572,13 @@ struct SessionListView: View {
 
     private func row(_ s: SessionSummary) -> some View {
         let unread = model.isUnread(s)
-        #if os(macOS)
-        return SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread)
-            .tag(s.id)
-            .readStateActions(s.id, unread: unread)
-        #else
         return NavigationLink(value: s.id) {
             SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread)
         }
         .listRowBackground(Theme.bgRaised)
         .readStateActions(s.id, unread: unread)
-        #endif
     }
+    #endif
 
     private var downAgents: [AgentInfo] {
         if model.agents.isEmpty {
@@ -377,20 +587,13 @@ struct SessionListView: View {
         return model.agents.filter { !$0.isReady }
     }
 
+    #if os(iOS)
     @ViewBuilder private var statusCard: some View {
         if !model.isConfigured {
             Section {
-                #if os(macOS)
-                Button { showSettings = true } label: { Label("Pair with the bridge", systemImage: "link") }
-                #else
                 Button { showSettings = true } label: { Label("Pair with the bridge", systemImage: "qrcode.viewfinder") }
-                #endif
             } footer: {
-                #if os(macOS)
-                Text("Start the bridge, then paste its pairing link in Settings.")
-                #else
                 Text("Start the bridge, then scan its QR code.")
-                #endif
             }
                 .listRowBackground(Theme.bgRaised)
         } else if case .failed(let msg) = model.connection {
@@ -416,6 +619,7 @@ struct SessionListView: View {
                 .listRowBackground(Theme.bgRaised)
         }
     }
+    #endif
 }
 
 extension View {
@@ -510,19 +714,61 @@ struct SessionRow: View {
     var draft: String?
     /// A turn ended here since it was last opened (AppModel.isUnread).
     var unread = false
+    #if os(macOS)
+    /// The Mac's sidebar row is selected: the title takes a heavier weight on the calm selection tint.
+    var selected = false
+    #endif
     /// The row sits on the accent fill of a selected sidebar row (the Mac): ink turns white, as the system's rows do.
     @Environment(\.backgroundProminence) private var prominence
     private var onAccent: Bool { prominence == .increased }
     #if os(macOS)
-    // the system's label levels follow the selection, an inactive window and the user's accent on their own; only
-    // the fixed-colour pieces below need `onAccent`
-    private var ink: HierarchicalShapeStyle { .primary }
-    private var quietInk: HierarchicalShapeStyle { .secondary }
+    // the Mac's own sidebar draws a calm selection tint, so the inks stay as they are
+    private var ink: Color { Theme.textPrimary }
+    private var quietInk: Color { Theme.textTertiary }
     #else
     private var ink: Color { Theme.textPrimary }
     private var quietInk: Color { Theme.textSecondary }
     #endif
 
+    #if os(macOS)
+    /// Title over "agent · time"; no gutter is kept for the unread dot, it leads the title only when unread.
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if unread {
+                        Circle().fill(Theme.accent)
+                            .frame(width: 6, height: 6)
+                            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
+                            .accessibilityLabel(Text("Unread"))
+                            .transition(Motion.pop)
+                    }
+                    Text(session.displayTitle)
+                        .font(selected ? Theme.MacFont.sidebarTitle.weight(.semibold) : Theme.MacFont.sidebarTitle)
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 5) {
+                    if showAgent { AgentIcon(agent: session.agent, size: 12) }
+                    if let thread = session.thread { threadLine(thread) }
+                    if let draft { draftLine(draft) }
+                    if let d = session.updatedAt {
+                        Text(d, format: .relative(presentation: .named))
+                            .foregroundStyle(quietInk)
+                            .fixedSize()
+                            .layoutPriority(1)
+                    }
+                }
+                .font(Theme.MacFont.sidebarMeta)
+                .lineLimit(1)
+            }
+            .animation(Motion.quick, value: unread)
+            Spacer(minLength: 4)
+            ZStack { statusGlyph }
+                .animation(Motion.quick, value: status)
+        }
+    }
+    #else
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             // Mail's unread dot, in a gutter every row keeps so titles never shift; it sits on the title's first line
@@ -562,6 +808,7 @@ struct SessionRow: View {
         }
         .padding(.vertical, 3)
     }
+    #endif
 
     /// The Team thread this conversation is one agent's part of: its title after a team glyph.
     @ViewBuilder private func threadLine(_ title: String) -> some View {
@@ -600,6 +847,25 @@ struct SessionRow: View {
 
     /// The trailing glyph cross-fades in place (ZStack, so old and new overlap) instead of popping.
     @ViewBuilder private var statusGlyph: some View {
+        #if os(macOS)
+        switch status {
+        case .needsYou:
+            Image(systemName: "hand.raised.fill").font(.system(size: 10.5)).foregroundStyle(Theme.attention)
+                .frame(width: 22, height: 22)
+                .background(Theme.attention.opacity(0.15), in: Circle())
+                .transition(Motion.pop)
+        case .running:
+            ActivitySpinner(size: 14, color: Theme.textSecondary)
+                .transition(Motion.pop)
+        case .locked:
+            Image(systemName: "lock.fill").font(.system(size: 12)).foregroundStyle(Theme.textTertiary)
+                .frame(width: 22, height: 22)
+                .accessibilityLabel(Text("Running on your computer"))
+                .transition(Motion.pop)
+        case .none:
+            EmptyView()
+        }
+        #else
         switch status {
         case .needsYou:
             Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(onAccent ? .white : Theme.attention)
@@ -617,5 +883,57 @@ struct SessionRow: View {
         case .none:
             EmptyView()
         }
+        #endif
     }
 }
+
+#if os(macOS)
+/// A row of the Mac's sidebar: a hover fill, and when selected a calm accent tint with a 3 × 16 pt accent bar on its
+/// leading edge (the text keeps its own inks; no white-on-accent inversion).
+struct MacSidebarRow<Content: View>: View {
+    let selected: Bool
+    let action: () -> Void
+    let content: Content
+    @State private var hovering = false
+
+    init(selected: Bool, action: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.selected = selected
+        self.action = action
+        self.content = content()
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+        Button(action: action) {
+            content
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(shape.fill(selected ? Theme.macSelectedBg : (hovering ? Theme.macHoverBg : Color.clear)))
+                .overlay(alignment: .leading) {
+                    if selected {
+                        Capsule().fill(Theme.accent).frame(width: 3, height: 16).padding(.leading, 1)
+                            .transition(.opacity)
+                    }
+                }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(Motion.quick, value: hovering)
+        .animation(Motion.quick, value: selected)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+extension View {
+    /// A quiet card at the top of the Mac's sidebar (pairing, connection and agent problems).
+    func macSidebarCard() -> some View {
+        self
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
+            .padding(.top, 8)
+    }
+}
+#endif
