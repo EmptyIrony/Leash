@@ -117,6 +117,14 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     /// The first scroll to the end has happened (needs a laid-out, sized scroll view).
     private var positioned = false
     private var pendingHeights: [AnyHashable: CGFloat] = [:]
+    /// Rows far from the end, placed at `estimate` until measured in idle batches (refineStep) or on screen
+    /// (reportHeight): opening a long conversation measures only what is near its end.
+    private var estimated: Set<AnyHashable> = []
+    private var estimate: CGFloat = 120
+    private var refineScheduled = false
+    private var lastUserScroll = Date.distantPast
+    /// The rows fade in once placed at the end (a conversation opening or switched to).
+    private var fadePending = false
     private var heightFlushScheduled = false
     private var remeasureScheduled = false
 
@@ -222,6 +230,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         guard row < ids.count else { return 1 }
         let id = ids[row]
         if let h = heights[id] { return h }
+        if estimated.contains(id) { return estimate }
         // not sized yet: a placeholder, measured for real once the first layout gives a width (layoutChanged)
         guard width > 0 else { return 44 }
         let h = measure(row)
@@ -250,6 +259,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         for (i, id) in new.enumerated() { indexOf[id] = i }
         let live = Set(new)
         heights = heights.filter { live.contains($0.key) }
+        estimated.formIntersection(live)
 
         var removed = IndexSet(), inserted = IndexSet()
         for change in new.difference(from: old) {
@@ -263,8 +273,9 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let fresh = old.isEmpty || live.isDisjoint(with: old)
         ScrollDebug.log("mac rows \(old.count) -> \(new.count) removed=\(removed.count) inserted=\(inserted.count) append=\(appendedAtEnd) fresh=\(fresh) pinned=\(pinned)")
         if fresh {
-            heights.removeAll()
-            pendingHeights.removeAll()
+            // hidden until placed at the end, then faded in: a switch reads as one soft change, not a jump
+            if let scroll = scrollView, !new.isEmpty { scroll.alphaValue = 0; fadePending = true }
+            primeHeights()
             table.reloadData()
             refreshVisible()
             setPinned(true)
@@ -273,6 +284,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
                 syncColumnWidth()
                 positioned = true
                 scrollToEnd(animated: false)
+                fadeInIfPending()
+                scheduleRefine()
             }
             return
         } else {
@@ -309,7 +322,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     /// expanded): applied on the next main-queue turn, outside the layout pass that reported it.
     private func reportHeight(_ reported: CGFloat, for id: AnyHashable) {
         let h = max(1, ceil(reported))
-        guard let known = heights[id] else { return }
+        guard let known = heights[id] ?? (estimated.contains(id) ? estimate : nil) else { return }
         guard abs(known - h) >= 0.5 else { pendingHeights[id] = nil; return }
         pendingHeights[id] = h
         guard !heightFlushScheduled else { return }
@@ -319,25 +332,88 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
 
     private func flushHeights() {
         heightFlushScheduled = false
-        guard let table = tableView, !pendingHeights.isEmpty else { return }
-        let anchor = pinned ? nil : captureAnchor()
+        guard !pendingHeights.isEmpty else { return }
+        let updates = pendingHeights.compactMap { id, h in indexOf[id].map { ($0, h) } }
+        pendingHeights.removeAll()
+        applyHeights(updates)
+        if positioned && pinned { scrollToEnd(animated: true) }
+    }
+
+    /// New heights for rows. A row starting above the visible top moves the view by its change, so what is on screen
+    /// stays put (a row scrolled into view from above, measured at last; one measured in the background). While
+    /// pinned, only rows wholly above the viewport do that: the follower takes care of the end.
+    private func applyHeights(_ updates: [(Int, CGFloat)]) {
+        guard let table = tableView, let scroll = scrollView, !updates.isEmpty else { return }
+        let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
+        var delta: CGFloat = 0
         var changed = IndexSet()
-        for (id, h) in pendingHeights {
-            guard let i = indexOf[id] else { continue }
-            heights[id] = h
+        for (i, h) in updates where i < ids.count {
+            let old = table.rect(ofRow: i)
+            if old.maxY <= top + 0.5 || (!pinned && old.minY < top) { delta += h - old.height }
+            heights[ids[i]] = h
+            estimated.remove(ids[i])
             changed.insert(i)
         }
-        pendingHeights.removeAll()
         guard !changed.isEmpty else { return }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0
             table.noteHeightOfRows(withIndexesChanged: changed)
         }
-        guard positioned else { return }
-        if pinned {
-            scrollToEnd(animated: true)
-        } else {
-            restoreAnchor(anchor)
+        if positioned && abs(delta) >= 0.5 {
+            setOrigin(scroll.contentView.bounds.origin.y + delta)
+            followY += delta
+        }
+    }
+
+    /// Measures the rows near the end now, at most a few screens' worth; the rest wait as estimates.
+    private func primeHeights() {
+        heights.removeAll()
+        pendingHeights.removeAll()
+        estimated.removeAll()
+        guard width > 0, !ids.isEmpty else { return }
+        let screen = max(scrollView?.contentView.bounds.height ?? 0, 600)
+        var total: CGFloat = 0
+        var i = ids.count - 1
+        while i >= 0 && (total < screen * 2.5 || ids.count - 1 - i < 12) {
+            let h = measure(i)
+            heights[ids[i]] = h
+            total += h
+            i -= 1
+        }
+        estimate = max(24, total / CGFloat(ids.count - 1 - i))
+        if i >= 0 { for j in 0...i { estimated.insert(ids[j]) } }
+        ScrollDebug.log("mac primed \(ids.count - 1 - i) rows exactly, \(estimated.count) estimated at \(estimate)")
+    }
+
+    private func scheduleRefine(after delay: TimeInterval = 0.03) {
+        guard !refineScheduled, !estimated.isEmpty else { return }
+        refineScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.refineStep() }
+    }
+
+    /// A few estimated rows measured, nearest the end first, between frames and never under a person's scroll.
+    private func refineStep() {
+        refineScheduled = false
+        guard width > 0, !estimated.isEmpty, positioned else { return }
+        let sinceScroll = Date().timeIntervalSince(lastUserScroll)
+        if sinceScroll < 0.3 { scheduleRefine(after: 0.3 - sinceScroll); return }
+        var batch: [(Int, CGFloat)] = []
+        var i = ids.count - 1
+        while i >= 0 && batch.count < 4 {
+            if estimated.contains(ids[i]) { batch.append((i, measure(i))) }
+            i -= 1
+        }
+        applyHeights(batch)
+        scheduleRefine()
+    }
+
+    private func fadeInIfPending() {
+        guard fadePending, let scroll = scrollView else { return }
+        fadePending = false
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.2
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            scroll.animator().alphaValue = 1
         }
     }
 
@@ -348,8 +424,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let anchor = (pinned || !positioned) ? nil : captureAnchor()
         syncColumnWidth()
         measuredWidth = width
-        heights.removeAll()
-        pendingHeights.removeAll()
+        primeHeights()
         if !ids.isEmpty {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0
@@ -358,6 +433,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         }
         refreshVisible()
         if pinned || !positioned { scrollToEnd(animated: false) } else { restoreAnchor(anchor) }
+        scheduleRefine()
     }
 
     private func layoutChanged() {
@@ -381,6 +457,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         if !positioned && !ids.isEmpty {
             positioned = true
             scrollToEnd(animated: false)
+            fadeInIfPending()
+            scheduleRefine()
             ScrollDebug.log("mac positioned at end rows=\(ids.count)")
         } else if abs(clipHeight - lastClipHeight) >= 0.5 && pinned && positioned {
             scrollToEnd(animated: false)
@@ -528,9 +606,15 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
 
     private func userWillScroll() { stopFollowing() }
 
-    private func userDidScroll() { setPinned(distanceToEnd <= Self.repinDistance) }
+    private func userDidScroll() {
+        lastUserScroll = Date()
+        setPinned(distanceToEnd <= Self.repinDistance)
+    }
 
-    @objc private func liveScrolled(_ note: Notification) { setPinned(distanceToEnd <= Self.repinDistance) }
+    @objc private func liveScrolled(_ note: Notification) {
+        lastUserScroll = Date()
+        setPinned(distanceToEnd <= Self.repinDistance)
+    }
 
     @objc private func boundsChanged(_ note: Notification) {
         // the follower or a jump of ours moving the clip view: nothing for pinning to learn (a person's scroll comes
