@@ -1,0 +1,236 @@
+[
+ {
+  "in": {
+   "sessionUpdate": "agent_message_chunk",
+   "content": {
+    "type": "text",
+    "text": "x"
+   }
+  },
+  "out": {
+   "sessionUpdate": "agent_message_chunk",
+   "content": {
+    "type": "text",
+    "text": "x"
+   }
+  }
+ },
+ {
+  "in": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "a",
+   "name": "run_command",
+   "args": {
+    "CommandLine": "ls",
+    "toolSummary": "List files"
+   }
+  },
+  "out": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "a",
+   "name": "run_command",
+   "args": {
+    "CommandLine": "ls",
+    "toolSummary": "List files"
+   },
+   "rawInput": {
+    "CommandLine": "ls",
+    "toolSummary": "List files"
+   },
+   "title": "List files",
+   "kind": "execute"
+  }
+ },
+ {
+  "in": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "b",
+   "name": "view_file",
+   "args": {
+    "AbsolutePath": "/x"
+   }
+  },
+  "out": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "b",
+   "name": "view_file",
+   "args": {
+    "AbsolutePath": "/x"
+   },
+   "rawInput": {
+    "AbsolutePath": "/x"
+   },
+   "title": "View file",
+   "kind": "read"
+  }
+ },
+ {
+  "in": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "c",
+   "name": "grep__search-x",
+   "args": {},
+   "kind": "read"
+  },
+  "out": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "c",
+   "name": "grep__search-x",
+   "args": {},
+   "kind": "read",
+   "rawInput": {},
+   "title": "Grep search x"
+  }
+ },
+ {
+  "in": {
+   "sessionUpdate": "tool_call_update",
+   "toolCallId": "d",
+   "title": "Read",
+   "content": [
+    {
+     "type": "content",
+     "content": {
+      "type": "text",
+      "text": "hi"
+     }
+    }
+   ],
+   "rawOutput": {
+    "a": 1
+   }
+  },
+  "out": {
+   "sessionUpdate": "tool_call_update",
+   "toolCallId": "d",
+   "title": "Read",
+   "content": [
+    {
+     "type": "content",
+     "content": {
+      "type": "text",
+      "text": "hi"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "in": {
+   "sessionUpdate": "tool_call_update",
+   "toolCallId": "e",
+   "title": "Read",
+   "content": [],
+   "rawOutput": {
+    "a": 1
+   }
+  },
+  "out": {
+   "sessionUpdate": "tool_call_update",
+   "toolCallId": "e",
+   "title": "Read",
+   "content": [],
+   "rawOutput": {
+    "a": 1
+   }
+  }
+ },
+ {
+  "in": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "f",
+   "title": "REPL",
+   "rawInput": {
+    "description": "Do it"
+   },
+   "kind": "other",
+   "_meta": {
+    "claudeCode": {
+     "toolName": "REPL"
+    }
+   }
+  },
+  "out": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "f",
+   "title": "Do it",
+   "rawInput": {
+    "description": "Do it"
+   },
+   "kind": "execute",
+   "_meta": {
+    "claudeCode": {
+     "toolName": "REPL"
+    }
+   }
+  }
+ },
+ {
+  "in": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "g",
+   "rawInput": {},
+   "_meta": {
+    "claudeCode": {
+     "toolName": "REPL"
+    }
+   }
+  },
+  "out": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "g",
+   "rawInput": {},
+   "_meta": {
+    "claudeCode": {
+     "toolName": "REPL"
+    }
+   },
+   "title": "Run script",
+   "kind": "execute"
+  }
+ },
+ {
+  "in": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "h",
+   "name": "browse_url",
+   "args": {
+    "summary": ""
+   },
+   "rawInput": "kept"
+  },
+  "out": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "h",
+   "name": "browse_url",
+   "args": {
+    "summary": ""
+   },
+   "rawInput": "kept",
+   "title": "Browse url",
+   "kind": "fetch"
+  }
+ },
+ {
+  "in": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "i",
+   "title": "T"
+  },
+  "out": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "i",
+   "title": "T"
+  }
+ },
+ {
+  "in": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "j"
+  },
+  "out": {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "j"
+  }
+ }
+]

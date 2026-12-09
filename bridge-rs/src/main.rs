@@ -5,6 +5,8 @@ pub mod rt;
 pub mod platform;
 pub mod acp;
 pub mod media;
+pub mod text;
+pub mod hub;
 #[cfg(test)]
 pub mod golden;
 fn main() {}

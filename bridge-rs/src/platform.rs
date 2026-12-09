@@ -21,6 +21,20 @@ impl Platform {
 
 pub type Env = HashMap<String, String>;
 
+/// `os.hostname()`
+pub fn hostname() -> String {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" { fn gethostname(name: *mut u8, len: usize) -> i32; }
+        let mut buf = [0u8; 256];
+        if unsafe { gethostname(buf.as_mut_ptr(), buf.len()) } == 0 {
+            let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            return String::from_utf8_lossy(&buf[..n]).into_owned();
+        }
+    }
+    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "localhost".into())
+}
+
 pub fn process_env() -> Env { std::env::vars().collect() }
 
 pub fn home_dir() -> String {

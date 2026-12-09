@@ -1,0 +1,206 @@
+[
+ {
+  "in": [
+   {
+    "seq": 1,
+    "update": {
+     "sessionUpdate": "user_message_chunk",
+     "content": {
+      "type": "text",
+      "text": "he"
+     }
+    }
+   },
+   {
+    "seq": 2,
+    "update": {
+     "sessionUpdate": "user_message_chunk",
+     "content": {
+      "type": "text",
+      "text": "llo"
+     }
+    }
+   },
+   {
+    "seq": 3,
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "m",
+     "content": {
+      "type": "text",
+      "text": "a"
+     }
+    }
+   },
+   {
+    "seq": 4,
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "m",
+     "content": {
+      "type": "text",
+      "text": "b"
+     }
+    }
+   },
+   {
+    "seq": 5,
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "m",
+     "content": {
+      "type": "text",
+      "text": "c"
+     },
+     "_meta": {
+      "leash": {
+       "subagent": "s1"
+      }
+     }
+    }
+   },
+   {
+    "seq": 6,
+    "update": {
+     "sessionUpdate": "tool_call",
+     "toolCallId": "t1",
+     "title": "Run",
+     "status": "pending",
+     "kind": "execute"
+    }
+   },
+   {
+    "seq": 7,
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "content": {
+      "type": "image",
+      "data": "x"
+     }
+    }
+   },
+   {
+    "seq": 8,
+    "update": {
+     "sessionUpdate": "tool_call_update",
+     "toolCallId": "t1",
+     "status": "completed",
+     "title": null,
+     "content": [
+      {
+       "type": "content",
+       "content": {
+        "type": "text",
+        "text": "ok"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "seq": 9,
+    "update": {
+     "sessionUpdate": "tool_call_update",
+     "toolCallId": "zz",
+     "status": "completed"
+    }
+   },
+   {
+    "seq": 10,
+    "update": {
+     "sessionUpdate": "agent_thought_chunk",
+     "content": {
+      "type": "text",
+      "text": "t"
+     }
+    }
+   }
+  ],
+  "out": [
+   {
+    "seq": 2,
+    "update": {
+     "sessionUpdate": "user_message_chunk",
+     "content": {
+      "type": "text",
+      "text": "hello"
+     }
+    }
+   },
+   {
+    "seq": 4,
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "m",
+     "content": {
+      "type": "text",
+      "text": "ab"
+     }
+    }
+   },
+   {
+    "seq": 5,
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "m",
+     "content": {
+      "type": "text",
+      "text": "c"
+     },
+     "_meta": {
+      "leash": {
+       "subagent": "s1"
+      }
+     }
+    }
+   },
+   {
+    "seq": 8,
+    "update": {
+     "sessionUpdate": "tool_call",
+     "toolCallId": "t1",
+     "title": "Run",
+     "status": "completed",
+     "kind": "execute",
+     "content": [
+      {
+       "type": "content",
+       "content": {
+        "type": "text",
+        "text": "ok"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "seq": 7,
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "content": {
+      "type": "image",
+      "data": "x"
+     }
+    }
+   },
+   {
+    "seq": 9,
+    "update": {
+     "sessionUpdate": "tool_call_update",
+     "toolCallId": "zz",
+     "status": "completed"
+    }
+   },
+   {
+    "seq": 10,
+    "update": {
+     "sessionUpdate": "agent_thought_chunk",
+     "content": {
+      "type": "text",
+      "text": "t"
+     }
+    }
+   }
+  ]
+ }
+]
