@@ -332,7 +332,7 @@ struct MacQuotaPoolRow: View {
                         Circle()
                             .fill(low < 0.15 ? Theme.danger : Theme.attention)
                             .frame(width: 5.5, height: 5.5)
-                            .accessibilityLabel(Text(verbatim: "\(Int((low * 100).rounded()))%"))
+                            .accessibilityHidden(true)
                     }
                     Text(verbatim: pool.label)
                         .font(.system(size: 13, weight: .medium))
@@ -405,7 +405,14 @@ struct MacQuotaMetricCell: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: bucket.windowLabel))
+        .accessibilityValue(accessibilitySummary)
+    }
+
+    private var accessibilitySummary: Text {
+        let pct: Text = if let f = bucket.fraction { Text("\(Int((f * 100).rounded()))% left") } else { Text("Quota unknown") }
+        return Text("\(pct), \(resetLine)")
     }
 
     /// Every cell has this line, so the cells of a row stand level.
