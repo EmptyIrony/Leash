@@ -14,6 +14,11 @@ struct ModelEffortPopover: View {
     @State private var showModels: Bool
     @State private var effortIndex: Int
     @State private var dragging = false
+    #if os(macOS)
+    /// The model list's natural height. An NSPopover sizes to its content's fitting size, and a bare ScrollView
+    /// has none, so the list collapsed to a sliver; the Mac gives it this height instead (capped).
+    @State private var listContentHeight: CGFloat = 0
+    #endif
 
     init(
         modelOption: ConfigOption?,
@@ -101,7 +106,7 @@ struct ModelEffortPopover: View {
             .frame(height: 32)
         }
         .padding(14)
-        .frame(width: 284)
+        .frame(width: Self.cardWidth)
         .animation(Motion.quick, value: effortIndex)
     }
 
@@ -143,10 +148,32 @@ struct ModelEffortPopover: View {
                     }
                 }
                 .padding(14)
+                #if os(macOS)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listContentHeight = $0 }
+                #endif
             }
+            #if os(macOS)
+            .frame(height: min(listContentHeight > 0 ? listContentHeight : estimatedListHeight(opt), Self.listMaxHeight))
+            #endif
         }
+        #if os(macOS)
+        .frame(width: Self.cardWidth)
+        #else
         .frame(minWidth: 280, idealWidth: 300, maxHeight: 460)
+        #endif
     }
+
+    #if os(macOS)
+    private static let cardWidth: CGFloat = 320
+    private static let listMaxHeight: CGFloat = 480
+    /// First-frame guess before the list is measured, so the popover opens near its final size.
+    private func estimatedListHeight(_ opt: ConfigOption) -> CGFloat {
+        let rows = opt.choices.reduce(CGFloat(0)) { $0 + ($1.description == nil ? 36 : 52) }
+        return 28 + CGFloat(groups(for: opt).count) * 36 + rows
+    }
+    #else
+    private static let cardWidth: CGFloat = 284
+    #endif
 
     private func provider(for c: ConfigChoice) -> Provider {
         agent == "claude" ? .anthropic : Provider.of(c.value)
