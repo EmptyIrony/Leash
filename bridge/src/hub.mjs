@@ -311,6 +311,9 @@ export class Hub extends EventEmitter {
     // Default: on for hubs with a remote helper (Claude Code); false turns it off.
     this.locksFn = locks === false ? null : typeof locks === 'function' ? locks : (helper ? () => this.runHelper(['locks'], 10000) : null);
     this.locksCache = null; this.locksInflight = null;
+    // re-attaching a copy that is still open (switching back to it) may go on the sweep's last look, refreshed behind it:
+    // the check is a helper process (on a remote host, a few hundred ms) that would otherwise hold up every switch
+    this.lockReuseMs = locksMaxAgeMs > 0 && lockSweepMs > 0 ? Math.max(locksMaxAgeMs, lockSweepMs + 5000) : locksMaxAgeMs;
     this.lockOwnWrites = false;      // lock source's "touched" also counts our own agent's writes (agy: shared DB)
     this.lockedNotified = new Map(); // sessionId -> lockedBy, told to phones; cleared with session_unlocked
     // Claude deletes its session file on a clean exit, so a desktop visit can leave no trace: watch loaded sessions.
@@ -559,8 +562,8 @@ export class Hub extends EventEmitter {
    * A copy that another client opened (and closed) since we loaded it is stale: dropped, and a prompt is refused
    * with -32021 so the phone re-attaches first.
    */
-  async checkLock(sessionId, { forPrompt = false } = {}) {
-    const lk = await this.foreignLocks();
+  async checkLock(sessionId, { forPrompt = false, maxAgeMs = this.locksMaxAgeMs } = {}) {
+    const lk = await this.foreignLocks({ maxAgeMs });
     if (!lk) return null;
     const s = this.sessions.get(sessionId);
     const holder = (lk.held ?? []).find(h => h.sessionId === sessionId && !this.#ownBusyEcho(h));
@@ -1167,7 +1170,9 @@ export class Hub extends EventEmitter {
 
   async attach(client, { sessionId, cwd, epoch, sinceSeq = 0 }) {
     if (!sessionId) throw new RpcError(-32602, 'sessionId required');
-    const lk = await this.checkLock(sessionId);
+    // loading a copy (or sending) waits for a fresh check; one still open is shown on a recent one, then checked again
+    const warm = !!this.sessions.get(sessionId)?.loaded;
+    const lk = await this.checkLock(sessionId, warm ? { maxAgeMs: this.lockReuseMs } : {});
     const wasLoaded = !!this.sessions.get(sessionId)?.loaded;
     const s = await this.ensureLoaded(sessionId, cwd);
     // with ownWrites the load itself may bump "touched": take the baseline after it (local clock, small slack)
@@ -1184,6 +1189,8 @@ export class Hub extends EventEmitter {
     if (reset) events = fitSnapshot(compactEvents(forPhone(s.events)), SNAPSHOT_BUDGET, { trimmed: s.trimmed });
     this.#subscribe(client, s);
     s.lastActive = Date.now();
+    // what turns up is handled as the sweep does: released and, if busy elsewhere, session_locked to the phones
+    if (warm && wasLoaded && this.locksCache && Date.now() - this.locksCache.at >= this.locksMaxAgeMs) this.sweepLocks().catch(() => {});
     return {
       sessionId, cwd: s.cwd, epoch: s.epoch, lastSeq: s.seq, reset, events,
       running: s.running, subagents: this.#subagentsRunning(s), lastStopReason: s.lastStopReason, turnStartedAt: this.#busy(s) ? s.turnStart || null : null,
