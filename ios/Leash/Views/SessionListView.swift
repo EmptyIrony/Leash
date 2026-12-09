@@ -15,6 +15,9 @@ struct SessionListView: View {
     @State private var activeThreadsExpanded = true
     /// The sidebar takes ↑ / ↓ once a row was clicked.
     @FocusState private var sidebarFocused: Bool
+    /// Glides the calm selection pill and leading accent bar smoothly from the previous row to the new one.
+    @Namespace private var selectionNS
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #endif
     @State private var search = ""
     @State private var showQuota = false
@@ -304,17 +307,34 @@ struct SessionListView: View {
 
     // MARK: Mac sidebar
 
+    /// Unique scroll-target identity per sidebar section so a session moving between `Needs you`, `Working`, and
+    /// its project folder never collides on `.id(...)` inside the `ScrollViewReader`.
+    private enum SidebarScrollID: Hashable {
+        case team
+        case thread(String)
+        case needsYou(String)
+        case active(String)
+        case folder(String, String)
+    }
+
+    private var selectionAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.14) : .snappy(duration: 0.24, extraBounce: 0.04)
+    }
+
     /// The Mac's sidebar is drawn here rather than by a sidebar List: a selected row takes a calm tint with an accent
     /// bar instead of the solid accent, read rows keep no empty unread gutter, and rows never overlap while the
-    /// outline view animates its batch updates. ↑ / ↓ move the selection once the list has focus (a click on a row).
+    /// outline view animates its batch updates. Uses an eager `VStack` (folders are capped at 5 rows each) so SwiftUI
+    /// never freezes stale recycled rows when sessions move between `Working` and their project folders, and glides
+    /// the selection highlight smoothly with `matchedGeometryEffect`. ↑ / ↓ move selection once the list has focus.
     private var macSidebar: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2) {
                     macSidebarRows
                 }
                 .padding(.horizontal, 8)
                 .padding(.top, 4).padding(.bottom, 8)
+                .animation(selectionAnimation, value: selection)
             }
             .focusable()
             .focused($sidebarFocused)
@@ -334,10 +354,10 @@ struct SessionListView: View {
         let folders = groups(of: all)
         let folderIDs = Set(folders.map(\.id))
         // who is doing what across the agents, above their conversations (LeashMac/TeamView.swift)
-        MacSidebarRow(selected: MacNavigation.isTeam(selection), action: { select(MacNavigation.teamTag) }) {
+        MacSidebarRow(selected: MacNavigation.isTeam(selection), selectionNS: selectionNS, action: { select(MacNavigation.teamTag) }) {
             TeamSidebarRow()
         }
-        .id(MacNavigation.teamTag)
+        .id(SidebarScrollID.team)
         let openThreads = board.open
         if !openThreads.isEmpty {
             macSectionHeader(title: Text("Active Threads"), systemImage: "arrow.triangle.branch", count: openThreads.count,
@@ -347,11 +367,10 @@ struct SessionListView: View {
             if activeThreadsExpanded {
                 ForEach(openThreads) { t in
                     let tag = MacNavigation.threadTag(t.id)
-                    MacSidebarRow(selected: selection == tag, action: { select(tag) }) {
+                    MacSidebarRow(selected: selection == tag, selectionNS: selectionNS, action: { select(tag) }) {
                         SidebarThreadRow(thread: t, board: board, selected: selection == tag)
                     }
-                    .id(tag)
-                    .transition(Motion.reveal)
+                    .id(SidebarScrollID.thread(t.id))
                 }
             }
         }
@@ -367,7 +386,7 @@ struct SessionListView: View {
             }
             .foregroundStyle(Theme.attention)
             .padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 2)
-            ForEach(needsYou) { s in macRow(s, showFolder: true) }
+            ForEach(needsYou) { s in macRow(s, scrollID: .needsYou(s.id), showFolder: true) }
         }
         if !activeSessions.isEmpty {
             HStack(spacing: 6) {
@@ -380,13 +399,13 @@ struct SessionListView: View {
             }
             .foregroundStyle(Theme.running)
             .padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 2)
-            ForEach(activeSessions) { s in macRow(s, showFolder: true) }
+            ForEach(activeSessions) { s in macRow(s, scrollID: .active(s.id), showFolder: true) }
         }
         ForEach(folders) { group in
             macFolderHeader(group, allIDs: folderIDs)
             if isExpanded(group.id) {
                 let v = visibleItems(group)
-                ForEach(v.shown) { s in macRow(s).transition(Motion.reveal) }
+                ForEach(v.shown) { s in macRow(s, scrollID: .folder(group.id, s.id)) }
                 if v.hidden > 0 {
                     Button { withAnimation(Motion.disclose) { _ = uncapped.insert(group.id) } } label: {
                         HStack(spacing: 3) {
@@ -415,15 +434,15 @@ struct SessionListView: View {
         sidebarFocused = true
     }
 
-    private func macRow(_ s: SessionSummary, showFolder: Bool = false) -> some View {
+    private func macRow(_ s: SessionSummary, scrollID: SidebarScrollID, showFolder: Bool = false) -> some View {
         let unread = model.isUnread(s)
         let selected = selection == s.id
         let folder = showFolder ? model.folderTitle(s.cwd, agent: s.agent).title : nil
-        return MacSidebarRow(selected: selected, action: { select(s.id) }) {
+        return MacSidebarRow(selected: selected, selectionNS: selectionNS, action: { select(s.id) }) {
             SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread, selected: selected, folderLabel: folder)
         }
         .readStateActions(s.id, unread: unread)
-        .id(s.id)
+        .id(scrollID)
     }
 
     /// A small section title that opens and closes what is under it ("Active Threads").
@@ -499,28 +518,34 @@ struct SessionListView: View {
         }
     }
 
-    /// Every row ↑ / ↓ can land on, top to bottom as drawn.
-    private var macSelectableIDs: [String] {
-        var ids = [MacNavigation.teamTag]
-        if activeThreadsExpanded { ids += TeamModel.shared.board.open.map { MacNavigation.threadTag($0.id) } }
+    /// Every row ↑ / ↓ can land on, top to bottom as drawn, with its unique scroll-target id.
+    private var macSelectableItems: [(tag: String, scrollID: SidebarScrollID)] {
+        var items: [(String, SidebarScrollID)] = [(MacNavigation.teamTag, .team)]
+        if activeThreadsExpanded {
+            items += TeamModel.shared.board.open.map { (MacNavigation.threadTag($0.id), .thread($0.id)) }
+        }
         let all = filtered
-        ids += all.filter { $0.pendingCount > 0 }.map(\.id)
-        ids += all.filter { $0.pendingCount == 0 && $0.running }.map(\.id)
-        for g in groups(of: all) where isExpanded(g.id) { ids += visibleItems(g).shown.map(\.id) }
-        return ids
+        items += all.filter { $0.pendingCount > 0 }.map { ($0.id, .needsYou($0.id)) }
+        items += all.filter { $0.pendingCount == 0 && $0.running }.map { ($0.id, .active($0.id)) }
+        for g in groups(of: all) where isExpanded(g.id) {
+            items += visibleItems(g).shown.map { ($0.id, .folder(g.id, $0.id)) }
+        }
+        return items
     }
 
     private func moveSelection(_ step: Int, proxy: ScrollViewProxy) {
-        let ids = macSelectableIDs
-        guard !ids.isEmpty else { return }
+        let items = macSelectableItems
+        guard !items.isEmpty else { return }
         let next: Int
-        if let current = selection, let i = ids.firstIndex(of: current) {
-            next = min(max(i + step, 0), ids.count - 1)
+        if let current = selection, let i = items.firstIndex(where: { $0.tag == current }) {
+            next = min(max(i + step, 0), items.count - 1)
         } else {
-            next = step > 0 ? 0 : ids.count - 1
+            next = step > 0 ? 0 : items.count - 1
         }
-        selection = ids[next]
-        proxy.scrollTo(ids[next])
+        selection = items[next].tag
+        withAnimation(Motion.quick) {
+            proxy.scrollTo(items[next].scrollID)
+        }
     }
 
     /// Pairing, connection and agent problems, as a quiet card at the top of the list.
@@ -939,15 +964,17 @@ struct SessionRow: View {
 
 #if os(macOS)
 /// A row of the Mac's sidebar: a hover fill, and when selected a calm accent tint with a 3 × 16 pt accent bar on its
-/// leading edge (the text keeps its own inks; no white-on-accent inversion).
+/// leading edge that glides between rows via `matchedGeometryEffect` (no white-on-accent inversion).
 struct MacSidebarRow<Content: View>: View {
     let selected: Bool
+    let selectionNS: Namespace.ID
     let action: () -> Void
     let content: Content
     @State private var hovering = false
 
-    init(selected: Bool, action: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+    init(selected: Bool, selectionNS: Namespace.ID, action: @escaping () -> Void, @ViewBuilder content: () -> Content) {
         self.selected = selected
+        self.selectionNS = selectionNS
         self.action = action
         self.content = content()
     }
@@ -958,19 +985,27 @@ struct MacSidebarRow<Content: View>: View {
             content
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(shape.fill(selected ? Theme.macSelectedBg : (hovering ? Theme.macHoverBg : Color.clear)))
+                .background {
+                    if selected {
+                        shape.fill(Theme.macSelectedBg)
+                            .matchedGeometryEffect(id: "sidebar.selection.bg", in: selectionNS)
+                    } else if hovering {
+                        shape.fill(Theme.macHoverBg)
+                    }
+                }
                 .overlay(alignment: .leading) {
                     if selected {
-                        Capsule().fill(Theme.accent).frame(width: 3, height: 16).padding(.leading, 1)
-                            .transition(.opacity)
+                        Capsule().fill(Theme.accent)
+                            .frame(width: 3, height: 16)
+                            .padding(.leading, 1)
+                            .matchedGeometryEffect(id: "sidebar.selection.bar", in: selectionNS)
                     }
                 }
                 .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable(scale: 0.985))
         .onHover { hovering = $0 }
         .animation(Motion.quick, value: hovering)
-        .animation(Motion.quick, value: selected)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
