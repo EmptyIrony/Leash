@@ -77,17 +77,19 @@ final class TranscriptScrollView: NSScrollView {
     }
 }
 
-/// A table cell hosting one row's SwiftUI view.
+/// A table cell hosting one row's SwiftUI view. A hosting controller rather than a bare hosting view: it can also
+/// measure the row it shows, so the rows measured on open are built once and the table is handed those very cells.
 final class TranscriptHostCell: NSView {
-    let host = NSHostingView(rootView: AnyView(EmptyView()))
+    let hosting = NSHostingController(rootView: AnyView(EmptyView()))
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
         self.identifier = identifier
         // the table sets the cell's height from the measured row; the hosted view neither sizes the cell nor takes the
         // window's safe area (title bar, composer bar) as padding of its own
-        host.sizingOptions = []
-        host.safeAreaRegions = []
+        hosting.sizingOptions = []
+        hosting.safeAreaRegions = []
+        let host = hosting.view
         host.autoresizingMask = [.width, .height]
         host.frame = bounds
         addSubview(host)
@@ -96,7 +98,28 @@ final class TranscriptHostCell: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func show(_ view: AnyView) { host.rootView = view }
+    func show(_ view: AnyView) { hosting.rootView = view }
+
+    /// The shown row's height at `width`.
+    func fittingHeight(width: CGFloat) -> CGFloat {
+        max(1, ceil(hosting.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height))
+    }
+}
+
+/// A cell's row: as tall as the cell it is shown in, its content at the top (a height change shows before the table
+/// catches up without the content jumping to the middle); asked for its size with no real height (the cell measuring
+/// it), as tall as its content.
+private struct TopFill: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? content.sizeThatFits(.unspecified).width
+        if let h = proposal.height, h.isFinite, h < 100_000 { return CGSize(width: width, height: h) }
+        return CGSize(width: width, height: content.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
 }
 
 @MainActor
@@ -138,6 +161,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     private var builtAt = Date()
     private var heightFlushScheduled = false
     private var remeasureScheduled = false
+    /// Cells built while measuring the rows near the end on open, handed to the table when it asks for those rows.
+    private var prebuilt: [AnyHashable: TranscriptHostCell] = [:]
 
     /// Distance from the end within which a person's scroll re-pins (as the SwiftUI transcript does).
     private static let repinDistance: CGFloat = 32
@@ -215,12 +240,14 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             .id(id)   // a reused cell must not carry one row's @State into another
         if reporting {
             return AnyView(
-                base
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] h in
-                        self?.reportHeight(h, for: id)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .environment(\.self, environment)
+                TopFill {
+                    base
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] h in
+                            self?.reportHeight(h, for: id)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .top)
+                }
+                .environment(\.self, environment)
             )
         }
         return AnyView(base.frame(maxWidth: .infinity, alignment: .top).environment(\.self, environment))
@@ -256,6 +283,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard row < ids.count else { return nil }
+        // built a moment ago while measuring (same main-queue turn): its row is current
+        if let cell = prebuilt.removeValue(forKey: ids[row]) { return cell }
         let cell = (tableView.makeView(withIdentifier: Self.cellID, owner: nil) as? TranscriptHostCell)
             ?? TranscriptHostCell(identifier: Self.cellID)
         cell.show(rowView(row, reporting: true))
@@ -268,6 +297,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     func update(ids new: [AnyHashable]) {
         guard let table = tableView else { ids = new; return }
         guard new != ids else { refreshVisible(); return }
+        prebuilt.removeAll()
         let old = ids
         let anchor = pinned ? nil : captureAnchor()
         ids = new
@@ -299,7 +329,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             // one soft change, not a jump).
             let first = old.isEmpty
             if first, let scroll = scrollView, !new.isEmpty { scroll.alphaValue = 0; fadePending = true }
-            primeHeights()
+            primeHeights(prebuild: true)
             table.reloadData()
             refreshVisible()
             guard first || pinned else { return }
@@ -397,18 +427,29 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     /// Measures the rows near the end now, at most a few screens' worth; the rest wait as estimates.
     /// Measures the rows near the end now, at most a few screens' worth; the rest wait as estimates: the height a row
     /// had before (a width change re-measuring, so the content barely moves) or the average of those just measured.
-    private func primeHeights() {
+    /// `prebuild`: the table is about to build cells for these rows (a load, not a re-measure under existing cells), so
+    /// they are measured in the cells it will be handed rather than built twice.
+    private func primeHeights(prebuild: Bool = false) {
         let previous = heights.merging(estimated) { exact, _ in exact }
         heights.removeAll()
         pendingHeights.removeAll()
         estimated.removeAll()
+        prebuilt.removeAll()
         guard width > 0, !ids.isEmpty else { return }
         let started = Date()
         let screen = max(scrollView?.contentView.bounds.height ?? 0, 600)
         var total: CGFloat = 0
         var i = ids.count - 1
         while i >= 0 && (total < screen * 1.5 || ids.count - 1 - i < 8) {
-            let h = measure(i)
+            let h: CGFloat
+            if prebuild {
+                let cell = TranscriptHostCell(identifier: Self.cellID)
+                cell.show(rowView(i, reporting: true))
+                h = cell.fittingHeight(width: width)
+                prebuilt[ids[i]] = cell
+            } else {
+                h = measure(i)
+            }
             heights[ids[i]] = h
             total += h
             i -= 1
@@ -459,7 +500,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         guard let table = tableView, width > 0 else { return }
         syncColumnWidth()
         measuredWidth = width
-        primeHeights()
+        primeHeights(prebuild: true)
         loaded = true
         table.reloadData()
         ScrollDebug.log("mac initial load rows=\(ids.count), \(Int(Date().timeIntervalSince(builtAt) * 1000)) ms after build")
