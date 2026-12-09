@@ -417,22 +417,10 @@ struct TeamNewThreadSheet: View {
     }
 
     private var folderPicker: some View {
-        VStack(spacing: 0) {
-            NavigationStack {
-                FolderBrowser(path: nil, agent: agent, pick: { path in
-                    folder = path
-                    browsing = false
-                }, actionTitle: "Use This Folder", actionIcon: "checkmark.circle.fill")
-            }
-            Divider()
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { browsing = false }
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(12)
+        let start = folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        return MacFolderBrowserSheet(initialPath: start.isEmpty ? nil : start, agent: agent, actionTitle: "Use This Folder") { path in
+            folder = path
         }
-        .frame(width: 480, height: 480)
         .environment(model)
     }
 
