@@ -10,6 +10,7 @@ pub mod client;
 pub mod hub;
 pub mod ws;
 pub mod server;
+pub mod config;
 #[cfg(test)]
 pub mod golden;
 fn main() {}
