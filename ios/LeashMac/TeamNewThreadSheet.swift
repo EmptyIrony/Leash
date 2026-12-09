@@ -1,7 +1,7 @@
 import SwiftUI
 
-// New Thread, as an Orbit launchpad: pick who takes it (one pod per agent, with its live state), then start a new
-// conversation of theirs or bring one you already have onto the board. The sheet wears the picked agent's aura.
+// New Thread sheet: pick an agent, then start a new conversation or bring an existing one onto the Team board.
+// Flat Leash surfaces with a single accent (HIG: untinted chrome, tint only selection and the primary action).
 
 /// Where a new thread's conversation comes from.
 enum TeamNewThreadSource: Hashable { case new, existing }
@@ -11,7 +11,6 @@ struct TeamNewThreadSheet: View {
     let members: [TeamMember]
     var initialAgent: String? = nil
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(AppModel.self) private var model
     @Environment(MacNavigation.self) private var navigation
 
@@ -28,7 +27,6 @@ struct TeamNewThreadSheet: View {
     @State private var browsing = false
     @FocusState private var focus: Field?
 
-    private var aura: Color { AgentAura.color(for: agent) }
     private var agentName: String { members.first { $0.id == agent }?.name ?? agent }
 
     /// That agent's conversations not in a thread yet, newest first.
@@ -57,13 +55,6 @@ struct TeamNewThreadSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // in a stack of its own, so the old bar fading out never pushes the sheet down
-            ZStack {
-                AgentAura.gradient(for: agent)
-                    .id(agent)
-                    .transition(.opacity)
-            }
-            .frame(height: 2.5)
             header
             VStack(alignment: .leading, spacing: 14) {
                 agentSection
@@ -78,7 +69,7 @@ struct TeamNewThreadSheet: View {
         }
         .frame(width: 564)
         .fixedSize(horizontal: false, vertical: true)
-        .background { backdrop }
+        .background(Theme.bgBase)
         .animation(Motion.quick, value: agent)
         .animation(Motion.layout, value: source)
         .animation(Motion.layout, value: offline)
@@ -89,18 +80,6 @@ struct TeamNewThreadSheet: View {
     }
 
     // MARK: Chrome
-
-    private var backdrop: some View {
-        ZStack(alignment: .top) {
-            SpaceBackground(stars: false)
-            if !reduceTransparency {
-                LinearGradient(colors: [aura.opacity(0.14), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 120)
-                    .id(agent)
-                    .transition(.opacity)
-            }
-        }
-    }
 
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -117,10 +96,10 @@ struct TeamNewThreadSheet: View {
             Spacer(minLength: 0)
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
-                    .font(.caption.weight(.bold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.textSecondary)
                     .frame(width: 26, height: 26)
-                    .background(Theme.bgSunken.opacity(0.7), in: Circle())
+                    .background(Theme.bgSunken, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.pressable)
@@ -128,7 +107,7 @@ struct TeamNewThreadSheet: View {
             .accessibilityLabel(Text("Cancel"))
         }
         .padding(.horizontal, 20)
-        .padding(.top, 16)
+        .padding(.top, 18)
         .padding(.bottom, 12)
     }
 
@@ -156,7 +135,6 @@ struct TeamNewThreadSheet: View {
             Button(source == .new ? LocalizedStringKey("Start Thread") : LocalizedStringKey("Add to Board"), action: start)
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.glassProminent)
-                .tint(aura)
                 .controlSize(.large)
                 .disabled(!ready)
         }
@@ -282,7 +260,7 @@ struct TeamNewThreadSheet: View {
                 .onSubmit(start)
                 .composerKeys(focused: focus == .message, pastes: false) { _ in }
                 .padding(10)
-                .launchpadField(stroke: focus == .message ? aura.opacity(0.65) : Theme.hairline)
+                .launchpadField(stroke: focus == .message ? Theme.accent.opacity(0.65) : Theme.hairline)
                 .contentShape(Rectangle())
                 .onTapGesture { focus = .message }
         }
@@ -319,7 +297,7 @@ struct TeamNewThreadSheet: View {
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .frame(height: 34)
-        .launchpadField(stroke: focus == .folder ? aura.opacity(0.65) : Theme.hairline)
+        .launchpadField(stroke: focus == .folder ? Theme.accent.opacity(0.65) : Theme.hairline)
     }
 
     private var titleRow: some View {
@@ -333,7 +311,7 @@ struct TeamNewThreadSheet: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 34)
-        .launchpadField(stroke: focus == .title ? aura.opacity(0.65) : Theme.hairline)
+        .launchpadField(stroke: focus == .title ? Theme.accent.opacity(0.65) : Theme.hairline)
     }
 
     /// What the thread is called if you leave the title empty.
@@ -387,7 +365,6 @@ struct TeamNewThreadSheet: View {
         return TeamNewThreadConversationRow(
             session: s,
             path: model.shortPath(s.cwd, agent: s.agent),
-            aura: aura,
             locked: locked,
             selected: selected,
             onSelect: { existing = s.id },
@@ -409,7 +386,7 @@ struct TeamNewThreadSheet: View {
     private func rowLabel(_ key: LocalizedStringKey, icon: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
-                .foregroundStyle(aura)
+                .foregroundStyle(Theme.textSecondary)
                 .frame(width: 16)
             Text(key)
                 .foregroundStyle(Theme.textSecondary)
@@ -503,7 +480,6 @@ struct TeamNewThreadSheet: View {
 private struct TeamNewThreadConversationRow: View {
     let session: SessionSummary
     let path: String
-    let aura: Color
     let locked: Bool
     let selected: Bool
     let onSelect: () -> Void
@@ -516,7 +492,7 @@ private struct TeamNewThreadConversationRow: View {
             HStack(spacing: 8) {
                 Image(systemName: locked ? "lock.fill" : selected ? "checkmark.circle.fill" : "circle")
                     .font(.callout)
-                    .foregroundStyle(selected ? aura : Theme.textTertiary)
+                    .foregroundStyle(selected ? Theme.accent : Theme.textTertiary)
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: session.displayTitle)
@@ -545,7 +521,7 @@ private struct TeamNewThreadConversationRow: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(selected ? aura.opacity(0.13) : (hovered && !locked ? Theme.bgRaised.opacity(0.65) : Color.clear), in: shape)
+            .background(selected ? Theme.accent.opacity(0.12) : (hovered && !locked ? Theme.bgRaised.opacity(0.65) : Color.clear), in: shape)
             .contentShape(shape)
         }
         .buttonStyle(.pressable(scale: 0.98))
@@ -560,7 +536,7 @@ private struct TeamNewThreadConversationRow: View {
     }
 }
 
-/// One agent to give the thread to: its orbital core, name, live state and role.
+/// One agent to give the thread to: icon, name, live state and role.
 private struct TeamNewThreadAgentPod: View {
     let member: TeamMember
     let presence: TeamPresence
@@ -569,12 +545,10 @@ private struct TeamNewThreadAgentPod: View {
     let action: () -> Void
     @State private var hovered = false
 
-    private var aura: Color { AgentAura.color(for: member.id) }
-
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 9) {
                 core
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
@@ -613,22 +587,21 @@ private struct TeamNewThreadAgentPod: View {
             .background {
                 if selected {
                     shape.fill(Theme.bgRaised)
-                        .overlay { shape.fill(aura.opacity(0.11)) }
-                        .shadow(color: aura.opacity(0.14), radius: 8, y: 2)
+                        .overlay { shape.fill(Theme.accent.opacity(0.08)) }
                 } else {
-                    shape.fill(Theme.bgRaised.opacity(hovered ? 0.88 : 0.62))
+                    shape.fill(Theme.bgRaised.opacity(hovered ? 0.9 : 0.6))
                 }
             }
             .overlay(alignment: .topTrailing) {
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(aura)
+                        .foregroundStyle(Theme.accent)
                         .padding(6)
                         .transition(.opacity)
                 }
             }
-            .overlay { shape.strokeBorder(selected ? aura.opacity(0.75) : Theme.hairline, lineWidth: selected ? 1.5 : 1) }
+            .overlay { shape.strokeBorder(selected ? Theme.accent.opacity(0.75) : Theme.hairline, lineWidth: selected ? 1.5 : 1) }
             .contentShape(shape)
         }
         .buttonStyle(.pressable(scale: 0.98))
@@ -640,21 +613,15 @@ private struct TeamNewThreadAgentPod: View {
 
     private var core: some View {
         ZStack {
-            if selected {
-                Circle()
-                    .fill(aura.opacity(0.22))
-                    .frame(width: 38, height: 38)
-                    .blur(radius: 4)
-            }
             Circle()
                 .fill(Theme.bgSunken)
                 .frame(width: 32, height: 32)
             Circle()
-                .strokeBorder(selected ? aura : Theme.hairline, lineWidth: selected ? 1.6 : 1)
+                .strokeBorder(selected ? Theme.accent.opacity(0.55) : Theme.hairline, lineWidth: 1)
                 .frame(width: 32, height: 32)
             AgentIcon(agent: member.id, size: 17)
         }
-        .frame(width: 34, height: 34)
+        .frame(width: 32, height: 32)
     }
 
     private var tint: Color {
