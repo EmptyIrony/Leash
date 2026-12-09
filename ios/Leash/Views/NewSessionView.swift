@@ -95,6 +95,9 @@ struct FolderBrowser: View {
     let path: String?
     var agent: String = "agy"
     var pick: (String) -> Void
+    /// What picking the folder on screen does.
+    var actionTitle: LocalizedStringKey = "Start conversation here"
+    var actionIcon = "plus.bubble.fill"
     @State private var result: BrowseResult?
     @State private var error: String?
 
@@ -104,12 +107,12 @@ struct FolderBrowser: View {
             if let r = result {
                 Section {
                     Button { pick(r.path) } label: {
-                        Label("Start conversation here", systemImage: "plus.bubble.fill").font(.headline)
+                        Label(actionTitle, systemImage: actionIcon).font(.headline)
                     }
                 } footer: { Text(verbatim: model.shortPath(r.path, agent: agent)) }
                 Section("Folders") {
                     ForEach(r.dirs, id: \.self) { d in
-                        NavigationLink { FolderBrowser(path: (r.path as NSString).appendingPathComponent(d), agent: agent, pick: pick) } label: {
+                        NavigationLink { FolderBrowser(path: (r.path as NSString).appendingPathComponent(d), agent: agent, pick: pick, actionTitle: actionTitle, actionIcon: actionIcon) } label: {
                             Label(d, systemImage: "folder")
                         }
                     }
