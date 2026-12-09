@@ -253,7 +253,12 @@ private struct MarkdownStream: View {
         MarkdownReveal(pieces: pieces, cursor: cursor, full: !revealing)
             // what is on screen when the view appears (history, replay, a lazy row scrolled back in) shows at once
             .onAppear { if canReveal { seed(total) } }
-            .onChange(of: live) { _, now in if now && canReveal && !revealing { seed(total) } }
+            .onChange(of: live) { _, now in
+                if now && canReveal && !revealing { seed(total) }
+                // done streaming (a tool call came after it, the turn ended): the plain, selectable text, even if a
+                // reveal frame was left behind
+                else if !now && revealing { snap { revealing = false } }
+            }
             .onChange(of: reduceMotion || voiceOver) { _, off in if off && revealing { snap { revealing = false } } }
             .onChange(of: total) { _, newTotal in advance(to: newTotal) }
     }
@@ -288,7 +293,16 @@ private struct MarkdownStream: View {
             snap { cursor = target }   // a catch-up burst: show it, don't type it out
             return
         }
-        withAnimation(.linear(duration: min(0.35, max(0.10, delta / 120)))) { cursor = target }
+        let duration = min(0.35, max(0.10, delta / 120))
+        withAnimation(.linear(duration: duration)) { cursor = target }
+        // Seen on the Mac: the interpolated cursor can stop short of its target and leave the rest of the text faded
+        // out until the next chunk. Once the ease should be over, a jump to a hair past the target redraws the settled
+        // end (invisible when the ease did finish).
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(duration + 0.15))
+            guard revealing, cursor == target else { return }
+            snap { cursor = target + 0.001 }
+        }
     }
 }
 
