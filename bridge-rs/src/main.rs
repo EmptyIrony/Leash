@@ -11,6 +11,8 @@ pub mod hub;
 pub mod ws;
 pub mod server;
 pub mod config;
+pub mod localtime;
+pub mod team;
 #[cfg(test)]
 pub mod golden;
 fn main() {}
