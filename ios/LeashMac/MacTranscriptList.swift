@@ -205,6 +205,12 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
 
     private var width: CGFloat { scrollView?.contentView.bounds.width ?? 0 }
 
+    /// The single column as wide as the clip view, so cells are as wide as the sizer measured them.
+    private func syncColumnWidth() {
+        guard let column = tableView?.tableColumns.first, width > 0, abs(column.width - width) >= 0.5 else { return }
+        column.width = width
+    }
+
     private func measure(_ index: Int) -> CGFloat {
         sizer.rootView = rowView(index, reporting: false)
         let size = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
@@ -263,7 +269,12 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             table.reloadData()
             refreshVisible()
             setPinned(true)
-            if positioned { scrollToEnd(animated: false) }
+            if let scroll = scrollView, width > 0, scroll.contentView.bounds.height > 0 {
+                // rows usually arrive after the first layout (attach is async): don't wait for another one to place them
+                syncColumnWidth()
+                positioned = true
+                scrollToEnd(animated: false)
+            }
             return
         } else {
             NSAnimationContext.runAnimationGroup { ctx in
@@ -336,6 +347,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         remeasureScheduled = false
         guard let table = tableView, width > 0 else { return }
         let anchor = (pinned || !positioned) ? nil : captureAnchor()
+        syncColumnWidth()
         measuredWidth = width
         heights.removeAll()
         pendingHeights.removeAll()
@@ -354,6 +366,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let w = width
         let clipHeight = scroll.contentView.bounds.height
         guard w > 0, clipHeight > 0 else { return }
+        syncColumnWidth()
         if measuredWidth == 0 {
             // first real size: the rows were placeholders until now
             remeasureAll()
@@ -412,7 +425,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let target = NSPoint(x: clip.bounds.origin.x, y: y)
         guard abs(clip.bounds.origin.y - y) >= 0.5 else { return }
         if animated && positioned && !Platform.reduceMotion {
-            ScrollDebug.log("mac scrollToEnd animated from=\(clip.bounds.origin.y) to=\(y) d=\(duration)")
+            ScrollDebug.log("mac scrollToEnd animated from=\(clip.bounds.origin.y) to=\(y) d=\(duration) table=\(tableView?.frame.height ?? -1) content=\(contentHeight) clip=\(clip.bounds.height)")
             animatingUntil = Date().addingTimeInterval(duration + 0.05)
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = duration
@@ -421,7 +434,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
                 clip.animator().setBoundsOrigin(target)
             }
         } else {
-            ScrollDebug.log("mac scrollToEnd jump from=\(clip.bounds.origin.y) to=\(y)")
+            ScrollDebug.log("mac scrollToEnd jump from=\(clip.bounds.origin.y) to=\(y) table=\(tableView?.frame.height ?? -1) content=\(contentHeight) clip=\(clip.bounds.height)")
             stopAnimation()
             clip.setBoundsOrigin(target)
         }
