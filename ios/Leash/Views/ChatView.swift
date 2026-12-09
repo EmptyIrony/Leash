@@ -151,6 +151,7 @@ struct ChatView: View {
                 pinned: $pinned,
                 scrollToEndTick: macScrollTick,
                 layoutVersion: scaleStep,
+                conversation: AnyHashable(store.sessionId),
                 // 16 pt top padding under title bar, and 16 pt under the last row (10 of it is the row's own)
                 insets: EdgeInsets(top: geo.safeAreaInsets.top + 16, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0)
             )
@@ -505,15 +506,17 @@ struct ChatView: View {
 
     private func lifecycle<V: View>(_ content: V) -> some View {
         let base = content
-            .task {
+            // keyed by the conversation: the Mac keeps this view while the sidebar selection moves (MacRootView)
+            .task(id: store.sessionId) {
                 let started = Date()
                 await model.attach(store)
                 ScrollDebug.log("attach \(store.sessionId.prefix(8)) took \(Int(Date().timeIntervalSince(started) * 1000)) ms")   // TEMP
             }
-            .task { await model.refreshQuotaIfStale() }
+            .task(id: store.sessionId) { await model.refreshQuotaIfStale() }
             .task(id: store.pendingEcho?.id) { await watchSending() }
             // on open and after each turn: a first turn here is what creates the transcript
-            .task(id: store.running) { if !store.running { await model.refreshCliListing(store) } }
+            .task(id: "\(store.sessionId) \(store.running)") { if !store.running { await model.refreshCliListing(store) } }
+            .onChange(of: store.sessionId) { old, _ in switchConversation(from: old) }
             .onChange(of: pickerItems) { _, items in loadPicked(items) }
             .onChange(of: store.unsentDraft) { _, t in
                 // a queued message taken back goes in front of whatever is being typed
@@ -544,6 +547,44 @@ struct ChatView: View {
             .onChange(of: scenePhase) { _, phase in if phase != .active { model.setDraft(draft, for: store.sessionId) } }
             // sent (or cleared): a crash after that mustn't bring it back
             .onChange(of: draft.isEmpty) { _, empty in if empty { model.setDraft("", for: store.sessionId) } }
+    }
+
+    /// Another conversation in this same view (the Mac keeps one chat view as the sidebar selection moves, so a switch
+    /// doesn't rebuild the toolbar, the composer and the window's layout): what belonged to the one it showed goes
+    /// with it, as leaving it would (onDisappear), and the next one starts as a newly opened view would.
+    private func switchConversation(from old: String) {
+        if let prev = model.existingStore(old) {
+            model.setDraft(draft, for: old)
+            undoManager?.removeAllActions(withTarget: prev)
+            model.unwatch(prev)
+        }
+        draft = model.drafts[store.sessionId] ?? ""
+        images = []
+        files = []
+        pickerItems = []
+        showFileImporter = false
+        showPhotoPicker = false
+        uploading = false
+        uploadError = nil
+        pinned = true
+        userScrolling = false
+        lastAtEnd = true
+        lastExactAtEnd = true
+        initialPositioned = false
+        scrollHelper.cancel()
+        fileToOpen = nil
+        changesShown = nil
+        confirmMode = nil
+        showQuota = false
+        showModelEffort = false
+        showFiles = false
+        chipOverflow = ChipOverflow()
+        startingNew = false
+        newError = nil
+        showingInCli = false
+        cliError = nil
+        sendingSlow = false
+        model.watch(store)
     }
 
     /// Only celebrate turns that took a while (≥ 8 s) and ended normally.

@@ -22,6 +22,9 @@ struct MacTranscriptList: NSViewRepresentable {
     var scrollToEndTick: Int
     /// Bumped (or changed, e.g. text zoom step) when cached row heights must be re-measured at the current width.
     var layoutVersion: Int = 0
+    /// Which conversation the rows belong to: a change starts the list over (at the end, fading in) instead of
+    /// diffing one conversation's rows into another's (the Mac keeps one chat view across the sidebar selection).
+    var conversation: AnyHashable? = nil
     /// Room under the title bar and above the composer bar: rows scroll beneath both.
     var insets: EdgeInsets
 
@@ -41,6 +44,7 @@ struct MacTranscriptList: NSViewRepresentable {
         c.environment = context.environment
         c.content = content
         c.apply(insets: insets)
+        c.show(conversation: conversation)
         c.update(ids: ids)
         if let prev = c.lastLayoutVersion, prev != layoutVersion { c.invalidateHeights() }
         c.lastLayoutVersion = layoutVersion
@@ -219,6 +223,28 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         scrollView = scroll
         tableView = table
         return scroll
+    }
+
+    private var conversation: AnyHashable?
+    private var conversationSet = false
+
+    /// Another conversation: its rows load as a new list's would (measured near the end, placed there, faded in).
+    func show(conversation next: AnyHashable?) {
+        defer { conversation = next; conversationSet = true }
+        guard conversationSet, next != conversation else { return }
+        builtAt = Date()
+        ScrollDebug.log("mac list reset for another conversation")
+        stopFollowing()
+        ids = []
+        indexOf = [:]
+        heights = [:]
+        estimated = [:]
+        pendingHeights = [:]
+        prebuilt = [:]
+        positioned = false
+        fadePending = false
+        pinned = true
+        if loaded { tableView?.reloadData() }
     }
 
     func teardown() {

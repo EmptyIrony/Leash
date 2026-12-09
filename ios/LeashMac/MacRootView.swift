@@ -46,9 +46,9 @@ struct MacRootView: View {
         if MacNavigation.isTeamArea(navigation.selection) {
             TeamView()
         } else if let id = navigation.selection {
+            // one chat view across the selection: a switch hands it the next conversation (ChatView.switchConversation)
+            // rather than rebuilding the toolbar, the composer and the window's layout around it
             MacChatHostView(sessionId: id, openSession: { navigation.selection = $0 })
-                // a new id leaves first (saving its draft under its own conversation) and opens the next one fresh
-                .id(id)
         } else {
             ContentUnavailableView {
                 Label("No Conversation Selected", systemImage: "bubble.left.and.bubble.right")
