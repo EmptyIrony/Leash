@@ -1046,20 +1046,33 @@ struct TeamThreadView: View {
         let picked = files
         let handing = isHandOver || target != t.holder
         guard handing || !text.isEmpty || !imgs.isEmpty || !picked.isEmpty else { return }
+        let takesImages = model.agent(target)?.imageInput ?? model.imageInput
+        let sendImgs: [Data]
+        var toUpload = picked
+        if takesImages {
+            sendImgs = imgs
+        } else {
+            sendImgs = []
+            for (idx, d) in imgs.enumerated() {
+                if let png = ImageTools.png(d) {
+                    toUpload.append(PendingFile(name: imgs.count == 1 ? "image.png" : "image-\(idx + 1).png", data: png))
+                }
+            }
+        }
         let folder = handing && handOverNeedsFolder ? handOverFolder.trimmingCharacters(in: .whitespaces) : nil
         if handing { handOverBusy = true; handOverError = nil }
-        uploading = !picked.isEmpty
+        uploading = !toUpload.isEmpty
         composerError = nil
         Task {
             defer { handOverBusy = false; uploading = false }
             do {
                 var links: [JSON] = []
-                for f in picked { links.append(try await uploadLink(f, agent: target, thread: t)) }
+                for f in toUpload { links.append(try await uploadLink(f, agent: target, thread: t)) }
                 if handing {
-                    try await team.handOver(t.id, to: target, question: text, folder: folder, images: imgs, attachments: links)
+                    try await team.handOver(t.id, to: target, question: text, folder: folder, images: sendImgs, attachments: links)
                     cancelHandOverMode()
                 } else {
-                    try await team.send(text, images: imgs, attachments: links, in: t.id)
+                    try await team.send(text, images: sendImgs, attachments: links, in: t.id)
                     timelinePinned = true
                 }
                 withAnimation(Motion.layout) {
@@ -1142,18 +1155,27 @@ private struct TeamAgentEntry: View {
                             .overlay { shape.strokeBorder(aura.opacity(0.35), lineWidth: 1) }
                     }
                 }
-            // footer: what it did meanwhile, and Copy (inside the row's bounds, so nothing spills into the next row)
-            HStack(spacing: 8) {
-                if let work {
+                .overlay(alignment: .bottomTrailing) {
+                    if work == nil {
+                        copyButton
+                            .background(Theme.macCardBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.macCardBorder, lineWidth: 1))
+                            .shadow(color: Color.black.opacity(0.08), radius: 4, y: 1)
+                            .padding(note ? 8 : 0)
+                    }
+                }
+            if let work {
+                // footer: what it did meanwhile, and Copy (inside the row's bounds, so nothing spills into the next row)
+                HStack(spacing: 8) {
                     Label(work, systemImage: "wrench.and.screwdriver")
                         .labelStyle(.titleAndIcon)
                         .font(Theme.MacFont.activityDetail)
                         .foregroundStyle(Theme.textTertiary)
+                    Spacer(minLength: 0)
+                    copyButton
                 }
-                Spacer(minLength: 0)
-                copyButton
+                .frame(minHeight: 24)
             }
-            .frame(minHeight: 24)
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
