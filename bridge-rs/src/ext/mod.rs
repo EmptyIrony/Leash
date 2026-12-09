@@ -1,0 +1,78 @@
+//! Extensions: MCP servers of the user's own that the bridge serves to the conversations it creates, each with an
+//! optional skill text for the agent. Their code lives outside this repository, in ~/.leash/extensions/<name>/index.mjs,
+//! and runs in the Node sidecar; an extension is on when config.json names it.
+//!
+//!   agent on this computer (agy, Codex) ── stdio ─▶ mcp-relay ── HTTP on 127.0.0.1, a key per conversation ─▶ bridge ─▶ extension
+//!   agent on another computer (Claude Code over SSH) ── mcp/message (MCP over ACP) ─────────────────────▶ bridge ─▶ extension
+//!
+//! Either way the extension's code and secrets stay with the bridge: the agent sees tools, never a token. Whether a
+//! conversation gets an extension is decided when it is created (attach), and kept for its reloads. The bridge has one
+//! of its own, "team" (team.rs here): the tools that let an agent pass a thread on.
+
+use crate::json::Value;
+use crate::rt::Cancel;
+
+mod host;
+mod listener;
+pub mod relay;
+mod team;
+#[cfg(test)]
+mod tests;
+
+pub use host::{ExtensionHost, HostOptions};
+pub use team::TeamExtension;
+
+/// Revision of the stateless MCP the bridge speaks over ACP.
+pub const MCP_VERSION: &str = crate::phone::MCP_VERSION;
+/// Revisions of the session-ful protocol a stdio client may open with initialize; another one gets the newest.
+pub const STDIO_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
+const TOOL_KEYS: [&str; 7] = ["name", "title", "description", "inputSchema", "outputSchema", "annotations", "_meta"];
+const MAX_REMEMBERED: usize = 500;
+/// Names of the bridge's own servers.
+pub const RESERVED: [&str; 1] = ["team"];
+
+/// What attach() learns about a conversation about to be created.
+pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub cwd: &'a str, pub thread: bool }
+
+/// Who calls a tool.
+pub struct CallCtx<'a> { pub binding: &'a Value, pub agent_id: &'a str, pub session_id: Option<&'a str>, pub cwd: &'a str }
+
+/// One extension. Errors are text the log (or, for call, the agent) reads.
+pub trait Extension: Send + Sync {
+    fn name(&self) -> &str;
+    fn title(&self) -> &str;
+    /// A binding (plain JSON, kept with the conversation), or null: not this one. true means {}.
+    fn attach(&self, cx: &AttachCtx) -> Result<Value, String>;
+    /// The skill text, for the agent's system prompt where it takes one.
+    fn instructions(&self, _binding: &Value) -> Result<Option<String>, String> { Ok(None) }
+    /// MCP tool definitions; only these can be called.
+    fn tools(&self, binding: &Value) -> Result<Vec<Value>, String>;
+    /// A string is the tool's text; {content, isError} is passed on; anything else is shown as JSON.
+    fn call(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<Value, String>;
+    fn close(&self) {}
+}
+
+pub(crate) fn text_result(t: &str, is_error: bool) -> Value {
+    obj! { "resultType" => "complete", "content" => arr![obj! { "type" => "text", "text" => t }], "isError" => is_error }
+}
+
+/// A tool's answer as an MCP result.
+pub(crate) fn to_result(r: &Value) -> Value {
+    if let Some(t) = r.as_str() { return text_result(t, false); }
+    if r.is_object() && r.get("content").is_array() {
+        let mut out = obj! { "resultType" => "complete", "content" => r.get("content").clone() };
+        if r.has("structuredContent") { out.set("structuredContent", r.get("structuredContent").clone()); }
+        out.set("isError", r.get("isError").as_bool() == Some(true));
+        return out;
+    }
+    text_result(&r.to_json_pretty_indent(1), false)
+}
+
+/// Only MCP's keys of a tool, with an empty input schema where it has none (first, as `{inputSchema, ...t}` puts it).
+pub(crate) fn clean_tool(t: &Value) -> Option<Value> {
+    t.get("name").as_str()?;
+    let mut out = obj! { "inputSchema" => obj! { "type" => "object", "properties" => Value::object() } };
+    for k in TOOL_KEYS { if t.has(k) { out.set(k, t.get(k).clone()); } }
+    Some(out)
+}

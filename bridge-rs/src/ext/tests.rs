@@ -1,0 +1,290 @@
+//! Extensions served to conversations the bridge creates: over ACP to an agent that takes MCP that way, and through the
+//! stdio relay to one that does not (a port of the Node bridge's extensions.test.mjs, against its mock agent).
+
+use super::*;
+use crate::client::{Client, ClientRef};
+use crate::hub::{ExtensionsApi, Hub, HubOptions, Locks};
+use crate::json::{self, Map};
+use crate::{platform, rt};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+fn node() -> String { std::env::var("LEASH_NODE").unwrap_or_else(|_| if platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() }) }
+fn bridge_file(f: &str) -> String { format!("{}/../bridge/{}", env!("CARGO_MANIFEST_DIR"), f) }
+
+/// An extension as a user would write one: a role per agent, tools by role, a skill text naming the role.
+#[derive(Default)]
+struct Demo { aborted: Mutex<Vec<String>>, edited: AtomicBool }
+
+impl Extension for Demo {
+    fn name(&self) -> &str { "demo" }
+    fn title(&self) -> &str { "Demo" }
+    fn attach(&self, cx: &AttachCtx) -> Result<Value, String> {
+        if cx.cwd.ends_with("-skip") { return Ok(Value::Null); }
+        Ok(obj! { "role" => match cx.agent_id { "codex" => "reviewer", "agy" => "designer", _ => "guest" } })
+    }
+    fn instructions(&self, b: &Value) -> Result<Option<String>, String> {
+        let r = b.get("role").to_js_string();
+        Ok(Some(format!("You are the {}. Only do {} work.{}", r, r, if self.edited.load(Ordering::SeqCst) { " (edited)" } else { "" })))
+    }
+    fn tools(&self, b: &Value) -> Result<Vec<Value>, String> {
+        let mut t = vec![obj! { "name" => "whoami", "description" => "who is calling", "inputSchema" => obj! { "type" => "object", "properties" => Value::object() }, "ignored" => "not an MCP key" }];
+        if b.get("role").as_str() == Some("reviewer") { t.push(obj! { "name" => "merge", "description" => "merge a PR" }); }
+        t.push(obj! { "name" => "wait", "description" => "until cancelled" });
+        t.push(obj! { "name" => "boom", "description" => "throws" });
+        Ok(t)
+    }
+    fn call(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<Value, String> {
+        match tool {
+            "whoami" => Ok(obj! { "role" => cx.binding.get("role").clone(), "agentId" => cx.agent_id, "sessionId" => cx.session_id.unwrap_or(""), "cwd" => cx.cwd, "args" => args.clone() }.to_json().into()),
+            "merge" => Ok(obj! { "content" => arr![obj! { "type" => "text", "text" => format!("merged #{}", args.get("number").to_js_string()) }] }),
+            "boom" => Err("kaboom".into()),
+            _ => {
+                while !cancel.is_cancelled() { rt::sleep_ms(10); }
+                self.aborted.lock().unwrap().push(cx.session_id.unwrap_or("").into());
+                Ok("stopped".into())
+            }
+        }
+    }
+}
+
+struct Phone { client: ClientRef, got: Arc<Mutex<Vec<Value>>> }
+
+struct T { hub: Hub, host: Arc<ExtensionHost>, demo: Arc<Demo>, p: Phone, home: String, state_dir: String, logs: Arc<Mutex<Vec<String>>> }
+
+impl Drop for T { fn drop(&mut self) { self.hub.stop(); self.host.close(); } }
+
+struct Setup<'a> { id: &'a str, env: &'a [(&'a str, &'a str)], prompt_via: Option<&'a str>, remote: bool }
+
+fn setup(o: Setup) -> T {
+    let home = std::env::temp_dir().join(format!("leash-ext-{}", crate::crypto::random_hex(6))).to_string_lossy().into_owned();
+    let state_dir = format!("{}/.leash", home);
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let logs = Arc::new(Mutex::new(Vec::new()));
+    let l2 = logs.clone();
+    let log: crate::hub::LogFn = Arc::new(move |s: String| { if std::env::var("EXT_DEBUG").is_ok() { eprintln!("{}", s); } l2.lock().unwrap().push(s) });
+    let demo = Arc::new(Demo::default());
+    let host = ExtensionHost::new(HostOptions { extensions: vec![demo.clone()], state_dir: Some(state_dir.clone()), version: "0".into(), log: log.clone(),
+        relay_command: vec![node(), bridge_file("src/mcp-relay.mjs")] });
+    let mut agent_env = platform::process_env();
+    for (k, v) in [("MOCK_MCP_ACP", ""), ("MOCK_SYSPROMPT", "")].iter().chain(o.env) { agent_env.insert(k.to_string(), v.to_string()); }
+    let hub = Hub::new(HubOptions {
+        id: o.id.into(), agent_command: node(), agent_args: vec![bridge_file("test/mock-agent.mjs")], agent_env, log, home: home.clone(), state_dir: Some(state_dir.clone()),
+        extensions: Some(host.clone()), prompt_via: o.prompt_via.map(String::from), remote: Some(o.remote), locks: Locks::Off, idle_close_ms: 0,
+        phone: Some(crate::phone::PhoneUse::factory(None, None)), ..Default::default()
+    });
+    hub.start_agent();
+    assert_eq!(hub.agent_state(), "ready");
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let g = got.clone();
+    let p = Phone { client: Client::new(1, Box::new(move |v| g.lock().unwrap().push(v)), Map::new()), got };
+    crate::server::Front::add_client(&hub, &p.client);
+    T { hub, host, demo, p, home, state_dir, logs }
+}
+
+impl T {
+    fn call(&self, method: &str, params: Value) -> Value { self.hub.handle_call(Some(&self.p.client), method, params).unwrap() }
+    fn new_session(&self, cwd: &str) -> (String, Value) { let r = self.call("session/new", obj! { "cwd" => cwd }); (r.get("sessionId").to_js_string(), r.get("extensions").clone()) }
+    /// Have the mock call a tool of one of its MCP servers; what it saw (setup, call, prompts it was given).
+    fn ext_turn(&self, sid: &str, line: &str) -> Value {
+        let from = self.p.got.lock().unwrap().len();
+        self.call("session/prompt", obj! { "sessionId" => sid, "prompt" => arr![obj! { "type" => "text", "text" => line }] });
+        for _ in 0..800 {
+            let got = self.p.got.lock().unwrap();
+            if let Some(m) = got[from..].iter().find(|m| m.get("op").as_str() == Some("update") && m.get("sessionId").as_str() == Some(sid) && m.at(&["update", "_meta", "mockPrompt"]).as_str() == Some(line)) {
+                return m.at(&["update", "_meta", "mockExt"]).clone();
+            }
+            drop(got);
+            rt::sleep_ms(10);
+        }
+        panic!("no answer to {}", line);
+    }
+    fn reload(&self, sid: &str) -> Value {
+        self.call("bridge/detach", obj! { "sessionId" => sid });
+        assert_eq!(self.hub.close_idle_sessions(rt::now_ms() + 3_600_000), vec![sid.to_string()]);
+        self.call("bridge/attach", obj! { "sessionId" => sid })
+    }
+    fn logged(&self, s: &str) -> bool { self.logs.lock().unwrap().iter().any(|l| l.contains(s)) }
+}
+
+fn text_of(call: &Value) -> String { call.at(&["result", "content"]).items().iter().map(|b| b.get("text").str_or_empty().to_string()).collect() }
+fn names(v: &Value) -> Vec<String> { v.items().iter().map(|x| x.to_js_string()).collect() }
+fn tool_names(r: &Value) -> Vec<String> { r.at(&["setup", "list", "result", "tools"]).items().iter().map(|t| t.get("name").to_js_string()).collect() }
+fn appended(t: &str) -> Value { obj! { "mode" => "append", "content" => arr![obj! { "type" => "text", "text" => t }] } }
+
+#[test]
+fn over_acp_the_extension_attaches_its_skill_text_goes_into_the_system_prompt_its_tools_are_the_bindings() {
+    let t = setup(Setup { id: "codex", env: &[("MOCK_MCP_ACP", "1"), ("MOCK_SYSPROMPT", "1")], prompt_via: None, remote: true });
+    let (sid, ext) = t.new_session(&t.home);
+    assert_eq!(names(&ext), ["demo"]);
+    let r = t.ext_turn(&sid, "ext: demo whoami {\"x\":1}");
+    assert_eq!(r.get("servers").items().len(), 1);
+    assert_eq!(r.get("servers").idx(0).get("type").as_str(), Some("acp"));
+    assert_eq!(r.get("servers").idx(0).get("name").as_str(), Some("demo"));
+    assert_eq!(r.get("systemPrompt"), &appended("You are the reviewer. Only do reviewer work."));
+    // the skill text is in the system prompt, so not again in the MCP instructions
+    assert!(!r.at(&["setup", "discover", "result"]).has("instructions"));
+    assert_eq!(r.at(&["setup", "discover", "result", "_meta", "io.modelcontextprotocol/serverInfo", "title"]).as_str(), Some("Demo"));
+    assert_eq!(tool_names(&r), ["whoami", "merge", "wait", "boom"]);
+    let tools = r.at(&["setup", "list", "result", "tools"]);
+    assert!(!tools.idx(0).has("ignored"), "only MCP keys reach the agent");
+    assert_eq!(tools.idx(1).get("inputSchema"), &obj! { "type" => "object", "properties" => Value::object() }, "a tool without a schema gets an empty one");
+    assert_eq!(json::parse(&text_of(r.get("call"))).unwrap(), obj! { "role" => "reviewer", "agentId" => "codex", "sessionId" => sid.as_str(), "cwd" => t.home.as_str(), "args" => obj! { "x" => 1 } });
+    assert_eq!(text_of(t.ext_turn(&sid, "ext: demo merge {\"number\":7}").get("call")), "merged #7");
+    let boom = t.ext_turn(&sid, "ext: demo boom").get("call").clone();
+    assert_eq!(boom.at(&["result", "isError"]).as_bool(), Some(true));
+    assert_eq!(text_of(&boom), "boom failed: kaboom");
+    assert_eq!(t.ext_turn(&sid, "ext: demo nope").at(&["call", "error", "code"]).as_i64(), Some(-32602));
+    // Stop: the harness cancels its request and the tool's Stop fires
+    t.ext_turn(&sid, "ext: demo wait giveup");
+    assert_eq!(*t.demo.aborted.lock().unwrap(), vec![sid.clone()]);
+    // a directory the extension does not want: nothing declared, nothing added to the prompt
+    let skip = format!("{}/x-skip", t.home);
+    std::fs::create_dir_all(&skip).unwrap();
+    let (other, ext) = t.new_session(&skip);
+    assert!(ext.items().is_empty());
+    assert!(t.ext_turn(&other, "ext: demo whoami").get("servers").items().is_empty());
+}
+
+#[test]
+fn a_reload_keeps_the_binding_with_new_server_ids_the_old_ones_stop_working_and_a_later_bridge_remembers() {
+    let t = setup(Setup { id: "codex", env: &[("MOCK_MCP_ACP", "1"), ("MOCK_SYSPROMPT", "1")], prompt_via: None, remote: true });
+    let (sid, _) = t.new_session(&t.home);
+    let first = t.ext_turn(&sid, "ext: demo whoami");
+    let att = t.reload(&sid);
+    assert_eq!(names(att.get("extensions")), ["demo"]);
+    let again = t.ext_turn(&sid, "ext: demo whoami");
+    assert_eq!(again.get("loads").as_i64(), Some(1));
+    assert_eq!(again.get("loadSystemPrompt"), first.get("systemPrompt"), "the same skill text on load");
+    let old_id = first.get("servers").idx(0).get("serverId").to_js_string();
+    assert_ne!(again.get("servers").idx(0).get("serverId").to_js_string(), old_id);
+    assert_eq!(json::parse(&text_of(again.get("call"))).unwrap().get("role").as_str(), Some("reviewer"));
+    assert!(!t.host.owns(&old_id));
+    let stale = t.ext_turn(&sid, "ext: demo whoami stale");
+    assert!(stale.at(&["call", "rpcError", "message"]).str_or_empty().starts_with("no MCP server leash-ext-demo-"), "{}", stale.get("call").to_json());
+    let later = ExtensionHost::new(HostOptions { extensions: vec![t.demo.clone()], state_dir: Some(t.state_dir.clone()), version: "0".into(), log: Arc::new(|_| {}), relay_command: vec![] });
+    assert_eq!(later.names("codex", &sid), ["demo"]);
+    assert!(later.names("agy", &sid).is_empty(), "kept per agent");
+}
+
+#[test]
+fn an_agent_that_refuses_a_changed_skill_text_on_load_still_opens_the_conversation() {
+    let t = setup(Setup { id: "codex", env: &[("MOCK_MCP_ACP", "1"), ("MOCK_SYSPROMPT", "1"), ("MOCK_SYSPROMPT_STRICT", "1")], prompt_via: None, remote: true });
+    let (sid, _) = t.new_session(&t.home);
+    t.ext_turn(&sid, "ext: demo whoami");
+    t.demo.edited.store(true, Ordering::SeqCst);
+    t.reload(&sid);
+    let r = t.ext_turn(&sid, "ext: demo whoami");
+    assert!(r.get("loadSystemPrompt").is_null(), "loaded without it");
+    assert_eq!(json::parse(&text_of(r.get("call"))).unwrap().get("role").as_str(), Some("reviewer"), "the tools are there");
+    assert!(t.logged("without the extensions' skill text"));
+}
+
+#[test]
+fn an_agent_on_this_computer_gets_a_stdio_relay_the_skill_text_in_its_meta_only_a_key_in_its_env() {
+    let t = setup(Setup { id: "agy", env: &[("MOCK_STDIO_DISCOVER", "1")], prompt_via: Some("antigravity"), remote: false });
+    let (sid, ext) = t.new_session(&t.home);
+    assert_eq!(names(&ext), ["demo"]);
+    let r = t.ext_turn(&sid, "ext: demo whoami");
+    let decl = r.get("servers").idx(0).clone();
+    assert_eq!(decl.get("command").as_str(), Some(node().as_str()));
+    assert_eq!(names(decl.get("args")), [bridge_file("src/mcp-relay.mjs")]);
+    let env: Vec<String> = decl.get("env").items().iter().map(|e| e.get("name").to_js_string()).collect();
+    assert_eq!(env, ["LEASH_MCP_URL", "LEASH_MCP_KEY"]);
+    let (url, key) = (decl.get("env").idx(0).get("value").to_js_string(), decl.get("env").idx(1).get("value").to_js_string());
+    assert!(url.starts_with("http://127.0.0.1:") && url.ends_with("/mcp"));
+    assert_eq!(r.at(&["meta", "antigravity", "systemPrompt", "append"]).as_str(), Some("You are the designer. Only do designer work."));
+    assert!(r.get("systemPrompt").is_null());
+    // agy asks server/discover first (MCP 2026-07-28) and goes on from its answer, no initialize
+    assert!(r.at(&["setup", "init"]).is_null());
+    assert_eq!(names(r.at(&["setup", "discover", "result", "supportedVersions"])), ["2026-07-28"]);
+    assert!(!r.at(&["setup", "discover", "result"]).has("instructions"));
+    assert_eq!(r.at(&["setup", "discover", "result", "_meta", "io.modelcontextprotocol/serverInfo", "name"]).as_str(), Some("leash-demo"));
+    assert_eq!(tool_names(&r), ["whoami", "wait", "boom"], "no merge for the designer");
+    assert_eq!(json::parse(&text_of(r.get("call"))).unwrap(), obj! { "role" => "designer", "agentId" => "agy", "sessionId" => sid.as_str(), "cwd" => t.home.as_str(), "args" => Value::object() });
+    assert_eq!(t.ext_turn(&sid, "ext: demo merge {\"number\":1}").at(&["call", "error", "code"]).as_i64(), Some(-32602), "a tool the binding does not list cannot be called");
+    t.ext_turn(&sid, "ext: demo wait giveup");
+    assert_eq!(*t.demo.aborted.lock().unwrap(), vec![sid.clone()], "notifications/cancelled reaches the tool");
+    // the bridge's own relay: a key it does not know, a client that opens with initialize, junk
+    let lines = relay_lines(&url, "not-a-key", &[r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#]);
+    assert_eq!(lines[0].get("id").as_i64(), Some(1));
+    assert!(lines[0].at(&["error", "message"]).str_or_empty().contains("no longer knows this conversation's key"));
+    let init = r#"{"jsonrpc":"2.0","id":"i","method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#;
+    let lines = relay_lines(&url, &key, &[init, "{not json", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#]);
+    let init = lines.iter().find(|m| m.get("id").as_str() == Some("i")).unwrap();
+    assert_eq!(init.at(&["result", "protocolVersion"]).as_str(), Some("2025-03-26"));
+    assert_eq!(init.at(&["result", "serverInfo", "name"]).as_str(), Some("leash-demo"));
+    assert_eq!(init.at(&["result", "capabilities"]), &obj! { "tools" => Value::object() });
+    assert!(lines.iter().any(|m| m.at(&["error", "code"]).as_i64() == Some(-32700)));
+    assert_eq!(lines.len(), 2, "a notification gets no answer");
+    // after a reload the old key no longer works either
+    t.reload(&sid);
+    let again = t.ext_turn(&sid, "ext: demo whoami");
+    assert_ne!(again.get("servers").idx(0).get("env").idx(1).get("value").to_js_string(), key);
+    assert_eq!(again.at(&["loadMeta", "antigravity", "systemPrompt", "append"]).as_str(), Some("You are the designer. Only do designer work."));
+    assert_eq!(relay::post(&url, &key, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap().0, 401);
+}
+
+/// What the bridge's own relay writes for these lines.
+fn relay_lines(url: &str, key: &str, input: &[&str]) -> Vec<Value> {
+    let buf: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    struct W(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for W {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.lock().unwrap().extend_from_slice(b); Ok(b.len()) }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let text = input.join("\n") + "\n";
+    relay::run(url, key, std::io::Cursor::new(text), Arc::new(Mutex::new(W(buf.clone()))));
+    let out = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
+    out.lines().map(|l| json::parse(l).unwrap()).collect()
+}
+
+#[test]
+fn no_way_into_the_system_prompt_the_skill_text_rides_in_the_mcp_instructions() {
+    let t = setup(Setup { id: "agy", env: &[], prompt_via: None, remote: false });
+    let (sid, _) = t.new_session(&t.home);
+    let r = t.ext_turn(&sid, "ext: demo whoami");
+    assert_eq!(r.at(&["setup", "init", "result", "instructions"]).as_str(), Some("You are the designer. Only do designer work."));
+    assert!(r.get("meta").is_null());
+}
+
+#[test]
+fn an_agent_on_this_computer_with_mcp_over_acp_still_gets_the_stdio_relay() {
+    let t = setup(Setup { id: "codex", env: &[("MOCK_MCP_ACP", "1"), ("MOCK_SYSPROMPT", "1")], prompt_via: None, remote: false });
+    let (sid, _) = t.new_session(&t.home);
+    let r = t.ext_turn(&sid, "ext: demo whoami");
+    assert_eq!(r.get("servers").idx(0).get("command").as_str(), Some(node().as_str()));
+    assert_eq!(r.at(&["setup", "init", "result", "serverInfo", "name"]).as_str(), Some("leash-demo"));
+    assert_eq!(r.get("systemPrompt"), &appended("You are the reviewer. Only do reviewer work."));
+    assert_eq!(json::parse(&text_of(r.get("call"))).unwrap().get("role").as_str(), Some("reviewer"));
+}
+
+#[test]
+fn an_agent_on_another_computer_without_mcp_over_acp_gets_no_extension_and_the_log_says_why() {
+    let t = setup(Setup { id: "remote", env: &[], prompt_via: None, remote: true });
+    let (_, ext) = t.new_session(&t.home);
+    assert!(ext.items().is_empty());
+    assert!(t.logged("remote takes no MCP server from the bridge"));
+}
+
+#[test]
+fn the_team_extension_is_for_threads_and_says_so_when_there_is_no_board() {
+    let team = TeamExtension::new();
+    let cx = |thread| AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/", thread };
+    assert!(team.attach(&cx(false)).unwrap().is_null());
+    assert_eq!(team.attach(&cx(true)).unwrap(), obj! { "agent" => "codex" });
+    assert!(team.instructions(&Value::Null).unwrap().unwrap().starts_with("This is a thread of the Leash team."));
+    assert!(team.tools(&Value::Null).unwrap().is_empty());
+    let b = Value::Null;
+    let e = team.call("finish", &Value::object(), &CallCtx { binding: &b, agent_id: "codex", session_id: Some("s"), cwd: "/" }, &Cancel::new()).unwrap_err();
+    assert_eq!(e, "the Team board is not running");
+}
+
+#[test]
+fn tool_answers_become_mcp_results() {
+    assert_eq!(to_result(&"hi".into()), text_result("hi", false));
+    let own = obj! { "content" => arr![obj! { "type" => "text", "text" => "x" }], "structuredContent" => obj! { "a" => 1 }, "isError" => true, "extra" => 1 };
+    assert_eq!(to_result(&own).to_json(), r#"{"resultType":"complete","content":[{"type":"text","text":"x"}],"structuredContent":{"a":1},"isError":true}"#);
+    assert_eq!(to_result(&obj! { "a" => 1 }), text_result("{\n \"a\": 1\n}", false));
+    assert_eq!(to_result(&Value::Null), text_result("null", false));
+}

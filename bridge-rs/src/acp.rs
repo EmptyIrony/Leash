@@ -2,7 +2,7 @@
 
 use crate::json::{self, Value};
 use crate::platform::{self, Env, Platform};
-use crate::rt::{self, Deferred};
+use crate::rt::{self, Cancel, Deferred};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{ChildStdin, Stdio};
@@ -206,13 +206,20 @@ impl AcpProcess {
     }
 
     /// A request; blocks until the answer (or `timeout_ms`, 0 for none).
-    pub fn call(&self, method: &str, params: Value, timeout_ms: u64) -> RpcResult {
+    pub fn call(&self, method: &str, params: Value, timeout_ms: u64) -> RpcResult { self.call_cancellable(method, params, timeout_ms, None) }
+
+    /// A request the other side can be told to stop: on `cancel`, a `$/cancel_request` notification names it.
+    pub fn call_cancellable(&self, method: &str, params: Value, timeout_ms: u64, cancel: Option<&Cancel>) -> RpcResult {
         let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
         let d: Deferred<RpcResult> = Deferred::new();
         self.inner.pending.lock().unwrap().insert(id, d.clone());
         if let Err(e) = self.write(&obj! { "jsonrpc" => "2.0", "id" => id, "method" => method, "params" => params }) {
             self.inner.pending.lock().unwrap().remove(&id);
             return Err(e);
+        }
+        if let Some(c) = cancel {
+            let (me, d) = (self.clone(), d.clone());
+            c.on_cancel(move || { if !d.is_done() { let _ = me.notify("$/cancel_request", obj! { "requestId" => id }); } });
         }
         if timeout_ms == 0 { return d.wait(); }
         match d.wait_timeout(timeout_ms) {

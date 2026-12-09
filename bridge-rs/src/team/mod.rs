@@ -31,7 +31,7 @@ use crate::json::{self, Value};
 use crate::rt::{self, TimerId};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-pub use util::{TEAM_CLIENT, TEAM_SERVER, TEAM_HINT};
+pub use util::{team_hint_bare, TEAM_CLIENT, TEAM_SERVER, TEAM_HINT};
 use util::*;
 
 /// How long an agent may take over its handoff note before the hand-over fails (it stays with that agent).
@@ -105,6 +105,12 @@ pub struct TeamCore {
 pub struct Team(Arc<TeamCore>);
 
 impl std::ops::Deref for Team { type Target = TeamCore; fn deref(&self) -> &TeamCore { &self.0 } }
+
+/// A Team that does not keep it alive (what the bridge's own "team" extension holds: the hubs hold that).
+#[derive(Clone, Default)]
+pub struct WeakTeam(Weak<TeamCore>);
+impl WeakTeam { pub fn upgrade(&self) -> Option<Team> { self.0.upgrade().map(Team) } }
+impl Team { pub fn downgrade(&self) -> WeakTeam { WeakTeam(Arc::downgrade(&self.0)) } }
 
 pub type St<'a> = MutexGuard<'a, TeamState>;
 
