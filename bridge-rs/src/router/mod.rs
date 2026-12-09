@@ -1,0 +1,289 @@
+//! Routes phone clients across several agent hubs (Antigravity, Claude Code, Codex): each call goes to the hub that
+//! owns its conversation (or the agent it names), session lists are merged, and the Team board spans them all.
+
+use crate::acp::{RpcError, RpcResult};
+use crate::client::{ClientRef, Clients};
+use crate::hub::{Hub, HubEvent, LogFn};
+use crate::json::{Map, Value};
+use crate::rt::{self, TimerId};
+use crate::server::Front;
+use crate::team::{Team, TeamOptions, NOTE_TIMEOUT_MS};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
+
+/// How often connected clients get the session list again, if it changed (conversations started on the computer).
+pub const SESSION_SYNC_MS: u64 = 30000;
+/// After a turn or a new conversation here: long enough for the agent to have written it down.
+pub const SESSION_SYNC_SOON_MS: u64 = 1000;
+/// An agent that has not answered a sync's list by then is left out of it, so the others still go out.
+const SESSION_SYNC_TIMEOUT_MS: u64 = 20000;
+
+pub struct RouterOptions {
+    pub hubs: Vec<Hub>,
+    pub log: LogFn,
+    pub team_file: Option<String>,
+    pub note_timeout_ms: u64,
+    pub session_sync_ms: u64,
+    pub session_sync_soon_ms: u64,
+}
+
+impl RouterOptions {
+    pub fn new(hubs: Vec<Hub>) -> Self {
+        RouterOptions { hubs, log: Arc::new(|_| {}), team_file: None, note_timeout_ms: NOTE_TIMEOUT_MS, session_sync_ms: SESSION_SYNC_MS, session_sync_soon_ms: SESSION_SYNC_SOON_MS }
+    }
+}
+
+#[derive(Default)]
+struct Sync {
+    /// JSON of the list last pushed
+    synced: Option<String>,
+    /// moves when a list being gathered is already out of date
+    version: u64,
+    syncing: bool,
+    soon: Option<TimerId>,
+    last_desk: bool,
+}
+
+pub struct RouterCore {
+    pub hubs: HashMap<String, Hub>,
+    pub order: Vec<String>,
+    pub clients: Clients,
+    /// sessionId -> hub id
+    owner: Mutex<HashMap<String, String>>,
+    pub log: LogFn,
+    pub team: Team,
+    soon_ms: u64,
+    sync: Mutex<Sync>,
+    timers: Mutex<Vec<TimerId>>,
+}
+
+#[derive(Clone)]
+pub struct Router(Arc<RouterCore>);
+
+impl std::ops::Deref for Router { type Target = RouterCore; fn deref(&self) -> &RouterCore { &self.0 } }
+
+impl Router {
+    pub fn new(o: RouterOptions) -> Result<Router, String> {
+        if o.hubs.is_empty() { return Err("router needs at least one hub".into()); }
+        let clients = Clients::new();
+        let c2 = clients.clone();
+        // threads that agents pass between them (the Team board), across every hub
+        let team = Team::new(TeamOptions { file: o.team_file, log: o.log.clone(), note_timeout_ms: o.note_timeout_ms,
+            broadcast: Arc::new(move |m| c2.send_all(&m)), ..TeamOptions::new(o.hubs.clone()) });
+        let r = Router(Arc::new(RouterCore {
+            hubs: o.hubs.iter().map(|h| (h.id.clone(), h.clone())).collect(), order: o.hubs.iter().map(|h| h.id.clone()).collect(),
+            clients, owner: Mutex::new(HashMap::new()), log: o.log, team, soon_ms: o.session_sync_soon_ms, sync: Mutex::new(Sync::default()),
+            timers: Mutex::new(Vec::new()),
+        }));
+        // the session list, pushed ({op: 'sessions'}) when it changed: every session_sync_ms, and soon after something here
+        if o.session_sync_ms > 0 {
+            let w = r.weak();
+            let t = rt::set_interval(o.session_sync_ms, move || { if let Some(r) = Router::upgrade(&w) { r.sync_sessions(); } });
+            r.timers.lock().unwrap().push(t);
+            for h in &o.hubs {
+                let w = r.weak();
+                h.on(Arc::new(move |e| {
+                    if !matches!(e, HubEvent::Created(_) | HubEvent::Turn(_)) { return; }
+                    if let Some(r) = Router::upgrade(&w) { r.sync.lock().unwrap().version += 1; r.sync_soon(); }
+                }));
+            }
+        }
+        Ok(r)
+    }
+
+    fn weak(&self) -> Weak<RouterCore> { Arc::downgrade(&self.0) }
+    fn upgrade(w: &Weak<RouterCore>) -> Option<Router> { w.upgrade().map(Router) }
+
+    pub fn broadcast(&self, msg: &Value) { self.clients.send_all(msg); }
+
+    /// A Mac with someone at it is connected ({op: 'presence', desk: true}): it alerts, the phones hold back.
+    pub fn desk_attended(&self) -> bool { self.clients.list().iter().any(|c| c.prop("desk").truthy()) }
+
+    fn sync_soon(&self) {
+        let mut s = self.sync.lock().unwrap();
+        if s.soon.is_some() { return; }
+        let w = self.weak();
+        s.soon = Some(rt::set_timeout(self.soon_ms, move || {
+            let Some(r) = Router::upgrade(&w) else { return };
+            r.sync.lock().unwrap().soon = None;
+            r.sync_sessions();
+        }));
+    }
+
+    /// Gather the merged list once for everyone connected and send it if it differs from the last one sent.
+    pub fn sync_sessions(&self) {
+        let version = {
+            let mut s = self.sync.lock().unwrap();
+            if self.clients.is_empty() || s.syncing { return; }
+            s.syncing = true;
+            s.version
+        };
+        let r = self.list_all(None, &Value::object(), SESSION_SYNC_TIMEOUT_MS);
+        let mut s = self.sync.lock().unwrap();
+        s.syncing = false;
+        // a turn or a new conversation while we were asking: this one would undo it on screen
+        if version != s.version { drop(s); self.sync_soon(); return; }
+        let errors = r.at(&["_leash", "errors"]).clone();
+        let json = arr![r.get("sessions").clone(), errors.clone()].to_json();
+        if s.synced.as_deref() == Some(json.as_str()) { return; }
+        s.synced = Some(json);
+        drop(s);
+        self.broadcast(&obj! { "op" => "sessions", "sessions" => r.get("sessions").clone(), "errors" => errors });
+    }
+
+    /// New conversations without an agent go to the first agent that can run here (a missing one is skipped).
+    pub fn default_id(&self) -> &str { self.order.iter().find(|id| !self.hubs[*id].is_unavailable()).unwrap_or(&self.order[0]) }
+    fn default_hub(&self) -> &Hub { &self.hubs[self.default_id()] }
+
+    pub fn info(&self) -> Value {
+        let hubs: Vec<&Hub> = self.order.iter().map(|id| &self.hubs[id]).collect();
+        let first = self.default_hub().info();
+        let mut bridge = first.get("bridge").clone();
+        bridge.set("multiAgent", true);
+        bridge.set("team", true);
+        obj! {
+            "bridge" => bridge,
+            "agent" => first.get("agent").clone(),   // legacy single-agent field
+            "agents" => hubs.iter().map(|h| h.agent_summary()).collect::<Vec<_>>(),
+            "pending" => hubs.iter().flat_map(|h| h.pending_msgs()).collect::<Vec<_>>(),
+            // a turn waiting on its subagents counts
+            "running" => hubs.iter().flat_map(|h| h.info().get("running").items().to_vec()).collect::<Vec<_>>(),
+            "quota" => first.get("quota").clone(),
+            "team" => self.team.board(),
+            "desk" => self.desk_attended(),
+        }
+    }
+
+    pub fn hub_for(&self, params: &Value) -> RpcResult<Hub> {
+        // the hub that already knows a session wins over a client's guess
+        if let Some(sid) = params.get("sessionId").as_str().filter(|s| !s.is_empty()) {
+            if let Some(h) = self.owner.lock().unwrap().get(sid).and_then(|id| self.hubs.get(id)) { return Ok(h.clone()); }
+            if let Some(h) = self.order.iter().map(|id| &self.hubs[id]).find(|h| h.owns_session(sid)) { return Ok(h.clone()); }
+        }
+        let agent = params.get("agent");
+        if agent.truthy() {
+            return self.hubs.get(&agent.to_js_string()).cloned().ok_or_else(|| RpcError::new(-32010, format!("unknown agent {}", agent.to_js_string())));
+        }
+        Ok(self.default_hub().clone())
+    }
+
+    pub fn call(&self, client: Option<&ClientRef>, method: &str, params: Value) -> RpcResult {
+        if method == "bridge/info" { return Ok(self.info()); }
+        if method == "bridge/agents" { return Ok(obj! { "agents" => self.order.iter().map(|id| self.hubs[id].agent_summary()).collect::<Vec<_>>() }); }
+        if method.starts_with("team/") { return self.team.handle(method, &params); }
+        let agent = params.get("agent").clone();
+        let mut rest = if params.is_object() { params.clone() } else { Value::object() };
+        rest.remove("agent");
+        if method == "session/list" && !agent.truthy() { return Ok(self.list_all(client, &rest, 0)); }
+        // request keys carry their hub ("claude:r3"), like replies
+        if method == "bridge/noticed" {
+            let key = if rest.get("key").is_null() { String::new() } else { rest.get("key").to_js_string() };
+            let hub = self.hubs.get(key.split(':').next().unwrap_or(""))
+                .or_else(|| if agent.truthy() { self.hubs.get(&agent.to_js_string()) } else { None })
+                .unwrap_or_else(|| self.default_hub()).clone();
+            return hub.handle_call(client, method, rest);
+        }
+        let hub = self.hub_for(&params)?;
+        let mut r = hub.handle_call(client, method, rest.clone())?;
+        let mut owner = self.owner.lock().unwrap();
+        if method == "session/new" && r.get("sessionId").truthy() { owner.insert(r.get("sessionId").to_js_string(), hub.id.clone()); }
+        if method == "session/list" {
+            for s in r.get("sessions").items() { owner.insert(s.get("sessionId").to_js_string(), hub.id.clone()); }
+            drop(owner);
+            if let Some(list) = r.get_mut("sessions") { self.team.mark(list); }
+            return Ok(r);
+        }
+        if (method == "bridge/attach" || method == "session/load") && rest.get("sessionId").truthy() { owner.insert(rest.get("sessionId").to_js_string(), hub.id.clone()); }
+        Ok(r)
+    }
+
+    /// Merged session list across agents (newest first); an agent that is down just reports an error. timeout_ms: an
+    /// agent that has not answered by then is left out (0: however long it takes).
+    pub fn list_all(&self, client: Option<&ClientRef>, params: &Value, timeout_ms: u64) -> Value {
+        let asks: Vec<(String, Result<rt::Deferred<RpcResult>, String>)> = self.order.iter().map(|id| {
+            let h = self.hubs[id].clone();
+            if h.agent_state() != "ready" {
+                let e = h.agent_error();
+                return (id.clone(), Err(format!("{}{}", h.agent_state(), if e.truthy() { format!(": {}", e.to_js_string()) } else { String::new() })));
+            }
+            let (c, p) = (client.cloned(), params.clone());
+            (id.clone(), Ok(rt::background("list", move || h.handle_call(c.as_ref(), "session/list", p))))
+        }).collect();
+        let mut sessions: Vec<Value> = Vec::new();
+        let mut errors = Map::new();
+        for (id, ask) in asks {
+            let r = match ask {
+                Err(e) => Err(e),
+                Ok(d) => {
+                    let got = if timeout_ms > 0 { d.wait_timeout(timeout_ms) } else { Some(d.wait()) };
+                    match got { None => Err("timed out".to_string()), Some(r) => r.map_err(|e| e.message) }
+                }
+            };
+            match r {
+                Err(e) => { errors.insert(id, e); }
+                Ok(r) => {
+                    let mut owner = self.owner.lock().unwrap();
+                    for s in r.get("sessions").items() { owner.insert(s.get("sessionId").to_js_string(), id.clone()); sessions.push(s.clone()); }
+                }
+            }
+        }
+        let at = |s: &Value| if s.get("updatedAt").is_null() { String::new() } else { s.get("updatedAt").to_js_string() };
+        sessions.sort_by(|a, b| at(b).cmp(&at(a)));
+        let mut list = Value::Array(sessions);
+        self.team.mark(&mut list);
+        obj! { "sessions" => list, "nextCursor" => Value::Null, "_leash" => obj! { "errors" => errors } }
+    }
+
+    pub fn stop(&self) {
+        for t in self.timers.lock().unwrap().drain(..) { rt::clear_timer(t); }
+        if let Some(t) = self.sync.lock().unwrap().soon.take() { rt::clear_timer(t); }
+        self.team.stop();
+        for id in &self.order { self.hubs[id].stop(); }
+    }
+}
+
+impl Front for Router {
+    fn add_client(&self, c: &ClientRef) {
+        self.clients.add(c);
+        for id in &self.order { self.hubs[id].attach_client(c); }
+        let mut ready = obj! { "op" => "ready" };
+        if let Some(m) = self.info().as_object() { ready.obj_mut().extend(m); }
+        c.send(ready);
+    }
+
+    fn remove_client(&self, c: &ClientRef) {
+        self.clients.remove(c);
+        if self.clients.is_empty() { self.sync.lock().unwrap().synced = None; }
+        for id in &self.order { self.hubs[id].remove_client(c); }
+        // the Mac went away (closed, asleep, its socket timed out)
+        self.desk_changed();
+    }
+
+    fn reply(&self, c: &ClientRef, key: &str, result: Value, error: Value) -> RpcResult {
+        let hub = self.hubs.get(key.split(':').next().unwrap_or("")).unwrap_or_else(|| self.default_hub());
+        hub.reply(Some(c), key, result, error)
+    }
+
+    fn handle_call(&self, c: &ClientRef, method: &str, params: Value) -> RpcResult { self.call(Some(c), method, params) }
+
+    /// Tell every client when that changes ({op: 'desk', attended}); `ready` carries it as `desk`.
+    fn desk_changed(&self) {
+        let now = self.desk_attended();
+        {
+            let mut s = self.sync.lock().unwrap();
+            if now == s.last_desk { return; }
+            s.last_desk = now;
+        }
+        self.broadcast(&obj! { "op" => "desk", "attended" => now });
+    }
+
+    fn health(&self) -> Map {
+        let mut m = Map::new();
+        m.insert("agent", self.default_hub().agent_state());
+        m.insert("agents", self.order.iter().map(|id| obj! { "id" => id.as_str(), "state" => self.hubs[id].agent_state() }).collect::<Vec<_>>());
+        m
+    }
+}
+
+#[cfg(test)]
+mod tests;

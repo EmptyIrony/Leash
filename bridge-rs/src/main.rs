@@ -13,6 +13,7 @@ pub mod server;
 pub mod config;
 pub mod localtime;
 pub mod team;
+pub mod router;
 #[cfg(test)]
 pub mod golden;
 fn main() {}
