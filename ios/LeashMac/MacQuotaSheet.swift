@@ -13,21 +13,46 @@ struct MacQuotaSheet: View {
 
     private var agentIds: [String] { model.agents.isEmpty ? ["agy"] : model.agents.map(\.id) }
 
+    /// Avoids a frame-0 jump before onGeometryChange measures the real stack height.
+    private var estimatedHeight: CGFloat {
+        let blocks = agentIds.reduce(CGFloat(0)) { total, id in
+            let pools = model.quotas[id]?.pools ?? []
+            if pools.isEmpty { return total + 84 }
+            let poolHeight = pools.reduce(CGFloat(0)) { sum, pool in
+                let rows = CGFloat(max(1, (pool.buckets.count + 1) / 2))
+                let titled = pools.count > 1 || pool.model != nil || !Self.label(pool.label, matchesAgent: model.agentLabel(id))
+                return sum + (titled ? 24 : 0) + rows * 68 + (rows - 1) * 8
+            }
+            let dividers = CGFloat(max(0, pools.count - 1)) * 25
+            return total + 30 + 24 + poolHeight + dividers
+        }
+        let gaps = CGFloat(max(0, agentIds.count - 1)) * 14
+        return blocks + gaps + 20
+    }
+
+    private var bodyHeight: CGFloat {
+        let measured = contentHeight > 0 ? contentHeight : estimatedHeight
+        return min(max(measured, 200), 580)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            MacSheetHeader("Quota", subtitle: "Remaining capacity and reset windows across agents") { dismiss() }
+            MacSheetHeader("Quota", subtitle: "Remaining capacity and reset windows across agents", cancelShortcut: true) { dismiss() }
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
                     ForEach(agentIds, id: \.self) { id in agentBlock(id) }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 2)
                 .padding(.bottom, 18)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                    if abs(h - contentHeight) > 0.5 { contentHeight = h }
+                }
             }
             .scrollBounceBehavior(.basedOnSize)
-            // as tall as the agents need, 220…540 pt; beyond that it scrolls
-            .frame(height: min(max(contentHeight, 220), 540))
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            // fits 3 typical agents (Antigravity 2 pools + Claude Code + Codex) without a scrollbar; beyond 580 it scrolls
+            .frame(height: bodyHeight)
             MacSheetFooter {
                 if refreshing {
                     HStack(spacing: 6) {
@@ -52,7 +77,6 @@ struct MacQuotaSheet: View {
         .frame(width: 564)
         .fixedSize(horizontal: false, vertical: true)
         .background(Theme.bgBase)
-        .background { MacSheetShortcut(.cancelAction) { dismiss() } }
         .animation(Motion.layout, value: model.quotaErrors)
         .task { await model.refreshQuotaIfStale(olderThan: 120) }
     }

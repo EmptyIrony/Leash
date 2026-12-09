@@ -7,11 +7,13 @@ import SwiftUI
 /// A sheet's title, a quieter line under it, and the round close button.
 struct MacSheetHeader<Subtitle: View>: View {
     let title: LocalizedStringKey
+    let cancelShortcut: Bool
     let close: () -> Void
     @ViewBuilder let subtitle: () -> Subtitle
 
-    init(_ title: LocalizedStringKey, close: @escaping () -> Void, @ViewBuilder subtitle: @escaping () -> Subtitle) {
+    init(_ title: LocalizedStringKey, cancelShortcut: Bool = false, close: @escaping () -> Void, @ViewBuilder subtitle: @escaping () -> Subtitle) {
         self.title = title
+        self.cancelShortcut = cancelShortcut
         self.close = close
         self.subtitle = subtitle
     }
@@ -29,7 +31,7 @@ struct MacSheetHeader<Subtitle: View>: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            MacSheetCloseButton(action: close)
+            MacSheetCloseButton(cancelShortcut: cancelShortcut, action: close)
         }
         .padding(.horizontal, 20)
         .padding(.top, 18)
@@ -38,17 +40,18 @@ struct MacSheetHeader<Subtitle: View>: View {
 }
 
 extension MacSheetHeader where Subtitle == Text {
-    init(_ title: LocalizedStringKey, subtitle: LocalizedStringKey, close: @escaping () -> Void) {
-        self.init(title, close: close) { Text(subtitle) }
+    init(_ title: LocalizedStringKey, subtitle: LocalizedStringKey, cancelShortcut: Bool = false, close: @escaping () -> Void) {
+        self.init(title, cancelShortcut: cancelShortcut, close: close) { Text(subtitle) }
     }
 }
 
-/// The 26 pt round xmark at a sheet's top trailing corner. Esc belongs to the footer's Cancel / Done, not to this.
+/// The 26 pt round xmark at a sheet's top trailing corner. Takes Esc when the footer has no Cancel button.
 struct MacSheetCloseButton: View {
+    var cancelShortcut = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        let button = Button(action: action) {
             Image(systemName: "xmark")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.textSecondary)
@@ -59,6 +62,11 @@ struct MacSheetCloseButton: View {
         .buttonStyle(.pressable)
         .help(Text("Close"))
         .accessibilityLabel(Text("Close"))
+        if cancelShortcut {
+            button.keyboardShortcut(.cancelAction)
+        } else {
+            button
+        }
     }
 }
 
@@ -136,8 +144,9 @@ struct MacSheetShortcut: View {
     var body: some View {
         Button(String(), action: action)
             .keyboardShortcut(shortcut)
-            .frame(width: 0, height: 0)
-            .opacity(0)
+            .frame(width: 1, height: 1)
+            .opacity(0.001)
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 }

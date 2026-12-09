@@ -93,6 +93,7 @@ struct MacNewSessionSheet: View {
         .onChange(of: agent) { _, _ in
             resetFolder()
             error = nil
+            focus = recent.isEmpty ? .folder : .list
         }
     }
 
@@ -231,7 +232,7 @@ struct MacNewSessionSheet: View {
                 LazyVStack(spacing: 2) {
                     ForEach(recent, id: \.self) { cwd in
                         MacRecentFolderRow(
-                            name: (cwd as NSString).lastPathComponent,
+                            name: Self.folderName(of: cwd),
                             path: model.shortPath(cwd, agent: agent),
                             selected: isSelected(cwd),
                             busy: creating == cwd,
@@ -316,12 +317,26 @@ struct MacNewSessionSheet: View {
         return true
     }
 
-    /// "~" and "~/…" are the agent's home (on its own computer); anything else is taken as typed.
+    /// "~", "~/…" and "~\\…" are the agent's home (on its own computer); anything else is taken as typed.
     private func expand(_ raw: String) -> String {
         let p = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard p == "~" || p.hasPrefix("~/"), let home = model.home(for: agent), !home.isEmpty else { return p }
+        guard p == "~" || p.hasPrefix("~/") || p.hasPrefix("~\\"), let home = model.home(for: agent), !home.isEmpty else { return p }
         if p == "~" { return home }
-        return (home as NSString).appendingPathComponent(String(p.dropFirst(2)))
+        let rest = String(p.dropFirst(2))
+        if home.contains("\\") && !home.contains("/") {
+            let tail = rest.replacingOccurrences(of: "/", with: "\\")
+            return home.hasSuffix("\\") ? home + tail : home + "\\" + tail
+        }
+        return (home as NSString).appendingPathComponent(rest)
+    }
+
+    /// Last path component for both POSIX and Windows remote host paths.
+    private static func folderName(of path: String) -> String {
+        if path.contains("\\") && !path.contains("/") {
+            let trimmed = path.hasSuffix("\\") && path.count > 3 ? String(path.dropLast()) : path
+            return trimmed.split(separator: "\\").last.map(String.init) ?? path
+        }
+        return (path as NSString).lastPathComponent
     }
 
     /// Starts in the given folder (a double-clicked row) or the resolved one. Return can reach here twice (the field's

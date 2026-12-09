@@ -115,6 +115,7 @@ struct MacFolderBrowserSheet: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.pressable)
+            .keyboardShortcut(.upArrow, modifiers: .command)
             .disabled(result?.parent == nil)
             .help(Text("Parent Folder"))
             .accessibilityLabel(Text("Parent Folder"))
