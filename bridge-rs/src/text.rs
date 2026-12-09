@@ -51,3 +51,6 @@ mod tests {
         assert_eq!(upper_first("ab_c"), "Ab_c");
     }
 }
+
+/// String.prototype.localeCompare, near enough for names: case folded first, then as written.
+pub fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering { a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a)) }

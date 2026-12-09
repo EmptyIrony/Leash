@@ -121,8 +121,8 @@ impl Hub {
             if name.starts_with('.') { continue; }
             match e.file_type() { Ok(t) if t.is_dir() => dirs.push(name), Ok(t) if t.is_file() => files.push(name), _ => {} }
         }
-        dirs.sort_by(|a, b| locale_cmp(a, b));
-        files.sort_by(|a, b| locale_cmp(a, b));
+        dirs.sort_by(|a, b| crate::text::locale_cmp(a, b));
+        files.sort_by(|a, b| crate::text::locale_cmp(a, b));
         files.truncate(500);
         let pl = Platform::current();
         let is_git = platform::exists(&platform::join(pl, &[&abs, ".git"]));
@@ -164,6 +164,3 @@ impl Hub {
             "text" => if binary { Value::Null } else { Value::from(String::from_utf8_lossy(&buf).into_owned()) } })
     }
 }
-
-/// String.prototype.localeCompare, near enough for file names: case folded first, then as written.
-fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering { a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a)) }
