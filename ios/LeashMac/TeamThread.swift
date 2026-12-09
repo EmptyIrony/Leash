@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
 
 // A thread inspector: works side-by-side next to the Team board or expanded to full width.
 // - Top header with title, quick actions (restart in fresh conversation, mark done / reopen, expand, close).
@@ -32,6 +34,17 @@ struct TeamThreadView: View {
     @State private var timelinePinned = true
     @State private var timelineTick = 0
     @FocusState private var composerFocused: Bool
+    /// What goes with the next message or hand-over: pictures (JPEG) and picked files (uploaded when it goes).
+    @State private var images: [Data] = []
+    @State private var files: [PendingFile] = []
+    @State private var uploading = false
+    @State private var composerError: String?
+    @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var showPhotoPicker = false
+    @State private var showFileImporter = false
+    /// The pane's width: narrow windows get narrower side margins (as in a conversation).
+    @State private var detailWidth: CGFloat = 800
+    @Namespace private var glassNS
 
     @Environment(AppModel.self) private var model
     @Environment(MacNavigation.self) private var navigation
@@ -43,7 +56,6 @@ struct TeamThreadView: View {
             if let t = board.thread(threadID) {
                 VStack(spacing: 0) {
                     batonAndModeBar(t, board)
-                    Divider()
                     contentBody(t, board)
                 }
                 .toolbar {
@@ -108,6 +120,31 @@ struct TeamThreadView: View {
         }
         .onAppear { team.appeared() }
         .onDisappear { team.disappeared() }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
+        .onChange(of: pickerItems) { _, items in loadPicked(items) }
+        // Return sends, Shift- or Option-Return starts a new line, ⌘V with files or a picture attaches them. Here, not
+        // on the field: the field comes and goes with the mode, the monitor must not. (An embedded live conversation
+        // has its own; this one's field is not focused then.)
+        .composerKeys(focused: composerFocused && composerEnabled, pastes: true) { takePasted($0) }
+    }
+
+    private var sideMargin: CGFloat { detailWidth < 560 ? 16 : 24 }
+
+    /// Who gets what the composer sends: the hand-over's target, else whoever holds the thread.
+    private func targetID(_ t: TeamThread, _ b: TeamBoard) -> String {
+        handOverTarget ?? t.holder ?? t.usual ?? b.members.first?.id ?? ""
+    }
+
+    private var composerEnabled: Bool {
+        guard let t = team.board.thread(threadID) else { return false }
+        return !t.merged && t.handoff == nil
+    }
+
+    /// Pictures go in as pictures when the agent receiving them takes images, otherwise as PNG files.
+    private var targetTakesImages: Bool {
+        let b = team.board
+        guard let t = b.thread(threadID) else { return model.imageInput }
+        return model.agent(targetID(t, b))?.imageInput ?? model.imageInput
     }
 
     // MARK: - Unified Baton + Live Session Bar
@@ -131,7 +168,7 @@ struct TeamThreadView: View {
                     ForEach(Array(trail.enumerated()), id: \.offset) { idx, p in
                         if idx > 0 {
                             Image(systemName: "arrow.right")
-                                .font(.caption2.weight(.semibold))
+                                .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(Theme.textTertiary)
                         }
                         batonChip(agent: p, thread: t, board: b)
@@ -145,13 +182,12 @@ struct TeamThreadView: View {
                                 }
                             }
                         } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "arrow.triangle.swap").font(.caption2.weight(.semibold))
-                                Text("Hand Over").font(.caption.weight(.medium))
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.triangle.swap").font(.system(size: 11, weight: .semibold))
+                                Text("Hand Over").font(.system(size: 12, weight: .medium))
                             }
                             .foregroundStyle(Theme.accent)
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(Theme.accent.opacity(0.11), in: .capsule)
+                            .barButtonChrome(border: Theme.accent.opacity(0.3))
                         }
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
@@ -161,10 +197,11 @@ struct TeamThreadView: View {
                     if let home = t.borrowedFrom, t.handoff == nil, let m = b.member(home) {
                         Button { beginHandOver(to: home, thread: t, board: b) } label: {
                             Label("Return to \(m.name)", systemImage: "arrow.uturn.backward")
-                                .font(.caption.weight(.medium))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Theme.accent)
+                                .barButtonChrome(border: Theme.accent.opacity(0.3))
                         }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(Theme.accent)
+                        .buttonStyle(.plain)
                         .transition(Motion.pop)
                     }
                 }
@@ -179,13 +216,12 @@ struct TeamThreadView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: isViewingSession ? "text.bubble" : "terminal")
-                            .font(.caption2.weight(.semibold))
+                            .font(.system(size: 11, weight: .semibold))
                         Text(isViewingSession ? LocalizedStringKey("Timeline") : LocalizedStringKey("Live"))
-                            .font(.caption.weight(.medium))
+                            .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundStyle(isViewingSession ? Theme.accent : Theme.textSecondary)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background((isViewingSession ? Theme.accent.opacity(0.14) : Theme.bgSunken.opacity(0.8)), in: .capsule)
+                    .barButtonChrome(border: isViewingSession ? Theme.accent.opacity(0.35) : Theme.macSunkenBorder, active: isViewingSession)
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
@@ -194,6 +230,11 @@ struct TeamThreadView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
+        .frame(minHeight: 42)
+        .background(Theme.macCanvas)
+        // crisp 1 px rules under the title bar and above the timeline (no Divider: its tint varies with the material)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.macHairline).frame(height: 1).allowsHitTesting(false) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.macHairline).frame(height: 1).allowsHitTesting(false) }
         .animation(Motion.layout, value: t.borrowedFrom)
         .animation(Motion.quick, value: t.holder)
     }
@@ -229,11 +270,11 @@ struct TeamThreadView: View {
         return HStack(spacing: 5) {
             AgentIcon(agent: p, size: 15)
             Text(verbatim: b.name(p))
-                .font(.caption.weight(holding ? .semibold : .regular))
+                .font(.system(size: 12, weight: holding ? .semibold : .medium))
                 .lineLimit(1)
             if writing {
                 Text("Writing note…")
-                    .font(.caption2)
+                    .font(.system(size: 11))
                     .foregroundStyle(aura)
                     .shimmer()
             } else if holding {
@@ -242,7 +283,7 @@ struct TeamThreadView: View {
                     .frame(width: 6, height: 6)
             } else {
                 Text("Paused")
-                    .font(.caption2)
+                    .font(.system(size: 11))
                     .foregroundStyle(Theme.textTertiary)
             }
         }
@@ -315,26 +356,75 @@ struct TeamThreadView: View {
 
     private func timelineBody(_ t: TeamThread, _ b: TeamBoard) -> some View {
         timelineScroll(t, b)
-            .safeAreaBar(edge: .bottom, spacing: 0) {
-                VStack(spacing: 8) {
-                    if t.approval != nil {
-                        TeamApprovalCard(thread: t, board: b)
-                            .transition(Motion.tray)
-                    }
-                    ForEach(b.prompts.filter { $0.thread == t.id }) { p in
-                        TeamPromptCard(prompt: p, board: b)
-                            .transition(Motion.tray)
-                    }
-                    if !t.merged {
-                        composerArea(t, b)
-                    }
+            // files in the timeline open from the holder's computer, relative paths from its conversation's folder
+            .environment(\.embedAgent, t.holder ?? t.usual ?? "agy")
+            .environment(\.transcriptSession, t.holder.flatMap { t.sessions[$0] })
+            // floats over the timeline, laid out in the safe area so it rides just above the dock (as in ChatView)
+            .overlay(alignment: .bottom) { jumpButton }
+            .safeAreaBar(edge: .bottom, spacing: 0) { dock(t, b) }
+    }
+
+    /// Shown while not following the end of the timeline: an interactive glass circle over the reading column.
+    private var jumpButton: some View {
+        ZStack {
+            if !timelinePinned {
+                Button {
+                    timelinePinned = true
+                    timelineTick += 1
+                } label: {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Circle())
                 }
-                .frame(maxWidth: Theme.readingWidth)
-                .padding(.horizontal, 14).padding(.bottom, 12).padding(.top, 4)
-                .animation(Motion.layout, value: b.prompts.count)
-                .animation(Motion.layout, value: t.approval)
-                .animation(Motion.layout, value: handOverTarget)
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Scroll to bottom")
+                .transition(Motion.pop)
             }
+        }
+        .padding(.bottom, 10)
+        .animation(Motion.quick, value: timelinePinned)
+    }
+
+    /// What docks over the timeline's bottom edge, in one glass container: what waits for you here, the hand-over
+    /// you are setting up, and the composer.
+    private func dock(_ t: TeamThread, _ b: TeamBoard) -> some View {
+        let prompts = b.prompts.filter { $0.thread == t.id }
+        return GlassEffectContainer(spacing: 8) {
+            VStack(spacing: 8) {
+                if t.approval != nil {
+                    TeamApprovalCard(thread: t, board: b, docked: true)
+                        .glassEffectID("approval", in: glassNS)
+                        .glassEffectTransition(.materialize)
+                        .transition(Motion.tray)
+                }
+                ForEach(prompts) { p in
+                    TeamPromptCard(prompt: p, board: b, docked: true)
+                        .glassEffectID("prompt." + p.id, in: glassNS)
+                        .glassEffectTransition(.materialize)
+                        .transition(Motion.tray)
+                }
+                if !t.merged {
+                    if let to = handOverTarget, let target = b.member(to) {
+                        inlineHandOverBanner(t, b, target: target)
+                            .glassEffectID("handover", in: glassNS)
+                            .glassEffectTransition(.materialize)
+                            .transition(Motion.tray)
+                    }
+                    composerCard(t, b)
+                }
+            }
+        }
+        .padding(.horizontal, sideMargin)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+        .frame(maxWidth: Theme.readingWidth)
+        .frame(maxWidth: .infinity)
+        .animation(Motion.layout, value: prompts.count)
+        .animation(Motion.layout, value: t.approval)
+        .animation(Motion.layout, value: handOverTarget)
     }
 
     @ViewBuilder private func timelineScroll(_ t: TeamThread, _ b: TeamBoard) -> some View {
@@ -366,9 +456,9 @@ struct TeamThreadView: View {
         return rows
     }
 
-    @ViewBuilder private func timelineRow(_ row: TimelineRow, _ t: TeamThread, _ b: TeamBoard) -> some View {
+    @ViewBuilder private func timelineRow(_ row: TimelineRow, _ t: TeamThread, _ b: TeamBoard, isFirst: Bool) -> some View {
         switch row {
-        case .entry(let e): entry(e, b)
+        case .entry(let e): entry(e, b, isFirst: isFirst)
         case .writing(let from): writingRow(from, b)
         case .working(let holder): workingRow(holder, t, b)
         }
@@ -378,7 +468,7 @@ struct TeamThreadView: View {
         HStack(spacing: 8) {
             AgentIcon(agent: from, size: 16)
             Text("\(b.name(from)) is writing the handoff note…")
-                .font(.callout)
+                .font(Theme.MacFont.activityDetail)
                 .foregroundStyle(Theme.textSecondary)
                 .shimmer()
         }
@@ -400,17 +490,21 @@ struct TeamThreadView: View {
             MacTranscriptList(
                 ids: rows.map(\.id),
                 content: { i in
+                    // the same row wrapper as a conversation's (ChatView.macRow)
                     AnyView(
-                        timelineRow(rows[i], t, b)
-                            .frame(maxWidth: Theme.readingWidth, alignment: .leading)
-                            .padding(.horizontal, 18)
+                        timelineRow(rows[i], t, b, isFirst: i == 0)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, sideMargin)
+                            .frame(maxWidth: Theme.readingWidth)
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom, 14)   // the stack's spacing; the last row's is the bottom padding
+                            .padding(.bottom, 10)   // the stack's spacing; the last row's is part of the bottom inset
                     )
                 },
                 pinned: $timelinePinned,
                 scrollToEndTick: timelineTick,
-                insets: EdgeInsets(top: geo.safeAreaInsets.top + 14, leading: 0, bottom: geo.safeAreaInsets.bottom, trailing: 0)
+                // ⌘= / ⌘- / ⌘0 re-measure every row
+                layoutVersion: MacTextScale.shared.step,
+                insets: EdgeInsets(top: geo.safeAreaInsets.top + 16, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0)
             )
             .ignoresSafeArea(.container, edges: .vertical)
         }
@@ -422,9 +516,9 @@ struct TeamThreadView: View {
 
     private func swiftUITimeline(_ t: TeamThread, _ b: TeamBoard) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                ForEach(t.entries) { e in
-                    entry(e, b)
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(t.entries.enumerated()), id: \.element.id) { i, e in
+                    entry(e, b, isFirst: i == 0)
                         .transition(Motion.sent)
                 }
                 if case .writing(let from, _)? = t.handoff {
@@ -433,9 +527,10 @@ struct TeamThreadView: View {
                     workingRow(holder, t, b).transition(Motion.reveal)
                 }
             }
-            .frame(maxWidth: Theme.readingWidth, alignment: .leading)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, sideMargin)
+            .padding(.vertical, 16)
+            .frame(maxWidth: Theme.readingWidth)
             .frame(maxWidth: .infinity)
         }
         .scrollPosition($position)
@@ -447,61 +542,23 @@ struct TeamThreadView: View {
 
     // MARK: - Timeline Entries
 
-    @ViewBuilder private func entry(_ e: TeamEntry, _ b: TeamBoard) -> some View {
+    @ViewBuilder private func entry(_ e: TeamEntry, _ b: TeamBoard, isFirst: Bool) -> some View {
         switch e.kind {
-        case .you(let text):
-            HStack {
-                Spacer(minLength: 48)
-                Text(verbatim: text)
-                    .font(.system(size: Theme.readingSize))
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Theme.bgSunken, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+        case .you(let text, let files, let imageCount):
+            // the same left rail as a conversation: attachments above, the prompt card; turns set apart above
+            VStack(alignment: .leading, spacing: 8) {
+                if !files.isEmpty || imageCount > 0 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if imageCount > 0 { imageBadge(imageCount) }
+                        ForEach(files) { FileChip(ref: $0) }
+                    }
+                }
+                if !text.isEmpty { MacPromptCard(text: text) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, isFirst ? 0 : 20)
         case .agent(let who, let text, let work, let note):
-            let aura = AgentAura.color(for: who)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    AgentIcon(agent: who, size: 16)
-                    Text(verbatim: b.name(who)).font(.callout.weight(.semibold))
-                    if note {
-                        Label("Handoff note", systemImage: "doc.text.fill")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(aura)
-                            .padding(.horizontal, 7).padding(.vertical, 1.5)
-                            .background(aura.opacity(0.14), in: .capsule)
-                    }
-                    Text(e.at, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(Theme.textTertiary)
-                }
-                MarkdownView(text: text)
-                    .textSelection(.enabled)
-                    .padding(note ? 12 : 0)
-                    .background {
-                        if note {
-                            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                                .fill(Theme.bgRaised)
-                                .overlay(alignment: .leading) {
-                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                        .fill(AgentAura.gradient(for: who))
-                                        .frame(width: 3)
-                                        .padding(.vertical, 8)
-                                        .padding(.leading, 4)
-                                }
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                                        .strokeBorder(aura.opacity(0.32))
-                                }
-                        }
-                    }
-                    .padding(.leading, 22)
-                if let work {
-                    Label(work, systemImage: "wrench.and.screwdriver")
-                        .labelStyle(.titleAndIcon)
-                        .font(.caption)
-                        .foregroundStyle(Theme.textTertiary)
-                        .padding(.leading, 22)
-                }
-            }
+            TeamAgentEntry(who: who, name: b.name(who), at: e.at, text: text, work: work, note: note)
         case .handoff(let from, let to, let question):
             handoffBridge(from: from, to: to, badge: from == nil ? String(localized: "Assigned") : String(localized: "Handed Over"), question: question, at: e.at, board: b)
         case .passed(let from, let to, let question):
@@ -511,36 +568,49 @@ struct TeamThreadView: View {
         case .round(let n, let text):
             HStack(spacing: 10) {
                 Text("↻ Round \(n)")
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(n >= 3 ? Theme.attention : Theme.textSecondary)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background((n >= 3 ? Theme.attention : Theme.textTertiary).opacity(0.14), in: .capsule)
                 Text(verbatim: text)
-                    .font(.caption)
+                    .font(Theme.MacFont.activityDetail)
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Theme.bgSunken.opacity(0.65), in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
+            .background(Theme.macSunkenBg, in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous)
-                    .strokeBorder((n >= 3 ? Theme.attention : Theme.hairline).opacity(0.5))
+                    .strokeBorder(n >= 3 ? Theme.attention.opacity(0.5) : Theme.macSunkenBorder)
             }
         case .problem(let text):
             Label(text, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
+                .font(Theme.MacFont.activityDetail)
                 .foregroundStyle(Theme.danger)
         case .event(let who, let text):
             HStack(spacing: 6) {
-                if let who { AgentIcon(agent: who, size: 12) } else { Image(systemName: "person.fill").font(.caption2) }
-                Text(verbatim: text)
-                Text(e.at, format: .dateTime.hour().minute()).foregroundStyle(Theme.textTertiary)
+                if let who { AgentIcon(agent: who, size: 13) } else { Image(systemName: "person.fill").font(.system(size: 11)) }
+                Text(verbatim: text).font(Theme.MacFont.activityDetail)
+                Text(e.at, format: .dateTime.hour().minute()).font(Theme.MacFont.meta).foregroundStyle(Theme.textTertiary)
             }
-            .font(.caption)
             .foregroundStyle(Theme.textSecondary)
         }
+    }
+
+    /// Pictures sent with a message: the timeline keeps how many, not the pictures.
+    private func imageBadge(_ n: Int) -> some View {
+        Label {
+            if n == 1 { Text("1 image") } else { Text("\(n) images") }
+        } icon: {
+            Image(systemName: "photo")
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(Theme.textSecondary)
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(Theme.macSunkenBg, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
     }
 
     /// Dual-brand gradient bridge card visualizing a baton hand-over between two agents.
@@ -553,9 +623,9 @@ struct TeamThreadView: View {
             HStack(spacing: 8) {
                 if let from {
                     HStack(spacing: 4) {
-                        AgentIcon(agent: from, size: 13)
+                        AgentIcon(agent: from, size: 14)
                         Text(verbatim: b.name(from))
-                            .font(.caption.weight(.semibold))
+                            .font(.system(size: 12, weight: .semibold))
                     }
                     .padding(.horizontal, 7).padding(.vertical, 2.5)
                     .background(leftColor.opacity(0.14), in: .capsule)
@@ -567,25 +637,26 @@ struct TeamThreadView: View {
                         .foregroundStyle(rightColor)
                 }
                 HStack(spacing: 4) {
-                    AgentIcon(agent: to, size: 13)
+                    AgentIcon(agent: to, size: 14)
                     Text(verbatim: b.name(to))
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12, weight: .semibold))
                 }
                 .padding(.horizontal, 7).padding(.vertical, 2.5)
                 .background(rightColor.opacity(0.16), in: .capsule)
 
                 Text(verbatim: badge)
-                    .font(.caption2.weight(.medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Theme.textSecondary)
                 Spacer(minLength: 4)
                 Text(at, format: .dateTime.hour().minute())
-                    .font(.caption2)
+                    .font(Theme.MacFont.meta)
                     .foregroundStyle(Theme.textTertiary)
             }
             if !question.isEmpty {
                 Text(verbatim: question)
-                    .font(.caption)
+                    .font(.system(size: 13))
                     .foregroundStyle(Theme.textPrimary)
+                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 2)
             }
@@ -609,23 +680,15 @@ struct TeamThreadView: View {
 
     // MARK: - Composer & Inline Hand-Over Bar
 
-    @ViewBuilder private func composerArea(_ t: TeamThread, _ b: TeamBoard) -> some View {
-        VStack(spacing: 6) {
-            if let to = handOverTarget, let targetMember = b.member(to) {
-                inlineHandOverBanner(t, b, target: targetMember)
-                    .transition(Motion.tray)
-            }
-            composerBar(t, b)
-        }
-    }
-
+    /// The hand-over you are setting up, docked above the composer as a glass tray: who gets it, what happens, and
+    /// the folder on the other computer when the bridge needs one.
     private func inlineHandOverBanner(_ t: TeamThread, _ b: TeamBoard, target: TeamMember) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 if let holder = t.holder {
-                    AgentIcon(agent: holder, size: 14)
-                    Text(verbatim: b.name(holder)).font(.caption.weight(.medium))
-                    Image(systemName: "arrow.right").font(.caption2.weight(.bold)).foregroundStyle(Theme.accent)
+                    AgentIcon(agent: holder, size: 15)
+                    Text(verbatim: b.name(holder)).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                    Image(systemName: "arrow.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.accent)
                 }
                 Menu {
                     ForEach(b.members.filter { $0.id != t.holder }) { m in
@@ -640,12 +703,13 @@ struct TeamThreadView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        AgentIcon(agent: target.id, size: 14)
-                        Text(verbatim: target.name).font(.caption.weight(.semibold))
+                        AgentIcon(agent: target.id, size: 15)
+                        Text(verbatim: target.name).font(.system(size: 12.5, weight: .semibold))
                         Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
                     }
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Theme.accent.opacity(0.16), in: .capsule)
+                    .foregroundStyle(Theme.textPrimary)
+                    .padding(.horizontal, 8).frame(height: 24)
+                    .background(Theme.accent.opacity(0.14), in: .capsule)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -653,56 +717,190 @@ struct TeamThreadView: View {
 
                 Spacer(minLength: 4)
                 Button { cancelHandOverMode() } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .macHover(cornerRadius: 6)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(Text("Cancel the hand-over"))
+                .accessibilityLabel(Text("Cancel the hand-over"))
             }
 
-            if let holder = t.holder {
-                Text("\(b.name(holder)) writes a handoff note first, pauses its conversation, and passes the baton to \(target.name).")
-                    .font(.caption2)
-                    .foregroundStyle(Theme.textSecondary)
-            } else {
-                Text("Assigns this thread directly to \(target.name).")
-                    .font(.caption2)
-                    .foregroundStyle(Theme.textSecondary)
+            Group {
+                if let holder = t.holder {
+                    Text("\(b.name(holder)) writes a handoff note first, pauses its conversation, and passes the baton to \(target.name).")
+                } else {
+                    Text("Assigns this thread directly to \(target.name).")
+                }
             }
+            .font(Theme.MacFont.trayDetail)
+            .foregroundStyle(Theme.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
 
             if handOverNeedsFolder {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     TextField("Folder on \(target.name)’s computer", text: $handOverFolder)
                         .textFieldStyle(.roundedBorder)
-                        .font(.caption)
+                        .font(.system(size: 12.5))
                     Text("\(target.name) works on another computer. Name the project folder there once; Leash remembers it.")
-                        .font(.caption2)
+                        .font(Theme.MacFont.trayDetail)
                         .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
             if let err = handOverError {
                 Label(err, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption2)
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.danger)
             }
         }
-        .padding(10)
-        .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .padding(12)
+        .macDockedCard(tint: Theme.accent.opacity(0.08), border: Theme.accent.opacity(0.35))
+    }
+
+    // MARK: - Composer card (the same two-zone desktop card as a conversation's)
+
+    private var composerShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Theme.Radius.composer, style: .continuous)
+    }
+
+    /// One Liquid Glass card: an error line and the attachments on top, the field, and a control bar (+, Hand Over,
+    /// who gets it, send / hand over).
+    private func composerCard(_ t: TeamThread, _ b: TeamBoard) -> some View {
+        let isHandOver = handOverTarget != nil
+        let target = targetID(t, b)
+        return VStack(alignment: .leading, spacing: 0) {
+            composerBanners
+            composerField(t, b, target: target, isHandOver: isHandOver)
+            composerBar(t, b, target: target, isHandOver: isHandOver)
+        }
+        .glassEffect(.regular.tint(isHandOver ? Theme.accent.opacity(0.10) : .clear), in: .rect(cornerRadius: Theme.Radius.composer))
+        .glassEffectID("thread-slab", in: glassNS)
         .overlay {
-            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                .strokeBorder(Theme.accent.opacity(0.35))
+            if composerFocused {
+                composerShape.strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1.5).allowsHitTesting(false)
+            }
+        }
+        .animation(Motion.quick, value: composerFocused)
+        .animation(Motion.quick, value: composerError)
+        .animation(Motion.layout, value: images.count + files.count)
+        .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
+    }
+
+    private var hasAttachments: Bool { !images.isEmpty || !files.isEmpty }
+
+    @ViewBuilder private var composerBanners: some View {
+        if composerError != nil || hasAttachments {
+            VStack(alignment: .leading, spacing: 6) {
+                if let e = composerError {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger)
+                        Text(verbatim: e).foregroundStyle(Theme.textPrimary).lineLimit(3)
+                        Spacer(minLength: 4)
+                        Button { composerError = nil } label: {
+                            Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+                                .frame(width: 20, height: 20).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("Dismiss"))
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 10).padding(.top, 6)
+                    .transition(Motion.reveal)
+                }
+                if hasAttachments { attachmentStrip }
+            }
+            .padding(.horizontal, 6).padding(.top, 6)
         }
     }
 
-    private func composerBar(_ t: TeamThread, _ b: TeamBoard) -> some View {
-        let isHandOver = handOverTarget != nil
-        let targetID = handOverTarget ?? t.holder ?? t.usual ?? b.members.first?.id ?? ""
-        let targetName = b.name(targetID)
+    private var attachmentStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(images.enumerated()), id: \.offset) { i, d in
+                    if let img = PlatformImage(data: d) {
+                        Image(platformImage: img).resizable().scaledToFill().frame(width: 48, height: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
+                            .overlay(alignment: .topTrailing) {
+                                Button { images.remove(at: i) } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color.white, Color.black.opacity(0.6))
+                                }
+                                .buttonStyle(.plain)
+                                .offset(x: 4, y: -4)
+                                .disabled(uploading)
+                                .accessibilityLabel("Remove photo")
+                            }
+                    }
+                }
+                ForEach(files) { f in
+                    ComposerFileChip(file: f, uploading: uploading) {
+                        files.removeAll { $0.id == f.id }
+                        composerError = nil
+                    }
+                }
+            }
+            .padding(.top, 6).padding(.horizontal, 8)
+        }
+    }
+
+    private func composerField(_ t: TeamThread, _ b: TeamBoard, target: String, isHandOver: Bool) -> some View {
+        let name = b.name(target)
+        return TextField(
+            "Message",
+            text: $draft,
+            prompt: isHandOver ? Text("Instruction for \(name) (optional)") : Text("Message \(name)"),
+            axis: .vertical
+        )
+        .lineLimit(1...10)
+        .font(Theme.MacFont.composer)
+        .lineSpacing(4)
+        .textFieldStyle(.plain)
+        .focused($composerFocused)
+        .disabled(!composerEnabled)
+        // Return sends, Shift- or Option-Return starts a new line (composerKeys on the body). onSubmit, not a key
+        // press: an input method uses Return to confirm what is being composed, and that must not send
+        .onSubmit { submit(t, target: target, isHandOver: isHandOver); composerFocused = true }
+        .onKeyPress(.return, phases: .down) { press in
+            if press.modifiers.contains(.command) { submit(t, target: target, isHandOver: isHandOver); return .handled }
+            return .ignored
+        }
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
+        .frame(maxWidth: .infinity, minHeight: 42, alignment: .topLeading)
+        // a click in the card's margin around the text also puts the cursor in the field
+        .background {
+            Color.clear.contentShape(Rectangle())
+                .onTapGesture { if composerEnabled { composerFocused = true } }
+        }
+        .opacity(composerEnabled ? 1 : 0.5)
+    }
+
+    private func composerBar(_ t: TeamThread, _ b: TeamBoard, target: String, isHandOver: Bool) -> some View {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let folderMissing = isHandOver && handOverNeedsFolder && handOverFolder.trimmingCharacters(in: .whitespaces).isEmpty
-        let canSubmit = !targetID.isEmpty && t.handoff == nil && !handOverBusy && !folderMissing && (isHandOver || !trimmed.isEmpty)
+        let busy = handOverBusy || uploading
+        let canSubmit = !target.isEmpty && t.handoff == nil && !busy && !folderMissing
+            && (isHandOver || !trimmed.isEmpty || hasAttachments)
 
-        return HStack(alignment: .bottom, spacing: 8) {
+        return HStack(spacing: 4) {
+            Menu {
+                if targetTakesImages {
+                    Button { showPhotoPicker = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
+                }
+                Button { showFileImporter = true } label: { Label("Choose Files", systemImage: "folder") }
+            } label: {
+                barIcon("plus")
+            }
+            .menuOrder(.fixed)
+            .customLabelMenu()
+            .disabled(!composerEnabled)
+            .accessibilityLabel("Add")
+
             if !isHandOver {
                 Menu {
                     ForEach(b.members.filter { $0.id != t.holder }) { m in
@@ -711,55 +909,110 @@ struct TeamThreadView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "arrow.triangle.swap")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 32, height: 32)
-                        .background(Theme.bgSunken.opacity(0.8), in: Circle())
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.triangle.swap").font(.system(size: 12, weight: .semibold))
+                        Text("Hand Over")
+                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.textTertiary)
+                    }
+                    .font(Theme.MacFont.composerControl)
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 8)
+                    .frame(height: 28)
+                    .macHover(cornerRadius: 7)
+                    .contentShape(Rectangle())
                 }
                 .customLabelMenu()
                 .disabled(t.handoff != nil)
                 .help(Text("Hand over this thread to another agent"))
             }
 
-            TextField(
-                "Message",
-                text: $draft,
-                prompt: isHandOver
-                    ? Text("Instruction for \(targetName) (optional)")
-                    : Text("Message \(targetName)"),
-                axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: Theme.readingSize))
-            .lineLimit(1...5)
-            .padding(.vertical, 6)
-            .frame(minHeight: 32)
-            .focused($composerFocused)
-            // Return sends, Shift- or Option-Return starts a new line. A thread's message is text only: no pasted files
-            .onSubmit { submit(t, target: targetID, isHandOver: isHandOver) }
-            .composerKeys(focused: composerFocused, pastes: false) { _ in }
+            Spacer(minLength: 6)
 
-            Button { submit(t, target: targetID, isHandOver: isHandOver) } label: {
-                if handOverBusy {
-                    ProgressView().controlSize(.small).frame(width: 18, height: 18)
-                } else if isHandOver {
+            if !target.isEmpty {
+                HStack(spacing: 5) {
+                    AgentIcon(agent: target, size: 13)
+                    Text(verbatim: b.name(target))
+                }
+                .font(Theme.MacFont.meta)
+                .foregroundStyle(Theme.textTertiary)
+                .lineLimit(1)
+                .help(Text("Who gets it"))
+            }
+
+            Button { submit(t, target: target, isHandOver: isHandOver) } label: {
+                if isHandOver {
                     HStack(spacing: 4) {
-                        Text("Hand Over").font(.caption.weight(.semibold))
-                        Image(systemName: "arrow.right").font(.caption.weight(.semibold))
+                        if busy { ProgressView().controlSize(.small).tint(.white) }
+                        Text("Hand Over")
+                        Image(systemName: "arrow.right")
                     }
-                    .padding(.horizontal, 4)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(canSubmit || busy ? Color.white : Theme.textTertiary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(canSubmit || busy ? Theme.accent : Theme.macHoverBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 } else {
-                    Image(systemName: "arrow.up").fontWeight(.semibold).frame(width: 18, height: 18)
+                    ZStack {
+                        if busy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(canSubmit ? Color.white : Theme.textTertiary)
+                        }
+                    }
+                    .frame(width: 30, height: 30)
+                    .background(canSubmit ? Theme.accent : Theme.macHoverBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(isHandOver ? .capsule : .circle)
+            .buttonStyle(.plain)
             .disabled(!canSubmit)
+            .animation(Motion.quick, value: canSubmit)
             .accessibilityLabel(isHandOver ? Text("Hand Over") : Text("Send"))
         }
-        .padding(.leading, 10).padding(.trailing, 8).padding(.vertical, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: Theme.Radius.composer))
+        .padding(.horizontal, 8)
+        .frame(minHeight: 36)
+        .padding(.bottom, 7)
+    }
+
+    private func barIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Theme.textSecondary)
+            .frame(width: 28, height: 28)
+            .macHover(cornerRadius: 7)
+            .contentShape(Rectangle())
+    }
+
+    // MARK: - Attachments
+
+    private func addFiles(_ r: (files: [PendingFile], tooLarge: [String], unreadable: [String])) {
+        files += r.files
+        if !r.tooLarge.isEmpty { composerError = String(localized: "Files over 25 MB can't be attached: \(r.tooLarge.joined(separator: ", "))") }
+        else if !r.unreadable.isEmpty { composerError = String(localized: "Couldn't read: \(r.unreadable.joined(separator: ", "))") }
+    }
+
+    /// ⌘V with files or a picture on the clipboard: a picture goes in as a photo when the agent receiving it takes
+    /// images, otherwise as a PNG file.
+    private func takePasted(_ p: PastedAttachment) {
+        switch p {
+        case .files(let urls): addFiles(PendingFile.load(.success(urls)))
+        case .image(let data):
+            if targetTakesImages, let jpeg = ImageTools.jpeg(data) { images.append(jpeg) }
+            else if let png = ImageTools.png(data) { files.append(PendingFile(name: "pasted-image.png", data: png)) }
+        }
+    }
+
+    private func loadPicked(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
+        Task {
+            for item in items {
+                if let data = try? await item.loadTransferable(type: Data.self), let jpeg = ImageTools.jpeg(data) { images.append(jpeg) }
+            }
+            pickerItems = []
+        }
     }
 
     private func beginHandOver(to agent: String, thread t: TeamThread, board b: TeamBoard) {
@@ -781,34 +1034,52 @@ struct TeamThreadView: View {
         }
     }
 
+    /// Sends what is in the composer: to the holder, or (a hand-over, or someone else picked) with the hand-over.
+    /// Picked files are stored on the receiving agent's computer first; the composer keeps everything, and says why,
+    /// if that or the bridge fails.
     private func submit(_ t: TeamThread, target: String, isHandOver: Bool) {
-        guard !target.isEmpty, t.handoff == nil, !handOverBusy else { return }
-        if isHandOver || target != t.holder {
-            let q = draft
-            let folder = handOverNeedsFolder ? handOverFolder.trimmingCharacters(in: .whitespaces) : nil
-            handOverBusy = true
-            handOverError = nil
-            Task {
-                defer { handOverBusy = false }
-                do {
-                    try await team.handOver(t.id, to: target, question: q, folder: folder)
-                    draft = ""
-                    cancelHandOverMode()
-                } catch let e as BridgeError where e.code == BridgeError.needsFolder {
-                    withAnimation(Motion.layout) { handOverNeedsFolder = true }
-                } catch {
-                    handOverError = error.localizedDescription
-                }
-            }
-            return
-        }
+        guard !target.isEmpty, t.handoff == nil, !handOverBusy, !uploading else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
+        let imgs = images
+        let picked = files
+        let handing = isHandOver || target != t.holder
+        guard handing || !text.isEmpty || !imgs.isEmpty || !picked.isEmpty else { return }
+        let folder = handing && handOverNeedsFolder ? handOverFolder.trimmingCharacters(in: .whitespaces) : nil
+        if handing { handOverBusy = true; handOverError = nil }
+        uploading = !picked.isEmpty
+        composerError = nil
         Task {
-            do { try await team.send(text, in: t.id) }
-            catch { draft = text; problem = error.localizedDescription }
+            defer { handOverBusy = false; uploading = false }
+            do {
+                var links: [JSON] = []
+                for f in picked { links.append(try await uploadLink(f, agent: target, thread: t)) }
+                if handing {
+                    try await team.handOver(t.id, to: target, question: text, folder: folder, images: imgs, attachments: links)
+                    cancelHandOverMode()
+                } else {
+                    try await team.send(text, images: imgs, attachments: links, in: t.id)
+                    timelinePinned = true
+                }
+                withAnimation(Motion.layout) {
+                    if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
+                    if images == imgs { images = [] }
+                    files.removeAll { f in picked.contains { $0.id == f.id } }
+                }
+            } catch let e as BridgeError where handing && e.code == BridgeError.needsFolder {
+                withAnimation(Motion.layout) { handOverNeedsFolder = true }
+            } catch {
+                if handing { handOverError = error.localizedDescription } else { composerError = error.localizedDescription }
+            }
         }
+    }
+
+    /// A picked file stored on agent's computer (in a folder named after its conversation in the thread), as the
+    /// resource_link that goes with the message. The sample board has no bridge: a stand-in link.
+    private func uploadLink(_ f: PendingFile, agent: String, thread t: TeamThread) async throws -> JSON {
+        guard !team.isSample else {
+            return .object(["type": "resource_link", "uri": .string("file:///sample/" + f.name), "name": .string(f.name), "size": JSON(f.size)])
+        }
+        return try await model.upload(f, agent: agent, sessionId: t.sessions[agent] ?? t.id)
     }
 
     /// Runs an action on the bridge; a refusal is said in an alert.
@@ -816,6 +1087,95 @@ struct TeamThreadView: View {
         Task {
             do { try await work() } catch { problem = error.localizedDescription }
         }
+    }
+}
+
+/// An agent's words in the timeline: flush with the reading rail like an answer in a conversation; a handoff note
+/// sits in a sunken card with the agent's colour on its edge. A Copy button shows on hover, on the footer line.
+private struct TeamAgentEntry: View {
+    let who: String
+    let name: String
+    let at: Date
+    let text: String
+    let work: String?
+    let note: Bool
+
+    @State private var hovering = false
+    @State private var copied = false
+
+    var body: some View {
+        let aura = AgentAura.color(for: who)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                AgentIcon(agent: who, size: 16)
+                Text(verbatim: name).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                if note {
+                    Label("Handoff note", systemImage: "doc.text.fill")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(aura)
+                        .padding(.horizontal, 7).padding(.vertical, 1.5)
+                        .background(aura.opacity(0.14), in: .capsule)
+                }
+                Text(at, format: .dateTime.hour().minute()).font(Theme.MacFont.meta).foregroundStyle(Theme.textTertiary)
+            }
+            MarkdownView(text: text)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(note ? 14 : 0)
+                .background {
+                    if note {
+                        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                        shape.fill(Theme.macSunkenBg)
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(AgentAura.gradient(for: who))
+                                    .frame(width: 3)
+                                    .padding(.vertical, 8)
+                                    .padding(.leading, 4)
+                            }
+                            .overlay { shape.strokeBorder(aura.opacity(0.35), lineWidth: 1) }
+                    }
+                }
+            // footer: what it did meanwhile, and Copy (inside the row's bounds, so nothing spills into the next row)
+            HStack(spacing: 8) {
+                if let work {
+                    Label(work, systemImage: "wrench.and.screwdriver")
+                        .labelStyle(.titleAndIcon)
+                        .font(Theme.MacFont.activityDetail)
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                Spacer(minLength: 0)
+                copyButton
+            }
+            .frame(minHeight: 24)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+
+    private var copyButton: some View {
+        Button {
+            Platform.copy(text)
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                copied = false
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(copied ? Theme.success : Theme.textSecondary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 24, height: 24)
+                .macHover(cornerRadius: 6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(hovering || copied ? 1 : 0)
+        .allowsHitTesting(hovering || copied)
+        .animation(Motion.quick, value: hovering)
+        .animation(Motion.quick, value: copied)
+        .help("Copy")
+        .accessibilityLabel("Copy")
     }
 }
 
@@ -841,28 +1201,28 @@ private struct TeamWorkingRow: View {
                 HStack(spacing: 7) {
                     AgentIcon(agent: agent, size: 16)
                     Text("\(name) is working…")
-                        .font(.callout.weight(.semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .shimmer()
                     if let started {
                         Text(started, style: .timer)
-                            .font(Theme.monoSmall)
+                            .font(.system(size: 11.5, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(Theme.textTertiary)
                     }
                     if sessionID != nil {
                         Spacer(minLength: 4)
                         Text("Inspect Live →")
-                            .font(.caption2.weight(.semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(aura)
                     }
                 }
                 if let live {
                     HStack(spacing: 6) {
                         Text(verbatim: "❯")
-                            .font(Theme.mono.weight(.bold))
+                            .font(Theme.MacFont.stepMono.weight(.bold))
                             .foregroundStyle(aura)
                         Text(verbatim: live)
-                            .font(Theme.mono)
+                            .font(Theme.MacFont.stepMono)
                             .foregroundStyle(Theme.codeInk)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -871,12 +1231,12 @@ private struct TeamWorkingRow: View {
                     }
                     .padding(.horizontal, 8).padding(.vertical, 5)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.codeBg.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(Theme.codeBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
             }
-            .padding(11)
-            .background(Theme.bgRaised.opacity(0.88), in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(aura.opacity(0.38)) }
+            .padding(12)
+            .background(Theme.macSunkenBg, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(aura.opacity(0.35), lineWidth: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -913,5 +1273,17 @@ private struct TeamWorkingRow: View {
             }
         }
         return nil
+    }
+}
+
+private extension View {
+    /// A flat 26 pt control in the thread's top bar: hover fill, a subtle border.
+    func barButtonChrome(border: Color, active: Bool = false) -> some View {
+        padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(active ? Theme.accent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .macHover(cornerRadius: 7)
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(border, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
