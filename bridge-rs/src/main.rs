@@ -23,6 +23,7 @@ pub mod notify;
 pub mod agylock;
 pub mod quota;
 pub mod agents;
+pub mod cli;
 #[cfg(test)]
 pub mod golden;
-fn main() {}
+fn main() { std::process::exit(cli::run(std::env::args().skip(1).collect())) }

@@ -4,7 +4,7 @@
 //! (bridge/noticed); Bark then stays quiet, so it only covers a suspended or closed app. Configure with
 //! `"bark": {"key": "…"}` in ~/.leash/config.json or `leash-bridge bark <key>`. Nothing here panics into a hub.
 
-mod settings;
+pub mod settings;
 #[cfg(test)]
 mod tests;
 

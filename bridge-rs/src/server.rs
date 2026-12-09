@@ -85,6 +85,9 @@ impl Server {
         Ok(port)
     }
 
+    /// The hosts it listens on.
+    pub fn hosts(&self) -> Vec<String> { self.listeners.lock().unwrap().iter().map(|(h, _)| h.clone()).collect() }
+
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         for c in self.conns.lock().unwrap().drain(..) { let _ = c.shutdown(Shutdown::Both); }

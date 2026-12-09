@@ -188,6 +188,16 @@ pub struct Hub(Arc<Core>);
 
 impl Deref for Hub { type Target = Core; fn deref(&self) -> &Core { &self.0 } }
 
+/// A hub that something it owns can point back to (the agy lock asks for the agent's pid).
+#[derive(Clone)]
+pub struct WeakHub(std::sync::Weak<Core>);
+impl WeakHub { pub fn upgrade(&self) -> Option<Hub> { self.0.upgrade().map(Hub) } }
+impl Hub {
+    pub fn downgrade(&self) -> WeakHub { WeakHub(Arc::downgrade(&self.0)) }
+    /// The running agent's pid.
+    pub fn agent_pid(&self) -> Option<u32> { self.lock().agent.as_ref().and_then(|a| a.pid()) }
+}
+
 /// The locked state. Events queued while it is held go to the listeners when it is let go.
 pub struct Locked<'a> { core: &'a Core, g: Option<MutexGuard<'a, State>> }
 
