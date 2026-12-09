@@ -28,6 +28,10 @@ struct QuotaSheet: View {
     @State private var refreshing = false
 
     var body: some View {
+        #if os(macOS)
+        // the Mac draws its own sheet (LeashMac/MacQuotaSheet): New Thread's flat chrome, agents side by side
+        MacQuotaSheet()
+        #else
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -53,6 +57,7 @@ struct QuotaSheet: View {
                 }
             }
         }
+        #endif
     }
 }
 

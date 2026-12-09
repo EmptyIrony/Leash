@@ -223,7 +223,9 @@ struct SessionListView: View {
         .sheet(isPresented: $showQuota) {
             QuotaSheet()
                 .zoomTransition(sourceID: "quota", in: quotaZoom)
-                .sheetDetents([.medium, .large])
+                #if os(iOS)
+                .sheetDetents([.medium, .large])   // a Mac sheet sizes itself to the agents (MacQuotaSheet)
+                #endif
         }
         .navigationTitle("Leash")
         .navigationSubtitle(model.statusText)

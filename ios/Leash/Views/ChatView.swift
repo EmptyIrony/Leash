@@ -423,7 +423,9 @@ struct ChatView: View {
             .sheet(item: fileSheet) { f in FileViewer(path: f.path, agent: store.agent, sessionId: store.sessionId) }
             .sheet(isPresented: $showQuota) {
                 QuotaSheet()
-                    .sheetDetents([.medium, .large])
+                    #if os(iOS)
+                    .sheetDetents([.medium, .large])   // a Mac sheet sizes itself to the agents (MacQuotaSheet)
+                    #endif
                     .zoomTransition(sourceID: "quota", in: quotaNS)
             }
             .embedFullscreenHost()
