@@ -136,7 +136,9 @@ impl Value {
     /// `Buffer.byteLength(JSON.stringify(v))`
     pub fn json_len(&self) -> usize { self.to_json().len() }
     /// Indented like `JSON.stringify(v, null, 2)`.
-    pub fn to_json_pretty(&self) -> String { let mut s = String::new(); write_pretty(&mut s, self, 0); s }
+    pub fn to_json_pretty(&self) -> String { self.to_json_pretty_indent(2) }
+    /// JSON.stringify(v, null, width)
+    pub fn to_json_pretty_indent(&self, width: usize) -> String { let mut s = String::new(); write_pretty(&mut s, self, 0, width); s }
 }
 
 impl std::fmt::Display for Value {
@@ -257,13 +259,13 @@ fn write_value(out: &mut String, v: &Value) {
     }
 }
 
-fn write_pretty(out: &mut String, v: &Value, ind: usize) {
-    let pad = |out: &mut String, n: usize| for _ in 0..n { out.push_str("  "); };
+fn write_pretty(out: &mut String, v: &Value, ind: usize, w: usize) {
+    let pad = |out: &mut String, n: usize| for _ in 0..n * w { out.push(' '); };
     match v {
         Value::Array(a) if !a.is_empty() => {
             out.push_str("[\n");
             for (i, x) in a.iter().enumerate() {
-                pad(out, ind + 1); write_pretty(out, x, ind + 1);
+                pad(out, ind + 1); write_pretty(out, x, ind + 1, w);
                 if i + 1 < a.len() { out.push(','); }
                 out.push('\n');
             }
@@ -272,7 +274,7 @@ fn write_pretty(out: &mut String, v: &Value, ind: usize) {
         Value::Object(m) if !m.is_empty() => {
             out.push_str("{\n");
             for (i, (k, x)) in m.iter().enumerate() {
-                pad(out, ind + 1); write_string(out, k); out.push_str(": "); write_pretty(out, x, ind + 1);
+                pad(out, ind + 1); write_string(out, k); out.push_str(": "); write_pretty(out, x, ind + 1, w);
                 if i + 1 < m.len() { out.push(','); }
                 out.push('\n');
             }
