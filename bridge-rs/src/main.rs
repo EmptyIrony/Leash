@@ -16,6 +16,8 @@ pub mod team;
 pub mod router;
 pub mod net;
 pub mod jev;
+pub mod operate;
+pub mod phone;
 #[cfg(test)]
 pub mod golden;
 fn main() {}
