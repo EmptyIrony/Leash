@@ -7,8 +7,9 @@ import SwiftUI
 /// pass later. Measured on the Mac (2026-12-09), a row appended at the end (the sent bubble, "Thinking…") first grew
 /// the content by ~140 pt and then shrank it by ~80 pt, so the follow scroll stepped back mid-flight; a turn folding
 /// its live rows left the scroll past the end, blank until touched. Here every row's height is measured before the
-/// table uses it, a height change above the viewport is offset in the same pass, and following the end is an animated
-/// clip-view scroll that nothing re-targets behind its back.
+/// table uses it, a height change above the viewport is offset in the same pass, and following the end is a spring
+/// stepped on the display link. On open only the rows near the end are measured; rows further up start at an estimate
+/// and are measured between frames or when they come on screen, the view moving with any change above its top.
 struct MacTranscriptList: NSViewRepresentable {
     /// One per row, in order; a row keeps its id while its content changes.
     var ids: [AnyHashable]
@@ -125,6 +126,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     private var lastUserScroll = Date.distantPast
     /// The rows fade in once placed at the end (a conversation opening or switched to).
     private var fadePending = false
+    /// TEMP timing for the [scrolldbg] log: when this list was built.
+    private var builtAt = Date()
     private var heightFlushScheduled = false
     private var remeasureScheduled = false
 
@@ -134,6 +137,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     // MARK: building
 
     func build() -> TranscriptScrollView {
+        builtAt = Date()
+        ScrollDebug.log("mac list built")
         let scroll = TranscriptScrollView()
         scroll.drawsBackground = false
         scroll.contentView.drawsBackground = false
@@ -273,12 +278,17 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let fresh = old.isEmpty || live.isDisjoint(with: old)
         ScrollDebug.log("mac rows \(old.count) -> \(new.count) removed=\(removed.count) inserted=\(inserted.count) append=\(appendedAtEnd) fresh=\(fresh) pinned=\(pinned)")
         if fresh {
-            // hidden until placed at the end, then faded in: a switch reads as one soft change, not a jump
-            if let scroll = scrollView, !new.isEmpty { scroll.alphaValue = 0; fadePending = true }
+            // a reset re-attach gives every row a new id too: that one keeps the reader's place unless they were at
+            // the end. Only a conversation's first rows hide until placed at the end and fade in (a switch reads as
+            // one soft change, not a jump).
+            let first = old.isEmpty
+            if first, let scroll = scrollView, !new.isEmpty { scroll.alphaValue = 0; fadePending = true }
             primeHeights()
             table.reloadData()
             refreshVisible()
+            guard first || pinned else { return }
             setPinned(true)
+            ScrollDebug.log("mac first rows \(new.count), \(Int(Date().timeIntervalSince(builtAt) * 1000)) ms after build")
             if let scroll = scrollView, width > 0, scroll.contentView.bounds.height > 0 {
                 // rows usually arrive after the first layout (attach is async): don't wait for another one to place them
                 syncColumnWidth()
@@ -371,6 +381,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         pendingHeights.removeAll()
         estimated.removeAll()
         guard width > 0, !ids.isEmpty else { return }
+        let started = Date()
         let screen = max(scrollView?.contentView.bounds.height ?? 0, 600)
         var total: CGFloat = 0
         var i = ids.count - 1
@@ -382,7 +393,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         }
         estimate = max(24, total / CGFloat(ids.count - 1 - i))
         if i >= 0 { for j in 0...i { estimated.insert(ids[j]) } }
-        ScrollDebug.log("mac primed \(ids.count - 1 - i) rows exactly, \(estimated.count) estimated at \(estimate)")
+        ScrollDebug.log("mac primed \(ids.count - 1 - i) rows exactly in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(estimated.count) estimated at \(estimate)")
     }
 
     private func scheduleRefine(after delay: TimeInterval = 0.03) {
@@ -459,10 +470,11 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             scrollToEnd(animated: false)
             fadeInIfPending()
             scheduleRefine()
-            ScrollDebug.log("mac positioned at end rows=\(ids.count)")
+            ScrollDebug.log("mac positioned at end rows=\(ids.count), \(Int(Date().timeIntervalSince(builtAt) * 1000)) ms after build")
         } else if abs(clipHeight - lastClipHeight) >= 0.5 && pinned && positioned {
             scrollToEnd(animated: false)
         }
+        if positioned { fadeInIfPending() }   // never left hidden
         lastClipHeight = clipHeight
     }
 
