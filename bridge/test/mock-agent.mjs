@@ -40,6 +40,9 @@ const steered = new Map(); // sessionId -> [text]
 // MOCK_MCP_ACP=1: take MCP servers the client serves over this connection ("type": "acp"), like claude-agent-acp;
 // like its harness, ask each one what it is and what tools it has while the session is set up.
 const MCP_ACP = process.env.MOCK_MCP_ACP === '1';
+// MOCK_MCP_PERMISSION: ask for permission before an "ext:" tool call, named as "agy" (name: mcp_<server>_<tool>) or
+// "claude" (_meta.claudeCode.toolName: mcp__<server>__<tool>) names it; a call that is not allowed does not happen
+const MCP_PERMISSION = process.env.MOCK_MCP_PERMISSION || '';
 const MCP_META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientInfo': { name: 'mock-harness', version: '0' }, 'io.modelcontextprotocol/clientCapabilities': {} };
 let mcpRequests = 0;
 const mcp = (serverId, method, params = {}) => ask('mcp/message', { serverId, requestId: 'mock-mcp-' + (++mcpRequests), method, params: { ...params, _meta: MCP_META } });
@@ -228,11 +231,20 @@ async function prompt(m, p, r) {
         const args = json ? JSON.parse(json) : {};
         const decl = s.mcpServers?.find(x => x.name === server);
         let call = null;
-        if (decl?.type === 'acp') {
+        let allowed = true;
+        if (MCP_PERMISSION && decl) {
+          const toolCall = MCP_PERMISSION === 'claude'
+            ? { toolCallId: 'mcp1', title: tool, kind: 'other', rawInput: args, _meta: { claudeCode: { toolName: 'mcp__' + server + '__' + tool, mcpServer: { name: server, source: 'dynamic' } } } }
+            : { toolCallId: 'mcp1', name: 'mcp_' + server + '_' + tool, title: 'Run mcp_' + server + '_' + tool, kind: 'other', status: 'pending', rawInput: args, args };
+          const res = await ask('session/request_permission', { sessionId: sid, toolCall, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
+          allowed = res?.outcome?.optionId === 'allow';
+          if (!allowed) call = 'denied';
+        }
+        if (allowed && decl?.type === 'acp') {
           const pending = mcp(text.includes('stale') ? s.staleServerId ?? decl.serverId : decl.serverId, 'tools/call', { name: tool, arguments: args });
           if (text.includes('giveup')) setTimeout(() => out({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: pending.id } }), 150);
           call = await pending;
-        } else if (decl?.command) {
+        } else if (allowed && decl?.command) {
           const c = s.stdio[server];
           const pending = c.request('tools/call', { name: tool, arguments: args });
           if (text.includes('giveup')) setTimeout(() => c.notify('notifications/cancelled', { requestId: pending.id, reason: 'stopped' }), 150);

@@ -11,6 +11,7 @@ import { AcpProcess, RpcError } from './acp.mjs';
 import { safePath, fileUri, isSamePath } from './platform.mjs';
 import { phoneUpdate, MEDIA_CHUNK } from './media.mjs';
 import { PhoneUse } from './phone.mjs';
+import { TEAM_SERVER } from './team.mjs';
 
 export const BRIDGE_VERSION = '0.1.0';
 export const BRIDGE_PROTOCOL = 1;
@@ -248,6 +249,10 @@ export function fitSnapshot(events, budget = SNAPSHOT_BUDGET, { trimmed = false,
 
 /** The child session a recorded update came from (the bridge tags subagent updates it files under their root). */
 const subagentOf = u => u?._meta?.leash?.subagent ?? null;
+
+/** The team tools as the agents name them in a permission request: agy "mcp_team_hand_over", Claude Code
+ *  "mcp__team__hand_over" (in _meta.claudeCode.toolName). */
+const TEAM_TOOLS = new Set(['hand_over', 'finish'].flatMap(t => ['mcp_' + TEAM_SERVER + '_' + t, 'mcp__' + TEAM_SERVER + '__' + t]));
 
 /** Child-session updates about state the phone keeps only for the root session. */
 const CHILD_DROPPED = new Set(['available_commands_update', 'usage_update', 'current_mode_update', 'session_info_update']);
@@ -818,6 +823,15 @@ export class Hub extends EventEmitter {
       const subagent = child ? { sessionId, title: child.title ?? null, description: child.description ?? null } : null;
       if (child) sessionId = child.root;
       const sess = this.sessions.get(sessionId);
+      // The bridge's own team tools need no prompt: the Team board gates hand-overs itself (autoLimit), and asking
+      // here would stop every automatic hand-over on an Allow tap.
+      if (method === 'session/request_permission' && !subagent && this.#ownTeamTool(sessionId, params?.toolCall)) {
+        const allow = (params?.options ?? []).find(o => o.kind === 'allow_once') || (params?.options ?? []).find(o => String(o.kind).startsWith('allow'));
+        if (allow) {
+          try { this.agent?.respond(rpcId, { outcome: { outcome: 'selected', optionId: allow.optionId } }); } catch {}
+          return;
+        }
+      }
       if (method === 'session/request_permission' && sess?.autoApprove) {
         const opts = params?.options ?? [];
         const pick = opts.find(o => o.kind === 'allow_once') || opts.find(o => String(o.kind).startsWith('allow'));
@@ -849,6 +863,14 @@ export class Hub extends EventEmitter {
     }
     // fs/* and terminal/* are not advertised; anything else is unknown.
     try { this.agent?.respondError(rpcId, { code: -32601, message: 'Method not supported by Leash bridge: ' + method }); } catch {}
+  }
+
+  /** A permission request for a tool of the team server the bridge serves to this conversation (team.mjs). */
+  #ownTeamTool(sessionId, toolCall) {
+    const cc = toolCall?._meta?.claudeCode;
+    if (!TEAM_TOOLS.has(toolCall?.name ?? cc?.toolName)) return false;
+    if (cc?.mcpServer?.name != null && cc.mcpServer.name !== TEAM_SERVER) return false;
+    return !!this.extensions?.serves(this.id, sessionId, TEAM_SERVER);
   }
 
   pendingMsg(p) { return { op: 'request', agentId: this.id, key: p.key, method: p.method, sessionId: p.sessionId, subagent: p.subagent ?? null, params: p.params, createdAt: p.createdAt }; }

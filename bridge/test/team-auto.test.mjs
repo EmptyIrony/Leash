@@ -39,14 +39,14 @@ class Client {
   close() { this.ws.close(); }
 }
 
-async function setup({ teamFile = null, agyRemote = false } = {}) {
+async function setup({ teamFile = null, agyRemote = false, permission = '' } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-team-auto-'));
   fs.mkdirSync(path.join(home, 'game'));
   let router;
   const extensions = new ExtensionHost({ extensions: [teamExtension(() => router.team)], stateDir: path.join(home, '.leash'), log: () => {} });
   // agyRemote: Antigravity stands for an agent on another computer, which takes the team tools over ACP (MCP over ACP)
   const mk = (id, label, remote = false) => new Hub({ id, label, agentCommand: process.execPath, agentArgs: [path.join(here, 'mock-agent.mjs')], log: () => {}, home,
-    agentEnv: { ...process.env, MOCK_MCP_ACP: remote ? '1' : '', MOCK_SYSPROMPT: '' }, extensions, locks: false, remote });
+    agentEnv: { ...process.env, MOCK_MCP_ACP: remote ? '1' : '', MOCK_SYSPROMPT: '', MOCK_MCP_PERMISSION: permission }, extensions, locks: false, remote });
   const claude = mk('claude', 'Claude Code'), agy = mk('agy', 'Antigravity', agyRemote);
   router = new Router({ hubs: [claude, agy], teamFile });
   const server = createServer({ hub: router, token: TOKEN, log: () => {} });
@@ -262,6 +262,23 @@ test('given work and left to it, an agent that ends its turn without passing it 
     await t.c.call('team/send', { threadId: th.id, text: 'And the footer' });
     b = await t.c.board(x => thread(x, th.id)?.entries.filter(e => e.kind === 'agent').length === 2);
     assert.equal(thread(b, th.id).waiting, false);
+  } finally { await t.done(); }
+});
+
+for (const permission of ['agy', 'claude']) test(`hand_over and finish pass without an Allow tap when the harness asks permission for MCP tools (${permission}'s naming); other tools still ask`, async () => {
+  const t = await setup({ permission });
+  try {
+    const requests = () => t.c.msgs.filter(m => m.op === 'request');
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Plan', text: pass({ to: 'agy', note: 'plan done', question: 'ext: team finish {"summary":"built"}' }) });
+    const b = await t.c.board(x => thread(x, th.id)?.doneAt);
+    const x = thread(b, th.id);
+    assert.deepEqual(x.entries.filter(e => e.kind === 'handoff').map(e => e.from + '>' + e.to), ['claude>agy']);
+    assert.ok(x.entries.some(e => e.kind === 'event' && e.text === 'finished'));
+    assert.deepEqual(requests(), [], 'no permission request reached the clients');
+    // anything else in the same conversation still asks
+    t.c.call('session/prompt', { sessionId: x.sessions.agy, prompt: [{ type: 'text', text: 'edit please' }] }).catch(() => {});
+    const req = await t.c.wait(m => m.op === 'request' && m.sessionId === x.sessions.agy);
+    assert.equal(req.params.toolCall.title, 'Edit README.md');
   } finally { await t.done(); }
 });
 
