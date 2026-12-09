@@ -128,6 +128,17 @@ async function handle(m) {
         update(p.sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'image', mimeType: 'image/png', data: 'cmVwbGF5ZWQtcGljdHVyZQ==' } });
         return r({ configOptions: configOptions() });
       }
+      if (p.sessionId === 'agy-sub-1') {
+        update(p.sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'audit audio' } });
+        update(p.sessionId, { sessionUpdate: 'tool_call', toolCallId: 'call_hist_1', name: 'invoke_subagent', status: 'completed', kind: 'other', title: 'Run invoke_subagent',
+          args: { Role: 'SFX Auditor', TypeName: 'DeepInvestigator', Model: 'pro', Prompt: 'Check all WAV files' },
+          rawInput: { Role: 'SFX Auditor', TypeName: 'DeepInvestigator', Model: 'pro', Prompt: 'Check all WAV files' } });
+        update(p.sessionId, { sessionUpdate: 'tool_call', toolCallId: 'call_hist_2', name: 'invoke_subagent', status: 'failed', kind: 'other', title: 'Run invoke_subagent',
+          args: { Role: 'Broken Worker', TypeName: 'DeepCoder', Model: 'inherit', Prompt: 'Fix code' },
+          rawInput: { Role: 'Broken Worker', TypeName: 'DeepCoder', Model: 'inherit', Prompt: 'Fix code' } });
+        update(p.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Audit complete.' } });
+        return r({ configOptions: configOptions() });
+      }
       const s = sessions.get(p.sessionId); if (!s) return e(-32602, 'no such session');
       if (SYSPROMPT_STRICT && p.systemPrompt && JSON.stringify(p.systemPrompt) !== JSON.stringify(s.systemPrompt)) return e(-32602, 'Changing systemPrompt requires an idle, persisted session; create a new session instead');
       s.loads = (s.loads ?? 0) + 1;
@@ -210,6 +221,26 @@ async function prompt(m, p, r) {
         if (!text.includes('bg')) update(sid, { sessionUpdate: 'subagent_update', sessionId: c, state: { state: 'idle', stopReason: 'end_turn' } });
         // "bgend": that background subagent finishes a moment after the prompt returned
         if (text.includes('bgend')) setTimeout(() => update(sid, { sessionUpdate: 'subagent_update', sessionId: c, state: { state: 'idle', stopReason: 'end_turn' } }), 300);
+      }
+      if (text.includes('orchestrate')) {
+        // like agy / Orchestrator: invoke_subagent is emitted only as a tool_call (no subagent_update) and completes
+        // immediately when launched while the subagent keeps running until the parent turn ends
+        update(sid, { sessionUpdate: 'tool_call', toolCallId: 'call_orch_1', name: 'invoke_subagent', status: 'in_progress', kind: 'other', title: 'Run invoke_subagent',
+          args: { Role: 'Feature Coder', TypeName: 'DeepCoder', Model: 'pro', Prompt: 'Implement widget' },
+          rawInput: { Role: 'Feature Coder', TypeName: 'DeepCoder', Model: 'pro', Prompt: 'Implement widget' } });
+        update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'call_orch_1', status: 'completed' });
+        update(sid, { sessionUpdate: 'tool_call', toolCallId: 'call_orch_2', name: 'invoke_subagent', status: 'in_progress', kind: 'other', title: 'Run invoke_subagent',
+          args: { Role: 'Failing Researcher', TypeName: 'DeepInvestigator', Model: 'inherit', Prompt: 'Search logs' },
+          rawInput: { Role: 'Failing Researcher', TypeName: 'DeepInvestigator', Model: 'inherit', Prompt: 'Search logs' } });
+        update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'call_orch_2', status: 'failed', rawOutput: { error: 'quota exceeded' } });
+        if (text.includes('killall')) {
+          update(sid, { sessionUpdate: 'tool_call', toolCallId: 'call_kill_1', name: 'manage_subagents', status: 'in_progress', kind: 'other', title: 'Run manage_subagents',
+            args: { Action: 'kill_all' }, rawInput: { Action: 'kill_all' } });
+          update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'call_kill_1', status: 'completed' });
+        } else {
+          await sleep(40);
+        }
+        update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Orchestrator finished.' } });
       }
       // "phone: <code>": call the js tool of the session's acp MCP server, as the model would
       let mockMcp;

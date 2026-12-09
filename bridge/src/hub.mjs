@@ -283,6 +283,22 @@ export function normalizeUpdate(u) {
   if (!out.kind && out.name) out.kind = guessKind(out.name);
   return out;
 }
+/** Extract plain text from a tool call's content blocks or rawOutput (used for synthetic subagent output/errors). */
+function extractToolText(u) {
+  if (Array.isArray(u.content)) {
+    const texts = u.content
+      .filter(b => b?.type === 'content' && b.content?.type === 'text' && typeof b.content.text === 'string' && b.content.text.trim())
+      .map(b => b.content.text);
+    if (texts.length) return texts.join('\n');
+  }
+  if (typeof u.rawOutput === 'string' && u.rawOutput.trim()) return u.rawOutput;
+  if (u.rawOutput && typeof u.rawOutput === 'object') {
+    for (const k of ['error', 'message', 'output', 'text']) {
+      if (typeof u.rawOutput[k] === 'string' && u.rawOutput[k].trim()) return u.rawOutput[k];
+    }
+  }
+  return null;
+}
 function describeHolder(h) {
   const where = h.entrypoint === 'cli' ? 'Claude Code in a terminal' : h.entrypoint === 'claude-desktop' ? 'the Claude desktop app' : (h.entrypoint || 'another client');
   return where + (h.pid ? ' (pid ' + h.pid + ')' : '');
@@ -351,6 +367,11 @@ export class Hub extends EventEmitter {
     // Subagent sessions the agent announced with subagent_update (ACP "subagents" RFD): child sessionId ->
     // {root, parent, title, description, state}. Their updates and requests are filed under the root session.
     this.children = new Map();
+    // Synthetic subagents synthesized from agy's invoke_subagent tool_call when the agent lacks ACP subagent_update:
+    // `${rootSessionId}:${toolCallId}` -> childId.
+    this.synthToolChildren = new Map();
+    this.synthKillAllTools = new Set();
+    this.nativeSubagents = false;
     this.stderrTail = [];
     this.quota = null;           // QuotaPoller (optional)
   }
@@ -390,6 +411,7 @@ export class Hub extends EventEmitter {
       }, { timeoutMs: 60000 });
       if (this.agent !== agent) return;
       this.agentInfo = info;
+      this.nativeSubagents = !!info?.agentCapabilities?.subagents;
       this.steeringBroken = false;
       this.agentError = null;
       this.restartDelay = 1000;
@@ -495,6 +517,9 @@ export class Hub extends EventEmitter {
     for (const abort of this.mcpCalls.values()) abort.abort();
     this.mcpCalls.clear();
     this.children.clear();
+    this.synthToolChildren.clear();
+    this.synthKillAllTools.clear();
+    this.nativeSubagents = false;
     for (const p of [...this.pending.values()]) this.#resolvePending(p.key, { reason: 'agent_exited' });
     for (const s of this.sessions.values()) {
       s.loaded = false; s.loading = null;
@@ -738,16 +763,131 @@ export class Hub extends EventEmitter {
   #busy(s) { return s.running || this.#subagentsRunning(s) > 0; }
 
   /** subagent_update on `parentId` (a root or itself a child) announces or updates a child session. */
-  #trackSubagent(parentId, u) {
+  #trackSubagent(parentId, u, extra = null) {
     if (u.sessionUpdate !== 'subagent_update' || typeof u.sessionId !== 'string') return;
     const root = this.children.get(parentId)?.root ?? parentId;
     const s = this.sessions.get(root);
     const before = s ? this.#subagentsRunning(s) : 0;
     const c = this.children.get(u.sessionId) ?? { root, parent: parentId, title: null, description: null, state: null, live: false };
     for (const k of ['title', 'description', 'state']) if (u[k] !== undefined) c[k] = u[k];
+    if (extra) Object.assign(c, extra);
     if (!s?.loading) c.live = true;
     this.children.set(u.sessionId, c);
     if (s && !s.loading && this.#subagentsRunning(s) !== before) this.#subagentsChanged(s);
+    return c;
+  }
+
+  /**
+   * Antigravity (`agy acp`) does not implement ACP `subagent_update` yet; both regular agy and Orchestrator spawn
+   * subagents via `invoke_subagent` tool calls. Synthesize `subagent_update` (plus child prompt/model metadata) so
+   * clients show them in the subagent tray and step rows without duplicating a raw `Run invoke_subagent` row.
+   */
+  #handleSyntheticSubagent(s, u) {
+    if (this.nativeSubagents) return false;
+    if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return false;
+    if (!u.toolCallId) return false;
+    const key = s.sessionId + ':' + u.toolCallId;
+    const isInvoke = u.name === 'invoke_subagent' || this.synthToolChildren.has(key);
+    if (!isInvoke) {
+      if (!s.loading) {
+        const args = (u.rawInput && typeof u.rawInput === 'object') ? u.rawInput : (u.args && typeof u.args === 'object' ? u.args : null);
+        const action = args?.Action ?? args?.action;
+        if (u.name === 'manage_subagents' && action === 'kill_all') this.synthKillAllTools.add(key);
+        if (this.synthKillAllTools.has(key) && (u.status === 'completed' || u.status === 'failed' || u.status === 'error')) {
+          this.synthKillAllTools.delete(key);
+          if (u.status === 'completed') this.#settleSyntheticSubagents(s, 'cancelled');
+        }
+      }
+      return false;
+    }
+    const childId = this.synthToolChildren.get(key) ?? ('agy-sub:' + s.sessionId + ':' + u.toolCallId);
+    this.synthToolChildren.set(key, childId);
+    const prev = this.children.get(childId) ?? null;
+    const args = (u.rawInput && typeof u.rawInput === 'object') ? u.rawInput : (u.args && typeof u.args === 'object' ? u.args : null);
+    const role = args?.Role || args?.role || null;
+    const typeName = args?.TypeName || args?.typeName || null;
+    const prompt = typeof (args?.Prompt ?? args?.prompt) === 'string' ? (args?.Prompt ?? args?.prompt) : null;
+    const model = args?.Model || args?.model || null;
+    const title = role || typeName || null;
+    const description = typeName || null;
+    const failed = u.status === 'failed' || u.status === 'error';
+    const terminal = failed || u.status === 'completed';
+    let state;
+    if (s.loading) state = { state: 'idle', stopReason: failed ? 'error' : 'end_turn' };
+    else if (failed) state = { state: 'idle', stopReason: 'error' };
+    else if (!s.running && terminal) state = { state: 'idle', stopReason: 'end_turn' };
+    else state = { state: 'running' };
+
+    const titleChanged = !prev || (title !== null && title !== prev.title);
+    const descChanged = !prev || (description !== null && description !== prev.description);
+    const stateChanged = !prev || prev.state?.state !== state.state || (prev.state?.stopReason ?? null) !== (state.stopReason ?? null);
+    let c = prev;
+    if (titleChanged || descChanged || stateChanged) {
+      const ann = {
+        sessionUpdate: 'subagent_update',
+        sessionId: childId,
+        ...(titleChanged ? { title } : {}),
+        ...(descChanged ? { description } : {}),
+        ...(stateChanged ? { state } : {}),
+        _meta: { leash: { synthetic: true } },
+      };
+      c = this.#trackSubagent(s.sessionId, ann, { synthetic: true, toolCallId: u.toolCallId });
+      this.#record(s, ann);
+    }
+    if (c && model && model !== 'inherit' && !c.modeled) {
+      c.modeled = true;
+      this.#record(s, {
+        sessionUpdate: 'config_option_update',
+        configOptions: [{ id: 'model', category: 'model', type: 'select', currentValue: model, options: [{ value: model, name: model }] }],
+        _meta: { leash: { synthetic: true, subagent: childId } },
+      });
+    }
+    if (c && prompt && !c.prompted) {
+      c.prompted = true;
+      this.#record(s, {
+        sessionUpdate: 'user_message_chunk',
+        content: { type: 'text', text: prompt },
+        _meta: { leash: { synthetic: true, subagent: childId } },
+      });
+    }
+    if (c && !c.replied) {
+      const text = extractToolText(u);
+      if (text) {
+        c.replied = true;
+        if (failed) {
+          this.#record(s, {
+            sessionUpdate: 'notice',
+            severity: 'error',
+            title: 'Subagent failed',
+            description: text,
+            _meta: { leash: { synthetic: true, subagent: childId } },
+          });
+        } else {
+          this.#record(s, {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text },
+            _meta: { leash: { synthetic: true, subagent: childId } },
+          });
+        }
+      }
+    }
+    if (s.running && !s.turnFirstOutput) s.turnFirstOutput = Date.now();
+    return true;
+  }
+
+  /** Close any still-running synthetic subagents for `s` once its turn ends (agy acp emits no subagent end event). */
+  #settleSyntheticSubagents(s, stopReason = 'end_turn') {
+    for (const [childId, c] of this.children) {
+      if (c.root !== s.sessionId || !c.synthetic || !childBusy(c)) continue;
+      const ann = {
+        sessionUpdate: 'subagent_update',
+        sessionId: childId,
+        state: { state: 'idle', stopReason },
+        _meta: { leash: { synthetic: true } },
+      };
+      this.#trackSubagent(s.sessionId, ann, { synthetic: true, toolCallId: c.toolCallId });
+      this.#record(s, ann);
+    }
   }
 
   /**
@@ -787,8 +927,12 @@ export class Hub extends EventEmitter {
     if (child) return this.#onChildUpdate(params.sessionId, child, params.update);
     const s = this.#session(params.sessionId);
     const u = normalizeUpdate(params.update ?? {});
+    if (this.#handleSyntheticSubagent(s, u)) return;
     switch (u.sessionUpdate) {
-      case 'subagent_update': this.#trackSubagent(s.sessionId, u); break;
+      case 'subagent_update':
+        this.nativeSubagents = true;
+        this.#trackSubagent(s.sessionId, u);
+        break;
       case 'config_option_update': if (u.configOptions) s.configOptions = u.configOptions; break;
       case 'current_mode_update': if (s.modes && u.currentModeId) s.modes = { ...s.modes, currentModeId: u.currentModeId }; break;
       case 'session_info_update':
@@ -1159,6 +1303,9 @@ export class Hub extends EventEmitter {
     s.resetForReload();
     // the load's replay announces them again
     for (const [id, c] of this.children) if (c.root === sessionId) this.children.delete(id);
+    const prefix = sessionId + ':';
+    for (const k of this.synthToolChildren.keys()) if (k.startsWith(prefix)) this.synthToolChildren.delete(k);
+    for (const k of this.synthKillAllTools) if (k.startsWith(prefix)) this.synthKillAllTools.delete(k);
     // a conversation created with Phone Use keeps its "phone" server across reloads (its tools would be gone without)
     // and one created with extensions keeps theirs, with the same bindings
     s.loading = (async () => {
@@ -1351,6 +1498,8 @@ export class Hub extends EventEmitter {
         // Queued messages go out right away (running stays true, no idle blip); a plain Stop or a failure keeps them.
         const flush = s.queue.length && this.agent === agent && this.agentState === 'ready' && s.loaded
           && s.lastStopReason !== 'error' && !s.holdQueue && (s.lastStopReason !== 'cancelled' || s.flushAfterCancel);
+        // Synthetic agy subagents have no separate ACP completion event: settle them before checking background work.
+        this.#settleSyntheticSubagents(s, s.lastStopReason === 'cancelled' ? 'cancelled' : s.lastStopReason === 'error' ? 'error' : 'end_turn');
         // background subagents still working: the turn ends with the last of them (#subagentsChanged)
         s.endPending = !flush && this.#subagentsRunning(s) > 0;
         if (!s.endPending) this.emit('turn_end', s);

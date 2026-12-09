@@ -1579,6 +1579,64 @@ test('subagents: a turn whose prompt returned while a background subagent works 
   } finally { c.close(); t.done(); }
 });
 
+test('agy synthetic subagents: invoke_subagent synthesizes subagent_update live, settles on turn end/kill_all, and replays idle', async () => {
+  const t = await setup();
+  const c = new Client(t.port);
+  try {
+    await c.opened;
+    // 1. Live turn with two invoke_subagent calls (one completes launch and runs until turn end, one fails launch)
+    const ns = await c.call('session/new', { cwd: path.join(t.home, 'proj') });
+    const sid = ns.sessionId;
+    const ends = [];
+    t.hub.on('turn_end', s => ends.push(s.sessionId));
+    await c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'orchestrate' }] });
+    const ups = c.msgs.filter(m => m.op === 'update' && m.sessionId === sid).map(m => m.update);
+    assert.ok(!ups.some(u => (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') && (u.name === 'invoke_subagent' || u.toolCallId?.startsWith('call_orch_'))),
+      'raw invoke_subagent tool_call/update is replaced by synthetic subagent_update');
+    const sub1 = ups.filter(u => u.sessionUpdate === 'subagent_update' && u.sessionId === `agy-sub:${sid}:call_orch_1`);
+    assert.equal(sub1.length, 2, 'running on launch, then idle on turn end (no duplicate on tool_call_update completed)');
+    assert.deepEqual({ title: sub1[0].title, description: sub1[0].description, state: sub1[0].state },
+      { title: 'Feature Coder', description: 'DeepCoder', state: { state: 'running' } });
+    assert.deepEqual(sub1[1].state, { state: 'idle', stopReason: 'end_turn' });
+    const sub1Child = ups.filter(u => u._meta?.leash?.subagent === `agy-sub:${sid}:call_orch_1`);
+    assert.ok(sub1Child.some(u => u.sessionUpdate === 'user_message_chunk' && u.content?.text === 'Implement widget'), 'child prompt recorded');
+    assert.ok(sub1Child.some(u => u.sessionUpdate === 'config_option_update' && u.configOptions?.[0]?.currentValue === 'pro'), 'child model recorded');
+
+    const sub2 = ups.filter(u => u.sessionUpdate === 'subagent_update' && u.sessionId === `agy-sub:${sid}:call_orch_2`);
+    assert.equal(sub2.length, 2, 'running then failed');
+    assert.deepEqual(sub2[1].state, { state: 'idle', stopReason: 'error' });
+    const sub2Child = ups.filter(u => u._meta?.leash?.subagent === `agy-sub:${sid}:call_orch_2`);
+    assert.ok(!sub2Child.some(u => u.sessionUpdate === 'config_option_update'), 'inherit model omitted');
+    assert.ok(sub2Child.some(u => u.sessionUpdate === 'notice' && u.severity === 'error' && u.description === 'quota exceeded'), 'failure reason attached to child');
+
+    assert.deepEqual(ends, [sid], 'turn_end fired cleanly once synthetic subagents settled');
+    assert.deepEqual(t.hub.info().running, [], 'session is not stuck running');
+    const snap = await c.call('bridge/attach', { sessionId: sid });
+    assert.equal(snap.subagents, 0);
+    assert.equal(snap.running, false);
+
+    // 2. manage_subagents kill_all settles live synthetic subagents as cancelled before turn end
+    const ns2 = await c.call('session/new', { cwd: path.join(t.home, 'proj') });
+    await c.call('session/prompt', { sessionId: ns2.sessionId, prompt: [{ type: 'text', text: 'orchestrate killall' }] });
+    const ups2 = c.msgs.filter(m => m.op === 'update' && m.sessionId === ns2.sessionId).map(m => m.update);
+    const killed = ups2.filter(u => u.sessionUpdate === 'subagent_update' && u.sessionId === `agy-sub:${ns2.sessionId}:call_orch_1`);
+    assert.deepEqual(killed[killed.length - 1].state, { state: 'idle', stopReason: 'cancelled' });
+
+    // 3. Historical replay via session/load emits synthetic subagents directly as idle (never stuck running)
+    const hist = await c.call('bridge/attach', { sessionId: 'agy-sub-1' });
+    assert.equal(hist.subagents, 0);
+    const histUps = hist.events.map(e => e.update);
+    assert.ok(!histUps.some(u => u.sessionUpdate === 'tool_call' && u.name === 'invoke_subagent'));
+    const h1 = histUps.find(u => u.sessionUpdate === 'subagent_update' && u.sessionId === 'agy-sub:agy-sub-1:call_hist_1');
+    const h2 = histUps.find(u => u.sessionUpdate === 'subagent_update' && u.sessionId === 'agy-sub:agy-sub-1:call_hist_2');
+    assert.deepEqual({ title: h1.title, description: h1.description, state: h1.state },
+      { title: 'SFX Auditor', description: 'DeepInvestigator', state: { state: 'idle', stopReason: 'end_turn' } });
+    assert.deepEqual({ title: h2.title, description: h2.description, state: h2.state },
+      { title: 'Broken Worker', description: 'DeepCoder', state: { state: 'idle', stopReason: 'error' } });
+    assert.ok(histUps.some(u => u._meta?.leash?.subagent === 'agy-sub:agy-sub-1:call_hist_1' && u.sessionUpdate === 'user_message_chunk' && u.content?.text === 'Check all WAV files'));
+  } finally { c.close(); t.done(); }
+});
+
 test('defaultMode: agy sessions switch from default to auto on new and load, while honoring explicit user choices', async () => {
   const modeOf = r => r.configOptions?.find(o => o.id === 'mode')?.currentValue;
   const t = await setup({ defaultMode: 'auto', agentEnv: { ...process.env, MOCK_MODES: '1' } });
