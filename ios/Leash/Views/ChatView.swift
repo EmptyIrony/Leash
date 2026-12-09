@@ -179,6 +179,7 @@ struct ChatView: View {
                 }
             }
             .onChange(of: bottomTargetID) { _, id in
+                ScrollDebug.log("lastRow -> \(String(describing: id)) pinned=\(pinned) exact=\(lastExactAtEnd) userScrolling=\(userScrolling)")
                 guard id != nil, !store.loading, pinned, !userScrolling else { return }
                 scrollHelper.schedule(animated: false, target: { bottomTargetID }) { pinned && !userScrolling && !lastExactAtEnd }
             }
@@ -216,6 +217,16 @@ struct ChatView: View {
                     pinned = true
                 }
             }
+            #if DEBUG
+            // TEMP scroll diagnostics: raw geometry every change ([scrolldbg] in the console)
+            .onScrollGeometryChange(for: [CGFloat].self) { g in
+                [g.contentOffset.y, g.contentSize.height, g.containerSize.height, g.contentInsets.top, g.contentInsets.bottom]
+            } action: { _, v in
+                ScrollDebug.log("geo off=\(v[0]) content=\(v[1]) container=\(v[2]) insetTop=\(v[3]) insetBottom=\(v[4]) end=\(v[0] + v[3] + v[2] - v[1])")
+            }
+            .onChange(of: pinned) { _, p in ScrollDebug.log("pinned=\(p)") }
+            .onChange(of: initialPositioned) { _, p in ScrollDebug.log("initialPositioned=\(p)") }
+            #endif
             // floats over the transcript rather than sitting in the bar: in the bar it would raise the bottom inset
             // as it appears, moving the end out of reach of `atEnd` and keeping itself on screen at the bottom
             .overlay(alignment: .bottomTrailing) { jumpButton }
@@ -271,6 +282,7 @@ struct ChatView: View {
     /// row into view as they animate in; a scroll on top of that would chase a moving target and snap at the end.
     /// Sent from further up, one animated pass goes to the bottom.
     private func followSend(wasAtEnd: Bool) {
+        ScrollDebug.log("followSend wasAtEnd=\(wasAtEnd) pinned=\(pinned) exact=\(lastExactAtEnd) atEnd=\(lastAtEnd)")
         guard !wasAtEnd else { return }
         scrollToBottom(animated: true)
     }
@@ -1655,6 +1667,16 @@ enum ImageTools {
     }
 }
 
+/// TEMP scroll diagnostics; prints only in Debug builds.
+enum ScrollDebug {
+    static let start = Date()
+    static func log(_ message: @autoclosure () -> String) {
+        #if DEBUG
+        print(String(format: "[scrolldbg %.3f] ", Date().timeIntervalSince(start)) + message())
+        #endif
+    }
+}
+
 /// Coalesces programmatic scroll-to-bottom requests onto a post-layout main-actor tick so `onScrollGeometryChange`
 /// and animated `LazyVStack` updates never re-enter each other.
 @MainActor
@@ -1709,9 +1731,11 @@ fileprivate final class ScrollHelper {
             self.pendingOnFirstPass = nil
             self.task = nil
             guard let proxy = self.proxy, canScroll(), let id = target() else {
+                ScrollDebug.log("helper skipped (canScroll or no target)")
                 onFirst?()
                 return
             }
+            ScrollDebug.log("helper scrollTo \(id) animated=\(useAnimation) settle=\(doSettle)")
             self.lastAutoScrollAt = Date()
             if useAnimation {
                 self.animatingUntil = Date().addingTimeInterval(0.38)
@@ -1739,6 +1763,7 @@ fileprivate final class ScrollHelper {
                             return
                         }
                         self.lastAutoScrollAt = Date()
+                        ScrollDebug.log("helper settle scrollTo \(id) after \(delay)ms")
                         var t = Transaction()
                         t.disablesAnimations = true
                         withTransaction(t) {
