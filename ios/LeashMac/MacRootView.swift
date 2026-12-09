@@ -20,11 +20,10 @@ struct MacRootView: View {
             NavigationStack(path: $path) { detail }
         }
         .sheet(isPresented: $navigation.showNew) {
-            NewSessionView { id in
+            MacNewSessionSheet { id in
                 navigation.showNew = false
                 navigation.selection = id
             }
-            .sheetDetents([.medium, .large])
         }
         .onChange(of: showSettings) { _, show in
             guard show else { return }

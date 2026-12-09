@@ -854,6 +854,16 @@
         }
       }
     },
+    "⌘R to refresh" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘R 刷新额度"
+          }
+        }
+      }
+    },
     "1 file" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1588,6 +1598,16 @@
         }
       }
     },
+    "Browse Folders…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "浏览文件夹…"
+          }
+        }
+      }
+    },
     "Browse for a folder" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1604,6 +1624,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "浏览 Bridge…"
+          }
+        }
+      }
+    },
+    "Browse…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "浏览…"
           }
         }
       }
@@ -1768,6 +1798,16 @@
         }
       }
     },
+    "Choose Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择文件夹"
+          }
+        }
+      }
+    },
     "Choose…" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1835,6 +1875,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "剪贴板里没有 leash:// 链接"
+          }
+        }
+      }
+    },
+    "Close" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
           }
         }
       }
@@ -2403,6 +2453,16 @@
         }
       }
     },
+    "Double-click a folder or press Return" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双击文件夹或按 Return 立即开始"
+          }
+        }
+      }
+    },
     "Draft: %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2746,6 +2806,16 @@
         }
       }
     },
+    "Filter folders…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "筛选文件夹…"
+          }
+        }
+      }
+    },
     "Filtered: %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2865,6 +2935,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "完全访问"
+          }
+        }
+      }
+    },
+    "Full capacity" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "满额可用"
           }
         }
       }
@@ -4072,12 +4152,42 @@
         }
       }
     },
+    "No matching folders" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有匹配的文件夹"
+          }
+        }
+      }
+    },
     "No output" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "无输出"
+          }
+        }
+      }
+    },
+    "No quota data" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无额度数据"
+          }
+        }
+      }
+    },
+    "No recent folders" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无最近使用的文件夹"
           }
         }
       }
@@ -4489,6 +4599,16 @@
         }
       }
     },
+    "Parent Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上级文件夹"
+          }
+        }
+      }
+    },
     "Participated" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -4597,6 +4717,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "照片图库"
+          }
+        }
+      }
+    },
+    "Pick an agent and a working folder to start a standalone session" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择 Agent 和工作目录以开始独立会话"
           }
         }
       }
@@ -4797,6 +4927,16 @@
         }
       }
     },
+    "Ready" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "就绪"
+          }
+        }
+      }
+    },
     "Recent folders" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4837,6 +4977,26 @@
         }
       }
     },
+    "Refresh %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷新 %@"
+          }
+        }
+      }
+    },
+    "Refreshing…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在刷新…"
+          }
+        }
+      }
+    },
     "Release to hand over" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4864,6 +5024,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新加载"
+          }
+        }
+      }
+    },
+    "Remaining capacity and reset windows across agents" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "各 Agent 的剩余配额与重置时间"
           }
         }
       }
@@ -4965,6 +5135,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请求"
+          }
+        }
+      }
+    },
+    "Resets %@ · %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 重置 · %2$@"
           }
         }
       }
@@ -5719,6 +5899,16 @@
         }
       }
     },
+    "Start Conversation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始对话"
+          }
+        }
+      }
+    },
     "Start conversation here" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5765,6 +5955,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "由定时任务发起"
+          }
+        }
+      }
+    },
+    "Starting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启动中"
           }
         }
       }
@@ -6434,6 +6634,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将此会话转为协作线程并交接给其他 Agent"
+          }
+        }
+      }
+    },
+    "Type a path above or browse folders on %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可在上方输入路径，或浏览 %@ 上的文件夹。"
           }
         }
       }
