@@ -19,6 +19,7 @@ pub mod jev;
 pub mod operate;
 pub mod phone;
 pub mod ext;
+pub mod notify;
 #[cfg(test)]
 pub mod golden;
 fn main() {}
