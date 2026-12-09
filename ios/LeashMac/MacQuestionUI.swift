@@ -340,14 +340,17 @@ struct MacQuestionSheet: View {
         let cards = spec.questions.reduce(CGFloat(0)) { sum, q in
             var h: CGFloat = 28 + 20   // padding, title row
             if let d = prompt(for: q) {
-                let lines = CGFloat(d.count / 70 + 1)
+                let lines = Self.estimatedLines(d, unitsPerLine: 74)
                 h += 10 + lines * 19
             }
             switch q.kind {
             case .single(let c), .multi(let c):
                 let rows: CGFloat = c.reduce(CGFloat(0)) { total, choice in
-                    let tall = !(choice.detail ?? "").isEmpty
-                    return total + (tall ? 54 : 36)
+                    if let detail = choice.detail, !detail.isEmpty {
+                        let dLines = Self.estimatedLines(detail, unitsPerLine: 72)
+                        return total + 38 + dLines * 16
+                    }
+                    return total + 36
                 }
                 let gaps = CGFloat(max(0, c.count - 1)) * 6
                 h += 10 + rows + gaps
@@ -361,10 +364,19 @@ struct MacQuestionSheet: View {
         let gaps = CGFloat(max(0, spec.questions.count - 1)) * 12
         var context: CGFloat = 0
         if let msg = contextMessage {
-            let lines = CGFloat(msg.count / 75 + 1)
+            let lines = Self.estimatedLines(msg, unitsPerLine: 78)
             context = 30 + lines * 17
         }
         return cards + gaps + context + 20
+    }
+
+    /// Approximate wrapped line count; wide/CJK characters count as two Latin units.
+    private static func estimatedLines(_ text: String, unitsPerLine: Int) -> CGFloat {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { sum, line in
+            let units = line.unicodeScalars.reduce(0) { $0 + ($1.value > 0x2E7F ? 2 : 1) }
+            return sum + max(1, (units + unitsPerLine - 1) / unitsPerLine)
+        }
+        return CGFloat(max(1, lines))
     }
 
     // MARK: Header
@@ -491,6 +503,8 @@ struct MacQuestionSheet: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .macSheetSunken(stroke: focused ? Theme.accent.opacity(0.65) : Theme.hairline)
+                .contentShape(Rectangle())
+                .onTapGesture { focusedField = q.name }
                 .animation(Motion.quick, value: focused)
         case .number:
             let focused = focusedField == q.name
@@ -502,6 +516,8 @@ struct MacQuestionSheet: View {
                 .padding(.horizontal, 10)
                 .frame(height: 32)
                 .macSheetSunken(stroke: focused ? Theme.accent.opacity(0.65) : Theme.hairline)
+                .contentShape(Rectangle())
+                .onTapGesture { focusedField = q.name }
                 .animation(Motion.quick, value: focused)
         case .bool:
             EmptyView()   // the switch sits in the card's title row
@@ -540,6 +556,8 @@ struct MacQuestionSheet: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .macSheetSunken(stroke: focused || has ? Theme.accent.opacity(0.65) : Theme.hairline)
+        .contentShape(Rectangle())
+        .onTapGesture { focusedField = c.name }
         .animation(Motion.quick, value: focused)
     }
 

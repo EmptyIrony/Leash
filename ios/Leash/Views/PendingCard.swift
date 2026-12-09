@@ -376,7 +376,7 @@ final class ElicitationAnswers {
 
     /// Something would be sent: an answer, a field's default, or only switches (off is an answer too).
     func canSubmit(_ spec: ElicitationSpec) -> Bool {
-        if hasAnswer { return true }
+        if answeredCount(in: spec) > 0 { return true }
         if spec.fields.contains(where: { !($0.defaultValue?.isNull ?? true) }) { return true }
         return !spec.questions.isEmpty && spec.questions.allSatisfy { if case .bool = $0.kind { return true }; return false }
     }
