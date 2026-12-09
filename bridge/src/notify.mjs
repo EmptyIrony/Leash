@@ -111,6 +111,12 @@ export class BarkNotifier {
     return t;
   }
 
+  /** Who is connected, for the log line of a push: "mac#3 background, ios#4 on screen". */
+  #clientsText() {
+    const all = [...(this.clients() ?? [])];
+    return all.length ? all.map(c => (c.name ?? 'client') + '#' + (c.id ?? '?') + ' ' + (c.background ? 'background' : 'on screen') + (c.desk ? ' desk' : '')).join(', ') : 'none';
+  }
+
   /** A Leash still connected from the background (kept running for its Live Activity). */
   #inBackground() {
     for (const c of this.clients() ?? []) if (c.background) return true;
@@ -122,13 +128,18 @@ export class BarkNotifier {
    * quiet (the app was backgrounded right before the event). A Leash running in the background gets a short grace
    * instead: it may alert about the event itself (bridge/noticed). still() can veto a late send.
    */
-  #whenAway(send, still = () => true) {
+  #whenAway(send, still = () => true, what = 'push') {
     const t = Date.now();
-    if (this.s.always) { send(); return; }
+    if (this.s.always) { send(); this.log('bark: ' + what + ' pushed (when: always)'); return; }
     const onScreen = this.#lastSeen() >= t - this.awayMs;
-    if (!onScreen && !this.#inBackground()) { send(); return; }
+    if (!onScreen && !this.#inBackground()) { send(); this.log('bark: ' + what + ' pushed (no Leash connected on screen or in the background)'); return; }
     const timer = setTimeout(() => {
-      try { if (this.#lastSeen() <= t && still()) send(); } catch (e) { this.log('bark: ' + e.message); }
+      try {
+        if (this.#lastSeen() <= t && still()) {
+          send();
+          this.log('bark: ' + what + ' pushed (' + (onScreen ? 'the Leash on screen went quiet' : 'no Leash in the background alerted about it (bridge/noticed)') + '; clients: ' + this.#clientsText() + ')');
+        }
+      } catch (e) { this.log('bark: ' + e.message); }
     }, onScreen ? this.awayMs : this.graceMs);
     timer.unref?.();
   }
@@ -149,7 +160,7 @@ export class BarkNotifier {
     }
     // still waiting, and the phone did not alert about it itself (bridge/noticed)
     const still = () => { const m = hub.pending; if (!m?.get) return true; const q = m.get(p.key); return !!q && !q.noticedAt; };
-    this.#whenAway(() => { this.push({ title, body, level: 'timeSensitive', group: label, url: this.#link(hub, p.sessionId) }); }, still);
+    this.#whenAway(() => { this.push({ title, body, level: 'timeSensitive', group: label, url: this.#link(hub, p.sessionId) }); }, still, label + ' request');
   }
 
   /** leash://session?id=…&agent=… for a push about one conversation (only when titles may be pushed). */
@@ -177,7 +188,7 @@ export class BarkNotifier {
         const body = [name, extra, took].filter(Boolean).join(' · ') || t.open;
         // not continued meanwhile, and the phone did not post this turn end itself
         const still = () => !s.running && !(s.endNoticedAt >= (s.turnEndedAt ?? 0));
-        this.#whenAway(() => { this.push({ title, body, level: 'active', group: label, url: this.#link(hub, s.sessionId) }); }, still);
+        this.#whenAway(() => { this.push({ title, body, level: 'active', group: label, url: this.#link(hub, s.sessionId) }); }, still, label + ' turn end');
       } catch (e) { this.log('bark: ' + e.message); }
     }, 0);
     timer.unref?.();

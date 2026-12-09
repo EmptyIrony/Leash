@@ -11,6 +11,13 @@ function tokenOk(given, expected) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+/** A client's presence message, for the log: on screen or not, and for a Mac whether someone is at it (and why not). */
+function presenceText(m) {
+  let s = m.visible === false ? 'not on screen' : 'on screen';
+  if (typeof m.desk === 'boolean') s += m.desk ? ', someone at the Mac' : ', nobody at the Mac' + (typeof m.why === 'string' ? ' (' + m.why.slice(0, 40) + ')' : '');
+  return s;
+}
+
 export function createServer({ hub, token, log = console.log }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 48 * 1024 * 1024, perMessageDeflate: { threshold: 4096 } });
   const servers = new Map(); // host -> http.Server
@@ -67,6 +74,8 @@ export function createServer({ hub, token, log = console.log }) {
       let m;
       try { m = JSON.parse(String(data)); } catch { seen(); send({ op: 'error', message: 'invalid json' }); return; }
       if (m.op === 'presence') {
+        const said = presenceText(m);
+        if (said !== client.presenceText) { client.presenceText = said; log(`client #${client.id} (${name}): ${said}`); }
         client.background = m.visible === false;
         client.lastSeen = client.background ? 0 : Date.now();
         // a Mac says whether someone is at it (unlocked, and it can alert): it takes the alerts, and the phones' own

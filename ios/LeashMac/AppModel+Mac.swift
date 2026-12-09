@@ -12,10 +12,12 @@ extension AppModel {
         sceneActive = active
         // The bridge holds Bark pushes to the phone back only for a client that is on screen. A Mac counts while
         // someone is at it (unlocked); locked with Leash in front, it must not keep the phone quiet.
-        let present = Platform.userIsPresent
+        let away = DeskPresence.shared.reasonAway
+        let present = away == nil
         link.visible = active && present
         // Someone is at this Mac and it can show alerts (or the chat is in front): the phone's own Leash holds back.
         link.desk = present && (active || notifier.canAlert)
+        link.deskWhy = away ?? (active || notifier.canAlert ? nil : "notifications off")
         guard active, !wasActive else { return }
         foreground()
         notifier.refresh()

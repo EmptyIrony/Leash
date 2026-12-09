@@ -42,6 +42,8 @@ final class BridgeConnection: NSObject {
     var visible = false { didSet { if visible != oldValue { sendPresence() } } }
     /// Mac only: someone is at it and it alerts, so the phones' Leash holds its own notifications back (nil: an iPhone).
     var desk: Bool? { didSet { if desk != oldValue { sendPresence() } } }
+    /// Mac only: why it doesn't count as attended (locked, display asleep, no notification permission…), for the bridge's log.
+    var deskWhy: String? { didSet { if deskWhy != oldValue { sendPresence() } } }
     private var task: URLSessionWebSocketTask?
     private lazy var urlSession = URLSession(configuration: {
         let c = URLSessionConfiguration.default
@@ -115,7 +117,11 @@ final class BridgeConnection: NSObject {
     private func openSocket(_ url: URL, token: String, gen: Int) {
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        #if os(iOS)
         req.setValue("ios", forHTTPHeaderField: "X-Leash-Client")
+        #else
+        req.setValue("mac", forHTTPHeaderField: "X-Leash-Client")
+        #endif
         req.timeoutInterval = 300
         let t = urlSession.webSocketTask(with: req)
         t.maximumMessageSize = 64 * 1024 * 1024
@@ -247,6 +253,7 @@ final class BridgeConnection: NSObject {
         guard state == .connected else { return }
         var m: [String: JSON] = ["op": "presence", "visible": .bool(visible)]
         if let desk { m["desk"] = .bool(desk) }
+        if let deskWhy { m["why"] = .string(deskWhy) }
         try? sendRaw(.object(m))
     }
 

@@ -5,43 +5,52 @@ import CoreGraphics
 /// this login is the one on the console (not switched away from). Otherwise the alerts go to the phone: its own Leash,
 /// or Bark through the bridge. Idle input doesn't count: someone reading a long reply is still there.
 ///
-/// The session dictionary is read on every check (the presence clock asks every 15 s). The lock, sleep and screen
-/// saver notifications only make a change take effect at once; the lock ones are not documented API, so if one never
-/// arrives the clock still catches it.
+/// Every check asks the system as it is now (the presence clock asks every 15 s), so a missed notification can't leave
+/// it stuck on "away". The lock, sleep and screen saver notifications only make a change take effect at once.
 @MainActor
 final class DeskPresence {
     static let shared = DeskPresence()
 
-    private var locked = false
-    private var screensAsleep = false
-    private var screenSaver = false
     private var started = false
 
-    var isPresent: Bool {
+    var isPresent: Bool { reasonAway == nil }
+
+    /// Why nobody counts as here (nil: someone is), for the bridge's log and Settings.
+    var reasonAway: String? {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        let isLocked = session?["CGSSessionScreenIsLocked"] as? Bool ?? locked
-        let onConsole = session?[kCGSessionOnConsoleKey] as? Bool ?? true
-        return !isLocked && onConsole && !screensAsleep && !screenSaver
+        // the lock key is only in the dictionary while locked
+        if session?["CGSSessionScreenIsLocked"] as? Bool == true { return "locked" }
+        if session?[kCGSessionOnConsoleKey] as? Bool == false { return "another user" }
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return "display asleep" }
+        if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == "com.apple.ScreenSaver.Engine" }) {
+            return "screen saver"
+        }
+        return nil
     }
 
     /// Hear about the screen locking, sleeping or switching users; `changed` runs after each.
     func start(changed: @escaping @MainActor () -> Void) {
         guard !started else { return }
         started = true
-        let workspace = NSWorkspace.shared.notificationCenter
-        let distributed = DistributedNotificationCenter.default()
-        func on(_ center: NotificationCenter, _ name: Notification.Name, _ apply: @escaping @MainActor (DeskPresence) -> Void) {
+        let names: [(NotificationCenter, Notification.Name)] = [
+            (DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked")),
+            (DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsUnlocked")),
+            (DistributedNotificationCenter.default(), Notification.Name("com.apple.screensaver.didstart")),
+            (DistributedNotificationCenter.default(), Notification.Name("com.apple.screensaver.didstop")),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.screensDidSleepNotification),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.screensDidWakeNotification),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidResignActiveNotification),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidBecomeActiveNotification),
+        ]
+        for (center, name) in names {
             center.addObserver(forName: name, object: nil, queue: .main) { _ in
-                Task { @MainActor in apply(DeskPresence.shared); changed() }
+                // the session dictionary can lag the notification by a moment: look again shortly after
+                Task { @MainActor in
+                    changed()
+                    try? await Task.sleep(for: .seconds(1))
+                    changed()
+                }
             }
         }
-        on(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.locked = true }
-        on(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.locked = false }
-        on(distributed, Notification.Name("com.apple.screensaver.didstart")) { $0.screenSaver = true }
-        on(distributed, Notification.Name("com.apple.screensaver.didstop")) { $0.screenSaver = false }
-        on(workspace, NSWorkspace.screensDidSleepNotification) { $0.screensAsleep = true }
-        on(workspace, NSWorkspace.screensDidWakeNotification) { $0.screensAsleep = false }
-        on(workspace, NSWorkspace.sessionDidResignActiveNotification) { _ in }
-        on(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { _ in }
     }
 }
