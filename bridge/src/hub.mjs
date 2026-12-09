@@ -1170,11 +1170,14 @@ export class Hub extends EventEmitter {
 
   async attach(client, { sessionId, cwd, epoch, sinceSeq = 0 }) {
     if (!sessionId) throw new RpcError(-32602, 'sessionId required');
+    const dbgIn = Date.now();   // TEMP [scrolldbg]
     // loading a copy (or sending) waits for a fresh check; one still open is shown on a recent one, then checked again
     const warm = !!this.sessions.get(sessionId)?.loaded;
     const lk = await this.checkLock(sessionId, warm ? { maxAgeMs: this.lockReuseMs } : {});
+    const dbgLock = Date.now();   // TEMP [scrolldbg]
     const wasLoaded = !!this.sessions.get(sessionId)?.loaded;
     const s = await this.ensureLoaded(sessionId, cwd);
+    const dbgLoad = Date.now();   // TEMP [scrolldbg]
     // with ownWrites the load itself may bump "touched": take the baseline after it (local clock, small slack)
     if (!wasLoaded) s.extBaseline = lk ? (lk.ownWrites ? Date.now() + 3000 : lk.now) : null;
     const firstSeq = s.events.length ? s.events[0].seq : s.seq + 1;
@@ -1197,6 +1200,7 @@ export class Hub extends EventEmitter {
       configOptions: s.configOptions, modes: s.modes, title: s.title, autoApprove: s.autoApprove, phoneUse: this.phone.has(sessionId), extensions: this.extensions?.names(this.id, sessionId) ?? [], queue: this.queueSummary(s),
       availableCommands: s.commands ?? null,
       pending: [...this.pending.values()].filter(p => p.sessionId === sessionId).map(p => this.pendingMsg(p)),
+      _dbg: { hubIn: dbgIn, lock: dbgLock - dbgIn, load: dbgLoad - dbgLock, events: events.length, hubOut: Date.now() },   // TEMP [scrolldbg]
     };
   }
 

@@ -166,6 +166,7 @@ final class BridgeConnection: NSObject {
 
     private func receive(_ t: URLSessionWebSocketTask, gen: Int) {
         t.receive { [weak self] result in
+            let arrived = Date()   // TEMP [scrolldbg]
             Task { @MainActor in
                 guard let self, gen == self.generation else { return }
                 switch result {
@@ -176,7 +177,13 @@ final class BridgeConnection: NSObject {
                     case .string(let s): data = s.data(using: .utf8)
                     @unknown default: data = nil
                     }
-                    if let data, let json = try? JSON.decode(data) { self.handle(json) }
+                    let hop = Date()   // TEMP [scrolldbg]
+                    if let data, let json = try? JSON.decode(data) {
+                        if json["op"]?.string == "result" {   // TEMP [scrolldbg]
+                            ScrollDebug.log("link result #\(json["id"]?.int ?? -1) \(data.count) B: wait for main \(Int(hop.timeIntervalSince(arrived) * 1000)) ms, decode \(Int(Date().timeIntervalSince(hop) * 1000)) ms")
+                        }
+                        self.handle(json)
+                    }
                     self.receive(t, gen: gen)
                 case .failure(let error):
                     self.handleFailure(t, error: error, gen: gen)

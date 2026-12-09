@@ -637,7 +637,9 @@ final class AppModel {
             var params: [String: JSON] = ["sessionId": .string(s.sessionId), "sinceSeq": JSON(s.lastSeq), "agent": .string(s.agent)]
             if let e = s.epoch { params["epoch"] = .string(e) }
             if let c = s.cwd { params["cwd"] = .string(c) }
+            let dbgSent = Date().timeIntervalSince1970 * 1000   // TEMP [scrolldbg]
             let r = try await link.call("bridge/attach", .object(params), timeout: 120)
+            let dbgBack = Date().timeIntervalSince1970 * 1000   // TEMP [scrolldbg]
             let events = r["events"]?.array ?? []
             // a replay or catch-up lands in one frame: implicit animations (live step list, rows) stay out of it
             var replay = Transaction()
@@ -648,6 +650,12 @@ final class AppModel {
                 } else {
                     for e in events { s.ingest(seq: e["seq"]?.int ?? 0, update: e["update"] ?? .null) }   // catch-up: not live
                 }
+            }
+            // TEMP [scrolldbg]: where an attach spends its time (bridge and app share this Mac's clock)
+            if let d = r["_dbg"] {
+                let num = { (k: String) in d[k]?.double ?? 0 }
+                let applied = Date().timeIntervalSince1970 * 1000
+                ScrollDebug.log("attach \(s.sessionId.prefix(8)) split: out=\(Int(num("recv") - dbgSent)) router=\(Int(num("hubIn") - num("recv"))) lock=\(Int(num("lock"))) load=\(Int(num("load"))) build=\(Int(num("hubOut") - num("hubIn") - num("lock") - num("load"))) reply=\(Int(num("sent") - num("hubOut"))) back=\(Int(dbgBack - num("sent"))) apply=\(Int(applied - dbgBack)) events=\(Int(num("events"))) reset=\(r["reset"]?.bool == true)")
             }
             s.epoch = r["epoch"]?.string
             s.lastSeq = r["lastSeq"]?.int ?? s.lastSeq

@@ -71,6 +71,7 @@ export function createServer({ hub, token, log = console.log }) {
     }, 25000);
 
     ws.on('message', async data => {
+      const recvAt = Date.now();   // TEMP [scrolldbg]
       let m;
       try { m = JSON.parse(String(data)); } catch { seen(); send({ op: 'error', message: 'invalid json' }); return; }
       if (m.op === 'presence') {
@@ -97,6 +98,7 @@ export function createServer({ hub, token, log = console.log }) {
       if (m.op === 'call') {
         try {
           const result = await hub.handleCall(client, String(m.method || ''), m.params ?? {});
+          if (result?._dbg) Object.assign(result._dbg, { recv: recvAt, sent: Date.now() });   // TEMP [scrolldbg]
           send({ op: 'result', id: m.id, result: result ?? null });
         } catch (e) {
           send({ op: 'result', id: m.id, error: errJson(e) });
