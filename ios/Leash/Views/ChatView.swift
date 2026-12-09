@@ -116,6 +116,9 @@ struct ChatView: View {
     // `LazyVStack` height estimation, and growth (streaming, a tray appearing, the keyboard) keeps the end in view
     // only while pinned. All programmatic scrolling is coalesced asynchronously outside `onScrollGeometryChange` and
     // layout mutations so `LazyVStack` height estimation never re-enters into a layout/scroll loop.
+    // While pinned, size changes anchor at the bottom: a row appearing at the end (the sent bubble, "Thinking…") or a
+    // lazy row above re-measuring keeps the end where it is in the same layout pass, instead of the view shifting
+    // with the top offset and a scheduled jump pulling it back down a moment later.
     private var scrollArea: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -132,6 +135,7 @@ struct ChatView: View {
             .environment(\.embedAgent, store.agent)
             .environment(\.transcriptSession, store.sessionId)
             .defaultScrollAnchor(.top, for: .alignment)
+            .defaultScrollAnchor(pinned ? UnitPoint.bottom : UnitPoint.top, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
             #if os(macOS)
             // under a window's title bar the soft edge lets the transcript ghost behind the title
@@ -256,6 +260,14 @@ struct ChatView: View {
     private func jumpToBottom() {
         pinned = true
         initialPositioned = true
+        scrollToBottom(animated: true)
+    }
+
+    /// After a send. Already flush with the end, the bottom `sizeChanges` anchor carries the bubble and the turn's live
+    /// row into view as they animate in; a scroll on top of that would chase a moving target and snap at the end.
+    /// Sent from further up, one animated pass goes to the bottom.
+    private func followSend(wasAtEnd: Bool) {
+        guard !wasAtEnd else { return }
         scrollToBottom(animated: true)
     }
 
@@ -1103,22 +1115,24 @@ struct ChatView: View {
     private func interruptAndSend() {
         guard canSend, !isShell, !isBtw else { return }
         clearComposerError()
+        let wasAtEnd = pinned && lastExactAtEnd
         withAnimation(Motion.layout) {
             sendDraft(interrupt: store.running)
             pinned = true
         }
-        if files.isEmpty { scrollToBottom(animated: true) }
+        if files.isEmpty { followSend(wasAtEnd: wasAtEnd) }
         stopTick += 1
     }
 
     private func sendQueuedNow() {
         clearComposerError()
         let interrupting = store.running
+        let wasAtEnd = pinned && lastExactAtEnd
         withAnimation(Motion.layout) {
             model.sendQueued(store)
             pinned = true
         }
-        scrollToBottom(animated: true)
+        followSend(wasAtEnd: wasAtEnd)
         if interrupting { stopTick += 1 } else { sendTick += 1 }
     }
 
@@ -1132,6 +1146,7 @@ struct ChatView: View {
             sendTick += 1
             return
         }
+        let wasAtEnd = pinned && lastExactAtEnd
         withAnimation(Motion.layout) {
             if isShell {
                 model.runShell(store, command: shellCommand)
@@ -1141,7 +1156,7 @@ struct ChatView: View {
             }
             pinned = true
         }
-        if isShell || files.isEmpty { scrollToBottom(animated: true) }
+        if isShell || files.isEmpty { followSend(wasAtEnd: wasAtEnd) }
         sendTick += 1
     }
 
@@ -1173,7 +1188,7 @@ struct ChatView: View {
                     if images == imgs { images = [] }
                     files.removeAll { f in picked.contains { $0.id == f.id } }
                 }
-                if pinned { scrollToBottom(animated: true) }
+                if pinned { followSend(wasAtEnd: lastExactAtEnd) }
             } catch {
                 store.composerError = error.localizedDescription
                 uploadError = store.composerError
