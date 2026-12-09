@@ -1,0 +1,477 @@
+import AppKit
+import SwiftUI
+
+/// The Mac transcript: an `NSTableView` whose rows host the shared SwiftUI row views (ChatView's `transcriptRow`).
+///
+/// Why not `ScrollView` + `LazyVStack` here: a lazy stack lays a row out at an estimated height and measures it a
+/// pass later. Measured on the Mac (2026-12-09), a row appended at the end (the sent bubble, "Thinking…") first grew
+/// the content by ~140 pt and then shrank it by ~80 pt, so the follow scroll stepped back mid-flight; a turn folding
+/// its live rows left the scroll past the end, blank until touched. Here every row's height is measured before the
+/// table uses it, a height change above the viewport is offset in the same pass, and following the end is an animated
+/// clip-view scroll that nothing re-targets behind its back.
+struct MacTranscriptList: NSViewRepresentable {
+    /// One per row, in order; a row keeps its id while its content changes.
+    var ids: [AnyHashable]
+    /// The SwiftUI view for the row at an index of `ids`, padded and width-limited as it sits in the list.
+    var content: (Int) -> AnyView
+    /// Following the newest output. The list owns it (set from where the user scrolls) and reports it here; the host
+    /// asks for the end with `scrollToEndTick`.
+    @Binding var pinned: Bool
+    /// Bumped by the host for an animated scroll to the end that also re-pins (send, the jump button).
+    var scrollToEndTick: Int
+    /// Room under the title bar and above the composer bar: rows scroll beneath both.
+    var insets: EdgeInsets
+
+    func makeCoordinator() -> MacTranscriptCoordinator { MacTranscriptCoordinator() }
+
+    func makeNSView(context: Context) -> TranscriptScrollView {
+        context.coordinator.build()
+    }
+
+    func updateNSView(_ view: TranscriptScrollView, context: Context) {
+        let c = context.coordinator
+        let binding = $pinned
+        c.publishPinned = { value in
+            guard binding.wrappedValue != value else { return }
+            DispatchQueue.main.async { binding.wrappedValue = value }
+        }
+        c.environment = context.environment
+        c.content = content
+        c.apply(insets: insets)
+        c.update(ids: ids)
+        if let last = c.lastTick, last != scrollToEndTick { c.followEnd() }
+        c.lastTick = scrollToEndTick
+    }
+
+    static func dismantleNSView(_ view: TranscriptScrollView, coordinator: MacTranscriptCoordinator) {
+        coordinator.teardown()
+    }
+}
+
+/// The scroll view, reporting what the coordinator needs to tell a person's scrolling from its own.
+final class TranscriptScrollView: NSScrollView {
+    var onWillUserScroll: (() -> Void)?
+    var onDidUserScroll: (() -> Void)?
+    var onLayout: (() -> Void)?
+    var onEndLiveResize: (() -> Void)?
+
+    override func scrollWheel(with event: NSEvent) {
+        onWillUserScroll?()
+        super.scrollWheel(with: event)
+        onDidUserScroll?()
+    }
+
+    override func layout() {
+        super.layout()
+        onLayout?()
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        onEndLiveResize?()
+    }
+}
+
+/// A table cell hosting one row's SwiftUI view.
+final class TranscriptHostCell: NSView {
+    let host = NSHostingView(rootView: AnyView(EmptyView()))
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+        // the table sets the cell's height from the measured row; the hosted view neither sizes the cell nor takes the
+        // window's safe area (title bar, composer bar) as padding of its own
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        host.autoresizingMask = [.width, .height]
+        host.frame = bounds
+        addSubview(host)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func show(_ view: AnyView) { host.rootView = view }
+}
+
+@MainActor
+final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    var environment = EnvironmentValues()
+    var content: (Int) -> AnyView = { _ in AnyView(EmptyView()) }
+    var publishPinned: (Bool) -> Void = { _ in }
+    var lastTick: Int?
+
+    private weak var scrollView: TranscriptScrollView?
+    private weak var tableView: NSTableView?
+    private static let cellID = NSUserInterfaceItemIdentifier("transcriptRow")
+
+    private var ids: [AnyHashable] = []
+    private var indexOf: [AnyHashable: Int] = [:]
+    /// Measured heights at `measuredWidth`, by row id.
+    private var heights: [AnyHashable: CGFloat] = [:]
+    private var measuredWidth: CGFloat = 0
+    private var lastClipHeight: CGFloat = 0
+    private let sizer = NSHostingController(rootView: AnyView(EmptyView()))
+
+    private(set) var pinned = true
+    /// The first scroll to the end has happened (needs a laid-out, sized scroll view).
+    private var positioned = false
+    /// An animated scroll of ours is running: bounds changes until then aren't the person scrolling.
+    private var animatingUntil = Date.distantPast
+    private var pendingHeights: [AnyHashable: CGFloat] = [:]
+    private var heightFlushScheduled = false
+    private var remeasureScheduled = false
+
+    /// Distance from the end within which a person's scroll re-pins (as the SwiftUI transcript does).
+    private static let repinDistance: CGFloat = 32
+
+    // MARK: building
+
+    func build() -> TranscriptScrollView {
+        let scroll = TranscriptScrollView()
+        scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.horizontalScrollElasticity = .none
+        scroll.automaticallyAdjustsContentInsets = false
+
+        let table = NSTableView()
+        table.style = .plain
+        table.headerView = nil
+        table.backgroundColor = .clear
+        table.gridStyleMask = []
+        table.intercellSpacing = .zero
+        table.selectionHighlightStyle = .none
+        table.allowsColumnResizing = false
+        table.allowsColumnReordering = false
+        table.allowsEmptySelection = true
+        table.usesAutomaticRowHeights = false
+        table.rowSizeStyle = .custom
+        table.focusRingType = .none
+        table.refusesFirstResponder = true
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("row"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.dataSource = self
+        table.delegate = self
+        scroll.documentView = table
+
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged(_:)),
+                                               name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(liveScrolled(_:)),
+                                               name: NSScrollView.didLiveScrollNotification, object: scroll)
+        scroll.onWillUserScroll = { [weak self] in self?.userWillScroll() }
+        scroll.onDidUserScroll = { [weak self] in self?.userDidScroll() }
+        scroll.onLayout = { [weak self] in self?.layoutChanged() }
+        scroll.onEndLiveResize = { [weak self] in self?.remeasureAll() }
+
+        scrollView = scroll
+        tableView = table
+        return scroll
+    }
+
+    func teardown() {
+        NotificationCenter.default.removeObserver(self)
+        scrollView?.onWillUserScroll = nil
+        scrollView?.onDidUserScroll = nil
+        scrollView?.onLayout = nil
+        scrollView?.onEndLiveResize = nil
+    }
+
+    // MARK: rows
+
+    /// The row view as a cell shows it (`reporting`: its height changes come back here) or as the sizer measures it.
+    private func rowView(_ index: Int, reporting: Bool) -> AnyView {
+        let id = ids[index]
+        let base = content(index)
+            .fixedSize(horizontal: false, vertical: true)
+            .id(id)   // a reused cell must not carry one row's @State into another
+        if reporting {
+            return AnyView(
+                base
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] h in
+                        self?.reportHeight(h, for: id)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .environment(\.self, environment)
+            )
+        }
+        return AnyView(base.frame(maxWidth: .infinity, alignment: .top).environment(\.self, environment))
+    }
+
+    private var width: CGFloat { scrollView?.contentView.bounds.width ?? 0 }
+
+    private func measure(_ index: Int) -> CGFloat {
+        sizer.rootView = rowView(index, reporting: false)
+        let size = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        return max(1, ceil(size.height))
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { ids.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard row < ids.count else { return 1 }
+        let id = ids[row]
+        if let h = heights[id] { return h }
+        // not sized yet: a placeholder, measured for real once the first layout gives a width (layoutChanged)
+        guard width > 0 else { return 44 }
+        let h = measure(row)
+        heights[id] = h
+        return h
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard row < ids.count else { return nil }
+        let cell = (tableView.makeView(withIdentifier: Self.cellID, owner: nil) as? TranscriptHostCell)
+            ?? TranscriptHostCell(identifier: Self.cellID)
+        cell.show(rowView(row, reporting: true))
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+    /// New ids from the host: inserts and removes rows in place, then refreshes what is on screen.
+    func update(ids new: [AnyHashable]) {
+        guard let table = tableView else { ids = new; return }
+        guard new != ids else { refreshVisible(); return }
+        let old = ids
+        let anchor = pinned ? nil : captureAnchor()
+        ids = new
+        indexOf = [:]
+        for (i, id) in new.enumerated() { indexOf[id] = i }
+        let live = Set(new)
+        heights = heights.filter { live.contains($0.key) }
+
+        var removed = IndexSet(), inserted = IndexSet()
+        for change in new.difference(from: old) {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): inserted.insert(offset)
+            }
+        }
+        let appendedAtEnd = removed.isEmpty && inserted.first == old.count
+        // the first rows, or another conversation in the same view: start over at its end
+        let fresh = old.isEmpty || live.isDisjoint(with: old)
+        ScrollDebug.log("mac rows \(old.count) -> \(new.count) removed=\(removed.count) inserted=\(inserted.count) append=\(appendedAtEnd) fresh=\(fresh) pinned=\(pinned)")
+        if fresh {
+            heights.removeAll()
+            pendingHeights.removeAll()
+            table.reloadData()
+            refreshVisible()
+            setPinned(true)
+            if positioned { scrollToEnd(animated: false) }
+            return
+        } else {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0
+                table.beginUpdates()
+                if !removed.isEmpty { table.removeRows(at: removed, withAnimation: []) }
+                if !inserted.isEmpty { table.insertRows(at: inserted, withAnimation: []) }
+                table.endUpdates()
+            }
+        }
+        refreshVisible()
+        guard positioned else { return }
+        if pinned {
+            scrollToEnd(animated: true)
+        } else {
+            restoreAnchor(anchor)
+        }
+    }
+
+    /// On-screen cells get the current row views (a row's content can change under the same id).
+    private func refreshVisible() {
+        guard let table = tableView, !ids.isEmpty else { return }
+        let range = table.rows(in: table.visibleRect)
+        guard range.length > 0 else { return }
+        for r in range.location..<min(range.location + range.length, ids.count) {
+            (table.view(atColumn: 0, row: r, makeIfNecessary: false) as? TranscriptHostCell)?.show(rowView(r, reporting: true))
+        }
+    }
+
+    // MARK: heights
+
+    /// A cell's content laid out at a height other than the one measured (streaming text, an image loaded, a row
+    /// expanded): applied on the next main-queue turn, outside the layout pass that reported it.
+    private func reportHeight(_ reported: CGFloat, for id: AnyHashable) {
+        let h = max(1, ceil(reported))
+        guard let known = heights[id] else { return }
+        guard abs(known - h) >= 0.5 else { pendingHeights[id] = nil; return }
+        pendingHeights[id] = h
+        guard !heightFlushScheduled else { return }
+        heightFlushScheduled = true
+        DispatchQueue.main.async { [weak self] in self?.flushHeights() }
+    }
+
+    private func flushHeights() {
+        heightFlushScheduled = false
+        guard let table = tableView, !pendingHeights.isEmpty else { return }
+        let anchor = pinned ? nil : captureAnchor()
+        var changed = IndexSet()
+        for (id, h) in pendingHeights {
+            guard let i = indexOf[id] else { continue }
+            heights[id] = h
+            changed.insert(i)
+        }
+        pendingHeights.removeAll()
+        guard !changed.isEmpty else { return }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            table.noteHeightOfRows(withIndexesChanged: changed)
+        }
+        guard positioned else { return }
+        if pinned {
+            scrollToEnd(animated: true, duration: 0.18)
+        } else {
+            restoreAnchor(anchor)
+        }
+    }
+
+    /// Every row again at the current width (after a width change; once at the end of a live resize).
+    private func remeasureAll() {
+        remeasureScheduled = false
+        guard let table = tableView, width > 0 else { return }
+        let anchor = (pinned || !positioned) ? nil : captureAnchor()
+        measuredWidth = width
+        heights.removeAll()
+        pendingHeights.removeAll()
+        if !ids.isEmpty {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0
+                table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<ids.count))
+            }
+        }
+        refreshVisible()
+        if pinned || !positioned { scrollToEnd(animated: false) } else { restoreAnchor(anchor) }
+    }
+
+    private func layoutChanged() {
+        guard let scroll = scrollView else { return }
+        let w = width
+        let clipHeight = scroll.contentView.bounds.height
+        guard w > 0, clipHeight > 0 else { return }
+        if measuredWidth == 0 {
+            // first real size: the rows were placeholders until now
+            remeasureAll()
+        } else if abs(w - measuredWidth) >= 0.5 {
+            if scroll.inLiveResize {
+                // on-screen rows report their new heights themselves; the rest are measured when the resize ends
+                if pinned { scrollToEnd(animated: false) }
+            } else if !remeasureScheduled {
+                remeasureScheduled = true
+                DispatchQueue.main.async { [weak self] in self?.remeasureAll() }
+            }
+        }
+        if !positioned && !ids.isEmpty {
+            positioned = true
+            scrollToEnd(animated: false)
+            ScrollDebug.log("mac positioned at end rows=\(ids.count)")
+        } else if abs(clipHeight - lastClipHeight) >= 0.5 && pinned && positioned {
+            scrollToEnd(animated: false)
+        }
+        lastClipHeight = clipHeight
+    }
+
+    func apply(insets: EdgeInsets) {
+        guard let scroll = scrollView else { return }
+        let old = scroll.contentInsets
+        guard abs(old.top - insets.top) >= 0.5 || abs(old.bottom - insets.bottom) >= 0.5 else { return }
+        scroll.contentInsets = NSEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+        if positioned && pinned { scrollToEnd(animated: true, duration: 0.2) }
+    }
+
+    // MARK: scrolling
+
+    /// Bottom of the last row (0 with no rows); the table itself may be taller, filling the clip view.
+    private var contentHeight: CGFloat {
+        guard let table = tableView, !ids.isEmpty else { return 0 }
+        return table.rect(ofRow: ids.count - 1).maxY
+    }
+
+    private var distanceToEnd: CGFloat {
+        guard let scroll = scrollView else { return 0 }
+        let clip = scroll.contentView.bounds
+        let end = max(contentHeight + scroll.contentInsets.bottom, clip.height - scroll.contentInsets.top)
+        return end - clip.maxY
+    }
+
+    /// The host asked for the end (send, the jump button): pinned again, one animated scroll.
+    func followEnd() {
+        setPinned(true)
+        scrollToEnd(animated: true)
+    }
+
+    private func scrollToEnd(animated: Bool, duration: TimeInterval = 0.32) {
+        guard let scroll = scrollView else { return }
+        let clip = scroll.contentView
+        let y = max(-scroll.contentInsets.top, contentHeight + scroll.contentInsets.bottom - clip.bounds.height)
+        let target = NSPoint(x: clip.bounds.origin.x, y: y)
+        guard abs(clip.bounds.origin.y - y) >= 0.5 else { return }
+        if animated && positioned && !Platform.reduceMotion {
+            ScrollDebug.log("mac scrollToEnd animated from=\(clip.bounds.origin.y) to=\(y) d=\(duration)")
+            animatingUntil = Date().addingTimeInterval(duration + 0.05)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = duration
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.9, 0.3, 1)
+                ctx.allowsImplicitAnimation = true
+                clip.animator().setBoundsOrigin(target)
+            }
+        } else {
+            ScrollDebug.log("mac scrollToEnd jump from=\(clip.bounds.origin.y) to=\(y)")
+            stopAnimation()
+            clip.setBoundsOrigin(target)
+        }
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    private func stopAnimation() {
+        guard Date() < animatingUntil, let clip = scrollView?.contentView else { return }
+        animatingUntil = .distantPast
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            clip.animator().setBoundsOrigin(clip.bounds.origin)
+        }
+    }
+
+    /// The first row at the top of the visible area and how far its top sits from there.
+    private func captureAnchor() -> (id: AnyHashable, offset: CGFloat)? {
+        guard let table = tableView, let scroll = scrollView, !ids.isEmpty else { return nil }
+        let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
+        let r = table.row(at: NSPoint(x: 1, y: max(top, 0)))
+        guard r >= 0, r < ids.count else { return nil }
+        return (ids[r], table.rect(ofRow: r).minY - top)
+    }
+
+    /// Puts the anchored row back where it was on screen after rows or heights above it changed.
+    private func restoreAnchor(_ anchor: (id: AnyHashable, offset: CGFloat)?) {
+        guard let anchor, let i = indexOf[anchor.id], let table = tableView, let scroll = scrollView else { return }
+        let clip = scroll.contentView
+        let y = table.rect(ofRow: i).minY - anchor.offset - scroll.contentInsets.top
+        guard abs(clip.bounds.origin.y - y) >= 0.5 else { return }
+        stopAnimation()
+        clip.setBoundsOrigin(NSPoint(x: clip.bounds.origin.x, y: y))
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    private func setPinned(_ value: Bool) {
+        guard pinned != value else { return }
+        pinned = value
+        ScrollDebug.log("mac pinned=\(value)")
+        publishPinned(value)
+    }
+
+    private func userWillScroll() { stopAnimation() }
+
+    private func userDidScroll() { setPinned(distanceToEnd <= Self.repinDistance) }
+
+    @objc private func liveScrolled(_ note: Notification) { setPinned(distanceToEnd <= Self.repinDistance) }
+
+    @objc private func boundsChanged(_ note: Notification) {
+        // our own animation moving the clip view, or a jump we made: nothing for pinning to learn
+        guard Date() >= animatingUntil else { return }
+    }
+}

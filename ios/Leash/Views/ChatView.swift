@@ -50,6 +50,12 @@ struct ChatView: View {
     @State private var showingInCli = false
     @State private var cliError: String?
     @AppStorage("turboConfirmed") private var turboConfirmed = false
+    #if os(macOS)
+    /// The AppKit transcript (MacTranscriptList); false falls back to the SwiftUI `ScrollView` + `LazyVStack` one.
+    @AppStorage("macNativeTranscript") private var macNativeTranscript = true
+    /// Bumped to ask the AppKit transcript for an animated scroll to the end.
+    @State private var macScrollTick = 0
+    #endif
     @AppStorage("bypassConfirmed") private var bypassConfirmed = false
     @FocusState private var composerFocused: Bool
     @Namespace private var glassNS
@@ -116,7 +122,53 @@ struct ChatView: View {
     // `LazyVStack` height estimation, and growth (streaming, a tray appearing, the keyboard) keeps the end in view
     // only while pinned. All programmatic scrolling is coalesced asynchronously outside `onScrollGeometryChange` and
     // layout mutations so `LazyVStack` height estimation never re-enters into a layout/scroll loop.
-    private var scrollArea: some View {
+    @ViewBuilder private var scrollArea: some View {
+        #if os(macOS)
+        if macNativeTranscript { macScrollArea } else { swiftUIScrollArea }
+        #else
+        swiftUIScrollArea
+        #endif
+    }
+
+    #if os(macOS)
+    /// The transcript on the Mac: an NSTableView (MacTranscriptList) hosting the same row views, so every row has its
+    /// measured height before it is placed and following the end is one animated scroll.
+    private var macScrollArea: some View {
+        let rows = transcriptRows()
+        return GeometryReader { geo in
+            MacTranscriptList(
+                ids: rows.map { AnyHashable($0.id) },
+                content: { i in AnyView(macRow(rows[i])) },
+                pinned: $pinned,
+                scrollToEndTick: macScrollTick,
+                // the SwiftUI transcript's 8 pt top padding, and 16 pt under the last row (12 of it is the row's own)
+                insets: EdgeInsets(top: geo.safeAreaInsets.top + 8, leading: 0, bottom: geo.safeAreaInsets.bottom + 4, trailing: 0)
+            )
+            .ignoresSafeArea()
+        }
+        .overlay {
+            if rows.isEmpty {
+                ScrollView { VStack(alignment: .leading, spacing: 12) { transcriptPlaceholder }.padding(.horizontal, 16) }
+            }
+        }
+        .environment(\.embedAgent, store.agent)
+        .environment(\.transcriptSession, store.sessionId)
+        .overlay(alignment: .bottomTrailing) { jumpButton }
+        .safeAreaBar(edge: .bottom, spacing: 0) { bottomControls }
+    }
+
+    /// One transcript row as the AppKit list hosts it: the reading column, and the stack's 12 pt spacing as padding.
+    private func macRow(_ row: TranscriptRow) -> some View {
+        transcriptRow(row)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: Theme.readingWidth)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 12)
+    }
+    #endif
+
+    private var swiftUIScrollArea: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -278,6 +330,13 @@ struct ChatView: View {
 
     private func scrollToBottom(animated: Bool, settle: Bool = true) {
         initialPositioned = true
+        #if os(macOS)
+        if macNativeTranscript {
+            pinned = true
+            macScrollTick += 1
+            return
+        }
+        #endif
         scrollHelper.schedule(
             animated: animated,
             force: true,
@@ -477,6 +536,19 @@ struct ChatView: View {
     }
 
     @ViewBuilder private var transcript: some View {
+        transcriptPlaceholder
+        let rows = transcriptRows()
+        let lastID = rows.last?.id
+        ForEach(rows) { row in
+            transcriptRow(row)
+                // Breathing room belongs on the last row itself so `scrollTo(lastID, anchor: .bottom)` keeps it visible above the composer.
+                .padding(.bottom, row.id == lastID ? 16 : 0)
+                .opacity(initialPositioned ? 1 : 0)
+        }
+    }
+
+    /// Loading, a failed load, or an empty conversation: shown above (or instead of) the rows.
+    @ViewBuilder private var transcriptPlaceholder: some View {
         if store.loading {
             HStack(spacing: 10) { Spacer(); ActivitySpinner(size: 18); Text("Loading conversation…").foregroundStyle(Theme.textSecondary); Spacer() }
                 .padding(.top, 60)
@@ -506,14 +578,6 @@ struct ChatView: View {
                 if let cwd = store.cwd { Text(verbatim: model.shortPath(cwd, agent: store.agent)).font(Theme.mono).foregroundStyle(Theme.textTertiary) }
             }
             .frame(maxWidth: .infinity).padding(.top, 80)
-        }
-        let rows = transcriptRows()
-        let lastID = rows.last?.id
-        ForEach(rows) { row in
-            transcriptRow(row)
-                // Breathing room belongs on the last row itself so `scrollTo(lastID, anchor: .bottom)` keeps it visible above the composer.
-                .padding(.bottom, row.id == lastID ? 16 : 0)
-                .opacity(initialPositioned ? 1 : 0)
         }
     }
 
