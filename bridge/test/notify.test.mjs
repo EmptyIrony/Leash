@@ -329,6 +329,33 @@ test('desk: a Mac someone is at alerts itself; locked, the phone gets Bark', asy
   assert.equal(locked.sent.length, 1, 'nobody at the Mac: Bark');
 });
 
+test('desk: seen on the Mac screen, then switched away from: no Bark unless the Mac is locked meanwhile', async () => {
+  const mac = { background: false, desk: true, lastSeen: Date.now() };
+  const r = rig({ clients: [mac] });
+  endTurn(r.hub);
+  await sleep(5);
+  Object.assign(mac, { background: true, lastSeen: 0 });   // another app in front, someone still at the Mac
+  await sleep(AWAY + 30);
+  assert.equal(r.sent.length, 0, 'it was on screen: seen');
+
+  const mac2 = { background: false, desk: true, lastSeen: Date.now() };
+  const r2 = rig({ clients: [mac2] });
+  endTurn(r2.hub);
+  await sleep(5);
+  Object.assign(mac2, { background: true, lastSeen: 0, desk: false });   // locked right after
+  await sleep(AWAY + 30);
+  assert.equal(r2.sent.length, 1, 'locked within the wait: the phone gets it');
+
+  // an iPhone on screen that goes to the background right after still gets Bark, as before
+  const phone = { background: false, lastSeen: Date.now() };
+  const r3 = rig({ clients: [phone] });
+  endTurn(r3.hub);
+  await sleep(5);
+  Object.assign(phone, { background: true, lastSeen: 0 });
+  await sleep(AWAY + 30);
+  assert.equal(r3.sent.length, 1);
+});
+
 test('desk: the router tells every client whether a Mac is attended, and forgets a Mac that left', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-desk-'));
   const mk = (id) => new Hub({ id, label: id, agentCommand: process.execPath, agentArgs: [path.join(here, 'mock-agent.mjs')], log: () => {}, home, idleCloseMs: 0 });

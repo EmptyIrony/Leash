@@ -111,6 +111,18 @@ export class BarkNotifier {
     return t;
   }
 
+  /** A Mac with someone at it had Leash on screen at time t (it pinged within the away window). */
+  #deskOnScreen(t) {
+    for (const c of this.clients() ?? []) if (c.desk && !c.background && (c.lastSeen ?? 0) >= t - this.awayMs) return true;
+    return false;
+  }
+
+  /** Someone is at a connected Mac ({op: 'presence', desk: true}). */
+  #deskAttended() {
+    for (const c of this.clients() ?? []) if (c.desk) return true;
+    return false;
+  }
+
   /** Who is connected, for the log line of a push: "mac#3 background, ios#4 on screen". */
   #clientsText() {
     const all = [...(this.clients() ?? [])];
@@ -132,9 +144,13 @@ export class BarkNotifier {
     const t = Date.now();
     if (this.s.always) { send(); this.log('bark: ' + what + ' pushed (when: always)'); return; }
     const onScreen = this.#lastSeen() >= t - this.awayMs;
+    // a Mac on screen when it happened showed it: switching to another app right after doesn't make it unseen, as long
+    // as someone is still at that Mac (locked within the wait, the phone gets it after all)
+    const seenAtDesk = this.#deskOnScreen(t);
     if (!onScreen && !this.#inBackground()) { send(); this.log('bark: ' + what + ' pushed (no Leash connected on screen or in the background)'); return; }
     const timer = setTimeout(() => {
       try {
+        if (seenAtDesk && this.#deskAttended()) return;
         if (this.#lastSeen() <= t && still()) {
           send();
           this.log('bark: ' + what + ' pushed (' + (onScreen ? 'the Leash on screen went quiet' : 'no Leash in the background alerted about it (bridge/noticed)') + '; clients: ' + this.#clientsText() + ')');
