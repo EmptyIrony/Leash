@@ -83,6 +83,9 @@ impl Team {
         let Some(h) = self.hubs.get(agent).cloned() else { return };
         let (team, tid, agent) = (self.clone(), tid.to_string(), agent.to_string());
         rt::spawn("team-prompt", move || {
+            // as Node: the turn starts after the caller (who holds the lock) has saved and pushed the board, so the board
+            // and the call's result show the thread not running yet, and a busy push follows
+            drop(team.lock());
             let r = h.ensure_loaded(&sid, cwd.as_deref()).and_then(|_| h.prompt(Some(&team.client), obj! { "sessionId" => sid.as_str(), "prompt" => blocks }));
             let Err(e) = r else { return };
             let mut st = team.lock();
