@@ -33,6 +33,7 @@ struct MacRootView: View {
         }
         // leaving conversations clears subagent stack (staying inside Team area keeps board + inspector mounted)
         .onChange(of: navigation.selection) { old, new in
+            ScrollDebug.log("select \(new.map { String($0.prefix(8)) } ?? "nil")")   // TEMP: click-to-shown timing
             if !(MacNavigation.isTeamArea(old) && MacNavigation.isTeamArea(new)) {
                 path = NavigationPath()
             }

@@ -142,7 +142,10 @@ struct ChatView: View {
     /// The transcript on the Mac: an NSTableView (MacTranscriptList) hosting the same row views, so every row has its
     /// measured height before it is placed and following the end is one animated scroll.
     private var macScrollArea: some View {
+        let rowsStarted = Date()
         let rows = transcriptRows()
+        let rowsMs = Int(Date().timeIntervalSince(rowsStarted) * 1000)
+        if rowsMs >= 8 { ScrollDebug.log("transcriptRows \(rows.count) rows took \(rowsMs) ms") }   // TEMP
         let scaleStep = MacTextScale.shared.step
         return GeometryReader { geo in
             MacTranscriptList(
@@ -510,7 +513,11 @@ struct ChatView: View {
 
     private func lifecycle<V: View>(_ content: V) -> some View {
         let base = content
-            .task { await model.attach(store) }
+            .task {
+                let started = Date()
+                await model.attach(store)
+                ScrollDebug.log("attach \(store.sessionId.prefix(8)) took \(Int(Date().timeIntervalSince(started) * 1000)) ms")   // TEMP
+            }
             .task { await model.refreshQuota() }
             .task(id: store.pendingEcho?.id) { await watchSending() }
             // on open and after each turn: a first turn here is what creates the transcript
