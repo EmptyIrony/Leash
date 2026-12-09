@@ -27,6 +27,10 @@ struct TeamThreadView: View {
     @State private var restarting = false
     @State private var confirmDone = false
     @State private var position = ScrollPosition(edge: .bottom)
+    /// The AppKit timeline (MacTranscriptList), shared switch with ChatView; false: the SwiftUI ScrollView one.
+    @AppStorage("macNativeTranscript") private var macNativeTranscript = true
+    @State private var timelinePinned = true
+    @State private var timelineTick = 0
     @FocusState private var composerFocused: Bool
 
     @Environment(AppModel.self) private var model
@@ -310,6 +314,113 @@ struct TeamThreadView: View {
     }
 
     private func timelineBody(_ t: TeamThread, _ b: TeamBoard) -> some View {
+        timelineScroll(t, b)
+            .safeAreaBar(edge: .bottom, spacing: 0) {
+                VStack(spacing: 8) {
+                    if t.approval != nil {
+                        TeamApprovalCard(thread: t, board: b)
+                            .transition(Motion.tray)
+                    }
+                    ForEach(b.prompts.filter { $0.thread == t.id }) { p in
+                        TeamPromptCard(prompt: p, board: b)
+                            .transition(Motion.tray)
+                    }
+                    if !t.merged {
+                        composerArea(t, b)
+                    }
+                }
+                .frame(maxWidth: Theme.readingWidth)
+                .padding(.horizontal, 14).padding(.bottom, 12).padding(.top, 4)
+                .animation(Motion.layout, value: b.prompts.count)
+                .animation(Motion.layout, value: t.approval)
+                .animation(Motion.layout, value: handOverTarget)
+            }
+    }
+
+    @ViewBuilder private func timelineScroll(_ t: TeamThread, _ b: TeamBoard) -> some View {
+        if macNativeTranscript { nativeTimeline(t, b) } else { swiftUITimeline(t, b) }
+    }
+
+    /// One row of the timeline: an entry, or the trailing "writing the handoff note" / working line.
+    private enum TimelineRow: Identifiable {
+        case entry(TeamEntry)
+        case writing(String)
+        case working(String)
+
+        var id: AnyHashable {
+            switch self {
+            case .entry(let e): return AnyHashable(e.id)
+            case .writing: return AnyHashable("timeline.writing")
+            case .working: return AnyHashable("timeline.working")
+            }
+        }
+    }
+
+    private func timelineRows(_ t: TeamThread) -> [TimelineRow] {
+        var rows = t.entries.map(TimelineRow.entry)
+        if case .writing(let from, _)? = t.handoff {
+            rows.append(.writing(from))
+        } else if t.running, let holder = t.holder {
+            rows.append(.working(holder))
+        }
+        return rows
+    }
+
+    @ViewBuilder private func timelineRow(_ row: TimelineRow, _ t: TeamThread, _ b: TeamBoard) -> some View {
+        switch row {
+        case .entry(let e): entry(e, b)
+        case .writing(let from): writingRow(from, b)
+        case .working(let holder): workingRow(holder, t, b)
+        }
+    }
+
+    private func writingRow(_ from: String, _ b: TeamBoard) -> some View {
+        HStack(spacing: 8) {
+            AgentIcon(agent: from, size: 16)
+            Text("\(b.name(from)) is writing the handoff note…")
+                .font(.callout)
+                .foregroundStyle(Theme.textSecondary)
+                .shimmer()
+        }
+    }
+
+    private func workingRow(_ holder: String, _ t: TeamThread, _ b: TeamBoard) -> some View {
+        TeamWorkingRow(agent: holder, name: b.name(holder), sessionID: t.sessions[holder]) {
+            if let sid = t.sessions[holder] {
+                withAnimation(Motion.quick) { mode = .session(agent: holder, sessionId: sid) }
+            }
+        }
+    }
+
+    /// The timeline on the AppKit transcript list (MacTranscriptList), like a conversation: rows measured before they
+    /// are placed, the end followed by one continuous glide while the reader is there.
+    private func nativeTimeline(_ t: TeamThread, _ b: TeamBoard) -> some View {
+        let rows = timelineRows(t)
+        return GeometryReader { geo in
+            MacTranscriptList(
+                ids: rows.map(\.id),
+                content: { i in
+                    AnyView(
+                        timelineRow(rows[i], t, b)
+                            .frame(maxWidth: Theme.readingWidth, alignment: .leading)
+                            .padding(.horizontal, 18)
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, 14)   // the stack's spacing; the last row's is the bottom padding
+                    )
+                },
+                pinned: $timelinePinned,
+                scrollToEndTick: timelineTick,
+                insets: EdgeInsets(top: geo.safeAreaInsets.top + 14, leading: 0, bottom: geo.safeAreaInsets.bottom, trailing: 0)
+            )
+            .ignoresSafeArea(.container, edges: .vertical)
+        }
+        // something you wrote takes you to the end even from further up; the rest follows only while you are there
+        .onChange(of: t.entries.last?.id) { _, _ in
+            if case .you? = t.entries.last?.kind { timelineTick += 1 }
+        }
+    }
+
+    private func swiftUITimeline(_ t: TeamThread, _ b: TeamBoard) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 ForEach(t.entries) { e in
@@ -317,21 +428,9 @@ struct TeamThreadView: View {
                         .transition(Motion.sent)
                 }
                 if case .writing(let from, _)? = t.handoff {
-                    HStack(spacing: 8) {
-                        AgentIcon(agent: from, size: 16)
-                        Text("\(b.name(from)) is writing the handoff note…")
-                            .font(.callout)
-                            .foregroundStyle(Theme.textSecondary)
-                            .shimmer()
-                    }
-                    .transition(Motion.reveal)
+                    writingRow(from, b).transition(Motion.reveal)
                 } else if t.running, let holder = t.holder {
-                    TeamWorkingRow(agent: holder, name: b.name(holder), sessionID: t.sessions[holder]) {
-                        if let sid = t.sessions[holder] {
-                            withAnimation(Motion.quick) { mode = .session(agent: holder, sessionId: sid) }
-                        }
-                    }
-                    .transition(Motion.reveal)
+                    workingRow(holder, t, b).transition(Motion.reveal)
                 }
             }
             .frame(maxWidth: Theme.readingWidth, alignment: .leading)
@@ -342,26 +441,6 @@ struct TeamThreadView: View {
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
-        .safeAreaBar(edge: .bottom, spacing: 0) {
-            VStack(spacing: 8) {
-                if t.approval != nil {
-                    TeamApprovalCard(thread: t, board: b)
-                        .transition(Motion.tray)
-                }
-                ForEach(b.prompts.filter { $0.thread == t.id }) { p in
-                    TeamPromptCard(prompt: p, board: b)
-                        .transition(Motion.tray)
-                }
-                if !t.merged {
-                    composerArea(t, b)
-                }
-            }
-            .frame(maxWidth: Theme.readingWidth)
-            .padding(.horizontal, 14).padding(.bottom, 12).padding(.top, 4)
-            .animation(Motion.layout, value: b.prompts.count)
-            .animation(Motion.layout, value: t.approval)
-            .animation(Motion.layout, value: handOverTarget)
-        }
         .onChange(of: t.entries.count) { _, _ in withAnimation(Motion.layout) { position.scrollTo(edge: .bottom) } }
         .onChange(of: t.running) { _, _ in withAnimation(Motion.layout) { position.scrollTo(edge: .bottom) } }
     }
