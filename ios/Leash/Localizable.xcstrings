@@ -621,6 +621,16 @@
         }
       }
     },
+    "%lld images" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 张图片"
+          }
+        }
+      }
+    },
     "%lld looping" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -628,6 +638,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 个在循环"
+          }
+        }
+      }
+    },
+    "%lld need you" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 项需要你处理"
           }
         }
       }
@@ -854,6 +874,16 @@
         }
       }
     },
+    "1 image" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 张图片"
+          }
+        }
+      }
+    },
     "1 question" : {
       "localizations" : {
         "zh-Hans" : {
@@ -934,6 +964,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "活跃协作"
+          }
+        }
+      }
+    },
+    "Actual Size" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实际大小"
           }
         }
       }
@@ -1047,6 +1087,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "agy 没有运行"
+          }
+        }
+      }
+    },
+    "Alerts Off" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "横幅已关闭"
           }
         }
       }
@@ -1457,6 +1507,16 @@
         }
       }
     },
+    "Bigger Text" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放大文字"
+          }
+        }
+      }
+    },
     "Binary file" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1664,6 +1724,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消"
+          }
+        }
+      }
+    },
+    "Cancel the hand-over" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消转交"
           }
         }
       }
@@ -1987,6 +2057,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "对话 %@"
+          }
+        }
+      }
+    },
+    "Copied" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制"
           }
         }
       }
@@ -2985,7 +3065,6 @@
       }
     },
     "Hand-over to %@ waits for you" : {
-      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4064,6 +4143,16 @@
         }
       }
     },
+    "Not Turned On" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未打开"
+          }
+        }
+      }
+    },
     "Nothing Done Yet Today" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4095,8 +4184,17 @@
         }
       }
     },
+    "Notifications" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通知"
+          }
+        }
+      }
+    },
     "Off" : {
-      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4127,7 +4225,6 @@
       }
     },
     "On" : {
-      "extractionState" : "stale",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -4267,6 +4364,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开独立会话"
+          }
+        }
+      }
+    },
+    "Open System Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开系统设置"
           }
         }
       }
@@ -5561,6 +5668,16 @@
         }
       }
     },
+    "Smaller Text" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缩小文字"
+          }
+        }
+      }
+    },
     "Stalled" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6291,6 +6408,16 @@
         }
       }
     },
+    "Turn On Notifications" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开通知"
+          }
+        }
+      }
+    },
     "Turn on Turbo?" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6626,6 +6753,26 @@
         }
       }
     },
+    "While Leash isn’t in front, it tells you when an agent needs approval, asks a question or finishes, and when a Team hand-over or thread waits for you." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拴绳不在最前面时，agent 需要批准、提问或完成，以及 Team 里有转交或线程在等你，都会发通知提醒你。"
+          }
+        }
+      }
+    },
+    "Who gets it" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接收方"
+          }
+        }
+      }
+    },
     "Will finish when this turn ends" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6871,76 +7018,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你停止了转交。"
-          }
-        }
-      }
-    },
-    "%@ is offline" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 离线了"
-          }
-        }
-      }
-    },
-    "Turn On Notifications" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开通知"
-          }
-        }
-      }
-    },
-    "Open System Settings" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开系统设置"
-          }
-        }
-      }
-    },
-    "While Leash isn’t in front, it tells you when an agent needs approval, asks a question or finishes, and when a Team hand-over or thread waits for you." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拴绳不在最前面时，agent 需要批准、提问或完成，以及 Team 里有转交或线程在等你，都会发通知提醒你。"
-          }
-        }
-      }
-    },
-    "Not Turned On" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未打开"
-          }
-        }
-      }
-    },
-    "Alerts Off" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "横幅已关闭"
-          }
-        }
-      }
-    },
-    "Notifications" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通知"
           }
         }
       }
