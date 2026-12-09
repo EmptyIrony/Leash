@@ -4832,6 +4832,16 @@
         }
       }
     },
+    "Pool" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配额池"
+          }
+        }
+      }
+    },
     "Port" : {
       "localizations" : {
         "zh-Hans" : {

@@ -1,8 +1,9 @@
 import SwiftUI
 
-// The Mac's Quota sheet: each agent's pools in one raised card, buckets two to a row, so Antigravity, Claude Code and
-// Codex fit on screen together. Percentages are the loudest ink (the bars only back them up), and a cell without a
-// reset time keeps its line so the two cells of a row stand level.
+// The Mac's Quota sheet: one raised card per agent with its header built in, and its pools as rows of one table
+// whose columns (Pool, then the sheet's two main windows, usually 5-hour and Weekly) line up across every card. No
+// boxes inside the cards: thin calm bars, percentages in one right-aligned column, a dash where a pool has no such
+// window, and a dot beside a pool that is running low.
 
 struct MacQuotaSheet: View {
     @Environment(AppModel.self) private var model
@@ -13,34 +14,58 @@ struct MacQuotaSheet: View {
 
     private var agentIds: [String] { model.agents.isEmpty ? ["agy"] : model.agents.map(\.id) }
 
+    /// The table's geometry, shared by the column headers and every row.
+    static let poolColumn: CGFloat = 128
+    static let poolGap: CGFloat = 16
+    static let metricGap: CGFloat = 20
+    static let inset: CGFloat = 14
+
+    /// The two windows every card shows as columns (in this order), so the columns line up down the sheet: the first
+    /// two of 5-hour, daily, weekly, monthly (then any other) that some agent reports. A window a pool lacks is a dash.
+    private var primaryWindows: [String] {
+        let canonical = ["5h", "daily", "weekly", "monthly"]
+        var seen: [String] = []
+        for id in agentIds {
+            for pool in model.quotas[id]?.pools ?? [] {
+                for b in pool.buckets where !seen.contains(b.window) { seen.append(b.window) }
+            }
+        }
+        guard !seen.isEmpty else { return ["5h", "weekly"] }
+        let ordered = canonical.filter { seen.contains($0) } + seen.filter { !canonical.contains($0) }
+        return Array(ordered.prefix(2))
+    }
+
     /// Avoids a frame-0 jump before onGeometryChange measures the real stack height.
     private var estimatedHeight: CGFloat {
-        let blocks = agentIds.reduce(CGFloat(0)) { total, id in
+        let windows = primaryWindows
+        let cards = agentIds.reduce(CGFloat(0)) { total, id in
+            let header: CGFloat = 38 + 1
             let pools = model.quotas[id]?.pools ?? []
-            if pools.isEmpty { return total + 84 }
-            let poolHeight = pools.reduce(CGFloat(0)) { sum, pool in
-                let rows = CGFloat(max(1, (pool.buckets.count + 1) / 2))
-                let titled = pools.count > 1 || pool.model != nil || !Self.label(pool.label, matchesAgent: model.agentLabel(id))
-                return sum + (titled ? 24 : 0) + rows * 68 + (rows - 1) * 8
+            if pools.isEmpty { return total + header + 44 }
+            let rows = pools.reduce(CGFloat(0)) { sum, pool in
+                let extras = CGFloat(Self.extraBuckets(pool, windows: windows).count)
+                return sum + 52 + extras * 34
             }
-            let dividers = CGFloat(max(0, pools.count - 1)) * 25
-            return total + 30 + 24 + poolHeight + dividers
+            let dividers = CGFloat(pools.count - 1)
+            let stale: CGFloat = model.quotaErrors[id] == nil ? 0 : 44
+            return total + header + 24 + rows + dividers + stale
         }
-        let gaps = CGFloat(max(0, agentIds.count - 1)) * 14
-        return blocks + gaps + 20
+        let gaps = CGFloat(max(0, agentIds.count - 1)) * 12
+        return cards + gaps + 20
     }
 
     private var bodyHeight: CGFloat {
         let measured = contentHeight > 0 ? contentHeight : estimatedHeight
-        return min(max(measured, 200), 580)
+        return min(max(measured, 200), 600)
     }
 
     var body: some View {
+        let windows = primaryWindows
         VStack(spacing: 0) {
             MacSheetHeader("Quota", subtitle: "Remaining capacity and reset windows across agents", cancelShortcut: true) { dismiss() }
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(agentIds, id: \.self) { id in agentBlock(id) }
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(agentIds, id: \.self) { id in card(id, windows: windows) }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 2)
@@ -51,7 +76,7 @@ struct MacQuotaSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollEdgeEffectStyle(.soft, for: .top)
-            // fits 3 typical agents (Antigravity 2 pools + Claude Code + Codex) without a scrollbar; beyond 580 it scrolls
+            // 3 agents with 5 pools stay well under 600 (no scrollbar); more scroll
             .frame(height: bodyHeight)
             MacSheetFooter {
                 if refreshing {
@@ -74,20 +99,29 @@ struct MacQuotaSheet: View {
                     .controlSize(.large)
             }
         }
-        .frame(width: 564)
+        .frame(width: 640)
         .fixedSize(horizontal: false, vertical: true)
         .background(Theme.bgBase)
         .animation(Motion.layout, value: model.quotaErrors)
         .task { await model.refreshQuotaIfStale(olderThan: 120) }
     }
 
-    // MARK: Agent
+    // MARK: Agent card
 
-    private func agentBlock(_ id: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            agentHeader(id, quota: model.quotas[id])
-            card(id, quota: model.quotas[id])
+    /// The agent's header bar, then its pools as table rows (or what stands in for them).
+    private func card(_ id: String, windows: [String]) -> some View {
+        let q = model.quotas[id]
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            agentHeader(id, quota: q)
+            Divider().overlay(Theme.hairline)
+            cardBody(id, quota: q, windows: windows)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.bgRaised)
+        // the header's tint stays inside the rounded corners; the hairline is drawn over the clipped card
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Theme.hairline).allowsHitTesting(false) }
     }
 
     private func agentHeader(_ id: String, quota q: QuotaInfo?) -> some View {
@@ -104,8 +138,8 @@ struct MacQuotaSheet: View {
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
                     .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Theme.bgSunken, in: .capsule)
+                    .padding(.vertical, 1.5)
+                    .background(Theme.bgRaised, in: .capsule)
                     .overlay { Capsule().strokeBorder(Theme.hairline) }
             }
             if q == nil && !model.isReady(id) {
@@ -142,66 +176,83 @@ struct MacQuotaSheet: View {
             .help(Text("Refresh \(model.agentLabel(id))"))
             .accessibilityLabel(Text("Refresh \(model.agentLabel(id))"))
         }
+        .padding(.horizontal, Self.inset)
+        .padding(.vertical, 9)
+        .background(Theme.bgSunken.opacity(0.45))
     }
 
-    /// All of an agent's pools in one card, or what stands in for them.
-    private func card(_ id: String, quota q: QuotaInfo?) -> some View {
+    @ViewBuilder private func cardBody(_ id: String, quota q: QuotaInfo?, windows: [String]) -> some View {
         let error = model.quotaErrors[id]
-        return VStack(alignment: .leading, spacing: 12) {
-            if let q, !q.pools.isEmpty {
+        if let q, !q.pools.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                columnHeaders(windows)
                 ForEach(Array(q.pools.enumerated()), id: \.element.id) { i, pool in
-                    if i > 0 { Divider().overlay(Theme.hairline) }
-                    poolSection(pool, agent: id, poolCount: q.pools.count)
+                    if i > 0 { Divider().overlay(Theme.hairline).padding(.horizontal, Self.inset) }
+                    MacQuotaPoolRow(pool: pool, windows: windows, extras: Self.extraBuckets(pool, windows: windows))
                 }
-                if let error { staleWarning(error) }
-            } else if let error {
-                errorRow(error, agent: id)
-            } else if q != nil {
-                Text("No quota data")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Theme.textSecondary)
-            } else if !model.isReady(id) {
-                Text("\(model.agentLabel(id)) is not running")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Theme.textSecondary)
-            } else {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Reading quota…")
+                if let error {
+                    staleWarning(error)
+                        .padding(.horizontal, Self.inset)
+                        .padding(.bottom, 12)
+                }
+            }
+        } else {
+            Group {
+                if let error {
+                    errorRow(error, agent: id)
+                } else if q != nil {
+                    Text("No quota data")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Theme.textSecondary)
+                } else if !model.isReady(id) {
+                    Text("\(model.agentLabel(id)) is not running")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.textSecondary)
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Reading quota…")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Self.inset)
+            .padding(.vertical, 12)
+        }
+    }
+
+    /// "Pool · 5-hour · Weekly" over the rows, on the same columns as every other card.
+    private func columnHeaders(_ windows: [String]) -> some View {
+        HStack(spacing: 0) {
+            Text("Pool")
+                .frame(width: Self.poolColumn, alignment: .leading)
+            Spacer().frame(width: Self.poolGap)
+            HStack(spacing: Self.metricGap) {
+                ForEach(windows, id: \.self) { w in
+                    Text(verbatim: Self.windowTitle(w))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .macSheetRaised()
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(Theme.textTertiary)
+        .lineLimit(1)
+        .padding(.horizontal, Self.inset)
+        .padding(.top, 7)
+        .padding(.bottom, 3)
     }
 
-    private func poolSection(_ pool: QuotaPool, agent id: String, poolCount: Int) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if poolCount > 1 || pool.model != nil || !Self.label(pool.label, matchesAgent: model.agentLabel(id)) {
-                Text(verbatim: pool.label)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-            }
-            LazyVGrid(columns: Self.columns(pool.buckets.count), alignment: .leading, spacing: 8) {
-                ForEach(pool.buckets) { b in MacQuotaBucketCell(bucket: b) }
-            }
-        }
+    /// A window's column title, worded as the buckets word it (5-hour, Weekly, …).
+    static func windowTitle(_ window: String) -> String {
+        QuotaBucket(id: window, window: window, fraction: nil, reset: nil).windowLabel
     }
 
-    /// One full-width cell for a single bucket, two to a row otherwise.
-    private static func columns(_ count: Int) -> [GridItem] {
-        count <= 1 ? [GridItem(.flexible())] : [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-    }
-
-    /// A lone pool named after its agent ("Codex" under Codex, "Claude" under Claude Code) needs no title of its own.
-    static func label(_ label: String, matchesAgent agent: String) -> Bool {
-        let l = label.trimmingCharacters(in: .whitespaces).lowercased()
-        let a = agent.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !l.isEmpty else { return true }
-        return l == a || a.hasPrefix(l) || l.hasPrefix(a)
+    /// A pool's buckets that no column shows (a third window, or a second bucket of a shown one).
+    static func extraBuckets(_ pool: QuotaPool, windows: [String]) -> [QuotaBucket] {
+        let shown = Set(windows.compactMap { w in pool.buckets.first { $0.window == w }?.id })
+        return pool.buckets.filter { !shown.contains($0.id) }
     }
 
     // MARK: States
@@ -266,44 +317,105 @@ struct MacQuotaSheet: View {
     }
 }
 
-/// One window of a pool: its name and what is left, a thin bar, and when it resets.
-struct MacQuotaBucketCell: View {
+/// One pool as a table row: its name (with a dot when it runs low), then one metric per column; buckets outside the
+/// columns follow underneath, each with its window's name.
+struct MacQuotaPoolRow: View {
+    let pool: QuotaPool
+    let windows: [String]
+    let extras: [QuotaBucket]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 0) {
+                HStack(spacing: 6) {
+                    if let low = pool.minFraction, low < 0.40 {
+                        Circle()
+                            .fill(low < 0.15 ? Theme.danger : Theme.attention)
+                            .frame(width: 5.5, height: 5.5)
+                            .accessibilityHidden(true)
+                    }
+                    Text(verbatim: pool.label)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.top, 1)
+                .frame(width: MacQuotaSheet.poolColumn, alignment: .leading)
+                Spacer().frame(width: MacQuotaSheet.poolGap)
+                HStack(alignment: .top, spacing: MacQuotaSheet.metricGap) {
+                    ForEach(windows, id: \.self) { w in
+                        if let b = pool.buckets.first(where: { $0.window == w }) {
+                            MacQuotaMetricCell(bucket: b)
+                        } else {
+                            Text(verbatim: "—")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.textTertiary.opacity(0.45))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 1)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+            }
+            ForEach(extras) { b in
+                HStack(alignment: .top, spacing: 8) {
+                    Text(verbatim: b.windowLabel)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                        .frame(width: 64, alignment: .leading)
+                        .padding(.top, 2)
+                    MacQuotaMetricCell(bucket: b)
+                }
+                .padding(.leading, MacQuotaSheet.poolColumn + MacQuotaSheet.poolGap)
+            }
+        }
+        .padding(.horizontal, MacQuotaSheet.inset)
+        .padding(.vertical, 9)
+    }
+}
+
+/// One window of a pool, borderless: a calm bar with the percentage right-aligned beside it, the reset under them.
+struct MacQuotaMetricCell: View {
     let bucket: QuotaBucket
 
     var body: some View {
         let f = bucket.fraction
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(verbatim: bucket.windowLabel)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                MacQuotaBar(fraction: f ?? 0, tint: Self.fill(f))
                 Group {
                     if let f { Text(verbatim: "\(Int((f * 100).rounded()))%") } else { Text(verbatim: "—") }
                 }
-                .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                .font(.system(size: 13, weight: .semibold).monospacedDigit())
                 .foregroundStyle(Self.ink(f))
                 .contentTransition(.numericText())
+                .lineLimit(1)
+                // one fixed width: percentages line up down the sheet
+                .frame(width: 38, alignment: .trailing)
             }
-            MacQuotaBar(fraction: f ?? 0, tint: Self.fill(f))
             // the countdown moves on while the sheet stays open
             TimelineView(.periodic(from: .now, by: 30)) { _ in
                 resetLine
-                    .font(.system(size: 11.5).monospacedDigit())
+                    .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(Theme.textTertiary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.9)
+                    .minimumScaleFactor(0.88)
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .macSheetSunken()
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: bucket.windowLabel))
+        .accessibilityValue(accessibilitySummary)
     }
 
-    /// Every cell has this line, so the two cells of a row are the same height.
+    private var accessibilitySummary: Text {
+        let pct: Text = if let f = bucket.fraction { Text("\(Int((f * 100).rounded()))% left") } else { Text("Quota unknown") }
+        return Text("\(pct), \(resetLine)")
+    }
+
+    /// Every cell has this line, so the cells of a row stand level.
     private var resetLine: Text {
         if let r = bucket.reset {
             let s = r.timeIntervalSinceNow
@@ -325,15 +437,16 @@ struct MacQuotaBucketCell: View {
         return Theme.textPrimary
     }
 
+    /// Healthy bars are a calm accent; low ones amber, then red.
     static func fill(_ f: Double?) -> Color {
-        guard let f else { return Theme.accent }
+        guard let f else { return Theme.accent.opacity(0.85) }
         if f < 0.15 { return Theme.danger }
         if f < 0.40 { return Theme.attention }
-        return Theme.accent
+        return Theme.accent.opacity(0.85)
     }
 }
 
-/// A 5 pt capacity track; 0% draws no fill at all.
+/// A 4.5 pt capacity track; 0% draws no fill at all.
 struct MacQuotaBar: View {
     let fraction: Double
     var tint: Color = Theme.accent
@@ -341,13 +454,13 @@ struct MacQuotaBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.textTertiary.opacity(0.18))
+                Capsule().fill(Theme.textTertiary.opacity(0.15))
                 Capsule()
                     .fill(tint)
-                    .frame(width: fraction <= 0 ? 0 : max(5, geo.size.width * min(1, fraction)))
+                    .frame(width: fraction <= 0 ? 0 : max(4.5, geo.size.width * min(1, fraction)))
             }
         }
-        .frame(height: 5)
+        .frame(height: 4.5)
         .animation(Motion.layout, value: fraction)
         .accessibilityHidden(true)
     }
