@@ -35,17 +35,22 @@ private struct MacQuestionRequestBody: View {
     let index: Int
     let total: Int
     @State private var answers = ElicitationAnswers()
-    @State private var showSheet = false
-    /// The field the sheet puts the cursor in when it opens ("Other answer…").
-    @State private var sheetFocus: String?
+    /// The open sheet, carrying the field it puts the cursor in ("Other answer…"): one value, so the sheet never
+    /// opens with the focus of an earlier body pass.
+    @State private var sheet: SheetRequest?
+
+    private struct SheetRequest: Identifiable {
+        let id = UUID()
+        let focus: String?
+    }
 
     var body: some View {
         let spec = ElicitationSpec(request)
         Group {
             if spec.fitsTray { inline(spec) } else { compact(spec) }
         }
-        .sheet(isPresented: $showSheet) {
-            MacQuestionSheet(spec: spec, answers: answers, initialFocusField: sheetFocus, submit: { submit(spec) }, skip: skip)
+        .sheet(item: $sheet) { s in
+            MacQuestionSheet(spec: spec, answers: answers, initialFocusField: s.focus, submit: { submit(spec) }, skip: skip)
         }
     }
 
@@ -215,17 +220,16 @@ private struct MacQuestionRequestBody: View {
     // MARK: Actions
 
     private func open(_ focus: String?) {
-        sheetFocus = focus
-        showSheet = true
+        sheet = SheetRequest(focus: focus)
     }
 
     private func submit(_ spec: ElicitationSpec) {
-        showSheet = false
+        sheet = nil
         model.answerElicitation(request, action: "accept", content: answers.content(spec))
     }
 
     private func skip() {
-        showSheet = false
+        sheet = nil
         model.answerElicitation(request, action: "decline")
     }
 
@@ -335,10 +339,18 @@ struct MacQuestionSheet: View {
     private var estimatedHeight: CGFloat {
         let cards = spec.questions.reduce(CGFloat(0)) { sum, q in
             var h: CGFloat = 28 + 20   // padding, title row
-            if let d = prompt(for: q) { h += 10 + CGFloat(d.count / 70 + 1) * 19 }
+            if let d = prompt(for: q) {
+                let lines = CGFloat(d.count / 70 + 1)
+                h += 10 + lines * 19
+            }
             switch q.kind {
             case .single(let c), .multi(let c):
-                h += 10 + c.reduce(CGFloat(0)) { $0 + (($1.detail ?? "").isEmpty ? 36 : 54) } + CGFloat(max(0, c.count - 1)) * 6
+                let rows: CGFloat = c.reduce(CGFloat(0)) { total, choice in
+                    let tall = !(choice.detail ?? "").isEmpty
+                    return total + (tall ? 54 : 36)
+                }
+                let gaps = CGFloat(max(0, c.count - 1)) * 6
+                h += 10 + rows + gaps
             case .text: h += 10 + 78
             case .number: h += 10 + 34
             case .bool: break
@@ -347,7 +359,11 @@ struct MacQuestionSheet: View {
             return sum + h
         }
         let gaps = CGFloat(max(0, spec.questions.count - 1)) * 12
-        let context: CGFloat = contextMessage.map { 12 + 18 + CGFloat($0.count / 75 + 1) * 17 } ?? 0
+        var context: CGFloat = 0
+        if let msg = contextMessage {
+            let lines = CGFloat(msg.count / 75 + 1)
+            context = 30 + lines * 17
+        }
         return cards + gaps + context + 20
     }
 
