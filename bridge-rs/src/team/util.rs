@@ -6,6 +6,8 @@ use crate::text::{js_len, js_slice, js_trim};
 use std::sync::Arc;
 
 pub const MAX_TEXT: usize = 8000;
+/// The longest standing instructions of one agent.
+pub const MAX_STANDING: usize = 4000;
 pub const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 /// The client id the bridge's own prompts carry (turnSummary leaves them out).
 pub const TEAM_CLIENT: &str = "team";
@@ -171,6 +173,12 @@ pub fn note_request(to: &str, question: &str, same_computer: bool, self_: bool) 
         else { format!("{} works on another computer and cannot see uncommitted changes: commit your work to a branch and push it first, and name the branch in the note.", to) },
         "Do not start anything else. Your reply is passed on as it is; your conversation rests until the work comes back to you.".into(),
     ].join("\n")
+}
+
+/// Your standing instructions for an agent as they go out with its work ("" when there are none).
+pub fn standing_text(text: Option<&str>) -> String {
+    let words = js_trim(text.unwrap_or(""));
+    if words.is_empty() { String::new() } else { format!("[Leash] Standing instructions from the user, written in Leash's Team settings for you and sent with your work in every thread:\n{}", words) }
 }
 
 /// What a thread conversation with the team tools is told (its first prompt, every hand-over, its system prompt).

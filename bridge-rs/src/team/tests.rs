@@ -27,6 +27,9 @@ fn turn_summary_and_words() {
     assert!(p.contains("What Codex wants from you: Fix it") && p.contains("hand_over tool"));
     assert!(!packet(&Packet { title: "T", from: Some("Codex"), note: Some("N"), ..Default::default() }).contains("hand_over"));
     assert!(packet(&Packet { title: "T", from: Some("Codex"), note: Some("N"), question: "Q", self_: true, auto: true, ..Default::default() }).starts_with("[Leash] You passed this work on to a fresh conversation of yours"));
+    assert_eq!(standing_text(None), "");
+    assert_eq!(standing_text(Some("  \n ")), "");
+    assert_eq!(standing_text(Some(" Merge it. ")), "[Leash] Standing instructions from the user, written in Leash's Team settings for you and sent with your work in every thread:\nMerge it.");
 }
 
 #[test]
@@ -218,6 +221,61 @@ mod live {
         let e = t.team.hand_over(&obj! { "threadId" => id2.as_str(), "to" => "claude" }).unwrap_err();
         assert!(e.message.contains("holds it already"));
         t.allow(&t.claude, &req2);
+        t.done();
+    }
+
+    #[test]
+    fn standing_instructions_go_with_the_work_that_reaches_an_agent_and_are_kept() {
+        let file = std::env::temp_dir().join(format!("leash-team-standing-{}", crate::crypto::random_hex(4))).join("team.json").to_string_lossy().into_owned();
+        let t = setup();
+        let team = Team::new(TeamOptions { file: Some(file.clone()), broadcast: { let b = t.boards.clone(); Arc::new(move |m| b.lock().unwrap().push(m.get("board").clone())) }, ..TeamOptions::new(vec![t.claude.clone(), t.agy.clone()]) });
+        t.allow_all();
+        let settings = |p: Value| team.handle("team/settings", &obj! { "standing" => p });
+        let r = settings(obj! { "agy" => "  You may merge pull requests you approved.  " }).unwrap();
+        assert_eq!(r.get("standing").to_json(), r#"{"agy":"You may merge pull requests you approved."}"#);
+        let err = |p: Value| settings(p).unwrap_err();
+        let e = err(obj! { "nobody" => "x" });
+        assert_eq!((e.code, e.message.as_str()), (-32010, "unknown agent nobody"));
+        assert!(err(obj! { "agy" => 7 }).message.contains("are text"));
+        assert!(err(obj! { "agy" => "x".repeat(MAX_STANDING + 1) }).message.contains("at most 4000"));
+        assert!(err(obj! { "claude" => "fine", "agy" => 7 }).message.contains("are text"), "checked before anything changes");
+        assert!(err(arr!["agy"]).message.contains("agentId: text"));
+        assert_eq!(team.board().get("standing").to_json(), r#"{"agy":"You may merge pull requests you approved."}"#, "a refused change changes nothing");
+        let agy_text = standing_text(Some("You may merge pull requests you approved."));
+
+        // Claude Code has none: its first prompt is as before; Antigravity's hand-over starts with its own
+        let th = team.start(&obj! { "agent" => "claude", "cwd" => t.home.as_str(), "text" => "Merge" }).unwrap().get("thread").clone();
+        let id = th.get("id").to_js_string();
+        t.board(|b| thread(b, &id).is_some_and(|x| !x.get("running").truthy() && x.get("entries").items().iter().any(|e| e.get("kind").as_str() == Some("agent"))));
+        assert_eq!(t.user_texts(&t.claude, th.at(&["sessions", "claude"]).str_or_empty()), ["Merge"]);
+        team.hand_over(&obj! { "threadId" => id.as_str(), "to" => "agy", "question" => "PR #3 is up" }).unwrap();
+        let b = t.board(|b| thread(b, &id).is_some_and(|x| !x.get("handoff").truthy() && x.at(&["sessions", "agy"]).truthy()
+            && x.get("entries").items().iter().any(|e| e.get("kind").as_str() == Some("agent") && e.get("agent").as_str() == Some("agy"))));
+        let claude_sid = th.at(&["sessions", "claude"]).to_js_string();
+        assert!(t.user_texts(&t.claude, &claude_sid).last().unwrap().starts_with("[Leash] The user is handing this work over to Antigravity"), "the note request has none");
+        let agy_sid = thread(&b, &id).unwrap().at(&["sessions", "agy"]).to_js_string();
+        let given = t.user_texts(&t.agy, &agy_sid).last().cloned().unwrap();
+        assert!(given.starts_with(&format!("{}\n\n[Leash] The user handed you this work from Claude Code: Merge.", agy_text)), "{}", given);
+        // what you say in the thread yourself goes as it is
+        team.send(&obj! { "threadId" => id.as_str(), "text" => "Go on" }).unwrap();
+        t.board(|b| thread(b, &id).is_some_and(|x| x.get("entries").items().iter().filter(|e| e.get("kind").as_str() == Some("agent") && e.get("agent").as_str() == Some("agy")).count() == 2));
+        assert_eq!(t.user_texts(&t.agy, &agy_sid).last().map(String::as_str), Some("Go on"));
+
+        // a thread that starts with Antigravity: after a schedule's preface, before your words
+        settings(obj! { "claude" => "Push branches, never main." }).unwrap();
+        let th2 = team.start(&obj! { "agent" => "agy", "cwd" => t.home.as_str(), "text" => "Review #4", "preface" => "[Leash] A schedule." }).unwrap().get("thread").clone();
+        let id2 = th2.get("id").to_js_string();
+        t.board(|b| thread(b, &id2).is_some_and(|x| x.get("entries").items().iter().any(|e| e.get("kind").as_str() == Some("agent"))));
+        assert_eq!(t.user_texts(&t.agy, th2.at(&["sessions", "agy"]).str_or_empty())[0], ["[Leash] A schedule.", agy_text.as_str(), "Review #4"].join("\n\n"));
+
+        // empty text removes them; they are kept across restarts
+        assert_eq!(settings(obj! { "claude" => "" }).unwrap().get("standing").to_json(), r#"{"agy":"You may merge pull requests you approved."}"#);
+        team.save_now();
+        team.stop();
+        let again = Team::new(TeamOptions { file: Some(file.clone()), ..TeamOptions::new(vec![t.claude.clone(), t.agy.clone()]) });
+        assert_eq!(again.board().get("standing").to_json(), r#"{"agy":"You may merge pull requests you approved."}"#);
+        again.stop();
+        let _ = std::fs::remove_dir_all(std::path::Path::new(&file).parent().unwrap());
         t.done();
     }
 

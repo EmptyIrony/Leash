@@ -4,6 +4,11 @@
 //! with the bridge's own "team" MCP tools (hand_over, finish); after autoLimit automatic hand-overs in a row the next
 //! one waits for the user. The board goes to every client as {op: 'team', board} whenever it changes.
 //!
+//! Standing instructions: text you write per agent in the Team settings, which goes with the work every time a thread
+//! reaches that agent (the prompt that starts a thread, every hand-over to it), as your words. They are how an agent
+//! learns what you allowed it once and for all (say, to merge what it approved); a reviewer that checks an agent's
+//! actions against what the user asked (Codex's auto review) counts only the user's own messages, not system prompts.
+//!
 //! - util.rs: days and times, clipping, a turn's summary, the words agents are given
 //! - calls.rs: team/* calls, start, send, done
 //! - schedules.rs: schedules and their runs
@@ -29,6 +34,7 @@ use crate::hub::state::OMap;
 use crate::hub::{Hub, HubEvent, LogFn};
 use crate::json::{self, Value};
 use crate::rt::{self, TimerId};
+use crate::text::js_trim;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 pub use util::{team_hint_bare, TEAM_CLIENT, TEAM_SERVER, TEAM_HINT};
@@ -70,6 +76,8 @@ impl TeamOptions {
 
 pub struct TeamState {
     pub auto_limit: i64,
+    /// agentId -> your standing instructions for it (see the top of this file)
+    pub standing: Value,
     pub threads: OMap<Value>,
     pub schedules: OMap<Value>,
     /// schedules whose run is starting right now
@@ -126,7 +134,7 @@ impl Team {
             hubs, order, file: o.file, log_fn: o.log, broadcast: o.broadcast, note_timeout_ms: o.note_timeout_ms, now: o.now,
             client: Client::internal(TEAM_CLIENT),
             st: Mutex::new(TeamState {
-                auto_limit: AUTO_LIMIT, threads: OMap::default(), schedules: OMap::default(), firing: HashSet::new(), places: Vec::new(),
+                auto_limit: AUTO_LIMIT, standing: Value::object(), threads: OMap::default(), schedules: OMap::default(), firing: HashSet::new(), places: Vec::new(),
                 by_session: HashMap::new(), carry: HashMap::new(), last_busy: String::new(), busy_timer: None, save_timer: None,
             }),
             asking: Mutex::new(HashMap::new()),
@@ -183,6 +191,9 @@ impl Team {
         let mut st = self.lock();
         st.places = data.get("places").items().to_vec();
         if let Some(l) = data.at(&["settings", "autoLimit"]).as_f64() { if l >= 0.0 && l.fract() == 0.0 { st.auto_limit = l as i64; } }
+        if let Some(m) = data.at(&["settings", "standing"]).as_object() {
+            for (id, text) in m.iter() { if let Some(text) = text.as_str().filter(|t| !js_trim(t).is_empty()) { st.standing.set(id.clone(), clip_str(text, MAX_STANDING)); } }
+        }
         for s in data.get("schedules").items() { if s.get("id").truthy() { st.schedules.insert(s.get("id").to_js_string(), s.clone()); } }
         for t in data.get("threads").items() {
             let mut t = t.clone();
@@ -218,7 +229,7 @@ impl Team {
             for k in Self::keys_of(&t) { st.by_session.remove(&k); }
         }
         let data = obj! {
-            "version" => 1, "settings" => obj! { "autoLimit" => st.auto_limit }, "places" => st.places.clone(),
+            "version" => 1, "settings" => obj! { "autoLimit" => st.auto_limit, "standing" => st.standing.clone() }, "places" => st.places.clone(),
             "schedules" => st.schedules.values().cloned().collect::<Vec<_>>(), "threads" => st.threads.values().cloned().collect::<Vec<_>>(),
         };
         drop(st);
@@ -303,7 +314,7 @@ impl Team {
             // done today: counted, and listed so a thread marked done by mistake can be reopened
             "done" => done, "doneToday" => done_today,
             "schedules" => st.schedules.values().map(|s| self.schedule_view(st, s, now)).collect::<Vec<_>>(),
-            "autoLimit" => st.auto_limit, "updatedAt" => rt::now_ms(),
+            "autoLimit" => st.auto_limit, "standing" => st.standing.clone(), "updatedAt" => rt::now_ms(),
         }
     }
 

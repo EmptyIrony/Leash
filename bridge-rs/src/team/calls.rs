@@ -5,7 +5,7 @@ use super::{s, Team};
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
 use crate::rt;
-use crate::text::js_trim;
+use crate::text::{js_len, js_trim};
 
 impl Team {
     pub fn handle(&self, method: &str, p: &Value) -> RpcResult {
@@ -25,8 +25,21 @@ impl Team {
                     let Some(l) = l else { return Err(RpcError::new(-32602, "autoLimit is a whole number from 0 to 100")) };
                     st.auto_limit = l as i64;
                 }
+                if p.has("standing") {
+                    // {agentId: text}: only the agents named change; empty text removes theirs
+                    let Some(m) = p.get("standing").as_object() else { return Err(RpcError::new(-32602, "standing is {agentId: text}")) };
+                    for (id, text) in m.iter() {
+                        if !self.hubs.contains_key(id) { return Err(RpcError::new(-32010, format!("unknown agent {}", id))); }
+                        let Some(text) = text.as_str() else { return Err(RpcError::new(-32602, "standing instructions are text")) };
+                        if js_len(js_trim(text)) > MAX_STANDING { return Err(RpcError::new(-32602, format!("standing instructions are at most {} characters", MAX_STANDING))); }
+                    }
+                    for (id, text) in m.iter() {
+                        let words = js_trim(text.str_or_empty());
+                        if words.is_empty() { st.standing.remove(id); } else { st.standing.set(id.clone(), words); }
+                    }
+                }
                 self.changed(&mut st, None);
-                Ok(obj! { "autoLimit" => st.auto_limit })
+                Ok(obj! { "autoLimit" => st.auto_limit, "standing" => st.standing.clone() })
             }
             "team/done" => self.done(p, true),
             "team/reopen" => self.done(p, false),
@@ -110,7 +123,8 @@ impl Team {
         if !words.is_empty() {
             Self::entry(st.threads.get_mut(&tid).unwrap(), "you", obj! { "text" => clip_str(&words, MAX_TEXT) });
             let preface = p.get("preface").as_str().unwrap_or("");
-            let text = [preface, if tools { TEAM_HINT } else { "" }, words.as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join("\n\n");
+            let standing = standing_text(st.standing.get(&agent).as_str());
+            let text = [preface, standing.as_str(), if tools { TEAM_HINT } else { "" }, words.as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join("\n\n");
             self.prompt(&st, &tid, &agent, vec![obj! { "type" => "text", "text" => text }]);
         }
         self.changed(&mut st, Some(&tid));

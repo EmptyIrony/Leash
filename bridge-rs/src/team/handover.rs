@@ -161,6 +161,7 @@ impl Team {
             title: s(t, "title"), from: from_label.as_deref(), note: g.note.as_deref(), question: &g.question, back, same_computer,
             self_: g.from.as_deref() == Some(to), auto: g.auto, tools,
         });
+        let text = [standing_text(st.standing.get(to).as_str()), text].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n");
         let mut blocks = vec![obj! { "type" => "text", "text" => text }];
         blocks.extend(g.extra);
         self.prompt(&st, tid, to, blocks);
