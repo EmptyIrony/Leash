@@ -29,6 +29,7 @@ struct TeamView: View {
     @State private var highlightedThread: String?
     @State private var detailWidth: CGFloat = 1040
     @State private var showNew = false
+    @State private var showStanding = false
     @State private var newThreadAgent: String?
     @State private var scheduleEditor: TeamScheduleEditor?
     @State private var editingRoleFor: TeamMember?
@@ -100,6 +101,7 @@ struct TeamView: View {
                                 Text("Ask Every Time").tag(0)
                                 ForEach([3, 6, 10, 20], id: \.self) { n in Text("Up to \(n) in a Row").tag(n) }
                             }
+                            Button("Standing Instructions…", systemImage: "text.badge.checkmark") { showStanding = true }
                         }
                         if team.isSample {
                             Divider()
@@ -111,12 +113,13 @@ struct TeamView: View {
                         if navigation.teamTab == .schedules { scheduleEditor = .new(agent: nil) }
                         else { openNewThread(agent: nil) }
                     }
-                    .help(Text("Start a new thread, schedule a run, or adjust automatic hand-overs"))
+                    .help(Text("Start a new thread, schedule a run, or adjust automatic hand-overs and standing instructions"))
                 }
             }
         }
         .sheet(isPresented: $showNew) { TeamNewThreadSheet(members: board.members, initialAgent: newThreadAgent) }
         .sheet(item: $scheduleEditor) { e in TeamScheduleSheet(editor: e, members: board.members) }
+        .sheet(isPresented: $showStanding) { TeamStandingSheet(members: board.members, standing: board.standing) }
         .onChange(of: navigation.teamNew, initial: true) { _, what in
             guard let what else { return }
             navigation.teamNew = nil

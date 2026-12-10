@@ -16,6 +16,11 @@
 // between: a message, a hand-over, an approval) the next one waits for your approval, so two agents cannot bounce a
 // thread between them for ever. A turn that ends without passing the thread on while nobody is driving it (you gave
 // it work and left it, it moved on its own, or a schedule started it; not while you talk in it) waits for you.
+//
+// Standing instructions: text you write per agent in the Team settings, which goes with the work every time a thread
+// reaches that agent (the prompt that starts a thread, every hand-over to it), as your words. They are how an agent
+// learns what you allowed it once and for all (say, to merge what it approved); a reviewer that checks an agent's
+// actions against what the user asked (Codex's auto review) counts only the user's own messages, not system prompts.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -34,6 +39,8 @@ export const SCHEDULE_TICK_MS = 30 * 1000;
 export const SCHEDULE_RETRY_MS = 5 * 60 * 1000;
 /** Automatic hand-overs in a row before the next one waits for your approval. */
 export const AUTO_LIMIT = 6;
+/** The longest standing instructions of one agent. */
+export const MAX_STANDING = 4000;
 /** The bridge's own MCP server in thread conversations (extensions.mjs keeps the name for it). */
 export const TEAM_SERVER = 'team';
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -108,6 +115,8 @@ export class Team {
   constructor({ hubs, order, file = null, log = () => {}, broadcast = () => {}, noteTimeoutMs = NOTE_TIMEOUT_MS, now = () => Date.now(), scheduleTickMs = SCHEDULE_TICK_MS }) {
     Object.assign(this, { hubs, order, file, log, broadcast, noteTimeoutMs, now });
     this.autoLimit = AUTO_LIMIT;
+    /** agentId -> your standing instructions for it (see the top of this file) */
+    this.standing = {};
     this.threads = new Map();
     /** id -> schedule (see schedule()) */
     this.schedules = new Map();
@@ -145,6 +154,7 @@ export class Team {
     this.places = Array.isArray(data.places) ? data.places : [];
     const limit = data.settings?.autoLimit;
     if (Number.isInteger(limit) && limit >= 0) this.autoLimit = limit;
+    for (const [id, text] of Object.entries(data.settings?.standing ?? {})) if (typeof text === 'string' && text.trim()) this.standing[id] = clip(text, MAX_STANDING);
     for (const s of data.schedules ?? []) if (s?.id) this.schedules.set(s.id, s);
     for (const t of data.threads ?? []) {
       // a hand-over the last run was in the middle of did not finish: the thread stays with the agent it came from
@@ -170,7 +180,7 @@ export class Team {
     for (const [id, t] of this.threads) if (t.doneAt && now - t.doneAt > KEEP_DONE_MS) { this.threads.delete(id); for (const [a, s] of Object.entries(t.sessions)) this.bySession.delete(key(a, s)); for (const r of t.retired ?? []) this.bySession.delete(key(r.agent, r.sessionId)); }
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file + '.tmp', JSON.stringify({ version: 1, settings: { autoLimit: this.autoLimit }, places: this.places, schedules: [...this.schedules.values()], threads: [...this.threads.values()] }));
+      fs.writeFileSync(this.file + '.tmp', JSON.stringify({ version: 1, settings: { autoLimit: this.autoLimit, standing: this.standing }, places: this.places, schedules: [...this.schedules.values()], threads: [...this.threads.values()] }));
       fs.renameSync(this.file + '.tmp', this.file);
     } catch (e) { this.log('team: cannot save threads: ' + e.message); }
   }
@@ -227,6 +237,7 @@ export class Team {
       doneToday: threads.filter(t => t.doneAt && t.doneAt >= dayStart.getTime()).length,
       schedules: [...this.schedules.values()].map(s => this.#scheduleView(s)),
       autoLimit: this.autoLimit,
+      standing: this.standing,
       updatedAt: Date.now(),
     };
   }
@@ -264,8 +275,18 @@ export class Team {
           if (!Number.isInteger(p.autoLimit) || p.autoLimit < 0 || p.autoLimit > 100) throw new RpcError(-32602, 'autoLimit is a whole number from 0 to 100');
           this.autoLimit = p.autoLimit;
         }
+        if (p.standing !== undefined) {
+          // {agentId: text}: only the agents named change; empty text removes theirs
+          if (!p.standing || typeof p.standing !== 'object' || Array.isArray(p.standing)) throw new RpcError(-32602, 'standing is {agentId: text}');
+          for (const [id, text] of Object.entries(p.standing)) {
+            if (!this.hubs.has(id)) throw new RpcError(-32010, 'unknown agent ' + id);
+            if (typeof text !== 'string') throw new RpcError(-32602, 'standing instructions are text');
+            if (text.trim().length > MAX_STANDING) throw new RpcError(-32602, 'standing instructions are at most ' + MAX_STANDING + ' characters');
+          }
+          for (const [id, text] of Object.entries(p.standing)) { if (text.trim()) this.standing[id] = text.trim(); else delete this.standing[id]; }
+        }
         this.#changed();
-        return { autoLimit: this.autoLimit };
+        return { autoLimit: this.autoLimit, standing: this.standing };
       }
       case 'team/done': return this.done(p, true);
       case 'team/reopen': return this.done(p, false);
@@ -340,7 +361,7 @@ export class Team {
     this.#index(t);
     if (words) {
       this.#entry(t, 'you', { text: clip(words) });
-      this.#prompt(t, agent, [preface, tools ? TEAM_HINT : '', words].filter(Boolean).join('\n\n'));
+      this.#prompt(t, agent, [preface, standingText(this.standing[agent]), tools ? TEAM_HINT : '', words].filter(Boolean).join('\n\n'));
     }
     this.#changed(t);
     return { thread: this.#view(t) };
@@ -561,7 +582,8 @@ export class Team {
     // a conversation that is open now has the tools only if it was opened with them; one that is not opens with them
     const sid = t.sessions[to];
     const tools = !!h.extensions?.names(h.id, sid).includes(TEAM_SERVER) && (!h.sessions.get(sid)?.loaded || h.extensions.serves(h.id, sid, TEAM_SERVER));
-    this.#prompt(t, to, [{ type: 'text', text: packet({ title: t.title, from: from && this.#label(from), note, question, back, sameComputer, self: from === to, auto, tools }) }, ...extra]);
+    const given = packet({ title: t.title, from: from && this.#label(from), note, question, back, sameComputer, self: from === to, auto, tools });
+    this.#prompt(t, to, [{ type: 'text', text: [standingText(this.standing[to]), given].filter(Boolean).join('\n\n') }, ...extra]);
     this.#changed(t);
   }
 
@@ -941,6 +963,12 @@ export function packet({ title, from, note, question, back, sameComputer = true,
   if (from && !sameComputer) lines.push('', from + ' works on another computer: fetch the branch its note names before you start.');
   lines.push(...hint, '', 'Carry on from here.');
   return lines.join('\n');
+}
+
+/** Your standing instructions for an agent as they go out with its work ('' when there are none). */
+export function standingText(text) {
+  const words = String(text ?? '').trim();
+  return words ? '[Leash] Standing instructions from the user, written in Leash\'s Team settings for you and sent with your work in every thread:\n' + words : '';
 }
 
 /** What a thread conversation with the team tools is told (its first prompt, every hand-over, its system prompt). */
