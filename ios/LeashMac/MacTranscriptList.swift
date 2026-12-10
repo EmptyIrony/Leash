@@ -82,6 +82,14 @@ final class TranscriptScrollView: NSScrollView {
     }
 }
 
+/// The transcript's table. By default NSTableView lets a click make only some views inside a cell first responder
+/// (text fields, controls) and keeps the rest for row selection; the hosted rows' selectable text needs to be first
+/// responder to extend a drag selection and to receive Copy. Rows are never selected here, so any view in a row may
+/// take focus.
+final class TranscriptTableView: NSTableView {
+    override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
+}
+
 /// A table cell hosting one row's SwiftUI view. A hosting controller rather than a bare hosting view: it can also
 /// measure the row it shows, so the rows measured on open are built once and the table is handed those very cells.
 final class TranscriptHostCell: NSView {
@@ -195,7 +203,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         scroll.horizontalScrollElasticity = .none
         scroll.automaticallyAdjustsContentInsets = false
 
-        let table = NSTableView()
+        let table = TranscriptTableView()
         table.style = .plain
         table.headerView = nil
         table.backgroundColor = .clear
