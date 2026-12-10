@@ -19,17 +19,8 @@ pub fn post(url: &str, key: &str, body: &str) -> std::io::Result<(u16, String)> 
     write!(s, "POST {} HTTP/1.1\r\nhost: {}\r\ncontent-type: application/json\r\nauthorization: Bearer {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", path, addr, key, body.len(), body)?;
     s.flush()?;
     let mut r = BufReader::new(s);
-    let mut line = String::new();
-    r.read_line(&mut line)?;
-    let status = line.split(' ').nth(1).and_then(|c| c.parse().ok()).ok_or_else(|| std::io::Error::other("bad status line"))?;
-    let mut len: Option<usize> = None;
-    loop {
-        line.clear();
-        if r.read_line(&mut line)? == 0 { break; }
-        let l = line.trim_end();
-        if l.is_empty() { break; }
-        if let Some((k, v)) = l.split_once(':') { if k.eq_ignore_ascii_case("content-length") { len = v.trim().parse().ok(); } }
-    }
+    let (status, headers) = crate::ws::read_response(&mut r)?;
+    let len: Option<usize> = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.parse().ok());
     let mut buf = Vec::new();
     match len { Some(n) => { buf.resize(n, 0); r.read_exact(&mut buf)?; } None => { r.read_to_end(&mut buf)?; } }
     Ok((status, String::from_utf8_lossy(&buf).into_owned()))
