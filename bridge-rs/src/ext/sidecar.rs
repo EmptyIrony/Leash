@@ -67,6 +67,12 @@ impl Sidecar {
         })
     }
 
+    /// Deletes a /btw fork's conversation_summaries.db row through Node's built-in SQLite.
+    pub fn forget_fn(self: &Arc<Self>) -> crate::agylock::ForgetRowFn {
+        let me = self.clone();
+        Arc::new(move |db: &str, id: &str| me.ask("agy/forget", obj! { "db" => db, "id" => id }, 10_000, None).map(|_| ()))
+    }
+
     pub fn close_extensions(&self) { let _ = self.ask("ext/close", Value::object(), 10_000, None); }
 }
 

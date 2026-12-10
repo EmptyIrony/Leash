@@ -221,3 +221,54 @@ impl AgyLocks {
         Arc::new(move || me.check().map_err(RpcError::internal)) as Arc<dyn Fn() -> RpcResult<Value> + Send + Sync>
     }
 }
+
+// ------------------------------------------------------------ /btw forks
+
+/// The data dir `agy acp` keeps its conversations in, from its flags (--gemini-dir, --app-data-dir; default
+/// ~/.gemini/antigravity-cli). `explicit`: config.json's dataDir, which wins.
+pub fn resolve_agy_data_dir(args: &[String], home: &str, explicit: Option<&str>, p: Platform) -> String {
+    if let Some(d) = explicit.filter(|d| !d.is_empty()) { return d.to_string(); }
+    let flag = |names: &[&str]| -> Option<String> {
+        for (i, a) in args.iter().enumerate() {
+            for n in names {
+                if a == n && i + 1 < args.len() { return Some(args[i + 1].clone()); }
+                if let Some(v) = a.strip_prefix(&format!("{}=", n)) { return Some(v.to_string()); }
+            }
+        }
+        None
+    };
+    let gemini = flag(&["--gemini-dir", "--gemini_dir"]).filter(|s| !s.is_empty()).unwrap_or_else(|| ".gemini".into());
+    let app = flag(&["--app-data-dir", "--app_data_dir"]).filter(|s| !s.is_empty()).unwrap_or_else(|| "antigravity-cli".into());
+    if platform::is_absolute(p, &app) { return app; }
+    let base = if platform::is_absolute(p, &gemini) { gemini } else { platform::join(p, &[home, &gemini]) };
+    platform::join(p, &[&base, &app])
+}
+
+/// Deletes a conversation's row from conversation_summaries.db: (db, id).
+pub type ForgetRowFn = Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
+
+/// Remove a closed /btw fork from agy's data dir (its files and its conversation_summaries.db row), so side questions
+/// don't pile up in the desktop app's or the CLI's history. The row goes through `forget_row` (Node's SQLite) when
+/// given and it works, else the sqlite3 command. Nothing here fails the side question.
+pub fn delete_agy_conversation(data_dir: &str, sid: &str, p: Platform, forget_row: Option<&ForgetRowFn>, run: &RunFn) {
+    let ok_id = sid.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) && sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if data_dir.is_empty() || !ok_id { return; }
+    let conv = platform::join(p, &[data_dir, "conversations"]);
+    let paths = [
+        platform::join(p, &[&conv, &format!("{}.db", sid)]),
+        platform::join(p, &[&conv, &format!("{}.db-wal", sid)]),
+        platform::join(p, &[&conv, &format!("{}.db-shm", sid)]),
+        platform::join(p, &[&conv, &format!("{}.pb", sid)]),
+        platform::join(p, &[data_dir, "annotations", &format!("{}.pbtxt", sid)]),
+        platform::join(p, &[data_dir, "presence", &format!("{}.lock", sid)]),
+        platform::join(p, &[data_dir, "brain", sid]),
+    ];
+    for f in &paths {
+        let _ = match std::fs::symlink_metadata(f) { Ok(m) if m.is_dir() => std::fs::remove_dir_all(f), Ok(_) => std::fs::remove_file(f), Err(_) => Ok(()) };
+    }
+    let db = platform::join(p, &[data_dir, "conversation_summaries.db"]);
+    if !std::path::Path::new(&db).exists() { return; }
+    if let Some(f) = forget_row { if f(&db, sid).is_ok() { return; } }
+    let sql = format!("PRAGMA busy_timeout=3000; DELETE FROM conversation_summaries WHERE conversation_id = '{}';", sid);
+    let _ = run("sqlite3", &[db, sql], &[], 5000);
+}

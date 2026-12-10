@@ -102,6 +102,14 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             } else { (s.log_once)(format!("[{}] busy lock off: {}", p.id, ls.reason.unwrap_or_default())); Locks::Off }
         } else { Locks::Default };
     let home = a.get("home").as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(platform::home_dir);
+    // agy keeps every conversation, /btw forks too: they are deleted from its data dir once answered
+    let cleanup_fork: Option<crate::hub::CleanupForkFn> = is_agy.then(|| {
+        let dir = crate::agylock::resolve_agy_data_dir(&args, &home, a.get("dataDir").as_str(), d.platform());
+        let forget = s.sidecar.as_ref().filter(|_| d.node_sqlite).map(|sc| sc.forget_fn());
+        let run = crate::agylock::run_cmd();
+        let p = d.platform();
+        Arc::new(move |id: &str| { crate::agylock::delete_agy_conversation(&dir, id, p, forget.as_ref(), &run); Ok(()) }) as crate::hub::CleanupForkFn
+    });
     let (entry, d2) = (p.entry.clone(), d.clone());
     let default_mode = if a.has("defaultMode") { a.get("defaultMode").as_str().map(String::from) } else if is_agy { Some("auto".into()) } else { None };
     let local_helper = vec![d.node.clone().unwrap_or_else(|| "node".into()), platform::join(d.platform(), &[&d.bridge_dir, "remote", "helper.mjs"])];
@@ -113,7 +121,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
         // Claude Code (reached through a helper) drops photo-first sessions from an unscoped list
         list_per_cwd: a.get("listPerCwd").as_bool().unwrap_or(helper.is_some()),
         idle_close_ms: (a.get("idleCloseMin").as_f64().unwrap_or(20.0) * 60000.0) as u64, locks,
-        turbo: a.get("turbo").as_bool(), btw: a.get("btw").as_bool(),
+        turbo: a.get("turbo").as_bool(), btw: a.get("btw").as_bool(), cleanup_fork,
         unavailable: if p.ok { None } else { p.hint.clone() },
         // "Restart" in the app looks again (the CLI may have been installed meanwhile)
         recheck: Some(Arc::new(move || {

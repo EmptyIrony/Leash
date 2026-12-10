@@ -10,6 +10,7 @@
 //   ext/close                                 -> {}
 //   http/fetch {url, method, headers, body, timeoutMs} -> {status, headers, body}
 //   agy/summaries {db, sql}                   -> {rows: [[id, status, notFullyIdle, modified]]}   (node:sqlite, Node 22.5+)
+//   agy/forget {db, id}                       -> {}   (deletes a /btw fork's conversation_summaries row; node:sqlite)
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -81,6 +82,17 @@ async function summaries({ db, sql }) {
   }
 }
 
+// a closed /btw fork's row (agylock.rs removes its files)
+function forget({ db, id }) {
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+  const conn = new DatabaseSync(db);
+  try {
+    conn.exec('PRAGMA busy_timeout = 3000');
+    conn.prepare('DELETE FROM conversation_summaries WHERE conversation_id = ?').run(id);
+    return {};
+  } finally { conn.close(); }
+}
+
 const methods = {
   'ext/load': p => load(p),
   'ext/attach': async p => { const b = await ext(p.name).attach({ agentId: p.agentId, agentLabel: p.agentLabel, cwd: p.cwd, thread: p.thread === true }); return { binding: b === undefined ? null : b }; },
@@ -93,6 +105,7 @@ const methods = {
   'ext/close': async () => { for (const e of extensions.values()) { try { await e.close?.(); } catch {} } return {}; },
   'http/fetch': (p, signal) => fetchIt(p, signal),
   'agy/summaries': p => summaries(p),
+  'agy/forget': async p => forget(p),
 };
 
 async function onMessage(m) {

@@ -382,6 +382,10 @@ fn the_sidecar_reads_antigravity_summaries_with_node_sqlite() {
     assert_eq!(rows["a1"], crate::agylock::Row { status: "CASCADE_RUN_STATUS_RUNNING".into(), busy: true, modified_at: 1_795_412_114_115 });
     assert_eq!(rows["b2"], crate::agylock::Row { status: "CASCADE_RUN_STATUS_IDLE".into(), busy: false, modified_at: 0 });
     assert!((sc.summaries_fn())(&format!("{}/missing.db", dir)).is_err());
+    // a /btw fork's row is deleted through the same SQLite
+    (sc.forget_fn())(&db, "b2").unwrap();
+    let rows = (sc.summaries_fn())(&db).unwrap();
+    assert_eq!(rows.keys().collect::<Vec<_>>(), ["a1"]);
     sc.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }
