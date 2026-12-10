@@ -112,24 +112,30 @@ impl Server {
         let Ok(rs) = s.try_clone() else { return };
         let mut r = BufReader::new(rs);
         let mut w = s;
-        let req = match ws::read_request(&mut r) { Ok(Some(req)) => req, _ => return };
+        // An answer that is not a WebSocket ends with an explicit shutdown, not just a close: on Windows a socket handle
+        // can reach a child process started at that moment (an agent coming up), and a close then sends no FIN until
+        // that child exits, so the client waits for the end of the answer (seen in CI with /health).
+        let end = |w: &TcpStream| { let _ = w.shutdown(Shutdown::Write); };
+        let req = match ws::read_request(&mut r) { Ok(Some(req)) => req, _ => { let _ = w.shutdown(Shutdown::Both); return } };
         if req.path() == "/health" {
             let mut body = obj! { "ok" => true, "name" => "leash-bridge" };
             body.obj_mut().extend(&self.front.health());
             let b = body.to_json();
             let _ = write!(w, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", b.len(), b);
+            end(&w);
             return;
         }
         let is_upgrade = req.header("upgrade").is_some();
-        if !is_upgrade { let _ = w.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"); return; }
+        if !is_upgrade { let _ = w.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"); end(&w); return; }
         let auth = req.header("authorization").unwrap_or("");
         let given = if let Some(t) = auth.strip_prefix("Bearer ") { Some(t.to_string()) } else { req.query("token") };
         if req.path() != "/ws" || !token_ok(given.as_deref(), &self.token) {
             (self.log)(format!("rejected upgrade from {} path={}", remote, req.path()));
             let _ = w.write_all(b"HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+            end(&w);
             return;
         }
-        let Some(answer) = ws::handshake(&req) else { let _ = w.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"); return };
+        let Some(answer) = ws::handshake(&req) else { let _ = w.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"); end(&w); return };
         if w.write_all(answer.as_bytes()).is_err() { return; }
         let name = req.header("x-leash-client").unwrap_or("client").to_string();
         if let Ok(c) = w.try_clone() { self.conns.lock().unwrap().push(c); }
