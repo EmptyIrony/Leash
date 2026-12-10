@@ -1,4 +1,4 @@
-//! Hashes and AES-CBC from the RustCrypto crates, plus encodings and randomness.
+//! Hashes and AES-CBC from the RustCrypto crates, base64 and hex from their crates, plus randomness.
 
 // ---------- hashes ----------
 
@@ -12,68 +12,36 @@ pub fn sha256(data: &[u8]) -> [u8; 32] { sha2::Sha256::digest(data).into() }
 
 // ---------- base64 / hex ----------
 
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+use base64::Engine as _;
+use base64::engine::general_purpose::{self as b64, GeneralPurpose};
 
-fn b64_enc(data: &[u8], alpha: &[u8; 64], pad: bool) -> String {
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        out.push(alpha[(n >> 18) as usize & 63] as char);
-        out.push(alpha[(n >> 12) as usize & 63] as char);
-        if c.len() > 1 { out.push(alpha[(n >> 6) as usize & 63] as char); } else if pad { out.push('='); }
-        if c.len() > 2 { out.push(alpha[n as usize & 63] as char); } else if pad { out.push('='); }
-    }
-    out
-}
+/// Decodes what is left after Node's leniency is applied (see `base64_decode`): no padding, loose trailing bits.
+const B64_LENIENT: GeneralPurpose = GeneralPurpose::new(&base64::alphabet::STANDARD, b64::NO_PAD.with_decode_allow_trailing_bits(true));
 
-pub fn base64(data: &[u8]) -> String { b64_enc(data, B64, true) }
-pub fn base64url(data: &[u8]) -> String { b64_enc(data, B64URL, false) }
+pub fn base64(data: &[u8]) -> String { b64::STANDARD.encode(data) }
+pub fn base64url(data: &[u8]) -> String { b64::URL_SAFE_NO_PAD.encode(data) }
 
-/// Lenient decoding like Node's `Buffer.from(s, 'base64')`: both alphabets, padding and whitespace ignored, stops at
-/// the first character that is neither.
+fn b64_char(c: &u8) -> bool { c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'-' | b'_') }
+
+/// Lenient decoding like Node's `Buffer.from(s, 'base64')`: both alphabets, stops at `=`, any other character is
+/// skipped, and a lone sixth bit group at the end is dropped.
 pub fn base64_decode(s: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(s.len() * 3 / 4);
-    let mut acc: u32 = 0;
-    let mut n = 0;
-    for &c in s.as_bytes() {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            b'=' => break,
-            b' ' | b'\n' | b'\r' | b'\t' => continue,
-            _ => break,
-        } as u32;
-        acc = acc << 6 | v;
-        n += 1;
-        if n == 4 { out.extend_from_slice(&[(acc >> 16) as u8, (acc >> 8) as u8, acc as u8]); acc = 0; n = 0; }
-    }
-    match n {
-        2 => out.push((acc >> 4) as u8),
-        3 => out.extend_from_slice(&[(acc >> 10) as u8, (acc >> 2) as u8]),
-        _ => {}
-    }
-    out
+    let mut t: Vec<u8> = s.bytes()
+        .take_while(|c| *c != b'=')
+        .filter(b64_char)
+        .map(|c| match c { b'-' => b'+', b'_' => b'/', c => c })
+        .collect();
+    if t.len() % 4 == 1 { t.pop(); }
+    B64_LENIENT.decode(&t).unwrap_or_default()
 }
 
 /// Byte length that `Buffer.from(s, 'base64')` would decode to, without decoding.
 pub fn base64_decoded_len(s: &str) -> usize {
-    let mut n = 0usize;
-    for &c in s.as_bytes() {
-        match c { b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'+' | b'-' | b'/' | b'_' => n += 1, b' ' | b'\n' | b'\r' | b'\t' => {}, _ => break }
-    }
+    let n = s.bytes().take_while(|c| *c != b'=').filter(b64_char).count();
     n / 4 * 3 + match n % 4 { 2 => 1, 3 => 2, _ => 0 }
 }
 
-pub fn hex(data: &[u8]) -> String {
-    const H: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(data.len() * 2);
-    for b in data { s.push(H[(b >> 4) as usize] as char); s.push(H[(b & 15) as usize] as char); }
-    s
-}
+pub fn hex(data: &[u8]) -> String { hex::encode(data) }
 
 // ---------- randomness ----------
 
@@ -147,6 +115,14 @@ mod tests {
         assert_eq!(base64(b"hello!?"), "aGVsbG8hPw==");
         assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
         assert_eq!(base64_decode("aGVsbG8hPw=="), b"hello!?");
+        // the same bytes as Node 22's Buffer.from(s, 'base64')
+        assert_eq!(base64_decode(" aGVs\nbG8h-_8x!ignored"), [104, 101, 108, 108, 111, 33, 251, 255, 49, 138, 9, 232, 173, 231]);
+        assert_eq!(base64_decoded_len(" aGVs\nbG8h-_8x!ignored"), 14);
+        assert_eq!(base64_decode("ab=cd"), [105]);
+        assert_eq!(base64_decode("aGVsbG8hPwAAAAB").len(), 11);
+        assert_eq!(base64_decode("aGVsbG8hPwA"), b"hello!?\0");
+        assert_eq!(base64_decode("aGVsbG8hPwAAA"), b"hello!?\0\0");
+        assert_eq!(hex(&[0, 0xab, 0xff]), "00abff");
         assert_eq!(base64_decoded_len("aGVsbG8hPw=="), 7);
         // FIPS-197 C.3 and C.1: one block with a zero IV is the plain block cipher, then a padding block
         let key: Vec<u8> = (0u8..32).collect();
