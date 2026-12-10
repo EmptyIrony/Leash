@@ -347,6 +347,11 @@ private struct MarkdownReveal: View, Animatable {
     var cursor: Double
     let full: Bool
     let size: CGFloat
+    #if os(macOS)
+    /// Settled text runs drawn by TextKit (MacMarkdownText) so a selection crosses blocks; false: one SwiftUI `Text`
+    /// per block, as before.
+    @AppStorage("macTextKitMarkdown") private var textKit = true
+    #endif
 
     var animatableData: Double {
         get { cursor }
@@ -363,10 +368,18 @@ private struct MarkdownReveal: View, Animatable {
         #if os(macOS)
         // spacing by what meets: list items group tight, headings get room above and hug what follows
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(pieces.indices, id: \.self) { i in
-                MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
-                    .equatable()
-                    .padding(.top, i == 0 ? 0 : Self.gap(after: pieces[i - 1].block, before: pieces[i].block))
+            if full && textKit {
+                let segments = Self.segments(pieces)
+                ForEach(segments.indices, id: \.self) { s in
+                    segmentView(segments[s].kind)
+                        .padding(.top, segments[s].gap)
+                }
+            } else {
+                ForEach(pieces.indices, id: \.self) { i in
+                    MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
+                        .equatable()
+                        .padding(.top, i == 0 ? 0 : Self.gap(after: pieces[i - 1].block, before: pieces[i].block))
+                }
             }
         }
         #else
@@ -380,6 +393,53 @@ private struct MarkdownReveal: View, Animatable {
     }
 
     #if os(macOS)
+    /// Consecutive text blocks as one TextKit run, or one other block (code, table, image, embed, rule).
+    enum SegmentKind {
+        case text([MacMarkdownText.Item])
+        case block(Int)
+    }
+
+    struct Segment {
+        var kind: SegmentKind
+        /// Space above it (the gap before its first block).
+        let gap: CGFloat
+    }
+
+    static func isRunText(_ b: MarkdownView.Block) -> Bool {
+        switch b {
+        case .heading, .paragraph, .bullet, .numbered, .quote: return true
+        case .code, .table, .rule, .embed, .image, .mentionedImages: return false
+        }
+    }
+
+    static func segments(_ pieces: [MarkdownView.Piece]) -> [Segment] {
+        var out: [Segment] = []
+        for (i, p) in pieces.enumerated() {
+            let g = i == 0 ? 0 : gap(after: pieces[i - 1].block, before: p.block)
+            if isRunText(p.block) {
+                if let last = out.last, case .text(var items) = last.kind {
+                    items.append(MacMarkdownText.Item(block: p.block, spacingBefore: g))
+                    out[out.count - 1].kind = .text(items)
+                } else {
+                    out.append(Segment(kind: .text([MacMarkdownText.Item(block: p.block, spacingBefore: 0)]), gap: g))
+                }
+            } else {
+                out.append(Segment(kind: .block(i), gap: g))
+            }
+        }
+        return out
+    }
+
+    @ViewBuilder private func segmentView(_ kind: SegmentKind) -> some View {
+        switch kind {
+        case .text(let items):
+            MacMarkdownText(items: items, size: size).equatable()
+        case .block(let i):
+            MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
+                .equatable()
+        }
+    }
+
     /// The space between two blocks of an answer on the Mac.
     static func gap(after previous: MarkdownView.Block, before block: MarkdownView.Block) -> CGFloat {
         switch block {
