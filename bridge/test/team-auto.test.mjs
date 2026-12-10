@@ -9,7 +9,7 @@ import { Hub } from '../src/hub.mjs';
 import { Router } from '../src/router.mjs';
 import { createServer } from '../src/server.mjs';
 import { ExtensionHost } from '../src/extensions.mjs';
-import { teamExtension, packet, AUTO_LIMIT, TEAM_HINT } from '../src/team.mjs';
+import { teamExtension, packet, standingText, AUTO_LIMIT, TEAM_HINT, MAX_STANDING } from '../src/team.mjs';
 
 // Agents passing a thread on themselves: the "team" tools in a thread's conversations, the hand-over when the turn
 // ends, and the approval after AUTO_LIMIT of them in a row. The mock calls a tool when its prompt has a line
@@ -155,6 +155,54 @@ test('the limit is a setting; declining keeps the thread with the agent that ask
     assert.deepEqual(x.entries.at(-1), { ...x.entries.at(-1), kind: 'event', text: 'declined', detail: 'Claude Code' });
     await assert.rejects(t.c.call('team/approve', { threadId: th.id }), /nothing waits/);
   } finally { await t.done(); }
+});
+
+test('standing instructions go with an agent\'s work as your words: the prompt that starts a thread and every hand-over to it, never a note request', async () => {
+  const teamFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'leash-team-standing-')), 'team.json');
+  let t = await setup({ teamFile });
+  try {
+    const r = await t.c.call('team/settings', { standing: { agy: '  You may merge pull requests you approved.  ' } });
+    assert.deepEqual(r.standing, { agy: 'You may merge pull requests you approved.' });
+    await assert.rejects(t.c.call('team/settings', { standing: { nobody: 'x' } }), /unknown agent nobody/);
+    await assert.rejects(t.c.call('team/settings', { standing: { agy: 7 } }), /are text/);
+    await assert.rejects(t.c.call('team/settings', { standing: { agy: 'x'.repeat(MAX_STANDING + 1) } }), /at most/);
+    await assert.rejects(t.c.call('team/settings', { standing: ['agy'] }), /agentId: text/);
+    assert.deepEqual(t.router.team.board().standing, { agy: 'You may merge pull requests you approved.' }, 'a refused change changes nothing');
+    const agyText = standingText('You may merge pull requests you approved.');
+
+    // Claude Code has none: its first prompt is as before; Antigravity's hand-over starts with its own
+    const { thread: th } = await t.c.call('team/start', { agent: 'claude', cwd: t.cwd, title: 'Merge', text: pass({ to: 'agy', note: 'PR #3 is up' }) });
+    assert.ok(t.userTexts(t.claude, th.sessions.claude)[0].startsWith(TEAM_HINT));
+    let b = await t.c.board(x => thread(x, th.id)?.holder === 'agy' && thread(x, th.id).entries.some(e => e.kind === 'agent' && e.agent === 'agy'));
+    const given = t.userTexts(t.agy, thread(b, th.id).sessions.agy).at(-1);
+    assert.ok(given.startsWith(agyText + '\n\n[Leash] Claude Code handed you this work: Merge.'), given);
+    // what you say in the thread yourself goes as it is
+    await t.c.call('team/send', { threadId: th.id, text: 'Go on' });
+    await t.c.board(x => thread(x, th.id)?.entries.filter(e => e.kind === 'agent' && e.agent === 'agy').length === 2);
+    assert.equal(t.userTexts(t.agy, thread(b, th.id).sessions.agy).at(-1), 'Go on');
+
+    // a thread that starts with Antigravity: after a schedule's preface, before the hint and your words
+    await t.c.call('team/settings', { standing: { claude: 'Push branches, never main.' } });
+    const { thread: th2 } = await t.c.call('team/start', { agent: 'agy', cwd: t.cwd, title: 'Two', text: 'Review #4' });
+    const first = t.userTexts(t.agy, th2.sessions.agy)[0];
+    assert.equal(first, [agyText, TEAM_HINT, 'Review #4'].join('\n\n'));
+    // you hand it to Claude Code: its note request has no standing instructions, the hand-over has Claude Code's own
+    await t.c.board(x => thread(x, th2.id) && !thread(x, th2.id).running);
+    await t.c.call('team/handOver', { threadId: th2.id, to: 'claude', question: 'Fix it' });
+    b = await t.c.board(x => thread(x, th2.id)?.holder === 'claude' && thread(x, th2.id).sessions.claude);
+    const asked = t.userTexts(t.agy, th2.sessions.agy).at(-1);
+    assert.match(asked, /^\[Leash\] The user is handing this work over to Claude Code/);
+    const toClaude = t.userTexts(t.claude, thread(b, th2.id).sessions.claude).at(-1);
+    assert.ok(toClaude.startsWith(standingText('Push branches, never main.') + '\n\n[Leash] The user handed you this work from Antigravity'), toClaude);
+
+    // empty text removes them
+    assert.deepEqual((await t.c.call('team/settings', { standing: { claude: '' } })).standing, { agy: 'You may merge pull requests you approved.' });
+    t.router.team.saveNow();
+  } finally { await t.done(); }
+  // kept across restarts
+  t = await setup({ teamFile });
+  try { assert.deepEqual(t.router.team.board().standing, { agy: 'You may merge pull requests you approved.' }); }
+  finally { await t.done(); }
 });
 
 test('finish marks the thread done when the turn ends', async () => {
