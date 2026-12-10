@@ -1,0 +1,227 @@
+//! What a phone does beside talking to the agent: "!" shell commands, /btw, Claude Code's /resume list, uploads, and
+//! browsing and reading files (read-only, under $HOME).
+
+use super::util::{escape_tag, shell_transcript};
+use super::{Core, Hub, MAX_UPLOAD};
+use crate::acp::{RpcError, RpcResult};
+use crate::client::ClientRef;
+use crate::crypto;
+use crate::json::Value;
+use crate::platform::{self, Platform};
+use crate::rt;
+use crate::text::js_trim;
+use std::io::Read;
+
+fn str_arg(v: &Value) -> String { if v.is_null() { String::new() } else { v.to_js_string() } }
+
+/// What the fork for a /btw side question is told (as its system prompt), and what goes before the question.
+const BTW_SYSTEM_PROMPT: &str = "This is a side question (/btw) from the user, asked while the main task may still be running elsewhere. \
+Answer it directly in one concise response from what you already know of this conversation. \
+Do not call any tools, do not edit files, and do not continue or restart the main task.";
+const BTW_PROMPT_PREFIX: &str = "<system-reminder>This is a side question (/btw) from the user, asked while the main task may still be \
+running elsewhere. Answer it directly in one concise response from what you already know of this conversation. \
+Do not call tools and do not continue or restart the main task.</system-reminder>\n\n";
+
+/// A session's current model: its config option with category or id "model".
+fn model_of(config_options: &Value) -> Value {
+    config_options.items().iter().find(|o| o.get("category").as_str() == Some("model") || o.get("id").as_str() == Some("model")).map(|o| o.get("currentValue").clone()).unwrap_or(Value::Null)
+}
+
+impl Hub {
+    /// The helper that runs on the agent's host: this hub's own, else the local one.
+    fn helper_or_local(&self) -> Vec<String> { self.helper.clone().unwrap_or_else(|| self.local_helper.clone()) }
+
+    /// "!" shell mode from the phone: run one command in the conversation's folder on the agent's host and log it in
+    /// Claude Code's own transcript format. Like the CLI, the model sees it with the next prompt.
+    pub fn shell(&self, client: Option<&ClientRef>, params: &Value) -> RpcResult {
+        let cmd = js_trim(&str_arg(params.get("command"))).to_string();
+        if cmd.is_empty() { return Err(RpcError::new(-32602, "command required")); }
+        let sid = params.get("sessionId").to_js_string();
+        let (n, meta, cwd) = {
+            let mut st = self.lock();
+            let Some(s) = st.sessions.get(&sid).filter(|s| s.loaded) else { return Err(RpcError::new(-32004, "attach to the session before running commands")) };
+            if s.running { return Err(RpcError::new(-32022, "the agent is working; run shell commands between turns")); }
+            if s.shell_running { return Err(RpcError::new(-32023, "a shell command is already running in this conversation")); }
+            let cwd = s.cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone());
+            let n = st.next_key;
+            st.next_key += 1;
+            let meta = obj! { "leash" => obj! { "synthetic" => true, "shell" => true, "clientId" => client.map(|c| c.wire_id()).unwrap_or(Value::Null) } };
+            let input = format!("<bash-input>{}</bash-input>", escape_tag(&cmd));
+            self.record(&mut st, &sid, obj! { "sessionUpdate" => "user_message_chunk", "messageId" => format!("leash-sh{}-in", n), "content" => obj! { "type" => "text", "text" => input }, "_meta" => meta.clone() });
+            st.sessions.get_mut(&sid).unwrap().shell_running = true;
+            (n, meta, cwd)
+        };
+        self.broadcast(obj! { "op" => "shell", "sessionId" => sid.as_str(), "running" => true });
+        let r = self.run_helper(&["exec".into(), cwd, cmd.clone()], 140000, Some(&self.helper_or_local()), None)
+            .unwrap_or_else(|e| obj! { "stdout" => "", "stderr" => e.message, "exitCode" => 1 });
+        let (input, output) = shell_transcript(&cmd, &r);
+        {
+            let mut st = self.lock();
+            if let Some(s) = st.sessions.get_mut(&sid) { s.shell_running = false; }
+            self.record(&mut st, &sid, obj! { "sessionUpdate" => "user_message_chunk", "messageId" => format!("leash-sh{}-out", n), "content" => obj! { "type" => "text", "text" => output.as_str() }, "_meta" => meta });
+            if let Some(s) = st.sessions.get_mut(&sid) { s.shell_context.push(input); s.shell_context.push(output); }
+        }
+        self.broadcast(obj! { "op" => "shell", "sessionId" => sid.as_str(), "running" => false });
+        Ok(obj! { "exitCode" => r.get("exitCode").clone(), "timedOut" => r.get("timedOut").truthy(), "truncated" => r.get("truncated").truthy() })
+    }
+
+    /// /btw: a side question about a conversation, answered from its context by a throwaway fork: helper.mjs btw
+    /// (`claude -p --fork-session`) on Claude Code's host, or ACP session/fork for agents that have it (agy 1.5.23+).
+    /// Allowed mid-turn; nothing is recorded in the session or sent to other devices, and the conversation itself is
+    /// never touched.
+    pub fn btw(&self, params: &Value) -> RpcResult {
+        let can = { let st = self.lock(); self.side_questions(&st) && (self.helper.is_some() || Core::can_fork_btw(&st)) };
+        if !can { return Err(RpcError::new(-32601, format!("{} has no side questions", self.label))); }
+        let q = js_trim(&str_arg(params.get("question"))).to_string();
+        if q.is_empty() { return Err(RpcError::new(-32602, "question required")); }
+        let sid = params.get("sessionId").clone();
+        let sid_s = str_arg(&sid);
+        let (cwd, model) = {
+            let st = self.lock();
+            let s = st.sessions.get(&sid_s);
+            let cwd = s.and_then(|s| s.cwd.clone()).or_else(|| st.known_cwds.get(&sid_s).cloned());
+            if s.is_none() && cwd.is_none() { return Err(RpcError::new(-32004, "unknown session")); }
+            (cwd, s.map(|s| model_of(&s.config_options)).unwrap_or(Value::Null))
+        };
+        if self.helper.is_none() { return self.btw_via_fork(&sid_s, &q, cwd, model); }
+        let env = self.session_meta.as_ref().map(|m| m.at(&["claudeCode", "options", "settings", "env"]).clone()).unwrap_or(Value::Null);
+        let input = obj! { "sessionId" => sid, "cwd" => cwd, "question" => q, "model" => model, "env" => env }.to_json();
+        let r = self.run_helper(&["btw".into()], 170000, None, Some(input))?;
+        Ok(obj! { "text" => str_arg(r.get("text")), "durationMs" => r.get("durationMs").clone(), "model" => r.get("model").clone() })
+    }
+
+    /// /btw over ACP: fork the conversation (told by system prompt to only answer), ask there, collect the reply.
+    /// The fork's permission and form requests are refused (inbound.rs), it is never listed, and afterwards it is
+    /// closed and removed from the agent's storage.
+    fn btw_via_fork(&self, sid: &str, question: &str, cwd: Option<String>, parent_model: Value) -> RpcResult {
+        let started = rt::now_ms();
+        let (agent, fork_params) = {
+            let st = self.lock();
+            let agent = self.require_agent(&st)?;
+            let p = obj! { "sessionId" => sid, "cwd" => cwd.filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone()), "mcpServers" => arr![] };
+            (agent, self.with_session_meta(self.with_prompts(&st, p, &arr![BTW_SYSTEM_PROMPT])))
+        };
+        let forked = agent.call("session/fork", fork_params, 30000)?;
+        if !forked.get("sessionId").truthy() { return Err(RpcError::internal("btw: session/fork returned no sessionId")); }
+        let fork_id = forked.get("sessionId").to_js_string();
+        {
+            let mut st = self.lock();
+            st.hidden_sessions.insert(fork_id.clone());
+            st.sessions.remove(&fork_id);
+            st.btw_forks.insert(fork_id.clone(), String::new());
+        }
+        let fork_model = forked.get("configOptions").items().iter().find(|o| o.get("category").as_str() == Some("model") || o.get("id").as_str() == Some("model")).cloned();
+        let mut model = match &fork_model { Some(o) if !o.get("currentValue").is_null() => o.get("currentValue").clone(), _ => parent_model.clone() };
+        let asked = (|| {
+            if let Some(o) = fork_model.as_ref().filter(|o| parent_model.truthy() && *o.get("currentValue") != parent_model) {
+                let set = obj! { "sessionId" => fork_id.as_str(), "configId" => o.get("id").clone(), "value" => parent_model.clone() };
+                if agent.call("session/set_config_option", set, 10000).is_ok() { model = parent_model.clone(); }
+            }
+            let prompt = obj! { "sessionId" => fork_id.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => format!("{}{}", BTW_PROMPT_PREFIX, question) }] };
+            agent.call("session/prompt", prompt, 165000)
+        })();
+        let (text, same, close) = {
+            let mut st = self.lock();
+            let same = Self::same_agent(&st, &agent);
+            (st.btw_forks.remove(&fork_id).unwrap_or_default(), same, same && Core::caps(&st).at(&["sessionCapabilities", "close"]).truthy())
+        };
+        if asked.is_err() && same { let _ = agent.notify("session/cancel", obj! { "sessionId" => fork_id.as_str() }); }
+        if close { let _ = agent.call("session/close", obj! { "sessionId" => fork_id.as_str() }, 10000); }
+        if let Some(f) = &self.cleanup_fork {
+            if let Err(e) = f(&fork_id) { self.log(format!("btw fork cleanup failed for {}: {}", fork_id, e)); }
+        }
+        asked?;
+        Ok(obj! { "text" => js_trim(&text), "durationMs" => (rt::now_ms() - started) as f64, "model" => model })
+    }
+
+    /// Claude Code's /resume list on the computer leaves out conversations started through the Agent SDK (all of
+    /// Leash's). The helper reports whether one is listed and relabels it so it is; nothing else about it changes.
+    pub fn cli_visibility(&self, params: &Value) -> RpcResult {
+        if !self.cli_list { return Err(RpcError::new(-32601, format!("{} has no Claude Code /resume list", self.label))); }
+        self.run_helper(&["cli-visibility".into(), str_arg(params.get("sessionId"))], 20000, None, None)
+    }
+
+    pub fn show_in_cli(&self, params: &Value) -> RpcResult {
+        if !self.cli_list { return Err(RpcError::new(-32601, format!("{} has no Claude Code /resume list", self.label))); }
+        self.run_helper(&["show-in-cli".into(), str_arg(params.get("sessionId"))], 20000, None, None)
+    }
+
+    fn safe_path(&self, p: &str, cwd: &str) -> RpcResult<String> {
+        platform::safe_path(p, cwd, &self.home, Platform::current()).ok_or_else(|| RpcError::new(-32005, "path outside home directory"))
+    }
+
+    /// A file attached on the phone: stored on the agent's host in ~/.leash/uploads/<sessionId>/ (helper.mjs upload), so
+    /// the prompt can carry it as a `resource_link` the agent opens with its own tools — any type, any agent.
+    pub fn upload(&self, params: &Value) -> RpcResult {
+        let data = params.get("data").as_str().filter(|d| !d.is_empty()).ok_or_else(|| RpcError::new(-32602, "data (base64) required"))?;
+        let bytes = crypto::base64_decoded_len(data);
+        if bytes > MAX_UPLOAD {
+            return Err(RpcError::new(-32007, format!("file too large ({:.1} MB; limit {} MB)", bytes as f64 / 1048576.0, MAX_UPLOAD / 1048576)));
+        }
+        let sid = params.get("sessionId").as_str().filter(|s| !s.is_empty()).unwrap_or("misc").to_string();
+        let name = params.get("name");
+        let name = if name.truthy() { name.to_js_string() } else { "file".into() };
+        let r = self.run_helper(&["upload".into(), sid, name, bytes.to_string()], 180000, Some(&self.helper_or_local()), Some(data.to_string()))?;
+        let mut out = super::util::spread(&Value::object(), &r);
+        out.set("uri", platform::file_uri(&str_arg(r.get("path")), Platform::current()));
+        Ok(out)
+    }
+
+    pub fn browse(&self, p: &Value) -> RpcResult {
+        let p = if p.truthy() { p.to_js_string() } else { String::new() };
+        if self.helper.is_some() {
+            let mut args = vec!["browse".to_string()];
+            if !p.is_empty() { args.push(p); }
+            return self.run_helper(&args, 60000, None, None);
+        }
+        let abs = self.safe_path(&p, "")?;
+        let ents = std::fs::read_dir(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
+        let (mut dirs, mut files) = (Vec::new(), Vec::new());
+        for e in ents.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') { continue; }
+            match e.file_type() { Ok(t) if t.is_dir() => dirs.push(name), Ok(t) if t.is_file() => files.push(name), _ => {} }
+        }
+        dirs.sort_by(|a, b| crate::text::locale_cmp(a, b));
+        files.sort_by(|a, b| crate::text::locale_cmp(a, b));
+        files.truncate(500);
+        let pl = Platform::current();
+        let is_git = platform::exists(&platform::join(pl, &[&abs, ".git"]));
+        let parent = if platform::is_same_path(&abs, &self.home, pl) { Value::Null } else { Value::from(platform::dirname(pl, &abs)) };
+        Ok(obj! { "path" => abs.as_str(), "parent" => parent, "isGit" => is_git, "dirs" => dirs, "files" => files })
+    }
+
+    /// The folder a relative path in this conversation is taken from (markdown images and links like `out/a.png`).
+    fn cwd_for(&self, sid: &Value) -> String {
+        let Some(sid) = sid.as_str().filter(|s| !s.is_empty()) else { return String::new() };
+        let st = self.lock();
+        st.sessions.get(sid).and_then(|s| s.cwd.clone()).filter(|c| !c.is_empty()).or_else(|| st.known_cwds.get(sid).cloned()).unwrap_or_default()
+    }
+
+    /// Read a file for the phone. Text mode (default) returns at most maxBytes of text; `mode: "base64"` returns the
+    /// whole file as `data` (downloads, inline images, QuickLook) or fails with -32007 past the 32 MB cap.
+    pub fn read_file(&self, params: &Value) -> RpcResult {
+        let p = str_arg(params.get("path"));
+        let max = if params.get("maxBytes").is_null() { 512.0 * 1024.0 } else { params.get("maxBytes").as_f64().unwrap_or(f64::NAN) };
+        let max_s = if params.get("maxBytes").is_null() { (512 * 1024).to_string() } else { params.get("maxBytes").to_js_string() };
+        let cwd = self.cwd_for(params.get("sessionId"));
+        if params.get("mode").as_str() == Some("base64") {
+            let max0 = if params.get("maxBytes").is_null() { "0".to_string() } else { max_s };
+            return self.run_helper(&["read".into(), p, max0, "base64".into(), cwd], 120000, Some(&self.helper_or_local()), None);
+        }
+        if self.helper.is_some() { return self.run_helper(&["read".into(), p, max_s, "text".into(), cwd], 60000, None, None); }
+        let abs = self.safe_path(&p, &cwd)?;
+        let meta = std::fs::metadata(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
+        if !meta.is_file() { return Err(RpcError::new(-32006, "not a file")); }
+        let size = meta.len();
+        let cap = if max.is_nan() { 1.0 } else { max.min(4.0 * 1024.0 * 1024.0).max(1.0) };
+        let n = (size as f64).min(cap) as usize;
+        let mut buf = vec![0u8; n];
+        let mut f = std::fs::File::open(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
+        let mut got = 0;
+        while got < n { match f.read(&mut buf[got..]) { Ok(0) => break, Ok(k) => got += k, Err(e) => return Err(RpcError::internal(e.to_string())) } }
+        let binary = buf[..buf.len().min(8000)].contains(&0);
+        Ok(obj! { "path" => abs.as_str(), "size" => size, "truncated" => size > n as u64, "binary" => binary,
+            "text" => if binary { Value::Null } else { Value::from(String::from_utf8_lossy(&buf).into_owned()) } })
+    }
+}

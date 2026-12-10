@@ -1,0 +1,29 @@
+#[macro_use]
+pub mod json;
+pub mod crypto;
+pub mod rt;
+pub mod platform;
+pub mod acp;
+pub mod media;
+pub mod text;
+pub mod client;
+pub mod hub;
+pub mod ws;
+pub mod server;
+pub mod config;
+pub mod localtime;
+pub mod team;
+pub mod router;
+pub mod net;
+pub mod jev;
+pub mod operate;
+pub mod phone;
+pub mod ext;
+pub mod notify;
+pub mod agylock;
+pub mod quota;
+pub mod agents;
+pub mod cli;
+#[cfg(test)]
+pub mod golden;
+fn main() { std::process::exit(cli::run(std::env::args().skip(1).collect())) }

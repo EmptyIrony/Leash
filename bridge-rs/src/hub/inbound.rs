@@ -1,0 +1,219 @@
+//! What the agent sends the bridge: session updates, permission / elicitation requests and MCP messages for the
+//! servers the bridge serves (Phone Use, extensions).
+
+use super::state::*;
+use super::util::normalize_update;
+use super::{Hub, HubEvent, Locked};
+use crate::acp::{RpcError, RpcResult};
+use crate::client::ClientRef;
+use crate::json::{Map, Value};
+use crate::rt::{self, Cancel};
+
+pub const TEAM_SERVER: &str = "team";
+
+/// The first allow option: allow_once, else any allow_*.
+fn allow_option(params: &Value) -> Option<Value> {
+    let opts = params.get("options").items();
+    opts.iter().find(|o| o.get("kind").as_str() == Some("allow_once"))
+        .or_else(|| opts.iter().find(|o| o.get("kind").to_js_string().starts_with("allow")))
+        .map(|o| o.get("optionId").clone())
+}
+
+fn selected(option_id: Value) -> Value { obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => option_id } } }
+
+impl Hub {
+    pub(crate) fn on_agent_notification(&self, method: &str, params: Value) {
+        let mut st = self.lock();
+        // the agent gave up on a request it made: for a call to the phone that is Stop, and the script ends
+        if method == "$/cancel_request" {
+            if let Some(c) = st.mcp_calls.get(&params.get("requestId").to_json()) { c.cancel(); }
+            return;
+        }
+        let sid = params.get("sessionId");
+        if method != "session/update" || !sid.truthy() {
+            self.broadcast(obj! { "op" => "notification", "method" => method, "params" => params });
+            return;
+        }
+        let sid = sid.to_js_string();
+        // a /btw fork's reply is collected for its answer; nothing of a fork is recorded or shown
+        if let Some(text) = st.btw_forks.get_mut(&sid) {
+            let raw = params.get("update");
+            let u = normalize_update(if raw.is_null() { &Value::Null } else { raw });
+            if u.get("sessionUpdate").as_str() == Some("agent_message_chunk") && u.get("content").get("type").as_str() == Some("text") {
+                text.push_str(&u.get("content").get("text").to_js_string());
+            }
+            return;
+        }
+        if st.hidden_sessions.contains(&sid) { return; }
+        if let Some(child) = st.children.get(&sid) {
+            let root = child.root.clone();
+            self.on_child_update(&mut st, &sid, &root, params.get("update"));
+            return;
+        }
+        self.session_mut(&mut st, &sid, None);
+        let raw = params.get("update");
+        let u = normalize_update(if raw.is_null() { &Value::Null } else { raw });
+        let u = if u.is_null() { Value::object() } else { u };
+        if self.handle_synthetic_subagent(&mut st, &sid, &u) { return; }
+        match u.get("sessionUpdate").as_str().unwrap_or("") {
+            "subagent_update" => {
+                st.native_subagents = true;
+                self.track_subagent(&mut st, &sid, &u, None);
+            }
+            "config_option_update" => {
+                if u.get("configOptions").truthy() { st.sessions.get_mut(&sid).unwrap().config_options = u.get("configOptions").clone(); }
+            }
+            "current_mode_update" => {
+                let s = st.sessions.get_mut(&sid).unwrap();
+                if s.modes.truthy() && u.get("currentModeId").truthy() { s.modes.set("currentModeId", u.get("currentModeId").clone()); }
+            }
+            "session_info_update" => {
+                let s = st.sessions.get_mut(&sid).unwrap();
+                if u.has("title") { s.title = u.get("title").clone(); }
+                if u.get("updatedAt").truthy() { s.updated_at = u.get("updatedAt").clone(); }
+                let msg = obj! { "op" => "session_info", "sessionId" => sid.as_str(), "title" => s.title.clone(), "updatedAt" => s.updated_at.clone() };
+                self.broadcast(msg);
+            }
+            "user_message_chunk" => {
+                // We already echoed the user's prompt ourselves; drop the agent's live echo of it.
+                let s = st.sessions.get(&sid).unwrap();
+                if s.running && u.get("content").get("type").as_str() == Some("text") && !s.synth_user_text.is_empty()
+                    && s.synth_user_text.contains(&u.get("content").get("text").to_js_string()) { return; }
+            }
+            _ => {}
+        }
+        let s = st.sessions.get_mut(&sid).unwrap();
+        if s.running && s.turn_first_output == 0 && matches!(u.get("sessionUpdate").as_str(), Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call")) {
+            s.turn_first_output = rt::now_ms();
+        }
+        self.record(&mut st, &sid, u);
+    }
+
+    pub(crate) fn on_agent_request(&self, rpc_id: Value, method: &str, params: Value) {
+        let mut st = self.lock();
+        let agent = st.agent.clone();
+        let respond = |v: Value| { if let Some(a) = &agent { let _ = a.respond(&rpc_id, v); } };
+        if method == "session/request_permission" || method == "elicitation/create" {
+            let mut sid = if params.get("sessionId").is_null() { None } else { Some(params.get("sessionId").to_js_string()) };
+            // a /btw fork asks no one: it is told no
+            if params.get("sessionId").truthy() && sid.as_ref().is_some_and(|f| st.btw_forks.contains_key(f) || st.hidden_sessions.contains(f)) {
+                if method == "elicitation/create" { respond(obj! { "action" => "decline" }); } else {
+                    let opts = params.get("options").items();
+                    let deny = opts.iter().find(|o| matches!(o.get("kind").as_str(), Some("reject_once" | "reject_always")));
+                    respond(match deny { Some(o) => selected(o.get("optionId").clone()), None => obj! { "outcome" => obj! { "outcome" => "cancelled" } } });
+                }
+                return;
+            }
+            if sid.is_none() {
+                // Request-scoped elicitation: attribute it to the running session if unambiguous, else decline.
+                let running: Vec<String> = st.sessions.values().filter(|s| s.running).map(|s| s.session_id.clone()).collect();
+                if running.len() == 1 { sid = Some(running[0].clone()); } else {
+                    respond(if method == "elicitation/create" { obj! { "action" => "decline" } } else { obj! { "outcome" => obj! { "outcome" => "cancelled" } } });
+                    self.log(format!("declined {} with no session scope", method));
+                    return;
+                }
+            }
+            let mut sid = sid.unwrap();
+            // a subagent's request names its child session: file it under the root, which shows and cancels it
+            let subagent = match st.children.get(&sid) {
+                Some(c) => { let v = obj! { "sessionId" => sid.as_str(), "title" => c.title.clone(), "description" => c.description.clone() }; sid = c.root.clone(); v }
+                None => Value::Null,
+            };
+            // The bridge's own team tools need no prompt: the Team board gates hand-overs itself.
+            if method == "session/request_permission" && subagent.is_null() && self.own_team_tool(&sid, params.get("toolCall")) {
+                if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
+            }
+            if method == "session/request_permission" && st.sessions.get(&sid).is_some_and(|s| s.auto_approve) {
+                if let Some(opt) = allow_option(&params) {
+                    respond(selected(opt));
+                    let tc = params.get("toolCall");
+                    self.record(&mut st, &sid, obj! { "sessionUpdate" => "leash_auto_approved", "toolCallId" => tc.get("toolCallId").clone(), "title" => tc.get("title").clone() });
+                    return;
+                }
+            }
+            let key = format!("{}:r{}", self.id, st.next_key);
+            st.next_key += 1;
+            let p = Pending { key: key.clone(), rpc_id: rpc_id.clone(), method: method.to_string(), params, session_id: sid, subagent, created_at: rt::now_ms(), noticed_at: None };
+            let msg = self.pending_msg(&p);
+            st.pending.insert(key, p);
+            self.broadcast(msg.clone());
+            st.outbox.push(HubEvent::Attention(msg));
+            return;
+        }
+        if method == "mcp/message" {
+            // the agent's harness talking to an MCP server the bridge serves to one of its conversations
+            let Some(agent) = agent else { return };
+            let cancel = Cancel::new();
+            let k = rpc_id.to_json();
+            st.mcp_calls.insert(k.clone(), cancel.clone());
+            drop(st);
+            let h = self.clone();
+            rt::spawn("mcp-message", move || {
+                let ext = h.extensions.clone().filter(|e| e.owns(params.get("serverId").str_or_empty()));
+                let r: RpcResult = match ext {
+                    Some(e) => e.handle(&h.id, params, cancel.clone()),
+                    None => h.phone.handle(if params.is_null() { Value::object() } else { params }, cancel.clone()),
+                };
+                let mut st = h.lock();
+                if Hub::same_agent(&st, &agent) {
+                    let _ = match r {
+                        Ok(v) => agent.respond(&rpc_id, v),
+                        Err(e) => agent.respond_error(&rpc_id, obj! { "code" => e.code, "message" => e.message }),
+                    };
+                }
+                if st.mcp_calls.get(&k).is_some_and(|c| c.same(&cancel)) { st.mcp_calls.remove(&k); }
+            });
+            return;
+        }
+        // fs/* and terminal/* are not advertised; anything else is unknown.
+        if let Some(a) = &agent { let _ = a.respond_error(&rpc_id, obj! { "code" => -32601, "message" => format!("Method not supported by Leash bridge: {}", method) }); }
+    }
+
+    /// A permission request for a tool of the team server the bridge serves to this conversation (team.rs).
+    fn own_team_tool(&self, sid: &str, tool_call: &Value) -> bool {
+        let cc = tool_call.get("_meta").get("claudeCode");
+        let name = if tool_call.get("name").is_null() { cc.get("toolName") } else { tool_call.get("name") };
+        let n = name.to_js_string();
+        let team = ["hand_over", "finish"].iter().any(|t| n == format!("mcp_{}_{}", TEAM_SERVER, t) || n == format!("mcp__{}__{}", TEAM_SERVER, t));
+        if !team || name.is_null() { return false; }
+        let server = cc.get("mcpServer").get("name");
+        if !server.is_null() && server.as_str() != Some(TEAM_SERVER) { return false; }
+        self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, TEAM_SERVER))
+    }
+
+    pub(crate) fn resolve_pending(&self, st: &mut Locked<'_>, key: &str, info: Value) -> Option<Pending> {
+        let p = st.pending.remove(key)?;
+        let mut msg = obj! { "op" => "resolved", "key" => key, "sessionId" => p.session_id.as_str() };
+        if let Some(m) = info.as_object() { msg.obj_mut().extend(m); }
+        self.broadcast(msg);
+        Some(p)
+    }
+
+    /// A phone answered a permission / elicitation request.
+    pub fn reply(&self, client: Option<&ClientRef>, key: &str, result: Value, error: Value) -> RpcResult {
+        let mut st = self.lock();
+        self.reply_locked(&mut st, client, key, result, error)
+    }
+
+    pub(crate) fn reply_locked(&self, st: &mut Locked<'_>, client: Option<&ClientRef>, key: &str, result: Value, error: Value) -> RpcResult {
+        let Some(p) = st.pending.get(key).cloned() else { return Err(RpcError::new(-32002, "request already resolved")) };
+        if let Some(a) = st.agent.clone() {
+            if error.truthy() { a.respond_error(&p.rpc_id, error)?; } else { a.respond(&p.rpc_id, result.clone())?; }
+        }
+        let by = client.map(|c| c.wire_id()).unwrap_or(Value::Null);
+        self.resolve_pending(st, key, obj! { "by" => by, "result" => result });
+        Ok(obj! { "ok" => true })
+    }
+
+    pub(crate) fn cancel_pending_for(&self, st: &mut Locked<'_>, sid: &str) {
+        let keys: Vec<(String, Value, String)> = st.pending.values().filter(|p| p.session_id == sid).map(|p| (p.key.clone(), p.rpc_id.clone(), p.method.clone())).collect();
+        for (key, rpc_id, method) in keys {
+            let result = if method == "session/request_permission" { obj! { "outcome" => obj! { "outcome" => "cancelled" } } } else { obj! { "action" => "cancel" } };
+            if let Some(a) = &st.agent { let _ = a.respond(&rpc_id, result.clone()); }
+            let mut info = Map::new();
+            info.insert("result", result);
+            info.insert("reason", "cancelled");
+            self.resolve_pending(st, &key, Value::Object(info));
+        }
+    }
+}

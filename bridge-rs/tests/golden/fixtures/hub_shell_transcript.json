@@ -1,0 +1,51 @@
+[
+ {
+  "command": "ls <a> & b",
+  "r": {
+   "stdout": "x>y",
+   "stderr": "",
+   "exitCode": 0
+  },
+  "out": {
+   "input": "<bash-input>ls &lt;a&gt; &amp; b</bash-input>",
+   "output": "<bash-stdout>x&gt;y</bash-stdout><bash-stderr></bash-stderr>"
+  }
+ },
+ {
+  "command": "sleep 999",
+  "r": {
+   "stdout": "",
+   "stderr": "partial",
+   "exitCode": null,
+   "signal": "SIGKILL",
+   "timedOut": true
+  },
+  "out": {
+   "input": "<bash-input>sleep 999</bash-input>",
+   "output": "<bash-stdout></bash-stdout><bash-stderr>partial\nCommand timed out after 120 s</bash-stderr><bash-exit-code>128</bash-exit-code>"
+  }
+ },
+ {
+  "command": "yes",
+  "r": {
+   "stdout": "y",
+   "stderr": "e\n",
+   "exitCode": 2,
+   "truncated": true
+  },
+  "out": {
+   "input": "<bash-input>yes</bash-input>",
+   "output": "<bash-stdout>y</bash-stdout><bash-stderr>e\n[output truncated]</bash-stderr><bash-exit-code>2</bash-exit-code>"
+  }
+ },
+ {
+  "command": "x",
+  "r": {
+   "exitCode": null
+  },
+  "out": {
+   "input": "<bash-input>x</bash-input>",
+   "output": "<bash-stdout></bash-stdout><bash-stderr></bash-stderr>"
+  }
+ }
+]

@@ -1,0 +1,246 @@
+//! The hub against the Node bridge's own mock agent (bridge/test/mock-agent.mjs).
+
+use super::*;
+use crate::client::Client;
+use crate::json::Map;
+
+fn node() -> String { std::env::var("LEASH_NODE").unwrap_or_else(|_| if platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() }) }
+fn mock() -> String { format!("{}/../bridge/test/mock-agent.mjs", env!("CARGO_MANIFEST_DIR")) }
+
+struct Phone { client: ClientRef, got: Arc<Mutex<Vec<Value>>> }
+
+impl Phone {
+    fn new(id: u64) -> Phone {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        Phone { client: Client::new(id, Box::new(move |v| g.lock().unwrap().push(v)), Map::new()), got }
+    }
+    fn ops(&self, op: &str) -> Vec<Value> { self.got.lock().unwrap().iter().filter(|m| m.get("op").as_str() == Some(op)).cloned().collect() }
+    fn wait_op(&self, op: &str, pred: impl Fn(&Value) -> bool) -> Value {
+        for _ in 0..400 {
+            if let Some(m) = self.ops(op).into_iter().find(|m| pred(m)) { return m; }
+            rt::sleep_ms(10);
+        }
+        panic!("no {} message", op);
+    }
+}
+
+fn hub(env: &[(&str, &str)]) -> Hub {
+    let mut agent_env = platform::process_env();
+    for (k, v) in env { agent_env.insert(k.to_string(), v.to_string()); }
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()], agent_env, log: Arc::new(|_| {}),
+        home: std::env::temp_dir().to_string_lossy().into_owned(), locks: Locks::Off, idle_close_ms: 0, ..Default::default()
+    });
+    h.start_agent();
+    assert_eq!(h.agent_state(), "ready");
+    h
+}
+
+fn text_prompt(sid: &str, text: &str) -> Value { obj! { "sessionId" => sid, "prompt" => vec![obj! { "type" => "text", "text" => text }] } }
+
+#[test]
+fn a_turn_with_a_permission_request() {
+    let h = hub(&[]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let r = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap();
+    let sid = r.get("sessionId").to_js_string();
+    assert_eq!(r.get("lastSeq").as_f64(), Some(0.0));
+    assert!(p.ops("session_created").iter().any(|m| m.get("sessionId").as_str() == Some(sid.as_str())));
+    let h2 = h.clone();
+    let s2 = sid.clone();
+    let turn = rt::background("turn", move || h2.handle_call(None, "session/prompt", text_prompt(&s2, "please edit it")));
+    let req = p.wait_op("request", |_| true);
+    assert_eq!(req.get("method").as_str(), Some("session/request_permission"));
+    h.reply(Some(&p.client), req.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
+    let r = turn.wait().unwrap();
+    assert_eq!(r.get("stopReason").as_str(), Some("end_turn"));
+    assert!(p.ops("resolved").iter().any(|m| m.get("key") == req.get("key")));
+    // the phone saw its own message echoed, the reply, the stats; the turn went running -> idle
+    let ups: Vec<Value> = p.ops("update").iter().map(|m| m.get("update").clone()).collect();
+    assert_eq!(ups[0].get("sessionUpdate").as_str(), Some("user_message_chunk"));
+    assert!(ups.iter().any(|u| u.get("sessionUpdate").as_str() == Some("tool_call_update")));
+    let stats = ups.iter().find(|u| u.get("sessionUpdate").as_str() == Some("leash_turn_stats")).unwrap();
+    assert_eq!(stats.get("model").as_str(), Some("Gemini 4 Hydrogen"));
+    let turns = p.ops("turn");
+    assert!(turns.first().unwrap().get("running").truthy());
+    assert_eq!(turns.last().unwrap().get("stopReason").as_str(), Some("end_turn"));
+    // a second phone attaches and gets the whole log
+    let q = Phone::new(2);
+    let a = h.attach(Some(&q.client), &obj! { "sessionId" => sid.as_str() }).unwrap();
+    assert!(a.get("reset").truthy());
+    assert!(a.get("events").items().len() > 5);
+    assert_eq!(a.get("title").as_str().map(|t| t.starts_with("Chat: please")), Some(true));
+    // catching up from where it is: nothing missed
+    let a2 = h.attach(Some(&q.client), &obj! { "sessionId" => sid.as_str(), "epoch" => a.get("epoch").clone(), "sinceSeq" => a.get("lastSeq").clone() }).unwrap();
+    assert!(!a2.get("reset").truthy());
+    assert!(a2.get("events").items().is_empty());
+    h.stop();
+}
+
+#[test]
+fn queued_while_running_then_flushed() {
+    let h = hub(&[]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    let h2 = h.clone();
+    let s2 = sid.clone();
+    let first = rt::background("turn", move || h2.handle_call(None, "session/prompt", text_prompt(&s2, "slow one")));
+    p.wait_op("turn", |m| m.get("running").truthy());
+    let q = h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "second")).unwrap();
+    assert!(q.get("queued").truthy());
+    assert_eq!(p.wait_op("queue", |m| !m.get("items").items().is_empty()).get("items").idx(0).get("text").as_str(), Some("second"));
+    assert_eq!(first.wait().unwrap().get("stopReason").as_str(), Some("end_turn"));
+    // the queue goes out right after, as its own prompt, with no idle in between
+    let title = p.wait_op("update", |m| m.get("update").get("sessionUpdate").as_str() == Some("session_info_update") && m.get("update").get("title").to_js_string().contains("second"));
+    assert!(title.get("update").get("title").truthy());
+    p.wait_op("turn", |m| !m.get("running").truthy());
+    let turns = p.ops("turn");
+    assert_eq!(turns.iter().filter(|m| !m.get("running").truthy()).count(), 1);
+    // unqueue of a sent message
+    assert_eq!(h.unqueue(&obj! { "sessionId" => sid.as_str(), "id" => q.get("id").clone() }).unwrap_err().code, -32024);
+    h.stop();
+}
+
+#[test]
+fn stop_keeps_the_queue_and_interrupt_sends_it() {
+    let h = hub(&[]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! {}).unwrap().get("sessionId").to_js_string();
+    let h2 = h.clone();
+    let s2 = sid.clone();
+    let first = rt::background("turn", move || h2.handle_call(None, "session/prompt", text_prompt(&s2, "slow one")));
+    p.wait_op("turn", |m| m.get("running").truthy());
+    h.handle_call(None, "session/prompt", text_prompt(&sid, "kept")).unwrap();
+    h.handle_call(None, "session/cancel", obj! { "sessionId" => sid.as_str() }).unwrap();
+    assert_eq!(first.wait().unwrap().get("stopReason").as_str(), Some("cancelled"));
+    let a = h.attach(None, &obj! { "sessionId" => sid.as_str() }).unwrap();
+    assert_eq!(a.get("queue").items().len(), 1);
+    assert!(!a.get("running").truthy());
+    // take it back, put it back
+    let it = h.unqueue(&obj! { "sessionId" => sid.as_str(), "id" => a.get("queue").idx(0).get("id").clone() }).unwrap();
+    let back = h.requeue(None, &obj! { "sessionId" => sid.as_str(), "id" => it.get("id").clone(), "prompt" => it.get("prompt").clone(), "index" => 5 }).unwrap();
+    assert_eq!(back.get("id"), it.get("id"));
+    assert_eq!(back.get("index").as_f64(), Some(0.0));
+    // a plain prompt while idle sends the held queue first, merged
+    let r = h.handle_call(None, "session/prompt", text_prompt(&sid, "now")).unwrap();
+    assert_eq!(r.get("stopReason").as_str(), Some("end_turn"));
+    let a = h.attach(None, &obj! { "sessionId" => sid.as_str() }).unwrap();
+    assert!(a.get("title").to_js_string().contains("kept | now"));
+    h.stop();
+}
+
+#[test]
+fn turbo_list_modes_and_reload() {
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
+        agent_env: { let mut e = platform::process_env(); e.insert("MOCK_MODES".into(), "1".into()); e },
+        log: Arc::new(|_| {}), home: "/tmp".into(), locks: Locks::Off, idle_close_ms: 0, default_mode: Some("auto".into()), ..Default::default()
+    });
+    h.start_agent();
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let r = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap();
+    let sid = r.get("sessionId").to_js_string();
+    assert_eq!(r.get("modes").get("currentModeId").as_str(), Some("auto"));
+    // listed before its first message
+    let l = h.handle_call(None, "session/list", obj! {}).unwrap();
+    let row = l.get("sessions").items().iter().find(|s| s.get("sessionId").as_str() == Some(sid.as_str())).cloned().unwrap();
+    assert_eq!(row.get("_leash").get("agent").as_str(), Some("agy"));
+    assert!(row.get("_leash").get("loaded").truthy());
+    // the user's choice of mode outlives a reload
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "plan" }).unwrap();
+    h.release_session(&sid);
+    let e = h.handle_call(None, "session/prompt", text_prompt(&sid, "x")).unwrap_err();
+    assert_eq!(e.code, -32021);
+    let a = h.handle_call(Some(&p.client), "session/load", obj! { "sessionId" => sid.as_str(), "cwd" => "/tmp" }).unwrap();
+    assert_eq!(a.get("modes").get("currentModeId").as_str(), Some("plan"));
+    // Turbo answers a waiting request at once
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "default" }).unwrap();
+    let h2 = h.clone();
+    let s2 = sid.clone();
+    let turn = rt::background("turn", move || h2.handle_call(None, "session/prompt", text_prompt(&s2, "edit please")));
+    p.wait_op("request", |_| true);
+    h.handle_call(None, "bridge/setAutoApprove", obj! { "sessionId" => sid.as_str(), "enabled" => true }).unwrap();
+    assert_eq!(turn.wait().unwrap().get("stopReason").as_str(), Some("end_turn"));
+    assert!(p.ops("session_flags").iter().any(|m| m.get("autoApprove").truthy()));
+    assert_eq!(h.handle_call(None, "fs/read_text_file", obj! {}).unwrap_err().code, -32601);
+    h.stop();
+}
+
+#[test]
+fn btw_over_a_session_fork_answers_mid_turn_refuses_requests_cleans_up_and_hides_the_fork() {
+    // agy with no helper and no fork: no side questions
+    let plain = hub(&[]);
+    assert!(!plain.agent_summary().get("btw").truthy());
+    assert!(plain.btw(&obj! { "sessionId" => "s", "question" => "q" }).unwrap_err().message.contains("side questions"));
+    plain.stop();
+
+    let cleaned = Arc::new(Mutex::new(Vec::<String>::new()));
+    let c2 = cleaned.clone();
+    let home = std::env::temp_dir().to_string_lossy().into_owned();
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
+        agent_env: { let mut e = platform::process_env(); e.insert("MOCK_FORK".into(), "1".into()); e },
+        log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0, prompt_via: Some("antigravity".into()),
+        cleanup_fork: Some(Arc::new(move |id: &str| { c2.lock().unwrap().push(id.into()); Ok(()) })), ..Default::default()
+    });
+    h.start_agent();
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    assert!(h.agent_summary().get("btw").truthy());
+    let cwd = platform::join(platform::Platform::current(), &[&home, "proj"]);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => cwd.as_str() }).unwrap().get("sessionId").to_js_string();
+    h.handle_call(None, "session/set_config_option", obj! { "sessionId" => sid.as_str(), "configId" => "model", "value" => "gemini-4-carbon" }).unwrap();
+    let h2 = h.clone();
+    let s2 = sid.clone();
+    let turn = rt::background("turn", move || h2.handle_call(None, "session/prompt", text_prompt(&s2, "please edit")));
+    let req = p.wait_op("request", |m| m.get("method").as_str() == Some("session/request_permission"));
+    let (seq, seen, pending) = { let st = h.lock(); (st.sessions.get(&sid).unwrap().seq, p.got.lock().unwrap().len(), st.pending.len()) };
+
+    let r = h.handle_call(Some(&p.client), "bridge/btw", obj! { "sessionId" => sid.as_str(), "question" => "  /why askperm askform?  " }).unwrap();
+    assert_eq!(r.get("model").as_str(), Some("gemini-4-carbon"), "the fork is moved to the parent's model");
+    assert!(r.get("durationMs").as_f64().is_some());
+    let got = crate::json::parse(r.get("text").str_or_empty()).unwrap();
+    assert_eq!(got.get("from").as_str(), Some(sid.as_str()));
+    assert_eq!(got.get("cwd").as_str(), Some(cwd.as_str()));
+    assert_eq!(got.get("mcpServers"), &arr![]);
+    assert!(got.at(&["meta", "antigravity", "systemPrompt", "append"]).to_js_string().contains("side question (/btw)"));
+    assert_eq!(got.get("model").as_str(), Some("gemini-4-carbon"));
+    let prompt = got.get("prompt").to_js_string();
+    assert!(prompt.starts_with("<system-reminder>") && prompt.ends_with("/why askperm askform?"), "{}", prompt);
+    assert_eq!(got.get("perm"), &obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } });
+    assert_eq!(got.get("elicit"), &obj! { "action" => "decline" });
+    let fork = got.get("forkId").to_js_string();
+    assert_eq!(*cleaned.lock().unwrap(), [fork.clone()], "the throwaway fork is cleaned up");
+    {
+        let st = h.lock();
+        assert!(st.sessions.get(&fork).is_none(), "a fork never becomes a hub session");
+        assert_eq!(st.pending.len(), pending, "its requests never wait on a phone");
+        assert_eq!(st.sessions.get(&sid).unwrap().seq, seq, "nothing recorded in the conversation");
+        assert!(st.sessions.get(&sid).unwrap().running, "its turn goes on");
+    }
+    let after: Vec<Value> = p.got.lock().unwrap()[seen..].to_vec();
+    assert!(!after.iter().any(|m| ["update", "turn", "request", "session_info"].contains(&m.get("op").str_or_empty())), "nothing broadcast: {:?}", after);
+    // the mock keeps listing forks (like agy): the bridge leaves them out
+    let listed = h.handle_call(None, "session/list", obj! {}).unwrap();
+    let ids: Vec<String> = listed.get("sessions").items().iter().map(|x| x.get("sessionId").to_js_string()).collect();
+    assert!(ids.contains(&sid) && !ids.contains(&fork), "{:?}", ids);
+    h.reply(Some(&p.client), req.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
+    assert_eq!(turn.wait().unwrap().get("stopReason").as_str(), Some("end_turn"));
+    h.stop();
+
+    // btw: false in config.json wins over the agent's fork
+    let off = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()], btw: Some(false),
+        agent_env: { let mut e = platform::process_env(); e.insert("MOCK_FORK".into(), "1".into()); e },
+        log: Arc::new(|_| {}), home, locks: Locks::Off, idle_close_ms: 0, ..Default::default()
+    });
+    off.start_agent();
+    assert!(!off.agent_summary().get("btw").truthy());
+    assert!(off.btw(&obj! { "sessionId" => "s1", "question" => "hi" }).unwrap_err().message.contains("side questions"));
+    off.stop();
+}

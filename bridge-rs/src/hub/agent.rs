@@ -1,0 +1,331 @@
+//! The agent process: start, initialize, exit and restart; what session/new|load params get; the helper.
+
+use super::state::*;
+use super::{Core, Hub};
+use crate::acp::{self, AcpEvent, AcpProcess, AcpSpawn, EventSink, RpcError, RpcResult};
+use crate::crypto;
+use crate::json::Value;
+use crate::platform::Env;
+use crate::rt::{self, Deferred};
+use crate::text::{js_tail, js_trim};
+use std::io::{Read, Write};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+
+impl Hub {
+    /// Start the agent and initialize it (blocks until the agent answers or fails).
+    pub fn start_agent(&self) {
+        let (agent, generation) = {
+            let mut st = self.lock();
+            if st.stopping { return; }
+            if let Some(t) = st.restart_timer.take() { rt::clear_timer(t); }
+            if let Some(u) = st.unavailable.clone() { st.agent_error = Value::from(u); self.set_agent_state(&mut st, "down"); return; }
+            self.set_agent_state(&mut st, "starting");
+            st.agent_gen += 1;
+            let generation = st.agent_gen;
+            let w = self.weak();
+            let sink: EventSink = Arc::new(move |e| { if let Some(h) = Hub::from_weak(&w) { h.on_agent_event(generation, e); } });
+            let log = { let w = self.weak(); Arc::new(move |s: String| { if let Some(h) = Hub::from_weak(&w) { h.log(s); } }) };
+            let agent = AcpProcess::start(AcpSpawn { command: &st.agent_command, args: &st.agent_args, cwd: Some(&self.agent_cwd), env: &st.agent_env, log }, sink);
+            st.agent = Some(agent.clone());
+            (agent, generation)
+        };
+        let init = obj! {
+            "protocolVersion" => 1,
+            "clientCapabilities" => obj! {
+                "fs" => obj! { "readTextFile" => false, "writeTextFile" => false },
+                "terminal" => false,
+                "elicitation" => obj! { "form" => obj! {} },
+                // subagents as child sessions (claude-agent-acp's RFD form)
+                "subagents" => obj! {},
+            },
+            "clientInfo" => obj! { "name" => "leash-bridge", "title" => "Leash", "version" => super::BRIDGE_VERSION },
+        };
+        let r = agent.call("initialize", init, 60000);
+        let mut st = self.lock();
+        if st.agent_gen != generation || !st.agent.as_ref().is_some_and(|a| a.same(&agent)) { return; }
+        match r {
+            Ok(info) => {
+                st.native_subagents = info.at(&["agentCapabilities", "subagents"]).truthy();
+                let ai = if info.get("agentInfo").is_null() { Value::object() } else { info.get("agentInfo").clone() };
+                st.agent_info = info;
+                st.steering_broken = false;
+                st.agent_error = Value::Null;
+                st.restart_delay = 1000;
+                self.set_agent_state(&mut st, "ready");
+                self.log(format!("agent ready: {}", ai.to_json()));
+            }
+            Err(e) => {
+                let err = format!("{}{}", e.message, tail_text(&st, " | "));
+                st.agent_error = Value::from(err.as_str());
+                self.log(format!("agent initialize failed: {}", err));
+                drop(st);
+                agent.stop();
+            }
+        }
+    }
+
+    pub(crate) fn set_agent_state(&self, st: &mut State, state: &'static str) {
+        st.agent_state = state;
+        self.broadcast(obj! {
+            "op" => "agent", "state" => state, "error" => st.agent_error.clone(), "info" => st.agent_info.clone(), "label" => self.label.as_str(),
+            "home" => self.home.as_str(), "steering" => Core::steers(st), "turbo" => self.turbo, "btw" => self.side_questions(st),
+            "cliList" => self.cli_list, "phoneUse" => Core::phone_use(st),
+        });
+    }
+
+    fn on_agent_event(&self, generation: u64, e: AcpEvent) {
+        match e {
+            AcpEvent::Stderr(t) => {
+                let mut st = self.lock();
+                for line in t.split('\n') {
+                    if js_trim(line).is_empty() { continue; }
+                    st.stderr_tail.push_back(line.to_string());
+                    if st.stderr_tail.len() > 50 { st.stderr_tail.pop_front(); }
+                }
+            }
+            AcpEvent::Notification { method, params } => { if self.lock().agent_gen == generation { self.on_agent_notification(&method, params); } }
+            AcpEvent::Request { id, method, params } => { if self.lock().agent_gen == generation { self.on_agent_request(id, &method, params); } }
+            AcpEvent::Exit { code, signal, error } => self.on_agent_exit(generation, code, signal, error),
+        }
+    }
+
+    fn on_agent_exit(&self, generation: u64, code: Option<i32>, signal: Option<i32>, err: Option<String>) {
+        let mut st = self.lock();
+        if st.agent_gen != generation || st.agent.is_none() { return; }
+        let code_s = code.map(|c| c.to_string()).unwrap_or_else(|| "null".into());
+        let sig = signal.map(acp::signal_name);
+        self.log(format!("agent exited code={} signal={}{}", code_s, sig.clone().unwrap_or_else(|| "null".into()), err.as_ref().map(|e| format!(" err={}", e)).unwrap_or_default()));
+        if !st.agent_error.truthy() {
+            let t = tail_text(&st, ": ");
+            st.agent_error = Value::from(format!("agent exited (code {}{}){}", code_s, sig.map(|s| format!(", {}", s)).unwrap_or_default(), t));
+        }
+        st.agent = None;
+        // nobody is left to read what its MCP calls return: end the scripts they started on the phone
+        for c in std::mem::take(&mut st.mcp_calls).into_values() { c.cancel(); }
+        st.children.clear();
+        st.synth_tool_children.clear();
+        st.synth_kill_all_tools.clear();
+        st.native_subagents = false;
+        for key in st.pending.keys() { self.resolve_pending(&mut st, &key, obj! { "reason" => "agent_exited" }); }
+        for sid in st.sessions.keys() {
+            let s = st.sessions.get_mut(&sid).unwrap();
+            s.loaded = false;
+            s.loading = None;
+            if s.running {
+                s.running = false;
+                s.last_stop_reason = Some("agent_exited".into());
+                self.broadcast_turn(&mut st, &sid, obj! { "error" => "agent exited" });
+            } else if s.end_pending {
+                s.end_pending = false;
+                s.last_stop_reason = Some("agent_exited".into());
+                s.turn_ended_at = Some(rt::now_ms());
+                let v = s.view();
+                st.outbox.push(super::HubEvent::TurnEnd(v));
+                self.broadcast_turn(&mut st, &sid, obj! { "error" => "agent exited" });
+            }
+        }
+        self.set_agent_state(&mut st, "down");
+        if st.stopping { return; }
+        let delay = st.restart_delay;
+        st.restart_delay = (st.restart_delay * 2).min(30000);
+        let w = self.weak();
+        st.restart_timer = Some(rt::set_timeout(delay, move || { if let Some(h) = Hub::from_weak(&w) { h.start_agent(); } }));
+    }
+
+    pub fn restart_agent(&self) -> RpcResult {
+        let agent = {
+            let mut st = self.lock();
+            st.restart_delay = 1000;
+            if st.unavailable.is_some() {
+                let found = self.recheck.as_ref().and_then(|f| f());
+                let Some(found) = found else { self.set_agent_state(&mut st, "down"); return Ok(obj! { "ok" => true }) };
+                st.agent_command = found.get("command").to_js_string();
+                if let Some(a) = found.get("args").as_array() { st.agent_args = a.iter().map(|x| x.to_js_string()).collect(); }
+                if let Some(e) = found.get("env").as_object() { st.agent_env = e.iter().map(|(k, v)| (k.clone(), v.to_js_string())).collect::<Env>(); }
+                st.unavailable = None;
+                st.agent_error = Value::Null;
+                self.log(format!("agent found: {}", st.agent_command));
+            }
+            st.agent.clone()
+        };
+        match agent {
+            Some(a) => a.stop(),
+            None => { let h = self.clone(); rt::spawn("agent-start", move || h.start_agent()); }
+        }
+        Ok(obj! { "ok" => true })
+    }
+
+    pub fn stop(&self) {
+        let agent = {
+            let mut st = self.lock();
+            st.stopping = true;
+            if let Some(t) = st.restart_timer.take() { rt::clear_timer(t); }
+            st.agent.clone()
+        };
+        for t in self.timers.lock().unwrap().drain(..) { rt::clear_timer(t); }
+        if let Some(a) = agent { a.stop(); }
+    }
+
+    pub(crate) fn require_agent(&self, st: &State) -> RpcResult<AcpProcess> {
+        match &st.agent {
+            Some(a) if st.agent_state == "ready" => Ok(a.clone()),
+            _ => {
+                let err = if st.agent_error.truthy() { format!(": {}", st.agent_error.to_js_string()) } else { String::new() };
+                Err(RpcError::new(-32001, format!("agent not ready ({}){}", st.agent_state, err)))
+            }
+        }
+    }
+
+    /// The agent, still the same one (it may have restarted while we waited).
+    pub(crate) fn same_agent(st: &State, a: &AcpProcess) -> bool { st.agent.as_ref().is_some_and(|x| x.same(a)) }
+
+    // ------------------------------------------------------------ what session/new|load|resume carry
+
+    /// How this agent takes an extension's MCP server: stdio here, MCP over ACP on another computer when it has it.
+    pub(crate) fn extension_transport(&self, st: &State) -> Value {
+        if !self.remote { Value::from("stdio") } else if Core::phone_use(st) { Value::from("acp") } else { Value::Null }
+    }
+
+    /// Where extension skill texts go: ACP's systemPrompt (append), agy's own _meta, or nowhere (the MCP instructions).
+    pub(crate) fn prompt_route(&self, st: &State) -> Option<&'static str> {
+        if Core::caps(st).at(&["sessionCapabilities", "systemPrompt"]).truthy() { return Some("acp"); }
+        if self.prompt_via.as_deref() == Some("antigravity") { Some("antigravity") } else { None }
+    }
+
+    /// session/new|load|resume params with the skill texts added to the agent's system prompt.
+    pub(crate) fn with_prompts(&self, st: &State, params: Value, prompts: &Value) -> Value {
+        let ps = prompts.items();
+        if ps.is_empty() { return params; }
+        let text = ps.iter().map(|p| p.to_js_string()).collect::<Vec<_>>().join("\n\n");
+        let mut params = params;
+        match self.prompt_route(st) {
+            Some("acp") => {
+                let sp = params.get("systemPrompt");
+                let mut own: Vec<Value> = if sp.get("mode").as_str() == Some("append") { sp.get("content").as_array().cloned().unwrap_or_default() } else { vec![] };
+                own.push(obj! { "type" => "text", "text" => text });
+                params.set("systemPrompt", obj! { "mode" => "append", "content" => own });
+            }
+            Some("antigravity") => {
+                let meta = if params.get("_meta").is_null() { Value::object() } else { params.get("_meta").clone() };
+                let ag = meta.get("antigravity");
+                let before = ag.get("systemPrompt").get("append");
+                let append = if before.truthy() { format!("{}\n\n{}", before.to_js_string(), text) } else { text };
+                let mut sp = if ag.get("systemPrompt").is_null() { Value::object() } else { super::util::spread(&Value::object(), ag.get("systemPrompt")) };
+                sp.set("append", append);
+                let mut ag2 = super::util::spread(&Value::object(), ag);
+                ag2.set("systemPrompt", sp);
+                let mut meta2 = super::util::spread(&Value::object(), &meta);
+                meta2.set("antigravity", ag2);
+                params.set("_meta", meta2);
+            }
+            _ => {}
+        }
+        params
+    }
+
+    /// Merge this agent's _meta (e.g. Claude Code settings) into session/new|load|resume params.
+    pub(crate) fn with_session_meta(&self, params: Value) -> Value {
+        let Some(sm) = &self.session_meta else { return params };
+        fn merge(a: &Value, b: &Value) -> Value {
+            if !a.is_object() { return b.clone(); }
+            let mut out = a.clone();
+            if let Some(bm) = b.as_object() {
+                for (k, v) in bm.iter() {
+                    let n = if v.is_object() { merge(a.get(k), v) } else { v.clone() };
+                    out.set(k.clone(), n);
+                }
+            }
+            out
+        }
+        let mut params = params;
+        let base = if params.get("_meta").is_null() { Value::object() } else { params.get("_meta").clone() };
+        params.set("_meta", merge(&base, sm));
+        params
+    }
+
+    /// What the extensions add to a conversation being created (or, with a session id, loaded); null without any.
+    pub(crate) fn extensions_for(&self, cwd: &str, session_id: Option<&str>, thread: bool) -> RpcResult {
+        let Some(ext) = &self.extensions else { return Ok(Value::Null) };
+        let (transport, in_mcp) = { let st = self.lock(); (self.extension_transport(&st), self.prompt_route(&st).is_none()) };
+        let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp };
+        match session_id {
+            Some(sid) => { args.set("sessionId", sid); ext.declarations(args) }
+            None => { args.set("thread", thread); ext.declare(args) }
+        }
+    }
+
+    // ------------------------------------------------------------ the helper
+
+    /// Run the fs/quota helper (array command, e.g. [ssh, host, node, …/helper.mjs]); `input` goes to its stdin.
+    /// `helper` None: this hub's own.
+    pub fn run_helper(&self, args: &[String], timeout_ms: u64, helper: Option<&[String]>, input: Option<String>) -> RpcResult {
+        let helper: Vec<String> = match helper.map(<[String]>::to_vec).or_else(|| self.helper.clone()) {
+            Some(h) if !h.is_empty() => h,
+            _ => return Err(RpcError::internal("no helper")),
+        };
+        let token = crypto::base64url(Value::Array(args.iter().map(|a| Value::from(a.as_str())).collect()).to_json().as_bytes());
+        // run locally, the helper's $HOME is this hub's home (its sandbox)
+        let mut env = self.lock().agent_env.clone();
+        if helper == self.local_helper {
+            env.insert("HOME".into(), self.home.clone());
+            if cfg!(windows) { env.insert("USERPROFILE".into(), self.home.clone()); }
+        }
+        let mut a: Vec<String> = helper[1..].to_vec();
+        a.push("--b64".into());
+        a.push(token);
+        let mut cmd = std::process::Command::new(&helper[0]);
+        cmd.args(&a).env_clear().envs(env.iter()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+        #[cfg(windows)]
+        { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
+        let mut child = cmd.spawn().map_err(|e| RpcError::internal(format!("helper failed: spawn {} {}", helper[0], acp::io_code(&e))))?;
+        if let (Some(data), Some(mut w)) = (input, child.stdin.take()) {
+            // the helper may exit before reading it all (EPIPE): its JSON says why
+            rt::spawn("helper-stdin", move || { let _ = w.write_all(data.as_bytes()); });
+        }
+        let out = read_all(child.stdout.take());
+        let err = read_all(child.stderr.take());
+        let child = Arc::new(Mutex::new(child));
+        let done: Deferred<bool> = Deferred::new();
+        { let c = child.clone(); let d = done.clone(); rt::spawn("helper-wait", move || { loop { if let Ok(Some(_)) = c.lock().unwrap().try_wait() { break; } rt::sleep_ms(5); } d.resolve(true); }); }
+        if done.wait_timeout(timeout_ms).is_none() {
+            let _ = child.lock().unwrap().kill();
+            return Err(RpcError::new(-32098, "helper timed out"));
+        }
+        let out = String::from_utf8_lossy(&out.wait()).into_owned();
+        let err = String::from_utf8_lossy(&err.wait()).into_owned();
+        let start = out.find('{').unwrap_or(out.len().saturating_sub(out.chars().last().map(char::len_utf8).unwrap_or(0)));
+        let j = match crate::json::parse(&out[start..]) {
+            Ok(j) => j,
+            Err(_) => {
+                let e = js_trim(&err);
+                return Err(RpcError::internal(format!("helper returned no JSON{}", if err.is_empty() { String::new() } else { format!(": {}", js_tail(e, 200)) })));
+            }
+        };
+        if j.get("error").truthy() {
+            let e = j.get("error");
+            return Err(RpcError::new(e.get("code").as_i64().unwrap_or(-32603), if e.get("message").is_null() { String::new() } else { e.get("message").to_js_string() }));
+        }
+        Ok(j)
+    }
+}
+
+fn read_all(r: Option<impl Read + Send + 'static>) -> Deferred<Vec<u8>> {
+    let d = Deferred::new();
+    let d2 = d.clone();
+    match r {
+        Some(mut r) => rt::spawn("helper-read", move || { let mut b = Vec::new(); let _ = r.read_to_end(&mut b); d2.resolve(b); }),
+        None => { d.resolve(Vec::new()); }
+    }
+    d
+}
+
+/// The agent's last stderr lines, for error texts.
+fn tail_text(st: &State, sep: &str) -> String {
+    if st.stderr_tail.is_empty() { return String::new(); }
+    let n = st.stderr_tail.len();
+    let last: Vec<&str> = st.stderr_tail.iter().skip(n.saturating_sub(3)).map(String::as_str).collect();
+    format!("{}{}", sep, last.join(" | "))
+}
+
