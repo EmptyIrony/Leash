@@ -1,4 +1,4 @@
-//! SHA-1/SHA-256 from the RustCrypto crates; encodings, randomness and AES-CBC by hand.
+//! Hashes and AES-CBC from the RustCrypto crates, plus encodings and randomness.
 
 // ---------- hashes ----------
 
@@ -116,81 +116,24 @@ pub fn timing_safe_eq(a: &[u8], b: &[u8]) -> bool {
 
 // ---------- AES-CBC (Bark's encrypted pushes) ----------
 
-const SBOX: [u8; 256] = {
-    let mut s = [0u8; 256];
-    let mut p: u8 = 1;
-    let mut q: u8 = 1;
-    loop {
-        // p * 3
-        p = p ^ (p << 1) ^ if p & 0x80 != 0 { 0x1b } else { 0 };
-        // q / 3
-        q ^= q << 1; q ^= q << 2; q ^= q << 4;
-        if q & 0x80 != 0 { q ^= 0x09; }
-        let x = q ^ q.rotate_left(1) ^ q.rotate_left(2) ^ q.rotate_left(3) ^ q.rotate_left(4);
-        s[p as usize] = x ^ 0x63;
-        if p == 1 { break; }
-    }
-    s[0] = 0x63;
-    s
-};
-
-fn xtime(x: u8) -> u8 { (x << 1) ^ if x & 0x80 != 0 { 0x1b } else { 0 } }
-
-fn expand_key(key: &[u8]) -> Vec<[u8; 16]> {
-    let nk = key.len() / 4;
-    let nr = nk + 6;
-    let mut w: Vec<[u8; 4]> = key.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
-    let mut rcon: u8 = 1;
-    for i in nk..4 * (nr + 1) {
-        let mut t = w[i - 1];
-        if i % nk == 0 {
-            t = [SBOX[t[1] as usize] ^ rcon, SBOX[t[2] as usize], SBOX[t[3] as usize], SBOX[t[0] as usize]];
-            rcon = xtime(rcon);
-        } else if nk > 6 && i % nk == 4 {
-            t = [SBOX[t[0] as usize], SBOX[t[1] as usize], SBOX[t[2] as usize], SBOX[t[3] as usize]];
-        }
-        let p = w[i - nk];
-        w.push([p[0] ^ t[0], p[1] ^ t[1], p[2] ^ t[2], p[3] ^ t[3]]);
-    }
-    w.chunks(4).map(|c| { let mut r = [0u8; 16]; for j in 0..4 { r[j * 4..j * 4 + 4].copy_from_slice(&c[j]); } r }).collect()
-}
-
-fn encrypt_block(rk: &[[u8; 16]], b: &mut [u8; 16]) {
-    let nr = rk.len() - 1;
-    for i in 0..16 { b[i] ^= rk[0][i]; }
-    for r in 1..=nr {
-        for x in b.iter_mut() { *x = SBOX[*x as usize]; }
-        // shift rows (column-major state)
-        let t = *b;
-        for c in 0..4 { for row in 0..4 { b[c * 4 + row] = t[((c + row) % 4) * 4 + row]; } }
-        if r != nr {
-            for c in 0..4 {
-                let col = [b[c * 4], b[c * 4 + 1], b[c * 4 + 2], b[c * 4 + 3]];
-                let all = col[0] ^ col[1] ^ col[2] ^ col[3];
-                for row in 0..4 { b[c * 4 + row] = col[row] ^ all ^ xtime(col[row] ^ col[(row + 1) % 4]); }
-            }
-        }
-        for i in 0..16 { b[i] ^= rk[r][i]; }
-    }
+fn cbc_pkcs7<C>(key: &[u8], iv: &[u8], data: &[u8]) -> Vec<u8>
+where
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
+    cbc::Encryptor<C>: aes::cipher::KeyIvInit + aes::cipher::BlockModeEncrypt,
+{
+    use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
+    cbc::Encryptor::<C>::new_from_slices(key, iv).expect("lengths checked").encrypt_padded_vec::<Pkcs7>(data)
 }
 
 /// AES-{128,192,256}-CBC with PKCS#7 padding, like Node's `createCipheriv('aes-N-cbc', key, iv)`.
 pub fn aes_cbc_encrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
-    if ![16, 24, 32].contains(&key.len()) { return Err(format!("Invalid key length {}", key.len())); }
     if iv.len() != 16 { return Err("Invalid initialization vector".into()); }
-    let rk = expand_key(key);
-    let padn = 16 - data.len() % 16;
-    let mut buf = data.to_vec();
-    buf.extend(std::iter::repeat_n(padn as u8, padn));
-    let mut prev: [u8; 16] = iv.try_into().unwrap();
-    for chunk in buf.chunks_mut(16) {
-        let mut b: [u8; 16] = chunk.try_into().unwrap();
-        for i in 0..16 { b[i] ^= prev[i]; }
-        encrypt_block(&rk, &mut b);
-        chunk.copy_from_slice(&b);
-        prev = b;
-    }
-    Ok(buf)
+    Ok(match key.len() {
+        16 => cbc_pkcs7::<aes::Aes128>(key, iv, data),
+        24 => cbc_pkcs7::<aes::Aes192>(key, iv, data),
+        32 => cbc_pkcs7::<aes::Aes256>(key, iv, data),
+        n => return Err(format!("Invalid key length {n}")),
+    })
 }
 
 #[cfg(test)]
@@ -205,15 +148,13 @@ mod tests {
         assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
         assert_eq!(base64_decode("aGVsbG8hPw=="), b"hello!?");
         assert_eq!(base64_decoded_len("aGVsbG8hPw=="), 7);
-        // FIPS-197 C.3
+        // FIPS-197 C.3 and C.1: one block with a zero IV is the plain block cipher, then a padding block
         let key: Vec<u8> = (0u8..32).collect();
-        let rk = expand_key(&key);
-        let mut b: [u8; 16] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff];
-        encrypt_block(&rk, &mut b);
-        assert_eq!(hex(&b), "8ea2b7ca516745bfeafc49904b496089");
-        let mut b: [u8; 16] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff];
-        encrypt_block(&expand_key(&key[..16]), &mut b);
-        assert_eq!(hex(&b), "69c4e0d86a7b0430d8cdb78070b4c55a");
+        let block = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff];
+        let ct = aes_cbc_encrypt(&key, &[0; 16], &block).unwrap();
+        assert_eq!((hex(&ct[..16]), ct.len()), ("8ea2b7ca516745bfeafc49904b496089".into(), 32));
+        assert_eq!(hex(&aes_cbc_encrypt(&key[..16], &[0; 16], &block).unwrap()[..16]), "69c4e0d86a7b0430d8cdb78070b4c55a");
+        assert!(aes_cbc_encrypt(&key[..20], &[0; 16], &block).is_err());
         let u = uuid();
         assert_eq!(u.len(), 36);
         assert_eq!(&u[14..15], "4");
