@@ -7,8 +7,11 @@ use crate::net::HttpResponse;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-const AWAY: u64 = 60;
-const GRACE: u64 = 20;
+// wide enough that a slow CI runner (macOS) does not cross a grace while the test checks that nothing went yet
+const AWAY: u64 = 500;
+const GRACE: u64 = 200;
+/// what a wait past a grace adds, for the timer and the push's own thread
+const SLACK: u64 = 100;
 
 #[derive(Default)]
 struct FakeHub { sessions: Mutex<HashMap<String, SessionView>>, pending: Mutex<HashMap<String, Option<u64>>> }
@@ -63,7 +66,7 @@ impl Rig {
         };
         self.n.on_event(&self.watched(), &HubEvent::TurnEnd(s));
     }
-    fn sent(&self) -> Vec<Value> { rt::sleep_ms(15); self.sent.lock().unwrap().clone() }
+    fn sent(&self) -> Vec<Value> { rt::sleep_ms(50); self.sent.lock().unwrap().clone() }
 }
 
 #[test]
@@ -106,9 +109,11 @@ fn with_detail_the_payload_carries_the_conversation_and_the_titles() {
     r.ask("claude:r1");
     r.end_turn("end_turn", 1000);
     let sent = r.sent();
-    assert_eq!(sent[0].get("url").as_str(), Some("leash://session?id=s1&agent=claude"));
-    assert_eq!(sent[0].get("body").as_str(), Some("Fix the parser · rm -rf build"));
-    assert_eq!(sent[1].get("url").as_str(), Some("leash://session?id=s1&agent=claude"));
+    assert_eq!(sent.len(), 2);
+    // each push goes out on a thread of its own, so they can arrive in either order
+    let ask = sent.iter().find(|m| m.get("body").str_or_empty().contains("rm -rf")).expect("the request's push");
+    assert_eq!(ask.get("body").as_str(), Some("Fix the parser · rm -rf build"));
+    for m in &sent { assert_eq!(m.get("url").as_str(), Some("leash://session?id=s1&agent=claude")); }
     let fixed = rig(obj! { "detail" => true, "url" => "leash://open" }, vec![], 200);
     fixed.ask("claude:r1");
     assert_eq!(fixed.sent()[0].get("url").as_str(), Some("leash://open"));
@@ -123,13 +128,13 @@ fn phone_on_screen_no_push_while_it_pings_a_push_once_it_goes_quiet() {
     r.ask("claude:r1");
     let l2 = live.clone();
     let ping = rt::set_interval(10, move || l2.set_prop("lastSeen", rt::now_ms()));
-    rt::sleep_ms(AWAY + 30);
+    rt::sleep_ms(AWAY + SLACK);
     rt::clear_timer(ping);
     assert!(r.sent().is_empty(), "app was in the foreground");
     live.set_prop("lastSeen", rt::now_ms());
     r.ask("claude:r2");
     assert!(r.sent().is_empty());
-    rt::sleep_ms(AWAY + 30);
+    rt::sleep_ms(AWAY + SLACK);
     assert_eq!(r.sent().len(), 1);
 }
 
@@ -139,24 +144,24 @@ fn a_leash_in_the_background_gets_a_short_grace_unless_it_alerted_itself() {
     let r = rig(obj! {}, vec![bg.clone()], 200);
     r.ask("claude:r1");
     assert!(r.sent().is_empty(), "waits for bridge/noticed");
-    rt::sleep_ms(GRACE + 20);
+    rt::sleep_ms(GRACE + SLACK);
     assert_eq!(r.sent().len(), 1);
     r.ask("claude:r2");
     r.hub.pending.lock().unwrap().insert("claude:r2".into(), Some(rt::now_ms()));
-    rt::sleep_ms(GRACE + 20);
+    rt::sleep_ms(GRACE + SLACK);
     assert_eq!(r.sent().len(), 1, "the phone alerted itself");
     r.end_turn("end_turn", 1000);
-    rt::sleep_ms(GRACE + 20);
+    rt::sleep_ms(GRACE + SLACK);
     assert_eq!(r.sent().len(), 2, "turn end still reaches Bark");
     bg.set_prop("lastSeen", rt::now_ms());   // a stale lastSeen on a background client never counts as on screen
     r.end_turn("end_turn", 1000);
-    rt::sleep_ms(GRACE + 20);
+    rt::sleep_ms(GRACE + SLACK);
     assert_eq!(r.sent().len(), 3);
     // the phone posted this turn end itself
     let now = rt::now_ms();
     r.end_turn("end_turn", 1000);
     { let mut m = r.hub.sessions.lock().unwrap(); let s = m.get_mut("s1").unwrap(); s.turn_ended_at = Some(now); s.end_noticed_at = Some(now + 1); }
-    rt::sleep_ms(GRACE + 20);
+    rt::sleep_ms(GRACE + SLACK);
     assert_eq!(r.sent().len(), 3, "noticed turn end is not pushed again");
 }
 
@@ -167,7 +172,7 @@ fn a_request_answered_meanwhile_or_noticed_is_not_pushed_and_always_pushes_anywa
     r.hub.pending.lock().unwrap().remove("a");
     r.ask("b");
     r.hub.pending.lock().unwrap().insert("b".into(), Some(rt::now_ms()));
-    rt::sleep_ms(AWAY + 30);
+    rt::sleep_ms(AWAY + SLACK);
     assert!(r.sent().is_empty());
     let always = rig(obj! { "when" => "always" }, vec![client(rt::now_ms(), false, false)], 200);
     always.ask("a");
@@ -254,17 +259,17 @@ fn a_mac_someone_is_at_alerts_itself_locked_the_phone_gets_bark() {
     r.end_turn("end_turn", 1000);
     rt::sleep_ms(5);
     mac.set_prop("background", true); mac.set_prop("lastSeen", 0);   // another app in front, someone still at the Mac
-    rt::sleep_ms(AWAY + 30);
+    rt::sleep_ms(AWAY + SLACK);
     assert!(r.sent().is_empty(), "it was on screen: seen");
     let mac2 = client(rt::now_ms(), false, true);
     let r2 = rig(obj! {}, vec![mac2.clone()], 200);
     r2.end_turn("end_turn", 1000);
     rt::sleep_ms(5);
     mac2.set_prop("background", true); mac2.set_prop("lastSeen", 0); mac2.set_prop("desk", false);   // locked right after
-    rt::sleep_ms(AWAY + 30);
+    rt::sleep_ms(AWAY + SLACK);
     assert_eq!(r2.sent().len(), 1, "locked within the wait: the phone gets it");
     let locked = rig(obj! {}, vec![client(0, true, false)], 200);
     locked.ask("x");
-    rt::sleep_ms(GRACE + 30);
+    rt::sleep_ms(GRACE + SLACK);
     assert_eq!(locked.sent().len(), 1, "nobody at the Mac: Bark");
 }
