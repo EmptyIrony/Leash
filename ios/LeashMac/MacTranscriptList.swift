@@ -43,10 +43,10 @@ struct MacTranscriptList: NSViewRepresentable {
             DispatchQueue.main.async { binding.wrappedValue = value }
         }
         c.environment = context.environment
-        c.content = content
-        c.apply(insets: insets)
         c.show(conversation: conversation)
-        c.update(ids: ids)
+        // the rows before the insets: a changed inset scrolls the table, which builds the cells coming on screen
+        c.update(ids: ids, content: content)
+        c.apply(insets: insets)
         if let prev = c.lastLayoutVersion, prev != layoutVersion { c.invalidateHeights() }
         c.lastLayoutVersion = layoutVersion
         if let last = c.lastTick, last != scrollToEndTick { c.followEnd() }
@@ -331,13 +331,18 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
     /// New ids from the host: inserts and removes rows in place, then refreshes what is on screen.
-    func update(ids new: [AnyHashable]) {
-        guard let table = tableView else { ids = new; return }
-        guard new != ids else { refreshVisible(); return }
+    ///
+    /// `rows` indexes the host's rows for these very ids, so it is taken in the same step as them: a newer closure
+    /// with the old ids (one row fewer after a turn folds its live rows) had the table, asked for a cell in between
+    /// (an inset change scrolling it), index past the end of the host's rows.
+    func update(ids new: [AnyHashable], content rows: @escaping (Int) -> AnyView) {
+        guard let table = tableView else { ids = new; content = rows; return }
+        guard new != ids else { content = rows; refreshVisible(); return }
         prebuilt.removeAll()
         let old = ids
         let anchor = pinned ? nil : captureAnchor()
         ids = new
+        content = rows
         indexOf = [:]
         for (i, id) in new.enumerated() { indexOf[id] = i }
         let live = Set(new)
