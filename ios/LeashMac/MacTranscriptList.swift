@@ -82,10 +82,9 @@ final class TranscriptScrollView: NSScrollView {
     }
 }
 
-/// The transcript's table. By default NSTableView lets a click make only some views inside a cell first responder
-/// (text fields, controls) and keeps the rest for row selection; the hosted rows' selectable text needs to be first
-/// responder to extend a drag selection and to receive Copy. Rows are never selected here, so any view in a row may
-/// take focus.
+/// The transcript's table. NSTableView may refuse first responder to views inside a cell other than its own controls
+/// (validateProposedFirstResponder); rows are never selected here, so any view in a row may take focus. Whether this
+/// was needed for the hosted rows' selectable text to receive Copy is not verified yet.
 final class TranscriptTableView: NSTableView {
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
 }
