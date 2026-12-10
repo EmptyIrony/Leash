@@ -129,7 +129,7 @@ final class AppModel {
     /// the conversation currently on screen (set by ChatView)
     @ObservationIgnored var visibleSessionId: String?
     var agents: [AgentInfo] = []
-    /// The bridge keeps Team threads (team.mjs) and this is its latest board ({op: "team"}); the Mac's Team view draws it.
+    /// The bridge keeps Team threads (team.mjs) and this is its latest board ({op: "team"}); the Team views draw it.
     var teamSupported = false
     var teamBoard: JSON?
     var quotas: [String: QuotaInfo] = [:]
@@ -332,6 +332,8 @@ final class AppModel {
             teamSupported = m["bridge"]?["team"]?.bool == true
             teamBoard = m["team"]
             deskAttended = m["desk"]?.bool == true
+            // after deskAttended: whether this device alerts depends on it
+            TeamAlerts.shared.update()
             #if os(iOS)
             announcePhoneUse()
             #else
@@ -416,6 +418,7 @@ final class AppModel {
         case "team":
             let before = AppModel.threadSessions(teamBoard)
             withAnimation(Motion.layout) { teamBoard = m["board"] }
+            TeamAlerts.shared.update()
             // a conversation joined or left a thread: the list marks it
             if AppModel.threadSessions(teamBoard) != before { Task { await refreshSessions() } }
         case "queue":
@@ -595,6 +598,13 @@ final class AppModel {
     /// A Team call (team/board, team/handOver, …); the board that follows comes as {op: "team"}.
     func teamCall(_ method: String, _ params: [String: JSON]) async throws -> JSON {
         try await link.call(method, .object(params))
+    }
+
+    /// Asks the bridge for its board now (pull to refresh on the iPhone's Team tab).
+    func refreshTeamBoard() async {
+        guard teamSupported, isConnected, let b = try? await teamCall("team/board", [:]), b["threads"] != nil else { return }
+        withAnimation(Motion.layout) { teamBoard = b }
+        TeamAlerts.shared.update()
     }
 
     /// Keeps `text` as the conversation's draft; blank text removes it.

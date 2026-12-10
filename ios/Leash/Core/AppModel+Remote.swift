@@ -18,7 +18,8 @@ extension AppModel {
 
     // MARK: links
 
-    /// leash://pair?… pairs; leash://session?id=…&agent=… opens that conversation; leash://open just opens the app.
+    /// leash://pair?… pairs; leash://session?id=…&agent=… opens that conversation; leash://thread?id=… opens that
+    /// Team thread (a Team notification); leash://open just opens the app.
     func open(_ url: URL) {
         guard url.scheme == "leash" else { return }
         switch url.host {
@@ -29,12 +30,10 @@ extension AppModel {
             if let agent = items.first(where: { $0.name == "agent" })?.value, !agent.isEmpty,
                !sessions.contains(where: { $0.id == id }) { s.agent = agent }
             openRequest = OpenRequest(sessionId: id)
-        #if os(macOS)
         case "thread":
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             guard let id = items.first(where: { $0.name == "id" })?.value, !id.isEmpty else { return }
             openRequest = OpenRequest(sessionId: "", threadId: id)
-        #endif
         case "open":
             break
         default:

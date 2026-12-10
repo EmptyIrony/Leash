@@ -231,6 +231,15 @@ struct TeamBoard: Hashable {
     var needsYouCount: Int { prompts.count + unassigned.count + approvals.count + stopped.count }
 }
 
+/// A thread pushed onto a navigation stack (the iPhone's Team tab; the Mac's thread inspector).
+struct TeamThreadRoute: Hashable { let id: String }
+
+/// "12m", "1h": minutes at least, one unit.
+func heldText(_ since: Date, now: Date) -> String {
+    let s = max(60, Int64(now.timeIntervalSince(since)))
+    return Duration.seconds(s).formatted(.units(allowed: [.hours, .minutes], width: .narrow, maximumUnitCount: 1))
+}
+
 /// A hand-over waiting for its confirmation.
 struct TeamHandover: Identifiable, Hashable {
     let thread: String
