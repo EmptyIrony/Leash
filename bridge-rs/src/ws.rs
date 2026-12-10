@@ -3,7 +3,7 @@
 //! No extensions (no permessage-deflate).
 
 use crate::crypto;
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Read};
 
 pub const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -26,14 +26,18 @@ const MAX_HEAD: usize = 65536;
 const MAX_HEADERS: usize = 100;
 
 /// The raw bytes of a message head, read line by line so nothing past it (a body, early frames) is taken out of `r`.
-/// Leading empty lines are skipped. None: the connection closed before the first byte.
+/// Leading empty lines are skipped. None: the connection closed before the first byte. Each read is capped at what
+/// is left of MAX_HEAD (leading empty lines count too), so one endless line can't grow the buffer past it.
 pub fn read_head(r: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     let mut head = Vec::new();
+    let mut read = 0usize;
     loop {
         let start = head.len();
-        let n = r.read_until(b'\n', &mut head)?;
+        let left = (MAX_HEAD - read) as u64;
+        let n = r.by_ref().take(left + 1).read_until(b'\n', &mut head)?;
+        read += n;
+        if read > MAX_HEAD { return Err(io::Error::new(io::ErrorKind::InvalidData, "head too large")); }
         if n == 0 { return if head.is_empty() { Ok(None) } else { Err(io::Error::new(io::ErrorKind::UnexpectedEof, "head cut short")) }; }
-        if head.len() > MAX_HEAD { return Err(io::Error::new(io::ErrorKind::InvalidData, "head too large")); }
         let line = &head[start..];
         if line == b"\r\n" || line == b"\n" {
             if start == 0 { head.clear(); continue; }
@@ -117,5 +121,25 @@ mod tests {
         assert!(read_request(&mut &b"GET / HTTP/1.1\r\nBad Header\r\n\r\n"[..]).is_err());
         let (code, hs) = read_response(&mut &b"HTTP/1.1 201 Created\r\nX-Back:  yes \r\n\r\nbody"[..]).unwrap();
         assert_eq!((code, hs), (201, vec![("X-Back".to_string(), "yes".to_string())]));
+    }
+
+    #[test]
+    fn head_reads_stop_at_the_limit() {
+        // one endless line, then endless empty lines: both end in an error once MAX_HEAD bytes are read
+        for b in [b'a', b'\n'] {
+            let mut r = io::BufReader::new(io::repeat(b));
+            let e = read_head(&mut r).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        }
+        let mut long = b"GET / HTTP/1.1\r\nX: ".to_vec();
+        long.resize(MAX_HEAD + 10, b'x');
+        let mut r = &long[..];
+        assert!(read_head(&mut r).is_err());
+        assert!(r.len() >= 8, "reads no more than one byte past the limit");
+        // a head of exactly MAX_HEAD bytes still fits
+        let mut ok = b"GET / HTTP/1.1\r\nX: ".to_vec();
+        ok.resize(MAX_HEAD - 4, b'x');
+        ok.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(read_head(&mut &ok[..]).unwrap().unwrap().len(), MAX_HEAD);
     }
 }
