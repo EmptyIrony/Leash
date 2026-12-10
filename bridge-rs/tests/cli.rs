@@ -40,18 +40,22 @@ fn ws_text_until(s: &mut Phone, needle: &str) -> String {
 fn serve_takes_a_phone_and_stops_on_sigterm() {
     let h = home("serve");
     let mut child = Kill(cmd(&h, &["serve"]).env("LEASH_PORT", free_port().to_string()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap());
-    let mut lines = BufReader::new(child.0.stdout.take().unwrap()).lines();
+    // the bridge's output, read on a thread of its own so a bridge that goes quiet fails the test instead of hanging it
+    let (tx, lines) = std::sync::mpsc::channel::<String>();
+    let stdout = child.0.stdout.take().unwrap();
+    std::thread::spawn(move || { for l in BufReader::new(stdout).lines().map_while(Result::ok) { eprintln!("bridge: {}", l); if tx.send(l).is_err() { break; } } });
     let (mut port, mut seen) = (0u16, Vec::new());
     let start = Instant::now();
-    while port == 0 && start.elapsed() < Duration::from_secs(20) {
-        let l = lines.next().unwrap().unwrap();
+    while port == 0 {
+        let left = Duration::from_secs(30).saturating_sub(start.elapsed());
+        let Ok(l) = lines.recv_timeout(left) else { panic!("no \"listening on\" within 30 s (or the bridge exited): {:?}", seen) };
         if let Some(p) = l.split("listening on 127.0.0.1:").nth(1) { port = p.trim().parse().unwrap(); }
         seen.push(l);
     }
-    assert!(port > 0, "{:?}", seen);
     assert!(seen.iter().any(|l| l.contains("agents from config: mock")), "{:?}", seen);
     // health
     let mut hs = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    hs.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
     hs.write_all(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
     let mut body = String::new();
     hs.read_to_string(&mut body).unwrap();
@@ -84,7 +88,7 @@ fn serve_takes_a_phone_and_stops_on_sigterm() {
     {
         unsafe extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
         unsafe { kill(child.0.id() as i32, 15); }
-        let rest: Vec<String> = lines.map_while(Result::ok).collect();
+        let rest: Vec<String> = std::iter::from_fn(|| lines.recv_timeout(Duration::from_secs(20)).ok()).collect();
         assert!(rest.iter().any(|l| l.contains("shutting down")), "{:?}", rest);
         assert!(child.0.wait().unwrap().success());
     }
