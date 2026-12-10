@@ -5,7 +5,7 @@
 //   node scenarios/run.mjs [--rust path/to/leash-bridge] [--only name] [--show]   (TRACE=1 prints arrivals with times)
 //
 // Exit code 0 when every scenario matches, 1 otherwise; differences print as a diff of the two transcripts.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -40,7 +40,15 @@ async function startBridge(kind, sc) {
   child.stderr.on('data', d => { log += d; });
   for (let i = 0; i < 200 && !log.includes('listening on'); i++) await sleep(50);
   if (!log.includes('listening on')) { child.kill(); throw new Error(kind + ' bridge did not start:\n' + log); }
-  return { home, port, child, log: () => log, stop: async () => { child.kill('SIGTERM'); await new Promise(r => child.exitCode !== null ? r() : child.once('exit', r)); fs.rmSync(home, { recursive: true, force: true }); } };
+  return { home, port, child, log: () => log, stop: async () => { await stop(child); fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } };
+}
+
+// Windows has no SIGTERM: kill() ends the bridge alone and its agents keep the temp home open, so stop the tree
+async function stop(child) {
+  const exited = new Promise(r => child.exitCode !== null || child.signalCode !== null ? r() : child.once('exit', r));
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+  else child.kill('SIGTERM');
+  await exited;
 }
 
 function phone(port) {
