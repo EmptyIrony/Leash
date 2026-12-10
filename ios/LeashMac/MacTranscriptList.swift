@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WebKit
 
 /// The Mac transcript: an `NSTableView` whose rows host the shared SwiftUI row views (ChatView's `transcriptRow`).
 ///
@@ -42,10 +43,10 @@ struct MacTranscriptList: NSViewRepresentable {
             DispatchQueue.main.async { binding.wrappedValue = value }
         }
         c.environment = context.environment
-        c.content = content
-        c.apply(insets: insets)
         c.show(conversation: conversation)
-        c.update(ids: ids)
+        // the rows before the insets: a changed inset scrolls the table, which builds the cells coming on screen
+        c.update(ids: ids, content: content)
+        c.apply(insets: insets)
         if let prev = c.lastLayoutVersion, prev != layoutVersion { c.invalidateHeights() }
         c.lastLayoutVersion = layoutVersion
         if let last = c.lastTick, last != scrollToEndTick { c.followEnd() }
@@ -79,6 +80,13 @@ final class TranscriptScrollView: NSScrollView {
         super.viewDidEndLiveResize()
         onEndLiveResize?()
     }
+}
+
+/// The transcript's table. NSTableView may refuse first responder to views inside a cell other than its own controls
+/// (validateProposedFirstResponder); rows are never selected here, so any view in a row may take focus. An answer's
+/// text runs (MarkdownTextView) may need it to keep a selection and take Copy.
+final class TranscriptTableView: NSTableView {
+    override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
 }
 
 /// A table cell hosting one row's SwiftUI view. A hosting controller rather than a bare hosting view: it can also
@@ -194,7 +202,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         scroll.horizontalScrollElasticity = .none
         scroll.automaticallyAdjustsContentInsets = false
 
-        let table = NSTableView()
+        let table = TranscriptTableView()
         table.style = .plain
         table.headerView = nil
         table.backgroundColor = .clear
@@ -225,6 +233,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         scroll.onDidUserScroll = { [weak self] in self?.userDidScroll() }
         scroll.onLayout = { [weak self] in self?.layoutChanged() }
         scroll.onEndLiveResize = { [weak self] in self?.remeasureAll() }
+        installWheelRouting()
 
         scrollView = scroll
         tableView = table
@@ -256,6 +265,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
 
     func teardown() {
         stopFollowing()   // the display link holds this coordinator
+        if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+        wheelMonitor = nil
         NotificationCenter.default.removeObserver(self)
         scrollView?.onWillUserScroll = nil
         scrollView?.onDidUserScroll = nil
@@ -327,13 +338,18 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
     /// New ids from the host: inserts and removes rows in place, then refreshes what is on screen.
-    func update(ids new: [AnyHashable]) {
-        guard let table = tableView else { ids = new; return }
-        guard new != ids else { refreshVisible(); return }
+    ///
+    /// `rows` indexes the host's rows for these very ids, so it is taken in the same step as them: a newer closure
+    /// with the old ids (one row fewer after a turn folds its live rows) had the table, asked for a cell in between
+    /// (an inset change scrolling it), index past the end of the host's rows.
+    func update(ids new: [AnyHashable], content rows: @escaping (Int) -> AnyView) {
+        guard let table = tableView else { ids = new; content = rows; return }
+        guard new != ids else { content = rows; refreshVisible(); return }
         prebuilt.removeAll()
         let old = ids
         let anchor = pinned ? nil : captureAnchor()
         ids = new
+        content = rows
         indexOf = [:]
         for (i, id) in new.enumerated() { indexOf[id] = i }
         let live = Set(new)
@@ -774,5 +790,58 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     @objc private func boundsChanged(_ note: Notification) {
         // the follower or a jump of ours moving the clip view: nothing for pinning to learn (a person's scroll comes
         // through scrollWheel and live scrolling)
+    }
+
+    // MARK: wheel over rows that scroll sideways
+
+    // A table or code block wider than the column scrolls sideways in a scroll view of its own, and AppKit hands that
+    // view every wheel event under the pointer, the vertical ones too: with the pointer over it the conversation would
+    // not scroll (even when it had nothing to scroll sideways). Vertical gestures over the transcript go to the
+    // transcript instead, unless what is under the pointer really scrolls up and down itself (a view taller than its
+    // frame, a web widget). Decided once per trackpad gesture, at its start, and kept through its momentum, so one
+    // swipe never splits between two scrollers; a mouse wheel's clicks are decided one by one. Sideways gestures
+    // (and shift-wheel) are left alone.
+    private var wheelMonitor: Any?
+    private var wheelToTranscript = false
+    private static let legacyScroller = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+
+    private func installWheelRouting() {
+        guard wheelMonitor == nil else { return }
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            let took = MainActor.assumeIsolated { self?.routeWheel(event) ?? false }
+            return took ? nil : event
+        }
+    }
+
+    /// True when the event went to the transcript (and must not be dispatched on).
+    private func routeWheel(_ event: NSEvent) -> Bool {
+        let phase = event.phase
+        let momentum = event.momentumPhase
+        if phase.contains(.mayBegin) {
+            wheelToTranscript = false   // fingers down, no direction yet: the gesture's first move decides
+        } else if phase.contains(.began) || (phase.isEmpty && momentum.isEmpty) {
+            wheelToTranscript = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) && wheelBelongsToTranscript(event)
+        }
+        guard wheelToTranscript, let scroll = scrollView else { return false }
+        scroll.scrollWheel(with: event)
+        return true
+    }
+
+    /// The pointer is over the transcript's rows and nothing under it between there scrolls vertically.
+    private func wheelBelongsToTranscript(_ event: NSEvent) -> Bool {
+        guard let scroll = scrollView, let window = scroll.window, event.window === window,
+              let content = window.contentView else { return false }
+        let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        guard var view = content.hitTest(point) else { return false }
+        while view !== scroll {
+            if view is WKWebView { return false }   // the embed decides itself (EmbedHostWebView)
+            // taller than its clip by more than a sideways scroller ("Show scroll bars: Always" takes its height
+            // out of the clip of a wide table)
+            if let other = view as? NSScrollView, let doc = other.documentView,
+               doc.frame.height > other.contentView.bounds.height + Self.legacyScroller + 1 { return false }
+            guard let parent = view.superview else { return false }   // not inside the transcript (composer, sidebar)
+            view = parent
+        }
+        return true
     }
 }

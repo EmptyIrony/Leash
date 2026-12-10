@@ -190,7 +190,7 @@ if (cmd !== 'serve') { console.error('usage: index.mjs [serve|doctor|pair|rotate
 // Heavy modules load only now, so doctor / pair still run on a machine where npm install has not.
 const { Hub, BRIDGE_VERSION } = await import('./hub.mjs');
 const { Router } = await import('./router.mjs');
-const { agyLocks } = await import('./agylock.mjs');
+const { agyLocks, resolveAgyDataDir, deleteAgyConversation } = await import('./agylock.mjs');
 const { QuotaPoller, FnQuotaPoller } = await import('./quota.mjs');
 const { createServer } = await import('./server.mjs');
 const { ExtensionHost, loadExtensions } = await import('./extensions.mjs');
@@ -215,6 +215,7 @@ const hubs = plan.agents.map(p => {
   else log('agent ' + a.id + ' unavailable. ' + p.hint);   // once; the hub then stays down (no restart loop) and the phone shows this text
   // agy runs on this computer: lock conversations the Antigravity desktop app is busy with (see agylock.mjs)
   const isAgy = !helper && (a.lock === 'agy' || /^agy(\.(exe|cmd|bat))?$/i.test(path.basename(command)));
+  const agyForkDataDir = isAgy ? resolveAgyDataDir(a.args ?? [], a.home || os.homedir(), a.dataDir || null) : null;
   let locks;
   if (a.lock === false) locks = false;
   else if (isAgy && p.ok) {
@@ -227,7 +228,9 @@ const hubs = plan.agents.map(p => {
     home: a.home || os.homedir(), sessionMeta: a.sessionMeta ?? null, helper, maxListed: a.maxListed ?? 0,
     // Claude Code (reached through a helper) drops photo-first sessions from an unscoped list; see Hub.listSessions
     listPerCwd: a.listPerCwd ?? !!helper,
-    idleCloseMs: (a.idleCloseMin ?? 20) * 60000, locks, turbo: a.turbo, btw: a.btw, log, stateDir: CONFIG_DIR, jev,
+    idleCloseMs: (a.idleCloseMin ?? 20) * 60000, locks, turbo: a.turbo, btw: a.btw,
+    cleanupFork: agyForkDataDir ? id => deleteAgyConversation(agyForkDataDir, id) : null,
+    log, stateDir: CONFIG_DIR, jev,
     extensions, promptVia: isAgy ? 'antigravity' : null,
     // agy acp starts every new/loaded session in "default" (ask before every edit/command); match the CLI's "auto" default
     defaultMode: a.defaultMode !== undefined ? a.defaultMode : (isAgy ? 'auto' : null),

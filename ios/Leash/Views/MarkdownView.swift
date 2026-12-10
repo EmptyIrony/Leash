@@ -46,7 +46,10 @@ struct MarkdownView: View {
         }
     }
 
-    static func parse(_ text: String) -> [Block] {
+    /// `streaming`: the text is an answer still arriving. Table lines then show only once they are whole: a header
+    /// waiting for its separator would show as a "| a | b |" paragraph and then turn into a table, and a half-typed
+    /// row would re-measure every column on each chunk (the table twitched as it streamed in).
+    static func parse(_ text: String, streaming: Bool = false) -> [Block] {
         var blocks: [Block] = []
         var para: [String] = []
         var code: [String]? = nil
@@ -60,7 +63,9 @@ struct MarkdownView: View {
             let line = raw
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             // GFM table: header row + separator row, then body rows starting with "|"
-            if code == nil, trimmed.hasPrefix("|"), i < lines.count, isTableSeparator(lines[i]) {
+            // (the last of `lines` is still being typed while streaming: it has no newline yet)
+            let separatorDone = streaming ? i < lines.count - 1 : i < lines.count
+            if code == nil, trimmed.hasPrefix("|"), separatorDone, isTableSeparator(lines[i]) {
                 flush()
                 let header = tableCells(trimmed)
                 let align = tableCells(lines[i]).map { c -> Int in
@@ -72,11 +77,23 @@ struct MarkdownView: View {
                 i += 1
                 var rows: [[String]] = []
                 while i < lines.count, lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("|") {
+                    if streaming && i == lines.count - 1 {
+                        // half-typed: shown once its newline arrives, or once it is closed with all its cells (an
+                        // answer that ends on its table has no newline after the last row)
+                        let t = lines[i].trimmingCharacters(in: .whitespaces)
+                        let closed = t.count > 1 && t.hasSuffix("|") && !t.hasSuffix("\\|") && tableCells(t).count >= header.count
+                        if !closed { i += 1; break }
+                    }
                     rows.append(tableCells(lines[i]))
                     i += 1
                 }
                 blocks.append(.table(header: header, rows: rows, align: align))
                 continue
+            }
+            // streaming: a "|" line at the end that may still become a table's header (its separator not in yet)
+            if streaming, code == nil, trimmed.hasPrefix("|") {
+                let next = i < lines.count ? lines[i].trimmingCharacters(in: .whitespaces) : nil
+                if i == lines.count || (i == lines.count - 1 && (next!.isEmpty || next!.hasPrefix("|"))) { break }
             }
             if code != nil {
                 if trimmed.hasPrefix("```") { blocks.append(.code(code!.joined(separator: "\n"), lang: lang)); code = nil }
@@ -223,7 +240,7 @@ struct MarkdownView: View {
 
     var body: some View {
         // parsed once per text change; the reveal cursor lives below, so animating it never re-parses
-        let plan = MarkdownView.pieces(MarkdownView.parse(text))
+        let plan = MarkdownView.pieces(MarkdownView.parse(text, streaming: live))
         // read here (the Mac's text zoom changes it) and handed down: the blocks are Equatable and skip redraws
         let size = Theme.readingSize
         MarkdownStream(pieces: plan.pieces, total: plan.total, live: live, size: size)
@@ -330,6 +347,11 @@ private struct MarkdownReveal: View, Animatable {
     var cursor: Double
     let full: Bool
     let size: CGFloat
+    #if os(macOS)
+    /// Settled text runs drawn by TextKit (MacMarkdownText) so a selection crosses blocks; false: one SwiftUI `Text`
+    /// per block, as before.
+    @AppStorage("macTextKitMarkdown") private var textKit = true
+    #endif
 
     var animatableData: Double {
         get { cursor }
@@ -346,10 +368,18 @@ private struct MarkdownReveal: View, Animatable {
         #if os(macOS)
         // spacing by what meets: list items group tight, headings get room above and hug what follows
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(pieces.indices, id: \.self) { i in
-                MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
-                    .equatable()
-                    .padding(.top, i == 0 ? 0 : Self.gap(after: pieces[i - 1].block, before: pieces[i].block))
+            if full && textKit {
+                let segments = Self.segments(pieces)
+                ForEach(segments.indices, id: \.self) { s in
+                    segmentView(segments[s].kind)
+                        .padding(.top, segments[s].gap)
+                }
+            } else {
+                ForEach(pieces.indices, id: \.self) { i in
+                    MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
+                        .equatable()
+                        .padding(.top, i == 0 ? 0 : Self.gap(after: pieces[i - 1].block, before: pieces[i].block))
+                }
             }
         }
         #else
@@ -363,6 +393,53 @@ private struct MarkdownReveal: View, Animatable {
     }
 
     #if os(macOS)
+    /// Consecutive text blocks as one TextKit run, or one other block (code, table, image, embed, rule).
+    enum SegmentKind {
+        case text([MacMarkdownText.Item])
+        case block(Int)
+    }
+
+    struct Segment {
+        var kind: SegmentKind
+        /// Space above it (the gap before its first block).
+        let gap: CGFloat
+    }
+
+    static func isRunText(_ b: MarkdownView.Block) -> Bool {
+        switch b {
+        case .heading, .paragraph, .bullet, .numbered, .quote: return true
+        case .code, .table, .rule, .embed, .image, .mentionedImages: return false
+        }
+    }
+
+    static func segments(_ pieces: [MarkdownView.Piece]) -> [Segment] {
+        var out: [Segment] = []
+        for (i, p) in pieces.enumerated() {
+            let g = i == 0 ? 0 : gap(after: pieces[i - 1].block, before: p.block)
+            if isRunText(p.block) {
+                if let last = out.last, case .text(var items) = last.kind {
+                    items.append(MacMarkdownText.Item(block: p.block, spacingBefore: g))
+                    out[out.count - 1].kind = .text(items)
+                } else {
+                    out.append(Segment(kind: .text([MacMarkdownText.Item(block: p.block, spacingBefore: 0)]), gap: g))
+                }
+            } else {
+                out.append(Segment(kind: .block(i), gap: g))
+            }
+        }
+        return out
+    }
+
+    @ViewBuilder private func segmentView(_ kind: SegmentKind) -> some View {
+        switch kind {
+        case .text(let items):
+            MacMarkdownText(items: items, size: size).equatable()
+        case .block(let i):
+            MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
+                .equatable()
+        }
+    }
+
     /// The space between two blocks of an answer on the Mac.
     static func gap(after previous: MarkdownView.Block, before block: MarkdownView.Block) -> CGFloat {
         switch block {
@@ -687,6 +764,12 @@ struct MarkdownTable: View {
     private static let minText: CGFloat = 44
     private static let wrapAt: CGFloat = 240   // text width a column wraps at when the table has to scroll
 
+    #if os(macOS)
+    private static let showsScroller = true
+    #else
+    private static let showsScroller = false
+    #endif
+
     private var columns: Int { max(header.count, rows.map(\.count).max() ?? 0) }
 
     private func text(_ row: [String], _ c: Int) -> String { row.indices.contains(c) ? row[c] : "" }
@@ -754,7 +837,9 @@ struct MarkdownTable: View {
         let w = widths(natural: natural)
         let aligns = (0..<columns).map(alignment)
         let hairline = 1 / max(displayScale, 1)
-        ScrollView(.horizontal, showsIndicators: false) {
+        // the Mac shows the sideways scroller of a table too wide for the column: with a mouse there is no other
+        // cue (or way, short of shift-scrolling) to reach its right side
+        ScrollView(.horizontal, showsIndicators: Self.showsScroller) {
             VStack(alignment: .leading, spacing: 0) {
                 #if os(macOS)
                 row(header, widths: w, aligns: aligns, isHeader: true)

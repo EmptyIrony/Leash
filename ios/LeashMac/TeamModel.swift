@@ -176,6 +176,8 @@ struct TeamBoard: Hashable {
     var schedules: [TeamSchedule] = []
     /// Automatic hand-overs in a row before the next one waits for you (0: every one does).
     var autoLimit = 6
+    /// Your standing instructions per agent id: sent as your words with its work in every thread.
+    var standing: [String: String] = [:]
     var updatedAt = Date()
 
     /// An agent's schedules, earliest in the day first.
@@ -458,6 +460,12 @@ final class TeamModel {
         _ = try await app.teamCall("team/settings", ["autoLimit": .number(Double(n))])
     }
 
+    /// Standing instructions for some agents (empty text removes an agent's); the others keep theirs.
+    func setStanding(_ changes: [String: String]) async throws {
+        guard !isSample, !changes.isEmpty else { return }
+        _ = try await app.teamCall("team/settings", ["standing": .object(changes.mapValues { .string($0) })])
+    }
+
     func cancelHandOver(_ id: String) async throws {
         guard !isSample else { sampleCancel(id); return }
         _ = try await app.teamCall("team/cancelHandOver", ["threadId": .string(id)])
@@ -516,6 +524,7 @@ final class TeamModel {
         b.doneToday = j["doneToday"]?.int ?? 0
         b.schedules = (j["schedules"]?.array ?? []).compactMap { schedule($0) }
         b.autoLimit = j["autoLimit"]?.int ?? 6
+        b.standing = (j["standing"]?.object ?? [:]).compactMapValues(\.string)
         b.updatedAt = date(j["updatedAt"])
         return b
     }
