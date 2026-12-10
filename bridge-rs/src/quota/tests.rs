@@ -2,16 +2,18 @@ use super::*;
 use crate::json;
 use std::sync::Mutex;
 
+#[cfg(unix)]
 fn node() -> String { std::env::var("LEASH_NODE").unwrap_or_else(|_| if crate::platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() }) }
 fn temp(tag: &str) -> String {
     let d = std::env::temp_dir().join(format!("agr-quota-{}-{}", tag, crate::crypto::random_hex(4))).to_string_lossy().into_owned();
     std::fs::create_dir_all(&d).unwrap();
     d
 }
+#[cfg(unix)]
 fn script(path: &str, body: &str) {
     std::fs::write(path, body).unwrap();
-    #[cfg(unix)]
-    { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap(); }
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 fn quiet() -> LogFn { Arc::new(|_| {}) }
 
