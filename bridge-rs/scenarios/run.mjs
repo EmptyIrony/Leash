@@ -16,7 +16,7 @@ import { scenarios } from './scenarios.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 const arg = n => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : null; };
-const rustBin = arg('--rust') ?? path.join(here, '../target/debug/leash-bridge');
+const rustBin = arg('--rust') ?? path.join(here, '../target/debug/leash-bridge' + (process.platform === 'win32' ? '.exe' : ''));
 const only = arg('--only');
 const show = process.argv.includes('--show');
 const MOCK = path.join(repo, 'bridge/test/mock-agent.mjs');

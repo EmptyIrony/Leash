@@ -1,0 +1,40 @@
+# The Rust bridge on Linux, macOS and Windows: unit and CLI tests, then the scenarios that run the
+# Node bridge and the Rust bridge side by side and compare what a phone sees.
+name: bridge-rs
+
+on:
+  pull_request:
+    paths: ['bridge-rs/**', 'bridge/**', '.github/workflows/bridge-rs.yml']
+  push:
+    branches: [main]
+    paths: ['bridge-rs/**', 'bridge/**', '.github/workflows/bridge-rs.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Node bridge dependencies
+        working-directory: bridge
+        run: npm ci
+      - name: Rust toolchain
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: cargo test
+        working-directory: bridge-rs
+        run: cargo test
+      - name: scenarios (Node and Rust bridges side by side)
+        working-directory: bridge-rs
+        run: cargo build && node scenarios/run.mjs
