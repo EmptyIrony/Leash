@@ -249,3 +249,58 @@ export function agyLocks({
     return { now, held, touched, ownWrites: true };
   };
 }
+
+/** Resolve the data directory that `agy acp` stores conversations in from its CLI args (default ~/.gemini/antigravity-cli). */
+export function resolveAgyDataDir(args = [], home = os.homedir(), explicitDataDir = null, platform = process.platform) {
+  if (explicitDataDir) return explicitDataDir;
+  const api = pathApi(platform);
+  const flag = (names) => {
+    for (let i = 0; i < args.length; i++) {
+      const a = String(args[i]);
+      for (const n of names) {
+        if (a === n && i + 1 < args.length) return String(args[i + 1]);
+        if (a.startsWith(n + '=')) return a.slice(n.length + 1);
+      }
+    }
+    return null;
+  };
+  const gemini = flag(['--gemini-dir', '--gemini_dir']) || '.gemini';
+  const app = flag(['--app-data-dir', '--app_data_dir']) || 'antigravity-cli';
+  if (api.isAbsolute(app)) return app;
+  const base = api.isAbsolute(gemini) ? gemini : api.join(home, gemini);
+  return api.join(base, app);
+}
+
+/**
+ * Remove a throwaway forked conversation from `agy`'s data directory (files + conversation_summaries.db row) so
+ * `/btw` forks do not clutter the desktop app or CLI history after `session/close`.
+ */
+export async function deleteAgyConversation(dataDir, sessionId, { run = runCmd, platform = process.platform, useNodeSqlite = hasNodeSqlite } = {}) {
+  const sid = String(sessionId ?? '');
+  if (!dataDir || !/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(sid)) return;
+  const api = pathApi(platform);
+  const paths = [
+    api.join(dataDir, 'conversations', sid + '.db'),
+    api.join(dataDir, 'conversations', sid + '.db-wal'),
+    api.join(dataDir, 'conversations', sid + '.db-shm'),
+    api.join(dataDir, 'conversations', sid + '.pb'),
+    api.join(dataDir, 'annotations', sid + '.pbtxt'),
+    api.join(dataDir, 'presence', sid + '.lock'),
+    api.join(dataDir, 'brain', sid),
+  ];
+  await Promise.all(paths.map(p => fs.rm(p, { recursive: true, force: true }).catch(() => {})));
+  const dbPath = api.join(dataDir, 'conversation_summaries.db');
+  if (!fsSync.existsSync(dbPath)) return;
+  if (useNodeSqlite()) {
+    try {
+      const { DatabaseSync } = require('node:sqlite');
+      const conn = new DatabaseSync(dbPath);
+      try {
+        conn.exec('PRAGMA busy_timeout = 3000');
+        conn.prepare('DELETE FROM conversation_summaries WHERE conversation_id = ?').run(sid);
+      } finally { conn.close(); }
+      return;
+    } catch {}
+  }
+  await run('sqlite3', [dbPath, `PRAGMA busy_timeout=3000; DELETE FROM conversation_summaries WHERE conversation_id = '${sid}';`], { timeout: 5000 }).catch(() => {});
+}

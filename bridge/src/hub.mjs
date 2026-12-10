@@ -18,6 +18,14 @@ export const BRIDGE_PROTOCOL = 1;
 
 const CHUNK_KINDS = new Set(['agent_message_chunk', 'agent_thought_chunk', 'user_message_chunk']);
 const BLOCKED_METHODS = new Set(['initialize', 'authenticate', 'logout']);
+const BTW_SYSTEM_PROMPT =
+  'This is a side question (/btw) from the user, asked while the main task may still be running elsewhere. ' +
+  'Answer it directly in one concise response from what you already know of this conversation. ' +
+  'Do not call any tools, do not edit files, and do not continue or restart the main task.';
+const BTW_PROMPT_PREFIX =
+  '<system-reminder>This is a side question (/btw) from the user, asked while the main task may still be ' +
+  'running elsewhere. Answer it directly in one concise response from what you already know of this conversation. ' +
+  'Do not call tools and do not continue or restart the main task.</system-reminder>\n\n';
 /** The same helper the Claude Code host runs over SSH; agents on the Mac run it locally (for "!" shell commands). */
 const LOCAL_HELPER = [process.execPath, fileURLToPath(new URL('../remote/helper.mjs', import.meta.url))];
 
@@ -316,16 +324,18 @@ function guessKind(name) {
 }
 
 export class Hub extends EventEmitter {
-  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, unavailable = null, recheck = null, stateDir = null, jev = null, extensions = null, promptVia = null, defaultMode = null, remote = undefined }) {
+  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, cleanupFork = null, unavailable = null, recheck = null, stateDir = null, jev = null, extensions = null, promptVia = null, defaultMode = null, remote = undefined }) {
     super();
-    Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs, defaultMode });
+    Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs, defaultMode, cleanupFork });
     // The agent's command is not on this machine: the hub stays 'down' with this text as its error (no spawn, no restart
     // loop) until "Restart" in the app finds the command (recheck() -> {command, args?, env?} or null).
     this.unavailable = unavailable; this.recheck = recheck;
     // "Turbo" (bridge-side approve-all) is Antigravity's name; Claude Code has its own modes for that (bypassPermissions).
     this.turbo = turbo ?? !helper;
-    // /btw side questions need `claude -p --fork-session` on the host (helper.mjs btw); agy has no throwaway fork.
-    this.sideQuestions = btw ?? !!helper;
+    // /btw side questions run either through the host helper (`claude -p --fork-session`) or via ACP `session/fork` (agy >= 1.5.23).
+    this.btwOpt = btw;
+    this.btwForks = new Map();       // ephemeral fork sessionId -> {text} while a /btw prompt is in flight
+    this.hiddenSessions = new Set(); // ephemeral fork sessionIds hidden from session/list for the bridge lifetime
     /** conversations can be listed in Claude Code's own /resume on the agent's host (helper cli-visibility) */
     this.cliList = !!helper;
     // "Open elsewhere" lock: a function resolving {now, held, touched} (see remote/helper.mjs locks).
@@ -429,6 +439,12 @@ export class Hub extends EventEmitter {
     this.agentState = state;
     this.broadcast({ op: 'agent', state, error: this.agentError, info: this.agentInfo, label: this.label, home: this.home, steering: this.steers, turbo: this.turbo, btw: this.sideQuestions, cliList: this.cliList, phoneUse: this.phoneUse });
   }
+
+  /** The agent supports ACP `session/fork`, so `/btw` can run against an ephemeral fork directly over ACP. */
+  get canForkBtw() { return !!this.agentInfo?.agentCapabilities?.sessionCapabilities?.fork; }
+
+  /** Whether `/btw` side questions are available on this hub (explicit override, helper CLI fork, or ACP `session/fork`). */
+  get sideQuestions() { return this.btwOpt !== undefined ? !!this.btwOpt : (!!this.helper || this.canForkBtw); }
 
   /** The agent takes MCP servers that its client serves over the ACP connection (mcp/message): what Phone Use needs. */
   get phoneUse() { return !!this.agentInfo?.agentCapabilities?.mcpCapabilities?.acp; }
@@ -923,6 +939,13 @@ export class Hub extends EventEmitter {
       this.broadcast({ op: 'notification', method, params });
       return;
     }
+    const btw = this.btwForks.get(params.sessionId);
+    if (btw) {
+      const u = normalizeUpdate(params.update ?? {});
+      if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') btw.text += u.content.text;
+      return;
+    }
+    if (this.hiddenSessions.has(params.sessionId)) return;
     const child = this.children.get(params.sessionId);
     if (child) return this.#onChildUpdate(params.sessionId, child, params.update);
     const s = this.#session(params.sessionId);
@@ -952,6 +975,15 @@ export class Hub extends EventEmitter {
   #onAgentRequest(rpcId, method, params) {
     if (method === 'session/request_permission' || method === 'elicitation/create') {
       let sessionId = params?.sessionId ?? null;
+      if (sessionId && (this.btwForks.has(sessionId) || this.hiddenSessions.has(sessionId))) {
+        if (method === 'elicitation/create') {
+          try { this.agent?.respond(rpcId, { action: 'decline' }); } catch {}
+        } else {
+          const deny = (params?.options ?? []).find(o => o.kind === 'reject_once' || o.kind === 'reject_always');
+          try { this.agent?.respond(rpcId, deny ? { outcome: { outcome: 'selected', optionId: deny.optionId } } : { outcome: { outcome: 'cancelled' } }); } catch {}
+        }
+        return;
+      }
       if (!sessionId) {
         // Request-scoped elicitation: attribute it to the running session if unambiguous, else decline.
         const runningIds = [...this.sessions.values()].filter(s => s.running).map(s => s.sessionId);
@@ -1228,7 +1260,7 @@ export class Hub extends EventEmitter {
     // a "busy" mark made by our own turn (the status DB is shared with the desktop app) is not someone else's lock
     const ours = h => this.#ownBusyEcho(h) || (h.basis === 'busy' && lk.ownWrites && !!this.sessions.get(h.sessionId)?.running);
     const heldBy = new Map((lk?.held ?? []).filter(h => !ours(h)).map(h => [h.sessionId, h]));
-    let list = r?.sessions ?? [];
+    let list = (r?.sessions ?? []).filter(it => !this.hiddenSessions.has(it.sessionId));
     if (this.listPerCwd && params?.cwd == null && params?.cursor == null) list = await this.#withScopedLists(agent, list);
     if (params?.cursor == null) list = this.#withUnlisted(list, params?.cwd);
     for (const it of list) if (it.sessionId && it.cwd) this.knownCwds.set(it.sessionId, it.cwd);
@@ -1573,21 +1605,69 @@ export class Hub extends EventEmitter {
   }
 
   /**
-   * /btw: a side question about a conversation, answered from its context by a throwaway fork on the agent's host
-   * (helper.mjs btw). Allowed mid-turn; nothing is recorded in the session or sent to other devices, and the
-   * conversation itself is never touched, so its turn, queue and lock state stay as they are.
+   * /btw: a side question about a conversation, answered from its context by a throwaway fork (helper.mjs btw for
+   * Claude Code, or ACP session/fork for agents like agy >= 1.5.23). Allowed mid-turn; nothing is recorded in the
+   * session or sent to other devices, and the conversation itself is never touched.
    */
   async btw({ sessionId, question }) {
-    if (!this.sideQuestions || !this.helper) throw new RpcError(-32601, this.label + ' has no side questions');
+    if (!this.sideQuestions || (!this.helper && !this.canForkBtw)) throw new RpcError(-32601, this.label + ' has no side questions');
     const q = String(question ?? '').trim();
     if (!q) throw new RpcError(-32602, 'question required');
     const s = this.sessions.get(sessionId);
     const cwd = s?.cwd ?? this.knownCwds.get(sessionId) ?? null;
     if (!s && !cwd) throw new RpcError(-32004, 'unknown session');
-    const model = s?.configOptions?.find(o => o.category === 'model' || o.id === 'model')?.currentValue ?? null;
-    const env = this.sessionMeta?.claudeCode?.options?.settings?.env ?? null;
-    const r = await this.runHelper(['btw'], 170000, this.helper, JSON.stringify({ sessionId, cwd, question: q, model, env }));
-    return { text: String(r.text ?? ''), durationMs: r.durationMs ?? null, model: r.model ?? null };
+    if (this.helper) {
+      const model = s?.configOptions?.find(o => o.category === 'model' || o.id === 'model')?.currentValue ?? null;
+      const env = this.sessionMeta?.claudeCode?.options?.settings?.env ?? null;
+      const r = await this.runHelper(['btw'], 170000, this.helper, JSON.stringify({ sessionId, cwd, question: q, model, env }));
+      return { text: String(r.text ?? ''), durationMs: r.durationMs ?? null, model: r.model ?? null };
+    }
+    return this.#btwViaFork({ sessionId, question: q, s, cwd });
+  }
+
+  async #btwViaFork({ sessionId, question, s, cwd }) {
+    const agent = this.requireAgent();
+    const started = Date.now();
+    const forkParams = this.withSessionMeta(this.withPrompts({
+      sessionId,
+      cwd: cwd || this.home,
+      mcpServers: [],
+    }, [BTW_SYSTEM_PROMPT]));
+    const forked = await agent.call('session/fork', forkParams, { timeoutMs: 30000 });
+    const forkId = forked?.sessionId;
+    if (!forkId) throw new RpcError(-32603, 'btw: session/fork returned no sessionId');
+    this.hiddenSessions.add(forkId);
+    this.sessions.delete(forkId);
+    const state = { text: '' };
+    this.btwForks.set(forkId, state);
+    const parentModel = s?.configOptions?.find(o => o.category === 'model' || o.id === 'model')?.currentValue ?? null;
+    const forkModelOpt = forked?.configOptions?.find(o => o.category === 'model' || o.id === 'model') ?? null;
+    let model = forkModelOpt?.currentValue ?? parentModel ?? null;
+    try {
+      if (parentModel && forkModelOpt && forkModelOpt.currentValue !== parentModel) {
+        try {
+          await agent.call('session/set_config_option', { sessionId: forkId, configId: forkModelOpt.id, value: parentModel }, { timeoutMs: 10000 });
+          model = parentModel;
+        } catch {}
+      }
+      await agent.call('session/prompt', {
+        sessionId: forkId,
+        prompt: [{ type: 'text', text: BTW_PROMPT_PREFIX + question }],
+      }, { timeoutMs: 165000 });
+    } catch (e) {
+      if (this.agent === agent) try { agent.notify('session/cancel', { sessionId: forkId }); } catch {}
+      throw e;
+    } finally {
+      this.btwForks.delete(forkId);
+      if (this.agent === agent && this.agentInfo?.agentCapabilities?.sessionCapabilities?.close) {
+        try { await agent.call('session/close', { sessionId: forkId }, { timeoutMs: 10000 }); } catch {}
+      }
+      if (this.cleanupFork) {
+        try { await this.cleanupFork(forkId); }
+        catch (e) { this.log('btw fork cleanup failed for ' + forkId + ': ' + e.message); }
+      }
+    }
+    return { text: state.text.trim(), durationMs: Date.now() - started, model };
   }
 
   /**

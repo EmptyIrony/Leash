@@ -1461,11 +1461,112 @@ test('btw: side question runs helper btw (throwaway fork, no tools) mid-turn and
     c.reply(req.key, { outcome: { outcome: 'selected', optionId: 'allow' } });
     assert.equal((await promptP).stopReason, 'end_turn');
   } finally { c.close(); t.done(); fs.rmSync(bin, { recursive: true, force: true }); }
-  // agy (no helper): no side questions, Turbo available
+  // agy (no helper, no fork capability): no side questions, Turbo available
   const agy = new Hub({ agentCommand: 'x', log: () => {} });
   assert.equal(agy.agentSummary().btw, false);
   assert.equal(agy.agentSummary().turbo, true);
   await assert.rejects(agy.btw({ sessionId: 's', question: 'q' }), /side questions/);
+});
+
+test('btw: agy with ACP session/fork answers mid-turn, denies permissions/elicitations, cleans up and hides the fork', async () => {
+  const cleaned = [];
+  const t = await setup({ id: 'agy', promptVia: 'antigravity', locks: false,
+    agentEnv: { ...process.env, MOCK_FORK: '1' },
+    cleanupFork: async id => { cleaned.push(id); } });
+  const c = new Client(t.port);
+  try {
+    await c.opened;
+    await c.wait(m => m.op === 'ready');
+    assert.equal(t.hub.agentSummary().btw, true);
+    const cwd = path.join(t.home, 'proj');
+    const ns = await c.call('session/new', { cwd });
+    await c.call('session/set_config_option', { sessionId: ns.sessionId, configId: 'model', value: 'gemini-4-carbon' });
+    const promptP = c.call('session/prompt', { sessionId: ns.sessionId, prompt: [{ type: 'text', text: 'please edit' }] });
+    const req = await c.wait(m => m.op === 'request' && m.method === 'session/request_permission');
+    const s = t.hub.sessions.get(ns.sessionId);
+    assert.equal(s.running, true);
+    const seq = s.seq, seen = c.msgs.length, pendingCount = t.hub.pending.size;
+
+    const r = await c.call('bridge/btw', { sessionId: ns.sessionId, question: '  /why askperm askform?  ' });
+    assert.equal(r.model, 'gemini-4-carbon');
+    assert.equal(typeof r.durationMs, 'number');
+    const got = JSON.parse(r.text);
+    assert.equal(got.from, ns.sessionId);
+    assert.equal(got.cwd, cwd);
+    assert.deepEqual(got.mcpServers, []);
+    assert.ok(got.meta?.antigravity?.systemPrompt?.append?.includes('side question (/btw)'));
+    assert.equal(got.model, 'gemini-4-carbon');
+    assert.ok(got.prompt.startsWith('<system-reminder>') && got.prompt.endsWith('/why askperm askform?'));
+    assert.deepEqual(got.perm, { outcome: { outcome: 'selected', optionId: 'deny' } });
+    assert.deepEqual(got.elicit, { action: 'decline' });
+
+    assert.deepEqual(cleaned, [got.forkId], 'cleanupFork ran for the throwaway fork');
+    assert.equal(t.hub.sessions.has(got.forkId), false, 'fork never creates a Hub session');
+    assert.equal(t.hub.pending.size, pendingCount, 'fork requests never enter pending');
+    assert.equal(s.seq, seq, 'nothing recorded in parent session');
+    assert.ok(!c.msgs.slice(seen).some(m => ['update', 'turn', 'request', 'session_info'].includes(m.op)), 'nothing broadcast');
+    assert.equal(s.running, true, 'parent turn is untouched');
+
+    // mock-agent keeps forked sessions in session/list (like agy acp in-memory summary cache): bridge hides them
+    const listed = await c.call('session/list', {});
+    assert.ok(listed.sessions.some(x => x.sessionId === ns.sessionId));
+    assert.ok(!listed.sessions.some(x => x.sessionId === got.forkId), 'fork is filtered from session/list');
+
+    c.reply(req.key, { outcome: { outcome: 'selected', optionId: 'allow' } });
+    assert.equal((await promptP).stopReason, 'end_turn');
+  } finally { c.close(); t.done(); }
+
+  // explicit btw: false overrides sessionCapabilities.fork
+  const off = await setup({ id: 'agy', btw: false, locks: false, agentEnv: { ...process.env, MOCK_FORK: '1' } });
+  try {
+    assert.equal(off.hub.agentSummary().btw, false);
+    await assert.rejects(off.hub.btw({ sessionId: 's1', question: 'hi' }), /side questions/);
+  } finally { off.done(); }
+});
+
+test('agy fork cleanup: resolveAgyDataDir parses CLI flags and deleteAgyConversation removes only the target fork', async () => {
+  const { resolveAgyDataDir, deleteAgyConversation, hasNodeSqlite } = await import('../src/agylock.mjs');
+  assert.equal(resolveAgyDataDir(['acp'], '/home/u', null, 'linux'), '/home/u/.gemini/antigravity-cli');
+  assert.equal(resolveAgyDataDir(['acp', '--app-data-dir', 'antigravity'], '/home/u', null, 'linux'), '/home/u/.gemini/antigravity');
+  assert.equal(resolveAgyDataDir(['acp', '--gemini-dir=.g', '--app_data_dir=custom'], '/home/u', null, 'linux'), '/home/u/.g/custom');
+  assert.equal(resolveAgyDataDir(['acp'], '/home/u', '/explicit/dir', 'linux'), '/explicit/dir');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agr-agy-clean-'));
+  try {
+    const keep = '11111111-1111-1111-1111-111111111111';
+    const drop = '22222222-2222-2222-2222-222222222222';
+    for (const sub of ['conversations', 'brain', 'annotations', 'presence']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
+    for (const id of [keep, drop]) {
+      fs.writeFileSync(path.join(dir, 'conversations', id + '.db'), 'db');
+      fs.writeFileSync(path.join(dir, 'conversations', id + '.db-wal'), 'wal');
+      fs.writeFileSync(path.join(dir, 'presence', id + '.lock'), 'lock');
+      fs.mkdirSync(path.join(dir, 'brain', id), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'brain', id, 'note.md'), 'hi');
+    }
+    const dbPath = path.join(dir, 'conversation_summaries.db');
+    if (hasNodeSqlite()) {
+      const { DatabaseSync } = (await import('node:module')).createRequire(import.meta.url)('node:sqlite');
+      const conn = new DatabaseSync(dbPath);
+      conn.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT)');
+      conn.prepare('INSERT INTO conversation_summaries VALUES (?, ?)').run(keep, 'CASCADE_RUN_STATUS_IDLE');
+      conn.prepare('INSERT INTO conversation_summaries VALUES (?, ?)').run(drop, 'CASCADE_RUN_STATUS_IDLE');
+      conn.close();
+    }
+    await deleteAgyConversation(dir, drop);
+    assert.equal(fs.existsSync(path.join(dir, 'conversations', drop + '.db')), false);
+    assert.equal(fs.existsSync(path.join(dir, 'conversations', drop + '.db-wal')), false);
+    assert.equal(fs.existsSync(path.join(dir, 'presence', drop + '.lock')), false);
+    assert.equal(fs.existsSync(path.join(dir, 'brain', drop)), false);
+    assert.equal(fs.existsSync(path.join(dir, 'conversations', keep + '.db')), true);
+    assert.equal(fs.existsSync(path.join(dir, 'brain', keep, 'note.md')), true);
+    if (hasNodeSqlite()) {
+      const { DatabaseSync } = (await import('node:module')).createRequire(import.meta.url)('node:sqlite');
+      const conn = new DatabaseSync(dbPath, { readOnly: true });
+      const ids = conn.prepare('SELECT conversation_id FROM conversation_summaries').all().map(r => r.conversation_id);
+      conn.close();
+      assert.deepEqual(ids, [keep]);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('cli list: a Leash (SDK) conversation is relabelled in place so Claude Code /resume lists it', async () => {
