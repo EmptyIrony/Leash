@@ -1,4 +1,4 @@
-//! Hashes and AES-CBC from the RustCrypto crates, base64 and hex from their crates, plus randomness.
+//! Hashes and AES-CBC from the RustCrypto crates, base64 and hex from their crates, randomness from getrandom.
 
 // ---------- hashes ----------
 
@@ -45,34 +45,21 @@ pub fn hex(data: &[u8]) -> String { hex::encode(data) }
 
 // ---------- randomness ----------
 
-#[cfg(unix)]
+/// Bytes from the OS's generator (getrandom).
 pub fn random_bytes(n: usize) -> Vec<u8> {
-    use std::io::Read;
     let mut buf = vec![0u8; n];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)).expect("/dev/urandom");
-    buf
-}
-
-#[cfg(windows)]
-pub fn random_bytes(n: usize) -> Vec<u8> {
-    #[link(name = "advapi32")]
-    unsafe extern "system" { fn SystemFunction036(buf: *mut u8, len: u32) -> u8; }
-    let mut buf = vec![0u8; n];
-    let ok = unsafe { SystemFunction036(buf.as_mut_ptr(), n as u32) };
-    assert!(ok != 0, "RtlGenRandom failed");
+    getrandom::fill(&mut buf).expect("the OS random generator failed");
     buf
 }
 
 pub fn random_hex(n: usize) -> String { hex(&random_bytes(n)) }
 pub fn random_b64url(n: usize) -> String { base64url(&random_bytes(n)) }
 
-/// `crypto.randomUUID()`
+/// `crypto.randomUUID()`: a version 4 UUID, lowercase and hyphenated.
 pub fn uuid() -> String {
-    let mut b = random_bytes(16);
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let h = hex(&b);
-    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).expect("the OS random generator failed");
+    uuid::Builder::from_random_bytes(b).into_uuid().hyphenated().to_string()
 }
 
 pub fn timing_safe_eq(a: &[u8], b: &[u8]) -> bool {
@@ -134,5 +121,7 @@ mod tests {
         let u = uuid();
         assert_eq!(u.len(), 36);
         assert_eq!(&u[14..15], "4");
+        assert!(matches!(&u[19..20], "8" | "9" | "a" | "b") && u.chars().all(|c| c == '-' || c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{u}");
+        assert_ne!(random_bytes(16), random_bytes(16));
     }
 }
