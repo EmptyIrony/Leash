@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WebKit
 
 /// The Mac transcript: an `NSTableView` whose rows host the shared SwiftUI row views (ChatView's `transcriptRow`).
 ///
@@ -225,6 +226,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         scroll.onDidUserScroll = { [weak self] in self?.userDidScroll() }
         scroll.onLayout = { [weak self] in self?.layoutChanged() }
         scroll.onEndLiveResize = { [weak self] in self?.remeasureAll() }
+        installWheelRouting()
 
         scrollView = scroll
         tableView = table
@@ -256,6 +258,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
 
     func teardown() {
         stopFollowing()   // the display link holds this coordinator
+        if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+        wheelMonitor = nil
         NotificationCenter.default.removeObserver(self)
         scrollView?.onWillUserScroll = nil
         scrollView?.onDidUserScroll = nil
@@ -774,5 +778,55 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     @objc private func boundsChanged(_ note: Notification) {
         // the follower or a jump of ours moving the clip view: nothing for pinning to learn (a person's scroll comes
         // through scrollWheel and live scrolling)
+    }
+
+    // MARK: wheel over rows that scroll sideways
+
+    // A table or code block wider than the column scrolls sideways in a scroll view of its own, and AppKit hands that
+    // view every wheel event under the pointer, the vertical ones too: with the pointer over it the conversation would
+    // not scroll (even when it had nothing to scroll sideways). Vertical gestures over the transcript go to the
+    // transcript instead, unless what is under the pointer really scrolls up and down itself (a view taller than its
+    // frame, a web widget). Decided once per trackpad gesture, at its start, and kept through its momentum, so one
+    // swipe never splits between two scrollers; a mouse wheel's clicks are decided one by one. Sideways gestures
+    // (and shift-wheel) are left alone.
+    private var wheelMonitor: Any?
+    private var wheelToTranscript = false
+
+    private func installWheelRouting() {
+        guard wheelMonitor == nil else { return }
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            let took = MainActor.assumeIsolated { self?.routeWheel(event) ?? false }
+            return took ? nil : event
+        }
+    }
+
+    /// True when the event went to the transcript (and must not be dispatched on).
+    private func routeWheel(_ event: NSEvent) -> Bool {
+        let phase = event.phase
+        let momentum = event.momentumPhase
+        if phase.contains(.mayBegin) {
+            wheelToTranscript = false   // fingers down, no direction yet: the gesture's first move decides
+        } else if phase.contains(.began) || (phase.isEmpty && momentum.isEmpty) {
+            wheelToTranscript = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) && wheelBelongsToTranscript(event)
+        }
+        guard wheelToTranscript, let scroll = scrollView else { return false }
+        scroll.scrollWheel(with: event)
+        return true
+    }
+
+    /// The pointer is over the transcript's rows and nothing under it between there scrolls vertically.
+    private func wheelBelongsToTranscript(_ event: NSEvent) -> Bool {
+        guard let scroll = scrollView, let window = scroll.window, event.window === window,
+              let content = window.contentView else { return false }
+        let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        guard var view = content.hitTest(point) else { return false }
+        while view !== scroll {
+            if view is WKWebView { return false }   // the embed decides itself (EmbedHostWebView)
+            if let other = view as? NSScrollView, let doc = other.documentView,
+               doc.frame.height > other.contentView.bounds.height + 1 { return false }
+            guard let parent = view.superview else { return false }   // not inside the transcript (composer, sidebar)
+            view = parent
+        }
+        return true
     }
 }
