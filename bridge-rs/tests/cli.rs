@@ -55,11 +55,16 @@ fn serve_takes_a_phone_and_stops_on_sigterm() {
     assert!(seen.iter().any(|l| l.contains("agents from config: mock")), "{:?}", seen);
     // health
     let mut hs = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    hs.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    hs.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     hs.write_all(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
-    let mut body = String::new();
-    hs.read_to_string(&mut body).unwrap();
-    assert!(body.contains(r#""name":"leash-bridge""#), "{}", body);
+    // read by hand: what came before a read failed says whether the answer or only the close went missing
+    let mut got = Vec::new();
+    let mut buf = [0u8; 512];
+    let health_err = loop {
+        match hs.read(&mut buf) { Ok(0) => break None, Ok(n) => got.extend_from_slice(&buf[..n]), Err(e) => break Some(e) }
+    };
+    let body = String::from_utf8_lossy(&got).into_owned();
+    assert!(health_err.is_none() && body.contains(r#""name":"leash-bridge""#), "/health: {:?} after {:?}; bridge said {:?}", health_err, body, std::iter::from_fn(|| lines.try_recv().ok()).collect::<Vec<_>>());
     // a phone: ready, a new session, a prompt that streams and ends
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
