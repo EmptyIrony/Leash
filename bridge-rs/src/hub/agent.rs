@@ -69,7 +69,7 @@ impl Hub {
         st.agent_state = state;
         self.broadcast(obj! {
             "op" => "agent", "state" => state, "error" => st.agent_error.clone(), "info" => st.agent_info.clone(), "label" => self.label.as_str(),
-            "home" => self.home.as_str(), "steering" => Core::steers(st), "turbo" => self.turbo, "btw" => self.side_questions,
+            "home" => self.home.as_str(), "steering" => Core::steers(st), "turbo" => self.turbo, "btw" => self.side_questions(st),
             "cliList" => self.cli_list, "phoneUse" => Core::phone_use(st),
         });
     }

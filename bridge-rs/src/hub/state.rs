@@ -214,4 +214,8 @@ pub struct State {
     pub locked_notified: OMap<String>,
     /// hub events to hand to listeners once the lock is let go
     pub outbox: Vec<super::HubEvent>,
+    /// /btw forks with a prompt in flight: fork sessionId -> the answer so far
+    pub btw_forks: HashMap<String, String>,
+    /// /btw forks, left out of session/list for as long as the bridge runs (agy keeps listing them after close)
+    pub hidden_sessions: HashSet<String>,
 }

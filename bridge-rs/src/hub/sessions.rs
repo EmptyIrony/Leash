@@ -145,7 +145,8 @@ impl Hub {
         let r = agent.call("session/list", params.clone(), 0);
         let lk = locks.wait();
         let r = r?;
-        let mut list: Vec<Value> = r.get("sessions").items().to_vec();
+        let hidden = self.lock().hidden_sessions.clone();
+        let mut list: Vec<Value> = r.get("sessions").items().iter().filter(|it| !hidden.contains(it.get("sessionId").str_or_empty())).cloned().collect();
         let unscoped = params.get("cwd").is_null() && params.get("cursor").is_null();
         if self.list_per_cwd && unscoped { list = self.with_scoped_lists(&agent, list); }
         let mut st = self.lock();

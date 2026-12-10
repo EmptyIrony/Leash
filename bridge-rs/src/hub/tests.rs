@@ -170,3 +170,77 @@ fn turbo_list_modes_and_reload() {
     assert_eq!(h.handle_call(None, "fs/read_text_file", obj! {}).unwrap_err().code, -32601);
     h.stop();
 }
+
+#[test]
+fn btw_over_a_session_fork_answers_mid_turn_refuses_requests_cleans_up_and_hides_the_fork() {
+    // agy with no helper and no fork: no side questions
+    let plain = hub(&[]);
+    assert!(!plain.agent_summary().get("btw").truthy());
+    assert!(plain.btw(&obj! { "sessionId" => "s", "question" => "q" }).unwrap_err().message.contains("side questions"));
+    plain.stop();
+
+    let cleaned = Arc::new(Mutex::new(Vec::<String>::new()));
+    let c2 = cleaned.clone();
+    let home = std::env::temp_dir().to_string_lossy().into_owned();
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
+        agent_env: { let mut e = platform::process_env(); e.insert("MOCK_FORK".into(), "1".into()); e },
+        log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0, prompt_via: Some("antigravity".into()),
+        cleanup_fork: Some(Arc::new(move |id: &str| { c2.lock().unwrap().push(id.into()); Ok(()) })), ..Default::default()
+    });
+    h.start_agent();
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    assert!(h.agent_summary().get("btw").truthy());
+    let cwd = platform::join(platform::Platform::current(), &[&home, "proj"]);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => cwd.as_str() }).unwrap().get("sessionId").to_js_string();
+    h.handle_call(None, "session/set_config_option", obj! { "sessionId" => sid.as_str(), "configId" => "model", "value" => "gemini-4-carbon" }).unwrap();
+    let h2 = h.clone();
+    let s2 = sid.clone();
+    let turn = rt::background("turn", move || h2.handle_call(None, "session/prompt", text_prompt(&s2, "please edit")));
+    let req = p.wait_op("request", |m| m.get("method").as_str() == Some("session/request_permission"));
+    let (seq, seen, pending) = { let st = h.lock(); (st.sessions.get(&sid).unwrap().seq, p.got.lock().unwrap().len(), st.pending.len()) };
+
+    let r = h.handle_call(Some(&p.client), "bridge/btw", obj! { "sessionId" => sid.as_str(), "question" => "  /why askperm askform?  " }).unwrap();
+    assert_eq!(r.get("model").as_str(), Some("gemini-4-carbon"), "the fork is moved to the parent's model");
+    assert!(r.get("durationMs").as_f64().is_some());
+    let got = crate::json::parse(r.get("text").str_or_empty()).unwrap();
+    assert_eq!(got.get("from").as_str(), Some(sid.as_str()));
+    assert_eq!(got.get("cwd").as_str(), Some(cwd.as_str()));
+    assert_eq!(got.get("mcpServers"), &arr![]);
+    assert!(got.at(&["meta", "antigravity", "systemPrompt", "append"]).to_js_string().contains("side question (/btw)"));
+    assert_eq!(got.get("model").as_str(), Some("gemini-4-carbon"));
+    let prompt = got.get("prompt").to_js_string();
+    assert!(prompt.starts_with("<system-reminder>") && prompt.ends_with("/why askperm askform?"), "{}", prompt);
+    assert_eq!(got.get("perm"), &obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } });
+    assert_eq!(got.get("elicit"), &obj! { "action" => "decline" });
+    let fork = got.get("forkId").to_js_string();
+    assert_eq!(*cleaned.lock().unwrap(), [fork.clone()], "the throwaway fork is cleaned up");
+    {
+        let st = h.lock();
+        assert!(st.sessions.get(&fork).is_none(), "a fork never becomes a hub session");
+        assert_eq!(st.pending.len(), pending, "its requests never wait on a phone");
+        assert_eq!(st.sessions.get(&sid).unwrap().seq, seq, "nothing recorded in the conversation");
+        assert!(st.sessions.get(&sid).unwrap().running, "its turn goes on");
+    }
+    let after: Vec<Value> = p.got.lock().unwrap()[seen..].to_vec();
+    assert!(!after.iter().any(|m| ["update", "turn", "request", "session_info"].contains(&m.get("op").str_or_empty())), "nothing broadcast: {:?}", after);
+    // the mock keeps listing forks (like agy): the bridge leaves them out
+    let listed = h.handle_call(None, "session/list", obj! {}).unwrap();
+    let ids: Vec<String> = listed.get("sessions").items().iter().map(|x| x.get("sessionId").to_js_string()).collect();
+    assert!(ids.contains(&sid) && !ids.contains(&fork), "{:?}", ids);
+    h.reply(Some(&p.client), req.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
+    assert_eq!(turn.wait().unwrap().get("stopReason").as_str(), Some("end_turn"));
+    h.stop();
+
+    // btw: false in config.json wins over the agent's fork
+    let off = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()], btw: Some(false),
+        agent_env: { let mut e = platform::process_env(); e.insert("MOCK_FORK".into(), "1".into()); e },
+        log: Arc::new(|_| {}), home, locks: Locks::Off, idle_close_ms: 0, ..Default::default()
+    });
+    off.start_agent();
+    assert!(!off.agent_summary().get("btw").truthy());
+    assert!(off.btw(&obj! { "sessionId" => "s1", "question" => "hi" }).unwrap_err().message.contains("side questions"));
+    off.stop();
+}

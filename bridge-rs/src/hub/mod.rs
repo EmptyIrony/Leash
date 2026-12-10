@@ -48,6 +48,8 @@ pub type LogFn = Arc<dyn Fn(String) + Send + Sync>;
 pub type LocksFn = Arc<dyn Fn() -> RpcResult<Value> + Send + Sync>;
 /// recheck(): the agent's command, now found: {command, args?, env?}
 pub type RecheckFn = Arc<dyn Fn() -> Option<Value> + Send + Sync>;
+/// Removes a /btw fork's conversation from the agent's own storage once it is closed (agy keeps every one).
+pub type CleanupForkFn = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 /// The user's extensions (extensions.rs; the code itself runs in the Node sidecar).
 pub trait ExtensionsApi: Send + Sync {
@@ -110,6 +112,7 @@ pub struct HubOptions {
     pub lock_sweep_ms: u64,
     pub turbo: Option<bool>,
     pub btw: Option<bool>,
+    pub cleanup_fork: Option<CleanupForkFn>,
     pub unavailable: Option<String>,
     pub recheck: Option<RecheckFn>,
     pub state_dir: Option<String>,
@@ -129,7 +132,7 @@ impl Default for HubOptions {
             id: "agy".into(), label: "Antigravity".into(), agent_command: String::new(), agent_args: vec!["acp".into()],
             agent_cwd: home.clone(), agent_env: platform::process_env(), log: Arc::new(|s| println!("{}", s)), max_events: 10000,
             home, session_meta: None, helper: None, max_listed: 0, list_per_cwd: false, idle_close_ms: 20 * 60 * 1000,
-            locks: Locks::Default, locks_max_age_ms: 3000, lock_sweep_ms: 15000, turbo: None, btw: None, unavailable: None,
+            locks: Locks::Default, locks_max_age_ms: 3000, lock_sweep_ms: 15000, turbo: None, btw: None, cleanup_fork: None, unavailable: None,
             recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, remote: None, phone: None,
             local_helper: vec!["node".into(), "helper.mjs".into()],
         }
@@ -166,7 +169,9 @@ pub struct Core {
     pub lock_reuse_ms: u64,
     pub default_mode: Option<String>,
     pub turbo: bool,
-    pub side_questions: bool,
+    /// /btw as config.json sets it (None: on when there is a helper or the agent can fork a session)
+    pub btw_opt: Option<bool>,
+    pub cleanup_fork: Option<CleanupForkFn>,
     pub cli_list: bool,
     pub remote: bool,
     pub prompt_via: Option<String>,
@@ -242,6 +247,10 @@ impl Core {
     pub fn phone_use(st: &State) -> bool { st.agent_info.at(&["agentCapabilities", "mcpCapabilities", "acp"]).truthy() }
     pub fn steers(st: &State) -> bool { st.agent_info.at(&["_meta", "steering", "supported"]).truthy() && !st.steering_broken }
     pub fn caps(st: &State) -> &Value { st.agent_info.get("agentCapabilities") }
+    /// The agent takes ACP session/fork (agy 1.5.23+), so /btw can ask a throwaway fork over ACP.
+    pub fn can_fork_btw(st: &State) -> bool { Self::caps(st).at(&["sessionCapabilities", "fork"]).truthy() }
+    /// /btw side questions: as config.json says, else when the helper (Claude Code) or a session fork can answer them.
+    pub fn side_questions(&self, st: &State) -> bool { self.btw_opt.unwrap_or(self.helper.is_some() || Self::can_fork_btw(st)) }
 }
 
 impl Hub {
@@ -273,7 +282,7 @@ impl Hub {
                 id: o.id, label: o.label, home: o.home, agent_cwd: o.agent_cwd, max_events: o.max_events, session_meta: o.session_meta,
                 helper: o.helper, local_helper: o.local_helper, max_listed: o.max_listed, list_per_cwd: o.list_per_cwd, idle_close_ms,
                 locks_max_age_ms: o.locks_max_age_ms, lock_reuse_ms, default_mode: o.default_mode,
-                turbo: o.turbo.unwrap_or(!has_helper), side_questions: o.btw.unwrap_or(has_helper), cli_list: has_helper,
+                turbo: o.turbo.unwrap_or(!has_helper), btw_opt: o.btw, cleanup_fork: o.cleanup_fork, cli_list: has_helper,
                 remote: o.remote.unwrap_or(has_helper), prompt_via: o.prompt_via, recheck: o.recheck, locks_fn,
                 extensions: o.extensions.filter(|e| e.size() > 0), phone, quota: Mutex::new(None), clients, log_fn,
                 st: Mutex::new(State {
@@ -283,6 +292,7 @@ impl Hub {
                     pending: OMap::default(), next_key: 1, known_cwds: OMap::default(), children: OMap::default(),
                     synth_tool_children: OMap::default(), synth_kill_all_tools: HashSet::new(), mcp_calls: HashMap::new(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
+                    btw_forks: HashMap::new(), hidden_sessions: HashSet::new(),
                 }),
                 listeners: Mutex::new(Vec::new()),
                 timers: Mutex::new(Vec::new()),
@@ -345,7 +355,7 @@ impl Hub {
         obj! {
             "id" => self.id.as_str(), "label" => self.label.as_str(), "state" => st.agent_state, "error" => st.agent_error.clone(),
             "info" => st.agent_info.clone(), "home" => self.home.as_str(), "steering" => Core::steers(&st), "turbo" => self.turbo,
-            "btw" => self.side_questions, "cliList" => self.cli_list, "phoneUse" => Core::phone_use(&st), "quota" => self.quota_latest(),
+            "btw" => self.side_questions(&st), "cliList" => self.cli_list, "phoneUse" => Core::phone_use(&st), "quota" => self.quota_latest(),
         }
     }
 

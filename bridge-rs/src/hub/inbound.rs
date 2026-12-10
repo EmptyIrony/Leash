@@ -35,6 +35,16 @@ impl Hub {
             return;
         }
         let sid = sid.to_js_string();
+        // a /btw fork's reply is collected for its answer; nothing of a fork is recorded or shown
+        if let Some(text) = st.btw_forks.get_mut(&sid) {
+            let raw = params.get("update");
+            let u = normalize_update(if raw.is_null() { &Value::Null } else { raw });
+            if u.get("sessionUpdate").as_str() == Some("agent_message_chunk") && u.get("content").get("type").as_str() == Some("text") {
+                text.push_str(&u.get("content").get("text").to_js_string());
+            }
+            return;
+        }
+        if st.hidden_sessions.contains(&sid) { return; }
         if let Some(child) = st.children.get(&sid) {
             let root = child.root.clone();
             self.on_child_update(&mut st, &sid, &root, params.get("update"));
@@ -85,6 +95,15 @@ impl Hub {
         let respond = |v: Value| { if let Some(a) = &agent { let _ = a.respond(&rpc_id, v); } };
         if method == "session/request_permission" || method == "elicitation/create" {
             let mut sid = if params.get("sessionId").is_null() { None } else { Some(params.get("sessionId").to_js_string()) };
+            // a /btw fork asks no one: it is told no
+            if params.get("sessionId").truthy() && sid.as_ref().is_some_and(|f| st.btw_forks.contains_key(f) || st.hidden_sessions.contains(f)) {
+                if method == "elicitation/create" { respond(obj! { "action" => "decline" }); } else {
+                    let opts = params.get("options").items();
+                    let deny = opts.iter().find(|o| matches!(o.get("kind").as_str(), Some("reject_once" | "reject_always")));
+                    respond(match deny { Some(o) => selected(o.get("optionId").clone()), None => obj! { "outcome" => obj! { "outcome" => "cancelled" } } });
+                }
+                return;
+            }
             if sid.is_none() {
                 // Request-scoped elicitation: attribute it to the running session if unambiguous, else decline.
                 let running: Vec<String> = st.sessions.values().filter(|s| s.running).map(|s| s.session_id.clone()).collect();

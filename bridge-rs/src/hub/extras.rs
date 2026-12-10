@@ -2,16 +2,30 @@
 //! browsing and reading files (read-only, under $HOME).
 
 use super::util::{escape_tag, shell_transcript};
-use super::{Hub, MAX_UPLOAD};
+use super::{Core, Hub, MAX_UPLOAD};
 use crate::acp::{RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::crypto;
 use crate::json::Value;
 use crate::platform::{self, Platform};
+use crate::rt;
 use crate::text::js_trim;
 use std::io::Read;
 
 fn str_arg(v: &Value) -> String { if v.is_null() { String::new() } else { v.to_js_string() } }
+
+/// What the fork for a /btw side question is told (as its system prompt), and what goes before the question.
+const BTW_SYSTEM_PROMPT: &str = "This is a side question (/btw) from the user, asked while the main task may still be running elsewhere. \
+Answer it directly in one concise response from what you already know of this conversation. \
+Do not call any tools, do not edit files, and do not continue or restart the main task.";
+const BTW_PROMPT_PREFIX: &str = "<system-reminder>This is a side question (/btw) from the user, asked while the main task may still be \
+running elsewhere. Answer it directly in one concise response from what you already know of this conversation. \
+Do not call tools and do not continue or restart the main task.</system-reminder>\n\n";
+
+/// A session's current model: its config option with category or id "model".
+fn model_of(config_options: &Value) -> Value {
+    config_options.items().iter().find(|o| o.get("category").as_str() == Some("model") || o.get("id").as_str() == Some("model")).map(|o| o.get("currentValue").clone()).unwrap_or(Value::Null)
+}
 
 impl Hub {
     /// The helper that runs on the agent's host: this hub's own, else the local one.
@@ -51,10 +65,13 @@ impl Hub {
         Ok(obj! { "exitCode" => r.get("exitCode").clone(), "timedOut" => r.get("timedOut").truthy(), "truncated" => r.get("truncated").truthy() })
     }
 
-    /// /btw: a side question about a conversation, answered from its context by a throwaway fork on the agent's host
-    /// (helper.mjs btw). Allowed mid-turn; nothing is recorded in the session or sent to other devices.
+    /// /btw: a side question about a conversation, answered from its context by a throwaway fork: helper.mjs btw
+    /// (`claude -p --fork-session`) on Claude Code's host, or ACP session/fork for agents that have it (agy 1.5.23+).
+    /// Allowed mid-turn; nothing is recorded in the session or sent to other devices, and the conversation itself is
+    /// never touched.
     pub fn btw(&self, params: &Value) -> RpcResult {
-        if !self.side_questions || self.helper.is_none() { return Err(RpcError::new(-32601, format!("{} has no side questions", self.label))); }
+        let can = { let st = self.lock(); self.side_questions(&st) && (self.helper.is_some() || Core::can_fork_btw(&st)) };
+        if !can { return Err(RpcError::new(-32601, format!("{} has no side questions", self.label))); }
         let q = js_trim(&str_arg(params.get("question"))).to_string();
         if q.is_empty() { return Err(RpcError::new(-32602, "question required")); }
         let sid = params.get("sessionId").clone();
@@ -64,13 +81,57 @@ impl Hub {
             let s = st.sessions.get(&sid_s);
             let cwd = s.and_then(|s| s.cwd.clone()).or_else(|| st.known_cwds.get(&sid_s).cloned());
             if s.is_none() && cwd.is_none() { return Err(RpcError::new(-32004, "unknown session")); }
-            let model = s.and_then(|s| s.config_options.items().iter().find(|o| o.get("category").as_str() == Some("model") || o.get("id").as_str() == Some("model")).map(|o| o.get("currentValue").clone())).unwrap_or(Value::Null);
-            (cwd, model)
+            (cwd, s.map(|s| model_of(&s.config_options)).unwrap_or(Value::Null))
         };
+        if self.helper.is_none() { return self.btw_via_fork(&sid_s, &q, cwd, model); }
         let env = self.session_meta.as_ref().map(|m| m.at(&["claudeCode", "options", "settings", "env"]).clone()).unwrap_or(Value::Null);
         let input = obj! { "sessionId" => sid, "cwd" => cwd, "question" => q, "model" => model, "env" => env }.to_json();
         let r = self.run_helper(&["btw".into()], 170000, None, Some(input))?;
         Ok(obj! { "text" => str_arg(r.get("text")), "durationMs" => r.get("durationMs").clone(), "model" => r.get("model").clone() })
+    }
+
+    /// /btw over ACP: fork the conversation (told by system prompt to only answer), ask there, collect the reply.
+    /// The fork's permission and form requests are refused (inbound.rs), it is never listed, and afterwards it is
+    /// closed and removed from the agent's storage.
+    fn btw_via_fork(&self, sid: &str, question: &str, cwd: Option<String>, parent_model: Value) -> RpcResult {
+        let started = rt::now_ms();
+        let (agent, fork_params) = {
+            let st = self.lock();
+            let agent = self.require_agent(&st)?;
+            let p = obj! { "sessionId" => sid, "cwd" => cwd.filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone()), "mcpServers" => arr![] };
+            (agent, self.with_session_meta(self.with_prompts(&st, p, &arr![BTW_SYSTEM_PROMPT])))
+        };
+        let forked = agent.call("session/fork", fork_params, 30000)?;
+        if !forked.get("sessionId").truthy() { return Err(RpcError::internal("btw: session/fork returned no sessionId")); }
+        let fork_id = forked.get("sessionId").to_js_string();
+        {
+            let mut st = self.lock();
+            st.hidden_sessions.insert(fork_id.clone());
+            st.sessions.remove(&fork_id);
+            st.btw_forks.insert(fork_id.clone(), String::new());
+        }
+        let fork_model = forked.get("configOptions").items().iter().find(|o| o.get("category").as_str() == Some("model") || o.get("id").as_str() == Some("model")).cloned();
+        let mut model = match &fork_model { Some(o) if !o.get("currentValue").is_null() => o.get("currentValue").clone(), _ => parent_model.clone() };
+        let asked = (|| {
+            if let Some(o) = fork_model.as_ref().filter(|o| parent_model.truthy() && *o.get("currentValue") != parent_model) {
+                let set = obj! { "sessionId" => fork_id.as_str(), "configId" => o.get("id").clone(), "value" => parent_model.clone() };
+                if agent.call("session/set_config_option", set, 10000).is_ok() { model = parent_model.clone(); }
+            }
+            let prompt = obj! { "sessionId" => fork_id.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => format!("{}{}", BTW_PROMPT_PREFIX, question) }] };
+            agent.call("session/prompt", prompt, 165000)
+        })();
+        let (text, same, close) = {
+            let mut st = self.lock();
+            let same = Self::same_agent(&st, &agent);
+            (st.btw_forks.remove(&fork_id).unwrap_or_default(), same, same && Core::caps(&st).at(&["sessionCapabilities", "close"]).truthy())
+        };
+        if asked.is_err() && same { let _ = agent.notify("session/cancel", obj! { "sessionId" => fork_id.as_str() }); }
+        if close { let _ = agent.call("session/close", obj! { "sessionId" => fork_id.as_str() }, 10000); }
+        if let Some(f) = &self.cleanup_fork {
+            if let Err(e) = f(&fork_id) { self.log(format!("btw fork cleanup failed for {}: {}", fork_id, e)); }
+        }
+        asked?;
+        Ok(obj! { "text" => js_trim(&text), "durationMs" => (rt::now_ms() - started) as f64, "model" => model })
     }
 
     /// Claude Code's /resume list on the computer leaves out conversations started through the Agent SDK (all of
