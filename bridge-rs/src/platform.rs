@@ -363,28 +363,13 @@ pub fn expand_home(s: &str, home: &str, p: Platform) -> String {
     s.to_string()
 }
 
-/// `decodeURIComponent`; None on a malformed escape.
+/// `decodeURIComponent`: None where it would throw (a `%` without two hex digits after it, or bytes that are not UTF-8).
 pub fn decode_uri_component(s: &str) -> Option<String> {
+    // percent-encoding leaves a stray `%` as it is; decodeURIComponent refuses it
     let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' {
-            let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(h, 16).ok()?);
-            i += 3;
-        } else { out.push(b[i]); i += 1; }
-    }
-    String::from_utf8(out).ok()
-}
-
-/// `encodeURIComponent`
-pub fn encode_uri_component(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { out.push(b as char); } else { out.push_str(&format!("%{:02X}", b)); }
-    }
-    out
+    let stray = b.iter().enumerate().any(|(i, c)| *c == b'%' && !(b.get(i + 1..i + 3).is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit))));
+    if stray { return None; }
+    percent_encoding::percent_decode_str(s).decode_utf8().ok().map(|c| c.into_owned())
 }
 
 pub fn path_from_file_uri(uri: &str, p: Platform) -> String {
@@ -401,12 +386,11 @@ pub fn path_from_file_uri(uri: &str, p: Platform) -> String {
 pub fn file_uri(path: &str, p: Platform) -> String {
     let mut s = path.to_string();
     if p.is_win() { s = s.replace('\\', "/"); if !s.starts_with('/') { s = format!("/{}", s); } }
-    let mut out = String::from("file://");
-    for c in s.chars() {
-        match c { '%' | '#' | '?' | ' ' | '\t' | '\r' | '\n' => out.push_str(&format!("%{:02X}", c as u32)), c => out.push(c) }
-    }
-    out
+    format!("file://{}", percent_encoding::utf8_percent_encode(&s, FILE_URI_ESCAPES))
 }
+
+/// What a file URI escapes in a path.
+const FILE_URI_ESCAPES: &percent_encoding::AsciiSet = &percent_encoding::AsciiSet::EMPTY.add(b'%').add(b'#').add(b'?').add(b' ').add(b'\t').add(b'\r').add(b'\n');
 
 pub fn norm_input(s: &str, home: &str, p: Platform) -> String {
     let mut s = path_from_file_uri(s, p);
@@ -480,6 +464,9 @@ mod tests {
         assert_eq!(safe_path("README.md", "/home/u/proj", "/home/u", P).as_deref(), Some("/home/u/proj/README.md"));
         assert_eq!(safe_path("file:///home/u/a%20b", "", "/home/u", P).as_deref(), Some("/home/u/a b"));
         assert_eq!(file_uri("/a b/#c", P), "file:///a%20b/%23c");
+        // decodeURIComponent: these decode, these throw
+        assert_eq!(decode_uri_component("a%20b%2F%e4%b8%ad").as_deref(), Some("a b/中"));
+        for bad in ["%zz", "%E4%B8", "%2", "100%"] { assert_eq!(decode_uri_component(bad), None, "{bad}"); }
     }
     #[test]
     fn win_paths() {

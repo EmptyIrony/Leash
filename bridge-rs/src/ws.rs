@@ -18,12 +18,7 @@ impl Request {
     /// A query parameter, decoded (URLSearchParams.get).
     pub fn query(&self, name: &str) -> Option<String> {
         let q = self.target.split('#').next()?.split_once('?')?.1;
-        for pair in q.split('&') {
-            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            let dec = |s: &str| crate::platform::decode_uri_component(&s.replace('+', " ")).unwrap_or_else(|| s.to_string());
-            if dec(k) == name { return Some(dec(v)); }
-        }
-        None
+        form_urlencoded::parse(q.as_bytes()).find(|(k, _)| k == name).map(|(_, v)| v.into_owned())
     }
 }
 
@@ -105,6 +100,11 @@ mod tests {
         let req = read_request(&mut &raw[..]).unwrap().unwrap();
         assert_eq!(req.path(), "/ws");
         assert_eq!(req.query("token").as_deref(), Some("a+b"));
+        let q = |t: &str, k: &str| Request { target: t.into(), ..Default::default() }.query(k);
+        // what URLSearchParams gives
+        assert_eq!(q("/ws?token=a+b%zz%C3%A9&token=2#x=1", "token").as_deref(), Some("a b%zzé"));
+        assert_eq!(q("/ws?token=%FF", "token").as_deref(), Some("\u{FFFD}"));
+        assert_eq!(q("/ws?x#token=1", "token"), None);
         assert_eq!(req.header("upgrade"), Some("websocket"));
         assert!(handshake(&req).unwrap().contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="));
         // leading empty lines, a body left in the reader, bare LF
