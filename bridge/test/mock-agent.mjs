@@ -50,6 +50,8 @@ const mcp = (serverId, method, params = {}) => ask('mcp/message', { serverId, re
 // that would change it when MOCK_SYSPROMPT_STRICT=1
 const SYSPROMPT = process.env.MOCK_SYSPROMPT === '1';
 const SYSPROMPT_STRICT = process.env.MOCK_SYSPROMPT_STRICT === '1';
+// MOCK_FORK=1: advertise ACP session/fork (like agy >= 1.5.23) and keep forked sessions in session/list even after close
+const FORK = process.env.MOCK_FORK === '1';
 async function connectMcp(s, servers) {
   for (const c of Object.values(s.stdio ?? {})) c.child.kill();
   s.staleServerId = s.mcpServers?.findLast(x => x.type === 'acp')?.serverId ?? null;   // what the last setup was given
@@ -101,7 +103,7 @@ async function handle(m) {
   const e = (code, message) => out({ jsonrpc: '2.0', id: m.id, error: { code, message } });
   const p = m.params || {};
   switch (m.method) {
-    case 'initialize': return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {}, ...(SYSPROMPT ? { systemPrompt: {} } : {}) }, ...(MCP_ACP ? { mcpCapabilities: { http: true, acp: true } } : {}) }, authMethods: [], ...(STEERING ? { _meta: { steering: { supported: true } } } : {}) });
+    case 'initialize': return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {}, ...(SYSPROMPT ? { systemPrompt: {} } : {}), ...(FORK ? { fork: {} } : {}) }, ...(MCP_ACP ? { mcpCapabilities: { http: true, acp: true } } : {}) }, authMethods: [], ...(STEERING ? { _meta: { steering: { supported: true } } } : {}) });
     case '_session/steering': {
       if (!STEERING) return e(-32601, 'method not found ' + m.method);
       const text = p.prompt?.find(b => b.type === 'text')?.text ?? '';
@@ -114,6 +116,16 @@ async function handle(m) {
       const s = { cwd: p.cwd, history: [], systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, model: 'gemini-4-hydrogen', mode: initialMode() };
       sessions.set(id, s);
       await connectMcp(s, p.mcpServers);
+      return r({ sessionId: id, configOptions: configOptions(s.model, s.mode), ...(MOCK_MODES ? { modes: modesObj(s.mode) } : {}) });
+    }
+    case 'session/fork': {
+      if (!FORK) return e(-32601, 'method not found ' + m.method);
+      const parent = sessions.get(p.sessionId);
+      if (!parent) return e(-32002, 'conversation not found');
+      const id = 'f' + (++n);
+      // start with the default model (so hub syncs parentModel if parent switched models)
+      const s = { cwd: p.cwd || parent.cwd, history: parent.history.slice(), systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, model: 'gemini-4-hydrogen', mode: initialMode(), forkedFrom: p.sessionId, mcpServers: p.mcpServers ?? [] };
+      sessions.set(id, s);
       return r({ sessionId: id, configOptions: configOptions(s.model, s.mode), ...(MOCK_MODES ? { modes: modesObj(s.mode) } : {}) });
     }
     // like Claude Code's SDK: a session whose cwd sits past the head of its transcript (first prompt with a photo)
@@ -180,6 +192,34 @@ async function handle(m) {
 
 async function prompt(m, p, r) {
       const sid = p.sessionId; const text = p.prompt?.filter(b => b.type === 'text').map(b => b.text).join(' | ') ?? '';
+      const sess = sessions.get(sid);
+      if (sess?.forkedFrom) {
+        update(sid, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Side thought' } });
+        let perm = null; let elicit = null;
+        if (text.includes('askperm')) {
+          perm = await ask('session/request_permission', { sessionId: sid, toolCall: { toolCallId: 'fp1', title: 'Run cmd' }, options: [
+            { optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
+        }
+        if (text.includes('askform')) {
+          elicit = await ask('elicitation/create', { sessionId: sid, message: 'Pick one', requestedSchema: { type: 'object', properties: {} } });
+        }
+        const reply = JSON.stringify({
+          from: sess.forkedFrom,
+          forkId: sid,
+          cwd: sess.cwd,
+          mcpServers: sess.mcpServers,
+          meta: sess.meta,
+          systemPrompt: sess.systemPrompt,
+          model: sess.model,
+          prompt: text,
+          perm,
+          elicit,
+        });
+        update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply.slice(0, 20) } });
+        update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply.slice(20) } });
+        update(sid, { sessionUpdate: 'session_info_update', title: 'Fork side title' });
+        return r({ stopReason: 'end_turn' });
+      }
       if (!steered.has(sid)) steered.set(sid, []);
       sessions.get(sid).history.push({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
       cancelled.delete(sid);
