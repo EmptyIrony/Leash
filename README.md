@@ -2,12 +2,12 @@
 
 [简体中文](README.zh-CN.md)
 
-Personal native client (iOS, Android and macOS) for **Antigravity (`agy`)** and **Claude Code**.
-The phone connects over Tailscale or LAN to a lightweight **bridge** (Node.js 20+) running on your computer (macOS, Linux, or Windows), which drives official `agy acp` and `claude-agent-acp` using your existing local login—no OAuth tokens are copied anywhere.
+Personal native client (iOS, Android and macOS) for **Antigravity (`agy`)**, **Claude Code**, and **Codex**.
+Clients connect over Tailscale or LAN to a lightweight **bridge** (Node.js 20+) running on your computer (macOS, Linux, or Windows), which drives official `agy acp`, `claude-agent-acp`, and `codex-acp` using your existing local login—no OAuth tokens are copied anywhere.
 
 ```
 iPhone (SwiftUI)    ─┐
-                     ├─ WebSocket + Bearer token (Tailscale / LAN) ─▶  bridge (Node)  ─stdio JSON-RPC─▶  agy acp, claude-agent-acp
+Mac (SwiftUI/AppKit) ├─ WebSocket + Bearer token (Tailscale / LAN) ─▶  bridge (Node)  ─stdio JSON-RPC─▶  agy acp, claude-agent-acp, codex-acp
 Android (Compose)   ─┘   (system Tailscale app or built-in tsnet)
 ```
 
@@ -15,12 +15,12 @@ Android (Compose)   ─┘   (system Tailscale app or built-in tsnet)
 
 | Path | Description |
 |---|---|
-| `bridge/` | Node.js bridge (macOS, Linux, Windows): agent lifecycle, session cache, multi-device fan-out, approvals; `test/` uses a mock agent |
-| `ios/` | Xcode project (SwiftUI, iOS 26 / macOS 26): main app, Live Activity, Apple Watch app, and the Mac app (`LeashMac`, shares the iPhone app's sources) |
+| `bridge/` | Node.js bridge (macOS, Linux, Windows): agent lifecycle, session cache, multi-device fan-out, approvals, extensions, and Team threads/schedules; `test/` uses a mock agent |
+| `ios/` | Xcode project (SwiftUI, iOS 26 / macOS 26): single-target iPhone app (`Leash`) and the Mac app (`LeashMac`, shares the iPhone app's sources) |
 | `android/` | Gradle project (Kotlin, Jetpack Compose, minSdk 29): main app + `:tailnet` Go module; see `PLAN.md`, `PROGRESS.md`, `DESIGN.md` |
 | `tailnet/` | Go module (`tsnet`) compiled via `gomobile` into an AAR / xcframework for built-in Tailscale; see `tailnet/README.md` |
 | `design/` | App icon SVG sources (`tools/make-icon.mjs` renders them into the iOS and Mac icon assets) |
-| `tools/` | Developer utilities: `embed-preview.mjs` (widget preview) and `make-icon.mjs` |
+| `tools/` | Developer utilities: `embed-preview.mjs` (widget preview), `make-icon.mjs`, and `install-leash-ios.command` (build, re-sign with a local profile, and install Release iOS build) |
 
 ---
 
@@ -52,10 +52,10 @@ node src/index.mjs rotate     # rotate auth token (requires re-pairing)
 ### Agents
 
 * **Antigravity (`agy`)**:
-  * Uses `agy acp --app-data-dir antigravity` when `~/.gemini/antigravity` exists (replays desktop history), otherwise `agy acp`. If `--app-data-dir` triggers *Authentication required* (`google-antigravity/antigravity-cli#1672`), set `args: ["acp"]` in `config.json` or run `node src/index.mjs add-agy [command]`.
+  * Uses `agy acp --app-data-dir antigravity` when `~/.gemini/antigravity` exists (replays desktop history), otherwise `agy acp`, defaulting new ACP sessions to `auto` mode. If `--app-data-dir` triggers *Authentication required* (`google-antigravity/antigravity-cli#1672`), set `args: ["acp"]` in `config.json` or run `node src/index.mjs add-agy [command]`.
   * **Quota** (`node src/index.mjs quota`): Fetched on demand only (`bridge/quota`, 2 min cache) by spawning a hidden `agy --settings '{"statusLine":…}'` TUI via `script` (Unix) or PowerShell ConPTY (Windows). Disable with `"quota": {"enabled": false}`.
   * **Desktop busy lock** (`bridge/src/agylock.mjs`): Refuses phone edits (`-32020`) while the desktop app is actively running a turn (`presence/<id>.lock` held outside our `agy acp` tree **and** `conversation_summaries.db` busy), pushing `session_unlocked` when done.
-  * **Turbo & embeds**: Per-conversation auto-approval (`auto` mode + bridge approval) and `<agent-embed src="file://…">` HTML widgets (preview with `node tools/embed-preview.mjs <widget.html> out.html dark`).
+  * **Side questions, subagents, Turbo & embeds**: Supports `/btw <question>` throwaway side questions via ACP `session/fork`, synthesizes subagent updates for `invoke_subagent` calls, supports per-conversation auto-approval (`auto` mode + bridge approval), and `<agent-embed src="file://…">` HTML widgets (preview with `node tools/embed-preview.mjs <widget.html> out.html dark`).
 * **Claude Code**:
   * **Local**: Install `@agentclientprotocol/claude-agent-acp` into `~/.leash/claude-acp` (`npm install --prefix ~/.leash/claude-acp @agentclientprotocol/claude-agent-acp`) with `claude` CLI logged in, then restart the bridge (or run `node src/index.mjs add-claude`). Never uses `npx`.
   * **Remote (SSH / zsh)**: `node src/index.mjs add-claude --fn <zsh-fn> --repo <remote-leash-path> --home <remote-home> [--code-mode]` (or pass `ssh -T user@host` instead of `--fn`). Uses `bridge/remote/helper.mjs` for browsing, uploads, `/btw`, and quota (`claude -p /usage`).
@@ -109,21 +109,31 @@ agent on another computer (Claude Code over SSH) ─ mcp/message (MCP over ACP) 
 * **Agents**: an agent on the bridge's computer gets a stdio server that it starts itself (`mcp-relay.mjs`, Node only). Every ACP agent takes those; Codex's MCP over ACP fails its handshake (codex-acp 2.13). An agent on another computer cannot reach the relay, so it takes the server over its ACP connection when it has MCP over ACP (Claude Code), and gets no extension otherwise; the log says so.
 * The relay's key changes on every reload and every bridge restart. An agent shell that reads it can call only its own conversation's tools.
 
-## Mobile Clients
+### Team (cross-agent threads & schedules)
 
-Both apps support English and Simplified Chinese (`zh-Hans`), lock indicators, mid-turn queueing/steering, inline image rendering, file viewer, `!cmd` shell execution, and built-in Tailscale (`tsnet`).
+`bridge/src/team.mjs` (persisted in `~/.leash/team.json`) coordinates pieces of work that agents pass between each other, driven from the Mac app's **Team** workspace:
 
-### iPhone & Apple Watch (`ios/`)
+* **Threads & hand-overs**: A thread tracks each agent's conversation in it and who holds it now. Handing a thread over asks the current holder to write a handoff note and passes that note (plus any attached images or files) to the target agent—reusing its conversation in the thread, starting a new one, or continuing in a fresh conversation of the same agent.
+* **Autonomous hand-overs**: Every conversation inside a thread gets the bridge's built-in `team` MCP server (`hand_over` and `finish`). An agent's requested hand-over runs when its turn ends using the note it provided. After a consecutive auto-handover limit (with no human turn or approval in between), the next hand-over waits for your approval; the first hand-over to a folder on another computer also asks once. A turn that finishes without passing the thread on while nobody is driving it waits for you.
+* **Standing instructions**: Per-agent text configured in Team settings, sent as your own words whenever a thread reaches that agent (initial prompt or hand-over), so reviewers that judge actions against user instructions see it.
+* **Schedules**: Start a thread automatically at a chosen time of day (daily or selected weekdays) with a chosen agent, folder, and prompt. Checked every 30 s; a run missed while the computer slept starts once the same day on wake, and failed starts retry every 5 min until the day ends.
 
-* Open `ios/Leash.xcodeproj`, select your signing team for `Leash`, `LeashLiveActivity`, and `LeashWatch` (free personal team works; `LEASH_BUNDLE_ID` controls bundle IDs), and run on device.
-* See [HANDOFF-personal-cert.md](HANDOFF-personal-cert.md) for Live Activity, Dynamic Island, `BackgroundAudio` keep-alive, and WatchConnectivity details.
+## Clients
+
+All clients support English and Simplified Chinese (`zh-Hans`), live session list pushes, lock indicators, mid-turn queueing/steering, inline image rendering, file viewer, and `!cmd` shell execution; the mobile apps also include built-in Tailscale (`tsnet`).
+
+### iPhone (`ios/`, scheme `Leash`)
+
+* Single-target iOS app: open `ios/Leash.xcodeproj`, select your signing team for `Leash` (free personal team works; `LEASH_BUNDLE_ID` controls the bundle ID), and run on device—or use `tools/install-leash-ios.command` with a git-ignored `tools/install-leash-ios.local.env` to build, sign with a local provisioning profile, and install a Release build.
+* Notification actions answer approval requests from outside the app; background keep-alive runs only during a Phone Use turn.
 
 ### Mac (`ios/`, scheme `LeashMac`)
 
 * Same project: pick the `LeashMac` scheme and run on My Mac (macOS 26). It shares the iPhone app's sources (`ios/Leash`); Mac-only code is in `ios/LeashMac`.
-* Conversations in a sidebar, the chat beside it, Settings with ⌘, (pair by pasting the `leash://` link from `node src/index.mjs pair`, or just open that link). Return sends, Option-Return starts a new line.
-* Closing the window leaves Leash running: it posts its own notifications (with Allow / Deny) and badges the Dock icon while requests wait. With nobody at the Mac it stops counting as "on screen", so Bark still reaches the phone.
-* No Live Activity, watch relay or built-in Tailscale on the Mac (use the system Tailscale app or the LAN).
+* **Workspace & shortcuts**: Compact sidebar with merged project folders and an agent filter, chat beside it, and a **Team** board/Orbit workspace with **Schedules** (plus a **Sample Team Board** toggle to try without agents). `⌘N` new conversation, `⇧⌘N` new thread, `⌥⌘N` new schedule, `⇧⌘0` Team, `⇧⌘9` Schedules, `⌘=` / `⌘-` / `⌘0` text zoom, `⌘,` Settings (pair by pasting the `leash://` link from `node src/index.mjs pair`, or just open that link).
+* **Desktop transcript & composer**: AppKit (`NSTableView` + TextKit) transcript where an answer's text blocks select continuously as one run, vertical wheel scrolls the transcript even over horizontally scrollable tables or code blocks, and right-clicking a file link reveals it in Finder. Unified composer supports pasting images or Finder files (`Return` sends, `Shift-Return` or `Option-Return` starts a new line). Agent questions dock as a compact bar and open in a flat sheet, alongside redesigned Quota (all agents in one aligned table), New Conversation, and breadcrumb Folder Browser sheets.
+* **Background & single-device alerts**: Closing the window leaves Leash running—it posts local notifications (approvals with Allow / Deny, plus Team hand-overs and stopped threads) and badges the Dock icon while requests wait. While the Mac is unlocked and awake, it handles alerts and suppresses duplicate iPhone/Bark pushes (turns already seen on screen are not pushed after switching away); when the Mac locks or sleeps, alerts hand back to the phone.
+* No built-in Tailscale on the Mac (use the system Tailscale app or the LAN).
 
 ### Android (`android/`)
 

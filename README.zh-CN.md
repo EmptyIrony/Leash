@@ -2,25 +2,25 @@
 
 [English](README.md)
 
-面向 **Antigravity（`agy`）** 与 **Claude Code** 的个人原生客户端（iPhone、Android 与 Mac）。
-手机通过 Tailscale 或局域网连接运行在电脑（macOS、Linux 或 Windows）上的轻量 **bridge**（Node.js 20+），由 bridge 驱动官方 `agy acp`、`claude-agent-acp` 与 `codex-acp`。所有请求仍走你本机的 CLI 与登录态，不会复制任何 OAuth Token。
+面向 **Antigravity（`agy`）**、**Claude Code** 与 **Codex** 的个人原生客户端（iPhone、Android 与 Mac）。
+各客户端通过 Tailscale 或局域网连接运行在电脑（macOS、Linux 或 Windows）上的轻量 **bridge**（Node.js 20+），由 bridge 驱动官方 `agy acp`、`claude-agent-acp` 与 `codex-acp`。所有请求仍走你本机的 CLI 与登录态，不会复制任何 OAuth Token。
 
 ```
-iPhone (SwiftUI)    ─┐
-                     ├─ WebSocket + Bearer token（Tailscale / LAN）─▶  bridge (Node)  ─stdio JSON-RPC─▶  agy acp, claude-agent-acp, codex-acp
-Android (Compose)   ─┘   （系统 Tailscale App 或内置 tsnet 节点）
+iPhone (SwiftUI)     ─┐
+Mac (SwiftUI/AppKit)  ├─ WebSocket + Bearer token（Tailscale / LAN）─▶  bridge (Node)  ─stdio JSON-RPC─▶  agy acp, claude-agent-acp, codex-acp
+Android (Compose)    ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 ```
 
 ## 目录结构
 
 | 路径 | 说明 |
 |---|---|
-| `bridge/` | Node.js bridge（macOS、Linux、Windows）：拉起 Agent、缓存会话记录、多端广播与审批；`test/` 使用 mock agent |
-| `ios/` | Xcode 工程（SwiftUI，iOS 26 / macOS 26）：主 App、灵动岛/实时活动、Apple Watch App，以及 Mac App（`LeashMac`，与 iPhone App 共用源码） |
+| `bridge/` | Node.js bridge（macOS、Linux、Windows）：拉起 Agent、缓存会话记录、多端广播与审批、扩展与 Team 协作线程/定时任务；`test/` 使用 mock agent |
+| `ios/` | Xcode 工程（SwiftUI，iOS 26 / macOS 26）：单 target iPhone App（`Leash`）与 Mac App（`LeashMac`，与 iPhone App 共用源码） |
 | `android/` | Gradle 工程（Kotlin、Jetpack Compose，minSdk 29）：主 App 与 `:tailnet` Go 模块；详见 `PLAN.md`、`PROGRESS.md`、`DESIGN.md` |
 | `tailnet/` | Go 模块（`tsnet`）：通过 `gomobile` 编译为 AAR / xcframework 供双端内置 Tailscale 使用；详见 `tailnet/README.md` |
 | `design/` | App 图标 SVG 源文件（`tools/make-icon.mjs` 负责渲染进 iOS 与 Mac 的图标资源） |
-| `tools/` | 开发者辅助工具：`embed-preview.mjs`（小组件预览）与 `make-icon.mjs` |
+| `tools/` | 开发者辅助工具：`embed-preview.mjs`（小组件预览）、`make-icon.mjs` 与 `install-leash-ios.command`（用本地描述文件签名并安装 Release 版 iOS App） |
 
 ---
 
@@ -52,10 +52,10 @@ node src/index.mjs rotate     # 重置鉴权 token（需重新扫码配对）
 ### Agent 说明
 
 * **Antigravity（`agy`）**：
-  * 检测到 `~/.gemini/antigravity` 时默认以 `agy acp --app-data-dir antigravity` 启动以回放桌面端历史，否则运行 `agy acp`。若报 *Authentication required*（`google-antigravity/antigravity-cli#1672`），可在配置中将 `args` 设为 `["acp"]` 或执行 `node src/index.mjs add-agy [command]`。
+  * 检测到 `~/.gemini/antigravity` 时默认以 `agy acp --app-data-dir antigravity` 启动以回放桌面端历史，否则运行 `agy acp`，新建 ACP 会话默认进入 `auto` 模式。若报 *Authentication required*（`google-antigravity/antigravity-cli#1672`），可在配置中将 `args` 设为 `["acp"]` 或执行 `node src/index.mjs add-agy [command]`。
   * **额度查询**（`node src/index.mjs quota`）：仅在手机端主动请求时触发（`bridge/quota`，缓存 2 分钟），通过 `script`（Unix）或 PowerShell ConPTY（Windows）拉起隐藏 `agy --settings '{"statusLine":…}'` TUI 读取额度后立即销毁，不发提示词。可用 `"quota": {"enabled": false}` 关闭。
   * **桌面端忙碌锁**（`bridge/src/agylock.mjs`）：当桌面端正在某个对话运行回合时（`presence/<id>.lock` 被非本 bridge 进程树持有 **且** `conversation_summaries.db` 处于忙碌状态），拒绝手机端写入（`-32020`），完成后推送 `session_unlocked`。
-  * **Turbo 与内联组件**：支持按对话开启自动审批（`auto` 模式 + bridge 自动放行），并支持 `<agent-embed src="file://…">` 沙箱 HTML 小组件（可用 `node tools/embed-preview.mjs <widget.html> out.html dark` 预览）。
+  * **旁白提问、子 Agent、Turbo 与内联组件**：支持通过 ACP `session/fork` 进行 `/btw <问题>` 无痕旁白提问，支持将 `invoke_subagent` 工具调用合成为子 Agent 进度，支持按对话开启自动审批（`auto` 模式 + bridge 自动放行），并支持 `<agent-embed src="file://…">` 沙箱 HTML 小组件（可用 `node tools/embed-preview.mjs <widget.html> out.html dark` 预览）。
 * **Claude Code**：
   * **本机**：登录 `claude` CLI 后执行 `npm install --prefix ~/.leash/claude-acp @agentclientprotocol/claude-agent-acp` 并重启 bridge（或执行 `node src/index.mjs add-claude`），不使用 `npx`。
   * **远端（SSH / zsh）**：`node src/index.mjs add-claude --fn <zsh-fn> --repo <远端仓库路径> --home <远端家目录> [--code-mode]`（也可用 `ssh -T user@host` 替代 `--fn`），通过远端 `bridge/remote/helper.mjs` 提供文件读写、`/btw` 与额度查询（`claude -p /usage`）。
@@ -109,21 +109,31 @@ node src/index.mjs bark off                          # 关闭推送
 * **Agent**：和 bridge 在同一台电脑上的 agent 会拿到一个由它自己启动的 stdio server（`mcp-relay.mjs`，只需要 Node）。所有 ACP agent 都支持这种方式；Codex 的 MCP over ACP 握手会失败（codex-acp 2.13）。其他电脑上的 agent 连不到 relay，支持 MCP over ACP 的（Claude Code）就通过 ACP 连接使用，不支持的就不挂扩展，日志里会说明。
 * relay 的 key 在每次重新加载和 bridge 重启时都会更换。agent 的 shell 就算读到它，也只能调用自己这个会话的工具。
 
-## 移动客户端
+### Team（跨 Agent 协作线程与定时任务）
 
-双端均支持英文与简体中文、会话锁图标、回合中排队/注入、流内图片按需加载、文件查看器、`!cmd` Shell 与内置 Tailscale（`tsnet`）。
+`bridge/src/team.mjs`（数据保存在 `~/.leash/team.json`）负责协调多个 Agent 之间流转的工作线程，在 Mac 客户端的 **Team** 工作区中操作：
 
-### iPhone 与 Apple Watch（`ios/`）
+* **线程与交接**：一个线程记录各 Agent 在其中的会话与当前持有者。交接时先让当前持有者写交接说明，再连同附带的图片或文件转给目标 Agent（续接它在该线程里的已有会话或新建会话），也支持在同一 Agent 下以干净上下文开新会话继续（fresh）。
+* **自动交接**：线程内的会话都会自动挂载 bridge 内置的 `team` MCP server（提供 `hand_over` 与 `finish` 工具），Agent 请求的交接会在当前回合结束时按它提供的交接说明自动执行。连续自动交接达到上限（期间没有人工介入或批准）后，下一次会转为等待批准；首次交接到另一台电脑上的目录也会先询问一次。无人盯守时未交接而结束的回合会留在看板上等你处理。
+* **常驻指令（Standing instructions）**：在 Team 设置中为每个 Agent 单独编写，每次线程到达该 Agent（首次发起或交接给它）时作为你的话语一并送出，使按用户指示审核操作的机制（如 Codex 自动审查）能直接看到你的长期授权。
+* **定时任务（Schedules）**：按每天或指定工作日定时用指定 Agent、目录和提示词自动拉起线程。每 30 秒检查一次；电脑休眠错过的任务会在当天唤醒后补跑一次（每天最多运行一次），启动失败时每 5 分钟重试直至当日结束。
 
-* 使用 Xcode 打开 `ios/Leash.xcodeproj`，为 `Leash`、`LeashLiveActivity`、`LeashWatch` 选择签名团队（个人免费账号即可，通过 `LEASH_BUNDLE_ID` 统一派生 Bundle ID）后真机运行。
-* 实时活动（Live Activity）、灵动岛、后台保活（`BackgroundAudio`）与手表通信细节见 [HANDOFF-personal-cert.md](HANDOFF-personal-cert.md)。
+## 客户端
+
+各客户端均支持英文与简体中文、会话列表实时推送、会话锁图标、回合中排队/注入、流内图片按需加载、文件查看器与 `!cmd` Shell；移动端还内置 Tailscale（`tsnet`）。
+
+### iPhone（`ios/`，scheme `Leash`）
+
+* 单 target iOS App：使用 Xcode 打开 `ios/Leash.xcodeproj`，为 `Leash` 选择签名团队（个人免费账号即可，`LEASH_BUNDLE_ID` 控制 Bundle ID）后真机运行；也可以使用 `tools/install-leash-ios.command` 配合已 git 忽略的 `tools/install-leash-ios.local.env`，以本地描述文件签名并安装 Release 包。
+* 通知按钮可在 App 外直接响应审批请求；后台保活仅在操控手机（Phone Use）回合期间运行。
 
 ### Mac（`ios/`，scheme `LeashMac`）
 
 * 同一个工程：选择 `LeashMac` scheme，在 My Mac 上运行（macOS 26）。与 iPhone App 共用源码（`ios/Leash`），Mac 专属代码在 `ios/LeashMac`。
-* 侧边栏列对话，右侧是聊天；⌘, 打开设置（粘贴 `node src/index.mjs pair` 输出的 `leash://` 链接配对，或直接打开该链接）。Return 发送，Option-Return 换行。
-* 关闭窗口后 Leash 继续运行：自己发本地通知（带允许 / 拒绝），有请求等待时在 Dock 图标上显示角标。没人在 Mac 前时不再算"在屏幕上"，Bark 仍会推到手机。
-* Mac 上没有实时活动、手表中继和内置 Tailscale（用系统 Tailscale App 或局域网）。
+* **工作区与快捷键**：左侧按项目目录合并的紧凑侧边栏（带 Agent 筛选），右侧是聊天，并内置 **Team** 看板 / Orbit 工作区与 **定时任务**（无 Agent 时可开启 **Sample Team Board** 试用）。`⌘N` 新建对话、`⇧⌘N` 新建线程、`⌥⌘N` 新建定时任务、`⇧⌘0` Team、`⇧⌘9` 定时任务、`⌘=` / `⌘-` / `⌘0` 缩放文字、`⌘,` 设置（粘贴 `node src/index.mjs pair` 输出的 `leash://` 链接配对，或直接打开该链接）。
+* **桌面对话流与输入框**：基于 AppKit（`NSTableView` + TextKit）的对话视图，单条回答的文本块可跨段连续选区复制，鼠标在可横向滚动的表格或代码块上纵向滚轮仍滚动对话，右键回复里的文件链接可在 Finder 中显示。统一输入框支持直接粘贴图片或 Finder 文件（`Return` 发送，`Shift-Return` 或 `Option-Return` 换行）。Agent 提问停靠为底部精简条并展开扁平答题面板，同时提供多 Agent 对齐一览额度表（Quota）、新版新建对话与带面包屑筛选的文件夹浏览器。
+* **后台驻留与单端提醒**：关闭窗口后 Leash 继续运行，发本地通知（含审批允许 / 拒绝，以及 Team 交接与停止提醒）并在有待处理请求时显示 Dock 角标。Mac 处于解锁亮屏状态时由 Mac 接管提醒，同时抑制 iPhone 与 Bark 重复推送（在屏幕上已看完的回合切走后不再补推）；Mac 锁屏或休眠后自动把提醒交还手机。
+* Mac 上不含内置 Tailscale（直接使用系统 Tailscale App 或局域网）。
 
 ### Android（`android/`）
 
