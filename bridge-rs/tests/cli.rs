@@ -89,9 +89,14 @@ fn serve_takes_a_phone_and_stops_on_sigterm() {
         assert!(child.0.wait().unwrap().success());
     }
     // Windows has no SIGTERM to send another process (Ctrl+C reaches only a shared console), so the clean
-    // shutdown is checked on Unix alone; here the bridge is just stopped
+    // shutdown is checked on Unix alone; here the bridge is stopped with its tree: killing it alone would leave
+    // its agent running, holding the console the test runs in
     #[cfg(not(unix))]
-    { drop(lines); let _ = child.0.kill(); let _ = child.0.wait(); }
+    {
+        drop(lines);
+        let _ = Command::new("taskkill").args(["/pid", &child.0.id().to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let _ = child.0.wait();
+    }
     let _ = std::fs::remove_dir_all(&h);
 }
 
