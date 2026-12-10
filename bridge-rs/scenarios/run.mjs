@@ -114,7 +114,7 @@ async function runOne(kind, sc) {
     };
     for (const [name, step] of sc.steps) {
       try { await step(ctx); } catch (e) { p.inbox.push({ harness: 'step failed: ' + e.message }); }
-      await sleep(sc.tail ?? 250);
+      await sleep(sc.tail ?? 400);   // past the team board's 300 ms busy push, so it lands in the step that caused it
       const got = p.inbox.slice(seen).filter(m => !(sc.ignore ?? []).includes(m.op)).map(norm).map(m => JSON.stringify(m));
       seen = p.inbox.length;
       steps.push({ name, msgs: got.sort() });
