@@ -19,6 +19,12 @@ struct SessionListView: View {
     @Namespace private var selectionNS
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #endif
+    #if os(iOS)
+    /// The Chats tab next to Team (RootView): compose and search move to the navigation bar, clear of the tab bar, and
+    /// conversations of open Team threads live in Team unless Settings › Team says otherwise.
+    var inTabBar = false
+    @AppStorage("showThreadSessionsInChats") private var showThreadSessions = false
+    #endif
     @State private var search = ""
     @State private var showQuota = false
     /// The quota sheet zooms out of (and back into) the toolbar rings.
@@ -43,10 +49,14 @@ struct SessionListView: View {
     private var filtered: [SessionSummary] {
         #if os(macOS)
         let hiddenThreadSids: Set<String> = (!searching && !showThreadSessions) ? TeamModel.shared.board.activeSessionIds : []
+        #else
+        let hiddenThreadSids: Set<String> = (inTabBar && !searching && !showThreadSessions) ? TeamModel.shared.board.activeSessionIds : []
         #endif
         return model.sessions.filter { s in
             #if os(macOS)
             if hiddenThreadSids.contains(s.id) && s.id != selection && s.pendingCount == 0 { return false }
+            #else
+            if hiddenThreadSids.contains(s.id) && s.pendingCount == 0 { return false }
             #endif
             return (filterAgent == nil || s.agent == filterAgent?.id) &&
             (search.isEmpty || s.displayTitle.localizedCaseInsensitiveContains(search) || s.cwd.localizedCaseInsensitiveContains(search))
@@ -245,8 +255,7 @@ struct SessionListView: View {
             }
         }
         #else
-        .searchable(text: $search, prompt: "Search conversations")
-        .searchToolbarBehavior(.minimize)
+        .modifier(ChatsSearch(text: $search, inTabBar: inTabBar))
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button { showSettings = true } label: { ConnectionDot() }
@@ -257,11 +266,19 @@ struct SessionListView: View {
                 }
                 .matchedTransitionSource(id: "quota", in: quotaZoom)
             }
-            DefaultToolbarItem(kind: .search, placement: .bottomBar)
-            ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
-                Button { showNew = true } label: { Image(systemName: "square.and.pencil") }
-                    .disabled(!model.agentReady)
+            if inTabBar {
+                // the floating tab bar owns the bottom edge: compose sits with the other actions on top
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showNew = true } label: { Label("New Conversation", systemImage: "square.and.pencil") }
+                        .disabled(!model.agentReady)
+                }
+            } else {
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) {
+                    Button { showNew = true } label: { Image(systemName: "square.and.pencil") }
+                        .disabled(!model.agentReady)
+                }
             }
         }
         #endif
@@ -1021,6 +1038,25 @@ extension View {
             .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
             .padding(.top, 8)
+    }
+}
+#endif
+
+#if os(iOS)
+/// Search for the conversation list: in the navigation bar next to the Team tab (the tab bar owns the bottom edge),
+/// otherwise minimized into the bottom toolbar.
+private struct ChatsSearch: ViewModifier {
+    @Binding var text: String
+    let inTabBar: Bool
+
+    func body(content: Content) -> some View {
+        if inTabBar {
+            content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search conversations")
+        } else {
+            content
+                .searchable(text: $text, prompt: "Search conversations")
+                .searchToolbarBehavior(.minimize)
+        }
     }
 }
 #endif

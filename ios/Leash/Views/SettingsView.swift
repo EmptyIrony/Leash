@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var scanning = false
     @State private var pasteError: String?
     @AppStorage("haptics") private var haptics = true
+    @AppStorage("showThreadSessionsInChats") private var showThreadSessions = false
 
     var body: some View {
         NavigationStack {
@@ -70,6 +71,13 @@ struct SettingsView: View {
                     Toggle("Haptics", isOn: $haptics)
                 } header: { Text("Feedback") } footer: {
                     Text("Subtle taps for sending, stopping, approvals and finished tasks. Also follows Settings › Sounds & Haptics.")
+                }
+
+                Section {
+                    Toggle("Show Active Thread Chats", isOn: $showThreadSessions)
+                    Toggle("Sample Team Board", isOn: Binding(get: { TeamModel.shared.forcesSample }, set: { TeamModel.shared.forcesSample = $0 }))
+                } header: { Text("Team") } footer: {
+                    Text("Active Team thread conversations live in the Team tab. Turn this on to also list them in Chats. The sample board tries the Team tab with scripted agents, without running real tasks.")
                 }
 
                 Section("Status") {

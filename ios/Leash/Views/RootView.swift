@@ -1,36 +1,38 @@
 import SwiftUI
 
 #if os(iOS)
+/// The iPhone's top level when Team is available: Chats and Team as peer tabs, each with its own stack.
+enum IOSTab: Hashable { case chats, team }
+
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var path = NavigationPath()
+    @State private var teamPath = NavigationPath()
+    @State private var tab: IOSTab = .chats
     @State private var showSettings = false
     @State private var showNew = false
     @State private var gateDismissed = false
+    /// Whether the last bridge kept Team threads: until this launch's bridge says (ready), the layout starts as it was
+    /// instead of starting as one stack and switching to tabs a moment later.
+    @AppStorage("teamTabs") private var lastTeamTabs = false
 
     private var showBootGate: Bool {
         !gateDismissed && model.tailnet.enabled && model.isConfigured
+    }
+
+    /// Chats | Team tabs: the bridge keeps Team threads, or the sample board is on (Settings).
+    private var teamAvailable: Bool {
+        if TeamModel.shared.forcesSample { return true }
+        return model.agents.isEmpty ? lastTeamTabs : model.teamSupported
     }
 
     var body: some View {
         ZStack {
             SpaceBackground()
 
-            NavigationStack(path: $path) {
-                SessionListView(showSettings: $showSettings, showNew: $showNew)
-                    .navigationDestination(for: String.self) { id in
-                        ChatView(store: model.store(for: id), openSession: { next in
-                            // Replace, don't stack: Back from the other conversation returns to the list.
-                            withAnimation(Motion.layout) { path = NavigationPath([next]) }
-                        })
-                        // Swapping the stack's only conversation for another (the banner above, a Bark tap, the Live
-                        // Activity) keeps the same slot, so without this SwiftUI reuses the view and its @State: the
-                        // composer's draft would follow into the other conversation. A new id leaves first (saving the
-                        // draft under its own conversation) and opens the next one fresh.
-                        .id(id)
-                    }
-                    .navigationDestination(for: FolderRoute.self) { FolderSessionsView(route: $0) }
+            Group {
+                if teamAvailable { tabs } else { chatsStack(inTabBar: false) }
             }
             .scaleEffect(showBootGate && !reduceMotion ? 0.96 : 1)
             .opacity(showBootGate ? 0 : 1)
@@ -56,7 +58,7 @@ struct RootView: View {
                 // then the sheet slides down to reveal it.
                 var t = Transaction()
                 t.disablesAnimations = true
-                withTransaction(t) { path.append(id) }
+                withTransaction(t) { tab = .chats; path.append(id) }
                 showNew = false
             }
             .sheetDetents([.medium, .large])
@@ -83,11 +85,74 @@ struct RootView: View {
         .onChange(of: model.isConfigured) { _, configured in
             if !configured { gateDismissed = true }
         }
+        .onChange(of: model.teamSupported) { _, on in if !model.agents.isEmpty { lastTeamTabs = on } }
+        .onChange(of: model.agents.isEmpty) { _, empty in if !empty { lastTeamTabs = model.teamSupported } }
+    }
+
+    /// The conversation list and the conversations pushed over it. In the tab bar a pushed conversation hides the
+    /// tabs (its composer sits at the bottom edge).
+    private func chatsStack(inTabBar: Bool) -> some View {
+        NavigationStack(path: $path) {
+            SessionListView(showSettings: $showSettings, showNew: $showNew, inTabBar: inTabBar)
+                .navigationDestination(for: String.self) { id in
+                    ChatView(store: model.store(for: id), openSession: { next in
+                        // Replace, don't stack: Back from the other conversation returns to the list.
+                        withAnimation(Motion.layout) { path = NavigationPath([next]) }
+                    }, openTeamThread: inTabBar ? routeToThread : nil)
+                    // Swapping the stack's only conversation for another (the banner above, a Bark tap, the Live
+                    // Activity) keeps the same slot, so without this SwiftUI reuses the view and its @State: the
+                    // composer's draft would follow into the other conversation. A new id leaves first (saving the
+                    // draft under its own conversation) and opens the next one fresh.
+                    .id(id)
+                    .toolbar(inTabBar ? .hidden : .automatic, for: .tabBar)
+                }
+                .navigationDestination(for: FolderRoute.self) {
+                    FolderSessionsView(route: $0)
+                        .toolbar(inTabBar ? .hidden : .automatic, for: .tabBar)
+                }
+        }
+    }
+
+    private var tabs: some View {
+        TabView(selection: $tab) {
+            Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: IOSTab.chats) {
+                chatsStack(inTabBar: true)
+            }
+            Tab("Team", systemImage: "person.3", value: IOSTab.team) {
+                teamStack
+            }
+            .badge(TeamModel.shared.board.needsYouCount)
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+    }
+
+    /// The Team board, the threads pushed over it, and conversations opened from a thread (Back returns to it).
+    private var teamStack: some View {
+        NavigationStack(path: $teamPath) {
+            IOSTeamHomeView(showSettings: $showSettings,
+                            openThread: { teamPath.append(TeamThreadRoute(id: $0)) },
+                            openSession: { teamPath.append($0) })
+                .navigationDestination(for: TeamThreadRoute.self) { r in
+                    IOSTeamThreadView(threadID: r.id, openSession: { teamPath.append($0) })
+                        .id(r.id)
+                        .toolbar(.hidden, for: .tabBar)
+                }
+                .navigationDestination(for: String.self) { id in
+                    ChatView(store: model.store(for: id), openSession: { teamPath.append($0) }, openTeamThread: routeToThread)
+                        .id(id)
+                        .toolbar(.hidden, for: .tabBar)
+                }
+        }
     }
 
     private func consumeOpenRequest(_ request: OpenRequest?) {
         guard !showBootGate, let request else { return }
         model.openRequest = nil
+        // a Team notification (leash://thread); without Team on screen there is nowhere to show it
+        if let tid = request.threadId {
+            if teamAvailable { routeToThread(tid) }
+            return
+        }
         route(to: request.sessionId)
     }
 
@@ -96,11 +161,25 @@ struct RootView: View {
     private func route(to id: String) {
         showSettings = false
         showNew = false
+        tab = .chats
         guard model.visibleSessionId != id else { return }
         if path.isEmpty {
             path.append(id)
         } else {
             withAnimation(Motion.layout) { path = NavigationPath([id]) }
+        }
+    }
+
+    /// A thread from a Team notification, a conversation's Team strip or a new thread made from a conversation:
+    /// the Team tab with that thread over the board.
+    private func routeToThread(_ id: String) {
+        showSettings = false
+        showNew = false
+        tab = .team
+        if teamPath.isEmpty {
+            teamPath.append(TeamThreadRoute(id: id))
+        } else {
+            withAnimation(Motion.layout) { teamPath = NavigationPath([TeamThreadRoute(id: id)]) }
         }
     }
 }
