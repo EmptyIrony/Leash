@@ -1,4 +1,4 @@
-//! The real binary, end to end: `leash-bridge serve` with the Node bridge's mock agent, a phone over a raw WebSocket,
+//! The real binary, end to end: `leash-bridge serve` with the Node bridge's mock agent, a phone over a WebSocket,
 //! then SIGTERM. Also doctor and pair against the same config.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -28,27 +28,10 @@ fn free_port() -> u16 { std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().l
 struct Kill(std::process::Child);
 impl Drop for Kill { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
 
-fn ws_frame(s: &mut TcpStream) -> (u8, Vec<u8>) {
-    let mut h = [0u8; 2];
-    s.read_exact(&mut h).unwrap();
-    let mut len = (h[1] & 0x7f) as u64;
-    if len == 126 { let mut b = [0u8; 2]; s.read_exact(&mut b).unwrap(); len = u16::from_be_bytes(b) as u64; }
-    else if len == 127 { let mut b = [0u8; 8]; s.read_exact(&mut b).unwrap(); len = u64::from_be_bytes(b); }
-    let mut d = vec![0u8; len as usize];
-    s.read_exact(&mut d).unwrap();
-    (h[0] & 0x0f, d)
-}
-fn ws_send(s: &mut TcpStream, text: &str) {
-    let p = text.as_bytes();
-    let mut f = vec![0x81u8];
-    if p.len() < 126 { f.push(0x80 | p.len() as u8); } else { f.push(0x80 | 126); f.extend((p.len() as u16).to_be_bytes()); }
-    let mask = [1u8, 2, 3, 4];
-    f.extend(mask);
-    f.extend(p.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
-    s.write_all(&f).unwrap();
-}
-fn ws_text_until(s: &mut TcpStream, needle: &str) -> String {
-    loop { let (op, d) = ws_frame(s); if op == 1 { let t = String::from_utf8(d).unwrap(); if t.contains(needle) { return t; } } }
+type Phone = tungstenite::WebSocket<TcpStream>;
+fn ws_send(s: &mut Phone, text: &str) { s.send(tungstenite::Message::text(text)).unwrap(); }
+fn ws_text_until(s: &mut Phone, needle: &str) -> String {
+    loop { if let tungstenite::Message::Text(t) = s.read().unwrap() { if t.as_str().contains(needle) { return t.as_str().to_string(); } } }
 }
 
 #[test]
@@ -79,6 +62,7 @@ fn serve_takes_a_phone_and_stops_on_sigterm() {
     let mut b = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") { s.read_exact(&mut b).unwrap(); head.push(b[0]); }
     assert!(head.starts_with(b"HTTP/1.1 101"));
+    let mut s = tungstenite::WebSocket::from_raw_socket(s, tungstenite::protocol::Role::Client, None);
     let ready = ws_text_until(&mut s, r#""op":"ready""#);
     assert!(ready.contains(r#""mock""#), "{}", ready);
     // the agent starts in the background: ask until it is up

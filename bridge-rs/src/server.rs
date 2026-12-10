@@ -4,7 +4,10 @@ use crate::acp::{RpcError, RpcResult};
 use crate::client::{self, Client, ClientRef};
 use crate::json::{self, Map, Value};
 use crate::rt;
-use crate::ws::{self, Message};
+use crate::ws;
+use std::time::Duration;
+use tungstenite::protocol::{CloseFrame, Role, WebSocket, WebSocketConfig};
+use tungstenite::{Error as WsError, Message};
 use std::io::{BufReader, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -55,7 +58,7 @@ pub fn presence_text(m: &Value) -> String {
 
 pub fn err_json(e: &RpcError) -> Value { e.to_json() }
 
-enum Out { Json(Value), Raw(u8, Vec<u8>), Close(u16), End }
+enum Out { Json(Value), Ping, Close(u16), End }
 
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 
@@ -126,16 +129,24 @@ impl Server {
     }
 
     fn connection(self: &Arc<Self>, r: BufReader<TcpStream>, w: TcpStream, remote: String, name: String) {
-        let (tx, rx) = mpsc::channel::<Out>();
+        // frames the phone sent right behind its request head are in the BufReader already
+        let early = r.buffer().to_vec();
+        let Ok(peek) = w.try_clone() else { return };
         let sock = w.try_clone().ok();
+        let cfg = WebSocketConfig::default().max_message_size(Some(MAX_PAYLOAD)).max_frame_size(Some(MAX_PAYLOAD));
+        // one socket, one lock: the reader holds it only while bytes are waiting, the writer for each frame
+        let wsock = Arc::new(Mutex::new(WebSocket::from_partially_read(w, early, Role::Server, Some(cfg))));
+        let (tx, rx) = mpsc::channel::<Out>();
         // the writer: frames go out in order; never blocks a sender
         {
             let log = self.log.clone();
             let remote = remote.clone();
             let name = name.clone();
-            let mut w = w;
+            let wsock = wsock.clone();
+            let sock = sock.as_ref().and_then(|s| s.try_clone().ok());
             rt::spawn("ws-write", move || {
                 for o in rx {
+                    let mut ws = wsock.lock().unwrap();
                     let ok = match o {
                         Out::Json(v) => {
                             let data = v.to_json();
@@ -144,13 +155,13 @@ impl Server {
                                 let id = if v.get("id").is_null() { String::new() } else { format!(" #{}", v.get("id").to_js_string()) };
                                 log(format!("{} ({}): {:.1} MB frame ({}{})", remote, name, data.len() as f64 / 1048576.0, v.get("op").to_js_string(), id));
                             }
-                            ws::write_frame(&mut w, ws::OP_TEXT, data.as_bytes()).is_ok()
+                            ws.send(Message::text(data)).is_ok()
                         }
-                        Out::Raw(op, d) => ws::write_frame(&mut w, op, &d).is_ok(),
-                        Out::Close(code) => { let _ = ws::write_frame(&mut w, ws::OP_CLOSE, &ws::close_payload(code)); false }
-                        Out::End => false,
+                        Out::Ping => ws.send(Message::Ping(Default::default())).is_ok(),
+                        Out::Close(code) => { let _ = ws.close(Some(CloseFrame { code: code.into(), reason: "".into() })); let _ = ws.flush(); false }
+                        Out::End => { let _ = ws.flush(); false }
                     };
-                    if !ok { let _ = w.shutdown(Shutdown::Both); break; }
+                    if !ok { if let Some(s) = &sock { let _ = s.shutdown(Shutdown::Both); } break; }
                 }
             });
         }
@@ -174,27 +185,41 @@ impl Server {
             let sock = sock.as_ref().and_then(|s| s.try_clone().ok());
             rt::set_interval(HEARTBEAT_MS, move || {
                 if !alive.swap(false, Ordering::SeqCst) { if let Some(s) = &sock { let _ = s.shutdown(Shutdown::Both); } return; }
-                let _ = tx.lock().unwrap().send(Out::Raw(ws::OP_PING, Vec::new()));
+                let _ = tx.lock().unwrap().send(Out::Ping);
             })
         };
-        let mut reader = ws::Reader::new(r, MAX_PAYLOAD);
-        loop {
-            let m = match reader.next() {
-                Ok(Some(m)) => m,
-                Ok(None) => break,
-                Err(e) => {
-                    if let Some(code) = e.close_code() { let _ = tx.send(Out::Close(code)); }
-                    if let ws::WsError::Protocol(why) = e { (self.log)(format!("client #{} error: {}", client.id, why)); }
-                    if matches!(e, ws::WsError::TooBig) { (self.log)(format!("client #{} error: Max payload size exceeded", client.id)); }
-                    break;
+        'conn: loop {
+            // wait for bytes without the lock, then read what they make up (and whatever tungstenite has buffered)
+            let _ = peek.set_read_timeout(None);
+            let eof = match peek.peek(&mut [0u8; 1]) { Ok(n) => n == 0, Err(_) => break };
+            let _ = peek.set_read_timeout(Some(Duration::from_millis(1)));
+            loop {
+                let got = wsock.lock().unwrap().read();
+                let m = match got {
+                    Ok(m) => m,
+                    Err(WsError::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => { if eof { break 'conn; } break; }
+                    Err(e) => {
+                        let (code, why) = match &e {
+                            WsError::Capacity(_) => (Some(1009), Some("Max payload size exceeded".to_string())),
+                            WsError::Utf8(_) => (Some(1007), Some("Invalid UTF-8 sequence".to_string())),
+                            WsError::Protocol(tungstenite::error::ProtocolError::ResetWithoutClosingHandshake) => (None, None),
+                            WsError::Protocol(p) => (Some(1002), Some(p.to_string())),
+                            _ => (None, None),
+                        };
+                        if let Some(code) = code { let _ = tx.send(Out::Close(code)); }
+                        if let Some(why) = why { (self.log)(format!("client #{} error: {}", client.id, why)); }
+                        break 'conn;
+                    }
+                };
+                match m {
+                    // tungstenite answers pings and close frames itself
+                    Message::Ping(_) => seen(&client),
+                    Message::Pong(_) => { alive.store(true, Ordering::SeqCst); }   // not "seen": a just-backgrounded app still pongs
+                    Message::Close(_) => break 'conn,
+                    Message::Text(t) => self.on_message(&client, t.as_str(), &seen),
+                    Message::Binary(b) => self.on_message(&client, &String::from_utf8_lossy(&b), &seen),
+                    Message::Frame(_) => {}
                 }
-            };
-            match m {
-                Message::Ping(d) => { seen(&client); let _ = tx.send(Out::Raw(ws::OP_PONG, d)); }
-                Message::Pong(_) => { alive.store(true, Ordering::SeqCst); }   // not "seen": a just-backgrounded app still pongs
-                Message::Close(code) => { let _ = tx.send(Out::Close(code.filter(|c| *c >= 1000 && *c < 5000 && *c != 1005 && *c != 1006).unwrap_or(1000))); break; }
-                Message::Text(t) => self.on_message(&client, &t, &seen),
-                Message::Binary(b) => self.on_message(&client, &String::from_utf8_lossy(&b), &seen),
             }
         }
         open.store(false, Ordering::SeqCst);
@@ -274,23 +299,24 @@ mod tests {
     use crate::hub::{Hub, HubOptions, Locks};
     use std::io::Read;
 
-    fn open(port: u16, token: &str) -> TcpStream {
+    type Phone = WebSocket<TcpStream>;
+
+    fn open(port: u16, token: &str) -> Phone {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
         write!(s, "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nAuthorization: Bearer {}\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nX-Leash-Client: test\r\n\r\n", token).unwrap();
         let mut head = Vec::new();
         let mut b = [0u8; 1];
         while !head.ends_with(b"\r\n\r\n") { s.read_exact(&mut b).unwrap(); head.push(b[0]); }
         assert!(String::from_utf8_lossy(&head).starts_with("HTTP/1.1 101"), "{}", String::from_utf8_lossy(&head));
-        s
+        WebSocket::from_raw_socket(s, Role::Client, None)
     }
-    fn send(s: &mut TcpStream, v: Value) { ws::write_client_frame(s, ws::OP_TEXT, true, v.to_json().as_bytes()).unwrap(); }
-    fn recv(s: &mut TcpStream) -> Value {
+    fn send(s: &mut Phone, v: Value) { s.send(Message::text(v.to_json())).unwrap(); }
+    fn recv(s: &mut Phone) -> Value {
         loop {
-            let (op, d) = ws::read_server_frame(s).unwrap();
-            if op == ws::OP_TEXT { return json::parse(&String::from_utf8(d).unwrap()).unwrap(); }
+            if let Message::Text(t) = s.read().unwrap() { return json::parse(t.as_str()).unwrap(); }
         }
     }
-    fn recv_until(s: &mut TcpStream, f: impl Fn(&Value) -> bool) -> Value { loop { let m = recv(s); if f(&m) { return m; } } }
+    fn recv_until(s: &mut Phone, f: impl Fn(&Value) -> bool) -> Value { loop { let m = recv(s); if f(&m) { return m; } } }
 
     #[test]
     fn phone_over_websocket() {
@@ -331,9 +357,35 @@ mod tests {
         assert_eq!(e.get("error").get("code").as_f64(), Some(-32601.0));
         send(&mut s, obj! { "op" => "nope" });
         assert_eq!(recv_until(&mut s, |m| m.get("op").as_str() == Some("error")).get("message").as_str(), Some("unknown op nope"));
-        ws::write_client_frame(&mut s, ws::OP_CLOSE, true, &ws::close_payload(1000)).unwrap();
-        let (op, _) = ws::read_server_frame(&mut s).unwrap();
-        assert_eq!(op, ws::OP_CLOSE);
+        s.close(None).unwrap();
+        loop {
+            match s.read() {
+                Ok(Message::Close(_)) | Err(WsError::ConnectionClosed) => break,
+                Ok(_) => {}
+                Err(e) => panic!("{e}"),
+            }
+        }
+        // a frame sent in the same write as the request head; then one past the size limit
+        let mut raw = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut early = b"GET /ws?token=sekrit HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n".to_vec();
+        let ping = br#"{"op":"ping","t":9}"#;
+        early.extend([0x81, 0x80 | ping.len() as u8, 0, 0, 0, 0]);
+        early.extend(ping);
+        raw.write_all(&early).unwrap();
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") { raw.read_exact(&mut b).unwrap(); head.push(b[0]); }
+        raw.write_all(&[0x81, 0xff, 0, 0, 0, 0, 0x10, 0, 0, 0, 1, 2, 3, 4]).unwrap();
+        let mut p = WebSocket::from_raw_socket(raw, Role::Client, None);
+        assert_eq!(recv_until(&mut p, |m| m.get("op").as_str() == Some("pong")), obj! { "op" => "pong", "t" => 9 });
+        let code = loop {
+            match p.read() {
+                Ok(Message::Close(f)) => break f.map(|f| u16::from(f.code)),
+                Ok(_) => {}
+                Err(e) => panic!("{e}"),
+            }
+        };
+        assert_eq!(code, Some(1009));
         srv.close();
         hub.stop();
     }
