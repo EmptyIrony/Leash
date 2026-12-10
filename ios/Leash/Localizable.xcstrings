@@ -469,7 +469,14 @@
       }
     },
     "%@ works on another computer. Name the project folder there once; Leash remembers it." : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在另一台电脑上工作。指定一次那里的项目文件夹，Leash 会记住。"
+          }
+        }
+      }
     },
     "%@ writes a handoff note first, pauses its conversation, and passes the baton to %@." : {
       "localizations" : {
@@ -6900,7 +6907,14 @@
       }
     },
     "View" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "视图"
+          }
+        }
+      }
     },
     "View Live Session Here" : {
       "localizations" : {
@@ -7144,7 +7158,14 @@
       }
     },
     "Working…" : {
-
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作中…"
+          }
+        }
+      }
     },
     "Workspace access" : {
       "localizations" : {
@@ -7308,6 +7329,546 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你停止了转交。"
+          }
+        }
+      }
+    },
+    "Give To" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交给"
+          }
+        }
+      }
+    },
+    "Hand To" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转交给"
+          }
+        }
+      }
+    },
+    "More" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多"
+          }
+        }
+      }
+    },
+    "Assign" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分配"
+          }
+        }
+      }
+    },
+    "Assign Thread" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分配线程"
+          }
+        }
+      }
+    },
+    "Hand Over to Team…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转交到 Team…"
+          }
+        }
+      }
+    },
+    "On another computer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在另一台电脑上"
+          }
+        }
+      }
+    },
+    "· usual" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 常用"
+          }
+        }
+      }
+    },
+    "Recent Folders" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近的文件夹"
+          }
+        }
+      }
+    },
+    "Instruction" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "说明"
+          }
+        }
+      }
+    },
+    "Hand “%@” Over" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转交“%@”"
+          }
+        }
+      }
+    },
+    "Start From" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来源"
+          }
+        }
+      }
+    },
+    "New" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建"
+          }
+        }
+      }
+    },
+    "Existing (%lld)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已有 (%lld)"
+          }
+        }
+      }
+    },
+    "No Standalone Conversations" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有独立对话"
+          }
+        }
+      }
+    },
+    "Open elsewhere" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在别处打开"
+          }
+        }
+      }
+    },
+    "Standing instructions for %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "给 %@ 的常驻指令"
+          }
+        }
+      }
+    },
+    "None" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无"
+          }
+        }
+      }
+    },
+    "Keep it under %lld characters." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请控制在 %lld 个字符以内。"
+          }
+        }
+      }
+    },
+    "Sent as your words when a thread starts with an agent and with every hand-over to it. Use it for what you allow once and for all, such as “You may merge pull requests you approved.” Some agents only act on permissions that come from you, not from their system prompt." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在线程交给某个 agent 时、以及每次转交给它时，作为你的话发送。用来写一次性授权的事，比如“你可以合并你已批准的 pull request。”有些 agent 只认来自你的授权，不认 system prompt 里的。"
+          }
+        }
+      }
+    },
+    "Standing Instructions" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常驻指令"
+          }
+        }
+      }
+    },
+    "Standing Instructions…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常驻指令…"
+          }
+        }
+      }
+    },
+    "Role" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "职责"
+          }
+        }
+      }
+    },
+    "A suggestion shown under its name, never a rule." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示在名字下方的建议，并非硬性规则。"
+          }
+        }
+      }
+    },
+    "Edit Role" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑职责"
+          }
+        }
+      }
+    },
+    "Edit Role…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑职责…"
+          }
+        }
+      }
+    },
+    "Search threads" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索线程"
+          }
+        }
+      }
+    },
+    "The Team board appears once the bridge is connected." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接到 bridge 后会显示 Team 看板。"
+          }
+        }
+      }
+    },
+    "No Active Threads" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无进行中的线程"
+          }
+        }
+      }
+    },
+    "%@ holds no open thread." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 手上没有进行中的线程。"
+          }
+        }
+      }
+    },
+    "Start a thread to pass work between your agents." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建一个线程，让多个 agent 接力协作。"
+          }
+        }
+      }
+    },
+    "Shows only threads with %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只显示 %@ 参与的线程"
+          }
+        }
+      }
+    },
+    "New Thread with %@…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与 %@ 新建线程…"
+          }
+        }
+      }
+    },
+    "Hand Over…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "转交…"
+          }
+        }
+      }
+    },
+    "Open %@’s Live Chat" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 %@ 的实时对话"
+          }
+        }
+      }
+    },
+    "Threads marked done today show here, so one marked by mistake can be reopened." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今天标记完成的线程会显示在这里，误标的可以重新打开。"
+          }
+        }
+      }
+    },
+    "Marked “%@” as done" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已将“%@”标记为完成"
+          }
+        }
+      }
+    },
+    "It may have been marked done on another device." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它可能已在其他设备上被标记为完成。"
+          }
+        }
+      }
+    },
+    "Held by %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 持有"
+          }
+        }
+      }
+    },
+    "Back to the thread’s timeline" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到线程的时间线"
+          }
+        }
+      }
+    },
+    "Watch %@’s live conversation here" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这里查看 %@ 的实时对话"
+          }
+        }
+      }
+    },
+    "Open Standalone Chat" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开独立对话"
+          }
+        }
+      }
+    },
+    "%@ · Earlier Conversation %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 之前的对话 %lld"
+          }
+        }
+      }
+    },
+    "Earlier Conversations" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "之前的对话"
+          }
+        }
+      }
+    },
+    "Nothing Here Yet" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有内容"
+          }
+        }
+      }
+    },
+    "Messages, hand-overs and the agents’ answers show here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "消息、转交和 agent 的回复会显示在这里。"
+          }
+        }
+      }
+    },
+    "A schedule starts a thread with an agent at a time of day, such as a review every morning." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定时任务会在每天固定时间让某个 agent 开始一个线程，比如每天早上做一次 review。"
+          }
+        }
+      }
+    },
+    "No scheduled runs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有定时任务"
+          }
+        }
+      }
+    },
+    "New Schedule for %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为 %@ 新建定时任务"
+          }
+        }
+      }
+    },
+    "Open Last Thread" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开上一次的线程"
+          }
+        }
+      }
+    },
+    "Last %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次 %@"
+          }
+        }
+      }
+    },
+    "Chats" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对话"
+          }
+        }
+      }
+    },
+    "Show Active Thread Chats" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在对话列表中显示线程会话"
+          }
+        }
+      }
+    },
+    "Active Team thread conversations live in the Team tab. Turn this on to also list them in Chats. The sample board tries the Team tab with scripted agents, without running real tasks." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "进行中的 Team 线程会话默认归类在 Team 标签页，开启后也会在对话列表中显示。示例看板用内置脚本体验 Team 标签页，不会启动真实的 agent 任务。"
           }
         }
       }

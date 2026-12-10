@@ -15,7 +15,7 @@ final class TeamAlerts {
     /// What waited for you on the last board; nil until the first one.
     private var known: Set<String>?
 
-    /// The board changed (MacAppDelegate watches `AppModel.teamBoard`).
+    /// The board changed (AppModel calls this when a board arrives: ready, {op: "team"}, team/board).
     func update() {
         let app = AppModel.shared
         guard app.teamSupported, let json = app.teamBoard else { return }
@@ -31,8 +31,8 @@ final class TeamAlerts {
         if !gone.isEmpty {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: gone.map { "team." + $0 })
         }
-        // in front, the board's Needs You shows it
-        guard !app.sceneActive, LocalNotifier.shared.canAlert else { return }
+        // in front, the board's Needs You shows it; one device alerts, never two (AppModel.alertsHere)
+        guard !app.sceneActive, app.alertsHere, LocalNotifier.shared.canAlert else { return }
         for key in now.subtracting(known) {
             guard let t = waiting[key] else { continue }
             post(id: "team." + key, content(t, board))

@@ -66,4 +66,10 @@ enum LeashPalette {
     static let codeBg = PaletteColor(light: 0x4B5080, dark: 0x949AB8, lightAlpha: 0.06, darkAlpha: 0.10)
     /// "!" shell mode (composer, command bubbles).
     static let shell = PaletteColor(light: 0x0F7B6C, dark: 0x5EE6C8)
+
+    // Agent tints: used sparingly on Team (a card's top hairline, the baton holder's ring, a hand-over's bridge line);
+    // surfaces stay neutral and chrome stays untinted glass.
+    static let agentClaude = PaletteColor(light: 0xC85A32, dark: 0xDF7D57)
+    static let agentCodex = PaletteColor(light: 0x158062, dark: 0x31BF97)
+    static let agentAgy = PaletteColor(light: 0x4B50E6, dark: 0x7594FD)
 }

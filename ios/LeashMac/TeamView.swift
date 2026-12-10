@@ -8,9 +8,6 @@ import SwiftUI
 // - Clicking any thread opens the right-side Split Inspector without covering the board, so you can steer, approve,
 //   or hand over and watch cards animate across lanes in real time.
 
-/// Pushes a thread when navigated imperatively (kept for compatibility).
-struct TeamThreadRoute: Hashable { let id: String }
-
 struct TeamView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(MacNavigation.self) private var navigation
@@ -1037,12 +1034,6 @@ private struct TeamMemberRolePopover: View {
         TeamModel.shared.setRole(text, for: member.id)
         dismiss()
     }
-}
-
-/// "12m", "1h": minutes at least, one unit.
-func heldText(_ since: Date, now: Date) -> String {
-    let s = max(60, Int64(now.timeIntervalSince(since)))
-    return Duration.seconds(s).formatted(.units(allowed: [.hours, .minutes], width: .narrow, maximumUnitCount: 1))
 }
 
 /// A thread keeps its identity across lanes, so moving it slides it there (a cross-fade with Reduce Motion).

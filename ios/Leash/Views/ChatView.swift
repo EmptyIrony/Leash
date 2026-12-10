@@ -13,6 +13,12 @@ struct ChatView: View {
     var openSession: (String) -> Void = { _ in }
     /// Shown inside a Team thread inspector: skips window navigation title and toolbar so they don't clash with Team's.
     var embedded = false
+    /// The iPhone's Team tab is there (RootView): a conversation in a thread links to it, a standalone one can be handed
+    /// over to the team. The Mac's MacChatHostView does both around ChatView.
+    var openTeamThread: ((String) -> Void)? = nil
+    #if os(iOS)
+    @State private var teamHandOver: IOSTeamHandoverMode?
+    #endif
 
     @State private var draft = ""
     @State private var images: [Data] = []
@@ -451,7 +457,21 @@ struct ChatView: View {
             content
         } else {
             content
-                .safeAreaBar(edge: .top, spacing: 0) { otherSessionsBanner }
+                .safeAreaBar(edge: .top, spacing: 0) {
+                    #if os(iOS)
+                    VStack(spacing: 0) {
+                        IOSChatTeamStrip(sessionId: store.sessionId, openThread: openTeamThread)
+                        otherSessionsBanner
+                    }
+                    #else
+                    otherSessionsBanner
+                    #endif
+                }
+                #if os(iOS)
+                .sheet(item: $teamHandOver) { mode in
+                    IOSTeamHandoverSheet(mode: mode) { tid in openTeamThread?(tid) }
+                }
+                #endif
                 .navigationTitle(store.title ?? String(localized: "Conversation"))
                 .navigationSubtitle(subtitle)
                 .inlineNavigationTitle()
@@ -2094,6 +2114,12 @@ struct ChatView: View {
                 }
                 .disabled(store.listedInCli == true || showingInCli || !model.isConnected)
             }
+            #if os(iOS)
+            if openTeamThread != nil {
+                IOSChatTeamMenuItem(sessionId: store.sessionId, agent: store.agent,
+                                    title: store.title ?? String(localized: "Conversation")) { teamHandOver = $0 }
+            }
+            #endif
         } label: {
             Image(systemName: "ellipsis")
         }
