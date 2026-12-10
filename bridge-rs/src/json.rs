@@ -1,8 +1,7 @@
 //! A small JSON value that behaves like JavaScript's: objects keep insertion order, numbers are f64 and print the
 //! way `JSON.stringify` prints them. The bridge mostly passes ACP payloads through untouched, so fields it doesn't
-//! know survive a round trip.
-
-use std::fmt::Write as _;
+//! know survive a round trip. Parsing and printing are serde_json's; only numbers go through `fmt_number`, so the
+//! output matches Node's byte for byte.
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Value {
@@ -132,13 +131,16 @@ impl Value {
             Value::Object(_) => "[object Object]".into(),
         }
     }
-    pub fn to_json(&self) -> String { let mut s = String::new(); write_value(&mut s, self); s }
+    pub fn to_json(&self) -> String { write_with(self, JsFormatter(serde_json::ser::CompactFormatter)) }
     /// `Buffer.byteLength(JSON.stringify(v))`
     pub fn json_len(&self) -> usize { self.to_json().len() }
     /// Indented like `JSON.stringify(v, null, 2)`.
     pub fn to_json_pretty(&self) -> String { self.to_json_pretty_indent(2) }
     /// JSON.stringify(v, null, width)
-    pub fn to_json_pretty_indent(&self, width: usize) -> String { let mut s = String::new(); write_pretty(&mut s, self, 0, width); s }
+    pub fn to_json_pretty_indent(&self, width: usize) -> String {
+        let indent = " ".repeat(width);
+        write_with(self, JsFormatter(serde_json::ser::PrettyFormatter::with_indent(indent.as_bytes())))
+    }
 }
 
 impl std::fmt::Display for Value {
@@ -217,70 +219,80 @@ pub fn fmt_number(n: f64) -> String {
     s
 }
 
-pub fn write_string(out: &mut String, s: &str) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => { let _ = write!(out, "\\u{:04x}", c as u32); }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+/// Appends `s` as a JSON string literal.
+pub fn write_string(out: &mut String, s: &str) { out.push_str(&serde_json::to_string(s).expect("strings always serialize")); }
+
+fn write_with<F: serde_json::ser::Formatter>(v: &Value, f: F) -> String {
+    let mut buf = Vec::new();
+    serde::Serialize::serialize(v, &mut serde_json::Serializer::with_formatter(&mut buf, f)).expect("values always serialize");
+    String::from_utf8(buf).expect("serde_json writes UTF-8")
 }
 
-fn write_value(out: &mut String, v: &Value) {
-    match v {
-        Value::Null => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => out.push_str(&fmt_number(*n)),
-        Value::String(s) => write_string(out, s),
-        Value::Array(a) => {
-            out.push('[');
-            for (i, x) in a.iter().enumerate() { if i > 0 { out.push(','); } write_value(out, x); }
-            out.push(']');
-        }
-        Value::Object(m) => {
-            out.push('{');
-            for (i, (k, x)) in m.iter().enumerate() {
-                if i > 0 { out.push(','); }
-                write_string(out, k);
-                out.push(':');
-                write_value(out, x);
+/// serde_json's layout with JavaScript's numbers (`1e+21`, `0.000001`, `-0` as `0`).
+struct JsFormatter<F>(F);
+
+macro_rules! delegate {
+    ($($name:ident $(($arg:ident: $t:ty))?),* $(,)?) => {$(
+        fn $name<W: ?Sized + std::io::Write>(&mut self, w: &mut W $(, $arg: $t)?) -> std::io::Result<()> { self.0.$name(w $(, $arg)?) }
+    )*};
+}
+
+impl<F: serde_json::ser::Formatter> serde_json::ser::Formatter for JsFormatter<F> {
+    fn write_f64<W: ?Sized + std::io::Write>(&mut self, w: &mut W, n: f64) -> std::io::Result<()> { w.write_all(fmt_number(n).as_bytes()) }
+    delegate!(begin_array, end_array, begin_array_value(first: bool), end_array_value,
+        begin_object, end_object, begin_object_key(first: bool), end_object_key, begin_object_value, end_object_value);
+}
+
+impl serde::Serialize for Value {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{SerializeMap, SerializeSeq};
+        match self {
+            Value::Null => s.serialize_unit(),
+            Value::Bool(b) => s.serialize_bool(*b),
+            Value::Number(n) => s.serialize_f64(*n),
+            Value::String(x) => s.serialize_str(x),
+            Value::Array(a) => {
+                let mut seq = s.serialize_seq(Some(a.len()))?;
+                for x in a { seq.serialize_element(x)?; }
+                seq.end()
             }
-            out.push('}');
+            Value::Object(m) => {
+                let mut map = s.serialize_map(Some(m.len()))?;
+                for (k, x) in m.iter() { map.serialize_entry(k, x)?; }
+                map.end()
+            }
         }
     }
 }
 
-fn write_pretty(out: &mut String, v: &Value, ind: usize, w: usize) {
-    let pad = |out: &mut String, n: usize| for _ in 0..n * w { out.push(' '); };
-    match v {
-        Value::Array(a) if !a.is_empty() => {
-            out.push_str("[\n");
-            for (i, x) in a.iter().enumerate() {
-                pad(out, ind + 1); write_pretty(out, x, ind + 1, w);
-                if i + 1 < a.len() { out.push(','); }
-                out.push('\n');
+impl<'de> serde::Deserialize<'de> for Value {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Value;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("JSON") }
+            fn visit_unit<E>(self) -> Result<Value, E> { Ok(Value::Null) }
+            fn visit_none<E>(self) -> Result<Value, E> { Ok(Value::Null) }
+            fn visit_some<D: serde::Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> { serde::Deserialize::deserialize(d) }
+            fn visit_bool<E>(self, b: bool) -> Result<Value, E> { Ok(Value::Bool(b)) }
+            fn visit_i64<E>(self, n: i64) -> Result<Value, E> { Ok(Value::Number(n as f64)) }
+            fn visit_u64<E>(self, n: u64) -> Result<Value, E> { Ok(Value::Number(n as f64)) }
+            fn visit_f64<E>(self, n: f64) -> Result<Value, E> { Ok(Value::Number(n)) }
+            fn visit_str<E>(self, x: &str) -> Result<Value, E> { Ok(Value::String(x.to_string())) }
+            fn visit_string<E>(self, x: String) -> Result<Value, E> { Ok(Value::String(x)) }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
+                let mut v = Vec::with_capacity(a.size_hint().unwrap_or(0));
+                while let Some(x) = a.next_element()? { v.push(x); }
+                Ok(Value::Array(v))
             }
-            pad(out, ind); out.push(']');
-        }
-        Value::Object(m) if !m.is_empty() => {
-            out.push_str("{\n");
-            for (i, (k, x)) in m.iter().enumerate() {
-                pad(out, ind + 1); write_string(out, k); out.push_str(": "); write_pretty(out, x, ind + 1, w);
-                if i + 1 < m.len() { out.push(','); }
-                out.push('\n');
+            /// Repeated keys behave like `JSON.parse`: the last value wins, at the first key's place.
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
+                let mut m = Map::new();
+                while let Some((k, v)) = a.next_entry::<String, Value>()? { m.insert(k, v); }
+                Ok(Value::Object(m))
             }
-            pad(out, ind); out.push('}');
         }
-        _ => write_value(out, v),
+        d.deserialize_any(V)
     }
 }
 
@@ -291,138 +303,7 @@ pub struct ParseError(pub String);
 impl std::fmt::Display for ParseError { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) } }
 impl std::error::Error for ParseError {}
 
-pub fn parse(s: &str) -> Result<Value, ParseError> {
-    let mut p = Parser { b: s.as_bytes(), i: 0, s, depth: 0 };
-    p.ws();
-    let v = p.value()?;
-    p.ws();
-    if p.i != p.b.len() { return Err(p.err("Unexpected non-whitespace character after JSON")); }
-    Ok(v)
-}
-
-struct Parser<'a> { b: &'a [u8], i: usize, s: &'a str, depth: usize }
-
-impl<'a> Parser<'a> {
-    fn err(&self, m: &str) -> ParseError { ParseError(format!("{} at position {}", m, self.i)) }
-    fn ws(&mut self) { while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') { self.i += 1; } }
-    fn value(&mut self) -> Result<Value, ParseError> {
-        if self.i >= self.b.len() { return Err(self.err("Unexpected end of JSON input")); }
-        match self.b[self.i] {
-            b'{' => self.object(),
-            b'[' => self.array(),
-            b'"' => Ok(Value::String(self.string()?)),
-            b't' => self.lit("true", Value::Bool(true)),
-            b'f' => self.lit("false", Value::Bool(false)),
-            b'n' => self.lit("null", Value::Null),
-            b'-' | b'0'..=b'9' => self.number(),
-            _ => Err(self.err("Unexpected token")),
-        }
-    }
-    fn lit(&mut self, w: &str, v: Value) -> Result<Value, ParseError> {
-        if self.b[self.i..].starts_with(w.as_bytes()) { self.i += w.len(); Ok(v) } else { Err(self.err("Unexpected token")) }
-    }
-    fn number(&mut self) -> Result<Value, ParseError> {
-        let st = self.i;
-        if self.b[self.i] == b'-' { self.i += 1; }
-        let d0 = self.i;
-        while self.i < self.b.len() && self.b[self.i].is_ascii_digit() { self.i += 1; }
-        if self.i == d0 || (self.b[d0] == b'0' && self.i - d0 > 1) { return Err(self.err("Bad number")); }
-        if self.i < self.b.len() && self.b[self.i] == b'.' {
-            self.i += 1; let f0 = self.i;
-            while self.i < self.b.len() && self.b[self.i].is_ascii_digit() { self.i += 1; }
-            if self.i == f0 { return Err(self.err("Bad number")); }
-        }
-        if self.i < self.b.len() && (self.b[self.i] == b'e' || self.b[self.i] == b'E') {
-            self.i += 1;
-            if self.i < self.b.len() && (self.b[self.i] == b'+' || self.b[self.i] == b'-') { self.i += 1; }
-            let e0 = self.i;
-            while self.i < self.b.len() && self.b[self.i].is_ascii_digit() { self.i += 1; }
-            if self.i == e0 { return Err(self.err("Bad number")); }
-        }
-        self.s[st..self.i].parse::<f64>().map(Value::Number).map_err(|_| self.err("Bad number"))
-    }
-    fn hex4(&mut self) -> Result<u32, ParseError> {
-        if self.i + 4 > self.b.len() { return Err(self.err("Bad unicode escape")); }
-        let h = std::str::from_utf8(&self.b[self.i..self.i + 4]).map_err(|_| self.err("Bad unicode escape"))?;
-        let v = u32::from_str_radix(h, 16).map_err(|_| self.err("Bad unicode escape"))?;
-        self.i += 4;
-        Ok(v)
-    }
-    fn string(&mut self) -> Result<String, ParseError> {
-        self.i += 1;
-        let mut out = String::new();
-        loop {
-            let st = self.i;
-            while self.i < self.b.len() && self.b[self.i] != b'"' && self.b[self.i] != b'\\' && self.b[self.i] >= 0x20 { self.i += 1; }
-            out.push_str(&self.s[st..self.i]);
-            if self.i >= self.b.len() { return Err(self.err("Unterminated string in JSON")); }
-            match self.b[self.i] {
-                b'"' => { self.i += 1; return Ok(out); }
-                b'\\' => {
-                    self.i += 1;
-                    if self.i >= self.b.len() { return Err(self.err("Bad escape")); }
-                    let c = self.b[self.i]; self.i += 1;
-                    match c {
-                        b'"' => out.push('"'), b'\\' => out.push('\\'), b'/' => out.push('/'),
-                        b'b' => out.push('\u{8}'), b'f' => out.push('\u{c}'), b'n' => out.push('\n'),
-                        b'r' => out.push('\r'), b't' => out.push('\t'),
-                        b'u' => {
-                            let mut cp = self.hex4()?;
-                            if (0xD800..0xDC00).contains(&cp) {
-                                if self.b[self.i..].starts_with(b"\\u") {
-                                    let save = self.i;
-                                    self.i += 2;
-                                    let lo = self.hex4()?;
-                                    if (0xDC00..0xE000).contains(&lo) { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); }
-                                    else { self.i = save; cp = 0xFFFD; }
-                                } else { cp = 0xFFFD; }
-                            } else if (0xDC00..0xE000).contains(&cp) { cp = 0xFFFD; }
-                            out.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
-                        }
-                        _ => return Err(self.err("Bad escaped character in JSON")),
-                    }
-                }
-                _ => return Err(self.err("Bad control character in string literal in JSON")),
-            }
-        }
-    }
-    fn array(&mut self) -> Result<Value, ParseError> {
-        self.depth += 1;
-        if self.depth > 2000 { return Err(self.err("Too deeply nested")); }
-        self.i += 1; self.ws();
-        let mut a = Vec::new();
-        if self.i < self.b.len() && self.b[self.i] == b']' { self.i += 1; self.depth -= 1; return Ok(Value::Array(a)); }
-        loop {
-            self.ws(); a.push(self.value()?); self.ws();
-            if self.i >= self.b.len() { return Err(self.err("Unexpected end of JSON input")); }
-            match self.b[self.i] { b',' => self.i += 1, b']' => { self.i += 1; break; } _ => return Err(self.err("Expected ',' or ']'")) }
-        }
-        self.depth -= 1;
-        Ok(Value::Array(a))
-    }
-    fn object(&mut self) -> Result<Value, ParseError> {
-        self.depth += 1;
-        if self.depth > 2000 { return Err(self.err("Too deeply nested")); }
-        self.i += 1; self.ws();
-        let mut m = Map::new();
-        if self.i < self.b.len() && self.b[self.i] == b'}' { self.i += 1; self.depth -= 1; return Ok(Value::Object(m)); }
-        loop {
-            self.ws();
-            if self.i >= self.b.len() || self.b[self.i] != b'"' { return Err(self.err("Expected property name")); }
-            let k = self.string()?;
-            self.ws();
-            if self.i >= self.b.len() || self.b[self.i] != b':' { return Err(self.err("Expected ':'")); }
-            self.i += 1; self.ws();
-            let v = self.value()?;
-            m.insert(k, v);
-            self.ws();
-            if self.i >= self.b.len() { return Err(self.err("Unexpected end of JSON input")); }
-            match self.b[self.i] { b',' => self.i += 1, b'}' => { self.i += 1; break; } _ => return Err(self.err("Expected ',' or '}'")) }
-        }
-        self.depth -= 1;
-        Ok(Value::Object(m))
-    }
-}
+pub fn parse(s: &str) -> Result<Value, ParseError> { serde_json::from_str(s).map_err(|e| ParseError(e.to_string())) }
 
 #[cfg(test)]
 mod tests {
@@ -441,5 +322,14 @@ mod tests {
         assert_eq!(parse(r#""😀""#).unwrap().as_str(), Some("😀"));
         assert!(parse("{").is_err());
         assert!(parse("[1,]").is_err());
+        assert!(parse("1 2").is_err());
+        assert_eq!(parse(r#"{"a":1,"b":2,"a":3}"#).unwrap().to_json(), r#"{"a":3,"b":2}"#);
+        assert_eq!(parse("[18446744073709551616,-0,1e-7]").unwrap().to_json(), "[18446744073709552000,0,1e-7]");
+    }
+    #[test]
+    fn pretty_like_js() {
+        let v = parse(r#"{"a":[],"b":{},"c":[1,{"d":0.000001}]}"#).unwrap();
+        assert_eq!(v.to_json_pretty(), "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    1,\n    {\n      \"d\": 0.000001\n    }\n  ]\n}");
+        assert_eq!(obj! { "x" => 1e21 }.to_json_pretty_indent(1), "{\n \"x\": 1e+21\n}");
     }
 }
