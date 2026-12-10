@@ -75,6 +75,20 @@ enum Theme {
     /// "!" shell mode (composer, command bubbles).
     static let shell = Color(palette: LeashPalette.shell)
 
+    private static let agentClaude = Color(palette: LeashPalette.agentClaude)
+    private static let agentCodex = Color(palette: LeashPalette.agentCodex)
+    private static let agentAgy = Color(palette: LeashPalette.agentAgy)
+
+    /// An agent's own tint (Team accents only; see LeashPalette): the accent for an agent without one.
+    static func agentTint(for id: String) -> Color {
+        switch id {
+        case "claude": agentClaude
+        case "codex": agentCodex
+        case "agy": agentAgy
+        default: accent
+        }
+    }
+
     #if os(macOS)
     // MARK: Crisp Mac surfaces
     /// The chat's canvas: plain white / deep neutral, no gradient behind the text.
