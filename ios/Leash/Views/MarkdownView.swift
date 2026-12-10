@@ -77,7 +77,13 @@ struct MarkdownView: View {
                 i += 1
                 var rows: [[String]] = []
                 while i < lines.count, lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("|") {
-                    if streaming && i == lines.count - 1 { i += 1; break }   // half-typed row: shown once complete
+                    if streaming && i == lines.count - 1 {
+                        // half-typed: shown once its newline arrives, or once it is closed with all its cells (an
+                        // answer that ends on its table has no newline after the last row)
+                        let t = lines[i].trimmingCharacters(in: .whitespaces)
+                        let closed = t.count > 1 && t.hasSuffix("|") && !t.hasSuffix("\\|") && tableCells(t).count >= header.count
+                        if !closed { i += 1; break }
+                    }
                     rows.append(tableCells(lines[i]))
                     i += 1
                 }

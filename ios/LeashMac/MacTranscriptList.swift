@@ -791,6 +791,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     // (and shift-wheel) are left alone.
     private var wheelMonitor: Any?
     private var wheelToTranscript = false
+    private static let legacyScroller = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
 
     private func installWheelRouting() {
         guard wheelMonitor == nil else { return }
@@ -822,8 +823,10 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         guard var view = content.hitTest(point) else { return false }
         while view !== scroll {
             if view is WKWebView { return false }   // the embed decides itself (EmbedHostWebView)
+            // taller than its clip by more than a sideways scroller ("Show scroll bars: Always" takes its height
+            // out of the clip of a wide table)
             if let other = view as? NSScrollView, let doc = other.documentView,
-               doc.frame.height > other.contentView.bounds.height + 1 { return false }
+               doc.frame.height > other.contentView.bounds.height + Self.legacyScroller + 1 { return false }
             guard let parent = view.superview else { return false }   // not inside the transcript (composer, sidebar)
             view = parent
         }
