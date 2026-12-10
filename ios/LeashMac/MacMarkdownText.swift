@@ -19,8 +19,6 @@ struct MacMarkdownText: NSViewRepresentable, Equatable {
     /// Reading size (the Mac's text zoom).
     let size: CGFloat
 
-    static func == (a: MacMarkdownText, b: MacMarkdownText) -> Bool { a.items == b.items && a.size == b.size }
-
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> MarkdownTextView {

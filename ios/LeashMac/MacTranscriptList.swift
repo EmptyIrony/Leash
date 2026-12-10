@@ -83,8 +83,8 @@ final class TranscriptScrollView: NSScrollView {
 }
 
 /// The transcript's table. NSTableView may refuse first responder to views inside a cell other than its own controls
-/// (validateProposedFirstResponder); rows are never selected here, so any view in a row may take focus, such as an
-/// answer's text runs (MarkdownTextView), which need it to keep a selection and take Copy.
+/// (validateProposedFirstResponder); rows are never selected here, so any view in a row may take focus. An answer's
+/// text runs (MarkdownTextView) may need it to keep a selection and take Copy.
 final class TranscriptTableView: NSTableView {
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
 }
