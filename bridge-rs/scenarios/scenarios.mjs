@@ -45,6 +45,9 @@ export const scenarios = [
   },
   {
     name: 'cancel and queue',
+    // the mock's "stubborn" turn lasts 300 ms, as long as the board waits before it shows a turn: whether the board
+    // goes out at all is a race on a slow machine, in either bridge (the team scenario covers the board)
+    ignore: ['team'],
     steps: [
       ['new session', c => newSession(c)],
       ['slow, then a queued prompt', async c => {
