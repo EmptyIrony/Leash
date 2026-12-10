@@ -257,14 +257,14 @@ fn a_mac_someone_is_at_alerts_itself_locked_the_phone_gets_bark() {
     let mac = client(rt::now_ms(), false, true);
     let r = rig(obj! {}, vec![mac.clone()], 200);
     r.end_turn("end_turn", 1000);
-    rt::sleep_ms(5);
+    rt::sleep_ms(SLACK);   // the notifier looks at a turn end on a timer of its own: let it see the Mac on screen first
     mac.set_prop("background", true); mac.set_prop("lastSeen", 0);   // another app in front, someone still at the Mac
     rt::sleep_ms(AWAY + SLACK);
     assert!(r.sent().is_empty(), "it was on screen: seen");
     let mac2 = client(rt::now_ms(), false, true);
     let r2 = rig(obj! {}, vec![mac2.clone()], 200);
     r2.end_turn("end_turn", 1000);
-    rt::sleep_ms(5);
+    rt::sleep_ms(SLACK);
     mac2.set_prop("background", true); mac2.set_prop("lastSeen", 0); mac2.set_prop("desk", false);   // locked right after
     rt::sleep_ms(AWAY + SLACK);
     assert_eq!(r2.sent().len(), 1, "locked within the wait: the phone gets it");
