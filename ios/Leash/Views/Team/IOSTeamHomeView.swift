@@ -31,6 +31,7 @@ struct IOSTeamHomeView: View {
     @State private var scheduleEditor: TeamScheduleEditor?
     @State private var showStanding = false
     @State private var roleFor: TeamMember?
+    @State private var approvalFolder: IOSTeamApprovalFolderRequest?
     /// A thread whose holder is still at work, waiting for "Mark as Done Anyway".
     @State private var confirmDone: TeamThread?
     @State private var undo: IOSTeamUndo?
@@ -39,10 +40,14 @@ struct IOSTeamHomeView: View {
     @State private var menuError: String?
     private var team: TeamModel { .shared }
 
+    private var boardReady: Bool { model.teamSupported || team.forcesSample }
+
     var body: some View {
         let b = team.board
         content(b)
-            .safeAreaBar(edge: .top, spacing: 0) { segmentPicker }
+            .safeAreaBar(edge: .top, spacing: 0) {
+                if boardReady { segmentPicker }
+            }
             .overlay(alignment: .bottom) { undoPill }
             .navigationTitle("Team")
             .navigationSubtitle(summary(b))
@@ -67,6 +72,11 @@ struct IOSTeamHomeView: View {
             .sheet(item: $scheduleEditor) { e in IOSTeamScheduleSheet(editor: e, members: b.members) }
             .sheet(isPresented: $showStanding) { IOSTeamStandingSheet(members: b.members, standing: b.standing) }
             .sheet(item: $roleFor) { m in IOSTeamRoleSheet(member: m) }
+            .sheet(item: $approvalFolder) { req in
+                IOSTeamRemoteFolderSheet(member: req.member, confirmTitle: "Approve") { folder in
+                    try await team.approve(req.threadID, to: req.overrideTarget, folder: folder)
+                }
+            }
             .confirmationDialog(Text("\(b.name(confirmDone?.holder)) is still working on it"),
                                 isPresented: Binding(get: { confirmDone != nil }, set: { if !$0 { confirmDone = nil } }),
                                 titleVisibility: .visible, presenting: confirmDone) { t in
@@ -102,9 +112,10 @@ struct IOSTeamHomeView: View {
         case .board:
             boardList(b)
         case .schedules:
-            IOSTeamSchedulesList(board: b, search: search, filterAgent: filterAgent, edit: { scheduleEditor = $0 }, openThread: openThread)
+            IOSTeamSchedulesList(board: b, search: search, edit: { scheduleEditor = $0 }, openThread: openThread)
                 .scrollContentBackground(.hidden)
                 .background { SpaceBackground() }
+                .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         case .done:
             doneList(b)
         }
@@ -208,11 +219,21 @@ struct IOSTeamHomeView: View {
         let items = orderedThreads(b)
         let showNeedsYou = b.needsYouCount > 0 && search.isEmpty
         return List {
+            if !team.isSample, case .failed(let msg) = model.connection {
+                Label(msg, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.danger)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .iosTeamCard()
+                    .cardRow()
+            }
             if !b.members.isEmpty && search.isEmpty {
                 pulseStrip(b)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
+                    .buttonStyle(.borderless)
             }
             if showNeedsYou {
                 needsYouHeader(b)
@@ -223,7 +244,8 @@ struct IOSTeamHomeView: View {
                             .cardRow()
                     }
                     ForEach(b.approvals) { t in
-                        IOSTeamApprovalCard(thread: t, board: b, openThread: { openThread(t.id) })
+                        IOSTeamApprovalCard(thread: t, board: b, openThread: { openThread(t.id) },
+                                            requestRemoteFolder: { approvalFolder = $0 })
                             .cardRow()
                     }
                     ForEach(b.stopped) { t in
@@ -459,7 +481,7 @@ struct IOSTeamHomeView: View {
     // MARK: Done
 
     private func doneList(_ b: TeamBoard) -> some View {
-        let done = b.done.filter { matches($0, b) && (filterAgent == nil || $0.participants.contains(filterAgent ?? "")) }
+        let done = b.done.filter { matches($0, b) }
         return List {
             ForEach(done) { t in
                 doneRow(t, b)
@@ -482,6 +504,7 @@ struct IOSTeamHomeView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background { SpaceBackground() }
+        .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         .overlay {
             if !search.isEmpty && done.isEmpty { ContentUnavailableView.search(text: search) }
         }
@@ -607,11 +630,13 @@ struct IOSTeamHomeView: View {
 }
 
 private extension View {
-    /// A full-width card row in the board's plain list: no separator, the space background through it.
+    /// A full-width card row in the board's plain list: no separator, the space background through it, and borderless
+    /// button style so List never hoists inner buttons or DisclosureGroups to a cell-wide tap action.
     func cardRow() -> some View {
         listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
+            .buttonStyle(.borderless)
     }
 }
 #endif

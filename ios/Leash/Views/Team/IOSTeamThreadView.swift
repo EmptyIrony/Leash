@@ -333,7 +333,8 @@ struct IOSTeamThreadView: View {
         .scrollDismissesKeyboard(.interactively)
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         .onScrollGeometryChange(for: Bool.self) { g in
-            g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 48
+            // contentOffset is UIKit's (−top inset at the top) and containerSize excludes both insets (as ChatView)
+            g.contentOffset.y + g.contentInsets.top + g.containerSize.height >= g.contentSize.height - 48
         } action: { _, atEnd in
             if pinned != atEnd { pinned = atEnd }
         }

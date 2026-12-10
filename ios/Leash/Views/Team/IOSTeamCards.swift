@@ -542,6 +542,14 @@ struct IOSTeamAttentionSurface: ViewModifier {
     }
 }
 
+/// A remote-folder prompt hoisted out of a List row (IOSTeamHomeView) so List recycling never dismisses its sheet.
+struct IOSTeamApprovalFolderRequest: Identifiable, Hashable {
+    let threadID: String
+    let member: TeamMember
+    let overrideTarget: String?
+    var id: String { threadID + "|" + member.id }
+}
+
 /// A hand-over an agent asked for that waits for you: Approve (to the agent it named), Keep (the agent that asked
 /// keeps it and waits for you), or hand it to someone else. The handoff note can be read first. An agent on another
 /// computer whose folder is not known yet asks for it in a sheet.
@@ -550,6 +558,8 @@ struct IOSTeamApprovalCard: View {
     let board: TeamBoard
     var openThread: (() -> Void)? = nil
     var docked = false
+    /// When presented inside a List row, the parent hosts the remote-folder sheet so row recycling cannot drop it.
+    var requestRemoteFolder: ((IOSTeamApprovalFolderRequest) -> Void)? = nil
 
     @State private var busy = false
     @State private var error: String?
@@ -614,31 +624,19 @@ struct IOSTeamApprovalCard: View {
                         .foregroundStyle(Theme.danger)
                         .transition(Motion.reveal)
                 }
-                HStack(spacing: 8) {
-                    Button { run { try await team.decline(thread.id) } } label: {
-                        Text("Keep").lineLimit(1).frame(maxWidth: .infinity)
+                // side by side when they fit, stacked (prominent first) at large text sizes, as PendingCard
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        keepButton
+                        approveButton(a)
+                        otherMenu(a)
                     }
-                    .buttonStyle(.glass)
-                    Button { approve(a.to) } label: {
-                        HStack(spacing: 6) {
-                            if busy { ProgressView().controlSize(.small).tint(.white) }
-                            Text("Approve").bold().lineLimit(1)
+                    VStack(spacing: 8) {
+                        approveButton(a)
+                        HStack(spacing: 8) {
+                            keepButton
+                            otherMenu(a)
                         }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.glassProminent)
-                    let others = board.members.filter { $0.id != a.to }
-                    if !others.isEmpty {
-                        Menu {
-                            ForEach(others) { m in
-                                Button("Hand to \(m.name) Instead") { approve(m.id) }
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .frame(width: 22, height: 22)
-                        }
-                        .buttonStyle(.glass)
-                        .accessibilityLabel("More")
                     }
                 }
                 .controlSize(.large)
@@ -665,6 +663,40 @@ struct IOSTeamApprovalCard: View {
         }
     }
 
+    private var keepButton: some View {
+        Button { run { try await team.decline(thread.id) } } label: {
+            Text("Keep").lineLimit(1).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.glass)
+    }
+
+    private func approveButton(_ a: TeamApproval) -> some View {
+        Button { approve(a.to) } label: {
+            HStack(spacing: 6) {
+                if busy { ProgressView().controlSize(.small).tint(.white) }
+                Text("Approve").bold().lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.glassProminent)
+    }
+
+    @ViewBuilder private func otherMenu(_ a: TeamApproval) -> some View {
+        let others = board.members.filter { $0.id != a.to }
+        if !others.isEmpty {
+            Menu {
+                ForEach(others) { m in
+                    Button("Hand to \(m.name) Instead") { approve(m.id) }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.glass)
+            .accessibilityLabel("More")
+        }
+    }
+
     private func approve(_ agent: String) {
         let other = agent == thread.approval?.to ? nil : agent
         run {
@@ -672,7 +704,13 @@ struct IOSTeamApprovalCard: View {
                 try await team.approve(thread.id, to: other)
                 Haptics.success()
             } catch let e as BridgeError where e.code == BridgeError.needsFolder {
-                folderFor = board.member(agent)
+                if let member = board.member(agent) {
+                    if let requestRemoteFolder {
+                        requestRemoteFolder(IOSTeamApprovalFolderRequest(threadID: thread.id, member: member, overrideTarget: other))
+                    } else {
+                        folderFor = member
+                    }
+                }
             }
         }
     }

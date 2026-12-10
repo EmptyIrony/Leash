@@ -8,7 +8,6 @@ import SwiftUI
 struct IOSTeamSchedulesList: View {
     let board: TeamBoard
     let search: String
-    let filterAgent: String?
     var edit: (TeamScheduleEditor) -> Void
     var openThread: (String) -> Void
 
@@ -21,10 +20,6 @@ struct IOSTeamSchedulesList: View {
             || board.name(s.agent).localizedCaseInsensitiveContains(search)
     }
 
-    private var members: [TeamMember] {
-        board.members.filter { filterAgent == nil || $0.id == filterAgent }
-    }
-
     var body: some View {
         let shown = board.schedules.filter(matches)
         List {
@@ -34,13 +29,13 @@ struct IOSTeamSchedulesList: View {
                 } description: {
                     Text("A schedule starts a thread with an agent at a time of day, such as a review every morning.")
                 } actions: {
-                    Button("New Schedule") { edit(.new(agent: filterAgent)) }
+                    Button("New Schedule") { edit(.new(agent: nil)) }
                         .buttonStyle(.glassProminent)
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } else {
-                ForEach(members) { m in
+                ForEach(board.members) { m in
                     let mine = shown.filter { $0.agent == m.id }.sorted { ($0.hour, $0.minute, $0.title) < ($1.hour, $1.minute, $1.title) }
                     if !mine.isEmpty || search.isEmpty {
                         Section {
@@ -292,6 +287,13 @@ struct IOSTeamScheduleSheet: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .onAppear(perform: load)
+        .onChange(of: agent) { old, a in
+            if loaded, !old.isEmpty, existing == nil { folder = defaultFolder(a) }
+        }
+    }
+
+    private func defaultFolder(_ a: String) -> String {
+        model.sessions.first { $0.agent == a && !$0.cwd.isEmpty }?.cwd ?? members.first { $0.id == a }?.home ?? ""
     }
 
     private var titlePrompt: Text {
@@ -306,12 +308,14 @@ struct IOSTeamScheduleSheet: View {
         switch editor {
         case .new(let a):
             agent = a ?? members.first?.id ?? ""
-            folder = model.sessions.first { $0.agent == agent && !$0.cwd.isEmpty }?.cwd ?? members.first { $0.id == agent }?.home ?? ""
+            folder = defaultFolder(agent)
             time = Calendar.current.date(bySettingHour: 8, minute: 30, second: 0, of: Date()) ?? Date()
         case .edit(let s):
             agent = s.agent
             folder = s.folder
-            title = s.title
+            // a title the bridge made from the message's first line shows as the prompt, not as text
+            let autoTitle = String(s.text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(60)) } ?? "")
+            title = s.title == autoTitle ? "" : s.title
             text = s.text
             enabled = s.enabled
             rule = s.repeatRule
