@@ -1,5 +1,5 @@
 //! The real binary, end to end: `leash-bridge serve` with the Node bridge's mock agent, a phone over a WebSocket,
-//! then SIGTERM. Also doctor and pair against the same config.
+//! then SIGTERM (on Unix). Also doctor and pair against the same config.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -14,8 +14,10 @@ fn home(tag: &str) -> String {
     let h = std::env::temp_dir().join(format!("leash-cli-{}-{}", tag, std::process::id())).to_string_lossy().into_owned();
     let _ = std::fs::remove_dir_all(&h);
     std::fs::create_dir_all(format!("{}/.leash", h)).unwrap();
-    let cfg = format!(r#"{{"token":"sekrit","port":8787,"bind":"127.0.0.1","agents":[{{"id":"mock","label":"Mock","command":"{}","args":["{}"]}}]}}"#, node(), mock());
-    std::fs::write(format!("{}/.leash/config.json", h), cfg).unwrap();
+    // serde_json escapes the paths: on Windows they hold backslashes
+    let cfg = serde_json::json!({"token": "sekrit", "port": 8787, "bind": "127.0.0.1",
+        "agents": [{"id": "mock", "label": "Mock", "command": node(), "args": [mock()]}]});
+    std::fs::write(format!("{}/.leash/config.json", h), cfg.to_string()).unwrap();
     h
 }
 fn cmd(h: &str, args: &[&str]) -> Command {
@@ -68,7 +70,7 @@ fn serve_takes_a_phone_and_stops_on_sigterm() {
     // the agent starts in the background: ask until it is up
     let mut r = String::new();
     for i in 1..100 {
-        ws_send(&mut s, &format!(r#"{{"op":"call","id":{},"method":"session/new","params":{{"cwd":"/tmp","agentId":"mock"}}}}"#, 100 + i));
+        ws_send(&mut s, &serde_json::json!({"op": "call", "id": 100 + i, "method": "session/new", "params": {"cwd": h, "agentId": "mock"}}).to_string());
         r = ws_text_until(&mut s, &format!(r#""id":{}"#, 100 + i));
         if !r.contains("not ready") { break; }
         std::thread::sleep(Duration::from_millis(100));
@@ -78,11 +80,18 @@ fn serve_takes_a_phone_and_stops_on_sigterm() {
     ws_text_until(&mut s, r#""op":"update""#);
     assert!(ws_text_until(&mut s, r#""id":2"#).contains("end_turn"));
     // SIGTERM: a clean shutdown
-    unsafe extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
-    unsafe { kill(child.0.id() as i32, 15); }
-    let rest: Vec<String> = lines.map_while(Result::ok).collect();
-    assert!(rest.iter().any(|l| l.contains("shutting down")), "{:?}", rest);
-    assert!(child.0.wait().unwrap().success());
+    #[cfg(unix)]
+    {
+        unsafe extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
+        unsafe { kill(child.0.id() as i32, 15); }
+        let rest: Vec<String> = lines.map_while(Result::ok).collect();
+        assert!(rest.iter().any(|l| l.contains("shutting down")), "{:?}", rest);
+        assert!(child.0.wait().unwrap().success());
+    }
+    // Windows has no SIGTERM to send another process (Ctrl+C reaches only a shared console), so the clean
+    // shutdown is checked on Unix alone; here the bridge is just stopped
+    #[cfg(not(unix))]
+    { drop(lines); let _ = child.0.kill(); let _ = child.0.wait(); }
     let _ = std::fs::remove_dir_all(&h);
 }
 
