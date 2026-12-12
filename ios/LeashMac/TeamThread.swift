@@ -829,32 +829,29 @@ struct TeamThreadView: View {
     }
 
     private var attachmentStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Array(images.enumerated()), id: \.offset) { i, d in
-                    if let img = PlatformImage(data: d) {
-                        Image(platformImage: img).resizable().scaledToFill().frame(width: 48, height: 48)
-                            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
-                            .overlay(alignment: .topTrailing) {
-                                Button { images.remove(at: i) } label: {
-                                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color.white, Color.black.opacity(0.6))
-                                }
-                                .buttonStyle(.plain)
-                                .offset(x: 4, y: -4)
-                                .disabled(uploading)
-                                .accessibilityLabel("Remove photo")
+        MacAttachmentFlow {
+            ForEach(Array(images.enumerated()), id: \.offset) { i, d in
+                if let img = PlatformImage(data: d) {
+                    Image(platformImage: img).resizable().scaledToFill().frame(width: 48, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
+                        .overlay(alignment: .topTrailing) {
+                            Button { images.remove(at: i) } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(Color.white, Color.black.opacity(0.6))
                             }
-                    }
-                }
-                ForEach(files) { f in
-                    ComposerFileChip(file: f, uploading: uploading) {
-                        files.removeAll { $0.id == f.id }
-                        composerError = nil
-                    }
+                            .buttonStyle(.plain)
+                            .offset(x: 4, y: -4)
+                            .disabled(uploading)
+                            .accessibilityLabel("Remove photo")
+                        }
                 }
             }
-            .padding(.top, 6).padding(.horizontal, 8)
+            ForEach(files) { f in
+                ComposerFileChip(file: f, uploading: uploading) {
+                    files.removeAll { $0.id == f.id }
+                    composerError = nil
+                }
+            }
         }
     }
 
