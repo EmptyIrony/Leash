@@ -35,14 +35,57 @@ struct FileViewer: View {
         if embedded {
             viewer
         } else {
+            #if os(macOS)
+            macSheet
+            #else
             NavigationStack {
                 viewer.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             }
             .sheetDetents([.large])
+            #endif
         }
     }
 
-    private var viewer: some View {
+    #if os(macOS)
+    /// The Mac's sheets have their own header. A NavigationStack in one puts its title bar right above the content: in
+    /// the middle of the sheet over the small spinner, moving when the file or an error replaces it.
+    private var macSheet: some View {
+        VStack(spacing: 0) {
+            MacSheetHeader("\(name)", cancelShortcut: true, close: { dismiss() }) {
+                HStack(spacing: 4) {
+                    if isText { wrapButton.frame(width: 26, height: 26) }
+                    if fileURL != nil { shareButton.frame(width: 26, height: 26) }
+                }
+                .buttonStyle(.borderless)
+            } subtitle: {
+                Text(verbatim: parsed.path)
+            }
+            .lineLimit(1).truncationMode(.middle)
+            Divider().overlay(Theme.hairline)
+            pane
+        }
+        .background(Theme.bgBase)
+        .sheetDetents([.large])
+        .task { await load() }
+    }
+    #endif
+
+    private var wrapButton: some View {
+        Button { wrap.toggle() } label: { Image(systemName: wrap ? "text.alignleft" : "arrow.left.and.right.text.vertical") }
+            .accessibilityLabel(wrap ? Text("Don't wrap lines") : Text("Wrap lines"))
+    }
+
+    @ViewBuilder private var shareButton: some View {
+        if let fileURL {
+            ShareLink(item: fileURL) { Image(systemName: "square.and.arrow.up") }
+                .accessibilityLabel(Text("Share"))
+        } else {
+            Image(systemName: "square.and.arrow.up").foregroundStyle(.tertiary).accessibilityHidden(true)
+        }
+    }
+
+    /// The file, or why it can't be shown. Takes all the room there is in every state, so nothing around it moves.
+    private var pane: some View {
         Group {
             switch content {
             case .text(let text): textView(text)
@@ -63,26 +106,19 @@ struct FileViewer: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom) {
             if let note { Text(note).font(.caption).foregroundStyle(.secondary).padding(8).frame(maxWidth: .infinity) }
         }
+    }
+
+    private var viewer: some View {
+        pane
         .navigationTitle(name)
         .inlineNavigationTitle()
         .toolbar {
-            if isText {
-                ToolbarItem(placement: .trailingBar) {
-                    Button { wrap.toggle() } label: { Image(systemName: wrap ? "text.alignleft" : "arrow.left.and.right.text.vertical") }
-                        .accessibilityLabel(wrap ? Text("Don't wrap lines") : Text("Wrap lines"))
-                }
-            }
-            ToolbarItem(placement: .trailingBar) {
-                if let fileURL {
-                    ShareLink(item: fileURL) { Image(systemName: "square.and.arrow.up") }
-                        .accessibilityLabel(Text("Share"))
-                } else {
-                    Image(systemName: "square.and.arrow.up").foregroundStyle(.tertiary).accessibilityHidden(true)
-                }
-            }
+            if isText { ToolbarItem(placement: .trailingBar) { wrapButton } }
+            ToolbarItem(placement: .trailingBar) { shareButton }
         }
         .task { await load() }
     }

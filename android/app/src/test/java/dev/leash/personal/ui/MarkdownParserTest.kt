@@ -98,6 +98,8 @@ class MarkdownParserTest {
         assertNull(s[3].filePath)
         assertNull(s[5].filePath)
         assertNotNull(MarkdownImages.filePath("/tmp/a.json"))
+        assertNotNull(MarkdownImages.filePath("app/routes/\$id.tsx"))
+        for (s in listOf("%TEMP%\\godot48-repro\\out.log", "src\\a.cs", "%TEMP%/x.log", "\$HOME/x.log", "\${TMP}/x.log")) assertNull(s, MarkdownImages.filePath(s))
     }
 
     @Test fun localPaths() {
