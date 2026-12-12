@@ -37,19 +37,23 @@ enum MacLinkMenu {
         let textView = sequence(first: hit, next: { $0.superview }).first(where: { $0 is NSTextView }) as? NSTextView
         guard let raw = textView.flatMap({ linkedPath(in: $0, screen: screen) }) ?? accessibilityLink(at: screen, in: content).path
         else { return false }
-        guard let path = absolute(raw) else {
-            log.info("link \(raw, privacy: .private) is relative and no conversation folder is known")
+        guard let path = MacFinder.localPath(raw, sessionId: sessionId) else {
+            log.info("link \(raw, privacy: .private) is not on this Mac, or relative with no conversation folder known")
             return false
         }
         // the menu the click would have opened (the text's Copy, Services…), from the view that would have opened it
         let owner: NSView = textView ?? hit
         let menu = sequence(first: owner, next: { $0.superview }).lazy.compactMap { $0.menu(for: event) }.first ?? NSMenu()
-        let item = NSMenuItem(title: String(localized: "Show in Finder"), action: #selector(Target.reveal(_:)), keyEquivalent: "")
-        item.target = target
-        item.representedObject = path
-        item.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
-        menu.insertItem(item, at: 0)
-        if menu.items.count > 1 { menu.insertItem(.separator(), at: 1) }
+        let title = String(localized: "Show in Finder")
+        // a file's own menu (an attachment, a diff's header) has it already
+        if !menu.items.contains(where: { $0.title == title }) {
+            let item = NSMenuItem(title: title, action: #selector(Target.reveal(_:)), keyEquivalent: "")
+            item.target = target
+            item.representedObject = path
+            item.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+            menu.insertItem(item, at: 0)
+            if menu.items.count > 1 { menu.insertItem(.separator(), at: 1) }
+        }
         NSMenu.popUpContextMenu(menu, with: event, for: owner)
         return true
     }
@@ -159,24 +163,6 @@ enum MacLinkMenu {
         return w.isEmpty ? nil : w
     }
 
-    /// An absolute path on this Mac: "~" is the user's real home (not the sandbox container), a relative path is taken
-    /// from the conversation's folder, and a ":42" line suffix is dropped.
-    private static func absolute(_ raw: String) -> String? {
-        var p = raw
-        if let r = p.range(of: ":\\d+$", options: .regularExpression) { p = String(p[..<r.lowerBound]) }
-        if p == "~" || p.hasPrefix("~/") {
-            guard let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir else { return nil }
-            p = String(cString: dir) + p.dropFirst()
-        } else if !p.hasPrefix("/") {
-            let model = AppModel.shared
-            guard let sid = sessionId,
-                  let cwd = model.existingStore(sid)?.cwd ?? model.sessions.first(where: { $0.id == sid })?.cwd,
-                  !cwd.isEmpty else { return nil }
-            p = (cwd as NSString).appendingPathComponent(p)
-        }
-        return (p as NSString).standardizingPath
-    }
-
     // MARK: Diagnostics (temporary)
 
     private static func describe(_ e: NSAccessibilityProtocol, screen: NSPoint) -> String {
@@ -205,6 +191,7 @@ enum MacLinkMenu {
         lines.append("ax path=\(ax.path ?? "nil")")
         lines += ax.trail.map { "ax: " + $0 }
         lines.append("session=\(sessionId ?? "nil")")
+        lines.append("on this Mac=\(ax.path.flatMap { MacFinder.localPath($0, sessionId: sessionId) } ?? "nil")")
         let report = lines.joined(separator: "\n")
         log.notice("\(report, privacy: .public)")
         let menu = NSMenu()
@@ -222,14 +209,9 @@ enum MacLinkMenu {
     }
 
     @MainActor private final class Target: NSObject {
-        /// The file selected in a Finder window; a beep when it isn't on this Mac (the agent's host is another
-        /// computer) or Leash may not reach it.
         @objc func reveal(_ sender: NSMenuItem) {
             guard let path = sender.representedObject as? String else { return }
-            if !NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "") {
-                MacLinkMenu.log.info("Finder could not show \(path, privacy: .private)")
-                NSSound.beep()
-            }
+            MacFinder.reveal(path)
         }
 
         @objc func copy(_ sender: NSMenuItem) {

@@ -17,6 +17,17 @@ extension EnvironmentValues {
     @Entry var transcriptSession: String? = nil
 }
 
+extension View {
+    /// On the Mac, the right-click menu of a path on the agent's host: Show in Finder and Copy Path. None for nil.
+    @ViewBuilder func fileMenu(_ path: String?) -> some View {
+        #if os(macOS)
+        modifier(MacFileMenu(path: path))
+        #else
+        self
+        #endif
+    }
+}
+
 // MARK: - File references
 
 /// A file on the agent's host that a message refers to (an attachment, a link the agent wrote).
@@ -411,6 +422,9 @@ struct FileChip: View {
         .buttonStyle(.pressable)
         .contextMenu {
             Button { open = true } label: { Label("Open", systemImage: "eye") }
+            #if os(macOS)
+            ShowInFinderButton(path: ref.path, agent: agent, sessionId: session)
+            #endif
             Button { Platform.copy(ref.path) } label: { Label("Copy Path", systemImage: "doc.on.doc") }
         }
         .accessibilityLabel(Text("Attachment \(ref.name)"))
@@ -741,6 +755,10 @@ struct ImageTile: View {
     var maxWidth: CGFloat = 480
     var maxHeight: CGFloat = 320
     var cornerRadius: CGFloat = Theme.Radius.row
+    #if os(macOS)
+    @Environment(\.embedAgent) private var agent
+    @Environment(\.transcriptSession) private var session
+    #endif
     @State private var preview: URL?
     @State private var fileURL: URL?
 
@@ -760,6 +778,9 @@ struct ImageTile: View {
                 }
                 #if os(iOS)
                 Button { UIImageWriteToSavedPhotosAlbum(original, nil, nil, nil); Haptics.success() } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
+                #endif
+                #if os(macOS)
+                if let path { ShowInFinderButton(path: path, agent: agent, sessionId: session) }
                 #endif
                 if let path { Button { Platform.copy(path) } label: { Label("Copy Path", systemImage: "link") } }
             }

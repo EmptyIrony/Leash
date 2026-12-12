@@ -60,6 +60,7 @@ struct TeamThreadView: View {
                 VStack(spacing: 0) {
                     batonAndModeBar(t, board)
                     contentBody(t, board)
+                        .onChange(of: shownSession(t), initial: true) { _, sid in MacLinkMenu.sessionId = sid }
                 }
                 .toolbar {
                     if t.handoff != nil {
@@ -342,6 +343,12 @@ struct TeamThreadView: View {
     private func isWriting(_ t: TeamThread, _ p: String) -> Bool {
         if case .writing(let from, _)? = t.handoff { return from == p }
         return false
+    }
+
+    /// The conversation the files on screen belong to: the live one shown, else the holder's.
+    private func shownSession(_ t: TeamThread) -> String? {
+        if case .session(_, let sid) = mode { return sid }
+        return t.holder.flatMap { t.sessions[$0] }
     }
 
     // MARK: - Content Body (Timeline vs Embedded Live Chat)

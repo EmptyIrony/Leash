@@ -524,6 +524,7 @@ struct StepRow: View {
                     #if os(macOS)
                     Button { openFile(loc) } label: { Label(loc, systemImage: "doc").font(Theme.MacFont.meta).lineLimit(1).truncationMode(.head) }
                         .buttonStyle(.pressable(scale: 1)).foregroundStyle(Theme.accent)
+                        .fileMenu(loc)
                     #else
                     Button { openFile(loc) } label: { Label(loc, systemImage: "doc").font(.caption2).lineLimit(1).truncationMode(.head) }
                         .buttonStyle(.pressable(scale: 1)).foregroundStyle(Theme.accent)
@@ -543,6 +544,7 @@ private struct ReadDetail: View {
         let p = tool.locations.first ?? tool.commandPreview ?? tool.title
         VStack(alignment: .leading, spacing: 4) {
             Button { openFile(p) } label: { Text(p).font(Theme.monoSmall).lineLimit(1).truncationMode(.head) }.buttonStyle(.pressable(scale: 1))
+                .fileMenu(tool.locations.first)   // without one the row shows a command or a title, not a path
                 .foregroundStyle(Theme.accent)
             ForEach(Array(tool.images.enumerated()), id: \.offset) { i, image in
                 TranscriptImage(source: image, number: i + 1)

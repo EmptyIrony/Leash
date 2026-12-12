@@ -97,7 +97,7 @@ struct ChangesSheet: View {
                     DisclosureGroup(isExpanded: isExpanded(f.path)) {
                         diffs(f)
                     } label: {
-                        label(f)
+                        label(f).fileMenu(f.path)
                     }
                 }
             }
@@ -118,6 +118,8 @@ struct ChangesSheet: View {
             }
             .sheet(item: fileSheet) { f in FileViewer(path: f.path, agent: agent, sessionId: sessionId) }
         }
+        .environment(\.embedAgent, agent)
+        .environment(\.transcriptSession, sessionId)
         .onAppear { if changes.files.count <= 3 { expanded = Set(changes.files.map(\.path)) } }
     }
 

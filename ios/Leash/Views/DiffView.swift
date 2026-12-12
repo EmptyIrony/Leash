@@ -77,6 +77,7 @@ struct DiffView: View {
                     Text(path).font(.caption.monospaced()).lineLimit(1).truncationMode(.head)
                     #endif
                 }.buttonStyle(.pressable(scale: 1))
+                    .fileMenu(path)
                 Spacer()
                 Text("+\(s.add)").foregroundStyle(.green)
                 Text("-\(s.del)").foregroundStyle(.red)
