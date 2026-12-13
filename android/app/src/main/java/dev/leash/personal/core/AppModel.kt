@@ -33,6 +33,8 @@ data class AgentInfo(
     val btw: Boolean = false,
     /** Conversations can be put in Claude Code's own /resume list on its host. */
     val cliList: Boolean = false,
+    /** Global Orchestrator toggle (Antigravity only; null on agents without Orchestrator). */
+    val orchestrator: Boolean? = null,
 ) {
     val isReady: Boolean get() = state == "ready"
 }
@@ -156,6 +158,8 @@ data class AppState(
     fun isReady(agentId: String): Boolean = isConnected && (agent(agentId)?.isReady ?: (agentId == "agy" && agentState == "ready"))
     fun steers(agentId: String) = agent(agentId)?.steering ?: false
     fun hasTurbo(agentId: String) = agent(agentId)?.turbo ?: false
+    fun supportsOrchestrator(agentId: String) = agent(agentId)?.orchestrator != null
+    fun orchestratorEnabled(agentId: String) = agent(agentId)?.orchestrator ?: true
     fun asksSideQuestions(agentId: String) = agent(agentId)?.btw ?: false
     fun hasCliList(agentId: String) = agent(agentId)?.cliList ?: false
     fun agentLabel(id: String): String = agent(id)?.label ?: if (id == "claude") "Claude Code" else "Antigravity"
@@ -488,6 +492,7 @@ class AppModel(
                                     turbo = m["turbo"].bool ?: false,
                                     btw = m["btw"].bool ?: false,
                                     cliList = m["cliList"].bool ?: false,
+                                    orchestrator = m["orchestrator"].bool ?: a.orchestrator,
                                 )
                             }
                         })
@@ -526,6 +531,13 @@ class AppModel(
             "queue" -> m["sessionId"].string?.let { sid -> stores[sid]?.queued = QueuedMessage.list(m["items"]) }
             "shell" -> m["sessionId"].string?.let { sid -> stores[sid]?.shellRunning = m["running"].bool == true }
             "session_flags" -> m["sessionId"].string?.let { sid -> stores[sid]?.autoApprove = m["autoApprove"].bool ?: false }
+            "agent_flags" -> {
+                val id = m["agentId"].string
+                val orch = m["orchestrator"].bool
+                if (id != null && orch != null) {
+                    set { copy(agents = agents.map { if (it.id == id) it.copy(orchestrator = orch) else it }) }
+                }
+            }
             "session_locked" -> {
                 // opened in Claude Code on the computer: the bridge dropped its copy; Retry reloads once it is closed there
                 val sid = m["sessionId"].string ?: return
@@ -596,7 +608,8 @@ class AppModel(
         return AgentInfo(id, a["label"].string ?: id, a["state"].string ?: "down", a["error"].string, a["home"].string,
             info["agentInfo"]["title"].string ?: info["agentInfo"]["name"].string,
             info["agentCapabilities"]["promptCapabilities"]["image"].bool ?: false,
-            a["steering"].bool ?: false, a["turbo"].bool ?: false, a["btw"].bool ?: false, a["cliList"].bool ?: false)
+            a["steering"].bool ?: false, a["turbo"].bool ?: false, a["btw"].bool ?: false, a["cliList"].bool ?: false,
+            a["orchestrator"].bool)
     }
 
     private fun applyAgent(a: JsonElement?) {
@@ -1175,6 +1188,24 @@ class AppModel(
                 link.call("session/set_mode", jsonObj("sessionId" to st.sessionId, "modeId" to mode, "agent" to st.agent))
                 st.currentMode = mode
             } catch (e: CancellationException) { throw e } catch (e: Exception) { st.composerError = e.toProblem() }
+        }
+    }
+
+    fun setOrchestrator(enabled: Boolean, agent: String = "agy") {
+        val prev = s.agent(agent)?.orchestrator
+        set { copy(agents = agents.map { if (it.id == agent) it.copy(orchestrator = enabled) else it }) }
+        scope.launch {
+            try {
+                val r = link.call("bridge/setOrchestrator", jsonObj("enabled" to enabled, "agent" to agent))
+                val actual = r["orchestrator"].bool
+                if (actual != null) {
+                    set { copy(agents = agents.map { if (it.id == agent) it.copy(orchestrator = actual) else it }) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (prev != null) set { copy(agents = agents.map { if (it.id == agent) it.copy(orchestrator = prev) else it }) }
+            }
         }
     }
 

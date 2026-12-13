@@ -248,6 +248,64 @@ fn btw_over_a_session_fork_answers_mid_turn_refuses_requests_cleans_up_and_hides
 }
 
 #[test]
+fn orchestrator_toggle_switches_active_and_new_sessions_and_restores_effort() {
+    let model_of = |opts: &Value| opts.items().iter().find(|o| o.get("id").as_str() == Some("model")).and_then(|o| o.get("currentValue").as_str()).map(String::from);
+    let has_effort = |opts: &Value| opts.items().iter().any(|o| o.get("id").as_str() == Some("thought_level"));
+    let saved = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let s2 = saved.clone();
+    let home = std::env::temp_dir().to_string_lossy().into_owned();
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
+        agent_env: { let mut e = platform::process_env(); e.insert("MOCK_ORCHESTRATOR".into(), "1".into()); e },
+        log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0,
+        orchestrator: Some(true),
+        on_orchestrator_change: Some(Arc::new(move |v| s2.lock().unwrap().push(v))),
+        ..Default::default()
+    });
+    h.start_agent();
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    assert_eq!(h.agent_summary().get("orchestrator").as_bool(), Some(true));
+
+    // 1. Default ON: new session keeps orchestrator model (no thought_level)
+    let r1 = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => home.as_str() }).unwrap();
+    let sid1 = r1.get("sessionId").to_js_string();
+    assert_eq!(model_of(r1.get("configOptions")).as_deref(), Some("gemini-pro-orchestrator-neon"));
+    assert!(!has_effort(r1.get("configOptions")));
+
+    // 2. Toggle OFF: persists, broadcasts agent_flags, switches active session off orchestrator and restores thought_level
+    let off = h.handle_call(Some(&p.client), "bridge/setOrchestrator", obj! { "enabled" => false }).unwrap();
+    assert_eq!(off.get("orchestrator").as_bool(), Some(false));
+    assert_eq!(*saved.lock().unwrap(), [false]);
+    assert!(p.ops("agent_flags").iter().any(|m| m.get("orchestrator").as_bool() == Some(false)));
+    let cfg_up = p.wait_op("update", |m| m.get("sessionId").as_str() == Some(sid1.as_str()) && m.at(&["update", "sessionUpdate"]).as_str() == Some("config_option_update"));
+    assert_eq!(model_of(cfg_up.at(&["update", "configOptions"])).as_deref(), Some("gemini-4-neon"));
+    assert!(has_effort(cfg_up.at(&["update", "configOptions"])));
+
+    // 3. Explicit standalone model choice is remembered for new sessions while orchestrator is OFF
+    h.handle_call(Some(&p.client), "session/set_config_option", obj! { "sessionId" => sid1.as_str(), "configId" => "model", "value" => "gemini-4-carbon" }).unwrap();
+    let r2 = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => home.as_str() }).unwrap();
+    assert_eq!(model_of(r2.get("configOptions")).as_deref(), Some("gemini-4-carbon"));
+    assert!(has_effort(r2.get("configOptions")));
+
+    // 4. Toggle back ON: persists, broadcasts agent_flags, new sessions stay on orchestrator
+    let on = h.handle_call(Some(&p.client), "bridge/setOrchestrator", obj! { "enabled" => true }).unwrap();
+    assert_eq!(on.get("orchestrator").as_bool(), Some(true));
+    assert_eq!(*saved.lock().unwrap(), [false, true]);
+    assert!(p.ops("agent_flags").iter().any(|m| m.get("orchestrator").as_bool() == Some(true)));
+    let r3 = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => home.as_str() }).unwrap();
+    assert_eq!(model_of(r3.get("configOptions")).as_deref(), Some("gemini-pro-orchestrator-neon"));
+    assert!(!has_effort(r3.get("configOptions")));
+    h.stop();
+
+    // Non-orchestrator hub rejects bridge/setOrchestrator
+    let plain = hub(&[]);
+    assert!(plain.agent_summary().get("orchestrator").is_null());
+    assert_eq!(plain.handle_call(None, "bridge/setOrchestrator", obj! { "enabled" => false }).unwrap_err().code, -32601);
+    plain.stop();
+}
+
+#[test]
 fn agy_step_boundary_steer_and_pending_deferral() {
     let h = hub(&[("MOCK_AGY_STEER", "1")]);
     let p = Phone::new(1);

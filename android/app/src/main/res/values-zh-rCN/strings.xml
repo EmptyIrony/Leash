@@ -422,4 +422,8 @@
     <string name="notif_title_working">%1$s 正在工作</string>
     <string name="notif_took">用时 %1$s</string>
     <string name="notif_needs_input">需要你的输入</string>
+    <string name="orchestrator">Orchestrator</string>
+    <string name="orchestrator_on_desc">规划执行模式</string>
+    <string name="orchestrator_off_desc">单模型 · 可调思考深度</string>
+    <string name="orchestrator_fixed_effort">Orchestrator 模式下思考深度固定</string>
 </resources>

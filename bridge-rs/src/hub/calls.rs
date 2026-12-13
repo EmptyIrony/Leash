@@ -60,6 +60,7 @@ impl Hub {
                 }
             }
             "bridge/setAutoApprove" => self.set_auto_approve(&sid, params.get("enabled").truthy()),
+            "bridge/setOrchestrator" => self.set_orchestrator(params.get("enabled").truthy()),
             "session/load" => { let mut p = spread(&Value::object(), &params); p.set("sinceSeq", 0); self.attach(client, &p) }
             "session/new" => self.new_session(client, params),
             "session/list" => self.list_sessions(params),
@@ -100,22 +101,54 @@ impl Hub {
         Ok(obj! { "ok" => true, "autoApprove" => enabled })
     }
 
+    fn set_orchestrator(&self, enabled: bool) -> RpcResult {
+        {
+            let mut st = self.lock();
+            if st.orchestrator.is_none() { return Err(RpcError::new(-32601, format!("{} has no Orchestrator setting", self.label))); }
+            st.orchestrator = Some(enabled);
+        }
+        if let Some(cb) = &self.on_orchestrator_change { cb(enabled); }
+        self.broadcast(obj! { "op" => "agent_flags", "orchestrator" => enabled });
+        if !enabled {
+            let (agent, sids) = {
+                let st = self.lock();
+                if st.agent_state == "ready" {
+                    (st.agent.clone(), st.sessions.values().filter(|s| s.loaded && !s.running).map(|s| s.session_id.clone()).collect::<Vec<_>>())
+                } else {
+                    (None, Vec::new())
+                }
+            };
+            if let Some(agent) = agent {
+                for sid in sids { self.apply_orchestrator_policy(&agent, &sid, true, true); }
+            }
+        }
+        Ok(obj! { "ok" => true, "orchestrator" => enabled })
+    }
+
     fn set_config_option(&self, method: &str, params: Value) -> RpcResult {
         let a = { let st = self.lock(); self.require_agent(&st)? };
         let r = a.call(method, params.clone(), 0)?;
         let sid = params.get("sessionId").str_or_empty();
         let mut st = self.lock();
-        let Some(s) = st.sessions.get_mut(sid) else { return Ok(r) };
-        let opts = if r.get("configOptions").is_null() { &s.config_options } else { r.get("configOptions") };
-        let opt = opts.items().iter().find(|o| o.get("id") == params.get("configId")).cloned().unwrap_or(Value::Null);
-        if (opt.get("category").as_str() == Some("mode") || params.get("configId").as_str() == Some("mode")) && params.get("value").is_string() {
-            let v = params.get("value").to_js_string();
-            s.chosen_mode = Some(v.clone());
-            if !s.modes.is_null() { let mut m = spread(&Value::object(), &s.modes); m.set("currentModeId", v); s.modes = m; }
-        }
-        if r.get("configOptions").truthy() {
-            s.config_options = r.get("configOptions").clone();
-            self.record(&mut st, sid, obj! { "sessionUpdate" => "config_option_update", "configOptions" => r.get("configOptions").clone(), "_meta" => synthetic() });
+        let (is_model, val_str, opt_for_model) = {
+            let Some(s) = st.sessions.get_mut(sid) else { return Ok(r) };
+            let opts = if r.get("configOptions").is_null() { &s.config_options } else { r.get("configOptions") };
+            let opt = opts.items().iter().find(|o| o.get("id") == params.get("configId")).cloned().unwrap_or(Value::Null);
+            if (opt.get("category").as_str() == Some("mode") || params.get("configId").as_str() == Some("mode")) && params.get("value").is_string() {
+                let v = params.get("value").to_js_string();
+                s.chosen_mode = Some(v.clone());
+                if !s.modes.is_null() { let mut m = spread(&Value::object(), &s.modes); m.set("currentModeId", v); s.modes = m; }
+            }
+            let is_model = (opt.get("category").as_str() == Some("model") || params.get("configId").as_str() == Some("model")) && params.get("value").is_string();
+            let val_str = if is_model { params.get("value").to_js_string() } else { String::new() };
+            if r.get("configOptions").truthy() {
+                s.config_options = r.get("configOptions").clone();
+                self.record(&mut st, sid, obj! { "sessionUpdate" => "config_option_update", "configOptions" => r.get("configOptions").clone(), "_meta" => synthetic() });
+            }
+            (is_model, val_str, opt)
+        };
+        if is_model && !super::sessions::is_orchestrator_model(&val_str, &opt_for_model) {
+            st.last_standalone_model = Some(val_str);
         }
         Ok(r)
     }

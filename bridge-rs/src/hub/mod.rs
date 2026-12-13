@@ -91,6 +91,8 @@ pub trait QuotaApi: Send + Sync {
 }
 
 pub enum Locks { Default, Off, With(LocksFn) }
+/// Persist the global Orchestrator preference (agy) to config.json.
+pub type OrchestratorChangeFn = Arc<dyn Fn(bool) + Send + Sync>;
 
 pub struct HubOptions {
     pub id: String,
@@ -119,6 +121,8 @@ pub struct HubOptions {
     pub extensions: Option<Arc<dyn ExtensionsApi>>,
     pub prompt_via: Option<String>,
     pub default_mode: Option<String>,
+    pub orchestrator: Option<bool>,
+    pub on_orchestrator_change: Option<OrchestratorChangeFn>,
     pub remote: Option<bool>,
     pub phone: Option<PhoneFactory>,
     /// the helper run on this computer: [node, .../remote/helper.mjs]
@@ -133,7 +137,7 @@ impl Default for HubOptions {
             agent_cwd: home.clone(), agent_env: platform::process_env(), log: Arc::new(|s| println!("{}", s)), max_events: 10000,
             home, session_meta: None, helper: None, max_listed: 0, list_per_cwd: false, idle_close_ms: 20 * 60 * 1000,
             locks: Locks::Default, locks_max_age_ms: 3000, lock_sweep_ms: 15000, turbo: None, btw: None, cleanup_fork: None, unavailable: None,
-            recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, remote: None, phone: None,
+            recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, orchestrator: None, on_orchestrator_change: None, remote: None, phone: None,
             local_helper: vec!["node".into(), "helper.mjs".into()],
         }
     }
@@ -168,6 +172,7 @@ pub struct Core {
     pub locks_max_age_ms: u64,
     pub lock_reuse_ms: u64,
     pub default_mode: Option<String>,
+    pub on_orchestrator_change: Option<OrchestratorChangeFn>,
     pub turbo: bool,
     /// /btw as config.json sets it (None: on when there is a helper or the agent can fork a session)
     pub btw_opt: Option<bool>,
@@ -299,7 +304,7 @@ impl Hub {
             Core {
                 id: o.id, label: o.label, home: o.home, agent_cwd: o.agent_cwd, max_events: o.max_events, session_meta: o.session_meta,
                 helper: o.helper, local_helper: o.local_helper, max_listed: o.max_listed, list_per_cwd: o.list_per_cwd, idle_close_ms,
-                locks_max_age_ms: o.locks_max_age_ms, lock_reuse_ms, default_mode: o.default_mode,
+                locks_max_age_ms: o.locks_max_age_ms, lock_reuse_ms, default_mode: o.default_mode, on_orchestrator_change: o.on_orchestrator_change,
                 turbo: o.turbo.unwrap_or(!has_helper), btw_opt: o.btw, cleanup_fork: o.cleanup_fork, cli_list: has_helper,
                 remote: o.remote.unwrap_or(has_helper), prompt_via: o.prompt_via, state_dir, recheck: o.recheck, locks_fn,
                 extensions: o.extensions.filter(|e| e.size() > 0), phone, quota: Mutex::new(None), clients, log_fn,
@@ -311,6 +316,7 @@ impl Hub {
                     synth_tool_children: OMap::default(), synth_kill_all_tools: HashSet::new(), mcp_calls: HashMap::new(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
                     btw_forks: HashMap::new(), hidden_sessions: HashSet::new(), interrupted_on_restart,
+                    orchestrator: o.orchestrator, last_standalone_model: None,
                 }),
                 listeners: Mutex::new(Vec::new()),
                 timers: Mutex::new(Vec::new()),
@@ -370,11 +376,13 @@ impl Hub {
 
     pub fn agent_summary(&self) -> Value {
         let st = self.lock();
-        obj! {
+        let mut out = obj! {
             "id" => self.id.as_str(), "label" => self.label.as_str(), "state" => st.agent_state, "error" => st.agent_error.clone(),
             "info" => st.agent_info.clone(), "home" => self.home.as_str(), "steering" => self.steers(&st), "turbo" => self.turbo,
             "btw" => self.side_questions(&st), "cliList" => self.cli_list, "phoneUse" => Core::phone_use(&st), "quota" => self.quota_latest(),
-        }
+        };
+        if let Some(orch) = st.orchestrator { out.set("orchestrator", orch); }
+        out
     }
 
     pub fn info(&self) -> Value {

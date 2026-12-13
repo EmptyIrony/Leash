@@ -1032,4 +1032,35 @@ class AppModelTest {
         r.model.start(); runCurrent()
         assertTrue(settled)
     }
+
+    @Test fun orchestratorToggleUpdatesStateAndSyncsViaAgentFlags() = runTest {
+        val r = Rig(this)
+        r.link.on("bridge/setOrchestrator") { p -> jsonObj("ok" to true, "orchestrator" to (p["enabled"].bool ?: true)) }
+        r.model.start(); runCurrent()
+        r.link.set(LinkState.Connected)
+        r.link.emit(jsonObj(
+            "op" to "ready",
+            "bridge" to jsonObj("version" to "1", "protocol" to 1, "home" to "/Users/me"),
+            "agent" to jsonObj("state" to "ready"),
+            "agents" to listOf(
+                jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "turbo" to true, "orchestrator" to true),
+                jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready"),
+            ),
+        ))
+        runCurrent()
+        assertTrue(r.state.supportsOrchestrator("agy"))
+        assertTrue(r.state.orchestratorEnabled("agy"))
+        assertFalse(r.state.supportsOrchestrator("claude"))
+
+        r.model.setOrchestrator(false, "agy")
+        assertFalse(r.state.orchestratorEnabled("agy"))
+        runCurrent()
+        val call = r.link.callsOf("bridge/setOrchestrator").single()
+        assertEquals(false, call["enabled"].bool)
+        assertEquals("agy", call["agent"].string)
+
+        r.link.emit(jsonObj("op" to "agent_flags", "agentId" to "agy", "orchestrator" to true))
+        runCurrent()
+        assertTrue(r.state.orchestratorEnabled("agy"))
+    }
 }

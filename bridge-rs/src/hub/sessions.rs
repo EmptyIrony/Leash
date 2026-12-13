@@ -14,6 +14,49 @@ fn mode_option(config_options: &Value) -> Value {
     config_options.items().iter().find(|o| o.get("category").as_str() == Some("mode") || o.get("id").as_str() == Some("mode")).cloned().unwrap_or(Value::Null)
 }
 
+pub(crate) fn model_option(config_options: &Value) -> Value {
+    config_options.items().iter().find(|o| o.get("category").as_str() == Some("model") || o.get("id").as_str() == Some("model")).cloned().unwrap_or(Value::Null)
+}
+
+pub(crate) fn is_orchestrator_choice(c: &Value) -> bool {
+    c.get("value").str_or_empty().to_lowercase().contains("orchestrator")
+        || c.get("name").str_or_empty().to_lowercase().contains("orchestrator")
+}
+
+pub(crate) fn is_orchestrator_model(value: &str, opt: &Value) -> bool {
+    if value.to_lowercase().contains("orchestrator") { return true; }
+    flat_options(opt).iter().find(|o| o.get("value").as_str() == Some(value)).is_some_and(is_orchestrator_choice)
+}
+
+fn orchestrator_family_token(current: &str) -> Option<String> {
+    let lower = current.to_lowercase();
+    let idx = lower.find("orchestrator")?;
+    let rest = &lower[idx + "orchestrator".len()..];
+    let rest = rest.strip_prefix('-').or_else(|| rest.strip_prefix('_')).or_else(|| rest.strip_prefix(' '))?;
+    let tok: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    (!tok.is_empty()).then_some(tok)
+}
+
+fn pick_standalone_model(opt: &Value, current: &str, last_standalone: Option<&str>, prefer_family: bool) -> Option<String> {
+    let standalone: Vec<Value> = flat_options(opt).into_iter()
+        .filter(|o| o.get("value").as_str().is_some_and(|v| !v.is_empty()) && !is_orchestrator_choice(o))
+        .collect();
+    if standalone.is_empty() { return None; }
+    let family_match = || {
+        let tok = orchestrator_family_token(current)?;
+        standalone.iter().find(|o| {
+            o.get("value").str_or_empty().to_lowercase().contains(&tok)
+                || o.get("name").str_or_empty().to_lowercase().contains(&tok)
+        }).and_then(|o| o.get("value").as_str()).map(String::from)
+    };
+    let last_match = || {
+        let last = last_standalone?;
+        standalone.iter().any(|o| o.get("value").as_str() == Some(last)).then(|| last.to_string())
+    };
+    let chosen = if prefer_family { family_match().or_else(last_match) } else { last_match().or_else(family_match) };
+    chosen.or_else(|| standalone[0].get("value").as_str().map(String::from))
+}
+
 /// An option's choices, groups flattened.
 pub(crate) fn flat_options(opt: &Value) -> Vec<Value> {
     opt.get("options").items().iter().flat_map(|o| if o.get("options").is_array() { o.get("options").items().to_vec() } else { vec![o.clone()] }).collect()
@@ -61,6 +104,7 @@ impl Hub {
             s.modes = r.get("modes").clone();
         }
         self.apply_default_mode(&agent, &sid);
+        self.apply_orchestrator_policy(&agent, &sid, false, false);
         let view = {
             let mut st = self.lock();
             if !Self::same_agent(&st, &agent) { return Err(RpcError::new(-32099, "agent restarted during session/new")); }
@@ -134,6 +178,39 @@ impl Hub {
                     }
                 }
                 s.modes = with_current_mode(&s.modes, target.as_str());
+            }
+        }
+    }
+
+    /// When Orchestrator is turned off globally for agy, switch a session off any orchestrator model slug onto a
+    /// standalone model (which also restores adjustable thought_level / effort in agy acp).
+    pub(crate) fn apply_orchestrator_policy(&self, agent: &AcpProcess, sid: &str, prefer_family: bool, record: bool) {
+        let (opt, target) = {
+            let st = self.lock();
+            if st.orchestrator != Some(false) { return; }
+            let Some(s) = st.sessions.get(sid) else { return };
+            let opt = model_option(&s.config_options);
+            let current = opt.get("currentValue").as_str().unwrap_or("");
+            if opt.is_null() || current.is_empty() || !is_orchestrator_model(current, &opt) { return; }
+            let Some(target) = pick_standalone_model(&opt, current, st.last_standalone_model.as_deref(), prefer_family) else { return };
+            if target == current { return; }
+            (opt, target)
+        };
+        match agent.call("session/set_config_option", obj! { "sessionId" => sid, "configId" => opt.get("id").clone(), "value" => target.as_str() }, 0) {
+            Err(e) => self.log(format!("standalone model \"{}\" failed for {}: {}", target, sid, e.message)),
+            Ok(res) => {
+                let mut st = self.lock();
+                if !Self::same_agent(&st, agent) { return; }
+                let Some(s) = st.sessions.get_mut(sid) else { return };
+                if res.get("configOptions").truthy() { s.config_options = res.get("configOptions").clone(); }
+                else if !s.config_options.is_null() {
+                    let id = opt.get("id");
+                    s.config_options = Value::Array(s.config_options.items().iter().map(|o| if o.get("id") == id { let mut o = spread(&Value::object(), o); o.set("currentValue", target.as_str()); o } else { o.clone() }).collect());
+                }
+                if record && !s.config_options.is_null() {
+                    let opts = s.config_options.clone();
+                    self.record(&mut st, sid, obj! { "sessionUpdate" => "config_option_update", "configOptions" => opts, "_meta" => obj! { "leash" => obj! { "synthetic" => true } } });
+                }
             }
         }
     }

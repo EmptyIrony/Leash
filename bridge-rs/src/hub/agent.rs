@@ -67,11 +67,13 @@ impl Hub {
 
     pub(crate) fn set_agent_state(&self, st: &mut State, state: &'static str) {
         st.agent_state = state;
-        self.broadcast(obj! {
+        let mut msg = obj! {
             "op" => "agent", "state" => state, "error" => st.agent_error.clone(), "info" => st.agent_info.clone(), "label" => self.label.as_str(),
             "home" => self.home.as_str(), "steering" => self.steers(st), "turbo" => self.turbo, "btw" => self.side_questions(st),
             "cliList" => self.cli_list, "phoneUse" => Core::phone_use(st),
-        });
+        };
+        if let Some(orch) = st.orchestrator { msg.set("orchestrator", orch); }
+        self.broadcast(msg);
     }
 
     fn on_agent_event(&self, generation: u64, e: AcpEvent) {

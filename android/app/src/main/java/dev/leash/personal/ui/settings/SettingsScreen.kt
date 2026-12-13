@@ -51,6 +51,7 @@ import dev.leash.personal.ui.design.components.GroupRow
 import dev.leash.personal.ui.design.components.Hairline
 import dev.leash.personal.ui.design.components.LeashButton
 import dev.leash.personal.ui.design.components.LeashDialog
+import dev.leash.personal.ui.design.components.LeashSwitch
 import dev.leash.personal.ui.design.components.SectionFooter
 import dev.leash.personal.ui.design.components.SectionHeader
 import dev.leash.personal.ui.design.components.StatusPill
@@ -164,6 +165,18 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onScan: () -> Unit) {
                             a.error?.let { Text(it, style = Leash.type.footnote, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                         }
                         Text(a.state, style = Leash.type.subheadline, color = if (a.isReady) c.success else c.attention)
+                    }
+                    a.orchestrator?.let { orch ->
+                        GroupRow(verticalPadding = 6.dp, onClick = if (state.isConnected) ({ model.setOrchestrator(!orch, a.id) }) else null) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(stringResource(R.string.orchestrator), style = Leash.type.body, color = c.textPrimary)
+                                Text(
+                                    stringResource(if (orch) R.string.orchestrator_on_desc else R.string.orchestrator_off_desc),
+                                    style = Leash.type.footnote, color = c.textSecondary,
+                                )
+                            }
+                            LeashSwitch(orch, { if (state.isConnected) model.setOrchestrator(it, a.id) }, enabled = state.isConnected)
+                        }
                     }
                 }
                 if (state.agents.isEmpty() && state.isConnected) {

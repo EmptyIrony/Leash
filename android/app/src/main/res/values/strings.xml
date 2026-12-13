@@ -443,4 +443,8 @@
     <string name="notif_title_working">%1$s is working</string>
     <string name="notif_took">Took %1$s</string>
     <string name="notif_needs_input">Needs your input</string>
+    <string name="orchestrator">Orchestrator</string>
+    <string name="orchestrator_on_desc">Plan &amp; execute mode</string>
+    <string name="orchestrator_off_desc">Single model · adjustable effort</string>
+    <string name="orchestrator_fixed_effort">Effort is fixed in Orchestrator mode</string>
 </resources>

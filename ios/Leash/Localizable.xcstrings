@@ -24,6 +24,46 @@
     "-%lld" : {
 
     },
+    "Effort is fixed in Orchestrator mode" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orchestrator 模式下思考深度固定"
+          }
+        }
+      }
+    },
+    "Orchestrator" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orchestrator"
+          }
+        }
+      }
+    },
+    "Plan & execute mode" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "规划执行模式"
+          }
+        }
+      }
+    },
+    "Single model · adjustable effort" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "单模型 · 可调思考深度"
+          }
+        }
+      }
+    },
     "· %lld agents" : {
       "localizations" : {
         "zh-Hans" : {

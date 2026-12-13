@@ -1288,7 +1288,6 @@ test('agy prompt steering (Send Next): injects overlapping session/prompt withou
   } finally { c.close(); t.done(); }
 });
 
-
 test('bridge/continue resumes an interrupted turn and persists running sessions across bridge restart', async () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-int-'));
   const t1 = await setup({ stateDir });
@@ -1874,4 +1873,58 @@ test('defaultMode: agy sessions switch from default to auto on new and load, whi
     assert.equal(modeOf(ns), 'plan');
     assert.equal(ns.modes.currentModeId, 'plan');
   } finally { cp.close(); tp.done(); }
+});
+
+test('orchestrator toggle: defaults on, switches active & new sessions off orchestrator when turned off, and restores thought_level', async () => {
+  const modelOf = opts => opts?.find(o => o.id === 'model')?.currentValue ?? null;
+  const effortOf = opts => opts?.find(o => o.id === 'thought_level') ?? null;
+  const saved = [];
+  const t = await setup({
+    orchestrator: true,
+    onOrchestratorChange: v => saved.push(v),
+    agentEnv: { ...process.env, MOCK_ORCHESTRATOR: '1' },
+  });
+  const c = new Client(t.port);
+  try {
+    await c.opened;
+    assert.equal(t.hub.agentSummary().orchestrator, true);
+    // 1. Orchestrator ON (default): new session stays on orchestrator model (no thought_level)
+    const s1 = await c.call('session/new', { cwd: t.home });
+    assert.equal(modelOf(s1.configOptions), 'gemini-pro-orchestrator-neon');
+    assert.equal(effortOf(s1.configOptions), null);
+
+    // 2. Toggle OFF: persists, broadcasts agent_flags, switches active session to family-matched standalone model, unlocks thought_level
+    const offRes = await c.call('bridge/setOrchestrator', { enabled: false });
+    assert.deepEqual(offRes, { ok: true, orchestrator: false });
+    assert.deepEqual(saved, [false]);
+    const flagMsg = await c.wait(m => m.op === 'agent_flags' && m.orchestrator === false);
+    assert.equal(flagMsg.agentId, 'agy');
+    const cfgUp = await c.wait(m => m.op === 'update' && m.sessionId === s1.sessionId && m.update?.sessionUpdate === 'config_option_update');
+    assert.equal(modelOf(cfgUp.update.configOptions), 'gemini-4-neon');
+    assert.ok(effortOf(cfgUp.update.configOptions), 'thought_level restored after leaving orchestrator');
+
+    // 3. Pick another standalone model explicitly -> remembered for new sessions while orchestrator is OFF
+    await c.call('session/set_config_option', { sessionId: s1.sessionId, configId: 'model', value: 'gemini-4-carbon' });
+    const s2 = await c.call('session/new', { cwd: t.home });
+    assert.equal(modelOf(s2.configOptions), 'gemini-4-carbon');
+    assert.ok(effortOf(s2.configOptions));
+
+    // 4. Toggle back ON: persists, broadcasts agent_flags, does not clobber existing standalone sessions, new sessions keep orchestrator
+    const onRes = await c.call('bridge/setOrchestrator', { enabled: true });
+    assert.deepEqual(onRes, { ok: true, orchestrator: true });
+    assert.deepEqual(saved, [false, true]);
+    await c.wait(m => m.op === 'agent_flags' && m.orchestrator === true);
+    const s3 = await c.call('session/new', { cwd: t.home });
+    assert.equal(modelOf(s3.configOptions), 'gemini-pro-orchestrator-neon');
+    assert.equal(effortOf(s3.configOptions), null);
+  } finally { c.close(); t.done(); }
+
+  // Hub without orchestrator support rejects bridge/setOrchestrator
+  const tNo = await setup({});
+  const cNo = new Client(tNo.port);
+  try {
+    await cNo.opened;
+    assert.equal(tNo.hub.agentSummary().orchestrator, undefined);
+    await assert.rejects(() => cNo.call('bridge/setOrchestrator', { enabled: false }), /no Orchestrator/i);
+  } finally { cNo.close(); tNo.done(); }
 });

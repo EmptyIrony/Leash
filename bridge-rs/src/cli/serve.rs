@@ -112,6 +112,19 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
     });
     let (entry, d2) = (p.entry.clone(), d.clone());
     let default_mode = if a.has("defaultMode") { a.get("defaultMode").as_str().map(String::from) } else if is_agy { Some("auto".into()) } else { None };
+    let orchestrator = is_agy.then(|| {
+        if a.has("orchestrator") { a.get("orchestrator").as_bool().unwrap_or(true) }
+        else { s.cfg.get("orchestrator").as_bool() != Some(false) }
+    });
+    let on_orchestrator_change: Option<crate::hub::OrchestratorChangeFn> = is_agy.then(|| {
+        let dir = config::config_dir();
+        Arc::new(move |enabled: bool| {
+            let p = platform::join(platform::Platform::current(), &[&dir, "config.json"]);
+            let mut disk = std::fs::read_to_string(&p).ok().and_then(|txt| crate::json::parse(&txt).ok()).filter(|v| v.is_object()).unwrap_or_else(Value::object);
+            disk.set("orchestrator", enabled);
+            if let Err(e) = config::save_config(&disk, &dir) { log(format!("save orchestrator setting failed: {}", e)); }
+        }) as crate::hub::OrchestratorChangeFn
+    });
     let local_helper = vec![d.node.clone().unwrap_or_else(|| "node".into()), platform::join(d.platform(), &[&d.bridge_dir, "remote", "helper.mjs"])];
     let hub = Hub::new(HubOptions {
         id: p.id.clone(), label: p.label.clone(), agent_command: command.clone(), agent_args: args,
@@ -129,7 +142,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             let found = m.get("command").as_str().filter(|c| !c.is_empty()).and_then(|c| (d2.find)(c))?;
             Some(obj! { "command" => found, "args" => if m.get("args").is_array() { m.get("args").clone() } else { arr![] }, "env" => env_json(&run_env(&m)) })
         })),
-        state_dir: Some(config::config_dir()), extensions: Some(s.host.clone()), prompt_via: is_agy.then(|| "antigravity".into()), default_mode,
+        state_dir: Some(config::config_dir()), extensions: Some(s.host.clone()), prompt_via: is_agy.then(|| "antigravity".into()), default_mode, orchestrator, on_orchestrator_change,
         remote: Some(helper.is_some() && a.get("kind").str_or_empty() != "claude-local"), phone: Some(s.phone.clone()), local_helper,
         ..Default::default()
     });

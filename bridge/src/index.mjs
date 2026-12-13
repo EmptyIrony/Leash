@@ -234,6 +234,14 @@ const hubs = plan.agents.map(p => {
     extensions, promptVia: isAgy ? 'antigravity' : null,
     // agy acp starts every new/loaded session in "default" (ask before every edit/command); match the CLI's "auto" default
     defaultMode: a.defaultMode !== undefined ? a.defaultMode : (isAgy ? 'auto' : null),
+    // agy Orchestrator toggle (default on): persists top-level `orchestrator` in config.json without pinning `agents`
+    orchestrator: isAgy ? (a.orchestrator !== undefined ? !!a.orchestrator : cfg.orchestrator !== false) : null,
+    onOrchestratorChange: isAgy ? enabled => {
+      let disk = {};
+      try { disk = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')); } catch {}
+      disk.orchestrator = !!enabled;
+      saveConfig(disk, CONFIG_DIR);
+    } : null,
     remote: !!a.helper && a.kind !== 'claude-local',
     unavailable: p.ok ? null : p.hint,
     // "Restart" in the app looks again (the CLI may have been installed meanwhile)

@@ -13,6 +13,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // MOCK_MODES: "1" (agy-like configOptions + modes, starting in "default"), "modes-only" (no mode configOption),
 // "no-auto" (no "auto" choice), or "plan" (starts in "plan"). In "auto" mode, plain edits run without asking.
 const MOCK_MODES = process.env.MOCK_MODES || '';
+// MOCK_ORCHESTRATOR: "1" starts sessions on an agy-like Orchestrator model (with no thought_level option) and restores
+// thought_level once switched to a standalone model.
+const MOCK_ORCHESTRATOR = process.env.MOCK_ORCHESTRATOR === '1';
+const defaultModel = () => MOCK_ORCHESTRATOR ? 'gemini-pro-orchestrator-neon' : 'gemini-4-hydrogen';
 const modeChoices = () => {
   const all = [
     { id: 'default', name: 'Default' },
@@ -24,13 +28,26 @@ const modeChoices = () => {
 };
 const initialMode = () => MOCK_MODES === 'plan' ? 'plan' : 'default';
 const modesObj = (mode = initialMode()) => MOCK_MODES ? { currentModeId: mode, availableModes: modeChoices() } : null;
-const configOptions = (model = 'gemini-4-hydrogen', mode = initialMode()) => [
-  { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }, { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' }] },
-  { id: 'thought_level', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
-  ...(MOCK_MODES && MOCK_MODES !== 'modes-only'
-    ? [{ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: modeChoices().map(m => ({ value: m.id, name: m.name })) }]
-    : []),
-];
+const configOptions = (model = defaultModel(), mode = initialMode()) => {
+  const isOrch = String(model).toLowerCase().includes('orchestrator');
+  const modelChoices = MOCK_ORCHESTRATOR
+    ? [
+        { value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+        { value: 'gemini-pro-orchestrator-argon', name: 'Orchestrator (Argon)' },
+        { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+        { value: 'gemini-4-argon', name: 'Gemini 4 Argon' },
+        { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+        { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+      ]
+    : [{ value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }, { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' }];
+  return [
+    { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: modelChoices },
+    ...(!isOrch ? [{ id: 'thought_level', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] }] : []),
+    ...(MOCK_MODES && MOCK_MODES !== 'modes-only'
+      ? [{ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: modeChoices().map(m => ({ value: m.id, name: m.name })) }]
+      : []),
+  ];
+};
 const cancelled = new Set();
 // MOCK_STEERING=1: advertise ACP steering (like Claude Code's adapter).
 // MOCK_AGY_STEER=1: advertise agy's `_meta.antigravity` and accept overlapping `session/prompt` mid-turn (resolving P1
@@ -116,7 +133,7 @@ async function handle(m) {
     }
     case 'session/new': {
       const id = 's' + (++n);
-      const s = { cwd: p.cwd, history: [], systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, model: 'gemini-4-hydrogen', mode: initialMode() };
+      const s = { cwd: p.cwd, history: [], systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, model: defaultModel(), mode: initialMode() };
       sessions.set(id, s);
       await connectMcp(s, p.mcpServers);
       return r({ sessionId: id, configOptions: configOptions(s.model, s.mode), ...(MOCK_MODES ? { modes: modesObj(s.mode) } : {}) });

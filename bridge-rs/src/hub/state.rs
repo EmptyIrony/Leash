@@ -221,4 +221,8 @@ pub struct State {
     pub hidden_sessions: HashSet<String>,
     /// Sessions that were running when the previous bridge shut down; shown as `agent_exited` on first attach.
     pub interrupted_on_restart: HashSet<String>,
+    /// Antigravity Orchestrator toggle (None: agent has no Orchestrator; Some(bool): global preference, default true)
+    pub orchestrator: Option<bool>,
+    /// Last explicitly chosen non-orchestrator model on this hub (used as fallback when Orchestrator is off)
+    pub last_standalone_model: Option<String>,
 }

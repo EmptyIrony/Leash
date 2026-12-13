@@ -62,6 +62,7 @@ import dev.leash.personal.ui.design.components.LeashDialog
 import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.components.LeashSheet
+import dev.leash.personal.ui.design.components.LeashSwitch
 import dev.leash.personal.ui.design.components.SectionHeader
 
 /** Each CLI's own names for its permission modes (the agents send English names). */
@@ -154,7 +155,13 @@ fun ChipRow(model: AppModel, store: ChatStore, enabled: Boolean) {
                 shortModel(opt.currentName), { modelSheet = true },
                 leading = { ProviderIcon(if (agent == "claude") Provider.Anthropic else Provider.of(opt.current.string), 14.dp) },
             )
-            if (modelSheet) ModelSheet(opt, agent, state.quotas[agent], onSelect = { v -> model.setConfig(store, opt, j(v)); model.hooks.haptic(dev.leash.personal.core.Haptic.Selection) }) { modelSheet = false }
+            if (modelSheet) ModelSheet(
+                opt, agent, state.quotas[agent],
+                orchestrator = state.agent(agent)?.orchestrator,
+                hasEffort = store.effortOption != null,
+                onToggleOrchestrator = { v -> model.setOrchestrator(v, agent); model.hooks.haptic(dev.leash.personal.core.Haptic.Selection) },
+                onSelect = { v -> model.setConfig(store, opt, j(v)); model.hooks.haptic(dev.leash.personal.core.Haptic.Selection) },
+            ) { modelSheet = false }
         }
         store.effortOption?.let { opt ->
             Chip(effortName(opt.current.string ?: "", opt.currentName), { effortSheet = true }, icon = LeashIcons.effort, chevron = false)
@@ -227,15 +234,53 @@ fun ChipRow(model: AppModel, store: ChatStore, enabled: Boolean) {
     }
 }
 
+private fun isOrchestratorChoice(ch: ConfigChoice) =
+    ch.value.contains("orchestrator", ignoreCase = true) || ch.name.contains("orchestrator", ignoreCase = true)
+
 /** The model picker, grouped by provider, each group header with what is left of its quota (ios ModelPicker). */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun ModelSheet(option: ConfigOption, agent: String, quota: QuotaInfo?, onSelect: (String) -> Unit, dismiss: () -> Unit) {
+private fun ModelSheet(
+    option: ConfigOption,
+    agent: String,
+    quota: QuotaInfo?,
+    orchestrator: Boolean?,
+    hasEffort: Boolean,
+    onToggleOrchestrator: (Boolean) -> Unit,
+    onSelect: (String) -> Unit,
+    dismiss: () -> Unit,
+) {
     val c = Leash.colors
     fun providerOf(ch: ConfigChoice) = if (agent == "claude") Provider.Anthropic else Provider.of(ch.value)
-    val groups = listOf(Provider.Gemini, Provider.Anthropic, Provider.OpenAI, Provider.Other).mapNotNull { p -> option.choices.filter { providerOf(it) == p }.takeIf { it.isNotEmpty() }?.let { p to it } }
+    val visibleChoices = if (orchestrator == false) option.choices.filterNot(::isOrchestratorChoice).ifEmpty { option.choices } else option.choices
+    val groups = listOf(Provider.Gemini, Provider.Anthropic, Provider.OpenAI, Provider.Other).mapNotNull { p -> visibleChoices.filter { providerOf(it) == p }.takeIf { it.isNotEmpty() }?.let { p to it } }
     LeashSheet(onDismiss = dismiss, title = stringResource(R.string.model)) {
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
+            if (orchestrator != null) {
+                val cur = option.current.string
+                val currentIsOrch = (cur?.contains("orchestrator", ignoreCase = true) == true) ||
+                    (option.choices.firstOrNull { it.value == cur }?.let(::isOrchestratorChoice) == true)
+                val fixedEffort = orchestrator && !hasEffort && currentIsOrch
+                GroupCard {
+                    GroupRow(last = true, verticalPadding = 6.dp, onClick = { onToggleOrchestrator(!orchestrator) }) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.orchestrator), style = Leash.type.body, color = c.textPrimary)
+                            Text(
+                                stringResource(
+                                    when {
+                                        fixedEffort -> R.string.orchestrator_fixed_effort
+                                        orchestrator -> R.string.orchestrator_on_desc
+                                        else -> R.string.orchestrator_off_desc
+                                    }
+                                ),
+                                style = Leash.type.footnote, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        LeashSwitch(orchestrator, onToggleOrchestrator)
+                    }
+                }
+                Box(Modifier.padding(top = 8.dp))
+            }
             groups.forEach { (p, choices) ->
                 // the quota of the pool this group's models draw from
                 val limit = quota?.limiting(if (agent == "claude") option.current.string else QuotaFormat.poolHint(p.name.lowercase()), agent)

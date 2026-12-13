@@ -98,6 +98,17 @@ struct SettingsView: View {
                             if let e = a.error { Text(verbatim: e).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(3) }
                         }
                         .swipeActions { Button("Restart") { model.restartAgent(a.id) }.tint(Theme.attention) }
+                        if let orch = a.orchestrator {
+                            Toggle(isOn: Binding(get: { orch }, set: { model.setOrchestrator($0, agent: a.id) })) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Orchestrator")
+                                    Text(orch ? "Plan & execute mode" : "Single model · adjustable effort")
+                                        .font(.caption)
+                                        .foregroundStyle(Theme.textSecondary)
+                                }
+                            }
+                            .disabled(!model.isConnected)
+                        }
                     }
                     if model.agents.isEmpty {
                         LabeledContent("Agent", value: model.agentState)

@@ -332,10 +332,13 @@ function guessKind(name) {
 const CONTINUE_PROMPT = '<leash-continue>Continue from where you left off.</leash-continue>';
 
 export class Hub extends EventEmitter {
-  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, cleanupFork = null, unavailable = null, recheck = null, stateDir = null, jev = null, extensions = null, promptVia = null, defaultMode = null, remote = undefined }) {
+  constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, cleanupFork = null, unavailable = null, recheck = null, stateDir = null, jev = null, extensions = null, promptVia = null, defaultMode = null, orchestrator = null, onOrchestratorChange = null, remote = undefined }) {
     super();
-    Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs, defaultMode, cleanupFork, stateDir });
+    Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs, defaultMode, cleanupFork, onOrchestratorChange, stateDir });
     this.interruptedOnRestart = this.#loadInterruptedIds();
+    // Antigravity Orchestrator toggle (null: agent has no Orchestrator; true/false: global preference, default on).
+    this.orchestrator = orchestrator == null ? null : !!orchestrator;
+    this.lastStandaloneModel = null;
     // The agent's command is not on this machine: the hub stays 'down' with this text as its error (no spawn, no restart
     // loop) until "Restart" in the app finds the command (recheck() -> {command, args?, env?} or null).
     this.unavailable = unavailable; this.recheck = recheck;
@@ -446,7 +449,7 @@ export class Hub extends EventEmitter {
 
   setAgentState(state) {
     this.agentState = state;
-    this.broadcast({ op: 'agent', state, error: this.agentError, info: this.agentInfo, label: this.label, home: this.home, steering: this.steers, turbo: this.turbo, btw: this.sideQuestions, cliList: this.cliList, phoneUse: this.phoneUse });
+    this.broadcast({ op: 'agent', state, error: this.agentError, info: this.agentInfo, label: this.label, home: this.home, steering: this.steers, turbo: this.turbo, btw: this.sideQuestions, cliList: this.cliList, phoneUse: this.phoneUse, ...(this.orchestrator !== null ? { orchestrator: this.orchestrator } : {}) });
   }
 
   /** The agent supports ACP `session/fork`, so `/btw` can run against an ephemeral fork directly over ACP. */
@@ -730,7 +733,7 @@ export class Hub extends EventEmitter {
   broadcast(msg) { const m = { ...msg, agentId: this.id }; for (const c of this.clients) c.send(m); }
 
   agentSummary() {
-    return { id: this.id, label: this.label, state: this.agentState, error: this.agentError, info: this.agentInfo, home: this.home, steering: this.steers, turbo: this.turbo, btw: this.sideQuestions, cliList: this.cliList, phoneUse: this.phoneUse, quota: this.quota?.latest ?? null };
+    return { id: this.id, label: this.label, state: this.agentState, error: this.agentError, info: this.agentInfo, home: this.home, steering: this.steers, turbo: this.turbo, btw: this.sideQuestions, cliList: this.cliList, phoneUse: this.phoneUse, ...(this.orchestrator !== null ? { orchestrator: this.orchestrator } : {}), quota: this.quota?.latest ?? null };
   }
 
   info() {
@@ -1183,6 +1186,21 @@ export class Hub extends EventEmitter {
         }
         return { ok: true, autoApprove: s.autoApprove };
       }
+      case 'bridge/setOrchestrator': {
+        if (this.orchestrator === null) throw new RpcError(-32601, this.label + ' has no Orchestrator setting');
+        const enabled = !!params.enabled;
+        this.orchestrator = enabled;
+        try { this.onOrchestratorChange?.(enabled); } catch (e) { this.log('save orchestrator setting failed: ' + e.message); }
+        this.broadcast({ op: 'agent_flags', orchestrator: enabled });
+        if (!enabled && this.agent && this.agentState === 'ready') {
+          const agent = this.agent;
+          for (const s of [...this.sessions.values()]) {
+            if (!s.loaded || s.running) continue;
+            await this.#applyOrchestratorPolicy(agent, s, { preferFamily: true, record: true });
+          }
+        }
+        return { ok: true, orchestrator: enabled };
+      }
       case 'session/load': return this.attach(client, { ...params, sinceSeq: 0 });
       case 'session/new': return this.newSession(client, params);
       case 'session/list': return this.listSessions(params);
@@ -1204,6 +1222,9 @@ export class Hub extends EventEmitter {
           if ((opt?.category === 'mode' || params.configId === 'mode') && typeof params.value === 'string') {
             s.chosenMode = params.value;
             if (s.modes) s.modes = { ...s.modes, currentModeId: params.value };
+          }
+          if ((opt?.category === 'model' || params.configId === 'model') && typeof params.value === 'string' && !this.#isOrchestratorModel(params.value, opt)) {
+            this.lastStandaloneModel = params.value;
           }
           if (r?.configOptions) { s.configOptions = r.configOptions; this.#record(s, { sessionUpdate: 'config_option_update', configOptions: r.configOptions, _meta: { leash: { synthetic: true } } }); }
         }
@@ -1248,6 +1269,7 @@ export class Hub extends EventEmitter {
     s.configOptions = r.configOptions ?? null;
     s.modes = r.modes ?? null;
     await this.#applyDefaultMode(agent, s);
+    await this.#applyOrchestratorPolicy(agent, s, { preferFamily: false, record: false });
     if (this.agent !== agent) throw new RpcError(-32099, 'agent restarted during session/new');
     s.loaded = true;
     s.unlisted = { at: new Date().toISOString(), title: null, prompted: false };
@@ -1266,6 +1288,59 @@ export class Hub extends EventEmitter {
 
   #modeOption(s) {
     return s.configOptions?.find(o => o.category === 'mode' || o.id === 'mode') ?? null;
+  }
+
+  #modelOption(s) {
+    return s.configOptions?.find(o => o.category === 'model' || o.id === 'model') ?? null;
+  }
+
+  #isOrchestratorChoice(c) {
+    const v = String(c?.value ?? '').toLowerCase();
+    const n = String(c?.name ?? '').toLowerCase();
+    return v.includes('orchestrator') || n.includes('orchestrator');
+  }
+
+  #isOrchestratorModel(value, opt = null) {
+    if (String(value ?? '').toLowerCase().includes('orchestrator')) return true;
+    const flat = (opt?.options ?? []).flatMap(o => o.options ?? [o]);
+    const match = flat.find(o => o.value === value);
+    return match ? this.#isOrchestratorChoice(match) : false;
+  }
+
+  #pickStandaloneModel(opt, current, { preferFamily = false } = {}) {
+    const flat = (opt?.options ?? []).flatMap(o => o.options ?? [o]);
+    const standalone = flat.filter(o => o?.value && !this.#isOrchestratorChoice(o));
+    if (!standalone.length) return null;
+    const familyMatch = () => {
+      const m = /orchestrator[-_ ]([a-z0-9]+)/i.exec(String(current ?? ''));
+      if (!m) return null;
+      const tok = m[1].toLowerCase();
+      return standalone.find(o => String(o.value).toLowerCase().includes(tok) || String(o.name ?? '').toLowerCase().includes(tok))?.value ?? null;
+    };
+    const lastMatch = () => (this.lastStandaloneModel && standalone.some(o => o.value === this.lastStandaloneModel)) ? this.lastStandaloneModel : null;
+    return (preferFamily ? (familyMatch() ?? lastMatch()) : (lastMatch() ?? familyMatch())) ?? standalone[0].value;
+  }
+
+  /**
+   * When Orchestrator is turned off globally for agy, switch a session off any orchestrator model slug onto a
+   * standalone model (which also restores adjustable thought_level / effort in agy acp).
+   */
+  async #applyOrchestratorPolicy(agent, s, { preferFamily = false, record = false } = {}) {
+    if (this.orchestrator !== false) return;
+    const opt = this.#modelOption(s);
+    const current = opt?.currentValue ?? null;
+    if (!opt || !current || !this.#isOrchestratorModel(current, opt)) return;
+    const target = this.#pickStandaloneModel(opt, current, { preferFamily });
+    if (!target || target === current) return;
+    try {
+      const res = await agent.call('session/set_config_option', { sessionId: s.sessionId, configId: opt.id, value: target });
+      if (this.agent !== agent) return;
+      if (res?.configOptions) s.configOptions = res.configOptions;
+      else if (s.configOptions) s.configOptions = s.configOptions.map(o => o.id === opt.id ? { ...o, currentValue: target } : o);
+      if (record && s.configOptions) this.#record(s, { sessionUpdate: 'config_option_update', configOptions: s.configOptions, _meta: { leash: { synthetic: true } } });
+    } catch (e) {
+      this.log(`standalone model "${target}" failed for ${s.sessionId}: ${e.message}`);
+    }
   }
 
   /**
