@@ -1,0 +1,338 @@
+import Foundation
+import SwiftUI
+
+extension ChatStore {
+    func reset(events: [JSON]) {
+        entries = []
+        toolIndex = [:]
+        planItem = nil
+        subIndex = [:]
+        for e in events { apply(e["update"] ?? .null) }
+        if pendingEcho != nil { withoutAnimation { pendingEcho = nil } }
+        adoptedEcho = nil; echoImagesToSkip = 0
+        cachedDisplayItems = nil
+        structureVersion += 1
+    }
+
+    /// `live`: just arrived over the socket (not a reattach catch-up), so a new user message animates in.
+    func ingest(seq: Int, update: JSON, live: Bool = false) {
+        guard seq > lastSeq else { return }
+        lastSeq = seq
+        let beforeCount = entries.count
+        let structural = apply(update, live: live)
+        if structural || entries.count != beforeCount {
+            structureVersion += 1
+        }
+    }
+
+    /// Apply a coalesced burst of streaming text updates in a single pass.
+    func ingestBatch(_ batch: [(seq: Int, update: JSON)], live: Bool) {
+        var changedStructure = false
+        let beforeCount = entries.count
+        for item in batch {
+            guard item.seq > lastSeq else { continue }
+            lastSeq = item.seq
+            if apply(item.update, live: live) { changedStructure = true }
+        }
+        if changedStructure || entries.count != beforeCount {
+            structureVersion += 1
+        }
+    }
+
+    private func withoutAnimation(_ body: () -> Void) {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t, body)
+    }
+
+    var modelOption: ConfigOption? { configOptions.first { $0.category == "model" || $0.id == "model" } }
+    var effortOption: ConfigOption? { configOptions.first { $0.category == "thought_level" || $0.id == "thought_level" } }
+    var modeOption: ConfigOption? { configOptions.first { $0.category == "mode" || $0.id == "mode" } }
+
+    /// True when the active model on this conversation is Gemini (used to gate on-device thought translation).
+    var isGemini: Bool {
+        Self.isGeminiModel(agent: agent, modelValue: modelOption?.current.string, modelName: modelOption?.currentName)
+    }
+
+    /// True when a specific turn's model (falling back to the active model) is Gemini.
+    func isGeminiTurn(_ group: ActivityGroup) -> Bool {
+        if let m = group.stats?.model, !m.isEmpty {
+            return Self.isGeminiModel(agent: agent, modelValue: m, modelName: m)
+        }
+        return isGemini
+    }
+
+    static func isGeminiModel(agent: String, modelValue: String?, modelName: String?) -> Bool {
+        let a = agent.lowercased()
+        if a == "claude" || a == "codex" { return false }
+        let combined = [modelValue, modelName].compactMap { $0?.lowercased() }.joined(separator: " ")
+        if combined.contains("claude") || combined.contains("gpt") || combined.contains("codex")
+            || combined.contains("oss") || combined.contains("opus") || combined.contains("sonnet")
+            || combined.contains("haiku") || combined.contains("fable") {
+            return false
+        }
+        if a == "agy" || a.contains("gemini") { return true }
+        return combined.contains("gemini")
+    }
+
+    /// Optimistically reflect a choice before the agent confirms it.
+    func setLocalConfigValue(_ id: String, _ value: JSON) {
+        configOptions = configOptions.map { o in o.id == id ? o.with(current: value) : o }
+    }
+
+    func setConfigOptions(_ j: JSON?) {
+        guard let arr = j?.array else { return }
+        configOptions = arr.compactMap(ConfigOption.init)
+        #if os(macOS)
+        MacModelCatalog.shared.learn(from: self)
+        #endif
+    }
+
+    /// available_commands_update's list (also in bridge/attach's result, which outlives the event log's trim).
+    func setCommands(_ j: JSON?) {
+        guard let arr = j?.array else { return }
+        var seen = Set<String>()   // a name listed twice (project and user command) keeps its first
+        commands = arr.compactMap { c in
+            guard let raw = c["name"]?.string else { return nil }
+            let n = raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
+            guard !n.isEmpty, seen.insert(n).inserted else { return nil }
+            return AgentCommand(name: n, description: c["description"]?.string ?? "", hint: c["input"]?["hint"]?.string)
+        }
+    }
+
+    func setModes(_ j: JSON?) {
+        guard let j, !j.isNull else { return }
+        modes = (j["availableModes"]?.array ?? []).compactMap { m in
+            guard let id = m["id"]?.string else { return nil }
+            return SessionMode(id: id, name: m["name"]?.string ?? id)
+        }
+        currentMode = j["currentModeId"]?.string
+        #if os(macOS)
+        MacModelCatalog.shared.learn(from: self)
+        #endif
+    }
+
+    /// Adds one more block of the same message to `last`; false when the block starts a row of its own.
+    nonisolated static func merge(_ block: JSON, type: String?, into last: MessageItem, synthetic: Bool) -> Bool {
+        if type == "text", let t = block["text"]?.string {
+            // Synthetic user blocks are separate prompt parts: join with a newline.
+            if synthetic && last.role == .user && !last.text.isEmpty { last.text += "\n" + t } else { last.text += t }
+            return true
+        }
+        if type == "image", let image = ImageSource(block: block) {
+            last.images.append(image); return true
+        }
+        if type == "resource_link" || type == "resource", let f = FileRef(block: block) {
+            if !last.files.contains(f) { last.files.append(f) }
+            return true
+        }
+        return false
+    }
+
+    /// `echo`: a user message the bridge recorded (not a "!" shell entry) — it replaces `pendingEcho`;
+    /// `live`: a new row created by it animates in (Motion.sent on the row).
+    /// Returns true when the transcript's visible structure changed (a new row or a blank thought gaining content).
+    @discardableResult
+    private func appendText(role: MessageItem.Role, block: JSON, messageId: String?, synthetic: Bool, echo: Bool = false, live: Bool = false) -> Bool {
+        let type = block["type"]?.string
+        // The echo's first block adopts the optimistic bubble (same MessageItem, so the same row identity: a rise
+        // still in flight just finishes). The echo usually lands within that rise, since the bridge records it on receipt.
+        if echo, let pending = pendingEcho {
+            adopt(pending.item, block: block, type: type, messageId: messageId, synthetic: synthetic)
+            return true
+        }
+        if case .message(let last)? = entries.last, last.role == role, last.messageId == messageId {
+            // later image blocks of an adopted echo are already on screen
+            if type == "image", last === adoptedEcho, echoImagesToSkip > 0 { echoImagesToSkip -= 1; return false }
+            let tracksVisibility = role == .thought || role == .agent
+            let wasVisible = tracksVisibility ? last.hasVisibleContent : true
+            if Self.merge(block, type: type, into: last, synthetic: synthetic) {
+                return tracksVisibility && !wasVisible && last.hasVisibleContent
+            }
+        }
+        guard let item = Self.newMessage(role: role, block: block, messageId: messageId) else { return false }
+        item.synthetic = synthetic
+        if echo && live {
+            #if os(macOS)
+            entries.append(.message(item))
+            #else
+            // a message nobody here was waiting for (sent at turn end from the queue, or from another device)
+            withAnimation(Motion.layout) { entries.append(.message(item)) }
+            #endif
+        } else {
+            entries.append(.message(item))
+        }
+        return true
+    }
+
+    /// A row for a block that starts a message; nil for a block type a message can't show.
+    nonisolated static func newMessage(role: MessageItem.Role, block: JSON, messageId: String?) -> MessageItem? {
+        let type = block["type"]?.string
+        let item = MessageItem(role: role, text: "", messageId: messageId)
+        if type == "text" { item.text = block["text"]?.string ?? "" }
+        else if type == "image", let image = ImageSource(block: block) { item.images.append(image) }
+        else if type == "resource_link" || type == "resource", let f = FileRef(block: block) { item.files.append(f) }
+        else if type == "resource" { item.text = block["resource"]?["text"]?.string ?? "" }   // embedded text without a file uri
+        else { return nil }
+        return item
+    }
+
+    /// The optimistic bubble's item becomes the transcript row; the echo's text replaces its text (identical unless
+    /// messages held on the bridge went out ahead of it), images it already shows are skipped (the bubble keeps its own
+    /// bytes, so the echo's references to them are never fetched), files dedupe.
+    private func adopt(_ item: MessageItem, block: JSON, type: String?, messageId: String?, synthetic: Bool) {
+        item.messageId = messageId
+        item.synthetic = synthetic
+        echoImagesToSkip = item.images.count
+        if type == "text", let t = block["text"]?.string { item.text = t }
+        else if type == "image", echoImagesToSkip > 0 { echoImagesToSkip -= 1 }
+        else if type == "resource" && FileRef(block: block) == nil { item.text = block["resource"]?["text"]?.string ?? item.text }
+        else { _ = Self.merge(block, type: type, into: item, synthetic: synthetic) }
+        adoptedEcho = item
+        #if os(macOS)
+        // AppKit's MacTranscriptList glides smoothly to the new live row on display link; avoid a fighting SwiftUI spring.
+        withoutAnimation {
+            pendingEcho = nil
+            entries.append(.message(item))
+        }
+        #else
+        // the bubble itself doesn't change; only the turn's live row, now below it, fades in
+        withAnimation(Motion.layout) {
+            pendingEcho = nil
+            entries.append(.message(item))
+        }
+        #endif
+    }
+
+    @discardableResult
+    func apply(_ u: JSON, live: Bool = false) -> Bool {
+        if let child = u["_meta"]?["leash"]?["subagent"]?.string { applyChild(child, u, live: live); return true }
+        let synthetic = u["_meta"]?["leash"]?["synthetic"]?.bool == true
+        switch u["sessionUpdate"]?.string {
+        case "subagent_update":
+            announce(u, in: nil, live: live)
+            return true
+        case "user_message_chunk":
+            // The bridge records its own echo of every prompt as synthetic (hub.mjs #echo); only "!" shell entries
+            // (synthetic + shell) are not the user's message.
+            let shell = u["_meta"]?["leash"]?["shell"]?.bool == true
+            appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: synthetic, echo: !shell, live: live)
+            return false
+        case "agent_message_chunk":
+            return appendText(role: .agent, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
+        case "agent_thought_chunk":
+            return appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
+        case "tool_call":
+            guard let id = u["toolCallId"]?.string else { return false }
+            if let existing = toolIndex[id] { existing.apply(u); return true }
+            let t = ToolItem(toolCallId: id)
+            t.apply(u)
+            toolIndex[id] = t
+            entries.append(.tool(t))
+            return true
+        case "tool_call_update":
+            guard let id = u["toolCallId"]?.string else { return false }
+            if let t = toolIndex[id] { t.apply(u) } else {
+                let t = ToolItem(toolCallId: id); t.apply(u); toolIndex[id] = t; entries.append(.tool(t))
+            }
+            return true
+        case "plan":
+            let p = planItem ?? newPlan()
+            p.entries = (u["entries"]?.array ?? []).map { PlanEntry(content: $0["content"]?.string ?? "", status: $0["status"]?.string ?? "pending", priority: $0["priority"]?.string ?? "medium") }
+            return true
+        case "plan_update":
+            let p = planItem ?? newPlan()
+            let plan = u["plan"]
+            if plan?["type"]?.string == "markdown" {
+                p.markdown = plan?["content"]?.string; p.path = plan?["path"]?.string
+            } else {
+                p.entries = (plan?["entries"]?.array ?? []).map { PlanEntry(content: $0["content"]?.string ?? "", status: $0["status"]?.string ?? "pending", priority: $0["priority"]?.string ?? "medium") }
+            }
+            return true
+        case "plan_removed":
+            if let p = planItem { entries.removeAll { if case .plan(let x) = $0 { return x === p }; return false }; planItem = nil }
+            return true
+        case "config_option_update":
+            setConfigOptions(u["configOptions"])
+            return false
+        case "current_mode_update":
+            currentMode = u["currentModeId"]?.string
+            return false
+        case "session_info_update":
+            if let t = u["title"]?.string { title = t }
+            return false
+        case "available_commands_update":
+            setCommands(u["availableCommands"])
+            return false
+        case "usage_update":
+            if let used = u["used"]?.int, let size = u["size"]?.int { usage = (used, size) }
+            return false
+        case "leash_turn_stats":
+            entries.append(.stats(TurnStats(u)))
+            return true
+        case "leash_auto_approved":
+            if let id = u["toolCallId"]?.string, let t = toolIndex[id] { t.autoApproved = true }
+            return true
+        case "notice":
+            entries.append(.notice(NoticeItem(update: u)))
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// subagent_update on the root (`parent` nil) or on a child: announces a subagent where it was launched, or updates it.
+    private func announce(_ u: JSON, in parent: SubagentItem?, live: Bool) {
+        guard let cid = u["sessionId"]?.string else { return }
+        let s: SubagentItem
+        if let known = subIndex[cid] { s = known } else {
+            s = SubagentItem(sessionId: cid)
+            subIndex[cid] = s
+            if let parent { parent.entries.append(.subagent(s)) } else { entries.append(.subagent(s)) }
+        }
+        s.applyAnnouncement(u, live: live)
+    }
+
+    /// An update from a subagent's own session goes into its transcript, never the root's state.
+    private func applyChild(_ cid: String, _ u: JSON, live: Bool) {
+        let s: SubagentItem
+        if let known = subIndex[cid] { s = known } else {
+            // a trimmed log can start after the announcement: the first update places it here
+            s = SubagentItem(sessionId: cid)
+            subIndex[cid] = s
+            entries.append(.subagent(s))
+        }
+        switch u["sessionUpdate"]?.string {
+        case "agent_message_chunk": s.appendText(role: .agent, block: u["content"] ?? .null, messageId: u["messageId"]?.string)
+        case "agent_thought_chunk": s.appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string)
+        case "user_message_chunk": s.appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string)
+        case "session_message": s.applySessionMessage(u)
+        case "session_message_chunk": s.applySessionMessageChunk(u)
+        case "tool_call", "tool_call_update":
+            guard let id = u["toolCallId"]?.string else { return }
+            if let t = toolIndex[id] { t.apply(u); return }
+            let t = ToolItem(toolCallId: id)
+            t.apply(u)
+            toolIndex[id] = t
+            s.entries.append(.tool(t))
+        case "subagent_update":
+            announce(u, in: s, live: live)
+        case "config_option_update":
+            if let m = (u["configOptions"]?.array ?? []).compactMap(ConfigOption.init).first(where: { $0.category == "model" || $0.id == "model" }) { s.model = m.currentName }
+        case "plan":
+            let p = s.planItem ?? { let p = PlanItem(); s.planItem = p; s.entries.append(.plan(p)); return p }()
+            p.entries = (u["entries"]?.array ?? []).map { PlanEntry(content: $0["content"]?.string ?? "", status: $0["status"]?.string ?? "pending", priority: $0["priority"]?.string ?? "medium") }
+        case "notice":
+            s.entries.append(.notice(NoticeItem(update: u)))
+        default:
+            break
+        }
+    }
+
+    private func newPlan() -> PlanItem {
+        let p = PlanItem()
+        planItem = p
+        entries.append(.plan(p))
+        return p
+    }
+}

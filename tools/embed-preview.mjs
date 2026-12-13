@@ -2,7 +2,7 @@
 // and write a page for headless Chromium.   node tools/embed-preview.mjs <widget.html> <out.html> [dark|light]
 import fs from 'node:fs';
 const [inFile, outFile, mode = 'dark'] = process.argv.slice(2);
-const swift = fs.readFileSync(new URL('../ios/Leash/Views/AgentEmbedView.swift', import.meta.url), 'utf8');
+const swift = fs.readFileSync(new URL('../ios/Leash/Views/Markdown/AgentEmbedRuntime.swift', import.meta.url), 'utf8');
 const js = swift.match(/static let script = #"""\n([\s\S]*?)\n"""#/)[1];
 const headTags = swift.match(/static let headTags = """\n([\s\S]*?)\n"""/)[1].replace(/\\\n/g, '');
 const themesSrc = swift.match(/static let themes[^=]*= \[([\s\S]*?)\n    \]\n/)[1];

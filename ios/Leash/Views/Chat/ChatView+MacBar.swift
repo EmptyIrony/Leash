@@ -1,0 +1,260 @@
+#if os(macOS)
+import SwiftUI
+
+extension ChatView {
+    var macComposerBar: some View {
+        HStack(spacing: 4) {
+            macLeadingButton
+            macShellToggleButton
+            if !store.commands.isEmpty && !isShell && !isBtw { macSlashButton }
+            if store.modelOption != nil || store.effortOption != nil { macModelEffortButton }
+            macModeMenu
+            Spacer(minLength: 6)
+            HStack(spacing: 5) {
+                if detailWidth >= 520 {
+                    macQuotaButton
+                    macContextIndicator
+                }
+                if !isShell && !isBtw {
+                    MacVoiceButton(
+                        ownerID: "chat.\(store.sessionId)",
+                        draft: $draft,
+                        enabled: composerEnabled,
+                        onFocus: { composerFocused = true }
+                    )
+                }
+                actionButton
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 36)
+        .padding(.bottom, 7)
+    }
+
+    /// Explicit 1-click Shell mode toggle so users never have to guess `!` syntax.
+    var macShellToggleButton: some View {
+        Button {
+            withAnimation(Motion.quick) {
+                if isShell {
+                    draft.removeFirst()
+                } else {
+                    draft = "!" + draft
+                }
+                composerFocused = true
+            }
+        } label: {
+            Image(systemName: "terminal")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(isShell ? Theme.shell : Theme.textSecondary)
+                .frame(width: 28, height: 28)
+                .background(isShell ? Theme.shell.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .macHover(cornerRadius: 7)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!composerEnabled)
+        .help(Text(isShell ? "Exit shell mode" : "Run a shell command (!)"))
+    }
+
+    /// Explicit 1-click `/` command palette trigger.
+    var macSlashButton: some View {
+        Button {
+            withAnimation(Motion.quick) {
+                if !draft.hasPrefix("/") { draft = "/" + draft }
+                composerFocused = true
+            }
+        } label: {
+            Image(systemName: "command")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(draft.hasPrefix("/") ? Theme.accent : Theme.textSecondary)
+                .frame(width: 28, height: 28)
+                .background(draft.hasPrefix("/") ? Theme.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .macHover(cornerRadius: 7)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!composerEnabled)
+        .help(Text("Slash commands (/)"))
+    }
+
+    func macBarIcon(_ symbol: String, tint: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(tint)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: 28, height: 28)
+            .macHover(cornerRadius: 7)
+            .contentShape(Rectangle())
+    }
+
+    /// "+" menu (photos, files, side question); in shell or side-question mode a button that leaves the mode.
+    @ViewBuilder var macLeadingButton: some View {
+        if isBtw {
+            Button { draft = String(draft.dropFirst(4)).trimmingCharacters(in: .whitespaces) } label: {
+                macBarIcon("bubble.left.and.bubble.right.fill", tint: Theme.accent)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Leave side question")
+        } else if isShell {
+            Button { draft.removeFirst() } label: {
+                macBarIcon("terminal.fill", tint: Theme.shell)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Leave shell mode")
+        } else {
+            Menu {
+                if imageInput {
+                    Button { showPhotoPicker = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
+                }
+                Button { showFileImporter = true } label: { Label("Choose Files", systemImage: "folder") }
+                if model.asksSideQuestions(store.agent) {
+                    Divider()
+                    Button { draft = "/btw " + draft; composerFocused = true } label: { Label("Ask a side question", systemImage: "bubble.left.and.bubble.right") }
+                }
+            } label: {
+                macBarIcon("plus", tint: Theme.textSecondary)
+            }
+            .menuOrder(.fixed)
+            .customLabelMenu()
+            .disabled(!composerEnabled)
+            .accessibilityLabel("Add")
+        }
+    }
+
+    /// Model · effort as one flat control; "Default (recommended)" reads "Default".
+    var macModelEffortButton: some View {
+        let m = store.modelOption
+        let e = store.effortOption
+        return Button { showModelEffort = true } label: {
+            HStack(spacing: 5) {
+                if let m {
+                    ProviderIcon(provider: store.agent == "claude" ? .anthropic : Provider.of(m.current.string), size: 14)
+                    Text(verbatim: ModelEffortPopover.conciseModelName(m.currentName))
+                        .foregroundStyle(Theme.textPrimary)
+                } else if let e {
+                    Image(systemName: effortIcon(e.current.string))
+                        .foregroundStyle(Theme.textPrimary)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                if let e {
+                    if m != nil { Text(verbatim: "·").foregroundStyle(Theme.textTertiary) }
+                    Text(verbatim: EffortNames.name(e.current.string ?? "", fallback: e.currentName))
+                        .foregroundStyle(m == nil ? Theme.textPrimary : Theme.textSecondary)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .font(Theme.MacFont.composerControl)
+            .lineLimit(1)
+            .padding(.horizontal, 8).frame(height: 28)
+            .macHover(cornerRadius: 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showModelEffort) {
+            ModelEffortPopover(
+                modelOption: store.modelOption,
+                effortOption: store.effortOption,
+                agent: store.agent,
+                orchestratorEnabled: model.agent(store.agent)?.orchestrator,
+                onToggleOrchestrator: { v in model.setOrchestrator(v, agent: store.agent) },
+                onSelectModel: { v in
+                    if let opt = store.modelOption { model.setConfig(store, option: opt, value: .string(v)) }
+                },
+                onSelectEffort: { v in
+                    if let opt = store.effortOption { model.setConfig(store, option: opt, value: .string(v)) }
+                }
+            )
+        }
+    }
+
+    /// The permission mode: neutral normally, tinted in Plan, in the Turbo colour with a hairline when it approves all.
+    @ViewBuilder var macModeMenu: some View {
+        let modeChoices: [ConfigChoice] = store.modeOption?.choices ?? store.modes.map { ConfigChoice(value: $0.id, name: $0.name, description: nil, group: nil) }
+        let agent = store.agent
+        let turbo = model.hasTurbo(agent)
+        let current = store.autoApprove && turbo ? "turbo" : (store.modeOption?.current.string ?? store.currentMode ?? "default")
+        let approveAll = ModeNames.approvesAll(current)
+        let ink: Color = approveAll ? Theme.turbo : (current == "plan" ? Theme.running : Theme.textSecondary)
+        let fill: Color = approveAll ? Theme.turbo.opacity(0.12) : (current == "plan" ? Theme.running.opacity(0.10) : Color.clear)
+        let text: String = ModeNames.name(current, agent: agent, fallback: modeChoices.first { $0.value == current }?.name ?? String(localized: "Mode"))
+        if !modeChoices.isEmpty {
+            Menu {
+                Picker("Mode", selection: Binding(get: { current }, set: { pickMode($0) })) {
+                    ForEach(modeChoices) { c in Label(ModeNames.name(c.value, agent: agent, fallback: c.name), systemImage: modeIcon(c.value)).tag(c.value) }
+                    // Antigravity only: Claude Code's own list already has Bypass permissions
+                    if turbo { Label("Turbo · approve all", systemImage: "bolt.fill").tag("turbo") }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: modeIcon(current)).font(.system(size: 12, weight: .semibold))
+                    Text(text).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).opacity(0.6)
+                }
+                .font(Theme.MacFont.composerControl)
+                .foregroundStyle(ink)
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay {
+                    if approveAll {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.turbo.opacity(0.35), lineWidth: 0.75)
+                    }
+                }
+                .macHover(cornerRadius: 7)
+                .contentShape(Rectangle())
+            }
+            .customLabelMenu()
+        }
+    }
+
+    /// Remaining quota of the pool the selected model draws from (its tightest window).
+    @ViewBuilder var macQuotaButton: some View {
+        let limit = model.quotas[store.agent]?.limiting(forModel: store.modelOption?.current.string, agent: store.agent)
+        let pool = limit?.pool
+        if model.isConnected {
+            Button { showQuota = true } label: {
+                HStack(spacing: 5) {
+                    if let b = limit?.bucket, let f = b.fraction {
+                        RingGauge(fraction: f, size: 12, lineWidth: 1.8, tint: f < 0.4 ? quotaTint(f) : Theme.accent)
+                        Text(verbatim: "\(b.shortLabel) \(Int((f * 100).rounded()))%")
+                            .foregroundStyle(f < 0.4 ? quotaTint(f) : Theme.textSecondary)
+                    } else {
+                        RingGauge(fraction: nil, size: 12, lineWidth: 1.8)
+                        Text("Quota").foregroundStyle(Theme.textSecondary)
+                    }
+                }
+                .font(.system(size: 11.5).monospacedDigit())
+                .lineLimit(1)
+                .padding(.horizontal, 7).frame(height: 28)
+                .macHover(cornerRadius: 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(pool.map { p in Text("\(p.label) quota") } ?? Text("Quota"))
+        }
+    }
+
+    /// Context-window usage, with its own glyph so it isn't mistaken for quota; the numbers in a tooltip and a menu.
+    @ViewBuilder var macContextIndicator: some View {
+        if let u = store.usage, u.size > 0 {
+            let f = Double(u.used) / Double(u.size)
+            Menu {
+                Text("Context: \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens")
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "text.alignleft").font(.system(size: 11))
+                    Text(verbatim: "\(Int((f * 100).rounded()))%").font(.system(size: 11.5).monospacedDigit())
+                }
+                .foregroundStyle(f > 0.8 ? Theme.attention : Theme.textSecondary)
+                .padding(.horizontal, 6).frame(height: 28)
+                .macHover(cornerRadius: 7)
+                .contentShape(Rectangle())
+            }
+            .customLabelMenu()
+            .help(Text("Context: \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens"))
+            .accessibilityLabel("Context \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens")
+        }
+    }
+}
+#endif

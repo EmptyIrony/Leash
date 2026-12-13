@@ -1,0 +1,250 @@
+import Foundation
+import SwiftUI
+
+extension AppModel {
+    // MARK: sessions
+    func refreshSessions() async {
+        guard agentReady else { return }
+        sessionsLoading = true
+        defer { sessionsLoading = false }
+        listVersion += 1
+        let version = listVersion
+        do {
+            var all: [SessionSummary] = []
+            var failed = Set<String>()
+            var cursor: String? = nil
+            var pages = 0
+            repeat {
+                var params: [String: JSON] = [:]
+                if let cursor { params["cursor"] = .string(cursor) }
+                let r = try await link.call("session/list", .object(params))
+                all += (r["sessions"]?.array ?? []).compactMap(AppModel.summary)
+                failed.formUnion((r["_leash"]?["errors"]?.object ?? [:]).keys)
+                cursor = r["nextCursor"]?.string
+                pages += 1
+            } while cursor != nil && pages < 10
+            // a newer one was asked for or pushed meanwhile: this answer would take its rows away again
+            if version == listVersion { applySessions(all, failed: failed) }
+        } catch {
+            if version == listVersion { sessionsError = error.localizedDescription }
+        }
+    }
+
+    /// The bridge's whole list, asked for or pushed. Agents in `failed` could not be asked this time: their rows stay.
+    func applySessions(_ all: [SessionSummary], failed: Set<String>) {
+        let ids = Set(all.map(\.id))
+        let kept = sessions.filter { failed.contains($0.agent) && !ids.contains($0.id) }
+        var next = (all + kept).sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+        for i in next.indices where running.contains(next[i].id) { next[i].running = true }
+        next = withPendingCounts(next)
+        // the first load just appears; on iOS later ones move rows to their new places (macOS NSOutlineView overlaps rows under SwiftUI spring diffs)
+        #if os(macOS)
+        if next != sessions { sessions = next }
+        #else
+        if sessions.isEmpty { sessions = next } else if next != sessions { withAnimation(Motion.layout) { sessions = next } }
+        #endif
+        sessionsError = nil
+    }
+
+    private static let iso: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
+    private static let isoNoFrac = ISO8601DateFormatter()
+
+    static func summary(_ j: JSON) -> SessionSummary? {
+        guard let id = j["sessionId"]?.string else { return nil }
+        let d = j["updatedAt"]?.string.flatMap { iso.date(from: $0) ?? isoNoFrac.date(from: $0) }
+        return SessionSummary(id: id, agent: j["_leash"]?["agent"]?.string ?? "agy", cwd: j["cwd"]?.string ?? "", title: j["title"]?.string, updatedAt: d,
+                              running: j["_leash"]?["running"]?.bool == true || (j["_leash"]?["subagents"]?.int ?? 0) > 0,
+                              pendingCount: j["_leash"]?["pending"]?.int ?? 0,
+                              lockedBy: j["_leash"]?["lockedBy"]?.string,
+                              lastStopReason: j["_leash"]?["stopReason"]?.string,
+                              turnEndedAt: j["_leash"]?["turnEndedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) },
+                              threadId: j["_leash"]?["thread"]?["id"]?.string,
+                              thread: j["_leash"]?["thread"]?["title"]?.string)
+    }
+
+    /// Every conversation in a Team thread ("agent session").
+    static func threadSessions(_ board: JSON?) -> Set<String> {
+        var out = Set<String>()
+        for t in board?["threads"]?.array ?? [] {
+            for (agent, sid) in t["sessions"]?.object ?? [:] { if let sid = sid.string { out.insert(agent + " " + sid) } }
+        }
+        return out
+    }
+
+    /// A Team call (team/board, team/handOver, …); the board that follows comes as {op: "team"}.
+    func teamCall(_ method: String, _ params: [String: JSON]) async throws -> JSON {
+        try await link.call(method, .object(params))
+    }
+
+    /// Asks the bridge for its board now (pull to refresh on the iPhone's Team tab).
+    func refreshTeamBoard() async {
+        guard teamSupported, isConnected, let b = try? await teamCall("team/board", [:]), b["threads"] != nil else { return }
+        withAnimation(Motion.layout) { teamBoard = b }
+        TeamAlerts.shared.update()
+    }
+
+    /// Keeps `text` as the conversation's draft; blank text removes it.
+    func setDraft(_ text: String, for sessionId: String) {
+        let next: String? = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        if drafts[sessionId] != next { drafts[sessionId] = next }
+    }
+
+    /// A turn the bridge ran here ended after the conversation was last on screen, or it was marked unread.
+    func isUnread(_ s: SessionSummary) -> Bool {
+        if markedUnread.contains(s.id) { return true }
+        guard !s.running, let end = s.turnEndedAt, end > unreadSince else { return false }
+        // the Mac's clock stamps the end, the phone's the visit: a few seconds of slack
+        return end.timeIntervalSince(lastSeen[s.id] ?? .distantPast) > 3
+    }
+
+    /// The conversation is on screen (or the user marked it read).
+    func markSeen(_ sessionId: String) {
+        lastSeen[sessionId] = Date()
+        if markedUnread.contains(sessionId) { markedUnread.remove(sessionId) }
+    }
+
+    func setUnread(_ sessionId: String, _ unread: Bool) {
+        if unread { markedUnread.insert(sessionId) } else { markSeen(sessionId) }
+    }
+
+    /// The store for a conversation only if one exists (no side effects).
+    func existingStore(_ id: String) -> ChatStore? { stores[id] }
+
+    func store(for id: String) -> ChatStore {
+        if let s = stores[id] { return s }
+        let s = ChatStore(sessionId: id)
+        if let sum = sessions.first(where: { $0.id == id }) { s.cwd = sum.cwd; s.title = sum.title; s.agent = sum.agent }
+        else if let p = pending.values.first(where: { $0.sessionId == id }) { s.agent = p.agentId }
+        s.running = running.contains(id)
+        stores[id] = s
+        return s
+    }
+
+    func attach(_ s: ChatStore) async {
+        guard isReady(s.agent) else { s.attached = true; return }
+        if s.attaching { s.reattachNeeded = true; return }
+        s.attaching = true
+        s.loading = s.entries.isEmpty
+        s.loadError = nil   // Try Again shows progress, not the old failure
+        defer {
+            s.loading = false
+            s.attaching = false
+            if s.reattachNeeded { s.reattachNeeded = false; Task { await attach(s) } }
+        }
+        // only a bubble that existed before this request can be judged by its result (a send during a re-attach can't)
+        let echoAtStart = s.pendingEcho?.id
+        let wasRunning = s.running
+        let prevEpoch = s.epoch
+        do {
+            flushBufferedChunks(for: s.sessionId)
+            var params: [String: JSON] = ["sessionId": .string(s.sessionId), "sinceSeq": JSON(s.lastSeq), "agent": .string(s.agent)]
+            if let e = s.epoch { params["epoch"] = .string(e) }
+            if let c = s.cwd { params["cwd"] = .string(c) }
+            let r = try await link.call("bridge/attach", .object(params), timeout: 120)
+            let events = r["events"]?.array ?? []
+            // a replay or catch-up lands in one frame: implicit animations (live step list, rows) stay out of it
+            var replay = Transaction()
+            replay.disablesAnimations = true
+            withTransaction(replay) {
+                if r["reset"]?.bool == true {
+                    bufferedChunks.removeValue(forKey: s.sessionId)
+                    s.reset(events: events)
+                } else {
+                    flushBufferedChunks(for: s.sessionId)
+                    for e in events { s.ingest(seq: e["seq"]?.int ?? 0, update: e["update"] ?? .null) }   // catch-up: not live
+                }
+            }
+            s.epoch = r["epoch"]?.string
+            s.lastSeq = r["lastSeq"]?.int ?? s.lastSeq
+            s.cwd = r["cwd"]?.string ?? s.cwd
+            if let t = r["title"]?.string { s.title = t }
+            s.running = r["running"]?.bool ?? false
+            if !s.running {
+                if let reason = r["lastStopReason"]?.string {
+                    s.lastStopReason = reason
+                } else if wasRunning, let prevEpoch, prevEpoch != s.epoch {
+                    // The bridge restarted while this turn was running (and lost in-memory state, e.g. SIGKILL).
+                    s.lastStopReason = "agent_exited"
+                }
+            }
+            if let ms = r["turnStartedAt"]?.double { s.turnStartedAt = Date(timeIntervalSince1970: ms / 1000) }
+            // only a real change touches the shared set: the sidebar reads it and redraws on any write
+            let busy = s.running || (r["subagents"]?.int ?? 0) > 0
+            if busy != running.contains(s.sessionId) { if busy { running.insert(s.sessionId) } else { running.remove(s.sessionId) } }
+            s.setConfigOptions(r["configOptions"])
+            s.setModes(r["modes"])
+            s.setCommands(r["availableCommands"])
+            s.autoApprove = r["autoApprove"]?.bool ?? false
+            notePhoneUse(s.sessionId, r["phoneUse"]?.bool ?? false)
+            if phoneUseSessions.contains(s.sessionId) { phoneUseChanged() }
+            s.queued = QueuedMessage.list(r["queue"])
+            for p in r["pending"]?.array ?? [] { addPending(p, notify: false) }
+            s.attached = true
+            s.lockedBy = nil
+            attachCount += 1
+            // idle and the catch-up held no echo of it: the prompt never reached the bridge (connection dropped)
+            if !s.running, let echoAtStart, s.pendingEcho?.id == echoAtStart { withAnimation(Motion.layout) { s.pendingEcho = nil } }
+        } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {
+            s.lockedBy = e.holder ?? "other"
+            s.attached = false
+            if let echoAtStart, s.pendingEcho?.id == echoAtStart { withAnimation(Motion.layout) { s.pendingEcho = nil } }
+        } catch {
+            s.loadError = error.localizedDescription
+        }
+        if let i = sessions.firstIndex(where: { $0.id == s.sessionId }), sessions[i].lockedBy != s.lockedBy {
+            withAnimation(Motion.layout) { sessions[i].lockedBy = s.lockedBy }
+        }
+    }
+
+    /// A view showing `s` appeared: it stays attached (live updates) and counts as on screen while any such view is.
+    func watch(_ s: ChatStore) {
+        watchers[s.sessionId, default: 0] += 1
+        visibleSessionId = s.sessionId
+        if sceneActive { markSeen(s.sessionId) }   // otherwise when the app comes forward (scenePhaseChanged)
+    }
+
+    /// The last view of `s` going away detaches it. A push from the chat to a subagent (or back) disappears one view
+    /// as the other appears, in either order: the short wait lets the next one claim the conversation first.
+    func unwatch(_ s: ChatStore) {
+        let n = max(0, (watchers[s.sessionId] ?? 1) - 1)
+        watchers[s.sessionId] = n
+        guard n == 0 else { return }
+        if sceneActive { markSeen(s.sessionId) }   // a turn that ended while it was open was seen
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard (watchers[s.sessionId] ?? 0) == 0 else { return }
+            if visibleSessionId == s.sessionId { visibleSessionId = nil }
+            detach(s)
+        }
+    }
+
+    func detach(_ s: ChatStore) {
+        // keep the store cached (cheap) but stop live updates for sessions we left
+        s.attached = false
+        Task { _ = try? await link.call("bridge/detach", ["sessionId": .string(s.sessionId), "agent": .string(s.agent)]) }
+    }
+
+    /// `phoneUse`: the agent of this conversation can operate this iPhone (PhoneUse.swift); decided here, for good.
+    func newSession(cwd: String, agent: String = "agy", phoneUse: Bool = false) async throws -> String {
+        var params: [String: JSON] = ["cwd": .string(cwd), "agent": .string(agent)]
+        if phoneUse { params["phoneUse"] = .bool(true) }
+        let r = try await link.call("session/new", .object(params), timeout: 120)
+        guard let id = r["sessionId"]?.string else { throw BridgeError(code: -3, message: "agent returned no session id") }
+        if r["phoneUse"]?.bool == true { notePhoneUse(id, true) }
+        let s = store(for: id)
+        s.cwd = cwd
+        s.agent = agent
+        s.epoch = r["epoch"]?.string
+        s.lastSeq = r["lastSeq"]?.int ?? 0
+        s.setConfigOptions(r["configOptions"])
+        s.setModes(r["modes"])
+        s.attached = true
+        // a list that arrived meanwhile may have it already
+        if !sessions.contains(where: { $0.id == id }) {
+            withAnimation(Motion.layout) {
+                sessions.insert(SessionSummary(id: id, agent: agent, cwd: cwd, title: nil, updatedAt: Date(), running: false, pendingCount: 0), at: 0)
+            }
+        }
+        return id
+    }
+}

@@ -1,0 +1,253 @@
+import Foundation
+import Observation
+import SwiftUI
+
+// MARK: - Per-session transcript store
+
+@Observable
+@MainActor
+final class ChatStore {
+    let sessionId: String
+    var agent: String = "agy"
+    var cwd: String?
+    var title: String?
+    var entries: [ChatEntry] = []
+    var running = false
+    /// A "!" shell command from any device is running on the agent's host.
+    var shellRunning = false
+    var lastStopReason: String?
+    var configOptions: [ConfigOption] = []
+    var modes: [SessionMode] = []
+    var currentMode: String?
+    var commands: [AgentCommand] = []
+    var usage: (used: Int, size: Int)?
+    var autoApprove = false
+    var turnStartedAt: Date?
+    var attached = false
+    var loading = false
+    /// What went wrong with what is in the composer: a send refused before any turn started (the draft is back),
+    /// a file that couldn't be attached or uploaded, a change the agent refused. Shown in the composer until
+    /// dismissed or the next send; a turn that fails once running is a transcript notice instead.
+    var composerError: String?
+    /// The conversation couldn't be loaded; shown in place of the transcript (or under it) with Try Again.
+    var loadError: String?
+    /// Set while another client (Claude Code terminal / desktop app) has this conversation open: "cli", "claude-desktop", …
+    var lockedBy: String?
+    /// Text the bridge refused to send (conversation locked) or a queued message taken back; the composer puts it back.
+    var unsentDraft: String?
+    var unsentImages: [Data]?
+    /// Messages sent mid-turn that wait on the bridge for the turn to end (agents without steering, or "interrupt and send").
+    var queued: [QueuedMessage] = []
+    /// The queued message just removed, offered back until the undo window ends or the queue moves on.
+    var removedQueued: RemovedQueued?
+    /// Its content, from the bridge's answer to the removal (nil: it had already gone out, or the removal failed).
+    @ObservationIgnored var removedPrompt: Task<[JSON]?, Never>?
+    func forgetRemovedQueued() {
+        removedQueued = nil
+        removedPrompt = nil
+    }
+    /// /btw questions asked on this phone, oldest first; kept until closed (not synced to other devices).
+    var sideQuestions: [SideQuestion] = []
+    /// Claude Code's /resume list on the computer shows this conversation (nil: not known yet).
+    var listedInCli: Bool?
+    func resolveSideQuestion(_ id: UUID, answer: String?, error: String?) {
+        guard let i = sideQuestions.firstIndex(where: { $0.id == id }) else { return }
+        sideQuestions[i].answer = answer
+        sideQuestions[i].error = error
+    }
+    /// optimistic user bubble shown until the bridge echoes the user message
+    var pendingEcho: PendingEcho?
+    /// bumps on structural transcript changes (entries added/reset, tool status/diff updates) — NOT on text streaming chunks
+    var structureVersion = 0
+    @ObservationIgnored var cachedDisplayItems: [DisplayItem]?
+    @ObservationIgnored var cachedDisplayKey: DisplayCacheKey?
+
+    struct DisplayCacheKey: Equatable {
+        let structureVersion: Int
+        let running: Bool
+        let pendingEchoID: UUID?
+        let expandedGroups: Set<UUID>
+    }
+
+    var expandedGroups: Set<UUID> = []
+    var expandedSteps: Set<UUID> = []
+    /// Checklists open by default while their turn is live and collapse when it finishes; per-turn toggles override each state.
+    var collapsedLiveChecklists: Set<UUID> = []
+    var expandedDoneChecklists: Set<UUID> = []
+
+    func isChecklistExpanded(groupID: UUID, live: Bool) -> Bool {
+        live ? !collapsedLiveChecklists.contains(groupID) : expandedDoneChecklists.contains(groupID)
+    }
+
+    func toggleChecklist(groupID: UUID, live: Bool) {
+        if live {
+            if !collapsedLiveChecklists.insert(groupID).inserted { collapsedLiveChecklists.remove(groupID) }
+        } else {
+            if !expandedDoneChecklists.insert(groupID).inserted { expandedDoneChecklists.remove(groupID) }
+        }
+    }
+    @ObservationIgnored let liveGroupID = UUID()
+    @ObservationIgnored var epoch: String?
+    @ObservationIgnored var attaching = false
+    @ObservationIgnored var reattachNeeded = false
+    @ObservationIgnored var lastSeq = 0
+    @ObservationIgnored var toolIndex: [String: ToolItem] = [:]
+    @ObservationIgnored var planItem: PlanItem?
+    /// Every subagent of this conversation by child session id, nested ones included (observed: a pushed
+    /// subagent view finds its item again after a reattach rebuilt the transcript).
+    var subIndex: [String: SubagentItem] = [:]
+    func subagent(_ sessionId: String) -> SubagentItem? { subIndex[sessionId] }
+    /// Subagents the main agent launched that still work, in launch order (nested ones show in their parent's view).
+    var runningSubagents: [SubagentItem] { entries.compactMap { if case .subagent(let s) = $0, s.isRunning { return s }; return nil } }
+    /// The optimistic bubble's item after the echo adopted it, and how many of the echo's image blocks it already shows.
+    @ObservationIgnored weak var adoptedEcho: MessageItem?
+    @ObservationIgnored var echoImagesToSkip = 0
+
+    init(sessionId: String) { self.sessionId = sessionId }
+
+    /// Fold the flat transcript into: user message → activity group → final answer → stats.
+    /// Memoized on structural state so high-frequency text streaming & typing never re-fold the full history.
+    func displayItems() -> [DisplayItem] {
+        let key = DisplayCacheKey(
+            structureVersion: structureVersion,
+            running: running,
+            pendingEchoID: pendingEcho?.id,
+            expandedGroups: expandedGroups
+        )
+        if let cached = cachedDisplayItems, cachedDisplayKey == key {
+            return cached
+        }
+        let built = buildDisplayItems()
+        cachedDisplayItems = built
+        cachedDisplayKey = key
+        return built
+    }
+
+    private func buildDisplayItems() -> [DisplayItem] {
+        var out: [DisplayItem] = []
+        var group: ActivityGroup? = nil
+        var answer: MessageItem? = nil
+        /// the newest turn's changes (by index in `out`), and whether a commit ran in or after that turn
+        var latestChanges: Int?
+        var committedSince = false
+
+        func demoteAnswer() {
+            if let a = answer {
+                if group == nil { group = ActivityGroup(id: a.id.derived(1)) }   // the message keeps its own id
+                group!.steps.append(.message(a))
+                answer = nil
+            }
+        }
+        func flush(stats: TurnStats? = nil) {
+            var changes: TurnChanges? = nil
+            if var g = group {
+                g.stats = stats ?? g.stats
+                g.answerFollows = answer?.hasVisibleContent == true
+                if g.live && !expandedGroups.contains(g.id) {
+                    out.append(contentsOf: liveTimeline(g))
+                } else {
+                    out.append(.activity(g))
+                }
+                if !g.live {
+                    changes = TurnChanges(g)
+                    let committed = TurnChanges.ranCommit(g.steps)
+                    if changes != nil { committedSince = committed } else if committed { committedSince = true }
+                }
+            }
+            if let a = answer { out.append(.answer(a)) }
+            // answer, then what changed, then the stats line
+            if let c = changes { latestChanges = out.count; out.append(.changes(c)) }
+            group = nil; answer = nil
+        }
+
+        for e in entries {
+            switch e {
+            case .message(let m):
+                switch m.role {
+                case .user: flush(); out.append(.user(m))
+                case .agent: demoteAnswer(); answer = m
+                case .thought:
+                    demoteAnswer()
+                    if group == nil { group = ActivityGroup(id: m.id) }
+                    group!.steps.append(e)
+                }
+            case .tool(let t):
+                demoteAnswer()
+                if group == nil { group = ActivityGroup(id: t.id) }
+                group!.steps.append(e)
+            case .subagent(let s):
+                demoteAnswer()
+                if group == nil { group = ActivityGroup(id: s.id) }
+                group!.steps.append(e)
+            case .plan(let p):
+                if group == nil { group = ActivityGroup(id: p.id) }
+                group!.planEntries = p.entries
+                if p.markdown != nil { out.append(.planDoc(p)) }
+            case .stats(let s):
+                let st = s
+                flush(stats: st)
+                out.append(.stats(s))
+            case .notice(let n):
+                flush(); out.append(.notice(n))
+            }
+        }
+        // While the optimistic bubble waits for its echo, nothing in `entries` belongs to the new turn yet: a live
+        // group now would sit above the bubble and then jump below it when the echo lands.
+        if running && pendingEcho == nil {
+            // the trailing group (or a fresh one) is live; an answer streaming at the end stays visible
+            if group == nil {
+                let lastIsUser: Bool = { if case .user? = out.last { return true }; return false }()
+                if lastIsUser || out.isEmpty || answer != nil { group = ActivityGroup(id: liveGroupID) }
+            }
+            group?.live = true
+        }
+        flush()
+        if let i = latestChanges, !committedSince, case .changes(var c) = out[i] { c.canCommit = true; out[i] = .changes(c) }
+        // the optimistic bubble is drawn as the transcript's last user row, so the echo can adopt it in place
+        if let p = pendingEcho { out.append(.user(p.item)) }
+        return out
+    }
+
+    /// A live turn reads as it happens: the header, then thoughts and interim agent messages in full with each run
+    /// of tools/subagents between them folded to one expandable segment line. It stays unfolded across interim
+    /// summaries while the turn is running, and folds back into the finished activity header once the turn ends.
+    private func liveTimeline(_ g: ActivityGroup) -> [DisplayItem] {
+        var items: [DisplayItem] = [.activity(g)]
+        var run: [ChatEntry] = []
+        func flushRun(last: Bool) {
+            guard let first = run.first else { return }
+            let active = last && !g.answerFollows
+            let listed = !StepRowModel.build(run).isEmpty
+            // a run with nothing to list (only the steps tool) shows only while it is the current live one
+            guard active || listed else { run = []; return }
+            let busy: Bool = {
+                switch run.last {
+                case .tool(let t)?: return t.status == "in_progress" || t.status == "pending" || t.status.isEmpty
+                case .subagent(let s)?: return s.isRunning
+                default: return false
+                }
+            }()
+            let seg = StepSegment(id: first.id.derived(2), steps: run)
+            let liveAction = ActivityGroup(id: seg.id, steps: run, planEntries: g.planEntries).liveAction
+            items.append(.segment(StepSegment(id: seg.id, steps: run, liveLine: active ? (busy || !listed ? liveAction : seg.summary) : nil)))
+            run = []
+        }
+        for s in g.steps {
+            if case .message(let m) = s {
+                if m.role == .agent {
+                    flushRun(last: false)
+                    items.append(.answer(m))
+                } else if m.role == .thought {
+                    if m.hasVisibleContent {
+                        flushRun(last: false)
+                        items.append(.thought(m))
+                    }
+                }
+            } else {
+                run.append(s)
+            }
+        }
+        flushRun(last: true)
+        return items
+    }
+}

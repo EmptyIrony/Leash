@@ -1,0 +1,261 @@
+import SwiftUI
+
+extension ChatView {
+    // MARK: transcript
+    func transcriptRows() -> [TranscriptRow] {
+        var rows: [TranscriptRow] = []
+        var firstVisible = true
+        for item in store.displayItems() {
+            // tag-only messages (a slash-command caveat, …) render nothing; skip them so the last row is always visible
+            if case .user(let m) = item, !UserBubble.hasContent(m) { continue }
+            rows.append(.item(item, isFirst: firstVisible))
+            firstVisible = false
+        }
+        if let stop = store.lastStopReason, stop != "end_turn", !store.running {
+            rows.append(.stop(stop))
+        }
+        if let e = store.loadError, !store.entries.isEmpty {
+            rows.append(.reloadError(e))
+        }
+        if let by = store.lockedBy {
+            rows.append(.locked(by))
+        }
+        return rows
+    }
+
+    @ViewBuilder var transcript: some View {
+        transcriptPlaceholder
+        let rows = transcriptRows()
+        let lastID = rows.last?.id
+        ForEach(rows) { row in
+            transcriptRow(row)
+                // Breathing room belongs on the last row itself so `scrollTo(lastID, anchor: .bottom)` keeps it visible above the composer.
+                .padding(.bottom, row.id == lastID ? 16 : 0)
+                .opacity(initialPositioned ? 1 : 0)
+        }
+    }
+
+    /// Loading, a failed load, or an empty conversation: shown above (or instead of) the rows.
+    @ViewBuilder var transcriptPlaceholder: some View {
+        if store.loading {
+            HStack(spacing: 10) { Spacer(); ActivitySpinner(size: 18); Text("Loading conversation…").foregroundStyle(Theme.textSecondary); Spacer() }
+                .padding(.top, 60)
+        } else if let e = store.loadError, store.entries.isEmpty {
+            ContentUnavailableView {
+                Label("Couldn't load the conversation", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(verbatim: e)
+            } actions: {
+                // attach does nothing while the agent can't be reached
+                Button("Try Again") { Task { await model.attach(store) } }
+                    .disabled(!model.isReady(store.agent))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 40)
+        } else if store.attached && store.entries.isEmpty && !store.running {
+            #if os(macOS)
+            macEmptyStarter
+            #else
+            VStack(spacing: 10) {
+                AgentIcon(agent: store.agent, size: emptyMark)
+                Group {
+                    switch store.agent {
+                    case "claude": Text("Ask Claude anything")
+                    case "codex": Text("Ask Codex anything")
+                    default: Text("Ask Antigravity anything")
+                    }
+                }
+                    .font(.headline).fontWidth(.expanded)
+                if let cwd = store.cwd { Text(verbatim: model.shortPath(cwd, agent: store.agent)).font(Theme.mono).foregroundStyle(Theme.textTertiary) }
+            }
+            .frame(maxWidth: .infinity).padding(.top, 80)
+            #endif
+        }
+    }
+
+    @ViewBuilder func transcriptRow(_ row: TranscriptRow) -> some View {
+        switch row {
+        case .item(let item, let isFirst):
+            displayRow(item, isFirst: isFirst)
+        case .stop(let stop):
+            HStack(spacing: 10) {
+                #if os(macOS)
+                Label(Self.stopText(stop), systemImage: stop == "agent_exited" ? "bolt.slash.circle" : "stop.circle")
+                    .font(Theme.MacFont.meta).foregroundStyle(Theme.textTertiary)
+                #else
+                Label(Self.stopText(stop), systemImage: stop == "agent_exited" ? "bolt.slash.circle" : "stop.circle")
+                    .font(.caption).foregroundStyle(Theme.textTertiary)
+                #endif
+                if Self.canContinueStop(stop) {
+                    Button(action: continueInterruptedTurn) {
+                        Label("Continue", systemImage: "arrow.clockwise").bold()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!composerEnabled)
+                }
+            }
+        case .reloadError(let e):
+            // a reload under a transcript already on screen failed: what is shown may be out of date
+            VStack(alignment: .leading, spacing: 8) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Couldn't load the conversation").foregroundStyle(Theme.textPrimary)
+                        Text(verbatim: e).font(.caption).foregroundStyle(Theme.textSecondary)
+                    }
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger)
+                }
+                .font(.callout)
+                Button("Try Again") { Task { await model.attach(store) } }.font(.callout.weight(.semibold))
+                    .disabled(!model.isReady(store.agent))
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        case .locked(let by):
+            VStack(alignment: .leading, spacing: 8) {
+                Label(Self.lockText(by), systemImage: "lock.fill").font(.callout).foregroundStyle(Theme.textPrimary)
+                Button("Retry") { Task { await model.attach(store) } }.font(.callout.weight(.semibold))
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        }
+    }
+
+    /// Under the optimistic bubble (ChatStore.pendingEcho, drawn as the last user row) once it is taking a while
+    /// or the Mac is unreachable.
+    var sendingCaption: some View {
+        Text("Sending…")
+            #if os(macOS)
+            .font(Theme.MacFont.meta)
+            #else
+            .font(.caption)
+            #endif
+            .foregroundStyle(Theme.textTertiary)
+            .transition(.opacity.animation(Motion.quick))
+    }
+
+    func watchSending() async {
+        sendingSlow = false
+        guard let p = store.pendingEcho else { return }
+        let wait = 2 - Date().timeIntervalSince(p.sentAt)
+        if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+        if !Task.isCancelled { withAnimation(Motion.quick) { sendingSlow = true } }
+    }
+
+    @ViewBuilder func displayRow(_ item: DisplayItem, isFirst: Bool) -> some View {
+        switch item {
+        case .user(let m):
+            // tag-only messages (a slash-command caveat, …) render nothing; "!" output stays next to its command
+            if UserBubble.hasContent(m) {
+                #if os(macOS)
+                // a prompt opens a turn: 20 pt above it (30 with the stack's spacing) sets turns apart
+                VStack(alignment: .leading, spacing: 4) {
+                    UserBubble(item: m)
+                    if sendingSlow || !model.isConnected, store.pendingEcho?.item === m { sendingCaption }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, isFirst || UserSegment.isContinuation(m.text) ? 0 : 20)
+                #else
+                VStack(alignment: .trailing, spacing: 4) {
+                    UserBubble(item: m)
+                    if sendingSlow || !model.isConnected, store.pendingEcho?.item === m { sendingCaption }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, isFirst || UserSegment.isContinuation(m.text) ? 0 : 12)
+                .transition(Motion.sent)
+                #endif
+            }
+        case .activity(let g):
+            ActivityRow(group: g, store: store,
+                        blocked: g.live && !permissionRequests.isEmpty,
+                        turnStartedAt: store.turnStartedAt,
+                        openFile: { openMacOrSheetFile($0) })
+        case .segment(let s):
+            SegmentRow(segment: s, store: store, blocked: s.liveLine != nil && !permissionRequests.isEmpty, openFile: { openMacOrSheetFile($0) })
+        case .thought(let m):
+            let streaming: Bool = {
+                guard store.running, !store.loading, store.pendingEcho == nil, case .message(let last)? = store.entries.last else { return false }
+                return last === m
+            }()
+            ThoughtRow(item: m, live: streaming, translateToChinese: store.isGemini, openFile: { openMacOrSheetFile($0) })
+        case .answer(let m):
+            // the answer streaming at the end of a running turn reveals its new text as it arrives
+            let streaming: Bool = {
+                guard store.running, !store.loading, store.pendingEcho == nil, case .message(let last)? = store.entries.last else { return false }
+                return last === m
+            }()
+            AnswerView(item: m, live: streaming)
+        case .stats(let s):
+            #if os(macOS)
+            StatsLine(stats: s).padding(.top, -4)   // 6 pt under its answer
+            #else
+            StatsLine(stats: s)
+            #endif
+        case .notice(let n):
+            NoticeView(item: n)
+        case .planDoc(let p):
+            PlanCard(item: p)
+        case .changes(let c):
+            ChangesRow(changes: c) { openMacOrSheetChanges(c) }
+        }
+    }
+
+    func openMacOrSheetFile(_ path: String) {
+        #if os(macOS)
+        if let onInspectFile { onInspectFile(path); return }
+        #endif
+        fileToOpen = path
+    }
+
+    func openMacOrSheetChanges(_ changes: TurnChanges) {
+        #if os(macOS)
+        if let onInspectChanges { onInspectChanges(changes); return }
+        #endif
+        changesShown = changes
+    }
+
+    /// Asks the agent, as a message in the conversation, to commit what its last turn changed.
+    func commitChanges(_ c: TurnChanges) {
+        let paths = c.files.map { $0.relative(to: store.cwd) }.joined(separator: ", ")
+        clearComposerError()
+        withAnimation(Motion.layout) {
+            model.send(store, text: String(localized: "Commit the changes from your last turn: \(paths)"), images: [])
+            pinned = true
+        }
+        scrollToBottom(animated: true)
+        sendTick += 1
+    }
+
+    // MARK: bottom controls (approval / question tray + composer + selector chips), one glass container
+    var trayVisible: Bool { !permissionRequests.isEmpty || !questionRequests.isEmpty }
+
+    @ViewBuilder var bottomControls: some View {
+        #if os(macOS)
+        let commands = paletteMatches
+        macDock(commands)
+            // the queue moved on (a turn ended or started, the queue went out): what was removed stays removed
+            .onChange(of: store.running) { _, _ in store.forgetRemovedQueued() }
+            .onChange(of: store.turnStartedAt) { _, _ in store.forgetRemovedQueued() }
+            .onChange(of: store.removedQueued) { _, r in
+                if r == nil { undoManager?.removeAllActions(withTarget: store) }
+            }
+        #else
+        IOSChatDock(
+            store: store,
+            composer: iosComposer,
+            quotaNS: quotaNS,
+            openFile: { fileToOpen = $0 },
+            onShowQuota: { showQuota = true },
+            onPickMode: pickMode,
+            onSent: {
+                pinned = true
+                scrollToBottom(animated: true)
+            },
+            onStopped: {}
+        )
+        #endif
+    }
+}
