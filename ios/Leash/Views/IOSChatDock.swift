@@ -223,11 +223,11 @@ struct IOSChatDock: View {
         .onChange(of: store.unsentImages) { _, imgs in
             if let imgs, !imgs.isEmpty {
                 store.unsentImages = nil
-                Task.detached(priority: .userInitiated) {
-                    let built = imgs.map { IOSDraftImage.fromPreparedJPEG($0) }
-                    await MainActor.run {
-                        composer.images.insert(contentsOf: built, at: 0)
+                Task {
+                    let built = await IOSEfficiencyExecutor.run {
+                        imgs.map { IOSDraftImage.fromPreparedJPEG($0) }
                     }
+                    composer.images.insert(contentsOf: built, at: 0)
                 }
             }
         }
@@ -701,7 +701,7 @@ struct IOSChatDock: View {
             var decoded: [IOSDraftImage] = []
             for item in items {
                 if let raw = try? await item.loadTransferable(type: Data.self) {
-                    let built = await Task.detached(priority: .userInitiated) { IOSDraftImage.make(from: raw) }.value
+                    let built = await IOSEfficiencyExecutor.run { IOSDraftImage.make(from: raw) }
                     if let built { decoded.append(built) }
                 }
             }

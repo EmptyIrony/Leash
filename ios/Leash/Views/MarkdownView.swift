@@ -77,15 +77,31 @@ struct MarkdownView: View {
         }
     }
 
+    #if os(iOS)
+    @MainActor static func trimCaches() {
+        inlineCache.removeAllObjects()
+        settledPlanCache.removeAllObjects()
+        streamingCache = StreamingCache()
+    }
+    #endif
+
     private static let inlineCache: NSCache<NSString, InlineEntry> = {
         let c = NSCache<NSString, InlineEntry>()
+        #if os(iOS)
+        c.countLimit = 1800
+        #else
         c.countLimit = 4000
+        #endif
         return c
     }()
 
     private static let settledPlanCache: NSCache<NSString, PlanEntry> = {
         let c = NSCache<NSString, PlanEntry>()
+        #if os(iOS)
+        c.countLimit = 256
+        #else
         c.countLimit = 512
+        #endif
         return c
     }()
 
@@ -983,8 +999,13 @@ struct RevealRenderer: TextRenderer {
                     var c = ctx
                     c.opacity = alpha
                     if alpha < 1 {
+                        #if os(iOS)
+                        // Micro-vertical rise avoids 8 offscreen Metal Gaussian blur passes per frame on iPhone GPU
+                        c.translateBy(x: 0, y: CGFloat(1 - alpha) * 1.4)
+                        #else
                         let radius = slice.typographicBounds.rect.height / 14 * CGFloat(1 - alpha)
                         c.addFilter(.blur(radius: radius))
+                        #endif
                     }
                     c.draw(slice, options: .disablesSubpixelQuantization)
                 }

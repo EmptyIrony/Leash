@@ -78,9 +78,14 @@ struct IOSMarkdownText: UIViewRepresentable, Equatable {
 
     @MainActor private static let attributedCache: NSCache<CacheKey, CachedAttributed> = {
         let c = NSCache<CacheKey, CachedAttributed>()
-        c.countLimit = 800
+        c.countLimit = 400
         return c
     }()
+
+    @MainActor static func trimCaches() {
+        attributedCache.removeAllObjects()
+        IOSMarkdownTextView.trimMeasureCache()
+    }
 
     @MainActor static func attributed(_ items: [Item], size: CGFloat) -> (text: NSAttributedString, trailing: CGFloat, hasLinks: Bool) {
         let key = CacheKey(items: items, size: size)
@@ -388,9 +393,13 @@ final class IOSMarkdownTextView: UIView {
 
     @MainActor private static let globalFitCache: NSCache<MeasureKey, NSValue> = {
         let c = NSCache<MeasureKey, NSValue>()
-        c.countLimit = 1600
+        c.countLimit = 800
         return c
     }()
+
+    @MainActor static func trimMeasureCache() {
+        globalFitCache.removeAllObjects()
+    }
 
     @MainActor private static let measuringStorage = NSTextStorage()
     @MainActor private static let measuringContainer: NSTextContainer = {

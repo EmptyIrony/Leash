@@ -28,8 +28,8 @@ enum TailnetNode {
         #endif
     }()
 
-    private static let control = DispatchQueue(label: "dev.leash.tailnet.control", qos: .userInitiated)
-    private static let probe = DispatchQueue(label: "dev.leash.tailnet.probe", qos: .userInitiated, attributes: .concurrent)
+    private static let control = DispatchQueue(label: "dev.leash.tailnet.control", qos: .utility)
+    private static let probe = DispatchQueue(label: "dev.leash.tailnet.probe", qos: .utility, attributes: .concurrent)
 
     private static func run<T>(on queue: DispatchQueue, _ body: @escaping () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in

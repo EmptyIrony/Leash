@@ -225,7 +225,8 @@ private struct OrbitBootEmblem: View {
 
     var body: some View {
         ZStack {
-            TimelineView(.animation(paused: !phase.isConnecting || reduceMotion)) { tl in
+            let power = IOSPowerPolicy.shared
+            TimelineView(.animation(minimumInterval: power.ambientFrameInterval, paused: !phase.isConnecting || reduceMotion || power.pauseAmbientAnimations)) { tl in
                 Canvas { ctx, size in
                     drawRings(&ctx, size: size, date: tl.date)
                 }

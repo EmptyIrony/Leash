@@ -51,8 +51,12 @@ struct LoadedImage: Sendable {
     /// the original's size as displayed: what a tile is sized from, not the thumbnail's
     let pixelSize: CGSize
 
-    /// The longest side of a transcript bitmap: the largest tile (480 pt wide) at 3x.
+    /// The longest side of a transcript bitmap: exact iPhone 3x width on iOS (saves ~34% GPU texture RAM & decode CPU).
+    #if os(iOS)
+    private static let thumbnailSide = 1170
+    #else
     private static let thumbnailSide = 1440
+    #endif
 
     var cost: Int { data.count + (thumbnail.cgImage.map { $0.bytesPerRow * $0.height } ?? 0) }
 
@@ -106,7 +110,11 @@ final class RemoteImageLoader {
 
     private let cache: NSCache<NSString, Entry> = {
         let c = NSCache<NSString, Entry>()
+        #if os(iOS)
+        c.totalCostLimit = 48 * 1024 * 1024
+        #else
         c.totalCostLimit = 96 * 1024 * 1024
+        #endif
         return c
     }()
     /// Sizes of images seen so far, kept past eviction: a placeholder for an image whose block had no size is still
@@ -118,6 +126,7 @@ final class RemoteImageLoader {
 
     func cached(_ ref: String) -> LoadedImage? { cache.object(forKey: ref as NSString)?.image }
     func knownSize(_ ref: String) -> CGSize? { sizes[ref] }
+    func trimCache() { cache.removeAllObjects() }
 
     /// The image, from the cache or downloaded; `sessionId` is the root conversation. Cancelling the calling task
     /// gives up this caller's interest only.
@@ -199,7 +208,12 @@ final class RemoteImageLoader {
             total = length
         } while offset < total
         let text = base64
-        guard let image = await Task.detached(priority: .userInitiated, operation: { LoadedImage.decode(base64: text) }).value else {
+        #if os(iOS)
+        let decoded = await IOSEfficiencyExecutor.run { LoadedImage.decode(base64: text) }
+        #else
+        let decoded = await Task.detached(priority: .userInitiated, operation: { LoadedImage.decode(base64: text) }).value
+        #endif
+        guard let image = decoded else {
             throw BridgeError(code: -3, message: String(localized: "This image format can't be shown inline"))
         }
         return image

@@ -502,9 +502,16 @@ struct Shimmer: ViewModifier {
                     if let fixedPhase {
                         sweepLayer(phase: fixedPhase)
                     } else {
+                        #if os(iOS)
+                        let power = IOSPowerPolicy.shared
+                        TimelineView(.animation(minimumInterval: power.ambientFrameInterval, paused: power.pauseAmbientAnimations)) { tl in
+                            sweepLayer(phase: Shimmer.phase(at: tl.date))
+                        }
+                        #else
                         TimelineView(.animation) { tl in
                             sweepLayer(phase: Shimmer.phase(at: tl.date))
                         }
+                        #endif
                     }
                 }
                 .blendMode(.sourceAtop)
@@ -565,9 +572,16 @@ struct LiveDots: View {
         if let fixedPhase {
             Canvas { ctx, sz in draw(&ctx, size: sz, phase: fixedPhase) }
         } else {
+            #if os(iOS)
+            let power = IOSPowerPolicy.shared
+            TimelineView(.animation(minimumInterval: power.ambientFrameInterval, paused: power.pauseAmbientAnimations)) { tl in
+                Canvas { ctx, sz in draw(&ctx, size: sz, phase: Shimmer.phase(at: tl.date)) }
+            }
+            #else
             TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tl in
                 Canvas { ctx, sz in draw(&ctx, size: sz, phase: Shimmer.phase(at: tl.date)) }
             }
+            #endif
         }
     }
 

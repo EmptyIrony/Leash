@@ -155,19 +155,32 @@ struct ActivityRow: View {
         .shimmer(!blocked, leadingInset: 30)
     }
 
-    private func liveTimer(since start: Date) -> some View {
+    @ViewBuilder private func liveTimer(since start: Date) -> some View {
+        #if os(iOS)
+        if IOSPowerPolicy.shared.isActive {
+            TimelineView(.periodic(from: .now, by: 1)) { tl in
+                let secs = tl.date.timeIntervalSince(start).rounded()
+                Text(durationText(secs))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Theme.textTertiary)
+                    .contentTransition(.numericText(countsDown: false))
+                    .animation(Motion.quick, value: secs)
+            }
+        } else {
+            Text(durationText(Date().timeIntervalSince(start).rounded()))
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(Theme.textTertiary)
+        }
+        #else
         TimelineView(.periodic(from: .now, by: 1)) { tl in
             let secs = tl.date.timeIntervalSince(start).rounded()
             Text(durationText(secs))
-                #if os(macOS)
                 .font(Theme.MacFont.meta.monospacedDigit())
-                #else
-                .font(.footnote.monospacedDigit())
-                #endif
                 .foregroundStyle(Theme.textTertiary)
                 .contentTransition(.numericText(countsDown: false))
                 .animation(Motion.quick, value: secs)
         }
+        #endif
     }
 
     private var doneHeaderButton: some View {

@@ -213,6 +213,13 @@ final class AppModel {
     init() {
         #if os(iOS)
         PhoneUseTask.shared.register()   // the system wants launch handlers in place before launch is over
+        IOSPowerPolicy.shared.registerMemoryTrim {
+            MarkdownView.trimCaches()
+            IOSMarkdownText.trimCaches()
+            IOSTranscriptCoordinator.trimSnapshots()
+            LineDiff.trimCache()
+            RemoteImageLoader.shared.trimCache()
+        }
         #endif
         let d = UserDefaults.standard
         host = d.string(forKey: "host") ?? ""
@@ -553,7 +560,12 @@ final class AppModel {
     private func scheduleChunkFlush() {
         guard !chunkFlushScheduled else { return }
         chunkFlushScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in
+        #if os(iOS)
+        let delayMs = IOSPowerPolicy.shared.streamFlushIntervalMs
+        #else
+        let delayMs = 16
+        #endif
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
             self?.flushAllBufferedChunks()
         }
     }
@@ -1229,9 +1241,9 @@ final class AppModel {
 }
 
 #if os(iOS)
-/// Pre-warmed zero-latency haptics engine for iOS. Keeps persistent UIFeedbackGenerators prepared so
-/// every tap, toggle, send, stop, and gesture answers with immediate physical Taptic feedback (~0ms latency
-/// vs 30–60ms for cold generator allocations) while honoring the in-app haptics switch.
+/// Cached low-overhead haptics engine for iOS. Reuses persistent UIFeedbackGenerator instances to avoid
+/// per-tap allocation/XPC overhead without calling speculative post-fire `.prepare()` (which would keep
+/// the Taptic Engine LRA energized in standby for 1-2s after every tap).
 @MainActor
 enum Haptics {
     private static var cachedEnabled: Bool = {
@@ -1244,13 +1256,13 @@ enum Haptics {
         return initial
     }()
 
-    private static let lightGen: UIImpactFeedbackGenerator = { let g = UIImpactFeedbackGenerator(style: .light); g.prepare(); return g }()
-    private static let mediumGen: UIImpactFeedbackGenerator = { let g = UIImpactFeedbackGenerator(style: .medium); g.prepare(); return g }()
-    private static let heavyGen: UIImpactFeedbackGenerator = { let g = UIImpactFeedbackGenerator(style: .heavy); g.prepare(); return g }()
-    private static let softGen: UIImpactFeedbackGenerator = { let g = UIImpactFeedbackGenerator(style: .soft); g.prepare(); return g }()
-    private static let rigidGen: UIImpactFeedbackGenerator = { let g = UIImpactFeedbackGenerator(style: .rigid); g.prepare(); return g }()
-    private static let selectionGen: UISelectionFeedbackGenerator = { let g = UISelectionFeedbackGenerator(); g.prepare(); return g }()
-    private static let notificationGen: UINotificationFeedbackGenerator = { let g = UINotificationFeedbackGenerator(); g.prepare(); return g }()
+    private static let lightGen = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumGen = UIImpactFeedbackGenerator(style: .medium)
+    private static let heavyGen = UIImpactFeedbackGenerator(style: .heavy)
+    private static let softGen = UIImpactFeedbackGenerator(style: .soft)
+    private static let rigidGen = UIImpactFeedbackGenerator(style: .rigid)
+    private static let selectionGen = UISelectionFeedbackGenerator()
+    private static let notificationGen = UINotificationFeedbackGenerator()
 
     static var enabled: Bool { cachedEnabled }
 
@@ -1266,39 +1278,33 @@ enum Haptics {
     }
 
     static func prepare(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
-        guard enabled else { return }
+        guard enabled, !IOSPowerPolicy.shared.isEcoMode else { return }
         generator(for: style).prepare()
     }
 
     static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle, intensity: CGFloat = 1) {
         guard enabled else { return }
-        let g = generator(for: style)
-        g.impactOccurred(intensity: intensity)
-        g.prepare()
+        generator(for: style).impactOccurred(intensity: intensity)
     }
 
     static func selection() {
         guard enabled else { return }
         selectionGen.selectionChanged()
-        selectionGen.prepare()
     }
 
     static func success() {
         guard enabled else { return }
         notificationGen.notificationOccurred(.success)
-        notificationGen.prepare()
     }
 
     static func warning() {
         guard enabled else { return }
         notificationGen.notificationOccurred(.warning)
-        notificationGen.prepare()
     }
 
     static func error() {
         guard enabled else { return }
         notificationGen.notificationOccurred(.error)
-        notificationGen.prepare()
     }
 }
 #endif

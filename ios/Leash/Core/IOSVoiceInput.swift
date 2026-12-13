@@ -2,6 +2,7 @@
 @preconcurrency import AVFoundation
 import Foundation
 import Observation
+import QuartzCore
 import SwiftUI
 
 /// Real-time iOS voice-to-text controller backed by Google AI Studio (`gemini-transcribe-live-1`)
@@ -145,6 +146,7 @@ final class IOSVoiceInput {
     }
 
     @ObservationIgnored private var audioEngine: AVAudioEngine?
+    @ObservationIgnored private var lastAudioLevelPublish: CFTimeInterval = 0
     @ObservationIgnored private var geminiClient: GeminiLiveTranscribeClient?
     @ObservationIgnored private var pcm16Converter = PCM16StreamConverter()
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -646,7 +648,14 @@ final class IOSVoiceInput {
             onLevel: { [weak self] level in
                 Task { @MainActor [weak self] in
                     guard let self, self.isRecording, self.startGeneration == generation else { return }
-                    self.audioLevel = self.audioLevel * 0.55 + level * 0.45
+                    let now = CACurrentMediaTime()
+                    let minStep: CFTimeInterval = IOSPowerPolicy.shared.isEcoMode ? 0.066 : 0.04
+                    guard now - self.lastAudioLevelPublish >= minStep else { return }
+                    let smoothed = self.audioLevel * 0.55 + level * 0.45
+                    let next: CGFloat = smoothed < 0.01 ? 0 : smoothed
+                    guard abs(next - self.audioLevel) >= 0.015 || (next == 0 && self.audioLevel != 0) else { return }
+                    self.lastAudioLevelPublish = now
+                    self.audioLevel = next
                 }
             }
         )

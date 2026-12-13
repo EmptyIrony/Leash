@@ -39,9 +39,17 @@ enum LineDiff {
 
     private static let cache: NSCache<CacheKey, CacheEntry> = {
         let c = NSCache<CacheKey, CacheEntry>()
+        #if os(iOS)
+        c.countLimit = 128
+        #else
         c.countLimit = 256
+        #endif
         return c
     }()
+
+    static func trimCache() {
+        cache.removeAllObjects()
+    }
 
     static func cached(old: String?, new: String) -> (full: [DiffLine], hunks: [DiffLine], stats: (add: Int, del: Int)) {
         let oldStr = old ?? ""

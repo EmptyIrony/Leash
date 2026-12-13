@@ -59,6 +59,7 @@ final class BridgeConnection: NSObject {
     private var retryDelay: Double = 1
     private var retryTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
+    private var lastInboundAt = Date.distantPast
     private var endpoint: (url: URL, token: String, host: String, port: Int)?
     /// Built-in Tailscale: the loopback port that reaches `host:port` through the tailnet, or nil to connect to the
     /// bridge directly. Asked on every attempt, because the port changes whenever the node restarts.
@@ -213,6 +214,7 @@ final class BridgeConnection: NSObject {
     }
 
     private func handle(_ m: JSON) {
+        lastInboundAt = Date()
         let op = m["op"]?.string
         if op == "ready" {
             state = .connected
@@ -237,10 +239,23 @@ final class BridgeConnection: NSObject {
         let gen = generation
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
+                #if os(iOS)
+                let interval = await MainActor.run { () -> TimeInterval in
+                    guard let self else { return 30 }
+                    return IOSPowerPolicy.shared.pingIntervalSeconds(visible: self.visible)
+                }
+                // Timer tolerance lets iOS coalesce radio wakeups so 5G/LTE and Wi-Fi enter DRX/RRC_IDLE sleep.
+                try? await Task.sleep(for: .seconds(interval), tolerance: .seconds(3))
+                #else
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
+                #endif
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, gen == self.generation, let t = self.task else { return }
+                    #if os(iOS)
+                    // Skip redundant ping if inbound traffic already proved the socket alive recently.
+                    if Date().timeIntervalSince(self.lastInboundAt) < interval * 0.6 { return }
+                    #endif
                     t.sendPing { err in
                         if let err {
                             Task { @MainActor in

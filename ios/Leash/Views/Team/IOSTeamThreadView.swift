@@ -1075,7 +1075,7 @@ private struct IOSTeamThreadDock: View {
             var decoded: [IOSDraftImage] = []
             for item in items {
                 if let raw = try? await item.loadTransferable(type: Data.self) {
-                    let built = await Task.detached(priority: .userInitiated) { IOSDraftImage.make(from: raw) }.value
+                    let built = await IOSEfficiencyExecutor.run { IOSDraftImage.make(from: raw) }
                     if let built { decoded.append(built) }
                 }
             }

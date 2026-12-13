@@ -177,6 +177,13 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
 
     private static var conversationCache: [AnyHashable: ConversationSnapshot] = [:]
 
+    static func trimSnapshots() {
+        if conversationCache.count > 4 {
+            let keep = conversationCache.sorted { $0.value.stamp > $1.value.stamp }.prefix(4)
+            conversationCache = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
+        }
+    }
+
     private weak var controller: IOSTranscriptViewController?
     private var tableView: UITableView? { controller?.tableView }
 
@@ -540,27 +547,43 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
         }
     }
 
+    /// Bounded lookahead refinement: only pre-measures a small horizon of rows right above the current viewport
+    /// (18 rows normally, 8 in Eco mode) instead of burning CPU measuring 200 offscreen rows the user never scrolls to.
+    /// Stops completely with 0 idle wakeups once the nearby horizon is warm; resumes lazily if the user scrolls up.
     private func refineStep() {
         refineScheduled = false
-        guard !estimated.isEmpty, width > 0 else { return }
+        guard !estimated.isEmpty, width > 0, let table = tableView else { return }
+        let power = IOSPowerPolicy.shared
+        guard power.isActive else { return }
         // Don't compete with active touch scrolling or display-link glide
         if userInteracting || follower != nil || Date().timeIntervalSince(lastUserScroll) < 0.25 {
-            scheduleRefine(after: 0.2)
+            scheduleRefine(after: 0.25)
             return
         }
-        let budget = Date().addingTimeInterval(0.005)
-        var i = ids.count - 1
-        while i >= 0 && Date() < budget {
+        let topVisible = table.indexPathsForVisibleRows?.map(\.row).min() ?? max(0, ids.count - 1)
+        let horizonFloor = max(0, topVisible - power.refineLookaheadRows)
+        let budget = Date().addingTimeInterval(power.isEcoMode ? 0.0025 : 0.004)
+        var measuredAny = false
+        var remainingInHorizon = false
+        var i = min(ids.count - 1, topVisible)
+        while i >= horizonFloor {
             let id = ids[i]
             if estimated[id] != nil && refined[id] == nil {
+                if Date() >= budget {
+                    remainingInHorizon = true
+                    break
+                }
                 refined[id] = measure(i)
+                measuredAny = true
             }
             i -= 1
         }
-        if refined.count >= estimated.count {
-            applyRefined()
+        if !remainingInHorizon {
+            if !refined.isEmpty { applyRefined() }
+            // Done for current horizon: 0 idle wakeups until user scrolls higher!
         } else {
-            scheduleRefine(after: 0.016)
+            if measuredAny && refined.count >= 6 { applyRefined() }
+            scheduleRefine(after: power.refineSliceDelay)
         }
     }
 
@@ -786,7 +809,7 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
         followVelocity = 0
         followLastStamp = 0
         let link = CADisplayLink(target: self, selector: #selector(followStep(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        link.preferredFrameRateRange = IOSPowerPolicy.shared.springFrameRateRange
         link.add(to: .main, forMode: .common)
         follower = link
     }
@@ -850,6 +873,7 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
             userInteracting = false
             lastUserScroll = Date()
             setPinned(scrollView.contentOffset.y >= endY - Self.repinDistance)
+            if !estimated.isEmpty { scheduleRefine(after: 0.08) }
         }
     }
 
@@ -857,6 +881,7 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
         userInteracting = false
         lastUserScroll = Date()
         setPinned(scrollView.contentOffset.y >= endY - Self.repinDistance)
+        if !estimated.isEmpty { scheduleRefine(after: 0.08) }
     }
 
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
