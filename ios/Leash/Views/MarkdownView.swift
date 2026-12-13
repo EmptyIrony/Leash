@@ -189,18 +189,23 @@ struct MarkdownView: View {
                 let newlyFrozen = String(tail[..<relSplit])
                 let remainder = String(tail[relSplit...])
                 let frozenRawBlocks = parseBlocksWithoutMentions(newlyFrozen, streaming: false)
+                // Copy into locals so we never pass two overlapping `inout` projections of the same static struct.
+                var seen = streamingCache.seenImages
+                var shown = streamingCache.shownMentions
                 let frozenWithMentions = MarkdownImages.addMentions(
                     frozenRawBlocks,
-                    seen: &streamingCache.seenImages,
-                    shown: &streamingCache.shownMentions
+                    seen: &seen,
+                    shown: &shown
                 )
                 let added = pieces(frozenWithMentions, startingAt: streamingCache.prefixTotal)
+                streamingCache.seenImages = seen
+                streamingCache.shownMentions = shown
                 streamingCache.prefix += newlyFrozen
                 streamingCache.prefixPieces.append(contentsOf: added.pieces)
                 streamingCache.prefixTotal = added.total
 
-                var tailSeen = streamingCache.seenImages
-                var tailShown = streamingCache.shownMentions
+                var tailSeen = seen
+                var tailShown = shown
                 let tailRaw = parseBlocksWithoutMentions(remainder, streaming: true)
                 let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown)
                 let tailBuilt = pieces(tailBlocks, startingAt: streamingCache.prefixTotal)
