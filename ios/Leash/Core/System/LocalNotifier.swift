@@ -18,6 +18,7 @@ final class LocalNotifier: NSObject {
 
     /// At launch: actions and responses can start the app in the background, so the delegate must exist from then.
     func start() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         let c = UNUserNotificationCenter.current()
         c.delegate = self
         // Allow runs something on the Mac: a locked iPhone asks to be unlocked first (as on the Live Activity)
@@ -40,6 +41,7 @@ final class LocalNotifier: NSObject {
 
     /// Asked once, the first time you start a turn (the moment a notification starts to make sense).
     func askPermission() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         Task {
             let c = UNUserNotificationCenter.current()
             guard await c.notificationSettings().authorizationStatus == .notDetermined else { return }

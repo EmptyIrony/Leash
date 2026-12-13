@@ -1,0 +1,86 @@
+{
+  "name": "queue-shell-plan",
+  "description": "Recorded ACP events for shell (!) entries, multi-turn plans, queue items, and cancellation.",
+  "session": {
+    "sessionId": "queue-shell-plan",
+    "cwd": "/tmp/leash-demo",
+    "title": "Shell & Queue",
+    "updatedAt": "2026-12-13T11:20:00.000Z",
+    "_leash": {
+      "agent": "claude",
+      "running": false,
+      "subagents": 0,
+      "loaded": true,
+      "pending": 0
+    }
+  },
+  "shellEvents": [
+    {
+      "seq": 1,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "<bash-input>git status --short</bash-input>" },
+        "_meta": { "leash": { "synthetic": true, "shell": true } }
+      }
+    },
+    {
+      "seq": 2,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "<bash-stdout>M ChatStore.swift\n</bash-stdout><bash-stderr></bash-stderr>" },
+        "_meta": { "leash": { "synthetic": true, "shell": true } }
+      }
+    }
+  ],
+  "twoTurnPlanEvents": [
+    {
+      "seq": 1,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "Turn 1 task" },
+        "_meta": { "leash": { "synthetic": true } }
+      }
+    },
+    {
+      "seq": 2,
+      "update": {
+        "sessionUpdate": "plan",
+        "entries": [
+          { "content": "Turn 1 step A", "status": "completed", "priority": "high" }
+        ]
+      }
+    },
+    {
+      "seq": 3,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Turn 1 done." }
+      }
+    },
+    {
+      "seq": 4,
+      "update": {
+        "sessionUpdate": "leash_turn_stats",
+        "durationMs": 1500,
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "seq": 5,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "Turn 2 task" },
+        "_meta": { "leash": { "synthetic": true } }
+      }
+    },
+    {
+      "seq": 6,
+      "update": {
+        "sessionUpdate": "plan",
+        "entries": [
+          { "content": "Turn 2 step B", "status": "in_progress", "priority": "high" }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,214 @@
+import Foundation
+import XCTest
+@testable import Leash
+
+/// End-to-end integration tests driving real `AppModel` + `BridgeConnection` over WebSocket
+/// against the replay-only fake bridge (`ios/Tests/FakeBridge/fake-bridge.mjs`).
+/// No real bridge-rs or real coding agent is involved.
+@MainActor
+final class FakeBridgeReplayTests: XCTestCase {
+
+    private func connectModel() async throws -> AppModel {
+        let env = ProcessInfo.processInfo.environment
+        guard let portStr = env["LEASH_FAKE_BRIDGE_PORT"], let port = Int(portStr), port > 0 else {
+            throw XCTSkip("Set LEASH_FAKE_BRIDGE_PORT (run via ./tools/run-apple-tests.sh) to execute WebSocket replay tests")
+        }
+        let host = env["LEASH_FAKE_BRIDGE_HOST"] ?? "127.0.0.1"
+        let token = env["LEASH_FAKE_BRIDGE_TOKEN"] ?? "leash-test-token"
+
+        let model = AppModel(persisting: false)
+        model.host = host
+        model.port = port
+        model.token = token
+        model.reconfigure()
+
+        let connected = await waitUntil(timeout: 5.0, "WebSocket ready") {
+            model.isConnected && model.agentReady
+        }
+        XCTAssertTrue(connected, "AppModel failed to connect to fake bridge at \(host):\(port) (state: \(model.connection))")
+        return model
+    }
+
+    func testReplayLiveThoughtCrashOverWebSocket() async throws {
+        let model = try await connectModel()
+        defer { model.link.disconnect() }
+
+        let store = model.store(for: "live-thought-crash")
+        await model.attach(store)
+
+        XCTAssertTrue(store.attached)
+        XCTAssertTrue(store.running)
+        let items = store.displayItems()
+        let ids = items.map(\.id)
+        XCTAssertEqual(ids.count, Set(ids).count, "Live thought conversation from fake bridge must have unique row IDs")
+        XCTAssertGreaterThanOrEqual(items.count, 5)
+    }
+
+    func testReplayFullTurnToolsDiffOverWebSocket() async throws {
+        let model = try await connectModel()
+        defer { model.link.disconnect() }
+
+        let store = model.store(for: "full-turn-tools-diff")
+        await model.attach(store)
+        XCTAssertTrue(store.attached)
+
+        model.send(store, text: "Fix the off-by-one bug in parser.swift", images: [])
+
+        let finished = await waitUntil(timeout: 5.0, "full turn completion") {
+            !store.running && store.lastStopReason == "end_turn" && store.entries.contains {
+                if case .stats = $0 { return true }
+                return false
+            }
+        }
+        XCTAssertTrue(finished, "Full recorded turn did not complete")
+        model.flushAllBufferedChunks()
+
+        let items = store.displayItems()
+        let ids = items.map(\.id)
+        XCTAssertEqual(ids.count, Set(ids).count)
+
+        let answers = items.compactMap { if case .answer(let m) = $0 { return m.text }; return nil }
+        XCTAssertEqual(answers.last, "Fixed the off-by-one bug in `parser.swift` and verified all 12 tests pass.")
+
+        let changes = items.compactMap { if case .changes(let c) = $0 { return c }; return nil }
+        XCTAssertEqual(changes.count, 1)
+        XCTAssertEqual(changes[0].files.map(\.path), ["/tmp/leash-demo/parser.swift"])
+        XCTAssertTrue(changes[0].canCommit)
+
+        // Command preamble stripping from agy output
+        let execTool = store.toolIndex["t-exec-1"]
+        if case .text(let out)? = execTool?.content.first {
+            XCTAssertEqual(out, "All 12 tests passed.")
+        } else {
+            XCTFail("Expected stripped text output on t-exec-1")
+        }
+
+        // Duplicate command names from attach must be deduped
+        XCTAssertEqual(store.commands.map(\.name), ["review"])
+    }
+
+    func testReplaySubagentAndPermissionOverWebSocket() async throws {
+        let model = try await connectModel()
+        defer { model.link.disconnect() }
+
+        let store = model.store(for: "subagent-and-permission")
+        store.agent = "claude"
+        await model.attach(store)
+
+        model.send(store, text: "Delegate repo audit", images: [])
+
+        let finished = await waitUntil(timeout: 5.0, "subagent turn completion") {
+            !store.running && !model.running.contains("subagent-and-permission") && store.lastStopReason == "end_turn"
+        }
+        XCTAssertTrue(finished)
+        model.flushAllBufferedChunks()
+
+        let child = try XCTUnwrap(store.subagent("child-1"))
+        XCTAssertEqual(child.model, "Sonnet 4")
+        XCTAssertEqual(child.lineage, Set(["child-1", "grand-1"]))
+        XCTAssertTrue(model.pending.isEmpty)
+    }
+
+    func testReplayReconnectCatchupAndEpochResyncOverWebSocket() async throws {
+        let model = try await connectModel()
+        defer { model.link.disconnect() }
+
+        let store = model.store(for: "reconnect-and-catchup")
+        // 1. Initial compacted snapshot (non-monotonic seq 8 before seq 7)
+        await model.attach(store)
+        XCTAssertEqual(store.epoch, "epoch-1")
+        XCTAssertEqual(store.lastSeq, 8)
+        XCTAssertEqual(store.entries.count, 4)
+
+        // 2. Incremental catch-up (reset: false, seq 9..10)
+        await model.attach(store)
+        XCTAssertEqual(store.epoch, "epoch-1")
+        XCTAssertEqual(store.lastSeq, 10)
+        if case .message(let m)? = store.entries.last {
+            XCTAssertEqual(m.text, "part 1 part 2 part 3.")
+        } else {
+            XCTFail("Expected merged catch-up text")
+        }
+
+        // 3. Agent restart -> epoch-2 reset snapshot
+        await model.attach(store)
+        XCTAssertEqual(store.epoch, "epoch-2")
+        XCTAssertEqual(store.lastSeq, 3)
+        XCTAssertFalse(store.running)
+        XCTAssertEqual(store.lastStopReason, "agent_exited")
+    }
+
+    func testReplaySmokeConversationRoundTripOverWebSocket() async throws {
+        let model = try await connectModel()
+        defer { model.link.disconnect() }
+
+        await model.refreshSessions()
+        XCTAssertTrue(model.sessions.contains { $0.id == "smoke-1" })
+
+        let store = model.store(for: "smoke-1")
+        await model.attach(store)
+        XCTAssertEqual(store.entries.count, 3)
+
+        model.send(store, text: "hello-mac-replay", images: [])
+        XCTAssertNotNil(store.pendingEcho)
+
+        let replied = await waitUntil(timeout: 5.0, "smoke reply") {
+            !store.running && store.entries.contains {
+                if case .message(let m) = $0, m.role == .agent {
+                    return m.text.contains("SMOKE_REPLY_OK: hello-mac-replay")
+                }
+                return false
+            }
+        }
+        XCTAssertTrue(replied, "Did not receive expected recorded smoke reply")
+        XCTAssertNil(store.pendingEcho, "Optimistic bubble must be adopted by bridge echo")
+    }
+
+    /// End-to-end WebSocket reproduction of BUG #1:
+    /// Live seq 13 arrives while catch-up attach [11, 12, 13] is in flight -> chunks 11 and 12 are lost.
+    func testReplayBug1_CatchupRaceOverWebSocketDropsMissedChunks() async throws {
+        expectKnownBug("Bug #1 (E2E): Live chunk during reset:false attach drops missed catch-up chunks 11 and 12")
+
+        let model = try await connectModel()
+        defer { model.link.disconnect() }
+
+        let store = model.store(for: "catchup-race")
+        await model.attach(store)
+        XCTAssertEqual(store.lastSeq, 10)
+
+        // Second attach triggers fake-bridge's catchup-race: live seq 13 arrives before attach returns [11, 12, 13].
+        await model.attach(store)
+        model.flushAllBufferedChunks()
+
+        let agentText = store.entries.compactMap { item -> String? in
+            if case .message(let m) = item, m.role == .agent { return m.text }
+            return nil
+        }.joined()
+        XCTAssertEqual(agentText, "[chunk-11][chunk-12][chunk-13]")
+    }
+
+    /// End-to-end WebSocket reproduction of BUG #3:
+    /// Sending a message mid-turn when the bridge rejects it sets `composerError` but never restores `unsentDraft`.
+    func testReplayBug3_MidTurnSendErrorDropsUnsentDraftOverWebSocket() async throws {
+        expectKnownBug("Bug #3 (E2E): Mid-turn send error sets composerError but drops unsentDraft because echoID is nil")
+
+        let model = try await connectModel()
+        defer { model.link.disconnect() }
+
+        let store = model.store(for: "midturn-error")
+        await model.attach(store)
+        XCTAssertTrue(store.running)
+
+        model.send(store, text: "Important follow-up that must not vanish", images: [], steer: true)
+
+        let gotError = await waitUntil(timeout: 3.0, "composer error") {
+            store.composerError != nil
+        }
+        XCTAssertTrue(gotError, "Expected bridge error in composerError")
+        XCTAssertEqual(
+            store.unsentDraft,
+            "Important follow-up that must not vanish",
+            "Refused mid-turn prompt must be restored to unsentDraft so the user does not lose it"
+        )
+    }
+}

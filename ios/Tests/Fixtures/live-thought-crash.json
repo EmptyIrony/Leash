@@ -1,0 +1,136 @@
+{
+  "name": "live-thought-crash",
+  "description": "Recorded ACP stream for a live running turn starting with agent_thought_chunk (reproduces bc5f0ec duplicate ActivityGroup ID crash on open) and a markdown plan_update turn.",
+  "session": {
+    "sessionId": "live-thought-crash",
+    "cwd": "/tmp/leash-demo",
+    "title": "Live Thought Turn",
+    "updatedAt": "2026-12-13T12:00:00.000Z",
+    "_leash": {
+      "agent": "agy",
+      "running": true,
+      "subagents": 0,
+      "loaded": true,
+      "pending": 0
+    }
+  },
+  "attach": {
+    "sessionId": "live-thought-crash",
+    "cwd": "/tmp/leash-demo",
+    "epoch": "epoch-live-1",
+    "lastSeq": 7,
+    "reset": true,
+    "running": true,
+    "subagents": 0,
+    "lastStopReason": null,
+    "turnStartedAt": 1797163200000,
+    "title": "Live Thought Turn",
+    "autoApprove": false,
+    "phoneUse": false,
+    "queue": [],
+    "pending": [],
+    "availableCommands": [],
+    "configOptions": [
+      {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "gemini-4-neon",
+        "options": [
+          { "value": "gemini-4-neon", "name": "Gemini 4 Neon" }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "seq": 1,
+        "update": {
+          "sessionUpdate": "user_message_chunk",
+          "content": { "type": "text", "text": "Investigate why opening this live chat crashes." },
+          "_meta": { "leash": { "synthetic": true } }
+        }
+      },
+      {
+        "seq": 2,
+        "update": {
+          "sessionUpdate": "agent_thought_chunk",
+          "content": { "type": "text", "text": "Let me inspect ChatStore.buildDisplayItems first." }
+        }
+      },
+      {
+        "seq": 3,
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "tc-read-1",
+          "name": "read_file",
+          "title": "Read ChatStore.swift",
+          "kind": "read",
+          "status": "completed",
+          "locations": [{ "path": "/tmp/leash-demo/ChatStore.swift", "line": 168 }]
+        }
+      },
+      {
+        "seq": 4,
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": { "type": "text", "text": "Found the duplicate ID in liveTimeline; checking coordinator next." }
+        }
+      },
+      {
+        "seq": 5,
+        "update": {
+          "sessionUpdate": "agent_thought_chunk",
+          "content": { "type": "text", "text": "Now verifying IOSTranscriptCoordinator.indexOf." }
+        }
+      },
+      {
+        "seq": 6,
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "tc-exec-1",
+          "name": "run_command",
+          "title": "Run swift test",
+          "kind": "execute",
+          "status": "in_progress",
+          "rawInput": { "CommandLine": "xcodebuild test" }
+        }
+      },
+      {
+        "seq": 7,
+        "update": {
+          "sessionUpdate": "agent_thought_chunk",
+          "content": { "type": "text", "text": "Waiting for test output..." }
+        }
+      }
+    ]
+  },
+  "planMarkdownEvents": [
+    {
+      "seq": 1,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "Draft a plan." },
+        "_meta": { "leash": { "synthetic": true } }
+      }
+    },
+    {
+      "seq": 2,
+      "update": {
+        "sessionUpdate": "plan_update",
+        "plan": {
+          "type": "markdown",
+          "path": "/tmp/leash-demo/plan.md",
+          "content": "# Plan\n\n- Step 1\n- Step 2"
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Plan ready for review." }
+      }
+    }
+  ]
+}

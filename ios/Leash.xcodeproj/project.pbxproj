@@ -13,7 +13,39 @@
 		AA0000000000000000000401 /* Leash.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Leash.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA000000000000000000040E /* Mac-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Mac-Info.plist"; sourceTree = "<group>"; };
 		AA000000000000000000040F /* LeashMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LeashMac.entitlements; sourceTree = "<group>"; };
+		AA0000000000000000000501 /* LeashMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LeashMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000601 /* LeashUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LeashUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXContainerItemProxy section */
+		AA0000000000000000000510 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000009 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA0000000000000000000406;
+			remoteInfo = LeashMac;
+		};
+		AA0000000000000000000610 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000009 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA0000000000000000000006;
+			remoteInfo = Leash;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		AA0000000000000000000511 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000000406 /* LeashMac */;
+			targetProxy = AA0000000000000000000510 /* PBXContainerItemProxy */;
+		};
+		AA0000000000000000000611 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000000006 /* Leash */;
+			targetProxy = AA0000000000000000000610 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		AA0000000000000000000002 /* Leash */ = {
@@ -29,6 +61,16 @@
 		AA0000000000000000000402 /* LeashMac */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = LeashMac;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000502 /* LeashMacTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LeashMacTests;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000602 /* LeashUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LeashUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -48,6 +90,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000503 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000603 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -57,6 +113,8 @@
 				AA0000000000000000000002 /* Leash */,
 				AA0000000000000000000303 /* SharedDesign */,
 				AA0000000000000000000402 /* LeashMac */,
+				AA0000000000000000000502 /* LeashMacTests */,
+				AA0000000000000000000602 /* LeashUITests */,
 				AA0000000000000000000010 /* Config */,
 				AA0000000000000000000005 /* Products */,
 			);
@@ -67,6 +125,8 @@
 			children = (
 				AA0000000000000000000001 /* Leash.app */,
 				AA0000000000000000000401 /* Leash.app */,
+				AA0000000000000000000501 /* LeashMacTests.xctest */,
+				AA0000000000000000000601 /* LeashUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -132,6 +192,52 @@
 			productReference = AA0000000000000000000401 /* Leash.app */;
 			productType = "com.apple.product-type.application";
 		};
+		AA0000000000000000000506 /* LeashMacTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000507 /* Build configuration list for PBXNativeTarget "LeashMacTests" */;
+			buildPhases = (
+				AA0000000000000000000504 /* Sources */,
+				AA0000000000000000000503 /* Frameworks */,
+				AA0000000000000000000505 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AA0000000000000000000511 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				AA0000000000000000000502 /* LeashMacTests */,
+			);
+			name = LeashMacTests;
+			packageProductDependencies = (
+			);
+			productName = LeashMacTests;
+			productReference = AA0000000000000000000501 /* LeashMacTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		AA0000000000000000000606 /* LeashUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000607 /* Build configuration list for PBXNativeTarget "LeashUITests" */;
+			buildPhases = (
+				AA0000000000000000000604 /* Sources */,
+				AA0000000000000000000603 /* Frameworks */,
+				AA0000000000000000000605 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AA0000000000000000000611 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				AA0000000000000000000602 /* LeashUITests */,
+			);
+			name = LeashUITests;
+			packageProductDependencies = (
+			);
+			productName = LeashUITests;
+			productReference = AA0000000000000000000601 /* LeashUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -147,6 +253,14 @@
 					};
 					AA0000000000000000000406 = {
 						CreatedOnToolsVersion = 16.0;
+					};
+					AA0000000000000000000506 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = AA0000000000000000000406;
+					};
+					AA0000000000000000000606 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = AA0000000000000000000006;
 					};
 				};
 			};
@@ -167,6 +281,8 @@
 			targets = (
 				AA0000000000000000000006 /* Leash */,
 				AA0000000000000000000406 /* LeashMac */,
+				AA0000000000000000000506 /* LeashMacTests */,
+				AA0000000000000000000606 /* LeashUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -186,6 +302,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000505 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000605 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -197,6 +327,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AA0000000000000000000404 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000504 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000604 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -427,6 +571,72 @@
 			};
 			name = Release;
 		};
+		AA0000000000000000000508 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 5L729LQWY5;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LEASH_BUNDLE_ID).mactests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Leash.app/Contents/MacOS/Leash";
+			};
+			name = Debug;
+		};
+		AA0000000000000000000509 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 5L729LQWY5;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LEASH_BUNDLE_ID).mactests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Leash.app/Contents/MacOS/Leash";
+			};
+			name = Release;
+		};
+		AA0000000000000000000608 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 5L729LQWY5;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LEASH_BUNDLE_ID).uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Leash;
+			};
+			name = Debug;
+		};
+		AA0000000000000000000609 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 5L729LQWY5;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LEASH_BUNDLE_ID).uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Leash;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -453,6 +663,24 @@
 			buildConfigurations = (
 				AA0000000000000000000408 /* Debug */,
 				AA0000000000000000000409 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0000000000000000000507 /* Build configuration list for PBXNativeTarget "LeashMacTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000000508 /* Debug */,
+				AA0000000000000000000509 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0000000000000000000607 /* Build configuration list for PBXNativeTarget "LeashUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000000608 /* Debug */,
+				AA0000000000000000000609 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

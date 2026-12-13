@@ -1,0 +1,84 @@
+{
+  "name": "smoke-conversation",
+  "description": "Deterministic recorded ACP stream used by the physical iPhone UI smoke test and macOS WebSocket replay integration test.",
+  "session": {
+    "sessionId": "smoke-1",
+    "cwd": "/tmp/leash-smoke",
+    "title": "Smoke Test Chat",
+    "updatedAt": "2026-12-13T12:10:00.000Z",
+    "_leash": {
+      "agent": "agy",
+      "running": false,
+      "subagents": 0,
+      "loaded": true,
+      "pending": 0,
+      "stopReason": "end_turn",
+      "turnEndedAt": 1797163800000
+    }
+  },
+  "attach": {
+    "sessionId": "smoke-1",
+    "cwd": "/tmp/leash-smoke",
+    "epoch": "epoch-smoke-1",
+    "lastSeq": 3,
+    "reset": true,
+    "running": false,
+    "subagents": 0,
+    "lastStopReason": "end_turn",
+    "turnStartedAt": null,
+    "title": "Smoke Test Chat",
+    "autoApprove": false,
+    "phoneUse": false,
+    "queue": [],
+    "pending": [],
+    "availableCommands": [],
+    "configOptions": [
+      {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "gemini-4-neon",
+        "options": [
+          { "value": "gemini-4-neon", "name": "Gemini 4 Neon" }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "seq": 1,
+        "update": {
+          "sessionUpdate": "user_message_chunk",
+          "content": { "type": "text", "text": "Hello from smoke fixture" },
+          "_meta": { "leash": { "synthetic": true } }
+        }
+      },
+      {
+        "seq": 2,
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": { "type": "text", "text": "Ready for smoke test." }
+        }
+      },
+      {
+        "seq": 3,
+        "update": {
+          "sessionUpdate": "leash_turn_stats",
+          "usage": { "inputTokens": 120, "outputTokens": 18 },
+          "durationMs": 450,
+          "model": "Gemini 4 Neon",
+          "stopReason": "end_turn"
+        }
+      }
+    ]
+  },
+  "replyTemplate": {
+    "thoughtChunks": [
+      "Reading user prompt ",
+      "and preparing recorded reply."
+    ],
+    "answerPrefix": "SMOKE_REPLY_OK: ",
+    "answerSuffix": " [replayed]",
+    "chunkDelayMs": 25
+  }
+}

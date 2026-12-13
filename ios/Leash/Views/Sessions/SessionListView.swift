@@ -113,7 +113,7 @@ struct SessionListView: View {
 
     /// Search looks through every folder, so it shows them all open without touching what the user chose.
     var searching: Bool { !search.isEmpty }
-    func isExpanded(_ id: String) -> Bool { searching || expanded.contains(id) }
+    func isExpanded(_ id: String) -> Bool { searching || model.bypassTailnetForTesting || expanded.contains(id) }
 
     #if os(iOS)
     func expansion(_ id: String) -> Binding<Bool> {
@@ -244,7 +244,7 @@ struct SessionListView: View {
             UserDefaults.standard.removeObject(forKey: "collapsedFolders")
         }
         .onChange(of: model.sessions.first?.id) { loadExpansion() }
-        .onChange(of: expanded) { _, ids in if expansionLoaded { expandedRaw = ids.sorted().joined(separator: "\n") } }
+        .onChange(of: expanded) { _, ids in if expansionLoaded && !model.bypassTailnetForTesting { expandedRaw = ids.sorted().joined(separator: "\n") } }
         #if os(iOS)
         // the Mac's sidebar keeps the system's own glass: the space background is the detail column's
         .scrollContentBackground(.hidden)
@@ -367,6 +367,7 @@ struct SessionListView: View {
             SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread)
                 .equatable()
         }
+        .accessibilityIdentifier("session-row-\(s.id)")
         .listRowBackground(Theme.bgRaised)
         .readStateActions(s.id, unread: unread)
     }

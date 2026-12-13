@@ -75,6 +75,7 @@ extension IOSChatDock {
                         .allowsHitTesting(!iosVoiceActive)
                         .frame(minHeight: 34)
                         .disabled(!composerEnabled)
+                        .accessibilityIdentifier("chat-composer-input")
                         .onKeyPress(.return, phases: .down) { press in
                             if press.modifiers.contains(.command) { send(); return .handled }
                             return .ignored
@@ -310,6 +311,7 @@ extension IOSChatDock {
         .buttonStyle(.pressable)
         .disabled(glyph.isDisabled)
         .accessibilityLabel(glyph == .stop ? Text("Stop") : (isShell ? Text("Run") : (isBtw ? Text("Ask") : Text("Send"))))
+        .accessibilityIdentifier("chat-action-button")
     }
 
     func steerMenu(_ glyph: ActionGlyph) -> some View {
@@ -325,6 +327,7 @@ extension IOSChatDock {
         .disabled(glyph.isDisabled)
         .accessibilityLabel(Text("Send"))
         .accessibilityAction(named: Text("Send Next"), sendNext)
+        .accessibilityIdentifier("chat-action-button")
     }
 
     func primaryGlyph(_ glyph: ActionGlyph) -> some View {

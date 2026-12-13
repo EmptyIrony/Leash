@@ -1,0 +1,281 @@
+{
+  "name": "full-turn-tools-diff",
+  "description": "Recorded full ACP turn with streamed thoughts, coalesced read tools, command execution, file edit diff, interim summary, second edit, streamed final answer, and turn stats.",
+  "session": {
+    "sessionId": "full-turn-tools-diff",
+    "cwd": "/tmp/leash-demo",
+    "title": "Fix parser edge case",
+    "updatedAt": "2026-12-13T11:50:00.000Z",
+    "_leash": {
+      "agent": "agy",
+      "running": false,
+      "subagents": 0,
+      "loaded": true,
+      "pending": 0,
+      "stopReason": "end_turn",
+      "turnEndedAt": 1797162600000
+    }
+  },
+  "attach": {
+    "sessionId": "full-turn-tools-diff",
+    "cwd": "/tmp/leash-demo",
+    "epoch": "epoch-full-1",
+    "lastSeq": 0,
+    "reset": true,
+    "running": false,
+    "subagents": 0,
+    "lastStopReason": null,
+    "turnStartedAt": null,
+    "title": "Fix parser edge case",
+    "autoApprove": false,
+    "phoneUse": false,
+    "queue": [],
+    "pending": [],
+    "availableCommands": [
+      { "name": "review", "description": "Review a PR", "input": { "hint": "pr-number" } },
+      { "name": "/review", "description": "Duplicate should be deduped" }
+    ],
+    "configOptions": [
+      {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "gemini-4-neon",
+        "options": [
+          { "value": "gemini-4-neon", "name": "Gemini 4 Neon" },
+          { "value": "gemini-4-carbon", "name": "Gemini 4 Carbon" }
+        ]
+      },
+      {
+        "id": "thought_level",
+        "name": "Thinking",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          { "value": "low", "name": "Low" },
+          { "value": "medium", "name": "Medium" },
+          { "value": "high", "name": "High" }
+        ]
+      },
+      {
+        "id": "mode",
+        "name": "Mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "auto",
+        "options": [
+          { "value": "default", "name": "Default" },
+          { "value": "auto", "name": "Auto" },
+          { "value": "plan", "name": "Plan" }
+        ]
+      }
+    ],
+    "events": []
+  },
+  "promptStream": [
+    {
+      "op": "turn",
+      "sessionId": "full-turn-tools-diff",
+      "running": true,
+      "subagents": 0,
+      "stopReason": null,
+      "startedAt": 1797162500000
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 1,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "Fix the off-by-one bug in parser.swift" },
+        "_meta": { "leash": { "synthetic": true } }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 2,
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": { "type": "text", "text": "I will read " }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 3,
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": { "type": "text", "text": "parser.swift and its tests." }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 4,
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "t-read-1",
+        "name": "read_file",
+        "title": "Read parser.swift",
+        "kind": "read",
+        "status": "completed",
+        "locations": [{ "path": "/tmp/leash-demo/parser.swift" }]
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 5,
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "t-read-2",
+        "name": "read_file",
+        "title": "Read parserTests.swift",
+        "kind": "read",
+        "status": "completed",
+        "locations": [{ "path": "/tmp/leash-demo/parserTests.swift" }]
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 6,
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "t-edit-1",
+        "name": "edit_file",
+        "title": "Edit parser.swift",
+        "kind": "edit",
+        "status": "in_progress",
+        "locations": [{ "path": "/tmp/leash-demo/parser.swift", "line": 42 }]
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 7,
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "t-edit-1",
+        "status": "completed",
+        "content": [
+          {
+            "type": "diff",
+            "path": "/tmp/leash-demo/parser.swift",
+            "oldText": "if idx < count - 1 {\n    return items[idx]\n}",
+            "newText": "if idx < count {\n    return items[idx]\n}"
+          }
+        ]
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 8,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Updated the bounds check; running tests now." }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 9,
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "t-exec-1",
+        "name": "run_command",
+        "title": "Run unit tests",
+        "kind": "execute",
+        "status": "in_progress",
+        "rawInput": { "CommandLine": "swift test" }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 10,
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "t-exec-1",
+        "status": "completed",
+        "content": [
+          {
+            "type": "content",
+            "content": { "type": "text", "text": "Created At: 2026-12-13\nCommand exited with code 0\nCommand output:\nAll 12 tests passed." }
+          }
+        ]
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 11,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Fixed the off-by-one bug in " }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 12,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "`parser.swift` and verified all 12 tests pass." }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "agy",
+      "sessionId": "full-turn-tools-diff",
+      "epoch": "epoch-full-1",
+      "seq": 13,
+      "update": {
+        "sessionUpdate": "leash_turn_stats",
+        "usage": { "inputTokens": 4200, "outputTokens": 180, "thoughtTokens": 95, "cachedReadTokens": 1200 },
+        "durationMs": 6400,
+        "ttftMs": 420,
+        "tokensPerSecond": 45.2,
+        "model": "Gemini 4 Neon",
+        "effort": "High",
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "op": "turn",
+      "sessionId": "full-turn-tools-diff",
+      "running": false,
+      "subagents": 0,
+      "stopReason": "end_turn",
+      "startedAt": null
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "name": "reconnect-and-catchup",
+  "description": "Recorded compacted snapshot (with non-monotonic seqs matching bridge-rs compact_events), incremental catch-up (reset: false), and epoch change resync.",
+  "session": {
+    "sessionId": "reconnect-and-catchup",
+    "cwd": "/tmp/leash-demo",
+    "title": "Reconnect & Catchup",
+    "updatedAt": "2026-12-13T11:30:00.000Z",
+    "_leash": {
+      "agent": "agy",
+      "running": false,
+      "subagents": 0,
+      "loaded": true,
+      "pending": 0
+    }
+  },
+  "initialSnapshot": {
+    "sessionId": "reconnect-and-catchup",
+    "cwd": "/tmp/leash-demo",
+    "epoch": "epoch-1",
+    "lastSeq": 8,
+    "reset": true,
+    "running": true,
+    "subagents": 0,
+    "lastStopReason": null,
+    "turnStartedAt": 1797161400000,
+    "title": "Reconnect & Catchup",
+    "autoApprove": false,
+    "phoneUse": false,
+    "queue": [],
+    "pending": [],
+    "availableCommands": [],
+    "configOptions": [],
+    "events": [
+      {
+        "seq": 2,
+        "update": {
+          "sessionUpdate": "user_message_chunk",
+          "content": { "type": "text", "text": "hello" }
+        }
+      },
+      {
+        "seq": 4,
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "m1",
+          "content": { "type": "text", "text": "interim note" }
+        }
+      },
+      {
+        "seq": 8,
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "t1",
+          "title": "Run check",
+          "status": "completed",
+          "kind": "execute",
+          "content": [
+            { "type": "content", "content": { "type": "text", "text": "ok" } }
+          ]
+        }
+      },
+      {
+        "seq": 7,
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "messageId": "m2",
+          "content": { "type": "text", "text": "part 1 " }
+        }
+      }
+    ]
+  },
+  "catchupMissed": [
+    {
+      "seq": 9,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "m2",
+        "content": { "type": "text", "text": "part 2 " }
+      }
+    },
+    {
+      "seq": 10,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "m2",
+        "content": { "type": "text", "text": "part 3." }
+      }
+    }
+  ],
+  "epoch2Snapshot": {
+    "sessionId": "reconnect-and-catchup",
+    "cwd": "/tmp/leash-demo",
+    "epoch": "epoch-2",
+    "lastSeq": 3,
+    "reset": true,
+    "running": false,
+    "subagents": 0,
+    "lastStopReason": "agent_exited",
+    "turnStartedAt": null,
+    "title": "Reconnect & Catchup",
+    "autoApprove": false,
+    "phoneUse": false,
+    "queue": [],
+    "pending": [],
+    "availableCommands": [],
+    "configOptions": [],
+    "events": [
+      {
+        "seq": 1,
+        "update": {
+          "sessionUpdate": "user_message_chunk",
+          "content": { "type": "text", "text": "hello" }
+        }
+      },
+      {
+        "seq": 2,
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": { "type": "text", "text": "Recovered after agent restart." }
+        }
+      },
+      {
+        "seq": 3,
+        "update": {
+          "sessionUpdate": "leash_turn_stats",
+          "durationMs": 1200,
+          "stopReason": "agent_exited"
+        }
+      }
+    ]
+  }
+}

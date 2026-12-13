@@ -16,12 +16,16 @@ struct LeashMacApp: App {
 
     var body: some Scene {
         Window("Leash", id: "main") {
-            MacRootView()
-                .environment(model)
-                .environment(navigation)
-                .onOpenURL { model.open($0) }
-                .frame(minWidth: 520, minHeight: 560)
-                .background { MainWindowOpener() }
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+                EmptyView()
+            } else {
+                MacRootView()
+                    .environment(model)
+                    .environment(navigation)
+                    .onOpenURL { model.open($0) }
+                    .frame(minWidth: 520, minHeight: 560)
+                    .background { MainWindowOpener() }
+            }
         }
         .defaultSize(width: 1100, height: 860)
         .commands {
@@ -345,6 +349,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     static var openMainWindow: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         let model = AppModel.shared
         model.refreshActivity()
         model.startPresenceClock()

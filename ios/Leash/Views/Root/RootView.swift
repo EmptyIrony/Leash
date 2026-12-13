@@ -18,7 +18,7 @@ struct RootView: View {
     @AppStorage("teamTabs") private var lastTeamTabs = false
 
     private var showBootGate: Bool {
-        !gateDismissed && model.tailnet.enabled && model.isConfigured
+        !gateDismissed && model.tailnet.enabled && !model.bypassTailnetForTesting && model.isConfigured
     }
 
     /// Chats | Team tabs: the bridge keeps Team threads, or the sample board is on (Settings).

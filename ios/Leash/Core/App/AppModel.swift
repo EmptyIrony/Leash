@@ -13,18 +13,23 @@ final class AppModel {
     /// scene, and need it from launch (LeashApp.init).
     static let shared = AppModel()
 
+    /// Controls whether connection/session preferences read/write UserDefaults & Keychain (false in isolated tests).
+    @ObservationIgnored private let persistSettings: Bool
+    /// Skips built-in Tailscale routing during local fake-bridge UI smoke tests without mutating saved settings.
+    @ObservationIgnored var bypassTailnetForTesting = false
+
     // persisted connection settings
-    var host: String = "" { didSet { UserDefaults.standard.set(host, forKey: "host") } }
-    var port: Int = 8787 { didSet { UserDefaults.standard.set(port, forKey: "port") } }
-    var token: String = "" { didSet { Keychain.set("token", token) } }
-    var macName: String = "" { didSet { UserDefaults.standard.set(macName, forKey: "macName") } }
+    var host: String = "" { didSet { if persistSettings { UserDefaults.standard.set(host, forKey: "host") } } }
+    var port: Int = 8787 { didSet { if persistSettings { UserDefaults.standard.set(port, forKey: "port") } } }
+    var token: String = "" { didSet { if persistSettings { Keychain.set("token", token) } } }
+    var macName: String = "" { didSet { if persistSettings { UserDefaults.standard.set(macName, forKey: "macName") } } }
     /// What was typed but not sent in each conversation, by session id, kept across launches (ChatView saves it when
     /// the chat goes away or the app leaves the foreground); the list shows it under the title.
-    var drafts: [String: String] = [:] { didSet { UserDefaults.standard.set(drafts, forKey: "drafts") } }
+    var drafts: [String: String] = [:] { didSet { if persistSettings { UserDefaults.standard.set(drafts, forKey: "drafts") } } }
     /// When each conversation was last on screen, and the ones marked unread by hand (both persisted): a turn that
     /// ended after the visit gets the list's unread dot.
-    var lastSeen: [String: Date] = [:] { didSet { UserDefaults.standard.set(lastSeen, forKey: "lastSeen") } }
-    var markedUnread: Set<String> = [] { didSet { UserDefaults.standard.set(Array(markedUnread), forKey: "markedUnread") } }
+    var lastSeen: [String: Date] = [:] { didSet { if persistSettings { UserDefaults.standard.set(lastSeen, forKey: "lastSeen") } } }
+    var markedUnread: Set<String> = [] { didSet { if persistSettings { UserDefaults.standard.set(Array(markedUnread), forKey: "markedUnread") } } }
     /// Turns that ended before the first launch with unread dots don't count (no old conversation starts out unread).
     @ObservationIgnored var unreadSince = Date()
 
@@ -78,7 +83,7 @@ final class AppModel {
     @ObservationIgnored var backgroundJobs = 0
     /// Conversations started with Phone Use (the bridge says so on create and attach), kept across launches: while
     /// one runs a turn, Leash keeps itself running behind the app the agent operates.
-    @ObservationIgnored private(set) var phoneUseSessions: Set<String> = [] { didSet { UserDefaults.standard.set(Array(phoneUseSessions), forKey: "phoneUseSessions") } }
+    @ObservationIgnored private(set) var phoneUseSessions: Set<String> = [] { didSet { if persistSettings { UserDefaults.standard.set(Array(phoneUseSessions), forKey: "phoneUseSessions") } } }
     /// keeps the app running in the background during a Phone Use turn
     @ObservationIgnored let backgroundAudio = BackgroundAudio()
     var notifier: LocalNotifier { .shared }
@@ -127,7 +132,23 @@ final class AppModel {
     }
     func agentLabel(_ id: String) -> String { agent(id)?.label ?? (id == "claude" ? "Claude Code" : "Antigravity") }
 
-    init() {
+    private static func testBridgeArgs() -> (host: String, port: Int, token: String)? {
+        let args = ProcessInfo.processInfo.arguments
+        func value(after flag: String) -> String? {
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        guard let h = value(after: "-leash-test-host"), !h.isEmpty,
+              let t = value(after: "-leash-test-token"), !t.isEmpty else { return nil }
+        let p = value(after: "-leash-test-port").flatMap(Int.init) ?? 8787
+        return (h, p, t)
+    }
+
+    init(persisting: Bool = true) {
+        let inUnitTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        let testArgs = (persisting && !inUnitTests) ? Self.testBridgeArgs() : nil
+        self.persistSettings = persisting && !inUnitTests && testArgs == nil
+        self.bypassTailnetForTesting = !persisting || inUnitTests || testArgs != nil
         #if os(iOS)
         PhoneUseTask.shared.register()   // the system wants launch handlers in place before launch is over
         IOSPowerPolicy.shared.registerMemoryTrim {
@@ -138,17 +159,24 @@ final class AppModel {
             RemoteImageLoader.shared.trimCache()
         }
         #endif
-        let d = UserDefaults.standard
-        host = d.string(forKey: "host") ?? ""
-        let p = d.integer(forKey: "port")
-        port = p == 0 ? 8787 : p
-        token = Keychain.get("token") ?? ""
-        macName = d.string(forKey: "macName") ?? ""
-        drafts = d.dictionary(forKey: "drafts") as? [String: String] ?? [:]
-        lastSeen = d.dictionary(forKey: "lastSeen") as? [String: Date] ?? [:]
-        markedUnread = Set(d.stringArray(forKey: "markedUnread") ?? [])
-        phoneUseSessions = Set(d.stringArray(forKey: "phoneUseSessions") ?? [])
-        if let since = d.object(forKey: "unreadSince") as? Date { unreadSince = since } else { d.set(unreadSince, forKey: "unreadSince") }
+        if let testArgs {
+            host = testArgs.host
+            port = testArgs.port
+            token = testArgs.token
+            macName = "Fake Bridge"
+        } else if persistSettings {
+            let d = UserDefaults.standard
+            host = d.string(forKey: "host") ?? ""
+            let p = d.integer(forKey: "port")
+            port = p == 0 ? 8787 : p
+            token = Keychain.get("token") ?? ""
+            macName = d.string(forKey: "macName") ?? ""
+            drafts = d.dictionary(forKey: "drafts") as? [String: String] ?? [:]
+            lastSeen = d.dictionary(forKey: "lastSeen") as? [String: Date] ?? [:]
+            markedUnread = Set(d.stringArray(forKey: "markedUnread") ?? [])
+            phoneUseSessions = Set(d.stringArray(forKey: "phoneUseSessions") ?? [])
+            if let since = d.object(forKey: "unreadSince") as? Date { unreadSince = since } else { d.set(unreadSince, forKey: "unreadSince") }
+        }
         link.onState = { [weak self] s in
             guard let self else { return }
             if case .failed = s, self.connection != s { Haptics.error() }   // e.g. token rejected
@@ -160,7 +188,7 @@ final class AppModel {
 
     func reconfigure() {
         tailnet.configChanged()
-        if tailnet.enabled {
+        if tailnet.enabled && !bypassTailnetForTesting {
             link.route = { [weak self] host, port in
                 guard let self else { return nil }
                 // the node runs only while Leash has a reason to (see AppModel.backgroundWork): no restart from the background
