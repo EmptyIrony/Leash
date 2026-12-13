@@ -139,7 +139,7 @@ struct TurnChanges: Identifiable {
             byPath[p]!.deleted = t.kind == "delete"
         }
         guard !order.isEmpty else { return nil }
-        id = g.id.derived(3)
+        id = g.id.derived(4)
         files = order.compactMap { byPath[$0] }
         adds = files.reduce(0) { $0 + $1.adds }
         dels = files.reduce(0) { $0 + $1.dels }

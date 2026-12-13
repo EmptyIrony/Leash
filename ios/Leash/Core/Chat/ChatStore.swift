@@ -168,19 +168,19 @@ final class ChatStore {
                 case .agent: demoteAnswer(); answer = m
                 case .thought:
                     demoteAnswer()
-                    if group == nil { group = ActivityGroup(id: m.id) }
+                    if group == nil { group = ActivityGroup(id: m.id.derived(1)) }
                     group!.steps.append(e)
                 }
             case .tool(let t):
                 demoteAnswer()
-                if group == nil { group = ActivityGroup(id: t.id) }
+                if group == nil { group = ActivityGroup(id: t.id.derived(1)) }
                 group!.steps.append(e)
             case .subagent(let s):
                 demoteAnswer()
-                if group == nil { group = ActivityGroup(id: s.id) }
+                if group == nil { group = ActivityGroup(id: s.id.derived(1)) }
                 group!.steps.append(e)
             case .plan(let p):
-                if group == nil { group = ActivityGroup(id: p.id) }
+                if group == nil { group = ActivityGroup(id: p.id.derived(1)) }
                 group!.planEntries = p.entries
                 if p.markdown != nil { out.append(.planDoc(p)) }
             case .stats(let s):

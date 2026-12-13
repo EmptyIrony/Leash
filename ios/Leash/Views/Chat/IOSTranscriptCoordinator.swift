@@ -221,7 +221,7 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
         let old = ids
         ids = next
         content = rows
-        indexOf = Dictionary(uniqueKeysWithValues: next.enumerated().map { ($0.element, $0.offset) })
+        indexOf = Dictionary(next.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { _, latest in latest })
         let contentChanged = contentVersion == 0 || lastContentVersion == nil || lastContentVersion != contentVersion
         lastContentVersion = contentVersion
 
