@@ -63,6 +63,8 @@ struct SettingsView: View {
 
                 TailnetSettingsSection()
 
+                IOSVoiceSettingsSection()
+
                 PhoneUseSettingsSection()
 
                 PhoneUseKeepRunningSection()

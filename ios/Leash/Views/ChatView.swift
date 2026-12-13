@@ -26,6 +26,8 @@ struct ChatView: View {
     #endif
     #if os(iOS)
     @State private var teamHandOver: IOSTeamHandoverMode?
+    @State private var showVoiceKeyAlert = false
+    @State private var showVoiceSettings = false
     #endif
 
     @State private var draft = ""
@@ -572,6 +574,17 @@ struct ChatView: View {
             .alert("Couldn't show it on the computer", isPresented: showCliError, presenting: cliError) { _ in
                 Button("OK", role: .cancel) {}
             } message: { Text($0) }
+            #if os(iOS)
+            .alert("需要 Google AI Studio API Key", isPresented: $showVoiceKeyAlert) {
+                Button("前往设置") { showVoiceSettings = true }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("在设置中填写 Google AI Studio API Key 即可使用实时语音转写。")
+            }
+            .sheet(isPresented: $showVoiceSettings) {
+                IOSVoiceSettingsSheet()
+            }
+            #endif
     }
 
     @ViewBuilder private var startingCapsule: some View {
@@ -637,6 +650,8 @@ struct ChatView: View {
             .onDisappear {
                 #if os(macOS)
                 if MacVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") { MacVoiceInput.shared.stop() }
+                #else
+                if IOSVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") { IOSVoiceInput.shared.stop() }
                 #endif
                 model.unwatch(store)
                 // the undo window may end while no chat is on screen to see it: no shake-to-undo outlives this view
@@ -652,7 +667,14 @@ struct ChatView: View {
                 }
             }
             #endif
-            .onChange(of: scenePhase) { _, phase in if phase != .active { model.setDraft(draft, for: store.sessionId) } }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active {
+                    #if os(iOS)
+                    if IOSVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") { IOSVoiceInput.shared.stop() }
+                    #endif
+                    model.setDraft(draft, for: store.sessionId)
+                }
+            }
             // sent (or cleared): a crash after that mustn't bring it back
             .onChange(of: draft.isEmpty) { _, empty in if empty { model.setDraft("", for: store.sessionId) } }
     }
@@ -663,6 +685,8 @@ struct ChatView: View {
     private func switchConversation(from old: String) {
         #if os(macOS)
         if MacVoiceInput.shared.isRecording(for: "chat.\(old)") { MacVoiceInput.shared.stop() }
+        #else
+        if IOSVoiceInput.shared.isRecording(for: "chat.\(old)") { IOSVoiceInput.shared.stop() }
         #endif
         if let prev = model.existingStore(old) {
             model.setDraft(draft, for: old)
@@ -1709,8 +1733,24 @@ struct ChatView: View {
     private var composerEnabled: Bool { model.isReady(store.agent) && store.attached }
 
     private var slab: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        #if os(iOS)
+        let voiceOwner = "chat.\(store.sessionId)"
+        let iosVoiceActive = IOSVoiceInput.shared.isRecording(for: voiceOwner)
+        let iosVoiceCapturing = IOSVoiceInput.shared.isActivelyCapturing(for: voiceOwner)
+        #endif
+        return VStack(alignment: .leading, spacing: 8) {
             if let e = store.composerError { composerErrorLine(e).transition(Motion.reveal) }
+            #if os(iOS)
+            if iosVoiceCapturing {
+                IOSVoiceStatusBar(
+                    ownerID: voiceOwner,
+                    draft: $draft,
+                    tint: Theme.agentTint(for: store.agent),
+                    onError: { store.composerError = $0 }
+                )
+                .transition(Motion.reveal)
+            }
+            #endif
             if isShell { shellStatus.transition(Motion.reveal) }
             if isBtw { btwStatus.transition(Motion.reveal) }
             if let c = pickedCommand { commandStatus(c).transition(Motion.reveal) }
@@ -1743,37 +1783,69 @@ struct ChatView: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 leadingButton
-                TextField(placeholder, text: $draft, axis: .vertical)
-                    .lineLimit(1...8)
-                    .font(isShell ? .body.monospaced() : .body)
-                    .autocorrectionDisabled(isShell)
+                ZStack(alignment: .topLeading) {
+                    TextField(placeholder, text: $draft, axis: .vertical)
+                        .lineLimit(1...8)
+                        .font(isShell ? .body.monospaced() : .body)
+                        .autocorrectionDisabled(isShell)
+                        #if os(iOS)
+                        .textInputAutocapitalization(isShell ? .never : .sentences)
+                        .keyboardType(isShell ? .asciiCapable : .default)
+                        #else
+                        // Return sends, Shift- or Option-Return starts a new line (composerKeys). onSubmit, not a key press: an
+                        // input method uses Return to confirm what is being composed, and that must not send
+                        .textFieldStyle(.plain)
+                        .onSubmit { send(); composerFocused = true }
+                        #endif
+                        .focused($composerFocused)
+                        #if os(macOS)
+                        // macOS .body is 13 pt: symmetric vertical padding centres single-line text optically with the 34 pt buttons
+                        .padding(.vertical, 6)
+                        #else
+                        // one line is exactly as tall as the 34 pt buttons; more lines grow upward with the buttons staying
+                        // on the last line (the HStack is bottom-aligned). The line box reserves descender room, so the
+                        // glyphs sit ~2 pt above its centre: the padding is shifted down by that to centre them optically
+                        // on the + and send circles.
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+                        .opacity(iosVoiceActive ? 0 : 1)
+                        .allowsHitTesting(!iosVoiceActive)
+                        #endif
+                        .frame(minHeight: 34)
+                        .disabled(!composerEnabled)
+                        .onKeyPress(.return, phases: .down) { press in
+                            if press.modifiers.contains(.command) { send(); return .handled }
+                            return .ignored
+                        }
                     #if os(iOS)
-                    .textInputAutocapitalization(isShell ? .never : .sentences)
-                    .keyboardType(isShell ? .asciiCapable : .default)
-                    #else
-                    // Return sends, Shift- or Option-Return starts a new line (composerKeys). onSubmit, not a key press: an
-                    // input method uses Return to confirm what is being composed, and that must not send
-                    .textFieldStyle(.plain)
-                    .onSubmit { send(); composerFocused = true }
-                    #endif
-                    .focused($composerFocused)
-                    #if os(macOS)
-                    // macOS .body is 13 pt: symmetric vertical padding centres single-line text optically with the 34 pt buttons
-                    .padding(.vertical, 6)
-                    #else
-                    // one line is exactly as tall as the 34 pt buttons; more lines grow upward with the buttons staying
-                    // on the last line (the HStack is bottom-aligned). The line box reserves descender room, so the
-                    // glyphs sit ~2 pt above its centre: the padding is shifted down by that to centre them optically
-                    // on the + and send circles.
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
-                    #endif
-                    .frame(minHeight: 34)
-                    .disabled(!composerEnabled)
-                    .onKeyPress(.return, phases: .down) { press in
-                        if press.modifiers.contains(.command) { send(); return .handled }
-                        return .ignored
+                    if iosVoiceActive {
+                        IOSVoiceInPlaceField(
+                            ownerID: voiceOwner,
+                            font: .body,
+                            tint: Theme.agentTint(for: store.agent),
+                            onTapToEdit: { composerFocused = true }
+                        )
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                     }
+                    #endif
+                }
+                #if os(iOS)
+                if !isShell && !isBtw {
+                    IOSVoiceButton(
+                        ownerID: voiceOwner,
+                        draft: $draft,
+                        enabled: composerEnabled,
+                        onStartCapture: {
+                            composerFocused = false
+                            clearComposerError()
+                        },
+                        onError: { store.composerError = $0 },
+                        onMissingApiKey: { showVoiceKeyAlert = true }
+                    )
+                }
+                #endif
                 actionButton
             }
         }
@@ -1786,6 +1858,9 @@ struct ChatView: View {
         .animation(Motion.quick, value: isBtw)
         .animation(Motion.quick, value: pickedCommand?.name)
         .animation(Motion.quick, value: store.composerError)
+        #if os(iOS)
+        .animation(Motion.quick, value: iosVoiceCapturing)
+        #endif
         .onChange(of: store.composerError) { _, e in
             if let e { AccessibilityNotification.Announcement(e).post() }
         }
@@ -1803,6 +1878,11 @@ struct ChatView: View {
     private var slabTint: Color {
         if isShell { return Theme.shell.opacity(0.16) }
         if isBtw { return Theme.accent.opacity(0.14) }
+        #if os(iOS)
+        if IOSVoiceInput.shared.isActivelyCapturing(for: "chat.\(store.sessionId)") {
+            return Theme.danger.opacity(0.08)
+        }
+        #endif
         return .clear   // plain Liquid Glass, as the system's search field
     }
 
@@ -2077,6 +2157,10 @@ struct ChatView: View {
         if MacVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") {
             MacVoiceInput.shared.stop(skipFinalDecode: true)
         }
+        #else
+        if IOSVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") {
+            IOSVoiceInput.shared.stop(skipFinalDecode: true)
+        }
         #endif
         guard canSend, !isShell, !isBtw else { return }
         clearComposerError()
@@ -2116,6 +2200,10 @@ struct ChatView: View {
         #if os(macOS)
         if MacVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") {
             MacVoiceInput.shared.stop(skipFinalDecode: true)
+        }
+        #else
+        if IOSVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") {
+            IOSVoiceInput.shared.stop(skipFinalDecode: true)
         }
         #endif
         guard canSend else { return }

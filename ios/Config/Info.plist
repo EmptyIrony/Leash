@@ -25,6 +25,8 @@
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Keeps Leash running in the background while an agent operates this iPhone. Your location is never read.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Leash uses your microphone for live voice-to-text input in the composer.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

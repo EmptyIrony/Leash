@@ -19,6 +19,7 @@ struct IOSTeamThreadView: View {
     }
 
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
     @State private var mode: ContentMode = .timeline
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
@@ -45,8 +46,11 @@ struct IOSTeamThreadView: View {
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showPhotoPicker = false
     @State private var showFileImporter = false
+    @State private var showVoiceKeyAlert = false
+    @State private var showVoiceSettings = false
     @Namespace private var glassNS
     private var team: TeamModel { .shared }
+    private var voiceOwner: String { "team.\(threadID)" }
 
     var body: some View {
         let b = team.board
@@ -86,8 +90,27 @@ struct IOSTeamThreadView: View {
         }
         .background { SpaceBackground(stars: false) }
         .onAppear { team.appeared() }
-        .onDisappear { team.disappeared() }
+        .onDisappear {
+            if IOSVoiceInput.shared.isRecording(for: voiceOwner) {
+                IOSVoiceInput.shared.stop()
+            }
+            team.disappeared()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active && IOSVoiceInput.shared.isRecording(for: voiceOwner) {
+                IOSVoiceInput.shared.stop()
+            }
+        }
         .onChange(of: pickerItems) { _, items in loadPicked(items) }
+        .alert("需要 Google AI Studio API Key", isPresented: $showVoiceKeyAlert) {
+            Button("前往设置") { showVoiceSettings = true }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("在设置中填写 Google AI Studio API Key 即可使用实时语音转写。")
+        }
+        .sheet(isPresented: $showVoiceSettings) {
+            IOSVoiceSettingsSheet()
+        }
     }
 
     // MARK: Chrome
@@ -745,30 +768,69 @@ struct IOSTeamThreadView: View {
         let target = targetID(t, b)
         let name = b.name(target)
         let enabled = composerEnabled(t)
+        let voiceActive = IOSVoiceInput.shared.isRecording(for: voiceOwner)
+        let voiceCapturing = IOSVoiceInput.shared.isActivelyCapturing(for: voiceOwner)
+        let slabTint: Color = isHandOver ? Theme.accent.opacity(0.12) : (voiceCapturing ? Theme.danger.opacity(0.08) : .clear)
         return VStack(alignment: .leading, spacing: 8) {
             if let e = composerError { composerErrorLine(e).transition(Motion.reveal) }
+            if voiceCapturing {
+                IOSVoiceStatusBar(
+                    ownerID: voiceOwner,
+                    draft: $draft,
+                    tint: Theme.agentTint(for: target),
+                    onError: { composerError = $0 }
+                )
+                .transition(Motion.reveal)
+            }
             if hasAttachments { attachmentStrip.transition(Motion.reveal) }
             HStack(alignment: .bottom, spacing: 8) {
                 leadingButton(t, b, target: target, isHandOver: isHandOver)
-                TextField("Message", text: $draft,
-                          prompt: isHandOver ? Text("Instruction for \(name) (optional)") : Text("Message \(name)"),
-                          axis: .vertical)
-                    .lineLimit(1...8)
-                    .font(.body)
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
-                    .frame(minHeight: 34)
-                    .focused($composerFocused)
-                    .disabled(!enabled)
+                ZStack(alignment: .topLeading) {
+                    TextField("Message", text: $draft,
+                              prompt: isHandOver ? Text("Instruction for \(name) (optional)") : Text("Message \(name)"),
+                              axis: .vertical)
+                        .lineLimit(1...8)
+                        .font(.body)
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+                        .frame(minHeight: 34)
+                        .focused($composerFocused)
+                        .disabled(!enabled)
+                        .opacity(voiceActive ? 0 : 1)
+                        .allowsHitTesting(!voiceActive)
+                    if voiceActive {
+                        IOSVoiceInPlaceField(
+                            ownerID: voiceOwner,
+                            font: .body,
+                            tint: Theme.agentTint(for: target),
+                            onTapToEdit: { composerFocused = true }
+                        )
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                    }
+                }
+                IOSVoiceButton(
+                    ownerID: voiceOwner,
+                    draft: $draft,
+                    enabled: enabled,
+                    onStartCapture: {
+                        composerFocused = false
+                        composerError = nil
+                    },
+                    onError: { composerError = $0 },
+                    onMissingApiKey: { showVoiceKeyAlert = true }
+                )
                 submitButton(t, b, target: target, isHandOver: isHandOver)
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .frame(minHeight: 48)
-        .glassEffect(.regular.tint(isHandOver ? Theme.accent.opacity(0.12) : .clear), in: .rect(cornerRadius: Theme.Radius.composer))
+        .glassEffect(.regular.tint(slabTint), in: .rect(cornerRadius: Theme.Radius.composer))
         .glassEffectID("thread-slab", in: glassNS)
         .opacity(enabled ? 1 : 0.5)
         .animation(Motion.quick, value: composerError)
+        .animation(Motion.quick, value: voiceCapturing)
         .animation(Motion.layout, value: images.count + files.count)
         .onChange(of: composerError) { _, e in
             if let e { AccessibilityNotification.Announcement(e).post() }
@@ -954,6 +1016,9 @@ struct IOSTeamThreadView: View {
     /// Sends what is in the composer: to the holder, or with the hand-over. Picked files are stored on the receiving
     /// agent's computer first; the composer keeps everything, and says why, if that or the bridge fails.
     private func submit(_ t: TeamThread, target: String, isHandOver: Bool) {
+        if IOSVoiceInput.shared.isRecording(for: voiceOwner) {
+            IOSVoiceInput.shared.stop(skipFinalDecode: true)
+        }
         guard !target.isEmpty, t.handoff == nil, !handOverBusy, !uploading else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let imgs = images
