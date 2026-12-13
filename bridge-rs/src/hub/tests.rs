@@ -435,7 +435,17 @@ fn shell_command_triggers_model_turn_with_output() {
     let cwd = std::env::temp_dir().to_string_lossy().into_owned();
     let ns = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => cwd.as_str() }).unwrap();
     let sid = ns.get("sessionId").to_js_string();
-    let r = h.handle_call(Some(&p.client), "bridge/shell", obj! { "sessionId" => sid.as_str(), "command" => "echo hi && echo err >&2 && exit 2" }).unwrap();
+    #[cfg(windows)]
+    let (cmd, expected_input) = (
+        "Write-Output hi; [Console]::Error.WriteLine('err'); exit 2 # a & b > c",
+        "<bash-input>Write-Output hi; [Console]::Error.WriteLine('err'); exit 2 # a &amp; b &gt; c</bash-input>",
+    );
+    #[cfg(not(windows))]
+    let (cmd, expected_input) = (
+        "echo hi && echo err >&2 && exit 2",
+        "<bash-input>echo hi &amp;&amp; echo err &gt;&amp;2 &amp;&amp; exit 2</bash-input>",
+    );
+    let r = h.handle_call(Some(&p.client), "bridge/shell", obj! { "sessionId" => sid.as_str(), "command" => cmd }).unwrap();
     assert_eq!(r.get("exitCode").as_f64(), Some(2.0));
     assert_eq!(r.get("prompted").as_bool(), Some(true));
     p.wait_op("turn", |m| m.get("sessionId").as_str() == Some(sid.as_str()) && m.get("running").as_bool() == Some(false));
@@ -443,7 +453,7 @@ fn shell_command_triggers_model_turn_with_output() {
         .filter(|m| m.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk"))
         .map(|m| m.at(&["update", "content", "text"]).to_js_string()).collect();
     assert_eq!(user_chunks.len(), 2, "only shell input + output recorded: {user_chunks:?}");
-    assert_eq!(user_chunks[0], "<bash-input>echo hi &amp;&amp; echo err &gt;&amp;2 &amp;&amp; exit 2</bash-input>");
+    assert_eq!(user_chunks[0], expected_input);
     assert_eq!(user_chunks[1], "<bash-stdout>hi\n</bash-stdout><bash-stderr>err\n</bash-stderr><bash-exit-code>2</bash-exit-code>");
     let mock_prompt = p.ops("update").iter()
         .find_map(|m| m.at(&["update", "_meta", "mockPrompt"]).as_str().map(String::from))
