@@ -30,8 +30,9 @@ struct ActivityRow: View {
     }
 
     private var expanded: Bool { store.expandedGroups.contains(group.id) }
-    private var hasSteps: Bool { !group.steps.isEmpty }
-    private var canExpand: Bool { !group.live || hasSteps || expanded }
+    private var hasSteps: Bool { group.hasVisibleSteps }
+    private var hasExpandableSteps: Bool { !group.visibleTools.isEmpty || !group.subagents.isEmpty }
+    private var canExpand: Bool { !group.live || hasExpandableSteps || expanded }
     private var isPureThinking: Bool { group.live && !blocked && !hasSteps && !group.answerFollows }
     private var showChecklist: Bool { store.isChecklistExpanded(groupID: group.id, live: group.live) }
     /// Finished turns show their summary sub-line on iOS; live turns carry their primary status inside the Orbit pill.
@@ -111,7 +112,7 @@ struct ActivityRow: View {
                         liveTimer(since: start)
                     }
 
-                    if hasSteps || expanded {
+                    if hasExpandableSteps || expanded {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(Theme.textTertiary)
@@ -334,19 +335,22 @@ struct ActivityRow: View {
     }
 }
 
-/// One run of tools in a live turn: "Explored 3 files, ran 2 commands ⌄", or the current action while it is the last
-/// run. Active runs carry a delicate breathing Orbit beacon and specular shimmer; completed runs stay quiet.
+/// One collapsible run of tools/subagents between thoughts or agent messages: "✓ Used 2 tools ⌄" once done,
+/// or the live action with a breathing Orbit beacon while running.
 struct SegmentRow: View {
     let segment: StepSegment
     let store: ChatStore
     var blocked = false                  // an approval waits: the header says so, this line holds still
     var openFile: (String) -> Void
 
+    private static let glyphColumn: CGFloat = 18
+    private static let glyphSpacing: CGFloat = 8
     private var open: Bool { store.expandedGroups.contains(segment.id) }
 
     var body: some View {
         let rows = StepRowModel.build(segment.steps)
         let active = segment.liveLine != nil
+        let failed = segment.failedCount
         let line = segment.liveLine ?? segment.summary
         VStack(alignment: .leading, spacing: 6) {
             Button {
@@ -355,39 +359,55 @@ struct SegmentRow: View {
                     if open { store.expandedGroups.remove(segment.id) } else { store.expandedGroups.insert(segment.id) }
                 }
             } label: {
-                HStack(alignment: .center, spacing: active && !blocked ? 8 : 4) {
-                    if active && !blocked {
-                        OrbitLiveBeacon(size: 4.5)
-                            .frame(width: 18)
-                            .transition(Motion.pop)
-                    }
-                    // the active line cross-fades as the agent moves to its next action
-                    ZStack(alignment: .leading) {
-                        Text(line).id(line).transition(Motion.swap)
-                    }
-                    #if os(macOS)
-                    .font(Theme.MacFont.activityDetail)
-                    #else
-                    .font(.footnote)
-                    #endif
-                    .foregroundStyle(active ? Theme.textSecondary : Theme.textTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .shimmer(active && !blocked, leadingInset: 26)
-                    if !rows.isEmpty {
-                        Image(systemName: "chevron.down")
+                HStack(alignment: .center, spacing: Self.glyphSpacing) {
+                    leadingGlyph(active: active, failed: failed)
+                        .frame(width: Self.glyphColumn)
+                    HStack(alignment: .center, spacing: 5) {
+                        if active {
+                            // the active line cross-fades as the agent moves to its next action
+                            ZStack(alignment: .leading) {
+                                Text(line).id(line).transition(Motion.swap)
+                            }
                             #if os(macOS)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(Theme.MacFont.activityDetail)
                             #else
-                            .font(.caption2.weight(.semibold))
+                            .font(.footnote)
                             #endif
-                            .foregroundStyle(Theme.textTertiary)
-                            .rotationEffect(.degrees(open ? 180 : 0))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .shimmer(!blocked, leadingInset: 26)
+                        } else {
+                            Text("\(segment.summary)\(failed > 0 ? String(localized: " · \(failed) failed") : "")")
+                                #if os(macOS)
+                                .font(Theme.MacFont.activityHeader)
+                                #else
+                                .font(.footnote.weight(.medium))
+                                #endif
+                                .foregroundStyle(Theme.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        if !rows.isEmpty {
+                            Image(systemName: "chevron.down")
+                                #if os(macOS)
+                                .font(.system(size: 10, weight: .semibold))
+                                #else
+                                .font(.caption2.weight(.semibold))
+                                #endif
+                                .foregroundStyle(Theme.textTertiary)
+                                .rotationEffect(.degrees(open ? 180 : 0))
+                        }
                     }
                     Spacer(minLength: 6)
                 }
-                .padding(.leading, active && !blocked ? 0 : 26)
-                .frame(minHeight: 22)
+                #if os(macOS)
+                .padding(.vertical, 4).padding(.horizontal, 6)
+                .macHover(cornerRadius: 6)
+                .padding(.horizontal, -6)
+                #else
+                .frame(minHeight: 24)
+                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.pressable(scale: 1))
@@ -401,6 +421,86 @@ struct SegmentRow: View {
         }
         .animation(Motion.quick, value: line)
         .animation(Motion.quick, value: active)
+    }
+
+    @ViewBuilder private func leadingGlyph(active: Bool, failed: Int) -> some View {
+        if active && !blocked {
+            OrbitLiveBeacon(size: 4.5)
+                .transition(Motion.pop)
+        } else if active {
+            Circle()
+                .fill(Theme.attention.opacity(0.75))
+                .frame(width: 5, height: 5)
+        } else {
+            Image(systemName: failed > 0 ? "exclamationmark.circle" : "checkmark.circle")
+                #if os(macOS)
+                .font(.system(size: 13))
+                #else
+                .font(.footnote)
+                #endif
+                .foregroundStyle(failed > 0 ? Theme.attention : Theme.textTertiary)
+        }
+    }
+}
+
+/// An agent thought lifted directly into the transcript timeline so reasoning and progress notes stay visible
+/// between collapsed tool runs without needing to expand a disclosure group.
+struct ThoughtRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let item: MessageItem
+    var live = false
+    var openFile: (String) -> Void = { _ in }
+
+    private static let glyphColumn: CGFloat = 18
+    private static let glyphSpacing: CGFloat = 8
+
+    var body: some View {
+        let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasAttachments = !item.images.isEmpty || !item.files.isEmpty
+        if !trimmed.isEmpty || hasAttachments {
+            #if os(macOS)
+            let fontSize: CGFloat = 13 + Theme.MacFont.zoom / 2
+            let lineSpacing: CGFloat = 4
+            #else
+            let fontSize: CGFloat = 14
+            let lineSpacing: CGFloat = 3
+            #endif
+            HStack(alignment: .firstTextBaseline, spacing: Self.glyphSpacing) {
+                Image(systemName: "brain")
+                    #if os(macOS)
+                    .font(.system(size: 12.5))
+                    #else
+                    .font(.footnote)
+                    #endif
+                    .foregroundStyle(live ? Theme.accent.opacity(0.85) : Theme.textTertiary)
+                    .symbolEffect(.pulse, options: .repeating, isActive: live && !reduceMotion)
+                    .frame(width: Self.glyphColumn)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    if !trimmed.isEmpty {
+                        Text(MarkdownView.inline(trimmed, size: fontSize))
+                            .font(.system(size: fontSize))
+                            .italic()
+                            .lineSpacing(lineSpacing)
+                            .foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .environment(\.openURL, OpenURLAction { url in
+                                guard let path = MarkdownImages.localPath(of: url) else { return .systemAction }
+                                openFile(path)
+                                return .handled
+                            })
+                            .messageMenu(trimmed)
+                    }
+                    if hasAttachments {
+                        MessageAttachments(images: item.images, files: item.files)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 2)
+        }
     }
 }
 
@@ -464,6 +564,7 @@ struct StepRowModel: Identifiable {
                 if t.kind == "read" && t.status != "failed" { reads.append(t); continue }
                 flushReads(); out.append(StepRowModel(id: t.id, kind: .tool(t)))
             case .message(let m):
+                if m.role == .thought && !m.hasVisibleContent { continue }
                 flushReads()
                 out.append(StepRowModel(id: m.id, kind: m.role == .thought ? .thought(m) : .note(m)))
             case .subagent(let s):
@@ -481,6 +582,12 @@ struct StepRow: View {
     let store: ChatStore
     var openFile: (String) -> Void
     private var open: Bool { store.expandedSteps.contains(row.id) }
+    private var textStepMessage: MessageItem? {
+        switch row.kind {
+        case .thought(let m), .note(let m): return m
+        case .reads, .tool, .subagent: return nil
+        }
+    }
 
     private func toggle() {
         Haptics.selection()
@@ -491,7 +598,31 @@ struct StepRow: View {
 
     var body: some View {
         // a subagent's row navigates to its transcript instead of opening in place
-        if case .subagent(let s) = row.kind { SubagentStepRow(item: s, rootSessionId: store.sessionId) } else { stepBody }
+        if case .subagent(let s) = row.kind { SubagentStepRow(item: s, rootSessionId: store.sessionId) }
+        else if let m = textStepMessage { textStepBody(m) }
+        else { stepBody }
+    }
+
+    private func textStepBody(_ m: MessageItem) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            #if os(macOS)
+            icon.font(.system(size: 12)).foregroundStyle(Theme.textTertiary).frame(width: 16)
+            #else
+            icon.font(.caption).foregroundStyle(Theme.textTertiary).frame(width: 16)
+            #endif
+            title
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .environment(\.openURL, OpenURLAction { url in
+                    guard let path = MarkdownImages.localPath(of: url) else { return .systemAction }
+                    openFile(path)
+                    return .handled
+                })
+                .messageMenu(m.text)
+            Spacer(minLength: 4)
+        }
+        .padding(.vertical, 4)
+        .padding(.leading, 6)
     }
 
     private var stepBody: some View {

@@ -1013,6 +1013,12 @@ struct ChatView: View {
                         openFile: { openMacOrSheetFile($0) })
         case .segment(let s):
             SegmentRow(segment: s, store: store, blocked: s.liveLine != nil && !permissionRequests.isEmpty, openFile: { openMacOrSheetFile($0) })
+        case .thought(let m):
+            let streaming: Bool = {
+                guard store.running, !store.loading, store.pendingEcho == nil, case .message(let last)? = store.entries.last else { return false }
+                return last === m
+            }()
+            ThoughtRow(item: m, live: streaming, openFile: { openMacOrSheetFile($0) })
         case .answer(let m):
             // the answer streaming at the end of a running turn reveals its new text as it arrives
             let streaming: Bool = {

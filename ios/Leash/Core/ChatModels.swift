@@ -15,6 +15,10 @@ final class MessageItem: Identifiable {
     var files: [FileRef] = []
     var messageId: String?
     var synthetic = false
+    var hasVisibleContent: Bool {
+        if !images.isEmpty || !files.isEmpty { return true }
+        return text.contains { !$0.isWhitespace && !$0.isNewline }
+    }
     init(role: Role, text: String, messageId: String?) {
         self.role = role; self.text = text; self.messageId = messageId
     }
@@ -373,6 +377,17 @@ struct ActivityGroup: Identifiable {
     var subagents: [SubagentItem] { steps.compactMap { if case .subagent(let s) = $0 { return s }; return nil } }
     var visibleTools: [ToolItem] { tools.filter { !$0.isStepsTool } }
 
+    var hasVisibleSteps: Bool {
+        steps.contains {
+            switch $0 {
+            case .tool(let t): return !t.isStepsTool
+            case .subagent: return true
+            case .message(let m): return m.role == .agent || (m.role == .thought && m.hasVisibleContent)
+            default: return false
+            }
+        }
+    }
+
     var checklist: [ChecklistStep] {
         if let t = tools.last(where: { $0.isStepsTool }) { let c = t.checklist; if !c.isEmpty { return c } }
         return planEntries.enumerated().map { ChecklistStep(index: $0.offset, title: $0.element.content, status: ChecklistStep.normalize($0.element.status)) }
@@ -513,13 +528,14 @@ struct TurnChanges: Identifiable {
     }
 }
 
-/// A live turn's run of tools and thoughts between two of the agent's messages ("Explored 3 files, ran 2 commands").
+/// A run of tools/subagents between thoughts or agent messages ("Explored 3 files, ran 2 commands").
 struct StepSegment: Identifiable {
     let id: UUID
     let steps: [ChatEntry]
     var liveLine: String?                // the current action, on the run still going
 
     var summary: String { ActivityGroup(id: id, steps: steps).summary }
+    var failedCount: Int { ActivityGroup(id: id, steps: steps).failedCount }
 }
 
 extension UUID {
@@ -536,6 +552,7 @@ enum DisplayItem: Identifiable {
     case user(MessageItem)
     case activity(ActivityGroup)
     case segment(StepSegment)
+    case thought(MessageItem)
     case answer(MessageItem)
     case stats(TurnStats)
     case notice(NoticeItem)
@@ -543,7 +560,7 @@ enum DisplayItem: Identifiable {
     case changes(TurnChanges)
     var id: UUID {
         switch self {
-        case .user(let m), .answer(let m): return m.id
+        case .user(let m), .thought(let m), .answer(let m): return m.id
         case .activity(let g): return g.id
         case .segment(let s): return s.id
         case .stats(let s): return s.id
@@ -803,7 +820,11 @@ final class ChatStore {
             if var g = group {
                 g.stats = stats ?? g.stats
                 g.answerFollows = answer != nil
-                if g.live && !expandedGroups.contains(g.id) { out.append(contentsOf: liveTimeline(g)) } else { out.append(.activity(g)) }
+                if g.live && !expandedGroups.contains(g.id) {
+                    out.append(contentsOf: liveTimeline(g))
+                } else {
+                    out.append(.activity(g))
+                }
                 if !g.live {
                     changes = TurnChanges(g)
                     let committed = TurnChanges.ranCommit(g.steps)
@@ -864,9 +885,9 @@ final class ChatStore {
         return out
     }
 
-    /// A live turn reads as it happens: the header, then the agent's messages in full with each run of tools between
-    /// them folded to one line. A message keeps its id from streaming at the end to sitting above the next run, so
-    /// it stays in place; once the turn ends it all folds back into the header, leaving the final answer.
+    /// A live turn reads as it happens: the header, then thoughts and interim agent messages in full with each run
+    /// of tools/subagents between them folded to one expandable segment line. Once the turn ends, it folds back
+    /// into the single finished activity header above the final answer.
     private func liveTimeline(_ g: ActivityGroup) -> [DisplayItem] {
         var items: [DisplayItem] = [.activity(g)]
         var run: [ChatEntry] = []
@@ -874,22 +895,34 @@ final class ChatStore {
             guard let first = run.first else { return }
             let active = last && !g.answerFollows
             let listed = !StepRowModel.build(run).isEmpty
-            // a run with nothing to list (only the steps tool) shows only while it is the current one
+            // a run with nothing to list (only the steps tool) shows only while it is the current live one
             guard active || listed else { run = []; return }
-            // the current action while a tool runs or the agent thinks; between tools the run so far, not "Thinking…"
             let busy: Bool = {
                 switch run.last {
                 case .tool(let t)?: return t.status == "in_progress" || t.status == "pending" || t.status.isEmpty
-                case .message(let m)?: return m.role == .thought
+                case .subagent(let s)?: return s.isRunning
                 default: return false
                 }
             }()
             let seg = StepSegment(id: first.id.derived(2), steps: run)
-            items.append(.segment(StepSegment(id: seg.id, steps: run, liveLine: active ? (busy || !listed ? g.liveAction : seg.summary) : nil)))
+            let liveAction = ActivityGroup(id: seg.id, steps: run, planEntries: g.planEntries).liveAction
+            items.append(.segment(StepSegment(id: seg.id, steps: run, liveLine: active ? (busy || !listed ? liveAction : seg.summary) : nil)))
             run = []
         }
         for s in g.steps {
-            if case .message(let m) = s, m.role == .agent { flushRun(last: false); items.append(.answer(m)) } else { run.append(s) }
+            if case .message(let m) = s {
+                if m.role == .agent {
+                    flushRun(last: false)
+                    items.append(.answer(m))
+                } else if m.role == .thought {
+                    if m.hasVisibleContent {
+                        flushRun(last: false)
+                        items.append(.thought(m))
+                    }
+                }
+            } else {
+                run.append(s)
+            }
         }
         flushRun(last: true)
         return items
@@ -998,20 +1031,25 @@ final class ChatStore {
 
     /// `echo`: a user message the bridge recorded (not a "!" shell entry) — it replaces `pendingEcho`;
     /// `live`: a new row created by it animates in (Motion.sent on the row).
-    private func appendText(role: MessageItem.Role, block: JSON, messageId: String?, synthetic: Bool, echo: Bool = false, live: Bool = false) {
+    /// Returns true when the transcript's visible structure changed (a new row or a blank thought gaining content).
+    @discardableResult
+    private func appendText(role: MessageItem.Role, block: JSON, messageId: String?, synthetic: Bool, echo: Bool = false, live: Bool = false) -> Bool {
         let type = block["type"]?.string
         // The echo's first block adopts the optimistic bubble (same MessageItem, so the same row identity: a rise
         // still in flight just finishes). The echo usually lands within that rise, since the bridge records it on receipt.
         if echo, let pending = pendingEcho {
             adopt(pending.item, block: block, type: type, messageId: messageId, synthetic: synthetic)
-            return
+            return true
         }
         if case .message(let last)? = entries.last, last.role == role, last.messageId == messageId {
             // later image blocks of an adopted echo are already on screen
-            if type == "image", last === adoptedEcho, echoImagesToSkip > 0 { echoImagesToSkip -= 1; return }
-            if Self.merge(block, type: type, into: last, synthetic: synthetic) { return }
+            if type == "image", last === adoptedEcho, echoImagesToSkip > 0 { echoImagesToSkip -= 1; return false }
+            let wasVisible = role == .thought ? last.hasVisibleContent : true
+            if Self.merge(block, type: type, into: last, synthetic: synthetic) {
+                return role == .thought && !wasVisible && last.hasVisibleContent
+            }
         }
-        guard let item = Self.newMessage(role: role, block: block, messageId: messageId) else { return }
+        guard let item = Self.newMessage(role: role, block: block, messageId: messageId) else { return false }
         item.synthetic = synthetic
         if echo && live {
             #if os(macOS)
@@ -1023,6 +1061,7 @@ final class ChatStore {
         } else {
             entries.append(.message(item))
         }
+        return true
     }
 
     /// A row for a block that starts a message; nil for a block type a message can't show.
@@ -1082,8 +1121,7 @@ final class ChatStore {
             appendText(role: .agent, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
             return false
         case "agent_thought_chunk":
-            appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
-            return false
+            return appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
         case "tool_call":
             guard let id = u["toolCallId"]?.string else { return false }
             if let existing = toolIndex[id] { existing.apply(u); return true }

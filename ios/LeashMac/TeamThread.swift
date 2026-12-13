@@ -1293,7 +1293,7 @@ private struct TeamWorkingRow: View {
             switch item {
             case .segment(let seg):
                 if let line = seg.liveLine { return line }
-            case .answer(let m):
+            case .answer(let m), .thought(let m):
                 let line = m.text.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
                 if let line { return String(line).trimmingCharacters(in: .whitespaces) }
             case .user:

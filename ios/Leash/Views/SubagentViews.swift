@@ -247,6 +247,8 @@ private struct SubagentTranscript: View {
                 let rows = StepRowModel.build(g.steps)
                 if !rows.isEmpty { StepList(rows: rows, live: g.live, store: store, openFile: openFile) }
             }
+        case .thought(let m):
+            ThoughtRow(item: m, live: item.isRunning && isLast(m), openFile: openFile)
         case .answer(let m):
             AnswerView(item: m, live: item.isRunning && isLast(m))
         case .notice(let n):
