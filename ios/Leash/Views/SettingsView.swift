@@ -65,6 +65,8 @@ struct SettingsView: View {
 
                 IOSVoiceSettingsSection()
 
+                GeminiTranslationSettingsSection()
+
                 PhoneUseSettingsSection()
 
                 PhoneUseKeepRunningSection()

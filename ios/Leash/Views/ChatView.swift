@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import Translation
 import UniformTypeIdentifiers
 import ImageIO
 
@@ -174,6 +175,8 @@ struct ChatView: View {
         hasher.combine(sendingSlow)
         hasher.combine(!permissionRequests.isEmpty)
         hasher.combine(model.isConnected)
+        hasher.combine(ThoughtTranslator.shared.enabled)
+        hasher.combine(ThoughtTranslator.shared.readinessVersion)
         hasher.combine(layoutVer)
         let rawHash = hasher.finalize()
         let contentVer = rawHash == 0 ? 1 : rawHash
@@ -234,6 +237,8 @@ struct ChatView: View {
         hasher.combine(sendingSlow)
         hasher.combine(!permissionRequests.isEmpty)
         hasher.combine(model.isConnected)
+        hasher.combine(ThoughtTranslator.shared.enabled)
+        hasher.combine(ThoughtTranslator.shared.readinessVersion)
         hasher.combine(layoutVer)
         let rawContentHash = hasher.finalize()
         let contentVer = rawContentHash == 0 ? 1 : rawContentHash
@@ -577,6 +582,9 @@ struct ChatView: View {
 
     private func chrome<V: View>(_ content: V) -> some View {
         chromeTitle(content.background { canvas })
+            .translationTask(ThoughtTranslator.shared.downloadConfiguration) { session in
+                await ThoughtTranslator.shared.handleDownloadSession(session)
+            }
             .navigationDestination(for: SubagentRoute.self) { r in SubagentView(store: model.store(for: r.root), childId: r.child) }
             .sheet(item: fileSheet) { f in FileViewer(path: f.path, agent: store.agent, sessionId: store.sessionId) }
             .sheet(isPresented: $showQuota) {
@@ -1018,7 +1026,7 @@ struct ChatView: View {
                 guard store.running, !store.loading, store.pendingEcho == nil, case .message(let last)? = store.entries.last else { return false }
                 return last === m
             }()
-            ThoughtRow(item: m, live: streaming, openFile: { openMacOrSheetFile($0) })
+            ThoughtRow(item: m, live: streaming, translateToChinese: store.isGemini, openFile: { openMacOrSheetFile($0) })
         case .answer(let m):
             // the answer streaming at the end of a running turn reveals its new text as it arrives
             let streaming: Bool = {

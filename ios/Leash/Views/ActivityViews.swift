@@ -63,7 +63,8 @@ struct ActivityRow: View {
             }
 
             if expanded {
-                StepList(rows: StepRowModel.build(group.steps), live: group.live, store: store, openFile: openFile)
+                StepList(rows: StepRowModel.build(group.steps), live: group.live, store: store,
+                         translateThoughts: store.isGeminiTurn(group), openFile: openFile)
                     .padding(.leading, 8)
                     .transition(Motion.reveal)
             }
@@ -414,7 +415,7 @@ struct SegmentRow: View {
             .disabled(rows.isEmpty)
 
             if open && !rows.isEmpty {
-                StepList(rows: rows, live: active, store: store, openFile: openFile)
+                StepList(rows: rows, live: active, store: store, translateThoughts: store.isGemini, openFile: openFile)
                     .padding(.leading, 8)
                     .transition(Motion.reveal)
             }
@@ -449,15 +450,19 @@ struct ThoughtRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: MessageItem
     var live = false
+    var translateToChinese = false
     var openFile: (String) -> Void = { _ in }
 
     private static let glyphColumn: CGFloat = 18
     private static let glyphSpacing: CGFloat = 8
 
     var body: some View {
+        let translator = ThoughtTranslator.shared
+        let shouldTranslate = translateToChinese && translator.enabled
         let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayed = shouldTranslate ? (item.translatedText ?? trimmed) : trimmed
         let hasAttachments = !item.images.isEmpty || !item.files.isEmpty
-        if !trimmed.isEmpty || hasAttachments {
+        if !displayed.isEmpty || hasAttachments {
             #if os(macOS)
             let fontSize: CGFloat = 13 + Theme.MacFont.zoom / 2
             let lineSpacing: CGFloat = 4
@@ -478,8 +483,8 @@ struct ThoughtRow: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    if !trimmed.isEmpty {
-                        Text(MarkdownView.inline(trimmed, size: fontSize))
+                    if !displayed.isEmpty {
+                        Text(MarkdownView.inline(displayed, size: fontSize))
                             .font(.system(size: fontSize))
                             .italic()
                             .lineSpacing(lineSpacing)
@@ -491,7 +496,7 @@ struct ThoughtRow: View {
                                 openFile(path)
                                 return .handled
                             })
-                            .messageMenu(trimmed)
+                            .messageMenu(displayed)
                     }
                     if hasAttachments {
                         MessageAttachments(images: item.images, files: item.files)
@@ -500,6 +505,11 @@ struct ThoughtRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.vertical, 2)
+            .task(id: "\(item.id.uuidString)|\(live)|\(shouldTranslate)|\(translator.readinessVersion)") {
+                if shouldTranslate && !live {
+                    translator.translateIfNeeded(item, live: false)
+                }
+            }
         }
     }
 }
@@ -509,6 +519,7 @@ struct StepList: View {
     let rows: [StepRowModel]
     var live = false
     let store: ChatStore
+    var translateThoughts = false
     var openFile: (String) -> Void
     @State private var showAllSteps = false
 
@@ -524,7 +535,11 @@ struct StepList: View {
             Rectangle().fill(Theme.hairline).frame(width: 1.5).padding(.leading, 9).padding(.vertical, 4)
             #endif
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(head) { r in StepRow(row: r, store: store, openFile: openFile).transition(Motion.reveal) }
+                ForEach(head) { r in
+                    let rowLive = live && r.id == all.last?.id
+                    StepRow(row: r, store: store, live: rowLive, translateThoughts: translateThoughts, openFile: openFile)
+                        .transition(Motion.reveal)
+                }
                 if collapsed {
                     Button("Show \(all.count - 13) earlier steps") { withAnimation(Motion.disclose) { showAllSteps = true } }
                         #if os(macOS)
@@ -533,7 +548,11 @@ struct StepList: View {
                         .font(.footnote)
                         #endif
                         .padding(.vertical, 6).padding(.leading, 12)
-                    ForEach(tail) { r in StepRow(row: r, store: store, openFile: openFile).transition(Motion.reveal) }
+                    ForEach(tail) { r in
+                        let rowLive = live && r.id == all.last?.id
+                        StepRow(row: r, store: store, live: rowLive, translateThoughts: translateThoughts, openFile: openFile)
+                            .transition(Motion.reveal)
+                    }
                 }
             }
         }
@@ -580,6 +599,8 @@ struct StepRowModel: Identifiable {
 struct StepRow: View {
     let row: StepRowModel
     let store: ChatStore
+    var live = false
+    var translateThoughts = false
     var openFile: (String) -> Void
     private var open: Bool { store.expandedSteps.contains(row.id) }
     private var textStepMessage: MessageItem? {
@@ -604,7 +625,10 @@ struct StepRow: View {
     }
 
     private func textStepBody(_ m: MessageItem) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let translator = ThoughtTranslator.shared
+        let shouldTranslate = m.role == .thought && translateThoughts && translator.enabled
+        let displayed = shouldTranslate ? (m.translatedText ?? m.text) : m.text
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             #if os(macOS)
             icon.font(.system(size: 12)).foregroundStyle(Theme.textTertiary).frame(width: 16)
             #else
@@ -618,11 +642,16 @@ struct StepRow: View {
                     openFile(path)
                     return .handled
                 })
-                .messageMenu(m.text)
+                .messageMenu(displayed)
             Spacer(minLength: 4)
         }
         .padding(.vertical, 4)
         .padding(.leading, 6)
+        .task(id: "\(m.id.uuidString)|\(live)|\(shouldTranslate)|\(translator.readinessVersion)") {
+            if shouldTranslate && !live {
+                translator.translateIfNeeded(m, live: false)
+            }
+        }
     }
 
     private var stepBody: some View {
@@ -658,10 +687,17 @@ struct StepRow: View {
         }
     }
 
+    private func thoughtDisplayText(_ m: MessageItem) -> String {
+        if translateThoughts && ThoughtTranslator.shared.enabled {
+            return m.translatedText ?? m.text
+        }
+        return m.text
+    }
+
     #if os(macOS)
     @ViewBuilder private var title: some View {
         switch row.kind {
-        case .thought(let m): Text(Self.inline(m.text)).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary).italic()
+        case .thought(let m): Text(Self.inline(thoughtDisplayText(m))).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary).italic()
         case .note(let m): Text(Self.inline(m.text)).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary)
         case .reads(let ts): Text("Read \(ts.count) files").font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary)
         case .tool(let t):
@@ -678,7 +714,7 @@ struct StepRow: View {
     #else
     @ViewBuilder private var title: some View {
         switch row.kind {
-        case .thought(let m): Text(Self.inline(m.text)).font(.footnote).foregroundStyle(Theme.textSecondary).italic()
+        case .thought(let m): Text(Self.inline(thoughtDisplayText(m))).font(.footnote).foregroundStyle(Theme.textSecondary).italic()
         case .note(let m): Text(Self.inline(m.text)).font(.footnote).foregroundStyle(Theme.textSecondary)
         case .reads(let ts): Text("Read \(ts.count) files").font(.footnote).foregroundStyle(Theme.textSecondary)
         case .tool(let t):

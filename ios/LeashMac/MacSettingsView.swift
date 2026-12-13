@@ -191,6 +191,8 @@ private struct MacGeneralSettingsTab: View {
                 }
             }
 
+            GeminiTranslationSettingsSection()
+
             Section("Sidebar") {
                 Toggle("Show Active Team Thread Sessions in Project Folders", isOn: $showThreadSessions)
             }

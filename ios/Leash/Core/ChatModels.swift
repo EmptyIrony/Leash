@@ -15,6 +15,9 @@ final class MessageItem: Identifiable {
     var files: [FileRef] = []
     var messageId: String?
     var synthetic = false
+    /// On-device Chinese translation for completed Gemini `.thought` messages (Apple Translation framework).
+    var translatedText: String?
+    @ObservationIgnored var translatedSource: String?
     var hasVisibleContent: Bool {
         if !images.isEmpty || !files.isEmpty { return true }
         return text.contains { !$0.isWhitespace && !$0.isNewline }
@@ -974,6 +977,32 @@ final class ChatStore {
     var modelOption: ConfigOption? { configOptions.first { $0.category == "model" || $0.id == "model" } }
     var effortOption: ConfigOption? { configOptions.first { $0.category == "thought_level" || $0.id == "thought_level" } }
     var modeOption: ConfigOption? { configOptions.first { $0.category == "mode" || $0.id == "mode" } }
+
+    /// True when the active model on this conversation is Gemini (used to gate on-device thought translation).
+    var isGemini: Bool {
+        Self.isGeminiModel(agent: agent, modelValue: modelOption?.current.string, modelName: modelOption?.currentName)
+    }
+
+    /// True when a specific turn's model (falling back to the active model) is Gemini.
+    func isGeminiTurn(_ group: ActivityGroup) -> Bool {
+        if let m = group.stats?.model, !m.isEmpty {
+            return Self.isGeminiModel(agent: agent, modelValue: m, modelName: m)
+        }
+        return isGemini
+    }
+
+    static func isGeminiModel(agent: String, modelValue: String?, modelName: String?) -> Bool {
+        let a = agent.lowercased()
+        if a == "claude" || a == "codex" { return false }
+        let combined = [modelValue, modelName].compactMap { $0?.lowercased() }.joined(separator: " ")
+        if combined.contains("claude") || combined.contains("gpt") || combined.contains("codex")
+            || combined.contains("oss") || combined.contains("opus") || combined.contains("sonnet")
+            || combined.contains("haiku") || combined.contains("fable") {
+            return false
+        }
+        if a == "agy" || a.contains("gemini") { return true }
+        return combined.contains("gemini")
+    }
 
     /// Optimistically reflect a choice before the agent confirms it.
     func setLocalConfigValue(_ id: String, _ value: JSON) {

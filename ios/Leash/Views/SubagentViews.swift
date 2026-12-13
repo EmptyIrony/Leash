@@ -245,10 +245,10 @@ private struct SubagentTranscript: View {
                 let checklist = g.visibleChecklist
                 if !checklist.isEmpty { ChecklistView(steps: checklist) }
                 let rows = StepRowModel.build(g.steps)
-                if !rows.isEmpty { StepList(rows: rows, live: g.live, store: store, openFile: openFile) }
+                if !rows.isEmpty { StepList(rows: rows, live: g.live, store: store, translateThoughts: isGeminiSubagent, openFile: openFile) }
             }
         case .thought(let m):
-            ThoughtRow(item: m, live: item.isRunning && isLast(m), openFile: openFile)
+            ThoughtRow(item: m, live: item.isRunning && isLast(m), translateToChinese: isGeminiSubagent, openFile: openFile)
         case .answer(let m):
             AnswerView(item: m, live: item.isRunning && isLast(m))
         case .notice(let n):
@@ -258,6 +258,13 @@ private struct SubagentTranscript: View {
         case .stats, .segment, .changes:
             EmptyView()
         }
+    }
+
+    private var isGeminiSubagent: Bool {
+        if let m = item.model, !m.isEmpty {
+            return ChatStore.isGeminiModel(agent: store.agent, modelValue: m, modelName: m)
+        }
+        return store.isGemini
     }
 
     private func isLast(_ m: MessageItem) -> Bool {
