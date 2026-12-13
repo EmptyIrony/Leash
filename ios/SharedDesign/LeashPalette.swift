@@ -50,6 +50,8 @@ enum LeashPalette {
     static let textPrimary = PaletteColor(light: 0x0B0D14, dark: 0xF2F3F8)
     static let textSecondary = PaletteColor(light: 0x5A6072, dark: 0x9AA0B4)
     static let textTertiary = PaletteColor(light: 0x8F95A6, dark: 0x646A7E)
+    /// Agent thought summaries: warm muted sand so reasoning separates from cool-gray tool summaries without competing with primary prose.
+    static let thoughtInk = PaletteColor(light: 0x6D583B, dark: 0xBFA98A)
 
     // Theme and functional colours
     static let accent = PaletteColor(light: 0x4B50E6, dark: 0x8088FF)

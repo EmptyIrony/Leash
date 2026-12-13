@@ -478,7 +478,7 @@ struct ThoughtRow: View {
                     #else
                     .font(.footnote)
                     #endif
-                    .foregroundStyle((live || translating) ? Theme.accent.opacity(0.85) : Theme.textTertiary)
+                    .foregroundStyle((live || translating) ? Theme.accent.opacity(0.85) : Theme.thoughtInk.opacity(0.72))
                     .symbolEffect(.pulse, options: .repeating, isActive: (live || translating) && !reduceMotion)
                     .frame(width: Self.glyphColumn)
                     .accessibilityHidden(true)
@@ -489,7 +489,7 @@ struct ThoughtRow: View {
                             .font(.system(size: fontSize))
                             .italic()
                             .lineSpacing(lineSpacing)
-                            .foregroundStyle(translating ? Theme.textSecondary.opacity(0.8) : Theme.textSecondary)
+                            .foregroundStyle(translating ? Theme.thoughtInk.opacity(0.78) : Theme.thoughtInk)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                             .environment(\.openURL, OpenURLAction { url in
@@ -644,11 +644,12 @@ struct StepRow: View {
         let shouldTranslate = m.role == .thought && translateThoughts && translator.enabled
         let displayed = shouldTranslate ? (m.translatedText ?? m.text) : m.text
         let translating = shouldTranslate && (m.isTranslating || (translator.isPreparingDownload && !live && m.translatedText == nil && ThoughtTranslator.needsEnglishToChinese(m.text)))
+        let iconTint = translating ? Theme.accent.opacity(0.85) : (m.role == .thought ? Theme.thoughtInk.opacity(0.72) : Theme.textTertiary)
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             #if os(macOS)
-            icon.font(.system(size: 12)).foregroundStyle(translating ? Theme.accent.opacity(0.85) : Theme.textTertiary).frame(width: 16)
+            icon.font(.system(size: 12)).foregroundStyle(iconTint).frame(width: 16)
             #else
-            icon.font(.caption).foregroundStyle(translating ? Theme.accent.opacity(0.85) : Theme.textTertiary).frame(width: 16)
+            icon.font(.caption).foregroundStyle(iconTint).frame(width: 16)
             #endif
             VStack(alignment: .leading, spacing: 4) {
                 title
@@ -729,7 +730,7 @@ struct StepRow: View {
     #if os(macOS)
     @ViewBuilder private var title: some View {
         switch row.kind {
-        case .thought(let m): Text(Self.inline(thoughtDisplayText(m))).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary).italic()
+        case .thought(let m): Text(Self.inline(thoughtDisplayText(m))).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.thoughtInk).italic()
         case .note(let m): Text(Self.inline(m.text)).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary)
         case .reads(let ts): Text("Read \(ts.count) files").font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary)
         case .tool(let t):
@@ -746,7 +747,7 @@ struct StepRow: View {
     #else
     @ViewBuilder private var title: some View {
         switch row.kind {
-        case .thought(let m): Text(Self.inline(thoughtDisplayText(m))).font(.footnote).foregroundStyle(Theme.textSecondary).italic()
+        case .thought(let m): Text(Self.inline(thoughtDisplayText(m))).font(.footnote).foregroundStyle(Theme.thoughtInk).italic()
         case .note(let m): Text(Self.inline(m.text)).font(.footnote).foregroundStyle(Theme.textSecondary)
         case .reads(let ts): Text("Read \(ts.count) files").font(.footnote).foregroundStyle(Theme.textSecondary)
         case .tool(let t):

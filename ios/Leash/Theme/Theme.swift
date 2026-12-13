@@ -59,6 +59,7 @@ enum Theme {
     static let textSecondary = Color(palette: LeashPalette.textSecondary)
     static let textTertiary = Color(palette: LeashPalette.textTertiary)
     #endif
+    static let thoughtInk = Color(palette: LeashPalette.thoughtInk)
     static let accent = Color(palette: LeashPalette.accent)
     static let running = Color(palette: LeashPalette.running)
     static let attention = Color(palette: LeashPalette.attention)
