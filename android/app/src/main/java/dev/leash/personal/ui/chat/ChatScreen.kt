@@ -533,7 +533,7 @@ fun ChatScreen(
                         if (subagents.isNotEmpty()) SubagentsTray(subagents, collapsed = trayVisible) { child -> onOpenSubagent(sessionId, child) }
                         if (queued.isNotEmpty() || removedQueued != null) QueueTray(
                             items = queued, rows = queueRows(queued, removedQueued), running = running, canSteer = state.steers(agent), collapsed = trayVisible, enabled = composerEnabled,
-                            edit = { q -> model.unqueue(store, q); focusRequester.requestFocus() },
+                            edit = { q -> model.unqueue(store, q); focusRequester.requestFocus(); buzz(Haptic.Selection) },
                             delete = { q -> model.removeQueued(store, q); buzz(Haptic.Selection) },
                             sendNow = ::sendQueuedNow,
                             undo = { model.undoRemoveQueued(store); buzz(Haptic.Selection) },

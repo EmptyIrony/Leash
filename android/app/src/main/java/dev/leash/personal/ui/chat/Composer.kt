@@ -211,8 +211,9 @@ fun CommandPalette(items: List<AgentCommand>, compact: Boolean, pick: (AgentComm
 }
 
 /**
- * Messages sent while the agent works, waiting on the bridge for the turn to end (ios QueueTray). Tap a row to take it back
- * into the composer, the cross drops it (its row offers Undo for a few seconds); the header button sends everything now.
+ * Messages sent while the agent works, waiting on the bridge for the turn to end (ios QueueTray). Tap a row or the cross
+ * to take it back into the composer; Delete in the long-press menu drops it (its row offers Undo for a few seconds);
+ * the header button sends everything now.
  */
 @Composable
 fun QueueTray(
@@ -262,8 +263,8 @@ private fun QueuedRow(q: QueuedMessage, enabled: Boolean, edit: (QueuedMessage) 
     QueueRowView(
         q.text.ifEmpty { stringResource(if (q.imageCount == 0 && q.fileCount > 0) R.string.queued_file else R.string.queued_photo) },
         onEdit = { edit(q) },
-        onRemove = { delete(q) },
-        removeLabel = stringResource(R.string.remove_queued),
+        onRemove = { edit(q) },
+        removeLabel = stringResource(R.string.edit_queued_hint),
         icons = listOfNotNull(if (q.imageCount > 0) LeashIcons.photo else null, if (q.fileCount > 0) LeashIcons.file else null),
         enabled = enabled,
         editLabel = stringResource(R.string.edit_queued_hint),

@@ -1020,7 +1020,7 @@ struct ChatView: View {
                     if !store.queued.isEmpty || store.removedQueued != nil {
                         QueueTray(items: store.queued, running: store.running, canSteer: model.steers(store.agent), collapsed: trayVisible, enabled: composerEnabled,
                                   removed: store.removedQueued,
-                                  edit: { model.unqueue(store, $0); composerFocused = true },
+                                  edit: { model.unqueue(store, $0); composerFocused = true; Haptics.selection() },
                                   delete: removeQueued,
                                   sendNow: sendQueuedNow,
                                   undo: { model.undoRemoveQueued(store); Haptics.selection() })

@@ -148,7 +148,7 @@ fun QueueHeader(title: String, actionLabel: String?, onAction: () -> Unit, modif
 }
 
 /**
- * A queued message: tap to edit (back into the composer), × to remove (48 dp target), long-press for [menu] (a
+ * A queued message: tap or × to take back into the composer (44 dp target), long-press for [menu] (a
  * LeashMenu anchored to the row). [icons] mark attachments.
  */
 @Composable

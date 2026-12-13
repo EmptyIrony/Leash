@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Messages sent while the agent works, waiting on the bridge for the turn to end. Docked above the composer like
-/// the approval tray: they are pending input, not transcript yet. Tap a row to take it back into the composer,
-/// × to drop it (its row offers Undo for a few seconds); the queue-level button sends everything now (it all goes
-/// out as one message).
+/// the approval tray: they are pending input, not transcript yet. Tap a row or × to take it back into the composer
+/// to edit; Delete in the context menu drops it (its row offers Undo for a few seconds); the queue-level button sends
+/// everything now (it all goes out as one message).
 struct QueueTray: View {
     let items: [QueuedMessage]
     let running: Bool
@@ -154,7 +154,7 @@ struct QueueTray: View {
             .buttonStyle(.pressable(scale: 0.98))
             .disabled(!enabled)
             .accessibilityHint("Moves it back to the message field to edit")
-            Button { delete(q) } label: {
+            Button { edit(q) } label: {
                 #if os(macOS)
                 Image(systemName: "xmark").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.textSecondary)
                     .frame(width: 26, height: 26)
@@ -169,7 +169,11 @@ struct QueueTray: View {
             }
             .buttonStyle(.pressable)
             .disabled(!enabled)
+            #if os(macOS)
+            .help("Moves it back to the message field to edit")
+            #endif
             .accessibilityLabel("Remove queued message")
+            .accessibilityHint("Moves it back to the message field to edit")
         }
         .contextMenu {
             Button { edit(q) } label: { Label("Edit", systemImage: "pencil") }

@@ -1056,8 +1056,8 @@ final class AppModel {
                 let links = blocks.compactMap(AppModel.linkText)
                 let text = (blocks.filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string } + links).joined(separator: "\n")
                 let imgs = blocks.filter { $0["type"]?.string == "image" }.compactMap { $0["data"]?.string }.compactMap { Data(base64Encoded: $0) }
-                if !text.isEmpty { s.unsentDraft = text }
-                if !imgs.isEmpty { s.unsentImages = imgs }
+                if !text.isEmpty { s.unsentDraft = s.unsentDraft.map { $0.isEmpty ? text : $0 + "\n" + text } ?? text }
+                if !imgs.isEmpty { s.unsentImages = (s.unsentImages ?? []) + imgs }
             } catch let e as BridgeError where e.code == BridgeError.alreadySent {
                 // it went out with the turn that just ended
             } catch {
