@@ -18,7 +18,7 @@ Android (Compose)    ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 | `bridge-rs/` | Rust bridge（`leash-bridge`，macOS、Linux、Windows）：单二进制后端，负责拉起 Agent、缓存会话记录、多端广播与审批、Team 协作线程/定时任务与内置 `mcp-relay`；`sidecar/` 负责将 JS 扩展与外发 HTTPS 委托给 Node；`scenarios/` 针对 mock agent 跑端到端手机场景测试 |
 | `bridge/` | 零外部依赖的宿主机辅助脚本（`remote/helper.mjs` 负责 `!` shell、文件上传/浏览/读取、远端 `/btw` 与额度查询；`remote/run-acp.sh` 负责远端 SSH Claude Code） |
 | `ios/` | Xcode 工程（SwiftUI，iOS 26 / macOS 26）：单 target iPhone App（`Leash`）与 Mac App（`LeashMac`，与 iPhone App 共用源码） |
-| `android/` | Gradle 工程（Kotlin、Jetpack Compose，minSdk 29）：主 App 与 `:tailnet` Go 模块；详见 `PLAN.md`、`PROGRESS.md`、`DESIGN.md` |
+| `android/` | Gradle 工程（Kotlin、Jetpack Compose，minSdk 29）：主 App 与 `:tailnet` Go 模块；详见 `PLAN.md`、`DESIGN.md` |
 | `tailnet/` | Go 模块（`tsnet`）：通过 `gomobile` 编译为 AAR / xcframework 供双端内置 Tailscale 使用；详见 `tailnet/README.md` |
 | `design/` | App 图标 SVG 源文件（`tools/make-icon.mjs` 负责渲染进 iOS 与 Mac 的图标资源） |
 | `tools/` | 开发者辅助工具：`embed-preview.mjs`（小组件预览）、`make-icon.mjs` 与 `install-leash-ios.command`（用本地描述文件签名并安装 Release 版 iOS App） |

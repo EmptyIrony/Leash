@@ -1,18 +1,43 @@
-node_modules/
+# OS & editor files
+.DS_Store
+._*
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local agent / scratch / probe artifacts
+.claude/
+.agents/
+/skills/
 .probe/
 .shots/
-.claude/
+
+# Local environment & logs
+.env
+.env.local
+*.log
+# Device install values for tools/install-leash-ios.command (signing identity, profile, device)
+tools/*.local.env
+
+# Node / JS
+node_modules/
+
+# Apple / Xcode
 ios/build/
 ios/DerivedData/
 xcuserdata/
 *.xcuserstate
-.DS_Store
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.xcarchive/
+*.ipa
 
 # Go tailnet module output (tailnet/build-ios.sh)
 ios/Frameworks/
 
 # Android release keystore, its passwords and pulled release APKs (back them up, never commit)
 android/signing/
-
-# Device install values for tools/install-leash-ios.command (signing identity, profile, device)
-tools/*.local.env

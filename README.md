@@ -18,7 +18,7 @@ Android (Compose)   ─┘   (system Tailscale app or built-in tsnet)
 | `bridge-rs/` | Rust bridge (`leash-bridge`, macOS, Linux, Windows): single-binary backend for agent lifecycle, session cache, multi-device fan-out, approvals, Team threads/schedules, and built-in `mcp-relay`; `sidecar/` delegates JS extensions & outbound HTTPS to Node; `scenarios/` runs end-to-end phone scenarios against a mock agent |
 | `bridge/` | Standalone zero-dependency host helpers (`remote/helper.mjs` for `!` shell, uploads, file browse/read, remote `/btw` & quota; `remote/run-acp.sh` for remote Claude Code over SSH) |
 | `ios/` | Xcode project (SwiftUI, iOS 26 / macOS 26): single-target iPhone app (`Leash`) and the Mac app (`LeashMac`, shares the iPhone app's sources) |
-| `android/` | Gradle project (Kotlin, Jetpack Compose, minSdk 29): main app + `:tailnet` Go module; see `PLAN.md`, `PROGRESS.md`, `DESIGN.md` |
+| `android/` | Gradle project (Kotlin, Jetpack Compose, minSdk 29): main app + `:tailnet` Go module; see `PLAN.md`, `DESIGN.md` |
 | `tailnet/` | Go module (`tsnet`) compiled via `gomobile` into an AAR / xcframework for built-in Tailscale; see `tailnet/README.md` |
 | `design/` | App icon SVG sources (`tools/make-icon.mjs` renders them into the iOS and Mac icon assets) |
 | `tools/` | Developer utilities: `embed-preview.mjs` (widget preview), `make-icon.mjs`, and `install-leash-ios.command` (build, re-sign with a local profile, and install Release iOS build) |
