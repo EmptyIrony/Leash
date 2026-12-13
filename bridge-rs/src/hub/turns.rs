@@ -222,7 +222,7 @@ impl Hub {
         }
     }
 
-    fn prepare_turn_locked(&self, st: &mut Locked<'_>, sid: &str, mut items: Vec<QueueItem>, continued: bool) -> RpcResult<(AcpProcess, Vec<Value>)> {
+    pub(crate) fn prepare_turn_locked(&self, st: &mut Locked<'_>, sid: &str, mut items: Vec<QueueItem>, continued: bool) -> RpcResult<(AcpProcess, Vec<Value>)> {
         let agent = self.require_agent(st)?;
         let Some(s) = st.sessions.get_mut(sid) else { return Err(RpcError::new(-32004, "unknown session")) };
         let was_running = s.running && !continued;
@@ -261,7 +261,7 @@ impl Hub {
         Ok((agent, prompt))
     }
 
-    fn exec_turn_call(&self, sid: &str, agent: AcpProcess, prompt: Vec<Value>, params: Value) -> RpcResult {
+    pub(crate) fn exec_turn_call(&self, sid: &str, agent: AcpProcess, prompt: Vec<Value>, params: Value) -> RpcResult {
         let mut call = super::util::spread(&Value::object(), &params);
         call.set("sessionId", sid);
         call.set("prompt", prompt);

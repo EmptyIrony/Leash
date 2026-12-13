@@ -90,7 +90,11 @@ export const scenarios = [
     name: 'shell',
     steps: [
       ['new session', c => newSession(c)],
-      ['echo', async c => { await c.call('bridge/shell', { sessionId: c.vars.sid, command: 'echo leash' }); await c.p.until(m => m.op === 'shell' && !m.running); }],
+      ['echo', async c => {
+        await c.call('bridge/shell', { sessionId: c.vars.sid, command: 'echo leash' });
+        await c.p.until(m => m.op === 'shell' && !m.running);
+        await c.p.until(m => m.op === 'turn' && !m.running);
+      }],
       ['empty', c => c.call('bridge/shell', { sessionId: c.vars.sid, command: ' ' })],
       ['unknown session', c => c.call('bridge/shell', { sessionId: 'nope', command: 'ls' })],
     ],

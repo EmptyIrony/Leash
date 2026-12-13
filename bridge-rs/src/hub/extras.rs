@@ -9,7 +9,7 @@ use crate::crypto;
 use crate::json::Value;
 use crate::platform::{self, Platform};
 use crate::rt;
-use crate::text::js_trim;
+use crate::text::{js_slice, js_trim};
 use std::io::Read;
 
 fn str_arg(v: &Value) -> String { if v.is_null() { String::new() } else { v.to_js_string() } }
@@ -21,6 +21,10 @@ Do not call any tools, do not edit files, and do not continue or restart the mai
 const BTW_PROMPT_PREFIX: &str = "<system-reminder>This is a side question (/btw) from the user, asked while the main task may still be \
 running elsewhere. Answer it directly in one concise response from what you already know of this conversation. \
 Do not call tools and do not continue or restart the main task.</system-reminder>\n\n";
+/// Appended to a "!" shell prompt so the model knows the command already ran and how to respond (hidden by UserSegment).
+pub(crate) const SHELL_PROMPT_REMINDER: &str = "<system-reminder>The user ran the shell command above directly in the terminal and shared its output with you. \
+Do not re-run it unless needed. If it succeeded cleanly with no issues, respond briefly; \
+if it failed or hit an error or conflict, explain what went wrong and offer to help resolve it.</system-reminder>";
 
 /// A session's current model: its config option with category or id "model".
 fn model_of(config_options: &Value) -> Value {
@@ -31,18 +35,37 @@ impl Hub {
     /// The helper that runs on the agent's host: this hub's own, else the local one.
     fn helper_or_local(&self) -> Vec<String> { self.helper.clone().unwrap_or_else(|| self.local_helper.clone()) }
 
-    /// "!" shell mode from the phone: run one command in the conversation's folder on the agent's host and log it in
-    /// Claude Code's own transcript format. Like the CLI, the model sees it with the next prompt.
+    /// "!" shell mode from the phone: run one command in the conversation's folder on the agent's host, log it in
+    /// Claude Code's transcript format, and hand it straight to the model as a turn so it can respond (e.g. help resolve
+    /// a failed command or git conflict).
     pub fn shell(&self, client: Option<&ClientRef>, params: &Value) -> RpcResult {
         let cmd = js_trim(&str_arg(params.get("command"))).to_string();
         if cmd.is_empty() { return Err(RpcError::new(-32602, "command required")); }
         let sid = params.get("sessionId").to_js_string();
+        {
+            let st = self.lock();
+            match st.sessions.get(&sid) {
+                Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before running commands", obj! { "stale" => true })),
+                Some(s) if s.loaded => {
+                    if s.running { return Err(RpcError::new(-32022, "the agent is working; run shell commands between turns")); }
+                    if s.shell_running { return Err(RpcError::new(-32023, "a shell command is already running in this conversation")); }
+                }
+                _ => return Err(RpcError::new(-32004, "attach to the session before running commands")),
+            }
+        }
+        self.check_lock(&sid, true, self.locks_max_age_ms)?;
         let (n, meta, cwd) = {
             let mut st = self.lock();
-            let Some(s) = st.sessions.get(&sid).filter(|s| s.loaded) else { return Err(RpcError::new(-32004, "attach to the session before running commands")) };
-            if s.running { return Err(RpcError::new(-32022, "the agent is working; run shell commands between turns")); }
-            if s.shell_running { return Err(RpcError::new(-32023, "a shell command is already running in this conversation")); }
-            let cwd = s.cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone());
+            st.interrupted_on_restart.remove(&sid);
+            match st.sessions.get(&sid) {
+                Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before running commands", obj! { "stale" => true })),
+                Some(s) if s.loaded => {
+                    if s.running { return Err(RpcError::new(-32022, "the agent is working; run shell commands between turns")); }
+                    if s.shell_running { return Err(RpcError::new(-32023, "a shell command is already running in this conversation")); }
+                }
+                _ => return Err(RpcError::new(-32004, "attach to the session before running commands")),
+            }
+            let cwd = st.sessions.get(&sid).unwrap().cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone());
             let n = st.next_key;
             st.next_key += 1;
             let meta = obj! { "leash" => obj! { "synthetic" => true, "shell" => true, "clientId" => client.map(|c| c.wire_id()).unwrap_or(Value::Null) } };
@@ -55,14 +78,42 @@ impl Hub {
         let r = self.run_helper(&["exec".into(), cwd, cmd.clone()], 140000, Some(&self.helper_or_local()), None)
             .unwrap_or_else(|e| obj! { "stdout" => "", "stderr" => e.message, "exitCode" => 1 });
         let (input, output) = shell_transcript(&cmd, &r);
-        {
+        let turn = {
             let mut st = self.lock();
             if let Some(s) = st.sessions.get_mut(&sid) { s.shell_running = false; }
             self.record(&mut st, &sid, obj! { "sessionUpdate" => "user_message_chunk", "messageId" => format!("leash-sh{}-out", n), "content" => obj! { "type" => "text", "text" => output.as_str() }, "_meta" => meta });
             if let Some(s) = st.sessions.get_mut(&sid) { s.shell_context.push(input); s.shell_context.push(output); }
+            self.broadcast(obj! { "op" => "shell", "sessionId" => sid.as_str(), "running" => false });
+            let can_prompt = st.sessions.get(&sid).is_some_and(|s| s.loaded && !s.running) && self.require_agent(&st).is_ok();
+            if can_prompt {
+                let items = self.take_queue(&mut st, &sid);
+                if items.is_empty() {
+                    if let Some(s) = st.sessions.get_mut(&sid) {
+                        if let Some(u) = &mut s.unlisted {
+                            if u.title.is_null() {
+                                let line = js_slice(cmd.split('\n').next().unwrap_or(""), 0, Some(98));
+                                u.title = Value::from(format!("! {}", line));
+                            }
+                        }
+                        s.shell_context.push(SHELL_PROMPT_REMINDER.to_string());
+                    }
+                }
+                self.prepare_turn_locked(&mut st, &sid, items, false).ok()
+            } else {
+                None
+            }
+        };
+        let prompted = turn.is_some();
+        if let Some((agent, prompt)) = turn {
+            let h = self.clone();
+            let sid_bg = sid.clone();
+            rt::spawn("shell-prompt", move || {
+                if let Err(e) = h.exec_turn_call(&sid_bg, agent, prompt, obj! { "sessionId" => sid_bg.as_str() }) {
+                    h.log(format!("shell prompt failed: {}", e.message));
+                }
+            });
         }
-        self.broadcast(obj! { "op" => "shell", "sessionId" => sid.as_str(), "running" => false });
-        Ok(obj! { "exitCode" => r.get("exitCode").clone(), "timedOut" => r.get("timedOut").truthy(), "truncated" => r.get("truncated").truthy() })
+        Ok(obj! { "exitCode" => r.get("exitCode").clone(), "timedOut" => r.get("timedOut").truthy(), "truncated" => r.get("truncated").truthy(), "prompted" => prompted })
     }
 
     /// /btw: a side question about a conversation, answered from its context by a throwaway fork: helper.mjs btw

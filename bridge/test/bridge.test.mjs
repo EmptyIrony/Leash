@@ -1031,29 +1031,32 @@ test('lock (busy basis): our own running turn is never blocked; desktop turn -> 
 });
 
 
-test('"!" shell: runs in the session folder, logs Claude Code tags, reaches the model with the next prompt', async () => {
+test('"!" shell: runs in the session folder, logs Claude Code tags, and sends the result straight to the model', async () => {
   const t = await setup();
   const c = new Client(t.port);
   try {
     await c.opened;
     const cwd = path.join(t.home, 'proj');
     const ns = await c.call('session/new', { cwd });
-    const r = await c.call('bridge/shell', { sessionId: ns.sessionId, command: 'pwd; echo "a -> b" ; echo oops >&2; exit 3' });
-    assert.equal(r.exitCode, 3);
-    const ups = c.msgs.filter(m => m.op === 'update' && m.sessionId === ns.sessionId && m.update.sessionUpdate === 'user_message_chunk').map(m => m.update);
-    assert.equal(ups.length, 2);
-    assert.equal(ups[0].content.text, '<bash-input>pwd; echo "a -&gt; b" ; echo oops &gt;&amp;2; exit 3</bash-input>');
-    assert.notEqual(ups[0].messageId, ups[1].messageId, 'input and output are separate messages');
-    assert.equal(ups[1].content.text, `<bash-stdout>${fs.realpathSync(cwd)}\na -&gt; b\n</bash-stdout><bash-stderr>oops\n</bash-stderr><bash-exit-code>3</bash-exit-code>`);
-    // the next prompt carries both blocks first; they are not echoed a second time
     const calls = [];
     const orig = t.hub.agent.call.bind(t.hub.agent);
     t.hub.agent.call = (m, p) => { calls.push({ m, p }); return orig(m, p); };
-    await c.call('session/prompt', { sessionId: ns.sessionId, prompt: [{ type: 'text', text: 'what failed?' }] });
-    const sent = calls.find(x => x.m === 'session/prompt').p.prompt.map(b => b.text);
-    assert.deepEqual(sent, [ups[0].content.text, ups[1].content.text, 'what failed?']);
-    const after = c.msgs.filter(m => m.op === 'update' && m.update.sessionUpdate === 'user_message_chunk').length;
-    assert.equal(after, 3, 'only the typed prompt was echoed');
+    const r = await c.call('bridge/shell', { sessionId: ns.sessionId, command: 'pwd; echo "a -> b" ; echo oops >&2; exit 3' });
+    assert.equal(r.exitCode, 3);
+    assert.equal(r.prompted, true);
+    await c.wait(m => m.op === 'turn' && m.sessionId === ns.sessionId && !m.running);
+    const ups = c.msgs.filter(m => m.op === 'update' && m.sessionId === ns.sessionId && m.update.sessionUpdate === 'user_message_chunk').map(m => m.update);
+    assert.equal(ups.length, 2, 'only the recorded shell input and output appear as user chunks');
+    assert.equal(ups[0].content.text, '<bash-input>pwd; echo "a -&gt; b" ; echo oops &gt;&amp;2; exit 3</bash-input>');
+    assert.notEqual(ups[0].messageId, ups[1].messageId, 'input and output are separate messages');
+    assert.equal(ups[1].content.text, `<bash-stdout>${fs.realpathSync(cwd)}\na -&gt; b\n</bash-stdout><bash-stderr>oops\n</bash-stderr><bash-exit-code>3</bash-exit-code>`);
+    // session/prompt was triggered automatically with input, output, and the hidden system-reminder
+    const sent = calls.find(x => x.m === 'session/prompt')?.p.prompt.map(b => b.text);
+    assert.equal(sent?.length, 3);
+    assert.equal(sent[0], ups[0].content.text);
+    assert.equal(sent[1], ups[1].content.text);
+    assert.match(sent[2], /^<system-reminder>[\s\S]+<\/system-reminder>$/);
+    assert.ok(c.msgs.some(m => m.op === 'update' && m.sessionId === ns.sessionId && m.update.sessionUpdate === 'agent_message_chunk'), 'model replied');
     assert.deepEqual(t.hub.sessions.get(ns.sessionId).shellContext, []);
     await assert.rejects(c.call('bridge/shell', { sessionId: 'nope', command: 'ls' }), /attach/);
   } finally { c.close(); t.done(); }

@@ -27,6 +27,10 @@ const BTW_PROMPT_PREFIX =
   '<system-reminder>This is a side question (/btw) from the user, asked while the main task may still be ' +
   'running elsewhere. Answer it directly in one concise response from what you already know of this conversation. ' +
   'Do not call tools and do not continue or restart the main task.</system-reminder>\n\n';
+const SHELL_PROMPT_REMINDER =
+  '<system-reminder>The user ran the shell command above directly in the terminal and shared its output with you. ' +
+  'Do not re-run it unless needed. If it succeeded cleanly with no issues, respond briefly; ' +
+  'if it failed or hit an error or conflict, explain what went wrong and offer to help resolve it.</system-reminder>';
 /** The same helper the Claude Code host runs over SSH; agents on the Mac run it locally (for "!" shell commands). */
 const LOCAL_HELPER = [process.execPath, fileURLToPath(new URL('../remote/helper.mjs', import.meta.url))];
 
@@ -1695,16 +1699,25 @@ export class Hub extends EventEmitter {
   }
 
   /**
-   * "!" shell mode from the phone: run one command in the conversation's folder on the agent's host and log it in
-   * Claude Code's own transcript format. Like the CLI, the model sees it with the next prompt.
+   * "!" shell mode from the phone: run one command in the conversation's folder on the agent's host, log it in
+   * Claude Code's transcript format, and hand it straight to the model as a turn so it can respond (e.g. help resolve
+   * a failed command or git conflict).
    */
   async shell(client, { sessionId, command }) {
     const cmd = String(command ?? '').trim();
     if (!cmd) throw new RpcError(-32602, 'command required');
-    const s = this.sessions.get(sessionId);
-    if (!s || !s.loaded) throw new RpcError(-32004, 'attach to the session before running commands');
-    if (s.running) throw new RpcError(-32022, 'the agent is working; run shell commands between turns');
-    if (s.shellRunning) throw new RpcError(-32023, 'a shell command is already running in this conversation');
+    const checkSession = () => {
+      const s = this.sessions.get(sessionId);
+      if (s && !s.loaded && s.releasedElsewhere) throw new RpcError(-32021, 'conversation changed on another device; reload it before running commands', { stale: true });
+      if (!s || !s.loaded) throw new RpcError(-32004, 'attach to the session before running commands');
+      if (s.running) throw new RpcError(-32022, 'the agent is working; run shell commands between turns');
+      if (s.shellRunning) throw new RpcError(-32023, 'a shell command is already running in this conversation');
+      return s;
+    };
+    checkSession();
+    await this.checkLock(sessionId, { forPrompt: true });
+    this.interruptedOnRestart.delete(sessionId);
+    const s = checkSession();
     const n = this.nextKey++;
     const meta = { leash: { synthetic: true, shell: true, clientId: client?.id ?? null } };
     const input = `<bash-input>${escapeTag(cmd)}</bash-input>`;
@@ -1719,7 +1732,19 @@ export class Hub extends EventEmitter {
     this.#record(s, { sessionUpdate: 'user_message_chunk', messageId: `leash-sh${n}-out`, content: { type: 'text', text: t.output }, _meta: meta });
     s.shellContext = [...(s.shellContext ?? []), t.input, t.output];
     this.broadcast({ op: 'shell', sessionId: s.sessionId, running: false });
-    return { exitCode: r.exitCode ?? null, timedOut: !!r.timedOut, truncated: !!r.truncated };
+    let prompted = false;
+    if (s.loaded && !s.running && this.agent && this.agentState === 'ready') {
+      const items = this.#takeQueue(s);
+      if (!items.length) {
+        if (s.unlisted && !s.unlisted.title) s.unlisted = { ...s.unlisted, title: '! ' + cmd.split('\n')[0].slice(0, 98) };
+        s.shellContext.push(SHELL_PROMPT_REMINDER);
+      }
+      const { agent, prompt } = this.#prepareTurn(s, items);
+      prompted = true;
+      this.#execTurnCall(s, agent, prompt, { sessionId: s.sessionId })
+        .catch(e => this.log('shell prompt failed: ' + e.message));
+    }
+    return { exitCode: r.exitCode ?? null, timedOut: !!r.timedOut, truncated: !!r.truncated, prompted };
   }
 
   /**

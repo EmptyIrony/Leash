@@ -6,6 +6,7 @@ use crate::json::Map;
 
 fn node() -> String { std::env::var("LEASH_NODE").unwrap_or_else(|_| if platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() }) }
 fn mock() -> String { format!("{}/../bridge/test/mock-agent.mjs", env!("CARGO_MANIFEST_DIR")) }
+fn helper_script() -> String { format!("{}/../bridge/remote/helper.mjs", env!("CARGO_MANIFEST_DIR")) }
 
 struct Phone { client: ClientRef, got: Arc<Mutex<Vec<Value>>> }
 
@@ -30,7 +31,8 @@ fn hub(env: &[(&str, &str)]) -> Hub {
     for (k, v) in env { agent_env.insert(k.to_string(), v.to_string()); }
     let h = Hub::new(HubOptions {
         id: "agy".into(), agent_command: node(), agent_args: vec![mock()], agent_env, log: Arc::new(|_| {}),
-        home: std::env::temp_dir().to_string_lossy().into_owned(), locks: Locks::Off, idle_close_ms: 0, ..Default::default()
+        home: std::env::temp_dir().to_string_lossy().into_owned(), locks: Locks::Off, idle_close_ms: 0,
+        local_helper: vec![node(), helper_script()], ..Default::default()
     });
     h.start_agent();
     assert_eq!(h.agent_state(), "ready");
@@ -365,4 +367,33 @@ fn continue_resumes_interrupted_turn_and_persists_across_restart() {
     assert_eq!(a2.get("lastStopReason").as_str(), Some("end_turn"));
     h2.stop();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shell_command_triggers_model_turn_with_output() {
+    let h = hub(&[]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+    let ns = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => cwd.as_str() }).unwrap();
+    let sid = ns.get("sessionId").to_js_string();
+    let r = h.handle_call(Some(&p.client), "bridge/shell", obj! { "sessionId" => sid.as_str(), "command" => "echo hi && echo err >&2 && exit 2" }).unwrap();
+    assert_eq!(r.get("exitCode").as_f64(), Some(2.0));
+    assert_eq!(r.get("prompted").as_bool(), Some(true));
+    p.wait_op("turn", |m| m.get("sessionId").as_str() == Some(sid.as_str()) && m.get("running").as_bool() == Some(false));
+    let user_chunks: Vec<String> = p.ops("update").iter()
+        .filter(|m| m.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk"))
+        .map(|m| m.at(&["update", "content", "text"]).to_js_string()).collect();
+    assert_eq!(user_chunks.len(), 2, "only shell input + output recorded: {user_chunks:?}");
+    assert_eq!(user_chunks[0], "<bash-input>echo hi &amp;&amp; echo err &gt;&amp;2 &amp;&amp; exit 2</bash-input>");
+    assert_eq!(user_chunks[1], "<bash-stdout>hi\n</bash-stdout><bash-stderr>err\n</bash-stderr><bash-exit-code>2</bash-exit-code>");
+    let mock_prompt = p.ops("update").iter()
+        .find_map(|m| m.at(&["update", "_meta", "mockPrompt"]).as_str().map(String::from))
+        .expect("agent received shell prompt");
+    assert!(mock_prompt.contains(&user_chunks[0]), "missing input: {mock_prompt}");
+    assert!(mock_prompt.contains(&user_chunks[1]), "missing output: {mock_prompt}");
+    assert!(mock_prompt.contains(extras::SHELL_PROMPT_REMINDER), "missing reminder: {mock_prompt}");
+    assert!(p.ops("update").iter().any(|m| m.at(&["update", "sessionUpdate"]).as_str() == Some("agent_message_chunk")));
+    assert!(h.lock().sessions.get(&sid).unwrap().shell_context.is_empty());
+    h.stop();
 }
