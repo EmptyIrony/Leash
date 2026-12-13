@@ -286,7 +286,7 @@ impl PhoneApi for PhoneUse {
                 let mut meta = Value::object();
                 meta.set(META_SERVER_INFO, obj! { "name" => "leash-phone", "title" => "Leash Phone Use", "version" => self.version.as_str() });
                 obj! { "result" => obj! { "resultType" => "complete", "supportedVersions" => vec![MCP_VERSION], "capabilities" => obj! { "tools" => Value::object() },
-                    "instructions" => INSTRUCTIONS, "_meta" => meta } }
+                    "ttlMs" => 0, "cacheScope" => "private", "instructions" => INSTRUCTIONS, "_meta" => meta } }
             }
             "tools/list" => obj! { "result" => obj! { "resultType" => "complete", "tools" => self.list(&e) } },
             "tools/call" => self.call(&e, &p, &cancel),

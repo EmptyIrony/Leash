@@ -147,7 +147,7 @@ impl ExtensionHost {
     pub(super) fn mcp(&self, e: &Srv, method: &str, params: &Value, cancel: &Cancel) -> Value {
         match method {
             "server/discover" => {
-                let mut r = obj! { "resultType" => "complete", "supportedVersions" => arr![MCP_VERSION], "capabilities" => obj! { "tools" => Value::object() } };
+                let mut r = obj! { "resultType" => "complete", "supportedVersions" => arr![MCP_VERSION], "capabilities" => obj! { "tools" => Value::object() }, "ttlMs" => 0, "cacheScope" => "private" };
                 self.add_instructions(e, &mut r);
                 let mut meta = Value::object();
                 meta.set(META_SERVER_INFO, self.info(e));

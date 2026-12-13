@@ -173,6 +173,8 @@ test('an agent on this computer (agy): a stdio relay it starts, the skill text i
     // agy asks server/discover first (MCP 2026-07-28) and goes on from its answer, no initialize
     assert.equal(r.setup.init, null);
     assert.deepEqual(r.setup.discover.result.supportedVersions, ['2026-07-28']);
+    assert.equal(r.setup.discover.result.ttlMs, 0);
+    assert.equal(r.setup.discover.result.cacheScope, 'private');
     assert.equal(r.setup.discover.result.instructions, undefined);
     assert.equal(r.setup.discover.result._meta['io.modelcontextprotocol/serverInfo'].name, 'leash-demo');
     assert.deepEqual(r.setup.list.result.tools.map(x => x.name), ['whoami', 'wait', 'boom'], 'no merge for the designer');

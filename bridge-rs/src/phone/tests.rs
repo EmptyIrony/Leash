@@ -162,6 +162,8 @@ fn a_conversation_with_phone_use_lists_swipts_tools_and_runs_js_through_leash() 
     assert!(servers[0].get("serverId").str_or_empty().starts_with("leash-phone-"));
     let d = mcp.at(&["setup", "discover", "result"]);
     assert_eq!(d.get("supportedVersions").to_json(), r#"["2026-07-28"]"#);
+    assert_eq!(d.get("ttlMs").as_i64(), Some(0));
+    assert_eq!(d.get("cacheScope").as_str(), Some("private"));
     assert_eq!(d.at(&["_meta", "io.modelcontextprotocol/serverInfo", "name"]).as_str(), Some("leash-phone"));
     assert!(d.get("instructions").str_or_empty().contains("Never operate Leash itself"));
     let tools = mcp.at(&["setup", "list", "result", "tools"]).items();

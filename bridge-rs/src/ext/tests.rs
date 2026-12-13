@@ -198,6 +198,8 @@ fn an_agent_on_this_computer_gets_a_stdio_relay_the_skill_text_in_its_meta_only_
     // agy asks server/discover first (MCP 2026-07-28) and goes on from its answer, no initialize
     assert!(r.at(&["setup", "init"]).is_null());
     assert_eq!(names(r.at(&["setup", "discover", "result", "supportedVersions"])), ["2026-07-28"]);
+    assert_eq!(r.at(&["setup", "discover", "result", "ttlMs"]).as_i64(), Some(0));
+    assert_eq!(r.at(&["setup", "discover", "result", "cacheScope"]).as_str(), Some("private"));
     assert!(!r.at(&["setup", "discover", "result"]).has("instructions"));
     assert_eq!(r.at(&["setup", "discover", "result", "_meta", "io.modelcontextprotocol/serverInfo", "name"]).as_str(), Some("leash-demo"));
     assert_eq!(tool_names(&r), ["whoami", "wait", "boom"], "no merge for the designer");

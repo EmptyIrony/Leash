@@ -326,7 +326,7 @@ export class PhoneUse {
     if (!e) throw new RpcError(-33001, 'no MCP server ' + serverId + ' on this connection');
     switch (method) {
       case 'server/discover':
-        return { result: { resultType: 'complete', supportedVersions: [MCP_VERSION], capabilities: { tools: {} }, instructions: INSTRUCTIONS,
+        return { result: { resultType: 'complete', supportedVersions: [MCP_VERSION], capabilities: { tools: {} }, ttlMs: 0, cacheScope: 'private', instructions: INSTRUCTIONS,
           _meta: { [META_SERVER_INFO]: { name: 'leash-phone', title: 'Leash Phone Use', version: this.version } } } };
       case 'tools/list':
         return { result: { resultType: 'complete', tools: await this.#list(e) } };

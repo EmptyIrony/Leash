@@ -162,6 +162,7 @@ test('a conversation with Phone Use: the agent lists Swipt\'s tools and runs js 
     // the harness's setup: discovery answered by the bridge, the tool list by Swipt
     const d = mcp.setup.discover.result;
     assert.equal(d.resultType, 'complete'); assert.deepEqual(d.supportedVersions, ['2026-07-28']); assert.deepEqual(d.capabilities, { tools: {} });
+    assert.equal(d.ttlMs, 0); assert.equal(d.cacheScope, 'private');
     assert.equal(d._meta['io.modelcontextprotocol/serverInfo'].name, 'leash-phone');
     assert.match(d.instructions, /Never operate Leash itself/);
     const tools = mcp.setup.list.result.tools;

@@ -214,7 +214,7 @@ export class ExtensionHost {
   async #mcp(e, method, params, signal) {
     switch (method) {
       case 'server/discover':
-        return { result: { resultType: 'complete', supportedVersions: [MCP_VERSION], capabilities: { tools: {} }, ...this.#instructions(e),
+        return { result: { resultType: 'complete', supportedVersions: [MCP_VERSION], capabilities: { tools: {} }, ttlMs: 0, cacheScope: 'private', ...this.#instructions(e),
           _meta: { [META_SERVER_INFO]: this.#info(e) } } };
       case 'tools/list':
         return { result: { resultType: 'complete', tools: await this.#tools(e) } };
