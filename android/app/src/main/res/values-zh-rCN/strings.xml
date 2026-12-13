@@ -141,7 +141,7 @@
     <string name="placeholder_offline">Bridge 离线…</string>
     <string name="send">发送</string>
     <string name="stop">停止</string>
-    <string name="interrupt_and_send">打断并发送</string>
+    <string name="send_next">插队发送</string>
     <string name="dismiss">关闭</string>
     <string name="sending">正在发送…</string>
     <string name="message_field">消息</string>

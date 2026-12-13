@@ -200,8 +200,17 @@ impl Hub {
         if let Some(a) = st.agent.clone() {
             if error.truthy() { a.respond_error(&p.rpc_id, error)?; } else { a.respond(&p.rpc_id, result.clone())?; }
         }
+        let sid = p.session_id.clone();
         let by = client.map(|c| c.wire_id()).unwrap_or(Value::Null);
         self.resolve_pending(st, key, obj! { "by" => by, "result" => result });
+        let should_steer = !st.pending.values().any(|x| x.session_id == sid)
+            && self.prompt_steers(st)
+            && st.sessions.get(&sid).is_some_and(|s| s.running && s.steer_after_pending && !s.queue.is_empty());
+        if should_steer {
+            if let Some(s) = st.sessions.get_mut(&sid) { s.steer_after_pending = false; }
+            let items = self.take_queue(st, &sid);
+            let _ = self.steer_via_prompt_locked(st, &sid, items, obj! { "sessionId" => sid.as_str() }, 50);
+        }
         Ok(obj! { "ok" => true })
     }
 

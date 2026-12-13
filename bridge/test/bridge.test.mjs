@@ -1191,37 +1191,28 @@ test('Stop that the agent ignores (turn ends normally) still keeps the queue', a
   } finally { c.close(); t.done(); }
 });
 
-test('interrupt and send: cancels the turn (and its permission prompt), sends right after', async () => {
+test('Send Now on a held queue while idle sends it; non-steering agent refuses mid-turn steer without cancelling', async () => {
   const t = await setup();
   const c = new Client(t.port);
   try {
     await c.opened;
     const ns = await c.call('session/new', { cwd: t.home });
     const sid = ns.sessionId;
-    const p1 = c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'please edit' }] });
-    const req = await c.wait(m => m.op === 'request' && m.sessionId === sid);
-    const r = await c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'do this instead' }], interrupt: true });
-    assert.equal(r.interrupting, true);
-    const res = await c.wait(m => m.op === 'resolved' && m.key === req.key);
-    assert.equal(res.reason, 'cancelled');
-    assert.equal((await p1).stopReason, 'cancelled');
-    await c.wait(m => m.op === 'turn' && !m.running);
-    assert.deepEqual(turnOps(c, sid).map(o => o.running), [true, true, false]);
-    assert.equal(turnOps(c, sid).at(-1).stopReason, 'end_turn');
-    assert.deepEqual(mockPrompts(c, sid), ['do this instead']);
-    // "Send Now" on a queue left by Stop: interrupt with no new content while idle just sends it
-    const p2 = c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'slow' }] });
-    await c.wait(m => m.op === 'turn' && m.running && m.startedAt > turnOps(c, sid).at(-1).startedAt);
+    const p1 = c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'slow' }] });
+    await c.wait(m => m.op === 'turn' && m.running);
+    await assert.rejects(c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'nope' }], steer: true }), e => e.code === -32601);
+    assert.equal(t.hub.sessions.get(sid).running, true, 'refused steer does not cancel the running turn');
     await c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'later' }] });
     await c.call('session/cancel', { sessionId: sid });
-    await p2;
-    assert.equal((await c.call('session/prompt', { sessionId: sid, prompt: [], interrupt: true })).stopReason, 'end_turn');
+    await p1;
+    // "Send Now" on a queue left by Stop: steer with no new content while idle just sends it
+    assert.equal((await c.call('session/prompt', { sessionId: sid, prompt: [], steer: true })).stopReason, 'end_turn');
     assert.equal(mockPrompts(c, sid).at(-1), 'later');
     await assert.rejects(c.call('session/prompt', { sessionId: sid, prompt: [] }), e => e.code === -32602);
   } finally { c.close(); t.done(); }
 });
 
-test('steering: injected into the running turn; promptRequired falls back to a prompt', async () => {
+test('protocol steering (_session/steering): plain mid-turn queues; steer: true injects (merging queue) and falls back on promptRequired', async () => {
   const t = await setup({ agentEnv: { ...process.env, MOCK_STEERING: '1' } });
   const c = new Client(t.port);
   try {
@@ -1232,16 +1223,64 @@ test('steering: injected into the running turn; promptRequired falls back to a p
     const sid = ns.sessionId;
     const p1 = c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'slow' }] });
     await c.wait(m => m.op === 'turn' && m.running);
-    assert.deepEqual(await c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'steer me' }] }), { steered: true });
-    assert.deepEqual(userEchoes(c, sid), ['slow', 'steer me'], 'echoed once, in order');
-    const late = c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'late one' }] });
+    // Plain send queues even on a steering-capable agent
+    const q = await c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'queued first' }] });
+    assert.equal(q.queued, true);
+    // Send Next (steer: true) merges the queue + new draft and injects via _session/steering
+    assert.deepEqual(await c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'steer me' }], steer: true }), { steered: true });
+    assert.deepEqual(userEchoes(c, sid), ['slow', 'queued first', 'steer me'], 'echoed once, in order');
+    assert.equal(t.hub.sessions.get(sid).queue.length, 0);
+    const late = c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'late one' }], steer: true });
     assert.equal((await p1).stopReason, 'end_turn');
     assert.equal((await late).stopReason, 'end_turn', 'promptRequired: sent as a plain prompt');
     await c.wait(m => m.op === 'turn' && !m.running);
     const agentText = c.msgs.filter(m => m.op === 'update' && m.update.sessionUpdate === 'agent_message_chunk').map(m => m.update.content.text).join('');
-    assert.ok(agentText.includes('steered: steer me'));
-    assert.deepEqual(userEchoes(c, sid), ['slow', 'steer me', 'late one']);
+    assert.ok(agentText.includes('steered: queued first | steer me'));
+    assert.deepEqual(userEchoes(c, sid), ['slow', 'queued first', 'steer me', 'late one']);
     assert.deepEqual(turnOps(c, sid).map(o => o.running), [true, false], 'the fallback prompt joined the running turn');
+    assert.equal(t.hub.sessions.get(sid).queue.length, 0);
+  } finally { c.close(); t.done(); }
+});
+
+test('agy prompt steering (Send Next): injects overlapping session/prompt without cancelling tools, merges usage, and defers while waiting on permission', async () => {
+  const t = await setup({ agentEnv: { ...process.env, MOCK_AGY_STEER: '1' } });
+  const c = new Client(t.port);
+  try {
+    await c.opened;
+    assert.equal(t.hub.steers, true);
+    assert.equal(t.hub.agentSummary().steering, true);
+    const ns = await c.call('session/new', { cwd: t.home });
+    const sid = ns.sessionId;
+    const p1 = c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'slow' }] });
+    await c.wait(m => m.op === 'turn' && m.running);
+    // Plain send queues
+    const q1 = await c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'q1' }] });
+    assert.equal(q1.queued, true);
+    // Send Next (steer: true) injects via overlapping session/prompt (legacy interrupt: true works identically)
+    const st = await c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'steer agy' }], steer: true });
+    assert.deepEqual(st, { steered: true });
+    assert.equal((await p1).stopReason, 'end_turn', 'P1 resolves early without ending the turn');
+    await c.wait(m => m.op === 'turn' && !m.running);
+    assert.deepEqual(turnOps(c, sid).map(o => o.running), [true, false], 'no idle blip between P1 and P2');
+    const agentText = c.msgs.filter(m => m.op === 'update' && m.update.sessionUpdate === 'agent_message_chunk').map(m => m.update.content.text).join('');
+    assert.ok(agentText.includes('steered: q1 | steer agy'));
+    const stats = c.msgs.filter(m => m.op === 'update' && m.update.sessionUpdate === 'leash_turn_stats');
+    assert.equal(stats.length, 1, 'one combined stats entry for the steered turn');
+    assert.equal(stats[0].update.usage.outputTokens, 80, 'accumulates P1 + P2 outputTokens');
+
+    // Waiting on a permission request: Send Next defers cleanly without cancelling, then injects right after approval
+    const p2 = c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'please edit slow' }] });
+    const req = await c.wait(m => m.op === 'request' && m.sessionId === sid);
+    const deferred = await c.call('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'after perm' }], steer: true });
+    assert.equal(deferred.queued, true);
+    assert.equal(deferred.steeringAfterPending, true);
+    assert.equal(t.hub.sessions.get(sid).queue.length, 1);
+    c.reply(req.key, { outcome: { outcome: 'selected', optionId: 'allow' } });
+    await p2;
+    await c.wait(m => m.op === 'turn' && !m.running && turnOps(c, sid).filter(o => !o.running).length === 2);
+    const agentText2 = c.msgs.filter(m => m.op === 'update' && m.update.sessionUpdate === 'agent_message_chunk').map(m => m.update.content.text).join('');
+    assert.ok(agentText2.includes('Done.'), 'approved tool still finished');
+    assert.ok(agentText2.includes('steered: after perm'), 'deferred steer injected right after permission answer');
     assert.equal(t.hub.sessions.get(sid).queue.length, 0);
   } finally { c.close(); t.done(); }
 });

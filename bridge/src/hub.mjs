@@ -72,8 +72,9 @@ class SessionState {
     this.synthUserText = '';   // text we echoed for the current turn (dedupe agent echoes)
     this.autoApprove = false;  // "Turbo": bridge answers permission prompts with allow_once
     this.queue = [];           // messages sent mid-turn, waiting for it to end: [{id, blocks, text, imageCount, clientId, at}]
-    this.flushAfterCancel = false; // "interrupt and send": the cancelled turn's end sends the queue
+    this.steerAfterPending = false; // "send next" while a permission/question was open: inject once answered
     this.holdQueue = false;    // a plain Stop: the turn's end keeps the queue (however the agent reports that end)
+    this.accumUsage = null;    // usage accumulated across overlapping steered prompts in one turn
     this.turnStart = 0;        // ms, when the current turn began
     this.turnFirstOutput = 0;  // ms, first agent output of the turn
     this.subscribers = new Set();
@@ -1066,6 +1067,13 @@ export class Hub extends EventEmitter {
     if (error) this.agent?.respondError(p.rpcId, error);
     else this.agent?.respond(p.rpcId, result);
     this.#resolvePending(key, { by: client?.id ?? null, result: result ?? null });
+    const sid = p.sessionId;
+    const s = this.sessions.get(sid);
+    const hasPending = [...this.pending.values()].some(x => x.sessionId === sid);
+    if (!hasPending && this.promptSteers && s?.running && s.steerAfterPending && s.queue.length) {
+      s.steerAfterPending = false;
+      this.#steerViaPrompt(s, this.#takeQueue(s), { sessionId: sid }, 50);
+    }
     return { ok: true };
   }
 
@@ -1144,7 +1152,7 @@ export class Hub extends EventEmitter {
       case 'session/cancel': {
         this.requireAgent();
         const s = this.sessions.get(params.sessionId);
-        if (s?.running) { s.flushAfterCancel = false; s.holdQueue = true; }   // a plain Stop keeps the queue for the user to send, edit or drop
+        if (s?.running) { s.steerAfterPending = false; s.holdQueue = true; }   // a plain Stop keeps the queue for the user to send, edit or drop
         this.#cancelTurn(params.sessionId);
         return { ok: true };
       }
@@ -1406,9 +1414,9 @@ export class Hub extends EventEmitter {
   }
 
   /**
-   * A message from a phone. Idle: it starts a turn (after anything still queued). Mid-turn it is delivered by
-   * `steer` (Claude Code's `_session/steering`: injected into the running turn) or else queued on the bridge and
-   * sent, merged, when the turn ends. `interrupt: true` queues it and stops the turn, so it goes out right after.
+   * A message from a phone. Idle: starts a turn (after anything still queued). Mid-turn: plain messages wait in the
+   * queue for the turn's end; `steer: true` (or legacy `interrupt: true`) injects after the current step without
+   * cancelling in-flight tools (via `_session/steering` or agy's overlapping `session/prompt`).
    */
   async prompt(client, params) {
     this.requireAgent();
@@ -1416,45 +1424,75 @@ export class Hub extends EventEmitter {
     const s = this.sessions.get(params.sessionId);
     if (s && !s.loaded && s.releasedElsewhere) throw new RpcError(-32021, 'conversation changed on another device; reload it before sending', { stale: true });
     if (!s || !s.loaded) throw new RpcError(-32004, 'attach to the session before prompting');
-    const { interrupt = false, ...rest } = params;
+    const { interrupt = false, steer: steerFlag = false, ...rest } = params;
+    const steer = Boolean(steerFlag || interrupt);
     const blocks = Array.isArray(rest.prompt) ? rest.prompt : [];
     const item = blocks.length ? this.#queueItem(blocks, client) : null;
     if (!s.running) {
+      s.steerAfterPending = false;
       const items = [...this.#takeQueue(s), ...(item ? [item] : [])];
       if (!items.length) throw new RpcError(-32602, 'prompt required');
       return this.#runTurn(s, items, rest);
     }
-    if (interrupt) {
-      if (item) s.queue.push(item);
-      if (!s.queue.length) throw new RpcError(-32602, 'prompt required');
-      s.flushAfterCancel = true;
-      s.holdQueue = false;
-      this.#broadcastQueue(s);
-      this.#cancelTurn(s.sessionId);
-      return { queued: true, interrupting: true, id: item?.id ?? null };
+    if (steer) {
+      if (this.protocolSteers) {
+        const items = [...this.#takeQueue(s), ...(item ? [item] : [])];
+        if (!items.length) throw new RpcError(-32602, 'prompt required');
+        return this.#steerViaProtocol(s, items, rest);
+      }
+      if (this.promptSteers) {
+        const hasPending = [...this.pending.values()].some(p => p.sessionId === s.sessionId);
+        if (hasPending) {
+          if (item) s.queue.push(item);
+          if (!s.queue.length) throw new RpcError(-32602, 'prompt required');
+          s.steerAfterPending = true;
+          s.holdQueue = false;
+          this.#broadcastQueue(s);
+          return { queued: true, steeringAfterPending: true, id: item?.id ?? null };
+        }
+        const items = [...this.#takeQueue(s), ...(item ? [item] : [])];
+        if (!items.length) throw new RpcError(-32602, 'prompt required');
+        return this.#steerViaPrompt(s, items, rest, 0);
+      }
+      throw new RpcError(-32601, this.label + ' does not support steering mid-turn');
     }
     if (!item) throw new RpcError(-32602, 'prompt required');
-    if (this.steers) {
-      this.#echo(s, [item]);
-      let r = null;
-      try {
-        r = await this.agent.call('_session/steering', { sessionId: s.sessionId, prompt: blocks, _meta: { steering: { idleBehavior: 'promptRequired' } } });
-      } catch (e) {
-        if (e.code === -32601) this.steeringBroken = true;
-        this.log('steering failed, sending as a prompt: ' + e.message);
-      }
-      if (r?.outcome === 'injected') return { steered: true };
-      // the turn ended meanwhile (or steering failed): a plain prompt; already on screen, so not echoed again
-      item.echoed = true;
-      return this.#runTurn(s, [item], rest);
-    }
     s.queue.push(item);
     this.#broadcastQueue(s);
     return { queued: true, id: item.id };
   }
 
-  /** Mid-turn messages are injected into the running turn when the agent supports ACP steering; otherwise queued. */
-  get steers() { return !!this.agentInfo?._meta?.steering?.supported && !this.steeringBroken; }
+  /** Agent supports `_session/steering` (Claude Code, Codex). */
+  get protocolSteers() { return !!this.agentInfo?._meta?.steering?.supported && !this.steeringBroken; }
+  /** Agent supports mid-turn steering via overlapping `session/prompt` (Antigravity `agy acp` 1.5+). */
+  get promptSteers() { return (this.promptVia === 'antigravity' || !!this.agentInfo?.agentCapabilities?._meta?.antigravity) && !this.steeringBroken; }
+  /** Agent supports step-boundary steering mid-turn (Send Next). */
+  get steers() { return this.protocolSteers || this.promptSteers; }
+
+  async #steerViaProtocol(s, items, params) {
+    this.#echo(s, items);
+    const blocks = items.flatMap(it => it.blocks);
+    let r = null;
+    try {
+      r = await this.agent.call('_session/steering', { sessionId: s.sessionId, prompt: blocks, _meta: { steering: { idleBehavior: 'promptRequired' } } });
+    } catch (e) {
+      if (e.code === -32601) this.steeringBroken = true;
+      this.log('steering failed, sending as a prompt: ' + e.message);
+    }
+    if (r?.outcome === 'injected') return { steered: true };
+    for (const it of items) it.echoed = true;
+    return this.#runTurn(s, items, params);
+  }
+
+  #steerViaPrompt(s, items, params, delayMs = 0) {
+    const { agent, prompt } = this.#prepareTurn(s, items, { continued: false });
+    const run = async () => {
+      if (delayMs > 0) await new Promise(r => setTimeout(r, delayMs));
+      return this.#execTurnCall(s, agent, prompt, params);
+    };
+    run().catch(e => this.log('steered prompt failed: ' + e.message));
+    return { steered: true };
+  }
 
   #queueItem(blocks, client) {
     const text = blocks.filter(b => b.type === 'text').map(b => b.text).join('\n');
@@ -1490,11 +1528,21 @@ export class Hub extends EventEmitter {
     }
   }
 
-  /** Send `items` (merged into one prompt) as a turn; joins the running one when a prompt is already in flight. */
-  async #runTurn(s, items, params, { continued = false } = {}) {
+  #mergeUsage(prev, next) {
+    if (!prev || typeof prev !== 'object') return next;
+    if (!next || typeof next !== 'object') return prev;
+    const out = { ...prev };
+    for (const k of ['inputTokens', 'outputTokens', 'thoughtTokens', 'cachedReadTokens', 'cachedWriteTokens', 'totalTokens']) {
+      if (typeof prev[k] === 'number' || typeof next[k] === 'number') out[k] = (prev[k] ?? 0) + (next[k] ?? 0);
+    }
+    return out;
+  }
+
+  #prepareTurn(s, items, { continued = false } = {}) {
     const agent = this.requireAgent();
     const wasRunning = s.running && !continued;
-    if (!wasRunning) { s.synthUserText = ''; s.turnSeq = s.seq; }   // the turn's log starts after turnSeq (team.mjs reads it)
+    if (!wasRunning) { s.synthUserText = ''; s.turnSeq = s.seq; s.accumUsage = null; }   // the turn's log starts after turnSeq (team.mjs reads it)
+    s.steerAfterPending = false;
     this.#echo(s, items);
     if (s.unlisted) {
       const text = items.find(it => it.text)?.text.trim().split('\n')[0].slice(0, 100) || null;
@@ -1511,31 +1559,42 @@ export class Hub extends EventEmitter {
     s.inflight = (s.inflight ?? 0) + 1;
     s.running = true;
     if (!wasRunning) { s.turnStart = Date.now(); s.turnFirstOutput = 0; s.lastStopReason = null; s.endPending = false; this.#broadcastTurn(s); }
+    return { agent, prompt };
+  }
+
+  async #execTurnCall(s, agent, prompt, params) {
     try {
       const r = await agent.call('session/prompt', { ...params, sessionId: s.sessionId, prompt });
       s.lastStopReason = r?.stopReason ?? 'end_turn';
-      if (s.inflight <= 1) this.#recordTurnStats(s, r?.usage);
+      if (s.inflight <= 1) {
+        const total = this.#mergeUsage(s.accumUsage, r?.usage);
+        s.accumUsage = null;
+        this.#recordTurnStats(s, total);
+      } else {
+        s.accumUsage = this.#mergeUsage(s.accumUsage, r?.usage);
+      }
       return r;
     } catch (e) {
       s.lastStopReason = 'error';
       this.#record(s, { sessionUpdate: 'notice', severity: 'error', title: 'Prompt failed', description: e.message, _meta: { leash: { synthetic: true } } });
       throw e;
     } finally {
-      // Another prompt sent while running (a steering fallback) shares the same turn; only the last one finishing clears it.
+      // Another prompt sent while running (agy mid-turn steer or protocol-steering fallback) shares the same turn; only the last one finishing clears it.
       s.inflight = (s.inflight ?? 1) - 1;
       if (s.inflight <= 0) {
         s.inflight = 0;
+        s.accumUsage = null;
         s.turnEndedAt = Date.now();
         if (this.lockOwnWrites) s.extBaseline = Date.now() + 3000;   // our own turn just wrote the shared status DB
         // Queued messages go out right away (running stays true, no idle blip); a plain Stop or a failure keeps them.
         const flush = s.queue.length && this.agent === agent && this.agentState === 'ready' && s.loaded
-          && s.lastStopReason !== 'error' && !s.holdQueue && (s.lastStopReason !== 'cancelled' || s.flushAfterCancel);
+          && s.lastStopReason !== 'error' && !s.holdQueue && s.lastStopReason !== 'cancelled';
         // Synthetic agy subagents have no separate ACP completion event: settle them before checking background work.
         this.#settleSyntheticSubagents(s, s.lastStopReason === 'cancelled' ? 'cancelled' : s.lastStopReason === 'error' ? 'error' : 'end_turn');
         // background subagents still working: the turn ends with the last of them (#subagentsChanged)
         s.endPending = !flush && this.#subagentsRunning(s) > 0;
         if (!s.endPending) this.emit('turn_end', s);
-        s.flushAfterCancel = false;
+        s.steerAfterPending = false;
         s.holdQueue = false;
         if (flush) {
           this.#runTurn(s, this.#takeQueue(s), { sessionId: s.sessionId }, { continued: true })
@@ -1549,12 +1608,19 @@ export class Hub extends EventEmitter {
     }
   }
 
+  /** Send `items` (merged into one prompt) as a turn; joins the running one when a prompt is already in flight. */
+  async #runTurn(s, items, params, { continued = false } = {}) {
+    const { agent, prompt } = this.#prepareTurn(s, items, { continued });
+    return this.#execTurnCall(s, agent, prompt, params);
+  }
+
   /** Take a queued message back (to edit it, or drop it): it is returned with its content. */
   unqueue({ sessionId, id }) {
     const s = this.sessions.get(sessionId);
     const i = s ? s.queue.findIndex(q => q.id === id) : -1;
     if (i < 0) throw new RpcError(-32024, 'message already sent');
     const [it] = s.queue.splice(i, 1);
+    if (!s.queue.length) s.steerAfterPending = false;
     this.#broadcastQueue(s);
     return { id: it.id, prompt: it.blocks };
   }

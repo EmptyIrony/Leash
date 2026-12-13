@@ -32,11 +32,14 @@ const configOptions = (model = 'gemini-4-hydrogen', mode = initialMode()) => [
     : []),
 ];
 const cancelled = new Set();
-// MOCK_STEERING=1: advertise ACP steering (like Claude Code's adapter). Without it, like agy, a second
-// session/prompt while one runs is refused, so the bridge has to queue.
+// MOCK_STEERING=1: advertise ACP steering (like Claude Code's adapter).
+// MOCK_AGY_STEER=1: advertise agy's `_meta.antigravity` and accept overlapping `session/prompt` mid-turn (resolving P1
+// early with end_turn and letting the running step finish before replying to P2; rejecting while waiting on permission).
 const STEERING = process.env.MOCK_STEERING === '1';
+const AGY_STEER = process.env.MOCK_AGY_STEER === '1';
 const busy = new Set();
 const steered = new Map(); // sessionId -> [text]
+const activePrompt = new Map(); // sessionId -> { reply: fn, pendingAsk: number }
 // MOCK_MCP_ACP=1: take MCP servers the client serves over this connection ("type": "acp"), like claude-agent-acp;
 // like its harness, ask each one what it is and what tools it has while the session is set up.
 const MCP_ACP = process.env.MOCK_MCP_ACP === '1';
@@ -103,10 +106,10 @@ async function handle(m) {
   const e = (code, message) => out({ jsonrpc: '2.0', id: m.id, error: { code, message } });
   const p = m.params || {};
   switch (m.method) {
-    case 'initialize': return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {}, ...(SYSPROMPT ? { systemPrompt: {} } : {}), ...(FORK ? { fork: {} } : {}) }, ...(MCP_ACP ? { mcpCapabilities: { http: true, acp: true } } : {}) }, authMethods: [], ...(STEERING ? { _meta: { steering: { supported: true } } } : {}) });
+    case 'initialize': return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {}, ...(SYSPROMPT ? { systemPrompt: {} } : {}), ...(FORK ? { fork: {} } : {}) }, ...(MCP_ACP ? { mcpCapabilities: { http: true, acp: true } } : {}), ...(AGY_STEER ? { _meta: { antigravity: { turnUsage: true } } } : {}) }, authMethods: [], ...(STEERING ? { _meta: { steering: { supported: true } } } : {}) });
     case '_session/steering': {
       if (!STEERING) return e(-32601, 'method not found ' + m.method);
-      const text = p.prompt?.find(b => b.type === 'text')?.text ?? '';
+      const text = p.prompt?.filter(b => b.type === 'text').map(b => b.text).join(' | ') ?? '';
       if (!busy.has(p.sessionId) || text.includes('late')) return r({ outcome: 'promptRequired', reason: 'noRunningTurn' });
       steered.get(p.sessionId)?.push(text);
       return r({ outcome: 'injected' });
@@ -182,9 +185,27 @@ async function handle(m) {
     }
     case 'session/close': return r({});
     case 'session/prompt': {
-      if (busy.has(p.sessionId) && !STEERING) return e(-32000, 'a prompt is already running in this session');
+      if (busy.has(p.sessionId)) {
+        if (AGY_STEER) {
+          const cur = activePrompt.get(p.sessionId);
+          if (cur?.pendingAsk > 0) {
+            return e(-32603, `Can't add this prompt to session ${p.sessionId}: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again`);
+          }
+          const text = p.prompt?.filter(b => b.type === 'text').map(b => b.text).join(' | ') ?? '';
+          steered.get(p.sessionId)?.push(text);
+          if (cur) {
+            const prevReply = cur.reply;
+            cur.reply = r;
+            prevReply({ stopReason: 'end_turn', usage: { inputTokens: 1000, outputTokens: 40, thoughtTokens: 10, totalTokens: 1050 } });
+          }
+          return;
+        }
+        if (!STEERING) return e(-32000, 'a prompt is already running in this session');
+      }
       busy.add(p.sessionId);
-      try { return await prompt(m, p, r); } finally { busy.delete(p.sessionId); }
+      const slot = { reply: r, pendingAsk: 0 };
+      activePrompt.set(p.sessionId, slot);
+      try { return await prompt(m, p, v => slot.reply(v)); } finally { busy.delete(p.sessionId); activePrompt.delete(p.sessionId); }
     }
     default: return e(-32601, 'method not found ' + m.method);
   }
@@ -231,8 +252,15 @@ async function prompt(m, p, r) {
         const autoOk = sessions.get(sid)?.mode === 'auto' && !text.includes('risky');
         let ok = true;
         if (!autoOk) {
-          const res = await ask('session/request_permission', { sessionId: sid, toolCall: { toolCallId: 't1', title: 'Edit README.md' }, options: [
-            { optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Always allow', kind: 'allow_always' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
+          const slot = activePrompt.get(sid);
+          if (slot) slot.pendingAsk++;
+          let res;
+          try {
+            res = await ask('session/request_permission', { sessionId: sid, toolCall: { toolCallId: 't1', title: 'Edit README.md' }, options: [
+              { optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Always allow', kind: 'allow_always' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
+          } finally {
+            if (slot) slot.pendingAsk--;
+          }
           if (res?.outcome?.outcome === 'cancelled' || cancelled.has(sid)) return r({ stopReason: 'cancelled' });
           ok = res?.outcome?.optionId !== 'deny';
         }

@@ -143,7 +143,7 @@
     <string name="placeholder_offline">Bridge offline…</string>
     <string name="send">Send</string>
     <string name="stop">Stop</string>
-    <string name="interrupt_and_send">Interrupt and send</string>
+    <string name="send_next">Send next</string>
     <string name="dismiss">Dismiss</string>
     <string name="sending">Sending…</string>
     <string name="message_field">Message</string>

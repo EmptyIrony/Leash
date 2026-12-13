@@ -824,7 +824,7 @@ export class Team {
       ended.catch(() => {});
       if (asked.aborted) throw new Error(asked.aborted);
       asked.sent = true;
-      const sending = h.prompt(this.client, { sessionId, prompt: [{ type: 'text', text }] });
+      const sending = h.prompt(this.client, { sessionId, prompt: [{ type: 'text', text }], ...(h.steers ? { steer: true } : {}) });
       // a prompt that failed never ran: nothing to stop
       const r = await Promise.race([sending.catch(e => { asked.sent = false; throw e; }), ended.then(() => null)])
         .catch(e => { asked.abort(e.message); throw e; });

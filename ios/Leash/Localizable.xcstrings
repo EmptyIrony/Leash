@@ -5663,6 +5663,16 @@
         }
       }
     },
+    "Send Next" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "插队发送"
+          }
+        }
+      }
+    },
     "Send Now" : {
       "localizations" : {
         "zh-Hans" : {

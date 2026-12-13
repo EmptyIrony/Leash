@@ -244,3 +244,81 @@ fn btw_over_a_session_fork_answers_mid_turn_refuses_requests_cleans_up_and_hides
     assert!(off.btw(&obj! { "sessionId" => "s1", "question" => "hi" }).unwrap_err().message.contains("side questions"));
     off.stop();
 }
+
+#[test]
+fn agy_step_boundary_steer_and_pending_deferral() {
+    let h = hub(&[("MOCK_AGY_STEER", "1")]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    assert_eq!(h.agent_summary().get("steering").as_bool(), Some(true));
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    let h2 = h.clone();
+    let s2 = sid.clone();
+    let first = rt::background("turn", move || h2.handle_call(None, "session/prompt", text_prompt(&s2, "slow one")));
+    p.wait_op("turn", |m| m.get("running").truthy());
+    // Plain send queues
+    let q = h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "queued")).unwrap();
+    assert!(q.get("queued").truthy());
+    // Send Next (steer: true) merges queue + draft and injects without cancelling the running turn
+    let mut sp = text_prompt(&sid, "steer agy");
+    sp.set("steer", true);
+    let r = h.handle_call(Some(&p.client), "session/prompt", sp).unwrap();
+    assert_eq!(r.get("steered").as_bool(), Some(true));
+    assert_eq!(first.wait().unwrap().get("stopReason").as_str(), Some("end_turn"));
+    p.wait_op("turn", |m| !m.get("running").truthy());
+    assert_eq!(p.ops("turn").iter().filter(|m| !m.get("running").truthy()).count(), 1, "no idle blip");
+    let text: String = p.ops("update").iter()
+        .filter(|m| m.at(&["update", "sessionUpdate"]).as_str() == Some("agent_message_chunk"))
+        .map(|m| m.at(&["update", "content", "text"]).to_js_string()).collect();
+    assert!(text.contains("steered: queued | steer agy"), "got: {text}");
+    let stats: Vec<Value> = p.ops("update").into_iter()
+        .filter(|m| m.at(&["update", "sessionUpdate"]).as_str() == Some("leash_turn_stats")).collect();
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].at(&["update", "usage", "outputTokens"]).as_f64(), Some(80.0));
+
+    // Pending permission: Send Next defers without cancelling, then injects right after approval
+    let h3 = h.clone();
+    let s3 = sid.clone();
+    let second = rt::background("turn2", move || h3.handle_call(None, "session/prompt", text_prompt(&s3, "please edit slow")));
+    let req = p.wait_op("request", |m| m.get("sessionId").as_str() == Some(sid.as_str()));
+    let mut sp2 = text_prompt(&sid, "after perm");
+    sp2.set("steer", true);
+    let def = h.handle_call(Some(&p.client), "session/prompt", sp2).unwrap();
+    assert_eq!(def.get("queued").as_bool(), Some(true));
+    assert_eq!(def.get("steeringAfterPending").as_bool(), Some(true));
+    h.reply(Some(&p.client), req.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
+    assert_eq!(second.wait().unwrap().get("stopReason").as_str(), Some("end_turn"));
+    p.wait_op("turn", |_| p.ops("turn").iter().filter(|m| !m.get("running").truthy()).count() == 2);
+    let text2: String = p.ops("update").iter()
+        .filter(|m| m.at(&["update", "sessionUpdate"]).as_str() == Some("agent_message_chunk"))
+        .map(|m| m.at(&["update", "content", "text"]).to_js_string()).collect();
+    assert!(text2.contains("Done."), "approved tool finished: {text2}");
+    assert!(text2.contains("steered: after perm"), "deferred steer injected: {text2}");
+    h.stop();
+}
+
+#[test]
+fn protocol_steer_queues_on_plain_send_and_injects_on_steer() {
+    let h = hub(&[("MOCK_STEERING", "1")]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    assert_eq!(h.agent_summary().get("steering").as_bool(), Some(true));
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    let h2 = h.clone();
+    let s2 = sid.clone();
+    let first = rt::background("turn", move || h2.handle_call(None, "session/prompt", text_prompt(&s2, "slow")));
+    p.wait_op("turn", |m| m.get("running").truthy());
+    let q = h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "first q")).unwrap();
+    assert_eq!(q.get("queued").as_bool(), Some(true));
+    let mut sp = text_prompt(&sid, "cut in");
+    sp.set("steer", true);
+    let r = h.handle_call(Some(&p.client), "session/prompt", sp).unwrap();
+    assert_eq!(r.get("steered").as_bool(), Some(true));
+    assert_eq!(first.wait().unwrap().get("stopReason").as_str(), Some("end_turn"));
+    p.wait_op("turn", |m| !m.get("running").truthy());
+    let text: String = p.ops("update").iter()
+        .filter(|m| m.at(&["update", "sessionUpdate"]).as_str() == Some("agent_message_chunk"))
+        .map(|m| m.at(&["update", "content", "text"]).to_js_string()).collect();
+    assert!(text.contains("steered: first q | cut in"), "got: {text}");
+    h.stop();
+}

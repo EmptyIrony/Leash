@@ -982,7 +982,7 @@ struct ChatView: View {
                             .transition(Motion.tray)
                     }
                     if !store.queued.isEmpty || store.removedQueued != nil {
-                        QueueTray(items: store.queued, running: store.running, collapsed: trayVisible, enabled: composerEnabled,
+                        QueueTray(items: store.queued, running: store.running, canSteer: model.steers(store.agent), collapsed: trayVisible, enabled: composerEnabled,
                                   removed: store.removedQueued,
                                   edit: { model.unqueue(store, $0); composerFocused = true },
                                   delete: removeQueued,
@@ -1058,7 +1058,7 @@ struct ChatView: View {
                         .transition(Motion.tray)
                 }
                 if !store.queued.isEmpty || store.removedQueued != nil {
-                    QueueTray(items: store.queued, running: store.running, collapsed: trayVisible, enabled: composerEnabled,
+                    QueueTray(items: store.queued, running: store.running, canSteer: model.steers(store.agent), collapsed: trayVisible, enabled: composerEnabled,
                               removed: store.removedQueued,
                               edit: { model.unqueue(store, $0); composerFocused = true },
                               delete: removeQueued,
@@ -1893,7 +1893,7 @@ struct ChatView: View {
 
     private var placeholder: String {
         if !model.isReady(store.agent) { return model.isConnected ? String(localized: "\(model.agentLabel(store.agent)) is not running") : String(localized: "Bridge offline…") }
-        if store.running { return model.steers(store.agent) ? String(localized: "Steer the agent…") : String(localized: "Queue a message…") }
+        if store.running { return String(localized: "Queue a message…") }
         switch store.agent {
         case "claude": return String(localized: "Ask Claude…")
         case "codex": return String(localized: "Ask Codex…")
@@ -1960,14 +1960,14 @@ struct ChatView: View {
         .accessibilityLabel("Stop")
     }
 
-    /// Stop / send / run share one circle. The plain button and the interrupt menu are both always mounted with the
+    /// Stop / send / run share one circle. The plain button and the steer menu are both always mounted with the
     /// same glyph, so the glyph morphs in place in both and only the live one shows (switching it doesn't animate).
     private var primaryControl: some View {
         let glyph = actionGlyph
-        let menuLive = store.running && hasDraft && !isShell && !isBtw
+        let menuLive = store.running && model.steers(store.agent) && hasDraft && !isShell && !isBtw
         return ZStack {
             primaryButton(glyph).actionLayer(live: !menuLive)
-            interruptMenu(glyph).actionLayer(live: menuLive)
+            steerMenu(glyph).actionLayer(live: menuLive)
         }
     }
 
@@ -1982,11 +1982,10 @@ struct ChatView: View {
         .accessibilityLabel(glyph == .stop ? Text("Stop") : (isShell ? Text("Run") : (isBtw ? Text("Ask") : Text("Send"))))
     }
 
-    // tap: steer or queue; touch and hold: stop the turn and send now. A shortcut, not the only way:
-    // Stop then Send is visible, the queue tray has the same button, and VoiceOver gets a named action.
-    private func interruptMenu(_ glyph: ActionGlyph) -> some View {
+    // tap: queue for the end of the turn; touch and hold: send right after the current step finishes (without cancelling tools).
+    private func steerMenu(_ glyph: ActionGlyph) -> some View {
         Menu {
-            Button(action: interruptAndSend) { Label("Interrupt and Send", systemImage: "forward.end.fill") }
+            Button(action: sendNext) { Label("Send Next", systemImage: "forward.end.fill") }
         } label: {
             primaryGlyph(glyph)
         } primaryAction: {
@@ -1999,7 +1998,7 @@ struct ChatView: View {
         #endif
         .disabled(glyph.isDisabled)
         .accessibilityLabel(Text("Send"))
-        .accessibilityAction(named: Text("Interrupt and Send"), interruptAndSend)
+        .accessibilityAction(named: Text("Send Next"), sendNext)
     }
 
     private func primaryGlyph(_ glyph: ActionGlyph) -> some View {
@@ -2055,8 +2054,8 @@ struct ChatView: View {
         stopTick += 1
     }
 
-    /// Stop the running turn and send the draft (plus anything queued) right after it.
-    private func interruptAndSend() {
+    /// Inject the draft (plus anything queued) right after the current step finishes, without cancelling running tools.
+    private func sendNext() {
         #if os(macOS)
         if MacVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") {
             MacVoiceInput.shared.stop(skipFinalDecode: true)
@@ -2066,23 +2065,22 @@ struct ChatView: View {
         clearComposerError()
         let wasAtEnd = pinned && lastExactAtEnd
         withAnimation(Motion.layout) {
-            sendDraft(interrupt: store.running)
+            sendDraft(steer: store.running)
             pinned = true
         }
         if files.isEmpty { followSend(wasAtEnd: wasAtEnd) }
-        stopTick += 1
+        sendTick += 1
     }
 
     private func sendQueuedNow() {
         clearComposerError()
-        let interrupting = store.running
         let wasAtEnd = pinned && lastExactAtEnd
         withAnimation(Motion.layout) {
             model.sendQueued(store)
             pinned = true
         }
         followSend(wasAtEnd: wasAtEnd)
-        if interrupting { stopTick += 1 } else { sendTick += 1 }
+        sendTick += 1
     }
 
     /// The draft clears, the message rises into the transcript and the scroll follows it.
@@ -2111,7 +2109,7 @@ struct ChatView: View {
                 model.runShell(store, command: shellCommand)
                 draft = ""
             } else {
-                sendDraft(interrupt: false)
+                sendDraft(steer: false)
             }
             pinned = true
         }
@@ -2121,7 +2119,7 @@ struct ChatView: View {
                 model.runShell(store, command: shellCommand)
                 draft = ""
             } else {
-                sendDraft(interrupt: false)
+                sendDraft(steer: false)
             }
             pinned = true
         }
@@ -2137,11 +2135,11 @@ struct ChatView: View {
 
     /// Text, photos and files go out as one message; picked files are stored on the agent's host first and the
     /// prompt points at them. The composer keeps them (and shows why) if an upload fails.
-    private func sendDraft(interrupt: Bool) {
+    private func sendDraft(steer: Bool) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let imgs = images
         guard !files.isEmpty else {
-            model.send(store, text: text, images: imgs, interrupt: interrupt)
+            model.send(store, text: text, images: imgs, steer: steer)
             draft = ""; images = []
             return
         }
@@ -2153,7 +2151,7 @@ struct ChatView: View {
                 var links: [JSON] = []
                 for f in picked { links.append(try await model.upload(f, to: store)) }
                 withAnimation(Motion.layout) {
-                    model.send(store, text: text, images: imgs, attachments: links, interrupt: interrupt && store.running)
+                    model.send(store, text: text, images: imgs, attachments: links, steer: steer && store.running)
                     if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
                     if images == imgs { images = [] }
                     files.removeAll { f in picked.contains { $0.id == f.id } }

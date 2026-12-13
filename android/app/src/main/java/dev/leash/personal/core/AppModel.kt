@@ -25,7 +25,7 @@ data class AgentInfo(
     val home: String? = null,
     val name: String? = null,
     val imageInput: Boolean = false,
-    /** Mid-turn messages are injected into the running turn (Claude Code); otherwise the bridge queues them. */
+    /** Supports mid-turn step-boundary steering ("Send next") without cancelling in-flight tools. */
     val steering: Boolean = false,
     /** Antigravity's "Turbo": the bridge approves every permission prompt. Claude Code has its own modes for that. */
     val turbo: Boolean = false,
@@ -824,11 +824,11 @@ class AppModel(
     }
 
     /**
-     * Mid-turn the bridge steers the message into the running turn or queues it for the turn's end; [interrupt] stops the
-     * turn and sends it (with anything queued) right away. [attachments]: resource_link blocks of files already stored on
-     * the agent's host (see bridge/upload).
+     * Mid-turn plain messages wait in the queue for the turn's end; [steer] injects the message (plus anything queued)
+     * right after the current step finishes without stopping running tools. [attachments]: resource_link blocks of files
+     * already stored on the agent's host (see bridge/upload).
      */
-    fun send(st: ChatStore, text: String, images: List<ByteArray> = emptyList(), attachments: List<JsonElement> = emptyList(), interrupt: Boolean = false, retried: Boolean = false) {
+    fun send(st: ChatStore, text: String, images: List<ByteArray> = emptyList(), attachments: List<JsonElement> = emptyList(), steer: Boolean = false, retried: Boolean = false) {
         val blocks = mutableListOf<JsonElement>()
         if (text.isNotEmpty()) blocks += jsonObj("type" to "text", "text" to text)
         for (img in images) blocks += jsonObj("type" to "image", "mimeType" to "image/jpeg", "data" to java.util.Base64.getEncoder().encodeToString(img))
@@ -850,7 +850,7 @@ class AppModel(
         scope.launch {
             try {
                 val params = linkedMapOf<String, Any?>("sessionId" to st.sessionId, "prompt" to blocks, "agent" to st.agent)
-                if (interrupt) params["interrupt"] = true
+                if (steer) params["steer"] = true
                 val r = link.call("session/prompt", j(params), null)
                 // the bridge was mid-turn after all and queued it: the queue row shows it, not a bubble
                 if (r["queued"].bool == true) dropEcho(st, echoId)
@@ -877,7 +877,7 @@ class AppModel(
                         st.running = false; set { copy(running = running - st.sessionId) }
                         attach(st)
                         if (st.attached && st.lockedBy == null) {
-                            send(st, text, images, attachments, interrupt, retried = true)
+                            send(st, text, images, attachments, steer, retried = true)
                         } else {
                             hooks.turnAborted(st.sessionId)
                             if (st.lockedBy != null) {
@@ -973,7 +973,7 @@ class AppModel(
 
     fun closeSideQuestion(st: ChatStore, id: UUID) { st.sideQuestions = st.sideQuestions.filter { it.id != id } }
 
-    /** The queue's "Interrupt and Send" (mid-turn) / "Send Now" (after a Stop): send what is queued right away. */
+    /** The queue's "Send next" (mid-turn, after current step) / "Send now" (when idle after Stop). */
     fun sendQueued(st: ChatStore) {
         if (st.queued.isEmpty() || !s.isReady(st.agent) || !st.attached) return
         st.forgetRemovedQueued()   // what goes out now is the queue as it stands
@@ -984,7 +984,7 @@ class AppModel(
         if (wasIdle) turnStartedHere(st.sessionId)
         scope.launch {
             try {
-                link.call("session/prompt", jsonObj("sessionId" to st.sessionId, "prompt" to emptyList<Any>(), "interrupt" to true, "agent" to st.agent), null)
+                link.call("session/prompt", jsonObj("sessionId" to st.sessionId, "prompt" to emptyList<Any>(), "steer" to true, "agent" to st.agent), null)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 val code = (e as? BridgeError)?.code
                 when (code) {

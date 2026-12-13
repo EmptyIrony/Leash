@@ -561,7 +561,7 @@ class AppModelTest {
         assertEquals("claude", p["agent"].string)
         assertEquals(listOf("text", "image"), p["prompt"].array!!.map { it["type"].string })
         assertEquals("AQI=", p["prompt"][1]["data"].string)
-        assertNull(p["interrupt"])
+        assertNull(p["steer"])
     }
 
     @Test fun aMessageThatTheBridgeQueuedShowsNoBubble() = runTest {
@@ -574,16 +574,16 @@ class AppModelTest {
         assertNull(st.pendingEcho)
     }
 
-    @Test fun midTurnSendHasNoBubbleAndInterruptIsPassedThrough() = runTest {
+    @Test fun midTurnSendHasNoBubbleAndSteerIsPassedThrough() = runTest {
         val r = Rig(this)
         connect(r)
         val st = r.model.store("a")
         st.running = true
         r.link.on("session/prompt") { jsonObj("steered" to true) }
-        r.model.send(st, "more", interrupt = true)
+        r.model.send(st, "more", steer = true)
         assertNull(st.pendingEcho)
         runCurrent()
-        assertEquals(true, promptParams(r)["interrupt"].bool)
+        assertEquals(true, promptParams(r)["steer"].bool)
         assertTrue(r.hooks.started.isEmpty())
     }
 
@@ -665,7 +665,7 @@ class AppModelTest {
         assertTrue(r.link.callsOf("session/prompt").isEmpty())
     }
 
-    @Test fun sendQueuedInterruptsWithAnEmptyPrompt() = runTest {
+    @Test fun sendQueuedSteersWithAnEmptyPrompt() = runTest {
         val r = Rig(this)
         connect(r, readyFrame())
         val st = r.model.store("a")
@@ -675,7 +675,7 @@ class AppModelTest {
         runCurrent()
         val p = promptParams(r)
         assertEquals(0, p["prompt"].array!!.size)
-        assertEquals(true, p["interrupt"].bool)
+        assertEquals(true, p["steer"].bool)
         assertTrue(st.running)
     }
 

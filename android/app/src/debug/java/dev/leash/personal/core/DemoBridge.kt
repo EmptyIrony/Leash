@@ -101,7 +101,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         "op" to "ready", "bridge" to jsonObj("version" to "demo", "protocol" to 1, "hostname" to "demo-bridge", "home" to DemoScript.HOME, "multiAgent" to true),
         "agent" to jsonObj("state" to "ready"),
         "agents" to listOf(
-            jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "home" to DemoScript.HOME, "turbo" to true, "steering" to false, "btw" to false, "cliList" to false,
+            jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "home" to DemoScript.HOME, "turbo" to true, "steering" to true, "btw" to false, "cliList" to false,
                 "info" to jsonObj("agentInfo" to jsonObj("title" to "Antigravity (demo)"), "agentCapabilities" to jsonObj("promptCapabilities" to jsonObj("image" to true))),
                 "quota" to quota()),
             jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "home" to DemoScript.HOME, "steering" to true, "btw" to true, "cliList" to true, "turbo" to false,
@@ -284,19 +284,13 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
             if (items.isEmpty()) throw BridgeError(-32602, "prompt required")
             return runTurn(s, items.filter { it.isNotEmpty() }, blocks.filter { it["type"].string != "text" })
         }
-        if (params["interrupt"].bool == true) {
-            if (blocks.isNotEmpty()) s.queue += jsonObj("id" to s.agent + ":q" + s.nextQueue++, "text" to text, "imageCount" to 0, "fileCount" to 0)
-            broadcastQueue(s)
-            val old = s.job
-            cancel(s)
-            scope.launch { old?.join(); runTurn(s, takeQueue(s)) }
-            return jsonObj("queued" to true, "interrupting" to true)
-        }
-        if (blocks.isEmpty()) throw BridgeError(-32602, "prompt required")
-        if (s.agent == "claude") {   // steering: injected into the running turn
-            record(s, DemoScript.user(text, "u-steer-" + s.seq))
+        if (params["steer"].bool == true || params["interrupt"].bool == true) {
+            val items = takeQueue(s) + listOfNotNull(text.takeIf { blocks.isNotEmpty() })
+            if (items.isEmpty()) throw BridgeError(-32602, "prompt required")
+            record(s, DemoScript.user(items.joinToString("\n"), "u-steer-" + s.seq))
             return jsonObj("steered" to true)
         }
+        if (blocks.isEmpty()) throw BridgeError(-32602, "prompt required")
         val id = s.agent + ":q" + s.nextQueue++
         s.queue += jsonObj("id" to id, "text" to text, "imageCount" to 0, "fileCount" to 0)
         broadcastQueue(s)

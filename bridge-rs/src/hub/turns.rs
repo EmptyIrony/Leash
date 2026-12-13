@@ -1,9 +1,9 @@
-//! Turns: a phone's message starts one, is steered into the running one, or waits in the queue for it to end.
+//! Turns: a phone's message starts one, waits in the queue for it to end, or steers into the running one after the current step.
 
 use super::state::*;
 use super::util::link_text;
-use super::{subagents_running, Core, HubEvent, Hub, Locked};
-use crate::acp::{RpcError, RpcResult};
+use super::{subagents_running, Core, Hub, HubEvent, Locked};
+use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
 use crate::rt;
@@ -13,6 +13,19 @@ use crate::text::{js_slice, js_trim};
 fn join_text(v: &Value) -> String { if v.is_null() { String::new() } else { v.to_js_string() } }
 
 fn synthetic() -> Value { obj! { "leash" => obj! { "synthetic" => true } } }
+
+fn merge_usage(acc: Option<Value>, next: Value) -> Value {
+    let Some(prev) = acc else { return next };
+    if !prev.is_object() { return next; }
+    if !next.is_object() { return prev; }
+    let mut out = prev;
+    for k in ["inputTokens", "outputTokens", "thoughtTokens", "cachedReadTokens", "cachedWriteTokens", "totalTokens"] {
+        let a = out.get(k).as_f64();
+        let b = next.get(k).as_f64();
+        if a.is_some() || b.is_some() { out.set(k, a.unwrap_or(0.0) + b.unwrap_or(0.0)); }
+    }
+    out
+}
 
 impl Hub {
     /// The turn's state to the phones, and to the Team board (who is working).
@@ -31,16 +44,17 @@ impl Hub {
         st.outbox.push(HubEvent::Turn(v));
     }
 
-    /// A message from a phone. Idle: it starts a turn (after anything still queued). Mid-turn it is delivered by steering
-    /// (Claude Code's `_session/steering`: injected into the running turn) or else queued on the bridge and sent, merged,
-    /// when the turn ends. `interrupt: true` queues it and stops the turn, so it goes out right after.
+    /// A message from a phone. Idle: starts a turn (after anything still queued). Mid-turn: plain messages wait in the
+    /// queue for the turn's end; `steer: true` (or legacy `interrupt: true`) injects after the current step without
+    /// cancelling in-flight tools (via `_session/steering` or agy's overlapping `session/prompt`).
     pub fn prompt(&self, client: Option<&ClientRef>, params: Value) -> RpcResult {
         { let st = self.lock(); self.require_agent(&st)?; }
         let sid = params.get("sessionId").to_js_string();
         self.check_lock(&sid, true, self.locks_max_age_ms)?;
-        let interrupt = params.get("interrupt").truthy();
+        let steer = params.get("steer").truthy() || params.get("interrupt").truthy();
         let mut rest = params.clone();
         rest.remove("interrupt");
+        rest.remove("steer");
         let blocks: Vec<Value> = rest.get("prompt").as_array().cloned().unwrap_or_default();
         let mut st = self.lock();
         match st.sessions.get(&sid) {
@@ -48,49 +62,80 @@ impl Hub {
             Some(s) if s.loaded => {}
             _ => return Err(RpcError::new(-32004, "attach to the session before prompting")),
         }
-        let item = if blocks.is_empty() { None } else { Some(self.queue_item(&mut st, blocks.clone(), client)) };
+        let item = if blocks.is_empty() { None } else { Some(self.queue_item(&mut st, blocks, client)) };
         let s = st.sessions.get_mut(&sid).unwrap();
         if !s.running {
             let mut items = std::mem::take(&mut s.queue);
             let had_queue = !items.is_empty();
+            s.steer_after_pending = false;
             if had_queue { self.broadcast_queue(&st, &sid); }
             items.extend(item);
             if items.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
             drop(st);
             return self.run_turn(&sid, items, rest, false);
         }
-        if interrupt {
-            let id = item.as_ref().map(|i| Value::from(i.id.as_str())).unwrap_or(Value::Null);
-            if let Some(it) = item { s.queue.push(it); }
-            if s.queue.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
-            s.flush_after_cancel = true;
-            s.hold_queue = false;
-            self.broadcast_queue(&st, &sid);
-            self.cancel_turn(&mut st, &sid);
-            return Ok(obj! { "queued" => true, "interrupting" => true, "id" => id });
-        }
-        let Some(mut item) = item else { return Err(RpcError::new(-32602, "prompt required")) };
-        if Core::steers(&st) {
-            self.echo(&mut st, &sid, std::slice::from_mut(&mut item));
-            let agent = st.agent.clone();
-            drop(st);
-            let r = agent.map(|a| a.call("_session/steering", obj! { "sessionId" => sid.as_str(), "prompt" => blocks, "_meta" => obj! { "steering" => obj! { "idleBehavior" => "promptRequired" } } }, 0));
-            match r {
-                Some(Ok(r)) if r.get("outcome").as_str() == Some("injected") => return Ok(obj! { "steered" => true }),
-                Some(Err(e)) => {
-                    if e.code == -32601 { self.lock().steering_broken = true; }
-                    self.log(format!("steering failed, sending as a prompt: {}", e.message));
-                }
-                _ => {}
+        if steer {
+            if Core::protocol_steers(&st) {
+                let mut items = self.take_queue(&mut st, &sid);
+                items.extend(item);
+                if items.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
+                return self.steer_via_protocol(st, &sid, items, rest);
             }
-            // the turn ended meanwhile (or steering failed): a plain prompt; already on screen, so not echoed again
-            item.echoed = true;
-            return self.run_turn(&sid, vec![item], rest, false);
+            if self.prompt_steers(&st) {
+                let has_pending = st.pending.values().any(|p| p.session_id == sid);
+                if has_pending {
+                    let id = item.as_ref().map(|i| Value::from(i.id.as_str())).unwrap_or(Value::Null);
+                    let s = st.sessions.get_mut(&sid).unwrap();
+                    if let Some(it) = item { s.queue.push(it); }
+                    if s.queue.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
+                    s.steer_after_pending = true;
+                    s.hold_queue = false;
+                    self.broadcast_queue(&st, &sid);
+                    return Ok(obj! { "queued" => true, "steeringAfterPending" => true, "id" => id });
+                }
+                let mut items = self.take_queue(&mut st, &sid);
+                items.extend(item);
+                if items.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
+                return self.steer_via_prompt_locked(&mut st, &sid, items, rest, 0);
+            }
+            return Err(RpcError::new(-32601, format!("{} does not support steering mid-turn", self.label)));
         }
+        let Some(item) = item else { return Err(RpcError::new(-32602, "prompt required")) };
         let id = item.id.clone();
         st.sessions.get_mut(&sid).unwrap().queue.push(item);
         self.broadcast_queue(&st, &sid);
         Ok(obj! { "queued" => true, "id" => id })
+    }
+
+    fn steer_via_protocol(&self, mut st: Locked<'_>, sid: &str, mut items: Vec<QueueItem>, params: Value) -> RpcResult {
+        self.echo(&mut st, sid, &mut items);
+        let blocks: Vec<Value> = items.iter().flat_map(|it| it.blocks.iter().cloned()).collect();
+        let agent = st.agent.clone();
+        drop(st);
+        let r = agent.map(|a| a.call("_session/steering", obj! { "sessionId" => sid, "prompt" => blocks, "_meta" => obj! { "steering" => obj! { "idleBehavior" => "promptRequired" } } }, 0));
+        match r {
+            Some(Ok(r)) if r.get("outcome").as_str() == Some("injected") => return Ok(obj! { "steered" => true }),
+            Some(Err(e)) => {
+                if e.code == -32601 { self.lock().steering_broken = true; }
+                self.log(format!("steering failed, sending as a prompt: {}", e.message));
+            }
+            _ => {}
+        }
+        for it in &mut items { it.echoed = true; }
+        self.run_turn(sid, items, params, false)
+    }
+
+    pub(crate) fn steer_via_prompt_locked(&self, st: &mut Locked<'_>, sid: &str, items: Vec<QueueItem>, params: Value, delay_ms: u64) -> RpcResult {
+        let (agent, prompt) = self.prepare_turn_locked(st, sid, items, false)?;
+        let h = self.clone();
+        let sid = sid.to_string();
+        rt::spawn("steer-prompt", move || {
+            if delay_ms > 0 { std::thread::sleep(std::time::Duration::from_millis(delay_ms)); }
+            if let Err(e) = h.exec_turn_call(&sid, agent, prompt, params) {
+                h.log(format!("steered prompt failed: {}", e.message));
+            }
+        });
+        Ok(obj! { "steered" => true })
     }
 
     pub(crate) fn queue_item(&self, st: &mut State, blocks: Vec<Value>, client: Option<&ClientRef>) -> QueueItem {
@@ -145,42 +190,46 @@ impl Hub {
         }
     }
 
-    /// Send `items` (merged into one prompt) as a turn; joins the running one when a prompt is already in flight.
-    pub(crate) fn run_turn(&self, sid: &str, mut items: Vec<QueueItem>, params: Value, continued: bool) -> RpcResult {
-        let (agent, prompt) = {
-            let mut st = self.lock();
-            let agent = self.require_agent(&st)?;
-            let Some(s) = st.sessions.get_mut(sid) else { return Err(RpcError::new(-32004, "unknown session")) };
-            let was_running = s.running && !continued;
-            if !was_running { s.synth_user_text.clear(); s.turn_seq = s.seq; }   // the turn's log starts after turn_seq (team.rs reads it)
-            self.echo(&mut st, sid, &mut items);
-            let s = st.sessions.get_mut(sid).unwrap();
-            if let Some(u) = &s.unlisted {
-                let first = items.iter().find(|it| !it.text.is_empty()).map(|it| js_slice(js_trim(&it.text).split('\n').next().unwrap_or(""), 0, Some(100)).to_string()).filter(|t| !t.is_empty());
-                let title = if u.title.is_null() { first.into() } else { u.title.clone() };
-                s.unlisted = Some(Unlisted { at: rt::iso_now(), title, prompted: true });
-            }
-            let mut prompt: Vec<Value> = items.iter().flat_map(|it| it.blocks.iter().cloned()).collect();
-            // "!" commands run since the last prompt reach the model with this one (already on screen, so not echoed again)
-            if !s.shell_context.is_empty() {
-                let ctx = std::mem::take(&mut s.shell_context);
-                let joined = ctx.join("\n");
-                s.synth_user_text = if s.synth_user_text.is_empty() { joined } else { format!("{}\n{}", joined, s.synth_user_text) };
-                let mut p: Vec<Value> = ctx.into_iter().map(|text| obj! { "type" => "text", "text" => text }).collect();
-                p.extend(prompt);
-                prompt = p;
-            }
-            s.inflight += 1;
-            s.running = true;
-            if !was_running {
-                s.turn_start = rt::now_ms();
-                s.turn_first_output = 0;
-                s.last_stop_reason = None;
-                s.end_pending = false;
-                self.broadcast_turn(&mut st, sid, Value::object());
-            }
-            (agent, prompt)
-        };
+    fn prepare_turn_locked(&self, st: &mut Locked<'_>, sid: &str, mut items: Vec<QueueItem>, continued: bool) -> RpcResult<(AcpProcess, Vec<Value>)> {
+        let agent = self.require_agent(st)?;
+        let Some(s) = st.sessions.get_mut(sid) else { return Err(RpcError::new(-32004, "unknown session")) };
+        let was_running = s.running && !continued;
+        if !was_running {
+            s.synth_user_text.clear();
+            s.turn_seq = s.seq;   // the turn's log starts after turn_seq (team.rs reads it)
+            s.accum_usage = None;
+        }
+        s.steer_after_pending = false;
+        self.echo(st, sid, &mut items);
+        let s = st.sessions.get_mut(sid).unwrap();
+        if let Some(u) = &s.unlisted {
+            let first = items.iter().find(|it| !it.text.is_empty()).map(|it| js_slice(js_trim(&it.text).split('\n').next().unwrap_or(""), 0, Some(100)).to_string()).filter(|t| !t.is_empty());
+            let title = if u.title.is_null() { first.into() } else { u.title.clone() };
+            s.unlisted = Some(Unlisted { at: rt::iso_now(), title, prompted: true });
+        }
+        let mut prompt: Vec<Value> = items.iter().flat_map(|it| it.blocks.iter().cloned()).collect();
+        // "!" commands run since the last prompt reach the model with this one (already on screen, so not echoed again)
+        if !s.shell_context.is_empty() {
+            let ctx = std::mem::take(&mut s.shell_context);
+            let joined = ctx.join("\n");
+            s.synth_user_text = if s.synth_user_text.is_empty() { joined } else { format!("{}\n{}", joined, s.synth_user_text) };
+            let mut p: Vec<Value> = ctx.into_iter().map(|text| obj! { "type" => "text", "text" => text }).collect();
+            p.extend(prompt);
+            prompt = p;
+        }
+        s.inflight += 1;
+        s.running = true;
+        if !was_running {
+            s.turn_start = rt::now_ms();
+            s.turn_first_output = 0;
+            s.last_stop_reason = None;
+            s.end_pending = false;
+            self.broadcast_turn(st, sid, Value::object());
+        }
+        Ok((agent, prompt))
+    }
+
+    fn exec_turn_call(&self, sid: &str, agent: AcpProcess, prompt: Vec<Value>, params: Value) -> RpcResult {
         let mut call = super::util::spread(&Value::object(), &params);
         call.set("sessionId", sid);
         call.set("prompt", prompt);
@@ -192,23 +241,30 @@ impl Hub {
         match &r {
             Ok(v) => {
                 s.last_stop_reason = Some(if v.get("stopReason").is_null() { "end_turn".into() } else { v.get("stopReason").to_js_string() });
-                if s.inflight <= 1 { let usage = v.get("usage").clone(); self.record_turn_stats(&mut st, sid, usage); }
+                let usage = v.get("usage").clone();
+                if s.inflight <= 1 {
+                    let total = merge_usage(s.accum_usage.take(), usage);
+                    self.record_turn_stats(&mut st, sid, total);
+                } else {
+                    s.accum_usage = Some(merge_usage(s.accum_usage.take(), usage));
+                }
             }
             Err(e) => {
                 s.last_stop_reason = Some("error".into());
                 self.record(&mut st, sid, obj! { "sessionUpdate" => "notice", "severity" => "error", "title" => "Prompt failed", "description" => e.message.as_str(), "_meta" => synthetic() });
             }
         }
-        // Another prompt sent while running (a steering fallback) shares the same turn; only the last one finishing clears it.
+        // Another prompt sent while running (agy mid-turn steer or protocol-steering fallback) shares the same turn; only the last one finishing clears it.
         let s = st.sessions.get_mut(sid).unwrap();
         s.inflight -= 1;
         if s.inflight > 0 { return r; }
         s.inflight = 0;
+        s.accum_usage = None;
         s.turn_ended_at = Some(rt::now_ms());
         if lock_own_writes { s.ext_baseline = Some((rt::now_ms() + 3000) as f64); }   // our own turn just wrote the shared status DB
         // Queued messages go out right away (running stays true, no idle blip); a plain Stop or a failure keeps them.
         let stop = s.last_stop_reason.clone().unwrap_or_default();
-        let flush = !s.queue.is_empty() && agent_ok && s.loaded && stop != "error" && !s.hold_queue && (stop != "cancelled" || s.flush_after_cancel);
+        let flush = !s.queue.is_empty() && agent_ok && s.loaded && stop != "error" && !s.hold_queue && stop != "cancelled";
         // Synthetic agy subagents have no separate ACP completion event: settle them before checking background work.
         let settle = match stop.as_str() { "cancelled" => "cancelled", "error" => "error", _ => "end_turn" };
         self.settle_synthetic_subagents(&mut st, sid, settle);
@@ -216,7 +272,7 @@ impl Hub {
         let end_pending = !flush && subagents_running(&st, sid) > 0;
         let s = st.sessions.get_mut(sid).unwrap();
         s.end_pending = end_pending;
-        s.flush_after_cancel = false;
+        s.steer_after_pending = false;
         s.hold_queue = false;
         if !end_pending { let v = s.view(); st.outbox.push(HubEvent::TurnEnd(v)); }
         if flush {
@@ -236,6 +292,15 @@ impl Hub {
         r
     }
 
+    /// Send `items` (merged into one prompt) as a turn; joins the running one when a prompt is already in flight.
+    pub(crate) fn run_turn(&self, sid: &str, items: Vec<QueueItem>, params: Value, continued: bool) -> RpcResult {
+        let (agent, prompt) = {
+            let mut st = self.lock();
+            self.prepare_turn_locked(&mut st, sid, items, continued)?
+        };
+        self.exec_turn_call(sid, agent, prompt, params)
+    }
+
     /// Take a queued message back (to edit it, or drop it): it is returned with its content.
     pub fn unqueue(&self, params: &Value) -> RpcResult {
         let sid = params.get("sessionId").to_js_string();
@@ -245,6 +310,7 @@ impl Hub {
         let i = s.as_ref().and_then(|s| s.queue.iter().position(|q| id.as_str() == Some(q.id.as_str())));
         let (Some(s), Some(i)) = (s, i) else { return Err(RpcError::new(-32024, "message already sent")) };
         let it = s.queue.remove(i);
+        if s.queue.is_empty() { s.steer_after_pending = false; }
         self.broadcast_queue(&st, &sid);
         Ok(obj! { "id" => it.id, "prompt" => it.blocks })
     }
@@ -298,7 +364,7 @@ impl Hub {
     pub fn cancel(&self, sid: &str) -> RpcResult {
         let mut st = self.lock();
         self.require_agent(&st)?;
-        if let Some(s) = st.sessions.get_mut(sid) { if s.running { s.flush_after_cancel = false; s.hold_queue = true; } }
+        if let Some(s) = st.sessions.get_mut(sid) { if s.running { s.steer_after_pending = false; s.hold_queue = true; } }
         self.cancel_turn(&mut st, sid);
         Ok(obj! { "ok" => true })
     }

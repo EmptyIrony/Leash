@@ -134,14 +134,16 @@ fun OptionRow(title: String, selected: Boolean, onClick: () -> Unit, modifier: M
     }
 }
 
-/** The queue tray's header: clock + "2 queued" + a small prominent "Send Now" / "Interrupt and Send". */
+/** The queue tray's header: clock + "2 queued" + an optional small prominent "Send now" / "Send next". */
 @Composable
-fun QueueHeader(title: String, actionLabel: String, onAction: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun QueueHeader(title: String, actionLabel: String?, onAction: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Row(modifier.fillMaxWidth().heightIn(min = 36.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(LeashIcons.queued, null, Modifier.size(17.dp), tint = Leash.colors.textSecondary)
         Text(title, style = Leash.type.subheadline.semibold().tabular(), color = Leash.colors.textPrimary, modifier = Modifier.weight(1f))
         // its trailing edge lines up with the rows' × and Undo below it
-        LeashButton(actionLabel, onAction, Modifier.padding(end = 6.dp), style = ButtonStyle.Prominent, size = ButtonSize.Small, enabled = enabled)
+        if (actionLabel != null) {
+            LeashButton(actionLabel, onAction, Modifier.padding(end = 6.dp), style = ButtonStyle.Prominent, size = ButtonSize.Small, enabled = enabled)
+        }
     }
 }
 

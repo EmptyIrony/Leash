@@ -61,15 +61,15 @@ object ComposerLogic {
         }
     }
 
-    /** Stop sits next to Send while a draft is waiting; Send then also offers "Interrupt and send" (not for shell or side questions). */
+    /** Stop sits next to Send while a draft is waiting; Send then also offers "Send next" when the agent supports steering. */
     fun showsSecondaryStop(running: Boolean, draft: String, hasAttachments: Boolean = false): Boolean = running && hasDraft(draft, hasAttachments)
 
-    fun offersInterrupt(running: Boolean, draft: String, hasAttachments: Boolean, kind: DraftKind): Boolean =
-        running && hasDraft(draft, hasAttachments) && kind == DraftKind.Message
+    fun offersSteer(running: Boolean, draft: String, hasAttachments: Boolean, kind: DraftKind, canSteer: Boolean = true): Boolean =
+        running && canSteer && hasDraft(draft, hasAttachments) && kind == DraftKind.Message
 
     fun placeholder(agentReady: Boolean, connected: Boolean, running: Boolean, steers: Boolean, agent: String): PlaceholderKind = when {
         !agentReady -> if (connected) PlaceholderKind.AgentDown else PlaceholderKind.Offline
-        running -> if (steers) PlaceholderKind.Steer else PlaceholderKind.Queue
+        running -> PlaceholderKind.Queue
         agent == "claude" -> PlaceholderKind.AskClaude
         agent == "codex" -> PlaceholderKind.AskCodex
         else -> PlaceholderKind.AskAgent

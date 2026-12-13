@@ -245,7 +245,11 @@ impl Core {
     fn quota_latest(&self) -> Value { self.quota().map(|q| q.latest()).unwrap_or(Value::Null) }
 
     pub fn phone_use(st: &State) -> bool { st.agent_info.at(&["agentCapabilities", "mcpCapabilities", "acp"]).truthy() }
-    pub fn steers(st: &State) -> bool { st.agent_info.at(&["_meta", "steering", "supported"]).truthy() && !st.steering_broken }
+    pub fn protocol_steers(st: &State) -> bool { st.agent_info.at(&["_meta", "steering", "supported"]).truthy() && !st.steering_broken }
+    pub fn prompt_steers(&self, st: &State) -> bool {
+        (self.prompt_via.as_deref() == Some("antigravity") || st.agent_info.at(&["agentCapabilities", "_meta", "antigravity"]).truthy()) && !st.steering_broken
+    }
+    pub fn steers(&self, st: &State) -> bool { Self::protocol_steers(st) || self.prompt_steers(st) }
     pub fn caps(st: &State) -> &Value { st.agent_info.get("agentCapabilities") }
     /// The agent takes ACP session/fork (agy 1.5.23+), so /btw can ask a throwaway fork over ACP.
     pub fn can_fork_btw(st: &State) -> bool { Self::caps(st).at(&["sessionCapabilities", "fork"]).truthy() }
@@ -354,7 +358,7 @@ impl Hub {
         let st = self.lock();
         obj! {
             "id" => self.id.as_str(), "label" => self.label.as_str(), "state" => st.agent_state, "error" => st.agent_error.clone(),
-            "info" => st.agent_info.clone(), "home" => self.home.as_str(), "steering" => Core::steers(&st), "turbo" => self.turbo,
+            "info" => st.agent_info.clone(), "home" => self.home.as_str(), "steering" => self.steers(&st), "turbo" => self.turbo,
             "btw" => self.side_questions(&st), "cliList" => self.cli_list, "phoneUse" => Core::phone_use(&st), "quota" => self.quota_latest(),
         }
     }

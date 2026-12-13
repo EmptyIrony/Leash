@@ -7,6 +7,8 @@ import SwiftUI
 struct QueueTray: View {
     let items: [QueuedMessage]
     let running: Bool
+    /// The agent supports mid-turn step-boundary steering ("Send Next").
+    var canSteer = true
     /// An approval or question tray is showing: just the header line.
     var collapsed = false
     /// The conversation can take a message now (attached, agent up).
@@ -95,14 +97,16 @@ struct QueueTray: View {
                 .contentTransition(.numericText())
             #endif
             Spacer(minLength: 4)
-            Button(action: sendNow) {
-                (running ? Text("Interrupt and Send") : Text("Send Now")).bold().lineLimit(1)
-                    .id(running)
-                    .transition(Motion.swap)
+            if !running || canSteer {
+                Button(action: sendNow) {
+                    (running ? Text("Send Next") : Text("Send Now")).bold().lineLimit(1)
+                        .id(running)
+                        .transition(Motion.swap)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(!enabled)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .disabled(!enabled)
         }
         .frame(minHeight: 36)
     }

@@ -79,9 +79,9 @@ class ComposerAddActions(
 class ModeStatus(val text: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val color: androidx.compose.ui.graphics.Color, val busy: Boolean = false)
 
 /**
- * The message field with its leading "+" and its send / stop circle (ios ChatView.slab). Mid-turn the circle sends a steering
- * or queued message; touch and hold offers "Interrupt and send". With a draft waiting, a small Stop slides out next to it.
- * "!" turns it into a shell prompt and "/btw" into a side-question box: the leading control then leaves the mode.
+ * The message field with its leading "+" and its send / stop circle (ios ChatView.slab). Mid-turn the circle queues
+ * a message for the turn's end; touch and hold offers "Send next" when the agent supports steering. With a draft waiting,
+ * a small Stop slides out next to it. "!" turns it into a shell prompt and "/btw" into a side-question box.
  */
 @Composable
 fun ComposerSlab(
@@ -91,6 +91,7 @@ fun ComposerSlab(
     enabled: Boolean,
     running: Boolean,
     canSend: Boolean,
+    canSteer: Boolean,
     kind: DraftKind,
     hasAttachments: Boolean,
     error: String?,
@@ -102,7 +103,7 @@ fun ComposerSlab(
     onFocusChanged: (Boolean) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    onInterruptAndSend: () -> Unit,
+    onSendNext: () -> Unit,
     onDismissError: () -> Unit,
     onLeaveMode: () -> Unit,
 ) {
@@ -110,7 +111,7 @@ fun ComposerSlab(
     val reduced = LocalReduceMotion.current
     val glyph = ComposerLogic.glyph(running, value.text, canSend, hasAttachments, kind)
     val secondaryStop = ComposerLogic.showsSecondaryStop(running, value.text, hasAttachments)
-    val interruptible = ComposerLogic.offersInterrupt(running, value.text, hasAttachments, kind)
+    val steerable = ComposerLogic.offersSteer(running, value.text, hasAttachments, kind, canSteer)
     val dismissLabel = stringResource(R.string.dismiss)
     var addMenu by remember { mutableStateOf(false) }
     val mode = when (kind) { DraftKind.Shell -> ComposerMode.Shell; DraftKind.SideQuestion -> ComposerMode.SideQuestion; DraftKind.Message -> ComposerMode.Normal }
@@ -154,17 +155,17 @@ fun ComposerSlab(
         AnimatedVisibility(secondaryStop, enter = Motion.trailingPopEnter(reduced), exit = Motion.trailingPopExit(reduced)) {
             SecondaryStopButton(stringResource(R.string.stop), onStop)
         }
-        PrimaryAction(glyph, interruptible, onSend, onStop, onInterruptAndSend)
+        PrimaryAction(glyph, steerable, onSend, onStop, onSendNext)
     }
 }
 
 /** One circle that is Stop, Send or (greyed out) nothing; its fill and symbol change in place. */
 @Composable
-private fun PrimaryAction(glyph: ActionGlyph, interruptible: Boolean, onSend: () -> Unit, onStop: () -> Unit, onInterruptAndSend: () -> Unit) {
+private fun PrimaryAction(glyph: ActionGlyph, steerable: Boolean, onSend: () -> Unit, onStop: () -> Unit, onSendNext: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val sendLabel = stringResource(R.string.send)
     val stopLabel = stringResource(R.string.stop)
-    val interruptLabel = stringResource(R.string.interrupt_and_send)
+    val sendNextLabel = stringResource(R.string.send_next)
     Box {
         SendButton(
             when (glyph) {
@@ -173,11 +174,11 @@ private fun PrimaryAction(glyph: ActionGlyph, interruptible: Boolean, onSend: ()
             },
             when (glyph) { ActionGlyph.Stop -> stopLabel; ActionGlyph.Run, ActionGlyph.RunDisabled -> stringResource(R.string.run); else -> sendLabel },
             onClick = { if (glyph == ActionGlyph.Stop) onStop() else onSend() },
-            onLongClick = if (interruptible) ({ menu = true }) else null,
-            accessibilityActions = if (interruptible) listOf(CustomAccessibilityAction(interruptLabel) { onInterruptAndSend(); true }) else emptyList(),
+            onLongClick = if (steerable) ({ menu = true }) else null,
+            accessibilityActions = if (steerable) listOf(CustomAccessibilityAction(sendNextLabel) { onSendNext(); true }) else emptyList(),
         )
         LeashMenu(menu, { menu = false }) {
-            LeashMenuItem(interruptLabel, { menu = false; onInterruptAndSend() }, icon = LeashIcons.send)
+            LeashMenuItem(sendNextLabel, { menu = false; onSendNext() }, icon = LeashIcons.send)
         }
     }
 }
@@ -218,6 +219,7 @@ fun QueueTray(
     items: List<QueuedMessage>,
     rows: List<QueueRow>,
     running: Boolean,
+    canSteer: Boolean,
     collapsed: Boolean,
     enabled: Boolean,
     edit: (QueuedMessage) -> Unit,
@@ -228,11 +230,16 @@ fun QueueTray(
     val shown = 2
     val visible = rows.take(shown)
     val more = items.size - visible.count { it is QueueRow.Queued }
+    val actionLabel = when {
+        !running -> stringResource(R.string.send_now)
+        canSteer -> stringResource(R.string.send_next)
+        else -> null
+    }
     TrayShell(contentPadding = PaddingValues(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (items.isNotEmpty()) QueueHeader(
                 pluralStringResource(R.plurals.queued_count, items.size, items.size),
-                stringResource(if (running) R.string.interrupt_and_send else R.string.send_now),
+                actionLabel,
                 sendNow, enabled = enabled,
             )
             // with nothing left queued, the Undo row is all there is (no header to collapse to)

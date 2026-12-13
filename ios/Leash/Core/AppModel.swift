@@ -14,7 +14,7 @@ struct AgentInfo: Identifiable, Hashable {
     var home: String?
     var name: String?
     var imageInput: Bool
-    /// Mid-turn messages are injected into the running turn (Claude Code); otherwise the bridge queues them.
+    /// Supports mid-turn step-boundary steering ("Send Next") without cancelling in-flight tools.
     var steering = false
     /// Antigravity's "Turbo": the bridge approves every permission prompt. Claude Code has its own modes for that.
     var turbo = false
@@ -819,10 +819,10 @@ final class AppModel {
         return id
     }
 
-    /// Mid-turn the bridge steers the message into the running turn or queues it for the turn's end;
-    /// `interrupt` stops the turn and sends it (with anything queued) right away.
+    /// Mid-turn plain messages wait in the queue for the turn's end; `steer` injects the message (plus anything
+    /// queued) right after the current step finishes without stopping running tools.
     /// `attachments`: resource_link blocks of files already stored on the agent's host (see `upload`).
-    func send(_ s: ChatStore, text: String, images: [Data], attachments: [JSON] = [], interrupt: Bool = false, retried: Bool = false) {
+    func send(_ s: ChatStore, text: String, images: [Data], attachments: [JSON] = [], steer: Bool = false, retried: Bool = false) {
         var blocks: [JSON] = []
         if !text.isEmpty { blocks.append(["type": "text", "text": .string(text)]) }
         for img in images { blocks.append(["type": "image", "mimeType": "image/jpeg", "data": .string(img.base64EncodedString())]) }
@@ -844,7 +844,7 @@ final class AppModel {
         Task {
             do {
                 var params: [String: JSON] = ["sessionId": .string(s.sessionId), "prompt": .array(blocks), "agent": .string(s.agent)]
-                if interrupt { params["interrupt"] = .bool(true) }
+                if steer { params["steer"] = .bool(true) }
                 let r = try await link.call("session/prompt", .object(params), timeout: nil)
                 // the bridge was mid-turn after all and queued it: the queue row shows it, not a bubble
                 if r["queued"]?.bool == true { withAnimation(Motion.layout) { dropEcho(s, echoID) } }
@@ -866,7 +866,7 @@ final class AppModel {
                 s.running = false; running.remove(s.sessionId)
                 await attach(s)
                 if s.attached && s.lockedBy == nil {
-                    withAnimation(Motion.layout) { send(s, text: text, images: images, attachments: attachments, interrupt: interrupt, retried: true) }
+                    withAnimation(Motion.layout) { send(s, text: text, images: images, attachments: attachments, steer: steer, retried: true) }
                 } else {
                     if s.lockedBy != nil {
                         s.unsentDraft = restore
@@ -970,7 +970,7 @@ final class AppModel {
         s.sideQuestions.removeAll { $0.id == id }
     }
 
-    /// The queue's "Interrupt and Send" (mid-turn) / "Send Now" (after a Stop): send what is queued right away.
+    /// The queue's "Send Next" (mid-turn, after current step) / "Send Now" (when idle after Stop).
     func sendQueued(_ s: ChatStore) {
         guard !s.queued.isEmpty, isReady(s.agent), s.attached else { return }
         s.forgetRemovedQueued()   // what goes out now is the queue as it stands
@@ -981,7 +981,7 @@ final class AppModel {
         if wasIdle { notifier.askPermission() }
         Task {
             do {
-                _ = try await link.call("session/prompt", ["sessionId": .string(s.sessionId), "prompt": .array([]), "interrupt": .bool(true), "agent": .string(s.agent)], timeout: nil)
+                _ = try await link.call("session/prompt", ["sessionId": .string(s.sessionId), "prompt": .array([]), "steer": .bool(true), "agent": .string(s.agent)], timeout: nil)
             } catch let e as BridgeError where e.code == -1 {
                 // connection dropped; the bridge still sends it and we resync on reconnect
             } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {

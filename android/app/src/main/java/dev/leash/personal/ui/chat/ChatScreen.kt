@@ -295,30 +295,30 @@ fun ChatScreen(
     fun clearComposerError() { store.composerError = null; uploadError = null }
     // Text, photos and files go out as one message; picked files are stored on the agent's host first and the prompt points at
     // them. The composer keeps them (and says why) if an upload fails. The message rises into the transcript and the scroll follows it.
-    fun sendDraft(interrupt: Boolean) {
+    fun sendDraft(steer: Boolean) {
         if (!canSend || kind != DraftKind.Message) return
         clearComposerError()
         val text = draft.text.trim()
         val imgs = images
         val picked = files
         if (picked.isEmpty()) {
-            model.send(store, text, imgs, interrupt = interrupt && running)
+            model.send(store, text, imgs, steer = steer && running)
             draft = TextFieldValue("")
             images = emptyList()
             pinned = true
-            buzz(if (interrupt) Haptic.Heavy else Haptic.Light)
+            buzz(Haptic.Light)
             return
         }
         uploading = true
         scope.launch {
             try {
                 val links = picked.map { model.upload(it, store) }
-                model.send(store, text, imgs, links, interrupt = interrupt && store.running)
+                model.send(store, text, imgs, links, steer = steer && store.running)
                 if (draft.text.trim() == text) draft = TextFieldValue("")
                 if (images == imgs) images = emptyList()
                 files = files.filter { f -> picked.none { it.id == f.id } }
                 pinned = true
-                buzz(if (interrupt) Haptic.Heavy else Haptic.Light)
+                buzz(Haptic.Light)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 store.composerError = e.toProblem()
                 uploadError = store.composerError
@@ -350,10 +350,9 @@ fun ChatScreen(
     fun stopTurn() { model.cancel(store); buzz(Haptic.Heavy) }
     fun sendQueuedNow() {
         store.composerError = null
-        val interrupting = running
         model.sendQueued(store)
         pinned = true
-        buzz(if (interrupting) Haptic.Heavy else Haptic.Light)
+        buzz(Haptic.Light)
     }
     // a queue that moved on (a turn ended or started, the queue went out): what was removed stays removed
     LaunchedEffect(running, store.turnStartedAtMs) { store.forgetRemovedQueued() }
@@ -526,7 +525,7 @@ fun ChatScreen(
                         RequestStack(model, pending, showsAgent = { true }, onOpenSubagent = onOpenSubagent)
                         if (subagents.isNotEmpty()) SubagentsTray(subagents, collapsed = trayVisible) { child -> onOpenSubagent(sessionId, child) }
                         if (queued.isNotEmpty() || removedQueued != null) QueueTray(
-                            items = queued, rows = queueRows(queued, removedQueued), running = running, collapsed = trayVisible, enabled = composerEnabled,
+                            items = queued, rows = queueRows(queued, removedQueued), running = running, canSteer = state.steers(agent), collapsed = trayVisible, enabled = composerEnabled,
                             edit = { q -> model.unqueue(store, q); focusRequester.requestFocus() },
                             delete = { q -> model.removeQueued(store, q); buzz(Haptic.Selection) },
                             sendNow = ::sendQueuedNow,
@@ -543,6 +542,7 @@ fun ChatScreen(
                         }
                         ComposerSlab(
                             value = draft, onValueChange = { draft = it }, placeholder = placeholder, enabled = composerEnabled, running = running, canSend = canSend,
+                            canSteer = state.steers(agent),
                             kind = kind, hasAttachments = hasAttachments,
                             error = composerError, commandStatus = pickedCommand, modeStatus = modeStatus,
                             attachments = if (hasAttachments && kind == DraftKind.Message) ({
@@ -563,7 +563,7 @@ fun ChatScreen(
                                 onShell = { val t = "!" + draft.text; draft = TextFieldValue(t, TextRange(t.length)); focusRequester.requestFocus() },
                             ),
                             focusRequester = focusRequester, onFocusChanged = { composerFocused = it },
-                            onSend = ::send, onStop = ::stopTurn, onInterruptAndSend = { sendDraft(true) },
+                            onSend = ::send, onStop = ::stopTurn, onSendNext = { sendDraft(true) },
                             onDismissError = { clearComposerError() },
                             onLeaveMode = { val t = ComposerLogic.leaveMode(draft.text, kind); draft = TextFieldValue(t, TextRange(t.length)); buzz(Haptic.Selection) },
                         )

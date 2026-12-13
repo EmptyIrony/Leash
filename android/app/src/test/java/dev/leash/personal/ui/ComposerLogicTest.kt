@@ -46,7 +46,7 @@ class ComposerLogicTest {
     @Test fun placeholderFollowsTheConnection() {
         assertEquals(PlaceholderKind.Offline, ComposerLogic.placeholder(false, false, false, false, "claude"))
         assertEquals(PlaceholderKind.AgentDown, ComposerLogic.placeholder(false, true, false, false, "claude"))
-        assertEquals(PlaceholderKind.Steer, ComposerLogic.placeholder(true, true, true, true, "claude"))
+        assertEquals(PlaceholderKind.Queue, ComposerLogic.placeholder(true, true, true, true, "claude"))
         assertEquals(PlaceholderKind.Queue, ComposerLogic.placeholder(true, true, true, false, "agy"))
         assertEquals(PlaceholderKind.AskClaude, ComposerLogic.placeholder(true, true, false, true, "claude"))
         assertEquals(PlaceholderKind.AskCodex, ComposerLogic.placeholder(true, true, false, true, "codex"))
@@ -140,10 +140,11 @@ class ComposerLogicTest {
         assertFalse(ComposerLogic.canSend(true, "/btw why", DraftKind.SideQuestion, sideQuestionsFull = true))
         assertEquals(ActionGlyph.Run, ComposerLogic.glyph(false, "!ls", true, kind = DraftKind.Shell))
         assertEquals(ActionGlyph.RunDisabled, ComposerLogic.glyph(false, "!", false, kind = DraftKind.Shell))
-        // a draft mid-turn offers "Interrupt and send" only for a plain message
-        assertTrue(ComposerLogic.offersInterrupt(true, "x", false, DraftKind.Message))
-        assertFalse(ComposerLogic.offersInterrupt(true, "!x", false, DraftKind.Shell))
-        assertFalse(ComposerLogic.offersInterrupt(true, "/btw x", false, DraftKind.SideQuestion))
+        // a draft mid-turn offers "Send next" only for a plain message on a steering-capable agent
+        assertTrue(ComposerLogic.offersSteer(true, "x", false, DraftKind.Message, canSteer = true))
+        assertFalse(ComposerLogic.offersSteer(true, "x", false, DraftKind.Message, canSteer = false))
+        assertFalse(ComposerLogic.offersSteer(true, "!x", false, DraftKind.Shell, canSteer = true))
+        assertFalse(ComposerLogic.offersSteer(true, "/btw x", false, DraftKind.SideQuestion, canSteer = true))
     }
 
     @Test fun theSideQuestionCommandIsOfferedFirstAndMidTurn() {

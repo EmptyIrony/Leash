@@ -121,7 +121,10 @@ impl Team {
             i.timer = Some(rt::set_timeout(timeout_ms, move || { if let Some(a) = w.upgrade() { a.abort(&why); } }));
             i.sent = true;
         }
-        let r = h.prompt(Some(&self.client), obj! { "sessionId" => sid, "prompt" => arr![obj! { "type" => "text", "text" => text }] });
+        let can_steer = { let st = h.lock(); h.steers(&st) };
+        let mut req = obj! { "sessionId" => sid, "prompt" => arr![obj! { "type" => "text", "text" => text }] };
+        if can_steer { req.set("steer", true); }
+        let r = h.prompt(Some(&self.client), req);
         let r = match r {
             Ok(r) => r,
             // a prompt that failed never ran: nothing to stop
