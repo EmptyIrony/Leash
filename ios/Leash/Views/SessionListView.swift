@@ -119,6 +119,7 @@ struct SessionListView: View {
     private func expansion(_ id: String) -> Binding<Bool> {
         Binding(get: { isExpanded(id) }, set: { open in
             guard !searching else { return }
+            Haptics.selection()
             withAnimation(Motion.disclose) { if open { expanded.insert(id) } else { expanded.remove(id) } }
         })
     }
@@ -161,7 +162,12 @@ struct SessionListView: View {
 
     #if os(iOS)
     @ViewBuilder private var sections: some View {
-            #if os(iOS)
+            // Single pass over sessions per render (previously filtered & grouped once per folder header: O(F × S)).
+            let all = filtered
+            let needs = all.filter { $0.pendingCount > 0 }
+            let folders = groups(of: all)
+            let folderIDs = Set(folders.map(\.id))
+
             // the Mac filters from the sidebar's toolbar (agentFilterMenu): agent names don't fit as segments there
             if multiAgent {
                 Section {
@@ -170,22 +176,22 @@ struct SessionListView: View {
                         ForEach(model.agents) { a in Text(verbatim: a.label).tag(a.id) }
                     }
                     .pickerStyle(.segmented)
+                    .onChange(of: filter) { _, _ in Haptics.selection() }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             }
-            #endif
             statusCard
-            if !needsYou.isEmpty {
+            if !needs.isEmpty {
                 Section {
-                    ForEach(needsYou) { s in row(s) }
+                    ForEach(needs) { s in row(s) }
                 } header: {
                     Label("Needs you", systemImage: "hand.raised.fill")
                         .font(.subheadline.weight(.semibold)).textCase(nil)
                         .foregroundStyle(Theme.attention)
                 }
             }
-            ForEach(grouped) { group in
+            ForEach(folders) { group in
                 Section(isExpanded: expansion(group.id)) {
                     let v = visibleItems(group)
                     ForEach(v.shown) { s in row(s) }
@@ -196,11 +202,11 @@ struct SessionListView: View {
                         .listRowBackground(Theme.bgRaised)
                     }
                 } header: {
-                    folderHeader(group)
+                    folderHeader(group, allIDs: folderIDs)
                 }
             }
             // an agent picked in the filter has none (the overlay would sit on the picker)
-            if !searching && filtered.isEmpty && !model.sessions.isEmpty && !model.sessionsLoading {
+            if !searching && all.isEmpty && !model.sessions.isEmpty && !model.sessionsLoading {
                 Section { firstUseEmpty }
                     .listRowBackground(Color.clear)
             }
@@ -214,7 +220,7 @@ struct SessionListView: View {
             loadExpansion()
             UserDefaults.standard.removeObject(forKey: "collapsedFolders")
         }
-        .onChange(of: grouped.first?.id) { loadExpansion() }
+        .onChange(of: model.sessions.first?.id) { loadExpansion() }
         .onChange(of: expanded) { _, ids in if expansionLoaded { expandedRaw = ids.sorted().joined(separator: "\n") } }
         #if os(iOS)
         // the Mac's sidebar keeps the system's own glass: the space background is the detail column's
@@ -618,12 +624,11 @@ struct SessionListView: View {
     #if os(iOS)
     /// The sidebar list draws the disclosure chevron and makes the header toggle. Collapsed, the header shows how
     /// many conversations it holds and whether one is working. Long-press for Collapse All / Expand All.
-    private func folderHeader(_ group: FolderGroup) -> some View {
+    private func folderHeader(_ group: FolderGroup, allIDs ids: Set<String>) -> some View {
         let (title, isGeneral) = model.folderTitle(group.folder, agent: group.agent)
         let open = isExpanded(group.id)
         let runningCount = group.items.filter(\.running).count
         let unreadCount = group.items.filter { model.isUnread($0) }.count
-        let ids = Set(grouped.map(\.id))
         return HStack(spacing: 6) {
             if showsAllAgents { AgentIcon(agent: group.agent, size: 13) }
             Label(title, systemImage: isGeneral ? "tray" : "folder")
@@ -657,6 +662,7 @@ struct SessionListView: View {
         let unread = model.isUnread(s)
         return NavigationLink(value: s.id) {
             SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread)
+                .equatable()
         }
         .listRowBackground(Theme.bgRaised)
         .readStateActions(s.id, unread: unread)
@@ -790,7 +796,7 @@ private struct FolderGroup: Identifiable {
     let items: [SessionSummary]
 }
 
-struct SessionRow: View {
+struct SessionRow: View, Equatable {
     let session: SessionSummary
     var showAgent = false
     /// Text left unsent in the composer (AppModel.drafts).
@@ -805,6 +811,15 @@ struct SessionRow: View {
     #endif
     /// The row sits on the accent fill of a selected sidebar row (the Mac): ink turns white, as the system's rows do.
     @Environment(\.backgroundProminence) private var prominence
+
+    static func == (lhs: SessionRow, rhs: SessionRow) -> Bool {
+        #if os(macOS)
+        return lhs.session == rhs.session && lhs.showAgent == rhs.showAgent && lhs.draft == rhs.draft
+            && lhs.unread == rhs.unread && lhs.selected == rhs.selected && lhs.folderLabel == rhs.folderLabel
+        #else
+        return lhs.session == rhs.session && lhs.showAgent == rhs.showAgent && lhs.draft == rhs.draft && lhs.unread == rhs.unread
+        #endif
+    }
     private var onAccent: Bool { prominence == .increased }
     #if os(macOS)
     // the Mac's own sidebar draws a calm selection tint, so the inks stay as they are

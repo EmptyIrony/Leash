@@ -62,9 +62,23 @@ struct FileRef: Hashable, Identifiable {
     /// Claude Code writes attached files into its transcript as "[@name](file:///…)".
     private static let linkRegex = try! NSRegularExpression(pattern: #"\[@([^\]\n]+)\]\((file://[^)\s]+)\)"#)
 
+    private final class ExtractEntry: NSObject {
+        let text: String
+        let refs: [FileRef]
+        init(text: String, refs: [FileRef]) { self.text = text; self.refs = refs }
+    }
+
+    private static let extractCache: NSCache<NSString, ExtractEntry> = {
+        let c = NSCache<NSString, ExtractEntry>()
+        c.countLimit = 256
+        return c
+    }()
+
     /// The attachment links in a message's text, and the text without them.
     static func extractLinks(_ text: String) -> (text: String, refs: [FileRef]) {
         guard text.contains("](file://") else { return (text, []) }
+        let key = text as NSString
+        if let hit = extractCache.object(forKey: key) { return (hit.text, hit.refs) }
         let ns = text as NSString
         var refs: [FileRef] = []
         var out = ""
@@ -75,7 +89,9 @@ struct FileRef: Hashable, Identifiable {
             if let p = path(fromURI: ns.substring(with: m.range(at: 2))) { refs.append(FileRef(name: ns.substring(with: m.range(at: 1)), path: p)) }
         }
         out += ns.substring(from: cursor)
-        return (out.trimmingCharacters(in: .whitespacesAndNewlines), refs)
+        let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        extractCache.setObject(ExtractEntry(text: trimmed, refs: refs), forKey: key)
+        return (trimmed, refs)
     }
 
     var symbol: String { FileRef.symbol(for: name) }

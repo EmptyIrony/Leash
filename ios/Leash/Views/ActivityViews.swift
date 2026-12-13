@@ -39,6 +39,7 @@ struct ActivityRow: View {
 
     var body: some View {
         let checklist = group.visibleChecklist
+        let completedCount = checklist.reduce(0) { $0 + ($1.status == "completed" ? 1 : 0) }
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 if group.live {
@@ -51,7 +52,7 @@ struct ActivityRow: View {
                 }
 
                 if !checklist.isEmpty {
-                    checklistButton(checklist)
+                    checklistButton(checklist, completedCount: completedCount)
                 }
             }
 
@@ -72,13 +73,14 @@ struct ActivityRow: View {
         .animation(Motion.quick, value: hasSteps)
         .animation(Motion.quick, value: group.liveAction)
         .animation(Motion.disclose, value: checklist.isEmpty)
-        .animation(Motion.quick, value: checklist.filter { $0.status == "completed" }.count)
-        .haptic(.increase, trigger: checklist.filter { $0.status == "completed" }.count) { old, new in group.live && new > old }
+        .animation(Motion.quick, value: completedCount)
+        .haptic(.increase, trigger: completedCount) { old, new in group.live && new > old }
     }
 
     private var liveHeaderButton: some View {
         Button {
             guard canExpand else { return }
+            Haptics.selection()
             withAnimation(Motion.disclose) {
                 if expanded { store.expandedGroups.remove(group.id) } else { store.expandedGroups.insert(group.id) }
             }
@@ -170,6 +172,7 @@ struct ActivityRow: View {
 
     private var doneHeaderButton: some View {
         Button {
+            Haptics.selection()
             withAnimation(Motion.disclose) {
                 if expanded { store.expandedGroups.remove(group.id) } else { store.expandedGroups.insert(group.id) }
             }
@@ -234,11 +237,14 @@ struct ActivityRow: View {
         .buttonStyle(.pressable(scale: 1))
     }
 
-    private func checklistButton(_ checklist: [ChecklistStep]) -> some View {
-        Button { withAnimation(Motion.disclose) { store.toggleChecklist(groupID: group.id, live: group.live) } } label: {
+    private func checklistButton(_ checklist: [ChecklistStep], completedCount: Int) -> some View {
+        Button {
+            Haptics.selection()
+            withAnimation(Motion.disclose) { store.toggleChecklist(groupID: group.id, live: group.live) }
+        } label: {
             HStack(spacing: 5) {
-                RingGauge(fraction: Double(checklist.filter { $0.status == "completed" }.count) / Double(max(1, checklist.count)), size: 13, lineWidth: 1.8, tint: group.live ? Theme.accent : Theme.textTertiary)
-                Text("\(checklist.filter { $0.status == "completed" }.count)/\(checklist.count) steps")
+                RingGauge(fraction: Double(completedCount) / Double(max(1, checklist.count)), size: 13, lineWidth: 1.8, tint: group.live ? Theme.accent : Theme.textTertiary)
+                Text("\(completedCount)/\(checklist.count) steps")
                     #if os(macOS)
                     .font(Theme.MacFont.meta.monospacedDigit())
                     #else
@@ -331,6 +337,7 @@ struct SegmentRow: View {
         let line = segment.liveLine ?? segment.summary
         VStack(alignment: .leading, spacing: 6) {
             Button {
+                Haptics.selection()
                 withAnimation(Motion.disclose) {
                     if open { store.expandedGroups.remove(segment.id) } else { store.expandedGroups.insert(segment.id) }
                 }
@@ -463,6 +470,7 @@ struct StepRow: View {
     private var open: Bool { store.expandedSteps.contains(row.id) }
 
     private func toggle() {
+        Haptics.selection()
         withAnimation(Motion.disclose) {
             if open { store.expandedSteps.remove(row.id) } else { store.expandedSteps.insert(row.id) }
         }
@@ -565,10 +573,11 @@ struct StepRow: View {
         }
     }
 
-    /// Inline markdown only (bold, code, links), so the footnote title reads like the text it stands for.
+    /// Inline markdown only (bold, code, links), backed by MarkdownView's LRU cache.
     private static func inline(_ s: String) -> AttributedString {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (try? AttributedString(markdown: t, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(t)
+        guard !t.isEmpty else { return AttributedString() }
+        return MarkdownView.inline(t, size: 13)
     }
 
     @ViewBuilder private var detail: some View {
@@ -693,7 +702,10 @@ struct StatsLine: View {
     #endif
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { withAnimation(Motion.disclose) { open.toggle() } } label: {
+            Button {
+                Haptics.selection()
+                withAnimation(Motion.disclose) { open.toggle() }
+            } label: {
                 #if os(macOS)
                 // AA-contrast ink at rest, a notch darker with a hint of the details under the pointer
                 HStack(spacing: 4) {

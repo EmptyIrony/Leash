@@ -49,8 +49,11 @@ struct RootView: View {
                 )
                 .transition(reduceMotion ? .opacity : .scale(scale: 1.04).combined(with: .opacity))
             }
+
+            IOSToastOverlay()
         }
         .animation(Motion.layout, value: showBootGate)
+        .onChange(of: tab) { _, _ in Haptics.selection() }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .sheet(isPresented: $showNew) {
             NewSessionView { id in

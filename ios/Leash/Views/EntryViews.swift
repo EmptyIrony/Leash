@@ -18,8 +18,21 @@ enum UserSegment: Hashable {
             .replacingOccurrences(of: "&amp;", with: "&")
     }
 
+    private final class SegmentEntry: NSObject {
+        let segments: [UserSegment]
+        init(_ segments: [UserSegment]) { self.segments = segments }
+    }
+
+    private static let segmentCache: NSCache<NSString, SegmentEntry> = {
+        let c = NSCache<NSString, SegmentEntry>()
+        c.countLimit = 256
+        return c
+    }()
+
     static func parse(_ text: String) -> [UserSegment] {
         guard text.contains("</") else { return text.isEmpty ? [] : [.text(text)] }
+        let key = text as NSString
+        if let hit = segmentCache.object(forKey: key) { return hit.segments }
         let ns = text as NSString
         var out: [UserSegment] = []
         var cursor = 0
@@ -59,6 +72,7 @@ enum UserSegment: Hashable {
         }
         addText(ns.substring(from: cursor))
         flushPending()
+        segmentCache.setObject(SegmentEntry(out), forKey: key)
         return out
     }
 

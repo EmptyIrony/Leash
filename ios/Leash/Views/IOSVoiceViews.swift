@@ -195,6 +195,45 @@ struct IOSVoiceInPlaceField: View {
         "\(voice.liveSettledText.count)-\(voice.liveRevealedText.count)-\(voice.polishSweepTick)"
     }
 
+    /// Splits static text (already-typed prefix or locked settled prefix) into word-level tokens so
+    /// `IOSVoiceWrapLayout` lays out 10x-20x fewer views during 60Hz dictation while preserving exact line wrapping.
+    private struct StaticChunk: Identifiable {
+        let id: Int
+        let text: String
+        let isLineBreak: Bool
+    }
+
+    private static func staticChunks(_ text: String) -> [StaticChunk] {
+        var out: [StaticChunk] = []
+        var buf = ""
+        var nextID = 0
+        func flush() {
+            if !buf.isEmpty {
+                out.append(StaticChunk(id: nextID, text: buf, isLineBreak: false))
+                nextID += 1
+                buf = ""
+            }
+        }
+        for ch in text {
+            if ch == "\n" {
+                flush()
+                out.append(StaticChunk(id: nextID, text: "\n", isLineBreak: true))
+                nextID += 1
+            } else if ch == " " || ch == "\t" {
+                buf.append(ch)
+                flush()
+            } else {
+                buf.append(ch)
+                // Keep CJK / emoji runs short enough to wrap naturally without overflowing a narrow phone line
+                if buf.count >= 4, let scalar = ch.unicodeScalars.first, scalar.value > 0x2E7F {
+                    flush()
+                }
+            }
+        }
+        flush()
+        return out
+    }
+
     var body: some View {
         let prefix = voice.activeBasePrefix
         let settled = voice.liveSettledText
@@ -221,26 +260,46 @@ struct IOSVoiceInPlaceField: View {
                 let cascadeStart = voice.polishCascadeStartIndex
                 let tick = voice.polishSweepTick
                 let isScrollable = measuredHeight > maxHeight
+                // Split settled text into a static locked prefix (word-chunked) and an active tail (per-glyph animation)
+                let firstAnimatedIdx = min(settledChars.count, min(cascadeStart, changedIndices.min() ?? settledChars.count))
+                let lockedSettledStr = firstAnimatedIdx > 0 ? String(settledChars[0..<firstAnimatedIdx]) : ""
+                let prefixChunks = prefix.isEmpty ? [] : Self.staticChunks(prefix)
+                let lockedChunks = lockedSettledStr.isEmpty ? [] : Self.staticChunks(lockedSettledStr)
 
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: isScrollable) {
                         IOSVoiceWrapLayout(lineSpacing: 3) {
-                            if !prefix.isEmpty {
-                                ForEach(Array(prefix.enumerated()), id: \.offset) { _, ch in
-                                    if ch == "\n" {
+                            if !prefixChunks.isEmpty {
+                                ForEach(prefixChunks) { chunk in
+                                    if chunk.isLineBreak {
                                         Color.clear
                                             .frame(width: 0, height: 0)
                                             .layoutValue(key: IOSVoiceLineBreakKey.self, value: true)
                                     } else {
-                                        Text(verbatim: String(ch))
+                                        Text(verbatim: chunk.text)
                                             .font(font)
                                             .foregroundStyle(Theme.textPrimary)
                                     }
                                 }
                             }
 
-                            if !settledChars.isEmpty {
-                                ForEach(Array(settledChars.enumerated()), id: \.offset) { idx, ch in
+                            if !lockedChunks.isEmpty {
+                                ForEach(lockedChunks) { chunk in
+                                    if chunk.isLineBreak {
+                                        Color.clear
+                                            .frame(width: 0, height: 0)
+                                            .layoutValue(key: IOSVoiceLineBreakKey.self, value: true)
+                                    } else {
+                                        Text(verbatim: chunk.text)
+                                            .font(font)
+                                            .foregroundStyle(Theme.textPrimary)
+                                    }
+                                }
+                            }
+
+                            if firstAnimatedIdx < settledChars.count {
+                                ForEach(firstAnimatedIdx..<settledChars.count, id: \.self) { idx in
+                                    let ch = settledChars[idx]
                                     if ch == "\n" {
                                         Color.clear
                                             .frame(width: 0, height: 0)

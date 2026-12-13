@@ -1,9 +1,7 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
-#if os(macOS)
 import ImageIO
-#endif
 
 struct ChatView: View {
     @Environment(AppModel.self) private var model
@@ -26,8 +24,10 @@ struct ChatView: View {
     #endif
     #if os(iOS)
     @State private var teamHandOver: IOSTeamHandoverMode?
-    @State private var showVoiceKeyAlert = false
-    @State private var showVoiceSettings = false
+    @State private var iosComposer = IOSComposerState()
+    @AppStorage("iosNativeTranscript") private var iosNativeTranscript = true
+    @State private var iosScrollTick = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
 
     @State private var draft = ""
@@ -93,8 +93,12 @@ struct ChatView: View {
 
     // Split into small pieces so the type checker stays fast.
     var body: some View {
+        #if os(macOS)
         lifecycle(folderActions(chrome(scrollArea)))
             .composerKeys(focused: composerFocused && composerEnabled, pastes: !isShell && !isBtw) { takePasted($0) }
+        #else
+        lifecycle(folderActions(chrome(scrollArea)))
+        #endif
     }
 
     /// Unified rows inside the lazy transcript stack so programmatic scrolls always resolve a `ForEach` element ID
@@ -148,9 +152,68 @@ struct ChatView: View {
         #if os(macOS)
         if macNativeTranscript { macScrollArea } else { swiftUIScrollArea }
         #else
-        swiftUIScrollArea
+        if iosNativeTranscript { iosScrollArea } else { swiftUIScrollArea }
         #endif
     }
+
+    #if os(iOS)
+    /// High-performance 120Hz native UITableView transcript for iPhone: cell recycling, cached heights,
+    /// bottom-out priming, and critically-damped CADisplayLink follow without LazyVStack jitter.
+    private var iosScrollArea: some View {
+        let rows = transcriptRows()
+        let layoutVer = dynamicTypeSize.hashValue
+        var hasher = Hasher()
+        hasher.combine(store.structureVersion)
+        hasher.combine(store.running)
+        hasher.combine(store.loading)
+        hasher.combine(store.lastStopReason)
+        hasher.combine(store.loadError)
+        hasher.combine(store.lockedBy)
+        hasher.combine(store.pendingEcho?.id)
+        hasher.combine(store.expandedGroups)
+        hasher.combine(sendingSlow)
+        hasher.combine(!permissionRequests.isEmpty)
+        hasher.combine(model.isConnected)
+        hasher.combine(layoutVer)
+        let rawHash = hasher.finalize()
+        let contentVer = rawHash == 0 ? 1 : rawHash
+        let lastIndex = rows.count - 1
+        return GeometryReader { geo in
+            IOSTranscriptList(
+                ids: rows.map { AnyHashable($0.id) },
+                content: { i in AnyView(iosRow(rows[i], isLast: i == lastIndex)) },
+                pinned: $pinned,
+                scrollToEndTick: iosScrollTick,
+                layoutVersion: layoutVer,
+                contentVersion: contentVer,
+                conversation: AnyHashable(store.sessionId),
+                insets: EdgeInsets(top: geo.safeAreaInsets.top + 8, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0)
+            )
+            .ignoresSafeArea(.container, edges: .vertical)
+        }
+        .overlay {
+            if rows.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) { transcriptPlaceholder }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+        }
+        .environment(\.embedAgent, store.agent)
+        .environment(\.transcriptSession, store.sessionId)
+        .overlay(alignment: .bottomTrailing) { jumpButton }
+        .safeAreaBar(edge: .bottom, spacing: 0) { bottomControls }
+    }
+
+    private func iosRow(_ row: TranscriptRow, isLast: Bool) -> some View {
+        transcriptRow(row)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, isLast ? 16 : 12)
+    }
+    #endif
 
     #if os(macOS)
     /// The transcript on the Mac: an NSTableView (MacTranscriptList) hosting the same row views, so every row has its
@@ -374,16 +437,6 @@ struct ChatView: View {
                     pinned = true
                 }
             }
-            #if DEBUG
-            // TEMP scroll diagnostics: raw geometry every change ([scrolldbg] in the console)
-            .onScrollGeometryChange(for: [CGFloat].self) { g in
-                [g.contentOffset.y, g.contentSize.height, g.containerSize.height, g.contentInsets.top, g.contentInsets.bottom]
-            } action: { _, v in
-                ScrollDebug.log("geo off=\(v[0]) content=\(v[1]) container=\(v[2]) insetTop=\(v[3]) insetBottom=\(v[4]) end=\(v[0] + v[3] + v[2] - v[1])")
-            }
-            .onChange(of: pinned) { _, p in ScrollDebug.log("pinned=\(p)") }
-            .onChange(of: initialPositioned) { _, p in ScrollDebug.log("initialPositioned=\(p)") }
-            #endif
             // floats over the transcript rather than sitting in the bar: in the bar it would raise the bottom inset
             // as it appears, moving the end out of reach of `atEnd` and keeping itself on screen at the bottom
             #if os(macOS)
@@ -413,7 +466,21 @@ struct ChatView: View {
                     .frame(height: 32)
                     .contentShape(Capsule())
                     #else
-                    Image(systemName: "arrow.down").font(.callout.weight(.semibold)).frame(width: 36, height: 36)
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "arrow.down")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                            .frame(width: 40, height: 40)
+                        if store.running {
+                            Circle()
+                                .fill(Theme.running)
+                                .frame(width: 8, height: 8)
+                                .overlay(Circle().stroke(Theme.bgBase, lineWidth: 1.5))
+                                .offset(x: -5, y: 5)
+                                .transition(Motion.pop)
+                        }
+                    }
+                    .contentShape(Circle())
                     #endif
                 }
                 .buttonStyle(.plain)
@@ -450,6 +517,9 @@ struct ChatView: View {
     }
 
     private func jumpToBottom() {
+        #if os(iOS)
+        Haptics.impact(.light, intensity: 0.7)
+        #endif
         pinned = true
         initialPositioned = true
         scrollToBottom(animated: true)
@@ -467,6 +537,12 @@ struct ChatView: View {
         if macNativeTranscript {
             pinned = true
             macScrollTick += 1
+            return
+        }
+        #else
+        if iosNativeTranscript {
+            pinned = true
+            iosScrollTick += 1
             return
         }
         #endif
@@ -574,17 +650,6 @@ struct ChatView: View {
             .alert("Couldn't show it on the computer", isPresented: showCliError, presenting: cliError) { _ in
                 Button("OK", role: .cancel) {}
             } message: { Text($0) }
-            #if os(iOS)
-            .alert("需要 Google AI Studio API Key", isPresented: $showVoiceKeyAlert) {
-                Button("前往设置") { showVoiceSettings = true }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("在设置中填写 Google AI Studio API Key 即可使用实时语音转写。")
-            }
-            .sheet(isPresented: $showVoiceSettings) {
-                IOSVoiceSettingsSheet()
-            }
-            #endif
     }
 
     @ViewBuilder private var startingCapsule: some View {
@@ -626,6 +691,7 @@ struct ChatView: View {
             // on open and after each turn: a first turn here is what creates the transcript
             .task(id: "\(store.sessionId) \(store.running)") { if !store.running { await model.refreshCliListing(store) } }
             .onChange(of: store.sessionId) { old, _ in switchConversation(from: old) }
+            #if os(macOS)
             .onChange(of: pickerItems) { _, items in loadPicked(items) }
             .onChange(of: store.unsentDraft) { _, t in
                 // a queued message taken back goes in front of whatever is being typed
@@ -634,18 +700,25 @@ struct ChatView: View {
             .onChange(of: store.unsentImages) { _, imgs in
                 if let imgs, !imgs.isEmpty { images.insert(contentsOf: imgs, at: 0); store.unsentImages = nil }
             }
+            #endif
         return base
             .haptic(.impact(weight: .light), trigger: sendTick)                                   // message leaves
             .haptic(.impact(flexibility: .rigid, intensity: 0.9), trigger: stopTick)              // hard stop
             .haptic(.warning, trigger: pendingHere.count) { old, new in new > old }               // agent needs you
             .haptic(.success, trigger: store.running) { was, now in was && !now && turnWasLong }  // long task done
+            #if os(macOS)
             .haptic(.selection, trigger: images.count + files.count) { old, new in new > old }     // photo / file attached
+            #endif
             // a pushed subagent transcript keeps the conversation attached and on screen (AppModel.watch)
             // what was typed stays with the conversation: left (Back, a Bark tap, the Live Activity) or the app
             // put away, also across launches
             .onAppear {
                 model.watch(store)
+                #if os(macOS)
                 if draft.isEmpty, let d = model.drafts[store.sessionId] { draft = d }
+                #else
+                if iosComposer.draft.isEmpty, let d = model.drafts[store.sessionId] { iosComposer.draft = d }
+                #endif
             }
             .onDisappear {
                 #if os(macOS)
@@ -656,7 +729,11 @@ struct ChatView: View {
                 model.unwatch(store)
                 // the undo window may end while no chat is on screen to see it: no shake-to-undo outlives this view
                 undoManager?.removeAllActions(withTarget: store)
+                #if os(macOS)
                 model.setDraft(draft, for: store.sessionId)
+                #else
+                model.setDraft(iosComposer.draft, for: store.sessionId)
+                #endif
             }
             #if os(macOS)
             .onChange(of: voiceToggleTick) { _, _ in
@@ -671,12 +748,16 @@ struct ChatView: View {
                 if phase != .active {
                     #if os(iOS)
                     if IOSVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") { IOSVoiceInput.shared.stop() }
-                    #endif
+                    model.setDraft(iosComposer.draft, for: store.sessionId)
+                    #else
                     model.setDraft(draft, for: store.sessionId)
+                    #endif
                 }
             }
+            #if os(macOS)
             // sent (or cleared): a crash after that mustn't bring it back
             .onChange(of: draft.isEmpty) { _, empty in if empty { model.setDraft("", for: store.sessionId) } }
+            #endif
     }
 
     /// Another conversation in this same view (the Mac keeps one chat view as the sidebar selection moves, so a switch
@@ -689,10 +770,15 @@ struct ChatView: View {
         if IOSVoiceInput.shared.isRecording(for: "chat.\(old)") { IOSVoiceInput.shared.stop() }
         #endif
         if let prev = model.existingStore(old) {
+            #if os(macOS)
             model.setDraft(draft, for: old)
+            #else
+            model.setDraft(iosComposer.draft, for: old)
+            #endif
             undoManager?.removeAllActions(withTarget: prev)
             model.unwatch(prev)
         }
+        #if os(macOS)
         draft = model.drafts[store.sessionId] ?? ""
         images = []
         files = []
@@ -701,6 +787,9 @@ struct ChatView: View {
         showPhotoPicker = false
         uploading = false
         uploadError = nil
+        #else
+        iosComposer.reset(draft: model.drafts[store.sessionId] ?? "")
+        #endif
         pinned = true
         userScrolling = false
         lastAtEnd = true
@@ -976,8 +1065,8 @@ struct ChatView: View {
     private var trayVisible: Bool { !permissionRequests.isEmpty || !questionRequests.isEmpty }
 
     @ViewBuilder private var bottomControls: some View {
-        let commands = paletteMatches
         #if os(macOS)
+        let commands = paletteMatches
         macDock(commands)
             // the queue moved on (a turn ended or started, the queue went out): what was removed stays removed
             .onChange(of: store.running) { _, _ in store.forgetRemovedQueued() }
@@ -986,76 +1075,19 @@ struct ChatView: View {
                 if r == nil { undoManager?.removeAllActions(withTarget: store) }
             }
         #else
-        GlassEffectContainer(spacing: 8) {
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let req = permissionRequests.first {
-                        ApprovalTray(request: req, index: 1, total: permissionRequests.count, openFile: { fileToOpen = $0 })
-                            .glassEffectID("tray", in: glassNS)
-                            .glassEffectTransition(.materialize)
-                            .transition(Motion.tray)
-                    } else if let req = questionRequests.first {
-                        QuestionTray(request: req, index: 1, total: questionRequests.count)
-                            .glassEffectID("tray", in: glassNS)
-                            .glassEffectTransition(.materialize)
-                            .transition(Motion.tray)
-                    }
-                    let agents = store.runningSubagents
-                    if !agents.isEmpty {
-                        SubagentsTray(agents: agents, rootSessionId: store.sessionId, collapsed: trayVisible)
-                            .glassEffectID("subagents", in: glassNS)
-                            .glassEffectTransition(.materialize)
-                            .transition(Motion.tray)
-                    }
-                    if let side = store.sideQuestions.first {
-                        SideQuestionTray(item: side, index: 1, total: store.sideQuestions.count, collapsed: trayVisible,
-                                         close: { withAnimation(Motion.layout) { model.closeSideQuestion(store, side.id) }; Haptics.selection() })
-                            .environment(\.embedAgent, store.agent)
-                            .environment(\.transcriptSession, store.sessionId)
-                            .id(side.id)
-                            .glassEffectID("btw", in: glassNS)
-                            .glassEffectTransition(.materialize)
-                            .transition(Motion.tray)
-                    }
-                    if !store.queued.isEmpty || store.removedQueued != nil {
-                        QueueTray(items: store.queued, running: store.running, canSteer: model.steers(store.agent), collapsed: trayVisible, enabled: composerEnabled,
-                                  removed: store.removedQueued,
-                                  edit: { model.unqueue(store, $0); composerFocused = true; Haptics.selection() },
-                                  delete: removeQueued,
-                                  sendNow: sendQueuedNow,
-                                  undo: { model.undoRemoveQueued(store); Haptics.selection() })
-                            .glassEffectID("queue", in: glassNS)
-                            .glassEffectTransition(.materialize)
-                            .transition(Motion.tray)
-                    }
-                    if !commands.isEmpty {
-                        CommandPalette(items: commands, compact: trayVisible || !store.queued.isEmpty || !store.sideQuestions.isEmpty,
-                                       pick: pickCommand)
-                            .glassEffectID("commands", in: glassNS)
-                            .glassEffectTransition(.materialize)
-                            .transition(Motion.tray)
-                    }
-                    slab
-                }
-                .padding(.horizontal, 12)
-                if !trayVisible { chipRow.transition(Motion.tray) }
-            }
-            .padding(.bottom, 10)
-            .padding(.top, 10)
-            .animation(Motion.layout, value: permissionRequests.first?.key)
-            .animation(Motion.layout, value: questionRequests.first?.key)
-            .animation(Motion.layout, value: store.queued)
-            .animation(Motion.layout, value: store.sideQuestions.map(\.id))
-            .animation(Motion.layout, value: store.runningSubagents.isEmpty)
-            .animation(Motion.layout, value: commands.isEmpty)
-            .animation(Motion.disclose, value: store.removedQueued)
-        }
-        // the queue moved on (a turn ended or started, the queue went out): what was removed stays removed
-        .onChange(of: store.running) { _, _ in store.forgetRemovedQueued() }
-        .onChange(of: store.turnStartedAt) { _, _ in store.forgetRemovedQueued() }
-        .onChange(of: store.removedQueued) { _, r in
-            if r == nil { undoManager?.removeAllActions(withTarget: store) }
-        }
+        IOSChatDock(
+            store: store,
+            composer: iosComposer,
+            quotaNS: quotaNS,
+            openFile: { fileToOpen = $0 },
+            onShowQuota: { showQuota = true },
+            onPickMode: pickMode,
+            onSent: {
+                pinned = true
+                scrollToBottom(animated: true)
+            },
+            onStopped: {}
+        )
         #endif
     }
 
@@ -1842,7 +1874,7 @@ struct ChatView: View {
                             clearComposerError()
                         },
                         onError: { store.composerError = $0 },
-                        onMissingApiKey: { showVoiceKeyAlert = true }
+                        onMissingApiKey: {}
                     )
                 }
                 #endif
@@ -2535,10 +2567,25 @@ struct ChatView: View {
             Divider()
             Button { showFiles = true } label: { Label("Browse Files", systemImage: "folder") }
                 .disabled(store.cwd == nil || !model.isConnected)
+            #if os(macOS)
             Button { draft = "!" + draft; composerFocused = true } label: { Label("Run Shell Command", systemImage: "terminal") }
                 .disabled(isShell || isBtw || !composerEnabled)
+            #else
+            Button {
+                Haptics.selection()
+                if !iosComposer.draft.hasPrefix("!") { iosComposer.draft = "!" + iosComposer.draft }
+                iosComposer.focusTick += 1
+            } label: { Label("Run Shell Command", systemImage: "terminal") }
+                .disabled(!composerEnabled)
+            #endif
             if let cwd = store.cwd {
-                Button { Platform.copy(cwd); Haptics.selection() } label: { Label("Copy Folder Path", systemImage: "doc.on.doc") }
+                Button {
+                    Platform.copy(cwd)
+                    Haptics.impact(.light, intensity: 0.65)
+                    #if os(iOS)
+                    IOSToastCenter.shared.show(String(localized: "Copied path"), systemImage: "doc.on.doc")
+                    #endif
+                } label: { Label("Copy Folder Path", systemImage: "doc.on.doc") }
             }
             if model.hasCliList(store.agent) {
                 Button(action: showInCli) {
@@ -2770,17 +2817,9 @@ fileprivate extension View {
 struct IdentifiedPath: Identifiable { let path: String; var id: String { path } }
 
 enum ImageTools {
-    /// Downscale to max 1600px and re-encode as JPEG so prompts stay small.
-    static func jpeg(_ data: Data, maxSide: CGFloat = 1600) -> Data? {
-        #if os(iOS)
-        guard let img = UIImage(data: data) else { return nil }
-        let scale = min(1, maxSide / max(img.size.width, img.size.height))
-        let size = CGSize(width: img.size.width * scale, height: img.size.height * scale)
-        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
-        let out = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
-        return out.jpegData(compressionQuality: 0.8)
-        #else
-        // ImageIO: a thumbnail is never larger than its source, and the transform applies the EXIF orientation
+    /// Downscale to max 1600px via streaming ImageIO and re-encode as JPEG so 48MP photos never expand full
+    /// uncompressed bitmaps into RAM on iPhone or Mac.
+    nonisolated static func jpeg(_ data: Data, maxSide: CGFloat = 1600) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -2792,8 +2831,22 @@ enum ImageTools {
         guard let destination = CGImageDestinationCreateWithData(out as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         return CGImageDestinationFinalize(destination) ? out as Data : nil
-        #endif
     }
+
+    #if os(iOS)
+    /// Decodes a compact pre-scaled UIImage thumbnail off the main thread for composer strips.
+    nonisolated static func thumbnail(_ data: Data, maxSide: Int = 168) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxSide,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+    #endif
 }
 
 /// TEMP scroll diagnostics; prints only in Debug builds.

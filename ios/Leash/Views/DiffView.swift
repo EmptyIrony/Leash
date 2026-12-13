@@ -5,27 +5,109 @@ enum DiffLine: Hashable {
 }
 
 enum LineDiff {
+    private final class CacheKey: NSObject {
+        let old: String
+        let new: String
+        let precomputedHash: Int
+        init(old: String, new: String) {
+            self.old = old
+            self.new = new
+            var h = Hasher()
+            h.combine(old)
+            h.combine(new)
+            self.precomputedHash = h.finalize()
+        }
+        override var hash: Int { precomputedHash }
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? CacheKey else { return false }
+            return precomputedHash == other.precomputedHash && old == other.old && new == other.new
+        }
+    }
+
+    private final class CacheEntry: NSObject {
+        let full: [DiffLine]
+        let hunks: [DiffLine]
+        let add: Int
+        let del: Int
+        init(full: [DiffLine], hunks: [DiffLine], add: Int, del: Int) {
+            self.full = full
+            self.hunks = hunks
+            self.add = add
+            self.del = del
+        }
+    }
+
+    private static let cache: NSCache<CacheKey, CacheEntry> = {
+        let c = NSCache<CacheKey, CacheEntry>()
+        c.countLimit = 256
+        return c
+    }()
+
+    static func cached(old: String?, new: String) -> (full: [DiffLine], hunks: [DiffLine], stats: (add: Int, del: Int)) {
+        let oldStr = old ?? ""
+        let key = CacheKey(old: oldStr, new: new)
+        if let hit = cache.object(forKey: key) {
+            return (hit.full, hit.hunks, (hit.add, hit.del))
+        }
+        let full = computeUncached(old: oldStr, new: new)
+        let hunkLines = hunks(full)
+        let st = stats(full)
+        cache.setObject(CacheEntry(full: full, hunks: hunkLines, add: st.add, del: st.del), forKey: key)
+        return (full, hunkLines, st)
+    }
+
     static func compute(old: String?, new: String) -> [DiffLine] {
-        let a = (old ?? "").isEmpty ? [] : (old ?? "").components(separatedBy: "\n")
+        cached(old: old, new: new).full
+    }
+
+    private static func computeUncached(old: String, new: String) -> [DiffLine] {
+        let a = old.isEmpty ? [] : old.components(separatedBy: "\n")
         let b = new.components(separatedBy: "\n")
         if a.isEmpty { return b.map { .add($0) } }
-        if a.count * b.count > 4_000_000 { return a.map { .del($0) } + b.map { .add($0) } }
-        let diff = b.difference(from: a)
-        var removed = Set<Int>(), inserted = Set<Int>()
-        for c in diff {
-            switch c {
-            case .remove(let o, _, _): removed.insert(o)
-            case .insert(let o, _, _): inserted.insert(o)
+        if a == b { return a.map { .same($0) } }
+
+        // Trim common prefix and suffix lines first: turns a small edit in a 2,000-line file from O(N^2) into O(1).
+        var prefix = 0
+        let minLen = min(a.count, b.count)
+        while prefix < minLen && a[prefix] == b[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < (minLen - prefix) && a[a.count - 1 - suffix] == b[b.count - 1 - suffix] { suffix += 1 }
+
+        let midA = Array(a[prefix..<(a.count - suffix)])
+        let midB = Array(b[prefix..<(b.count - suffix)])
+
+        var out: [DiffLine] = []
+        out.reserveCapacity(max(a.count, b.count) + 8)
+        for idx in 0..<prefix { out.append(.same(a[idx])) }
+
+        if midA.isEmpty {
+            for line in midB { out.append(.add(line)) }
+        } else if midB.isEmpty {
+            for line in midA { out.append(.del(line)) }
+        } else if midA.count * midB.count > 4_000_000 {
+            for line in midA { out.append(.del(line)) }
+            for line in midB { out.append(.add(line)) }
+        } else {
+            let diff = midB.difference(from: midA)
+            var removed = Set<Int>(), inserted = Set<Int>()
+            for c in diff {
+                switch c {
+                case .remove(let o, _, _): removed.insert(o)
+                case .insert(let o, _, _): inserted.insert(o)
+                }
+            }
+            var i = 0, j = 0
+            while i < midA.count || j < midB.count {
+                if i < midA.count && removed.contains(i) { out.append(.del(midA[i])); i += 1 }
+                else if j < midB.count && inserted.contains(j) { out.append(.add(midB[j])); j += 1 }
+                else if i < midA.count && j < midB.count { out.append(.same(midA[i])); i += 1; j += 1 }
+                else if i < midA.count { out.append(.del(midA[i])); i += 1 }
+                else { out.append(.add(midB[j])); j += 1 }
             }
         }
-        var out: [DiffLine] = []
-        var i = 0, j = 0
-        while i < a.count || j < b.count {
-            if i < a.count && removed.contains(i) { out.append(.del(a[i])); i += 1 }
-            else if j < b.count && inserted.contains(j) { out.append(.add(b[j])); j += 1 }
-            else if i < a.count && j < b.count { out.append(.same(a[i])); i += 1; j += 1 }
-            else if i < a.count { out.append(.del(a[i])); i += 1 }
-            else { out.append(.add(b[j])); j += 1 }
+
+        if suffix > 0 {
+            for idx in (a.count - suffix)..<a.count { out.append(.same(a[idx])) }
         }
         return out
     }
@@ -65,9 +147,10 @@ struct DiffView: View {
     @State private var showAll = false
 
     var body: some View {
-        let full = LineDiff.compute(old: old, new: new)
-        let lines = showAll ? full : LineDiff.hunks(full)
-        let s = LineDiff.stats(full)
+        let computed = LineDiff.cached(old: old, new: new)
+        let full = computed.full
+        let lines = showAll ? full : computed.hunks
+        let s = computed.stats
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Button { openFile?(path) } label: {

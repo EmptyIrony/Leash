@@ -87,6 +87,7 @@ struct IOSTeamHomeView: View {
             }
             .onAppear { team.appeared() }
             .onDisappear { team.disappeared() }
+            .onChange(of: segment) { _, _ in Haptics.selection() }
             .animation(Motion.layout, value: segment)
             .animation(Motion.layout, value: filterAgent)
             .animation(Motion.layout, value: undo)
@@ -382,6 +383,7 @@ struct IOSTeamHomeView: View {
 
     private func needsYouHeader(_ b: TeamBoard) -> some View {
         Button {
+            Haptics.selection()
             withAnimation(Motion.disclose) { needsYouCollapsed.toggle() }
         } label: {
             HStack(spacing: 8) {

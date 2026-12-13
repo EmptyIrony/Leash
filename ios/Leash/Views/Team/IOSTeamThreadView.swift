@@ -21,34 +21,12 @@ struct IOSTeamThreadView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @State private var mode: ContentMode = .timeline
-    @State private var draft = ""
-    @FocusState private var composerFocused: Bool
-    /// Non-nil while the composer is in Hand-Over mode.
-    @State private var handOverTarget: String?
-    @State private var handOverFolder = ""
-    @State private var handOverNeedsFolder = false
-    @State private var handOverBusy = false
-    @State private var handOverError: String?
-    @State private var browsingFolder = false
+    @State private var composer = IOSTeamComposerState()
     @State private var sheet: IOSTeamHandoverMode?
     @State private var confirmDone = false
     @State private var actionError: String?
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var pinned = true
-    /// What goes with the next message or hand-over: pictures (JPEG) and picked files (uploaded when it goes).
-    @State private var images: [Data] = []
-    @State private var files: [PendingFile] = []
-    @State private var uploading = false
-    /// Files already stored on an agent's computer ("agent|file id"): a hand-over retried after the folder question
-    /// doesn't upload them again.
-    @State private var uploaded: [String: JSON] = [:]
-    @State private var composerError: String?
-    @State private var pickerItems: [PhotosPickerItem] = []
-    @State private var showPhotoPicker = false
-    @State private var showFileImporter = false
-    @State private var showVoiceKeyAlert = false
-    @State private var showVoiceSettings = false
-    @Namespace private var glassNS
     private var team: TeamModel { .shared }
     private var voiceOwner: String { "team.\(threadID)" }
 
@@ -63,14 +41,6 @@ struct IOSTeamThreadView: View {
                     .inlineNavigationTitle()
                     .toolbar { toolbar(t, b) }
                     .sheet(item: $sheet) { m in IOSTeamHandoverSheet(mode: m) }
-                    .sheet(isPresented: $browsingFolder) {
-                        NavigationStack {
-                            FolderBrowser(path: nil, agent: handOverTarget ?? "", pick: { handOverFolder = $0; browsingFolder = false },
-                                          actionTitle: "Use This Folder", actionIcon: "checkmark.circle.fill")
-                                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { browsingFolder = false } } }
-                        }
-                        .presentationDetents([.medium, .large])
-                    }
                     .confirmationDialog(Text("\(b.name(t.holder)) is still working on it"), isPresented: $confirmDone, titleVisibility: .visible) {
                         Button("Mark as Done Anyway") { act { try await team.markDone(t.id) } }
                         Button("Cancel", role: .cancel) {}
@@ -100,16 +70,6 @@ struct IOSTeamThreadView: View {
             if phase != .active && IOSVoiceInput.shared.isRecording(for: voiceOwner) {
                 IOSVoiceInput.shared.stop()
             }
-        }
-        .onChange(of: pickerItems) { _, items in loadPicked(items) }
-        .alert("需要 Google AI Studio API Key", isPresented: $showVoiceKeyAlert) {
-            Button("前往设置") { showVoiceSettings = true }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("在设置中填写 Google AI Studio API Key 即可使用实时语音转写。")
-        }
-        .sheet(isPresented: $showVoiceSettings) {
-            IOSVoiceSettingsSheet()
         }
     }
 
@@ -299,8 +259,21 @@ struct IOSTeamThreadView: View {
                 // files in the timeline open from the holder's computer, relative paths from its conversation's folder
                 .environment(\.embedAgent, t.holder ?? t.usual ?? "agy")
                 .environment(\.transcriptSession, t.holder.flatMap { t.sessions[$0] })
-                .overlay(alignment: .bottomTrailing) { jumpButton }
-                .safeAreaBar(edge: .bottom, spacing: 0) { dock(t, b) }
+                .overlay(alignment: .bottomTrailing) { jumpButton(running: t.running) }
+                .safeAreaBar(edge: .bottom, spacing: 0) {
+                    IOSTeamThreadDock(
+                        thread: t,
+                        board: b,
+                        voiceOwner: voiceOwner,
+                        composer: composer,
+                        actionError: $actionError,
+                        onOpenSessionMode: { agent, sid in
+                            withAnimation(Motion.quick) { mode = .session(agent: agent, sessionId: sid) }
+                        },
+                        onReopen: { act { try await team.reopen(t.id); Haptics.selection() } },
+                        onSent: { pinned = true }
+                    )
+                }
         case .session(_, let sid):
             ChatView(store: model.store(for: sid), openSession: openSession, embedded: true)
                 .id(sid)
@@ -368,18 +341,28 @@ struct IOSTeamThreadView: View {
         }
     }
 
-    private var jumpButton: some View {
+    private func jumpButton(running: Bool) -> some View {
         ZStack {
             if !pinned {
                 Button {
+                    Haptics.impact(.light, intensity: 0.7)
                     withAnimation(Motion.layout) { position.scrollTo(edge: .bottom) }
                 } label: {
-                    Image(systemName: "arrow.down")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                        .frame(width: 36, height: 36)
-                        .padding(4)
-                        .contentShape(Circle())
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "arrow.down")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                            .frame(width: 40, height: 40)
+                        if running {
+                            Circle()
+                                .fill(Theme.running)
+                                .frame(width: 8, height: 8)
+                                .overlay(Circle().stroke(Theme.bgBase, lineWidth: 1.5))
+                                .offset(x: -5, y: 5)
+                                .transition(Motion.pop)
+                        }
+                    }
+                    .contentShape(Circle())
                 }
                 .buttonStyle(.pressable)
                 .glassEffect(.regular.interactive(), in: .circle)
@@ -578,11 +561,80 @@ struct IOSTeamThreadView: View {
         }
     }
 
-    // MARK: Dock
+    private func beginHandOver(to agent: String, _ t: TeamThread, _ b: TeamBoard) {
+        Haptics.selection()
+        withAnimation(Motion.layout) {
+            mode = .timeline
+            composer.handOverTarget = agent
+            composer.handOverNeedsFolder = false
+            composer.handOverError = nil
+            composer.handOverFolder = b.member(agent)?.home ?? ""
+            if composer.draft.isEmpty, let ask = t.ask { composer.draft = ask }
+        }
+        composer.focusTick += 1
+    }
 
-    private func dock(_ t: TeamThread, _ b: TeamBoard) -> some View {
+    /// Runs an action on the bridge; a refusal stays above the composer (or the done bar) until dismissed.
+    private func act(_ work: @escaping () async throws -> Void) {
+        actionError = nil
+        Task {
+            do { try await work() } catch { withAnimation(Motion.layout) { actionError = error.localizedDescription }; Haptics.error() }
+        }
+    }
+}
+
+/// Isolated composer & handover state for `IOSTeamThreadView` so typing and 60Hz voice meters never re-render the timeline.
+@Observable
+@MainActor
+private final class IOSTeamComposerState {
+    var draft = ""
+    var handOverTarget: String?
+    var handOverFolder = ""
+    var handOverNeedsFolder = false
+    var handOverBusy = false
+    var handOverError: String?
+    var images: [IOSDraftImage] = []
+    var files: [PendingFile] = []
+    var uploading = false
+    var uploaded: [String: JSON] = [:]
+    var composerError: String?
+    var focusTick = 0
+}
+
+private struct IOSTeamThreadDock: View {
+    @Environment(AppModel.self) private var model
+    let thread: TeamThread
+    let board: TeamBoard
+    let voiceOwner: String
+    let composer: IOSTeamComposerState
+    @Binding var actionError: String?
+    let onOpenSessionMode: (String, String) -> Void
+    let onReopen: () -> Void
+    let onSent: () -> Void
+
+    @FocusState private var composerFocused: Bool
+    @Namespace private var glassNS
+    @State private var browsingFolder = false
+    @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var showPhotoPicker = false
+    @State private var showFileImporter = false
+    @State private var showVoiceKeyAlert = false
+    @State private var showVoiceSettings = false
+    private var team: TeamModel { .shared }
+
+    private var draftBinding: Binding<String> {
+        Binding(get: { composer.draft }, set: { composer.draft = $0 })
+    }
+
+    private var folderBinding: Binding<String> {
+        Binding(get: { composer.handOverFolder }, set: { composer.handOverFolder = $0 })
+    }
+
+    var body: some View {
+        let t = thread
+        let b = board
         let prompts = b.prompts.filter { $0.thread == t.id }
-        return GlassEffectContainer(spacing: 8) {
+        GlassEffectContainer(spacing: 8) {
             VStack(spacing: 8) {
                 if t.approval != nil {
                     IOSTeamApprovalCard(thread: t, board: b, docked: true)
@@ -592,7 +644,7 @@ struct IOSTeamThreadView: View {
                 }
                 ForEach(prompts) { p in
                     IOSTeamPromptCard(prompt: p, board: b, open: {
-                        if let sid = p.sessionId { withAnimation(Motion.quick) { mode = .session(agent: p.agent, sessionId: sid) } }
+                        if let sid = p.sessionId { onOpenSessionMode(p.agent, sid) }
                     }, docked: true)
                     .glassEffectID("prompt." + p.id, in: glassNS)
                     .glassEffectTransition(.materialize)
@@ -608,7 +660,7 @@ struct IOSTeamThreadView: View {
                     mergedBar(t)
                         .glassEffectID("merged", in: glassNS)
                 } else {
-                    if let to = handOverTarget, let target = b.member(to) {
+                    if let to = composer.handOverTarget, let target = b.member(to) {
                         handOverTray(t, b, target: target)
                             .glassEffectID("handover", in: glassNS)
                             .glassEffectTransition(.materialize)
@@ -623,12 +675,30 @@ struct IOSTeamThreadView: View {
         .padding(.bottom, 8)
         .animation(Motion.layout, value: prompts.count)
         .animation(Motion.layout, value: t.approval)
-        .animation(Motion.layout, value: handOverTarget)
+        .animation(Motion.layout, value: composer.handOverTarget)
         .animation(Motion.layout, value: t.merged)
         .animation(Motion.layout, value: actionError)
+        .onChange(of: composer.focusTick) { _, _ in composerFocused = true }
+        .onChange(of: pickerItems) { _, items in loadPicked(items) }
+        .sheet(isPresented: $browsingFolder) {
+            NavigationStack {
+                FolderBrowser(path: nil, agent: composer.handOverTarget ?? "", pick: { composer.handOverFolder = $0; browsingFolder = false },
+                              actionTitle: "Use This Folder", actionIcon: "checkmark.circle.fill")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { browsingFolder = false } } }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .alert("需要 Google AI Studio API Key", isPresented: $showVoiceKeyAlert) {
+            Button("前往设置") { showVoiceSettings = true }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("在设置中填写 Google AI Studio API Key 即可使用实时语音转写。")
+        }
+        .sheet(isPresented: $showVoiceSettings) {
+            IOSVoiceSettingsSheet()
+        }
     }
 
-    /// An action from the ⋯ menu or a row that the bridge refused, kept above the composer until dismissed.
     private func actionErrorTray(_ message: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger)
@@ -652,7 +722,7 @@ struct IOSTeamThreadView: View {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.success)
             Text("Marked as done").font(.subheadline.weight(.medium)).foregroundStyle(Theme.textPrimary)
             Spacer(minLength: 4)
-            Button("Reopen") { act { try await team.reopen(t.id); Haptics.selection() } }
+            Button("Reopen", action: onReopen)
                 .buttonStyle(.glassProminent)
         }
         .padding(.leading, 16).padding(.trailing, 8)
@@ -660,8 +730,6 @@ struct IOSTeamThreadView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: Theme.Radius.composer))
     }
 
-    /// The hand-over being set up: who gets it (switchable), what happens, and the folder on another computer when
-    /// the bridge asks for one.
     private func handOverTray(_ t: TeamThread, _ b: TeamBoard, target: TeamMember) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -708,10 +776,10 @@ struct IOSTeamThreadView: View {
             .foregroundStyle(Theme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
 
-            if handOverNeedsFolder {
+            if composer.handOverNeedsFolder {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        TextField("Folder", text: $handOverFolder, prompt: Text("Folder on \(target.name)’s computer"))
+                        TextField("Folder", text: folderBinding, prompt: Text("Folder on \(target.name)’s computer"))
                             .font(.footnote.monospaced())
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -730,7 +798,7 @@ struct IOSTeamThreadView: View {
                 }
                 .transition(Motion.reveal)
             }
-            if let err = handOverError {
+            if let err = composer.handOverError {
                 Label(err, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(Theme.danger)
@@ -739,8 +807,8 @@ struct IOSTeamThreadView: View {
         }
         .padding(14)
         .iosTeamDockedTray(tint: Theme.accent.opacity(0.08), border: Theme.accent.opacity(0.35))
-        .animation(Motion.layout, value: handOverNeedsFolder)
-        .animation(Motion.layout, value: handOverError)
+        .animation(Motion.layout, value: composer.handOverNeedsFolder)
+        .animation(Motion.layout, value: composer.handOverError)
     }
 
     private func handOverOption(_ m: TeamMember, _ t: TeamThread, _ b: TeamBoard) -> String {
@@ -750,21 +818,16 @@ struct IOSTeamThreadView: View {
         return "\(m.name) · " + tags.joined(separator: " · ")
     }
 
-    // MARK: Composer
-
-    /// Who gets what the composer sends: the hand-over's target, else whoever holds the thread.
     private func targetID(_ t: TeamThread, _ b: TeamBoard) -> String {
-        handOverTarget ?? t.holder ?? t.usual ?? b.members.first?.id ?? ""
+        composer.handOverTarget ?? t.holder ?? t.usual ?? b.members.first?.id ?? ""
     }
 
     private func composerEnabled(_ t: TeamThread) -> Bool { !t.merged && t.handoff == nil }
-
     private func takesImages(_ target: String) -> Bool { model.agent(target)?.imageInput ?? model.imageInput }
-
-    private var hasAttachments: Bool { !images.isEmpty || !files.isEmpty }
+    private var hasAttachments: Bool { !composer.images.isEmpty || !composer.files.isEmpty }
 
     private func slab(_ t: TeamThread, _ b: TeamBoard) -> some View {
-        let isHandOver = handOverTarget != nil
+        let isHandOver = composer.handOverTarget != nil
         let target = targetID(t, b)
         let name = b.name(target)
         let enabled = composerEnabled(t)
@@ -772,13 +835,13 @@ struct IOSTeamThreadView: View {
         let voiceCapturing = IOSVoiceInput.shared.isActivelyCapturing(for: voiceOwner)
         let slabTint: Color = isHandOver ? Theme.accent.opacity(0.12) : (voiceCapturing ? Theme.danger.opacity(0.08) : .clear)
         return VStack(alignment: .leading, spacing: 8) {
-            if let e = composerError { composerErrorLine(e).transition(Motion.reveal) }
+            if let e = composer.composerError { composerErrorLine(e).transition(Motion.reveal) }
             if voiceCapturing {
                 IOSVoiceStatusBar(
                     ownerID: voiceOwner,
-                    draft: $draft,
+                    draft: draftBinding,
                     tint: Theme.agentTint(for: target),
-                    onError: { composerError = $0 }
+                    onError: { composer.composerError = $0 }
                 )
                 .transition(Motion.reveal)
             }
@@ -786,7 +849,7 @@ struct IOSTeamThreadView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 leadingButton(t, b, target: target, isHandOver: isHandOver)
                 ZStack(alignment: .topLeading) {
-                    TextField("Message", text: $draft,
+                    TextField("Message", text: draftBinding,
                               prompt: isHandOver ? Text("Instruction for \(name) (optional)") : Text("Message \(name)"),
                               axis: .vertical)
                         .lineLimit(1...8)
@@ -812,13 +875,13 @@ struct IOSTeamThreadView: View {
                 }
                 IOSVoiceButton(
                     ownerID: voiceOwner,
-                    draft: $draft,
+                    draft: draftBinding,
                     enabled: enabled,
                     onStartCapture: {
                         composerFocused = false
-                        composerError = nil
+                        composer.composerError = nil
                     },
-                    onError: { composerError = $0 },
+                    onError: { composer.composerError = $0 },
                     onMissingApiKey: { showVoiceKeyAlert = true }
                 )
                 submitButton(t, b, target: target, isHandOver: isHandOver)
@@ -829,24 +892,23 @@ struct IOSTeamThreadView: View {
         .glassEffect(.regular.tint(slabTint), in: .rect(cornerRadius: Theme.Radius.composer))
         .glassEffectID("thread-slab", in: glassNS)
         .opacity(enabled ? 1 : 0.5)
-        .animation(Motion.quick, value: composerError)
+        .animation(Motion.quick, value: composer.composerError)
         .animation(Motion.quick, value: voiceCapturing)
-        .animation(Motion.layout, value: images.count + files.count)
-        .onChange(of: composerError) { _, e in
+        .animation(Motion.layout, value: composer.images.count + composer.files.count)
+        .onChange(of: composer.composerError) { _, e in
             if let e { AccessibilityNotification.Announcement(e).post() }
         }
-        .onChange(of: draft) { _, _ in if composerError != nil && !uploading { composerError = nil } }
+        .onChange(of: composer.draft) { _, _ in if composer.composerError != nil && !composer.uploading { composer.composerError = nil } }
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
     }
 
-    /// What went wrong with what is in the composer; the × puts it away (as ChatView's).
     private func composerErrorLine(_ message: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger)
             Text(verbatim: message).foregroundStyle(Theme.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button { composerError = nil } label: {
+            Button { composer.composerError = nil } label: {
                 Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(Theme.textSecondary)
                     .frame(width: 20, height: 20)
                     .padding(12)
@@ -863,25 +925,29 @@ struct IOSTeamThreadView: View {
     private var attachmentStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(Array(images.enumerated()), id: \.offset) { i, d in
-                    if let ui = PlatformImage(data: d) {
-                        Image(platformImage: ui).resizable().scaledToFill().frame(width: 56, height: 56)
+                ForEach(composer.images) { item in
+                    if let ui = item.thumbnail {
+                        Image(uiImage: ui).resizable().scaledToFill().frame(width: 56, height: 56)
                             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
                             .overlay(alignment: .topTrailing) {
-                                Button { images.remove(at: i) } label: {
+                                Button {
+                                    Haptics.impact(.light, intensity: 0.6)
+                                    withAnimation(Motion.quick) { composer.images.removeAll { $0.id == item.id } }
+                                } label: {
                                     Image(systemName: "xmark.circle.fill").foregroundStyle(Color.white, Color.black.opacity(0.6))
                                         .iosTeamHitArea()
                                 }
                                 .offset(x: 4, y: -4)
-                                .disabled(uploading)
+                                .disabled(composer.uploading)
                                 .accessibilityLabel("Remove photo")
                             }
                     }
                 }
-                ForEach(files) { f in
-                    ComposerFileChip(file: f, uploading: uploading) {
-                        files.removeAll { $0.id == f.id }
-                        composerError = nil
+                ForEach(composer.files) { f in
+                    ComposerFileChip(file: f, uploading: composer.uploading) {
+                        Haptics.impact(.light, intensity: 0.6)
+                        composer.files.removeAll { $0.id == f.id }
+                        composer.composerError = nil
                     }
                 }
             }
@@ -889,7 +955,6 @@ struct IOSTeamThreadView: View {
         }
     }
 
-    /// "+" (photos, files, hand over to…); in Hand-Over mode a button that leaves it.
     @ViewBuilder private func leadingButton(_ t: TeamThread, _ b: TeamBoard, target: String, isHandOver: Bool) -> some View {
         if isHandOver {
             Button { cancelHandOverMode(); Haptics.selection() } label: {
@@ -897,7 +962,7 @@ struct IOSTeamThreadView: View {
                     .contentTransition(.symbolEffect(.replace))
                     .padding(5).contentShape(Rectangle()).padding(-5)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityLabel(Text("Cancel the hand-over"))
         } else {
             Menu {
@@ -928,9 +993,9 @@ struct IOSTeamThreadView: View {
     }
 
     private func submitButton(_ t: TeamThread, _ b: TeamBoard, target: String, isHandOver: Bool) -> some View {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let folderMissing = isHandOver && handOverNeedsFolder && handOverFolder.trimmingCharacters(in: .whitespaces).isEmpty
-        let busy = handOverBusy || uploading
+        let trimmed = composer.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folderMissing = isHandOver && composer.handOverNeedsFolder && composer.handOverFolder.trimmingCharacters(in: .whitespaces).isEmpty
+        let busy = composer.handOverBusy || composer.uploading
         let canSubmit = !target.isEmpty && composerEnabled(t) && !busy && !folderMissing && (isHandOver || !trimmed.isEmpty || hasAttachments)
         return Button { submit(t, target: target, isHandOver: isHandOver) } label: {
             if isHandOver {
@@ -965,64 +1030,72 @@ struct IOSTeamThreadView: View {
         .accessibilityLabel(isHandOver ? Text("Hand Over") : Text("Send"))
     }
 
-    // MARK: Actions
-
     private func beginHandOver(to agent: String, _ t: TeamThread, _ b: TeamBoard) {
         Haptics.selection()
         withAnimation(Motion.layout) {
-            mode = .timeline
-            handOverTarget = agent
-            handOverNeedsFolder = false
-            handOverError = nil
-            handOverFolder = b.member(agent)?.home ?? ""
-            if draft.isEmpty, let ask = t.ask { draft = ask }
+            composer.handOverTarget = agent
+            composer.handOverNeedsFolder = false
+            composer.handOverError = nil
+            composer.handOverFolder = b.member(agent)?.home ?? ""
+            if composer.draft.isEmpty, let ask = t.ask { composer.draft = ask }
         }
         composerFocused = true
     }
 
     private func switchTarget(_ m: TeamMember) {
+        Haptics.selection()
         withAnimation(Motion.layout) {
-            handOverTarget = m.id
-            handOverNeedsFolder = false
-            handOverFolder = m.home ?? ""
-            handOverError = nil
+            composer.handOverTarget = m.id
+            composer.handOverNeedsFolder = false
+            composer.handOverFolder = m.home ?? ""
+            composer.handOverError = nil
         }
     }
 
     private func cancelHandOverMode() {
         withAnimation(Motion.layout) {
-            handOverTarget = nil
-            handOverNeedsFolder = false
-            handOverError = nil
+            composer.handOverTarget = nil
+            composer.handOverNeedsFolder = false
+            composer.handOverError = nil
         }
     }
 
     private func addFiles(_ r: (files: [PendingFile], tooLarge: [String], unreadable: [String])) {
-        files += r.files
-        if !r.tooLarge.isEmpty { composerError = String(localized: "Files over 25 MB can't be attached: \(r.tooLarge.joined(separator: ", "))"); Haptics.error() }
-        else if !r.unreadable.isEmpty { composerError = String(localized: "Couldn't read: \(r.unreadable.joined(separator: ", "))"); Haptics.error() }
+        if !r.files.isEmpty {
+            withAnimation(Motion.quick) { composer.files += r.files }
+            Haptics.selection()
+        }
+        if !r.tooLarge.isEmpty { composer.composerError = String(localized: "Files over 25 MB can't be attached: \(r.tooLarge.joined(separator: ", "))"); Haptics.error() }
+        else if !r.unreadable.isEmpty { composer.composerError = String(localized: "Couldn't read: \(r.unreadable.joined(separator: ", "))"); Haptics.error() }
     }
 
     private func loadPicked(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
         Task {
+            var decoded: [IOSDraftImage] = []
             for item in items {
-                if let data = try? await item.loadTransferable(type: Data.self), let jpeg = ImageTools.jpeg(data) { images.append(jpeg) }
+                if let raw = try? await item.loadTransferable(type: Data.self) {
+                    let built = await Task.detached(priority: .userInitiated) { IOSDraftImage.make(from: raw) }.value
+                    if let built { decoded.append(built) }
+                }
+            }
+            if !decoded.isEmpty {
+                withAnimation(Motion.quick) { composer.images.append(contentsOf: decoded) }
+                Haptics.selection()
             }
             pickerItems = []
         }
     }
 
-    /// Sends what is in the composer: to the holder, or with the hand-over. Picked files are stored on the receiving
-    /// agent's computer first; the composer keeps everything, and says why, if that or the bridge fails.
     private func submit(_ t: TeamThread, target: String, isHandOver: Bool) {
         if IOSVoiceInput.shared.isRecording(for: voiceOwner) {
             IOSVoiceInput.shared.stop(skipFinalDecode: true)
         }
-        guard !target.isEmpty, t.handoff == nil, !handOverBusy, !uploading else { return }
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let imgs = images
-        let picked = files
+        guard !target.isEmpty, t.handoff == nil, !composer.handOverBusy, !composer.uploading else { return }
+        let text = composer.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let imgs = composer.images.map(\.data)
+        let imgIDs = Set(composer.images.map(\.id))
+        let picked = composer.files
         let handing = isHandOver || target != t.holder
         guard handing || !text.isEmpty || !imgs.isEmpty || !picked.isEmpty else { return }
         let sendImgs: [Data]
@@ -1037,12 +1110,12 @@ struct IOSTeamThreadView: View {
                 }
             }
         }
-        let folder = handing && handOverNeedsFolder ? handOverFolder.trimmingCharacters(in: .whitespaces) : nil
-        if handing { handOverBusy = true; handOverError = nil }
-        uploading = !toUpload.isEmpty
-        composerError = nil
+        let folder = handing && composer.handOverNeedsFolder ? composer.handOverFolder.trimmingCharacters(in: .whitespaces) : nil
+        if handing { composer.handOverBusy = true; composer.handOverError = nil }
+        composer.uploading = !toUpload.isEmpty
+        composer.composerError = nil
         Task {
-            defer { handOverBusy = false; uploading = false }
+            defer { composer.handOverBusy = false; composer.uploading = false }
             do {
                 var links: [JSON] = []
                 for f in toUpload { links.append(try await uploadLink(f, agent: target, thread: t)) }
@@ -1053,43 +1126,33 @@ struct IOSTeamThreadView: View {
                 } else {
                     try await team.send(text, images: sendImgs, attachments: links, in: t.id)
                     Haptics.impact(.light)
-                    pinned = true
+                    onSent()
                 }
                 withAnimation(Motion.layout) {
-                    if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
-                    if images == imgs { images = [] }
-                    files.removeAll { f in picked.contains { $0.id == f.id } }
+                    if composer.draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { composer.draft = "" }
+                    composer.images.removeAll { imgIDs.contains($0.id) }
+                    composer.files.removeAll { f in picked.contains { $0.id == f.id } }
                 }
-                uploaded = [:]
+                composer.uploaded = [:]
             } catch let e as BridgeError where handing && e.code == BridgeError.needsFolder {
-                withAnimation(Motion.layout) { handOverNeedsFolder = true }
+                withAnimation(Motion.layout) { composer.handOverNeedsFolder = true }
                 Haptics.warning()
             } catch {
-                if handing { handOverError = error.localizedDescription } else { composerError = error.localizedDescription }
+                if handing { composer.handOverError = error.localizedDescription } else { composer.composerError = error.localizedDescription }
                 Haptics.error()
             }
         }
     }
 
-    /// A picked file stored on the agent's computer (in a folder named after its conversation in the thread), as the
-    /// resource_link that goes with the message. The sample board has no bridge: a stand-in link.
     private func uploadLink(_ f: PendingFile, agent: String, thread t: TeamThread) async throws -> JSON {
         guard !team.isSample else {
             return .object(["type": "resource_link", "uri": .string("file:///sample/" + f.name), "name": .string(f.name)])
         }
         let key = agent + "|" + f.id.uuidString
-        if let done = uploaded[key] { return done }
+        if let done = composer.uploaded[key] { return done }
         let link = try await model.upload(f, agent: agent, sessionId: t.sessions[agent] ?? t.id)
-        uploaded[key] = link
+        composer.uploaded[key] = link
         return link
-    }
-
-    /// Runs an action on the bridge; a refusal stays above the composer (or the done bar) until dismissed.
-    private func act(_ work: @escaping () async throws -> Void) {
-        actionError = nil
-        Task {
-            do { try await work() } catch { withAnimation(Motion.layout) { actionError = error.localizedDescription }; Haptics.error() }
-        }
     }
 }
 

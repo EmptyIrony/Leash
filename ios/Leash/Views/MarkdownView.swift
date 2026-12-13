@@ -50,6 +50,197 @@ struct MarkdownView: View {
     /// waiting for its separator would show as a "| a | b |" paragraph and then turn into a table, and a half-typed
     /// row would re-measure every column on each chunk (the table twitched as it streamed in).
     static func parse(_ text: String, streaming: Bool = false) -> [Block] {
+        MarkdownImages.addMentions(parseBlocksWithoutMentions(text, streaming: streaming))
+    }
+
+    /// Inline markdown with quiet inline code: smaller mono, tinted ink, faint background. Memoized: a streaming
+    /// answer re-renders on every chunk (and its newest block on every reveal frame), tables measure every cell.
+    static func inline(_ s: String, size: CGFloat = Theme.readingSize) -> AttributedString {
+        inlineEntry(s, size: size).attributed
+    }
+
+    private final class InlineEntry: NSObject {
+        let attributed: AttributedString
+        let units: Int   // characters as drawn (markdown markers removed): the reveal's unit of progress
+        init(attributed: AttributedString, units: Int) {
+            self.attributed = attributed
+            self.units = units
+        }
+    }
+
+    private final class PlanEntry: NSObject {
+        let pieces: [Piece]
+        let total: Double
+        init(pieces: [Piece], total: Double) {
+            self.pieces = pieces
+            self.total = total
+        }
+    }
+
+    private static let inlineCache: NSCache<NSString, InlineEntry> = {
+        let c = NSCache<NSString, InlineEntry>()
+        c.countLimit = 4000
+        return c
+    }()
+
+    private static let settledPlanCache: NSCache<NSString, PlanEntry> = {
+        let c = NSCache<NSString, PlanEntry>()
+        c.countLimit = 512
+        return c
+    }()
+
+    private static func inlineEntry(_ s: String, size: CGFloat = Theme.readingSize) -> InlineEntry {
+        let key = "\(Int((size * 2).rounded()))|\(s)" as NSString
+        if let hit = inlineCache.object(forKey: key) { return hit }
+        let a = makeInline(s, size: size)
+        let entry = InlineEntry(attributed: a, units: a.characters.count)
+        inlineCache.setObject(entry, forKey: key)
+        return entry
+    }
+
+    /// Incremental streaming cache: while an answer streams token-by-token, completed blocks before the last
+    /// safe blank-line boundary (outside any open code fence) stay frozen so each chunk only parses the short tail.
+    private struct StreamingCache {
+        var prefix: String = ""
+        var prefixPieces: [Piece] = []
+        var prefixTotal: Double = 0
+        var seenImages: Set<String> = []
+        var shownMentions: Int = 0
+        var lastFullText: String = ""
+        var lastResult: (pieces: [Piece], total: Double) = ([], 0)
+    }
+
+    @MainActor private static var streamingCache = StreamingCache()
+
+    /// Finds the byte-safe split index right after the last `\n\n` outside any open fenced code block and not
+    /// immediately before a GFM table row, keeping at least the tail block mutable while streaming.
+    private static func safeStreamSplitIndex(in text: String) -> String.Index? {
+        guard text.utf8.count >= 600 else { return nil }
+        var inFence = false
+        var lineStart = text.startIndex
+        var lastSafeSplit: String.Index? = nil
+        var prevWasBlank = false
+
+        while lineStart < text.endIndex {
+            let lineEnd = text[lineStart...].firstIndex(of: "\n") ?? text.endIndex
+            let line = text[lineStart..<lineEnd]
+            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+            if trimmed.hasPrefix("```") {
+                inFence.toggle()
+                prevWasBlank = false
+            } else if !inFence {
+                let isBlank = trimmed.isEmpty
+                if isBlank && !prevWasBlank {
+                    // Only split if there is content after this newline and next line isn't starting a table separator
+                    if lineEnd < text.endIndex {
+                        let nextStart = text.index(after: lineEnd)
+                        if nextStart < text.endIndex {
+                            lastSafeSplit = nextStart
+                        }
+                    }
+                }
+                prevWasBlank = isBlank
+            }
+            if lineEnd == text.endIndex { break }
+            lineStart = text.index(after: lineEnd)
+        }
+        return lastSafeSplit
+    }
+
+    @MainActor static func cachedPlan(_ text: String, streaming: Bool) -> (pieces: [Piece], total: Double) {
+        if !streaming {
+            let key = text as NSString
+            if let hit = settledPlanCache.object(forKey: key) {
+                return (hit.pieces, hit.total)
+            }
+            let built = pieces(parse(text, streaming: false))
+            settledPlanCache.setObject(PlanEntry(pieces: built.pieces, total: built.total), forKey: key)
+            return built
+        }
+
+        // Fast hit if exact same streaming text is queried again on the same frame
+        if text == streamingCache.lastFullText {
+            return streamingCache.lastResult
+        }
+
+        // Incremental path: append-only stream matching our frozen prefix -> parse ONLY the short tail!
+        if !streamingCache.prefix.isEmpty, text.hasPrefix(streamingCache.prefix) {
+            let tailStart = text.index(text.startIndex, offsetBy: streamingCache.prefix.count)
+            let tail = String(text[tailStart...])
+
+            // If the tail itself now contains another safe split boundary, advance the frozen prefix
+            if let relSplit = safeStreamSplitIndex(in: tail) {
+                let newlyFrozen = String(tail[..<relSplit])
+                let remainder = String(tail[relSplit...])
+                let frozenRawBlocks = parseBlocksWithoutMentions(newlyFrozen, streaming: false)
+                let frozenWithMentions = MarkdownImages.addMentions(
+                    frozenRawBlocks,
+                    seen: &streamingCache.seenImages,
+                    shown: &streamingCache.shownMentions
+                )
+                let added = pieces(frozenWithMentions, startingAt: streamingCache.prefixTotal)
+                streamingCache.prefix += newlyFrozen
+                streamingCache.prefixPieces.append(contentsOf: added.pieces)
+                streamingCache.prefixTotal = added.total
+
+                var tailSeen = streamingCache.seenImages
+                var tailShown = streamingCache.shownMentions
+                let tailRaw = parseBlocksWithoutMentions(remainder, streaming: true)
+                let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown)
+                let tailBuilt = pieces(tailBlocks, startingAt: streamingCache.prefixTotal)
+                let combined = (pieces: streamingCache.prefixPieces + tailBuilt.pieces, total: tailBuilt.total)
+                streamingCache.lastFullText = text
+                streamingCache.lastResult = combined
+                return combined
+            } else {
+                var tailSeen = streamingCache.seenImages
+                var tailShown = streamingCache.shownMentions
+                let tailRaw = parseBlocksWithoutMentions(tail, streaming: true)
+                let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown)
+                let tailBuilt = pieces(tailBlocks, startingAt: streamingCache.prefixTotal)
+                let combined = (pieces: streamingCache.prefixPieces + tailBuilt.pieces, total: tailBuilt.total)
+                streamingCache.lastFullText = text
+                streamingCache.lastResult = combined
+                return combined
+            }
+        }
+
+        // Seed incremental cache when streaming text crosses the threshold
+        if let split = safeStreamSplitIndex(in: text) {
+            let prefix = String(text[..<split])
+            let tail = String(text[split...])
+            var seen = Set<String>()
+            var shown = 0
+            let prefixRaw = parseBlocksWithoutMentions(prefix, streaming: false)
+            let prefixBlocks = MarkdownImages.addMentions(prefixRaw, seen: &seen, shown: &shown)
+            let prefixBuilt = pieces(prefixBlocks, startingAt: 0)
+
+            var tailSeen = seen
+            var tailShown = shown
+            let tailRaw = parseBlocksWithoutMentions(tail, streaming: true)
+            let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown)
+            let tailBuilt = pieces(tailBlocks, startingAt: prefixBuilt.total)
+            let combined = (pieces: prefixBuilt.pieces + tailBuilt.pieces, total: tailBuilt.total)
+
+            streamingCache = StreamingCache(
+                prefix: prefix,
+                prefixPieces: prefixBuilt.pieces,
+                prefixTotal: prefixBuilt.total,
+                seenImages: seen,
+                shownMentions: shown,
+                lastFullText: text,
+                lastResult: combined
+            )
+            return combined
+        }
+
+        let built = pieces(parse(text, streaming: true))
+        streamingCache.lastFullText = text
+        streamingCache.lastResult = built
+        return built
+    }
+
+    static func parseBlocksWithoutMentions(_ text: String, streaming: Bool = false) -> [Block] {
         var blocks: [Block] = []
         var para: [String] = []
         var code: [String]? = nil
@@ -62,8 +253,6 @@ struct MarkdownView: View {
             i += 1
             let line = raw
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            // GFM table: header row + separator row, then body rows starting with "|"
-            // (the last of `lines` is still being typed while streaming: it has no newline yet)
             let separatorDone = streaming ? i < lines.count - 1 : i < lines.count
             if code == nil, trimmed.hasPrefix("|"), separatorDone, isTableSeparator(lines[i]) {
                 flush()
@@ -78,8 +267,6 @@ struct MarkdownView: View {
                 var rows: [[String]] = []
                 while i < lines.count, lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("|") {
                     if streaming && i == lines.count - 1 {
-                        // half-typed: shown once its newline arrives, or once it is closed with all its cells (an
-                        // answer that ends on its table has no newline after the last row)
                         let t = lines[i].trimmingCharacters(in: .whitespaces)
                         let closed = t.count > 1 && t.hasSuffix("|") && !t.hasSuffix("\\|") && tableCells(t).count >= header.count
                         if !closed { i += 1; break }
@@ -90,7 +277,6 @@ struct MarkdownView: View {
                 blocks.append(.table(header: header, rows: rows, align: align))
                 continue
             }
-            // streaming: a "|" line at the end that may still become a table's header (its separator not in yet)
             if streaming, code == nil, trimmed.hasPrefix("|") {
                 let next = i < lines.count ? lines[i].trimmingCharacters(in: .whitespaces) : nil
                 if i == lines.count || (i == lines.count - 1 && (next!.isEmpty || next!.hasPrefix("|"))) { break }
@@ -145,67 +331,9 @@ struct MarkdownView: View {
             }
             para.append(line)
         }
-        if let code { blocks.append(.code(code.joined(separator: "\n"), lang: lang)) }  // unterminated while streaming
+        if let code { blocks.append(.code(code.joined(separator: "\n"), lang: lang)) }
         flush()
-        return MarkdownImages.addMentions(blocks)
-    }
-
-    /// Inline markdown with quiet inline code: smaller mono, tinted ink, faint background. Memoized: a streaming
-    /// answer re-renders on every chunk (and its newest block on every reveal frame), tables measure every cell.
-    static func inline(_ s: String, size: CGFloat = Theme.readingSize) -> AttributedString {
-        inlineEntry(s, size: size).attributed
-    }
-
-    private final class InlineEntry: NSObject {
-        let attributed: AttributedString
-        let units: Int   // characters as drawn (markdown markers removed): the reveal's unit of progress
-        init(attributed: AttributedString, units: Int) {
-            self.attributed = attributed
-            self.units = units
-        }
-    }
-
-    private final class PlanEntry: NSObject {
-        let pieces: [Piece]
-        let total: Double
-        init(pieces: [Piece], total: Double) {
-            self.pieces = pieces
-            self.total = total
-        }
-    }
-
-    private static let inlineCache: NSCache<NSString, InlineEntry> = {
-        let c = NSCache<NSString, InlineEntry>()
-        c.countLimit = 4000
-        return c
-    }()
-
-    private static let settledPlanCache: NSCache<NSString, PlanEntry> = {
-        let c = NSCache<NSString, PlanEntry>()
-        c.countLimit = 512
-        return c
-    }()
-
-    private static func inlineEntry(_ s: String, size: CGFloat = Theme.readingSize) -> InlineEntry {
-        let key = "\(Int((size * 2).rounded()))|\(s)" as NSString
-        if let hit = inlineCache.object(forKey: key) { return hit }
-        let a = makeInline(s, size: size)
-        let entry = InlineEntry(attributed: a, units: a.characters.count)
-        inlineCache.setObject(entry, forKey: key)
-        return entry
-    }
-
-    static func cachedPlan(_ text: String, streaming: Bool) -> (pieces: [Piece], total: Double) {
-        if !streaming {
-            let key = text as NSString
-            if let hit = settledPlanCache.object(forKey: key) {
-                return (hit.pieces, hit.total)
-            }
-            let built = pieces(parse(text, streaming: false))
-            settledPlanCache.setObject(PlanEntry(pieces: built.pieces, total: built.total), forKey: key)
-            return built
-        }
-        return pieces(parse(text, streaming: true))
+        return blocks
     }
 
     private static func makeInline(_ s: String, size: CGFloat) -> AttributedString {
@@ -248,10 +376,10 @@ struct MarkdownView: View {
         }
     }
 
-    static func pieces(_ blocks: [Block]) -> (pieces: [Piece], total: Double) {
+    static func pieces(_ blocks: [Block], startingAt initial: Double = 0) -> (pieces: [Piece], total: Double) {
         var out: [Piece] = []
         out.reserveCapacity(blocks.count)
-        var start: Double = 0
+        var start: Double = initial
         for b in blocks {
             let u = units(b)
             out.append(Piece(block: b, start: start, units: u))
@@ -300,6 +428,7 @@ private struct MarkdownStream: View {
     /// Reveal progress through the whole message, in units (see `MarkdownView.units(_:)`); only read while `revealing`.
     @State private var cursor: Double = 0
     @State private var revealing = false
+    @State private var settleTask: Task<Void, Never>?
 
     private var canReveal: Bool { live && !reduceMotion && !voiceOver }
 
@@ -307,13 +436,17 @@ private struct MarkdownStream: View {
         MarkdownReveal(pieces: pieces, cursor: cursor, full: !revealing, size: size)
             // what is on screen when the view appears (history, replay, a lazy row scrolled back in) shows at once
             .onAppear { if canReveal { seed(total) } }
+            .onDisappear { settleTask?.cancel(); settleTask = nil }
             .onChange(of: live) { _, now in
                 if now && canReveal && !revealing { seed(total) }
                 // done streaming (a tool call came after it, the turn ended): the plain, selectable text, even if a
                 // reveal frame was left behind
-                else if !now && revealing { snap { revealing = false } }
+                else if !now && revealing {
+                    settleTask?.cancel(); settleTask = nil
+                    snap { revealing = false }
+                }
             }
-            .onChange(of: reduceMotion || voiceOver) { _, off in if off && revealing { snap { revealing = false } } }
+            .onChange(of: reduceMotion || voiceOver) { _, off in if off && revealing { settleTask?.cancel(); settleTask = nil; snap { revealing = false } } }
             .onChange(of: total) { _, newTotal in advance(to: newTotal) }
     }
 
@@ -344,17 +477,16 @@ private struct MarkdownStream: View {
         let delta = target - cursor
         guard delta > 0 else { return }   // never backwards: closing "**" shortens the count
         if delta > StreamReveal.snapUnits {
+            settleTask?.cancel(); settleTask = nil
             snap { cursor = target }   // a catch-up burst: show it, don't type it out
             return
         }
         let duration = min(0.35, max(0.10, delta / 120))
         withAnimation(.linear(duration: duration)) { cursor = target }
-        // Seen on the Mac: the interpolated cursor can stop short of its target and leave the rest of the text faded
-        // out until the next chunk. Once the ease should be over, a jump to a hair past the target redraws the settled
-        // end (invisible when the ease did finish).
-        Task { @MainActor in
+        settleTask?.cancel()
+        settleTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(duration + 0.15))
-            guard revealing, cursor == target else { return }
+            guard !Task.isCancelled, revealing, cursor == target else { return }
             snap { cursor = target + 0.001 }
         }
     }
@@ -413,14 +545,90 @@ private struct MarkdownReveal: View, Animatable {
             }
         }
         #else
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(pieces.indices, id: \.self) { i in
-                MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
-                    .equatable()
+        VStack(alignment: .leading, spacing: 0) {
+            if full {
+                let segments = Self.iosSegments(pieces)
+                ForEach(segments.indices, id: \.self) { s in
+                    iosSegmentView(segments[s].kind)
+                        .padding(.top, segments[s].gap)
+                }
+            } else {
+                ForEach(pieces.indices, id: \.self) { i in
+                    MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
+                        .equatable()
+                        .padding(.top, i == 0 ? 0 : Self.iosGap(after: pieces[i - 1].block, before: pieces[i].block))
+                }
             }
         }
         #endif
     }
+
+    #if os(iOS)
+    private enum IOSSegmentKind {
+        case text([IOSMarkdownText.Item])
+        case block(Int)
+    }
+
+    private struct IOSSegment {
+        var kind: IOSSegmentKind
+        let gap: CGFloat
+    }
+
+    private static func isIOSRunText(_ b: MarkdownView.Block) -> Bool {
+        switch b {
+        case .heading, .paragraph, .bullet, .numbered, .quote: return true
+        case .code, .table, .rule, .embed, .image, .mentionedImages: return false
+        }
+    }
+
+    private static func iosSegments(_ pieces: [MarkdownView.Piece]) -> [IOSSegment] {
+        var out: [IOSSegment] = []
+        for (i, p) in pieces.enumerated() {
+            let g = i == 0 ? 0 : iosGap(after: pieces[i - 1].block, before: p.block)
+            if isIOSRunText(p.block) {
+                if let last = out.last, case .text(var items) = last.kind {
+                    items.append(IOSMarkdownText.Item(block: p.block, spacingBefore: g))
+                    out[out.count - 1].kind = .text(items)
+                } else {
+                    out.append(IOSSegment(kind: .text([IOSMarkdownText.Item(block: p.block, spacingBefore: 0)]), gap: g))
+                }
+            } else {
+                out.append(IOSSegment(kind: .block(i), gap: g))
+            }
+        }
+        return out
+    }
+
+    @ViewBuilder private func iosSegmentView(_ kind: IOSSegmentKind) -> some View {
+        switch kind {
+        case .text(let items):
+            IOSMarkdownText(items: items, size: size).equatable()
+        case .block(let i):
+            MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
+                .equatable()
+        }
+    }
+
+    private static func iosGap(after previous: MarkdownView.Block, before block: MarkdownView.Block) -> CGFloat {
+        switch block {
+        case .heading: return 16
+        default: break
+        }
+        if case .heading = previous { return 6 }
+        switch (previous, block) {
+        case (.bullet, .bullet), (.numbered, .numbered), (.bullet, .numbered), (.numbered, .bullet): return 6
+        default: break
+        }
+        switch block {
+        case .code, .table: return 12
+        default: break
+        }
+        switch previous {
+        case .code, .table: return 12
+        default: return 10
+        }
+    }
+    #endif
 
     #if os(macOS)
     /// Consecutive text blocks as one TextKit run, or one other block (code, table, image, embed, rule).
@@ -633,9 +841,7 @@ private struct CodeBlockView<Content: View>: View {
     }
 
     @State private var overflow = EdgeOverflow()
-    #if os(macOS)
     @State private var copied = false
-    #endif
 
     #if os(macOS)
     /// A 30 pt bar over the code: its language, and Copy in words that turn into "Copied" for a moment.
@@ -677,9 +883,29 @@ private struct CodeBlockView<Content: View>: View {
             header
             #else
             HStack {
-                Text(lang.isEmpty ? "code" : lang).font(.caption2).foregroundStyle(.secondary)
+                Text(lang.isEmpty ? "code" : lang).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
-                Button { Platform.copy(code); Haptics.impact(.light, intensity: 0.6) } label: { Image(systemName: "doc.on.doc").font(.caption2) }
+                Button {
+                    Platform.copy(code)
+                    Haptics.impact(.light, intensity: 0.65)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.4))
+                        copied = false
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .contentTransition(.symbolEffect(.replace))
+                        if copied { Text("Copied") }
+                    }
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(copied ? Theme.success : Theme.textSecondary)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .animation(Motion.quick, value: copied)
             }
             .padding(.horizontal, 10).padding(.top, 6)
             #endif
@@ -859,13 +1085,69 @@ struct MarkdownTable: View {
         return n.map { min($0, Self.wrapAt) }
     }
 
-    var body: some View {
+    private final class LayoutKey: NSObject {
+        let header: [String]
+        let rows: [[String]]
+        let align: [Int]
+        let width: Int
+        let typeHash: Int
+        let precomputedHash: Int
+        init(header: [String], rows: [[String]], align: [Int], width: CGFloat, dynamicType: DynamicTypeSize) {
+            self.header = header
+            self.rows = rows
+            self.align = align
+            self.width = Int((width * 2).rounded())
+            self.typeHash = dynamicType.hashValue
+            var h = Hasher()
+            h.combine(header)
+            h.combine(rows)
+            h.combine(align)
+            h.combine(self.width)
+            h.combine(self.typeHash)
+            self.precomputedHash = h.finalize()
+        }
+        override var hash: Int { precomputedHash }
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? LayoutKey else { return false }
+            return precomputedHash == other.precomputedHash && width == other.width && typeHash == other.typeHash
+                && align == other.align && header == other.header && rows == other.rows
+        }
+    }
+
+    private final class LayoutEntry: NSObject {
+        let widths: [CGFloat]
+        let aligns: [(Alignment, TextAlignment)]
+        init(widths: [CGFloat], aligns: [(Alignment, TextAlignment)]) {
+            self.widths = widths
+            self.aligns = aligns
+        }
+    }
+
+    @MainActor private static let layoutCache: NSCache<LayoutKey, LayoutEntry> = {
+        let c = NSCache<LayoutKey, LayoutEntry>()
+        c.countLimit = 256
+        return c
+    }()
+
+    @MainActor private func cachedLayout() -> (widths: [CGFloat], aligns: [(Alignment, TextAlignment)]) {
+        let key = LayoutKey(header: header, rows: rows, align: align, width: available, dynamicType: dynamicType)
+        if let hit = Self.layoutCache.object(forKey: key) {
+            return (hit.widths, hit.aligns)
+        }
         let natural = (0..<columns).map { c in
             max(Self.lineWidth(text(header, c), font: Self.headerFont),
                 rows.map { Self.lineWidth(text($0, c), font: Self.cellFont) }.max() ?? 0)
         }
         let w = widths(natural: natural)
         let aligns = (0..<columns).map(alignment)
+        Self.layoutCache.setObject(LayoutEntry(widths: w, aligns: aligns), forKey: key)
+        return (w, aligns)
+    }
+
+    var body: some View {
+        let layout = cachedLayout()
+        let w = layout.widths
+        let aligns = layout.aligns
         let hairline = 1 / max(displayScale, 1)
         // the Mac shows the sideways scroller of a table too wide for the column: with a mouse there is no other
         // cue (or way, short of shift-scrolling) to reach its right side
@@ -1003,11 +1285,17 @@ enum MarkdownImages {
     /// After each text block, the images its text mentions (each image once per message, at most 8).
     static func addMentions(_ blocks: [MarkdownView.Block]) -> [MarkdownView.Block] {
         var seen = Set<String>()
+        var shown = 0
+        return addMentions(blocks, seen: &seen, shown: &shown)
+    }
+
+    static func addMentions(_ blocks: [MarkdownView.Block], seen: inout Set<String>, shown: inout Int) -> [MarkdownView.Block] {
         for b in blocks { if case .image(let s, _) = b { seen.insert(s) } }
         var out: [MarkdownView.Block] = []
-        var shown = 0
+        out.reserveCapacity(blocks.count)
         for b in blocks {
             out.append(b)
+            guard shown < 8 else { continue }
             let text: String
             switch b {
             case .paragraph(let t), .quote(let t), .heading(_, let t): text = t

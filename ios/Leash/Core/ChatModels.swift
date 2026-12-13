@@ -91,7 +91,7 @@ final class ToolItem: Identifiable {
             if !blocks.isEmpty {
                 // Claude Code's final update sends one block per hunk, each with its context lines on both sides
                 var add = 0, del = 0
-                for d in blocks { let s = LineDiff.stats(LineDiff.compute(old: d.old, new: d.new)); add += s.add; del += s.del }
+                for d in blocks { let s = LineDiff.cached(old: d.old, new: d.new).stats; add += s.add; del += s.del }
                 diffAdds = add; diffDels = del
             }
         }

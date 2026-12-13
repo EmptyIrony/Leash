@@ -31,8 +31,17 @@ private struct MessageMenu: ViewModifier {
     }
 
     @ViewBuilder private var items: some View {
-        Button { Platform.copy(text) } label: { Label("Copy", systemImage: "doc.on.doc") }
-        Button { selecting = true } label: { Label("Select Text", systemImage: "character.cursor.ibeam") }
+        Button {
+            Platform.copy(text)
+            Haptics.impact(.light, intensity: 0.65)
+            #if os(iOS)
+            IOSToastCenter.shared.show(String(localized: "Copied"), systemImage: "doc.on.doc")
+            #endif
+        } label: { Label("Copy", systemImage: "doc.on.doc") }
+        Button {
+            Haptics.selection()
+            selecting = true
+        } label: { Label("Select Text", systemImage: "character.cursor.ibeam") }
     }
 }
 

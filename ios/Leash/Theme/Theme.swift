@@ -318,6 +318,7 @@ struct Starfield: View {
                 ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r * 2, height: r * 2)), with: .color(.white.opacity(o)))
             }
         }
+        .drawingGroup()
         .allowsHitTesting(false)
     }
 }
@@ -564,49 +565,90 @@ struct LiveDots: View {
         if let fixedPhase {
             Canvas { ctx, sz in draw(&ctx, size: sz, phase: fixedPhase) }
         } else {
-            TimelineView(.animation) { tl in
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tl in
                 Canvas { ctx, sz in draw(&ctx, size: sz, phase: Shimmer.phase(at: tl.date)) }
             }
         }
     }
 
+    private struct CellGeo {
+        let row: Int
+        let col: Int
+        let r: Double
+        let angle: Double
+        let outerMask: Double
+        let innerMask: Double
+        let reduceRadial: Double
+        let isCore: Bool
+    }
+
+    /// Static geometry for the 21 circular-aperture cells: eliminates per-frame hypot, atan2, and static exp calls.
+    private static let cells: [CellGeo] = {
+        var list: [CellGeo] = []
+        list.reserveCapacity(21)
+        for row in 0..<5 {
+            for col in 0..<5 where !((row == 0 || row == 4) && (col == 0 || col == 4)) {
+                let dx = Double(col) - 2.0
+                let dy = Double(row) - 2.0
+                let r = hypot(dx, dy)
+                let angle = atan2(dy, dx)
+                let outerMask = exp(-pow((r - 2.08) / 0.52, 2))
+                let innerMask = exp(-pow((r - 1.18) / 0.50, 2))
+                let reduceRadial = exp(-pow(r / 1.85, 2))
+                list.append(CellGeo(row: row, col: col, r: r, angle: angle, outerMask: outerMask, innerMask: innerMask, reduceRadial: reduceRadial, isCore: r < 0.1))
+            }
+        }
+        return list
+    }()
+
     /// Evaluates one cell's normalized energy [0, 1] and cyan-vs-indigo temperature [0, 1].
     static func cellState(row: Int, col: Int, phase t: Double, reduceMotion: Bool) -> (energy: Double, temp: Double) {
+        if let geo = cells.first(where: { $0.row == row && $0.col == col }) {
+            return evaluate(geo, phase: t, reduceMotion: reduceMotion)
+        }
         let dx = Double(col) - 2.0
         let dy = Double(row) - 2.0
         let r = hypot(dx, dy)
+        let geo = CellGeo(
+            row: row,
+            col: col,
+            r: r,
+            angle: atan2(dy, dx),
+            outerMask: exp(-pow((r - 2.08) / 0.52, 2)),
+            innerMask: exp(-pow((r - 1.18) / 0.50, 2)),
+            reduceRadial: exp(-pow(r / 1.85, 2)),
+            isCore: r < 0.1
+        )
+        return evaluate(geo, phase: t, reduceMotion: reduceMotion)
+    }
 
+    private static func evaluate(_ cell: CellGeo, phase t: Double, reduceMotion: Bool) -> (energy: Double, temp: Double) {
         if reduceMotion {
             let breath = 0.5 + 0.5 * sin(2 * .pi * t - .pi / 2)
-            let radial = exp(-pow(r / 1.85, 2))
-            let energy = min(1.0, (0.28 + 0.62 * radial) * (0.68 + 0.32 * breath))
-            return (energy, 0.35 + 0.45 * radial)
+            let energy = min(1.0, (0.28 + 0.62 * cell.reduceRadial) * (0.68 + 0.32 * breath))
+            return (energy, 0.35 + 0.45 * cell.reduceRadial)
         }
-
-        let angle = atan2(dy, dx)
 
         // 1. Outer orbital comet (clockwise, passes 3 o'clock at t = 0.25 to launch the shimmer)
         let alpha1 = 2 * .pi * t - .pi / 2
-        let signed1 = atan2(sin(alpha1 - angle), cos(alpha1 - angle))
+        let signed1 = atan2(sin(alpha1 - cell.angle), cos(alpha1 - cell.angle))
         let comet1 = signed1 >= 0 ? exp(-signed1 / 1.05) : exp(-pow(signed1 / 0.28, 2))
-        let outerMask = exp(-pow((r - 2.08) / 0.52, 2))
-        let outerEnergy = outerMask * comet1 * 0.94
+        let outerEnergy = cell.outerMask * comet1 * 0.94
 
         // 2. Inner counter-rotating harmonic (gentle intelligent interference)
         let alpha2 = -2 * .pi * t + .pi / 4
-        let signed2 = atan2(sin(alpha2 - angle), cos(alpha2 - angle))
+        let signed2 = atan2(sin(alpha2 - cell.angle), cos(alpha2 - cell.angle))
         let comet2 = signed2 >= 0 ? exp(-signed2 / 1.15) : exp(-pow(signed2 / 0.35, 2))
-        let innerMask = exp(-pow((r - 1.18) / 0.50, 2))
-        let innerEnergy = innerMask * comet2 * 0.72
+        let innerEnergy = cell.innerMask * comet2 * 0.72
 
         // 3. Center nucleus pulse & outward radial ping (t = 0.05..0.48)
-        let coreGather = r < 0.1 ? (0.42 + 0.54 * (0.5 + 0.5 * cos(2 * .pi * (t - 0.14)))) : 0.0
+        let coreGather = cell.isCore ? (0.42 + 0.54 * (0.5 + 0.5 * cos(2 * .pi * (t - 0.14)))) : 0.0
         var ping = 0.0
         if t >= 0.05 && t <= 0.49 {
             let u = (t - 0.05) / 0.44
             let waveR = u * 2.75
             let env = sin(.pi * u)
-            ping = 0.80 * env * exp(-pow((r - waveR) / 0.52, 2))
+            ping = 0.80 * env * exp(-pow((cell.r - waveR) / 0.52, 2))
         }
 
         let energy = min(1.0, max(outerEnergy, max(innerEnergy, max(ping, coreGather))))
@@ -622,44 +664,42 @@ struct LiveDots: View {
         let pitch = min(size.width, size.height) / 5
         let origin = CGPoint(x: (size.width - pitch * 5) / 2, y: (size.height - pitch * 5) / 2)
         let isDark = scheme == .dark
-        let substrateAlpha = (isDark ? 0.14 : 0.12) + (contrast == .increased ? 0.08 : 0)
+        let substrateColor = Theme.accent.opacity((isDark ? 0.14 : 0.12) + (contrast == .increased ? 0.08 : 0))
 
-        for row in 0..<5 {
-            for col in 0..<5 where !((row == 0 || row == 4) && (col == 0 || col == 4)) {
-                let cx = origin.x + (CGFloat(col) + 0.5) * pitch
-                let cy = origin.y + (CGFloat(row) + 0.5) * pitch
-                let (energy, temp) = Self.cellState(row: row, col: col, phase: t, reduceMotion: reduceMotion)
+        for cell in Self.cells {
+            let cx = origin.x + (CGFloat(cell.col) + 0.5) * pitch
+            let cy = origin.y + (CGFloat(cell.row) + 0.5) * pitch
+            let (energy, temp) = Self.evaluate(cell, phase: t, reduceMotion: reduceMotion)
 
-                // Soft emissive bloom behind active cells (zero blur-filter cost)
-                if energy > 0.28 {
-                    let haloStrength = (energy - 0.28) / 0.72
-                    let haloAlpha = (isDark ? 0.32 : 0.14) * haloStrength * haloStrength
-                    let haloRadius = pitch * (0.82 + 0.56 * CGFloat(energy))
-                    let haloColor = cellColor(energy: energy, temp: temp, isDark: isDark)
-                    let haloRect = CGRect(x: cx - haloRadius, y: cy - haloRadius, width: haloRadius * 2, height: haloRadius * 2)
-                    ctx.fill(
-                        Path(ellipseIn: haloRect),
-                        with: .radialGradient(
-                            Gradient(colors: [haloColor.opacity(haloAlpha), haloColor.opacity(0)]),
-                            center: CGPoint(x: cx, y: cy),
-                            startRadius: 0,
-                            endRadius: haloRadius
-                        )
+            // Soft emissive bloom behind active cells (zero blur-filter cost)
+            if energy > 0.28 {
+                let haloStrength = (energy - 0.28) / 0.72
+                let haloAlpha = (isDark ? 0.32 : 0.14) * haloStrength * haloStrength
+                let haloRadius = pitch * (0.82 + 0.56 * CGFloat(energy))
+                let haloColor = cellColor(energy: energy, temp: temp, isDark: isDark)
+                let haloRect = CGRect(x: cx - haloRadius, y: cy - haloRadius, width: haloRadius * 2, height: haloRadius * 2)
+                ctx.fill(
+                    Path(ellipseIn: haloRect),
+                    with: .radialGradient(
+                        Gradient(colors: [haloColor.opacity(haloAlpha), haloColor.opacity(0)]),
+                        center: CGPoint(x: cx, y: cy),
+                        startRadius: 0,
+                        endRadius: haloRadius
                     )
-                }
+                )
+            }
 
-                // Precision micro-squircle cell: substrate always present, active light scales cleanly on top
-                let d = pitch * (0.48 + 0.29 * CGFloat(energy))
-                let rect = CGRect(x: cx - d / 2, y: cy - d / 2, width: d, height: d)
-                let corner = d * 0.34
-                let cellPath = Path(roundedRect: rect, cornerRadius: corner, style: .continuous)
+            // Precision micro-squircle cell: substrate always present, active light scales cleanly on top
+            let d = pitch * (0.48 + 0.29 * CGFloat(energy))
+            let rect = CGRect(x: cx - d / 2, y: cy - d / 2, width: d, height: d)
+            let corner = d * 0.34
+            let cellPath = Path(roundedRect: rect, cornerRadius: corner, style: .continuous)
 
-                ctx.fill(cellPath, with: .color(Theme.accent.opacity(substrateAlpha)))
+            ctx.fill(cellPath, with: .color(substrateColor))
 
-                if energy > 0.02 {
-                    let activeAlpha = min(1.0, (isDark ? 0.20 : 0.26) + (isDark ? 0.80 : 0.74) * pow(energy, 0.84))
-                    ctx.fill(cellPath, with: .color(cellColor(energy: energy, temp: temp, isDark: isDark).opacity(activeAlpha)))
-                }
+            if energy > 0.02 {
+                let activeAlpha = min(1.0, (isDark ? 0.20 : 0.26) + (isDark ? 0.80 : 0.74) * pow(energy, 0.84))
+                ctx.fill(cellPath, with: .color(cellColor(energy: energy, temp: temp, isDark: isDark).opacity(activeAlpha)))
             }
         }
     }
@@ -690,11 +730,13 @@ struct LiveDots: View {
 }
 
 /// Delicate breathing cyan-indigo beacon dot aligned on the left rail for active mid-turn segment rows.
+/// Runs purely on Core Animation GPU transforms (zero TimelineView CPU wakeups; 120fps on ProMotion).
 struct OrbitLiveBeacon: View {
     var size: CGFloat = 4.5
     var fixedPhase: Double? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @State private var pulsing = false
 
     var body: some View {
         if reduceMotion {
@@ -702,16 +744,30 @@ struct OrbitLiveBeacon: View {
                 .fill(Theme.running.opacity(0.85))
                 .frame(width: size, height: size)
         } else if let fixedPhase {
-            beacon(phase: fixedPhase)
+            beacon(wave: 0.5 + 0.5 * sin(2 * .pi * fixedPhase - .pi / 2))
         } else {
-            TimelineView(.animation) { tl in
-                beacon(phase: Shimmer.phase(at: tl.date))
+            let isDark = scheme == .dark
+            ZStack {
+                Circle()
+                    .fill(Theme.running.opacity(isDark ? 0.28 : 0.16))
+                    .frame(width: size * 2.0, height: size * 2.0)
+                    .scaleEffect(pulsing ? 1.0 : 0.72)
+                    .opacity(pulsing ? 1.0 : 0.15)
+                Circle()
+                    .fill(Theme.running)
+                    .frame(width: size, height: size)
+                    .scaleEffect(pulsing ? 1.06 : 0.92)
+            }
+            .frame(width: size * 2.1, height: size * 2.1)
+            .onAppear {
+                withAnimation(.easeInOut(duration: Shimmer.period / 2).repeatForever(autoreverses: true)) {
+                    pulsing = true
+                }
             }
         }
     }
 
-    private func beacon(phase t: Double) -> some View {
-        let wave = 0.5 + 0.5 * sin(2 * .pi * t - .pi / 2)
+    private func beacon(wave: Double) -> some View {
         let isDark = scheme == .dark
         return ZStack {
             Circle()
