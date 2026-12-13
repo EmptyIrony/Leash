@@ -824,7 +824,7 @@ final class ChatStore {
             if var g = group {
                 g.stats = stats ?? g.stats
                 g.answerFollows = answer?.hasVisibleContent == true
-                if g.live && !g.answerFollows && !expandedGroups.contains(g.id) {
+                if g.live && !expandedGroups.contains(g.id) {
                     out.append(contentsOf: liveTimeline(g))
                 } else {
                     out.append(.activity(g))
@@ -890,8 +890,8 @@ final class ChatStore {
     }
 
     /// A live turn reads as it happens: the header, then thoughts and interim agent messages in full with each run
-    /// of tools/subagents between them folded to one expandable segment line. As soon as visible answer prose starts
-    /// streaming (or when the turn ends), it folds back into the single activity header above the answer.
+    /// of tools/subagents between them folded to one expandable segment line. It stays unfolded across interim
+    /// summaries while the turn is running, and folds back into the finished activity header once the turn ends.
     private func liveTimeline(_ g: ActivityGroup) -> [DisplayItem] {
         var items: [DisplayItem] = [.activity(g)]
         var run: [ChatEntry] = []
