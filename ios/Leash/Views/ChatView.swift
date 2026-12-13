@@ -803,11 +803,23 @@ struct ChatView: View {
         case .item(let item, let isFirst):
             displayRow(item, isFirst: isFirst)
         case .stop(let stop):
-            #if os(macOS)
-            Label(Self.stopText(stop), systemImage: "stop.circle").font(Theme.MacFont.meta).foregroundStyle(Theme.textTertiary)
-            #else
-            Label(Self.stopText(stop), systemImage: "stop.circle").font(.caption).foregroundStyle(Theme.textTertiary)
-            #endif
+            HStack(spacing: 10) {
+                #if os(macOS)
+                Label(Self.stopText(stop), systemImage: stop == "agent_exited" ? "bolt.slash.circle" : "stop.circle")
+                    .font(Theme.MacFont.meta).foregroundStyle(Theme.textTertiary)
+                #else
+                Label(Self.stopText(stop), systemImage: stop == "agent_exited" ? "bolt.slash.circle" : "stop.circle")
+                    .font(.caption).foregroundStyle(Theme.textTertiary)
+                #endif
+                if Self.canContinueStop(stop) {
+                    Button(action: continueInterruptedTurn) {
+                        Label("Continue", systemImage: "arrow.clockwise").bold()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!composerEnabled)
+                }
+            }
         case .reloadError(let e):
             // a reload under a transcript already on screen failed: what is shown may be out of date
             VStack(alignment: .leading, spacing: 8) {
@@ -1654,11 +1666,16 @@ struct ChatView: View {
     /// Why a turn ended early, in words (ACP stop reasons); a failed turn's own notice says what went wrong.
     static func stopText(_ reason: String) -> String {
         switch reason {
+        case "agent_exited": return String(localized: "Interrupted by restart")
         case "max_tokens": return String(localized: "Stopped: the reply hit its length limit")
         case "max_turn_requests": return String(localized: "Stopped: too many steps in one turn")
         case "refusal": return String(localized: "The agent declined to continue")
         default: return String(localized: "Stopped")   // cancelled, error, …
         }
+    }
+
+    static func canContinueStop(_ reason: String) -> Bool {
+        reason == "agent_exited" || reason == "max_tokens" || reason == "max_turn_requests" || reason == "error"
     }
 
     static func lockText(_ by: String) -> String {
@@ -2069,6 +2086,17 @@ struct ChatView: View {
             pinned = true
         }
         if files.isEmpty { followSend(wasAtEnd: wasAtEnd) }
+        sendTick += 1
+    }
+
+    private func continueInterruptedTurn() {
+        clearComposerError()
+        let wasAtEnd = pinned && lastExactAtEnd
+        withAnimation(Motion.layout) {
+            model.continueTurn(store)
+            pinned = true
+        }
+        followSend(wasAtEnd: wasAtEnd)
         sendTick += 1
     }
 

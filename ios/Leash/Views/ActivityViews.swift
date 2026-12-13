@@ -37,7 +37,7 @@ struct ActivityRow: View {
     }
 
     var body: some View {
-        let checklist = group.checklist
+        let checklist = group.visibleChecklist
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 withAnimation(Motion.disclose) {

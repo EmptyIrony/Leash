@@ -116,10 +116,13 @@
     <string name="ask_claude">Ask Claude anything</string>
     <string name="ask_codex">Ask Codex anything</string>
     <string name="ask_agent">Ask Antigravity anything</string>
+    <string name="stop_interrupted">Interrupted by restart</string>
     <string name="stop_max_tokens">Stopped: the reply hit its length limit</string>
     <string name="stop_max_turn">Stopped: too many steps in one turn</string>
     <string name="stop_refusal">The agent declined to continue</string>
     <string name="stop_generic">Stopped</string>
+    <string name="continue_turn">Continue</string>
+    <string name="continued">Continued</string>
     <string name="lock_cli">Claude Code in a terminal on your computer is running a task in this conversation. It reopens here when that finishes.</string>
     <string name="lock_desktop">The Claude desktop app is running a task in this conversation. It reopens here when that finishes.</string>
     <string name="lock_agy">The Antigravity desktop app is running a task in this conversation. It reopens here when that finishes.</string>

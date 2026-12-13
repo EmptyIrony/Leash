@@ -710,6 +710,8 @@ final class AppModel {
         }
         // only a bubble that existed before this request can be judged by its result (a send during a re-attach can't)
         let echoAtStart = s.pendingEcho?.id
+        let wasRunning = s.running
+        let prevEpoch = s.epoch
         do {
             flushBufferedChunks(for: s.sessionId)
             var params: [String: JSON] = ["sessionId": .string(s.sessionId), "sinceSeq": JSON(s.lastSeq), "agent": .string(s.agent)]
@@ -734,7 +736,14 @@ final class AppModel {
             s.cwd = r["cwd"]?.string ?? s.cwd
             if let t = r["title"]?.string { s.title = t }
             s.running = r["running"]?.bool ?? false
-            if !s.running, let reason = r["lastStopReason"]?.string { s.lastStopReason = reason }
+            if !s.running {
+                if let reason = r["lastStopReason"]?.string {
+                    s.lastStopReason = reason
+                } else if wasRunning, let prevEpoch, prevEpoch != s.epoch {
+                    // The bridge restarted while this turn was running (and lost in-memory state, e.g. SIGKILL).
+                    s.lastStopReason = "agent_exited"
+                }
+            }
             if let ms = r["turnStartedAt"]?.double { s.turnStartedAt = Date(timeIntervalSince1970: ms / 1000) }
             // only a real change touches the shared set: the sidebar reads it and redraws on any write
             let busy = s.running || (r["subagents"]?.int ?? 0) > 0
@@ -968,6 +977,41 @@ final class AppModel {
 
     func closeSideQuestion(_ s: ChatStore, _ id: UUID) {
         s.sideQuestions.removeAll { $0.id == id }
+    }
+
+    /// Resume an interrupted turn (bridge/agent restart, max_tokens, …) without putting a user bubble on screen.
+    func continueTurn(_ s: ChatStore, retried: Bool = false) {
+        guard isReady(s.agent), s.attached, !s.running else { return }
+        let prevStop = s.lastStopReason
+        s.lastStopReason = nil
+        s.turnStartedAt = Date()
+        s.running = true
+        running.insert(s.sessionId)
+        notifier.askPermission()
+        Task {
+            do {
+                _ = try await link.call("bridge/continue", ["sessionId": .string(s.sessionId), "agent": .string(s.agent)], timeout: nil)
+            } catch let e as BridgeError where e.code == -1 {
+                // connection dropped; resync on reconnect
+            } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {
+                s.running = false; running.remove(s.sessionId)
+                s.lastStopReason = prevStop
+                s.lockedBy = e.holder ?? "other"
+                s.attached = false
+                Haptics.error()
+            } catch let e as BridgeError where e.code == BridgeError.changedElsewhere && !retried {
+                s.running = false; running.remove(s.sessionId)
+                await attach(s)
+                if s.attached && s.lockedBy == nil && !s.running {
+                    withAnimation(Motion.layout) { continueTurn(s, retried: true) }
+                }
+            } catch {
+                s.running = false; running.remove(s.sessionId)
+                s.lastStopReason = prevStop
+                s.composerError = error.localizedDescription
+                Haptics.error()
+            }
+        }
     }
 
     /// The queue's "Send Next" (mid-turn, after current step) / "Send Now" (when idle after Stop).

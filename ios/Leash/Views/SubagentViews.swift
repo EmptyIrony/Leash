@@ -224,7 +224,7 @@ private struct SubagentTranscript: View {
                     .foregroundStyle(item.needsAction ? Theme.attention : Theme.textSecondary)
                     .animation(Motion.quick, value: g.liveAction)
                 }
-                let checklist = g.checklist
+                let checklist = g.visibleChecklist
                 if !checklist.isEmpty { ChecklistView(steps: checklist) }
                 let rows = StepRowModel.build(g.steps)
                 if !rows.isEmpty { StepList(rows: rows, live: g.live, store: store, openFile: openFile) }

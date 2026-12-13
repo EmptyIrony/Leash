@@ -1286,6 +1286,35 @@ test('agy prompt steering (Send Next): injects overlapping session/prompt withou
 });
 
 
+test('bridge/continue resumes an interrupted turn and persists running sessions across bridge restart', async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-int-'));
+  const t1 = await setup({ stateDir });
+  const c1 = new Client(t1.port);
+  try {
+    await c1.opened;
+    await c1.call('bridge/attach', { sessionId: 'old-1' });
+    const p1 = c1.call('session/prompt', { sessionId: 'old-1', prompt: [{ type: 'text', text: 'slow' }] });
+    await c1.wait(m => m.op === 'turn' && m.running);
+    t1.hub.stop();
+    await p1.catch(() => {});
+  } finally { c1.close(); t1.done(); }
+
+  const t2 = await setup({ stateDir });
+  const c2 = new Client(t2.port);
+  try {
+    await c2.opened;
+    const a = await c2.call('bridge/attach', { sessionId: 'old-1' });
+    assert.equal(a.running, false);
+    assert.equal(a.lastStopReason, 'agent_exited');
+    const r = await c2.call('bridge/continue', { sessionId: 'old-1' });
+    assert.equal(r.stopReason, 'end_turn');
+    assert.ok(userEchoes(c2, 'old-1').some(x => x.startsWith('<leash-continue>') && x.endsWith('</leash-continue>')));
+    const a2 = await c2.call('bridge/attach', { sessionId: 'old-1' });
+    assert.equal(a2.lastStopReason, 'end_turn');
+  } finally { c2.close(); t2.done(); fs.rmSync(stateDir, { recursive: true, force: true }); }
+});
+
+
 test('upload stores a phone file under ~/.leash/uploads, readFile base64 returns its bytes, relative paths use the cwd', async () => {
   const t = await setup();
   const c = new Client(t.port);

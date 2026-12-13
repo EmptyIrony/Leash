@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -103,8 +104,26 @@ fun UserBubble(item: MessageItem, modifier: Modifier = Modifier) {
                 }
                 is UserSegment.ShellOutput -> ShellOutputView(s.stdout, s.stderr, s.exitCode)
                 is UserSegment.Command -> CommandCapsule(s.command)
+                UserSegment.Continued -> ContinuedDivider()
             }
         }
+    }
+}
+
+@Composable
+private fun ContinuedDivider() {
+    val c = Leash.colors
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.weight(1f).height(1.dp).background(c.hairline))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(LeashIcons.refresh, null, Modifier.size(12.dp), tint = c.textTertiary)
+            Text(stringResource(R.string.continued), style = Leash.type.caption, color = c.textTertiary)
+        }
+        Box(Modifier.weight(1f).height(1.dp).background(c.hairline))
     }
 }
 

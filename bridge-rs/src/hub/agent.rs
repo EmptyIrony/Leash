@@ -157,12 +157,26 @@ impl Hub {
     }
 
     pub fn stop(&self) {
-        let agent = {
+        let (agent, interrupted) = {
             let mut st = self.lock();
+            if st.stopping { return; }
             st.stopping = true;
             if let Some(t) = st.restart_timer.take() { rt::clear_timer(t); }
-            st.agent.clone()
+            let mut ids: Vec<String> = st.sessions.values().filter(|s| s.running || s.end_pending).map(|s| s.session_id.clone()).collect();
+            for id in &st.interrupted_on_restart {
+                if !ids.contains(id) { ids.push(id.clone()); }
+            }
+            (st.agent.clone(), ids)
         };
+        if let Some(path) = self.interrupted_file() {
+            if interrupted.is_empty() {
+                let _ = std::fs::remove_file(&path);
+            } else {
+                if let Some(dir) = std::path::Path::new(&path).parent() { let _ = std::fs::create_dir_all(dir); }
+                let arr = Value::Array(interrupted.into_iter().map(Value::from).collect());
+                let _ = std::fs::write(&path, arr.to_json());
+            }
+        }
         for t in self.timers.lock().unwrap().drain(..) { rt::clear_timer(t); }
         if let Some(a) = agent { a.stop(); }
     }

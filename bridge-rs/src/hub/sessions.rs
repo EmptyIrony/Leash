@@ -175,7 +175,11 @@ impl Hub {
                 "lockedBy" => h.map(|h| if h.get("entrypoint").truthy() { h.get("entrypoint").clone() } else { Value::from("other") }),
                 "pending" => st.pending.values().filter(|p| p.session_id == sid).count(),
                 // how this bridge's last turn in it ended (the phone's Live Activity fills in a turn it missed)
-                "stopReason" => if busy { Value::Null } else { s.and_then(|s| s.last_stop_reason.clone()).into() },
+                "stopReason" => if busy { Value::Null } else {
+                    s.and_then(|s| s.last_stop_reason.clone())
+                        .or_else(|| st.interrupted_on_restart.contains(sid).then(|| "agent_exited".into()))
+                        .into()
+                },
                 "turnEndedAt" => if busy { Value::Null } else { s.and_then(|s| s.turn_ended_at).into() },
             });
             out
@@ -322,7 +326,11 @@ impl Hub {
         let pending: Vec<Value> = st.pending.values().filter(|p| p.session_id == sid).map(|p| self.pending_msg(p)).collect();
         let subagents = subagents_running(&st, &sid);
         let sweep = warm && was_loaded && st.locks_cache.as_ref().is_some_and(|c| rt::now_ms().saturating_sub(c.at) >= self.locks_max_age_ms);
+        let was_interrupted = st.interrupted_on_restart.remove(&sid);
         let s = st.sessions.get_mut(&sid).unwrap();
+        if was_interrupted && !s.running && s.last_stop_reason.is_none() {
+            s.last_stop_reason = Some("agent_exited".into());
+        }
         // with ownWrites the load itself may bump "touched": take the baseline after it (local clock, small slack)
         if !was_loaded {
             s.ext_baseline = lk.as_ref().map(|l| if l.get("ownWrites").truthy() { (rt::now_ms() + 3000) as f64 } else { l.get("now").as_f64().unwrap_or(0.0) });

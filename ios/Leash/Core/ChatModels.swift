@@ -378,6 +378,13 @@ struct ActivityGroup: Identifiable {
         return planEntries.enumerated().map { ChecklistStep(index: $0.offset, title: $0.element.content, status: ChecklistStep.normalize($0.element.status)) }
     }
 
+    /// Hide stale unfinished plans on past turns (e.g. a 0/6 plan left behind after steering mid-turn or stopping).
+    var visibleChecklist: [ChecklistStep] {
+        let c = checklist
+        if c.isEmpty || live { return c }
+        return c.allSatisfy { $0.status == "completed" || $0.status == "skipped" } ? c : []
+    }
+
     var failedCount: Int { visibleTools.filter { $0.status == "failed" }.count }
 
     /// "Explored 12 files, ran 6 commands, edited 3 files"

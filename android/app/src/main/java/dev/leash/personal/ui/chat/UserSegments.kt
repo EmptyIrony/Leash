@@ -10,9 +10,10 @@ sealed interface UserSegment {
     data class ShellInput(val command: String) : UserSegment
     data class ShellOutput(val stdout: String, val stderr: String, val exitCode: Int?) : UserSegment
     data class Command(val command: String) : UserSegment
+    data object Continued : UserSegment
 
     companion object {
-        private val tagRegex = Regex("<(bash-input|bash-stdout|bash-stderr|bash-exit-code|command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder)>([\\s\\S]*?)</\\1>")
+        private val tagRegex = Regex("<(bash-input|bash-stdout|bash-stderr|bash-exit-code|command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder|leash-continue)>([\\s\\S]*?)</\\1>")
 
         fun unescape(s: String) = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
 
@@ -51,6 +52,7 @@ sealed interface UserSegment {
                     "bash-exit-code" -> { val o = output ?: Out(bash = true); o.code = body.trim().toIntOrNull(); output = o }
                     "command-name" -> { flushPending(); command = body.trim() to (command?.second ?: "") }
                     "command-args" -> { val c = command ?: ("" to ""); command = c.first to body.trim() }
+                    "leash-continue" -> { flushPending(); out += Continued }
                     else -> {}   // command-message duplicates the name; caveats and reminders are for the model
                 }
             }
@@ -60,7 +62,7 @@ sealed interface UserSegment {
         }
 
         /** Output belongs to the command above it, so it doesn't open a new "turn" gap. */
-        fun isContinuation(text: String) = text.startsWith("<bash-stdout>") || text.startsWith("<local-command-stdout>") || text.startsWith("<bash-stderr>")
+        fun isContinuation(text: String) = text.startsWith("<bash-stdout>") || text.startsWith("<local-command-stdout>") || text.startsWith("<bash-stderr>") || text.startsWith("<leash-continue>")
 
         private class Out(var out: String = "", var err: String = "", var code: Int? = null, var bash: Boolean = false)
     }

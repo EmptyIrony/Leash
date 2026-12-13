@@ -2,6 +2,7 @@
 // everything out to connected phone clients.
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -324,10 +325,13 @@ function guessKind(name) {
   return 'other';
 }
 
+const CONTINUE_PROMPT = '<leash-continue>Continue from where you left off.</leash-continue>';
+
 export class Hub extends EventEmitter {
   constructor({ id = 'agy', label = 'Antigravity', agentCommand, agentArgs = ['acp'], agentCwd = os.homedir(), agentEnv = process.env, log = console.log, maxEvents = 10000, home = os.homedir(), sessionMeta = null, helper = null, maxListed = 0, listPerCwd = false, idleCloseMs = 20 * 60 * 1000, locks = undefined, locksMaxAgeMs = 3000, lockSweepMs = 15000, turbo = undefined, btw = undefined, cleanupFork = null, unavailable = null, recheck = null, stateDir = null, jev = null, extensions = null, promptVia = null, defaultMode = null, remote = undefined }) {
     super();
-    Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs, defaultMode, cleanupFork });
+    Object.assign(this, { id, label, agentCommand, agentArgs, agentCwd, agentEnv, maxEvents, home, sessionMeta, helper, maxListed, listPerCwd, idleCloseMs, locksMaxAgeMs, defaultMode, cleanupFork, stateDir });
+    this.interruptedOnRestart = this.#loadInterruptedIds();
     // The agent's command is not on this machine: the hub stays 'down' with this text as its error (no spawn, no restart
     // loop) until "Restart" in the app finds the command (recheck() -> {command, args?, env?} or null).
     this.unavailable = unavailable; this.recheck = recheck;
@@ -570,7 +574,36 @@ export class Hub extends EventEmitter {
     return { ok: true };
   }
 
-  stop() { this.stopping = true; clearTimeout(this.restartTimer); clearInterval(this.idleTimer); clearInterval(this.lockTimer); this.agent?.stop(); }
+  #interruptedFile() { return this.stateDir ? path.join(this.stateDir, `interrupted-${this.id}.json`) : null; }
+
+  #loadInterruptedIds() {
+    const file = this.#interruptedFile();
+    if (!file) return new Set();
+    try {
+      const raw = fsSync.readFileSync(file, 'utf8');
+      try { fsSync.unlinkSync(file); } catch {}
+      const arr = JSON.parse(raw);
+      return new Set(Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x) : []);
+    } catch { return new Set(); }
+  }
+
+  stop() {
+    if (this.stopping) return;
+    this.stopping = true;
+    clearTimeout(this.restartTimer);
+    clearInterval(this.idleTimer);
+    clearInterval(this.lockTimer);
+    const file = this.#interruptedFile();
+    if (file) {
+      const ids = new Set(this.interruptedOnRestart);
+      for (const s of this.sessions.values()) if (s.running || s.endPending) ids.add(s.sessionId);
+      try {
+        if (ids.size) { fsSync.mkdirSync(path.dirname(file), { recursive: true }); fsSync.writeFileSync(file, JSON.stringify([...ids])); }
+        else fsSync.rmSync(file, { force: true });
+      } catch {}
+    }
+    this.agent?.stop();
+  }
 
   async closeIdleSessions(now = Date.now()) {
     if (!this.agent || this.agentState !== 'ready') return [];
@@ -1112,6 +1145,7 @@ export class Hub extends EventEmitter {
       case 'bridge/restartAgent': return this.restartAgent();
       case 'bridge/shell': return this.shell(client, params);
       case 'bridge/btw': return this.btw(params);
+      case 'bridge/continue': return this.continueTurn(client, params);
       case 'bridge/cliVisibility': return this.cliVisibility(params);
       case 'bridge/showInCli': return this.showInCli(params);
       case 'bridge/agentLog': return { lines: this.stderrTail.slice() };
@@ -1284,7 +1318,7 @@ export class Hub extends EventEmitter {
         const busy = !!s?.running || subagents > 0;
         return { ...it, _leash: { agent: this.id, running: !!s?.running, subagents, loaded: !!s?.loaded, lockedBy: h ? h.entrypoint || 'other' : null, pending: [...this.pending.values()].filter(p => p.sessionId === it.sessionId).length,
           // how this bridge's last turn in it ended (the phone's Live Activity fills in a turn it missed)
-          stopReason: busy ? null : s?.lastStopReason ?? null, turnEndedAt: busy ? null : s?.turnEndedAt ?? null } };
+          stopReason: busy ? null : (s?.lastStopReason ?? (this.interruptedOnRestart.has(it.sessionId) ? 'agent_exited' : null)), turnEndedAt: busy ? null : s?.turnEndedAt ?? null } };
       }),
     };
   }
@@ -1387,6 +1421,7 @@ export class Hub extends EventEmitter {
     const wasLoaded = !!this.sessions.get(sessionId)?.loaded;
     const s = await this.ensureLoaded(sessionId, cwd);
     const dbgLoad = Date.now();   // TEMP [scrolldbg]
+    if (this.interruptedOnRestart.delete(sessionId) && !s.running && !s.lastStopReason) s.lastStopReason = 'agent_exited';
     // with ownWrites the load itself may bump "touched": take the baseline after it (local clock, small slack)
     if (!wasLoaded) s.extBaseline = lk ? (lk.ownWrites ? Date.now() + 3000 : lk.now) : null;
     const firstSeq = s.events.length ? s.events[0].seq : s.seq + 1;
@@ -1421,6 +1456,7 @@ export class Hub extends EventEmitter {
   async prompt(client, params) {
     this.requireAgent();
     await this.checkLock(params.sessionId, { forPrompt: true });
+    this.interruptedOnRestart.delete(params.sessionId);
     const s = this.sessions.get(params.sessionId);
     if (s && !s.loaded && s.releasedElsewhere) throw new RpcError(-32021, 'conversation changed on another device; reload it before sending', { stale: true });
     if (!s || !s.loaded) throw new RpcError(-32004, 'attach to the session before prompting');
@@ -1460,6 +1496,22 @@ export class Hub extends EventEmitter {
     s.queue.push(item);
     this.#broadcastQueue(s);
     return { queued: true, id: item.id };
+  }
+
+  /** Resume an interrupted turn (after restart, max_tokens, …) with a tagged prompt that renders as a subtle divider. */
+  async continueTurn(client, params) {
+    this.requireAgent();
+    await this.checkLock(params.sessionId, { forPrompt: true });
+    this.interruptedOnRestart.delete(params.sessionId);
+    const s = this.sessions.get(params.sessionId);
+    if (s && !s.loaded && s.releasedElsewhere) throw new RpcError(-32021, 'conversation changed on another device; reload it before sending', { stale: true });
+    if (!s || !s.loaded) throw new RpcError(-32004, 'attach to the session before prompting');
+    if (s.running) return { ok: true, alreadyRunning: true };
+    const item = this.#queueItem([{ type: 'text', text: CONTINUE_PROMPT }], client);
+    const items = [item, ...this.#takeQueue(s)];
+    s.steerAfterPending = false;
+    s.lastStopReason = null;
+    return this.#runTurn(s, items, { sessionId: s.sessionId });
   }
 
   /** Agent supports `_session/steering` (Claude Code, Codex). */

@@ -730,6 +730,8 @@ class AppModel(
         st.loadError = null   // Try Again shows progress, not the old failure
         // only a bubble that existed before this request can be judged by its result (a send during a re-attach can't)
         val echoAtStart = st.pendingEcho?.id
+        val wasRunning = st.running
+        val prevEpoch = st.epoch
         try {
             val params = linkedMapOf<String, Any?>("sessionId" to st.sessionId, "sinceSeq" to st.lastSeq, "agent" to st.agent)
             st.epoch?.let { params["epoch"] = it }
@@ -743,7 +745,11 @@ class AppModel(
             st.cwd = r["cwd"].string ?: st.cwd
             r["title"].string?.let { st.title = it }
             st.running = r["running"].bool ?: false
-            if (!st.running) r["lastStopReason"].string?.let { st.lastStopReason = it }
+            if (!st.running) {
+                val reason = r["lastStopReason"].string
+                if (reason != null) st.lastStopReason = reason
+                else if (wasRunning && prevEpoch != null && prevEpoch != st.epoch) st.lastStopReason = "agent_exited"
+            }
             r["turnStartedAt"].long?.let { st.turnStartedAtMs = it }
             val busy = st.running || (r["subagents"].int ?: 0) > 0
             set { copy(running = if (busy) running + st.sessionId else running - st.sessionId) }
@@ -972,6 +978,46 @@ class AppModel(
     }
 
     fun closeSideQuestion(st: ChatStore, id: UUID) { st.sideQuestions = st.sideQuestions.filter { it.id != id } }
+
+    /** Resume an interrupted turn (bridge/agent restart, max_tokens, ...) without putting a user bubble on screen. */
+    fun continueTurn(st: ChatStore, retried: Boolean = false) {
+        if (!s.isReady(st.agent) || !st.attached || st.running) return
+        val prevStop = st.lastStopReason
+        st.lastStopReason = null
+        st.turnStartedAtMs = Clock.now()
+        st.running = true
+        set { copy(running = running + st.sessionId) }
+        turnStartedHere(st.sessionId)
+        scope.launch {
+            try {
+                link.call("bridge/continue", jsonObj("sessionId" to st.sessionId, "agent" to st.agent), null)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                val code = (e as? BridgeError)?.code
+                when {
+                    code == BridgeError.CLOSED -> {}
+                    code == BridgeError.LOCKED_ELSEWHERE -> {
+                        st.running = false; set { copy(running = running - st.sessionId) }; hooks.turnAborted(st.sessionId)
+                        st.lastStopReason = prevStop
+                        st.lockedBy = e.holder ?: "other"
+                        st.attached = false
+                        hooks.haptic(Haptic.Error)
+                    }
+                    code == BridgeError.CHANGED_ELSEWHERE && !retried -> {
+                        st.running = false; set { copy(running = running - st.sessionId) }
+                        attach(st)
+                        if (st.attached && st.lockedBy == null && !st.running) continueTurn(st, retried = true)
+                        else hooks.turnAborted(st.sessionId)
+                    }
+                    else -> {
+                        st.running = false; set { copy(running = running - st.sessionId) }; hooks.turnAborted(st.sessionId)
+                        st.lastStopReason = prevStop
+                        st.composerError = e.toProblem()
+                        hooks.haptic(Haptic.Error)
+                    }
+                }
+            }
+        }
+    }
 
     /** The queue's "Send next" (mid-turn, after current step) / "Send now" (when idle after Stop). */
     fun sendQueued(st: ChatStore) {

@@ -72,7 +72,7 @@ fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpen
     ObserveChat()
     val expanded = group.id in store.expandedGroups
     var showChecklist by rememberSaveable(group.id.toString()) { mutableStateOf(false) }
-    val checklist = group.checklist
+    val checklist = group.visibleChecklist
     val doneSteps = checklist.count { it.status == "completed" }
     // a live turn not opened in full lays its messages and runs out below the header: the header keeps a sub-line only for an approval wait or before any step
     val showsSubLine = !group.live || expanded || blocked || (group.steps.isEmpty() && !group.answerFollows)

@@ -447,9 +447,16 @@ fun ChatScreen(
                         Text(stringResource(R.string.sending), Modifier.fillMaxWidth(), style = Leash.type.caption, color = c.textTertiary, textAlign = TextAlign.End)
                     }
                     if (stopReason != null && stopReason != "end_turn" && !running) item("stop") {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(LeashIcons.stopped, null, Modifier.size(16.dp), tint = c.textTertiary)
                             Text(stopText(stopReason), style = Leash.type.footnote, color = c.textSecondary)
+                            if (canContinueStop(stopReason)) {
+                                LeashButton(
+                                    stringResource(R.string.continue_turn),
+                                    { store.composerError = null; model.continueTurn(store); pinned = true; buzz(Haptic.Light) },
+                                    style = ButtonStyle.Tinted, size = ButtonSize.Small, enabled = composerEnabled,
+                                )
+                            }
                         }
                     }
                     if (loadError != null && !empty) item("load-error-inline") { LoadError(loadError, enabled = agentReady) { scope.launch { model.attach(store) } } }
@@ -629,12 +636,16 @@ fun DisplayRow(item: DisplayItem, isFirst: Boolean, store: ChatStore, blocked: B
 @Composable
 private fun stopText(reason: String) = stringResource(
     when (reason) {
+        "agent_exited" -> R.string.stop_interrupted
         "max_tokens" -> R.string.stop_max_tokens
         "max_turn_requests" -> R.string.stop_max_turn
         "refusal" -> R.string.stop_refusal
         else -> R.string.stop_generic
     },
 )
+
+private fun canContinueStop(reason: String) =
+    reason == "agent_exited" || reason == "max_tokens" || reason == "max_turn_requests" || reason == "error"
 
 @Composable
 private fun lockText(by: String) = stringResource(

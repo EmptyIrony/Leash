@@ -2078,6 +2078,16 @@
         }
       }
     },
+    "Continued" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已继续"
+          }
+        }
+      }
+    },
     "Continue %@ in a new conversation of %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3484,6 +3494,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打断并发送"
+          }
+        }
+      }
+    },
+    "Interrupted by restart" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "因服务重启中断"
           }
         }
       }

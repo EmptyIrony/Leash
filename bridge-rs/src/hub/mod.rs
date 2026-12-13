@@ -175,6 +175,7 @@ pub struct Core {
     pub cli_list: bool,
     pub remote: bool,
     pub prompt_via: Option<String>,
+    pub state_dir: Option<String>,
     pub recheck: Option<RecheckFn>,
     pub locks_fn: Option<LocksFn>,
     pub extensions: Option<Arc<dyn ExtensionsApi>>,
@@ -255,6 +256,17 @@ impl Core {
     pub fn can_fork_btw(st: &State) -> bool { Self::caps(st).at(&["sessionCapabilities", "fork"]).truthy() }
     /// /btw side questions: as config.json says, else when the helper (Claude Code) or a session fork can answer them.
     pub fn side_questions(&self, st: &State) -> bool { self.btw_opt.unwrap_or(self.helper.is_some() || Self::can_fork_btw(st)) }
+    pub(crate) fn interrupted_file(&self) -> Option<String> {
+        self.state_dir.as_ref().map(|d| platform::join(platform::Platform::current(), &[d, &format!("interrupted-{}.json", self.id)]))
+    }
+}
+
+fn load_interrupted_ids(state_dir: Option<&str>, id: &str) -> HashSet<String> {
+    let Some(dir) = state_dir else { return HashSet::new() };
+    let path = platform::join(platform::Platform::current(), &[dir, &format!("interrupted-{}.json", id)]);
+    let Ok(raw) = std::fs::read_to_string(&path) else { return HashSet::new() };
+    let _ = std::fs::remove_file(&path);
+    crate::json::parse(&raw).ok().map(|v| v.items().iter().filter_map(|x| x.as_str().filter(|s| !s.is_empty()).map(String::from)).collect()).unwrap_or_default()
 }
 
 impl Hub {
@@ -269,6 +281,8 @@ impl Hub {
             Some(f) => f(PhoneCtx { clients: clients.clone(), state_file: o.state_dir.as_ref().map(|d| platform::join(platform::Platform::current(), &[d, &format!("phone-use-{}.json", id)])), version: BRIDGE_VERSION, log: hub_log }),
             None => Arc::new(NoPhone),
         };
+        let interrupted_on_restart = load_interrupted_ids(o.state_dir.as_deref(), &id);
+        let state_dir = o.state_dir.clone();
         let idle_close_ms = o.idle_close_ms;
         let lock_sweep_ms = o.lock_sweep_ms;
         let core = Arc::new_cyclic(|weak: &Weak<Core>| {
@@ -287,7 +301,7 @@ impl Hub {
                 helper: o.helper, local_helper: o.local_helper, max_listed: o.max_listed, list_per_cwd: o.list_per_cwd, idle_close_ms,
                 locks_max_age_ms: o.locks_max_age_ms, lock_reuse_ms, default_mode: o.default_mode,
                 turbo: o.turbo.unwrap_or(!has_helper), btw_opt: o.btw, cleanup_fork: o.cleanup_fork, cli_list: has_helper,
-                remote: o.remote.unwrap_or(has_helper), prompt_via: o.prompt_via, recheck: o.recheck, locks_fn,
+                remote: o.remote.unwrap_or(has_helper), prompt_via: o.prompt_via, state_dir, recheck: o.recheck, locks_fn,
                 extensions: o.extensions.filter(|e| e.size() > 0), phone, quota: Mutex::new(None), clients, log_fn,
                 st: Mutex::new(State {
                     agent: None, agent_gen: 0, agent_state: "down", agent_info: Value::Null, agent_error: Value::Null, agent_command: o.agent_command,
@@ -296,7 +310,7 @@ impl Hub {
                     pending: OMap::default(), next_key: 1, known_cwds: OMap::default(), children: OMap::default(),
                     synth_tool_children: OMap::default(), synth_kill_all_tools: HashSet::new(), mcp_calls: HashMap::new(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
-                    btw_forks: HashMap::new(), hidden_sessions: HashSet::new(),
+                    btw_forks: HashMap::new(), hidden_sessions: HashSet::new(), interrupted_on_restart,
                 }),
                 listeners: Mutex::new(Vec::new()),
                 timers: Mutex::new(Vec::new()),

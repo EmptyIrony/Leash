@@ -322,3 +322,47 @@ fn protocol_steer_queues_on_plain_send_and_injects_on_steer() {
     assert!(text.contains("steered: first q | cut in"), "got: {text}");
     h.stop();
 }
+
+#[test]
+fn continue_resumes_interrupted_turn_and_persists_across_restart() {
+    let dir = format!("/tmp/leash-int-test-{}", crate::crypto::random_hex(6));
+    let _ = std::fs::create_dir_all(&dir);
+    let mk = || {
+        let h = Hub::new(HubOptions {
+            id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
+            log: Arc::new(|_| {}), home: "/tmp".into(), state_dir: Some(dir.clone()), locks: Locks::Off, idle_close_ms: 0, ..Default::default()
+        });
+        h.start_agent();
+        h
+    };
+    let h1 = mk();
+    let p1 = Phone::new(1);
+    h1.add_client(&p1.client);
+    // Use existing "old-1" session from mock-agent so a fresh hub can reload it after restart
+    h1.attach(Some(&p1.client), &obj! { "sessionId" => "old-1" }).unwrap();
+    let h1b = h1.clone();
+    let running = rt::background("turn", move || h1b.handle_call(None, "session/prompt", text_prompt("old-1", "slow")));
+    p1.wait_op("turn", |m| m.get("running").truthy());
+    // Shut down bridge while turn is running -> persists interrupted-agy.json
+    h1.stop();
+    let _ = running.wait();
+
+    // Fresh bridge boots up and reads interrupted-agy.json
+    let h2 = mk();
+    let p2 = Phone::new(2);
+    h2.add_client(&p2.client);
+    let a = h2.attach(Some(&p2.client), &obj! { "sessionId" => "old-1" }).unwrap();
+    assert_eq!(a.get("running").as_bool(), Some(false));
+    assert_eq!(a.get("lastStopReason").as_str(), Some("agent_exited"));
+    // bridge/continue sends the tagged continue prompt and clears agent_exited
+    let r = h2.handle_call(Some(&p2.client), "bridge/continue", obj! { "sessionId" => "old-1" }).unwrap();
+    assert_eq!(r.get("stopReason").as_str(), Some("end_turn"));
+    let echoed: Vec<String> = p2.ops("update").iter()
+        .filter(|m| m.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk"))
+        .map(|m| m.at(&["update", "content", "text"]).to_js_string()).collect();
+    assert!(echoed.iter().any(|t| t.starts_with("<leash-continue>") && t.ends_with("</leash-continue>")), "echoed: {echoed:?}");
+    let a2 = h2.attach(Some(&p2.client), &obj! { "sessionId" => "old-1" }).unwrap();
+    assert_eq!(a2.get("lastStopReason").as_str(), Some("end_turn"));
+    h2.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}

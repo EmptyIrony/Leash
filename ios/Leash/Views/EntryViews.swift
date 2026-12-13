@@ -7,9 +7,10 @@ enum UserSegment: Hashable {
     case shellInput(String)
     case shellOutput(stdout: String, stderr: String, exitCode: Int?)
     case command(String)
+    case continued
 
     private static let tagRegex = try! NSRegularExpression(
-        pattern: "<(bash-input|bash-stdout|bash-stderr|bash-exit-code|command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder)>([\\s\\S]*?)</\\1>")
+        pattern: "<(bash-input|bash-stdout|bash-stderr|bash-exit-code|command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder|leash-continue)>([\\s\\S]*?)</\\1>")
 
     static func unescape(_ s: String) -> String {
         s.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
@@ -52,6 +53,7 @@ enum UserSegment: Hashable {
             case "bash-exit-code": var o = output ?? (out: "", err: "", code: nil, bash: true); o.code = Int(body.trimmingCharacters(in: .whitespacesAndNewlines)); output = o
             case "command-name": flushPending(); command = (name: body.trimmingCharacters(in: .whitespacesAndNewlines), args: command?.args ?? "")
             case "command-args": var c = command ?? (name: "", args: ""); c.args = body.trimmingCharacters(in: .whitespacesAndNewlines); command = c
+            case "leash-continue": flushPending(); out.append(.continued)
             default: break   // command-message duplicates the name; caveats and reminders are for the model
             }
         }
@@ -62,7 +64,7 @@ enum UserSegment: Hashable {
 
     /// Output belongs to the command above it, so it doesn't open a new "turn" gap.
     static func isContinuation(_ text: String) -> Bool {
-        text.hasPrefix("<bash-stdout>") || text.hasPrefix("<local-command-stdout>") || text.hasPrefix("<bash-stderr>")
+        text.hasPrefix("<bash-stdout>") || text.hasPrefix("<local-command-stdout>") || text.hasPrefix("<bash-stderr>") || text.hasPrefix("<leash-continue>")
     }
 }
 
@@ -117,6 +119,16 @@ struct UserBubble: View {
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(Theme.macSunkenBg, in: Capsule())
                 .overlay(Capsule().strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
+        case .continued:
+            HStack(spacing: 8) {
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+                Label("Continued", systemImage: "arrow.clockwise")
+                    .font(Theme.MacFont.meta)
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize()
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+            }
+            .padding(.vertical, 4)
         }
     }
     #else
@@ -188,6 +200,16 @@ struct UserBubble: View {
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(Theme.hairline, in: Capsule())
             }
+        case .continued:
+            HStack(spacing: 8) {
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+                Label("Continued", systemImage: "arrow.clockwise")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize()
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+            }
+            .padding(.vertical, 4)
         }
     }
 

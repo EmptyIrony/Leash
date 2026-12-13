@@ -116,10 +116,13 @@
     <string name="ask_claude">问 Claude 任何问题</string>
     <string name="ask_codex">问 Codex 任何问题</string>
     <string name="ask_agent">问 Antigravity 任何问题</string>
+    <string name="stop_interrupted">因服务重启中断</string>
     <string name="stop_max_tokens">已停止：回复达到长度上限</string>
     <string name="stop_max_turn">已停止：这一轮的步骤太多</string>
     <string name="stop_refusal">Agent 拒绝继续</string>
     <string name="stop_generic">已停止</string>
+    <string name="continue_turn">继续</string>
+    <string name="continued">已继续</string>
     <string name="lock_cli">电脑终端里的 Claude Code 正在这个对话里运行任务，跑完后这里会自动重新打开。</string>
     <string name="lock_desktop">Claude 桌面 App 正在这个对话里运行任务，跑完后这里会自动重新打开。</string>
     <string name="lock_agy">Antigravity 桌面 App 正在这个对话里运行任务，跑完后这里会自动重新打开。</string>

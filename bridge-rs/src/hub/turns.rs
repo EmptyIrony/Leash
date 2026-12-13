@@ -14,6 +14,8 @@ fn join_text(v: &Value) -> String { if v.is_null() { String::new() } else { v.to
 
 fn synthetic() -> Value { obj! { "leash" => obj! { "synthetic" => true } } }
 
+pub const CONTINUE_PROMPT: &str = "<leash-continue>Continue from where you left off.</leash-continue>";
+
 fn merge_usage(acc: Option<Value>, next: Value) -> Value {
     let Some(prev) = acc else { return next };
     if !prev.is_object() { return next; }
@@ -57,6 +59,7 @@ impl Hub {
         rest.remove("steer");
         let blocks: Vec<Value> = rest.get("prompt").as_array().cloned().unwrap_or_default();
         let mut st = self.lock();
+        st.interrupted_on_restart.remove(&sid);
         match st.sessions.get(&sid) {
             Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before sending", obj! { "stale" => true })),
             Some(s) if s.loaded => {}
@@ -105,6 +108,35 @@ impl Hub {
         st.sessions.get_mut(&sid).unwrap().queue.push(item);
         self.broadcast_queue(&st, &sid);
         Ok(obj! { "queued" => true, "id" => id })
+    }
+
+    /// Resume an interrupted turn (e.g. after bridge/agent restart or max_tokens) with a tagged prompt that renders
+    /// as a subtle divider instead of a user bubble, across all agents (agy, Claude Code, Codex).
+    pub fn continue_turn(&self, client: Option<&ClientRef>, params: Value) -> RpcResult {
+        { let st = self.lock(); self.require_agent(&st)?; }
+        let sid = params.get("sessionId").to_js_string();
+        self.check_lock(&sid, true, self.locks_max_age_ms)?;
+        let mut st = self.lock();
+        st.interrupted_on_restart.remove(&sid);
+        match st.sessions.get(&sid) {
+            Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before sending", obj! { "stale" => true })),
+            Some(s) if s.loaded => {}
+            _ => return Err(RpcError::new(-32004, "attach to the session before prompting")),
+        }
+        if st.sessions.get(&sid).is_some_and(|s| s.running) {
+            return Ok(obj! { "ok" => true, "alreadyRunning" => true });
+        }
+        let item = self.queue_item(&mut st, vec![obj! { "type" => "text", "text" => CONTINUE_PROMPT }], client);
+        let s = st.sessions.get_mut(&sid).unwrap();
+        let held = std::mem::take(&mut s.queue);
+        let had_queue = !held.is_empty();
+        s.steer_after_pending = false;
+        s.last_stop_reason = None;
+        if had_queue { self.broadcast_queue(&st, &sid); }
+        let mut items = vec![item];
+        items.extend(held);
+        drop(st);
+        self.run_turn(&sid, items, obj! { "sessionId" => sid.as_str() }, false)
     }
 
     fn steer_via_protocol(&self, mut st: Locked<'_>, sid: &str, mut items: Vec<QueueItem>, params: Value) -> RpcResult {

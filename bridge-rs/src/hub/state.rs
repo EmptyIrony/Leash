@@ -219,4 +219,6 @@ pub struct State {
     pub btw_forks: HashMap<String, String>,
     /// /btw forks, left out of session/list for as long as the bridge runs (agy keeps listing them after close)
     pub hidden_sessions: HashSet<String>,
+    /// Sessions that were running when the previous bridge shut down; shown as `agent_exited` on first attach.
+    pub interrupted_on_restart: HashSet<String>,
 }

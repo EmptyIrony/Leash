@@ -509,6 +509,14 @@ class ActivityGroup(val id: UUID, val steps: MutableList<ChatEntry> = mutableLis
             return planEntries.mapIndexed { i, e -> ChecklistStep(i, e.content, ChecklistStep.normalize(e.status)) }
         }
 
+    /** Hide stale unfinished plans on past turns (e.g. a 0/6 plan left behind after steering mid-turn or stopping). */
+    val visibleChecklist: List<ChecklistStep>
+        get() {
+            val c = checklist
+            if (c.isEmpty() || live) return c
+            return if (c.all { it.status == "completed" || it.status == "skipped" }) c else emptyList()
+        }
+
     val failedCount: Int get() = visibleTools.count { it.status == "failed" }
 
     /** "Explored 12 files, ran 6 commands, edited 3 files": at most three clauses and how many more there would be. */
