@@ -34,7 +34,7 @@ struct SettingsView: View {
                     Button { pasteLink() } label: { Label("Paste pairing link", systemImage: "doc.on.clipboard") }
                     if let pasteError { Text(pasteError).font(.caption).foregroundStyle(.red) }
                 } header: { Text("Pair") } footer: {
-                    Text("On the computer running the bridge, run  node ~/workspace/Leash/bridge/src/index.mjs pair")
+                    Text("On the computer running the bridge, run  leash-bridge pair")
                 }
 
                 Section("Bridge") {

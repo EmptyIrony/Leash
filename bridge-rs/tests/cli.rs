@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_leash-bridge");
 fn node() -> String { std::env::var("LEASH_NODE").unwrap_or_else(|_| if std::path::Path::new("/opt/node22/bin/node").exists() { "/opt/node22/bin/node".into() } else { "node".into() }) }
-fn mock() -> String { format!("{}/../bridge/test/mock-agent.mjs", env!("CARGO_MANIFEST_DIR")) }
+fn mock() -> String { format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR")) }
 
 fn home(tag: &str) -> String {
     let h = std::env::temp_dir().join(format!("leash-cli-{}-{}", tag, std::process::id())).to_string_lossy().into_owned();

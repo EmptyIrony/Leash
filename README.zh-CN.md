@@ -3,11 +3,11 @@
 [English](README.md)
 
 面向 **Antigravity（`agy`）**、**Claude Code** 与 **Codex** 的个人原生客户端（iPhone、Android 与 Mac）。
-各客户端通过 Tailscale 或局域网连接运行在电脑（macOS、Linux 或 Windows）上的轻量 **bridge**（默认使用 `bridge-rs/` 的 Rust 单二进制，亦保留 `bridge/` 的 Node.js 参考实现），由 bridge 驱动官方 `agy acp`、`claude-agent-acp` 与 `codex-acp`。所有请求仍走你本机的 CLI 与登录态，不会复制任何 OAuth Token。
+各客户端通过 Tailscale 或局域网连接运行在电脑（macOS、Linux 或 Windows）上的轻量 Rust **bridge**（`bridge-rs/`，单二进制 `leash-bridge`），由 bridge 驱动官方 `agy acp`、`claude-agent-acp` 与 `codex-acp`。所有请求仍走你本机的 CLI 与登录态，不会复制任何 OAuth Token。
 
 ```
 iPhone (SwiftUI)     ─┐
-Mac (SwiftUI/AppKit)  ├─ WebSocket + Bearer token（Tailscale / LAN）─▶  bridge (Rust / Node)  ─stdio JSON-RPC─▶  agy acp, claude-agent-acp, codex-acp
+Mac (SwiftUI/AppKit)  ├─ WebSocket + Bearer token（Tailscale / LAN）─▶  leash-bridge (Rust)  ─stdio JSON-RPC─▶  agy acp, claude-agent-acp, codex-acp
 Android (Compose)    ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 ```
 
@@ -15,8 +15,8 @@ Android (Compose)    ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 
 | 路径 | 说明 |
 |---|---|
-| `bridge-rs/` | Rust bridge（`leash-bridge`，macOS、Linux、Windows）：单二进制后端，负责拉起 Agent、缓存会话记录、多端广播与审批、Team 协作线程/定时任务与内置 `mcp-relay`；`sidecar/` 负责将 JS 扩展与外发 HTTPS 委托给 Node；`scenarios/` 将 Rust 版与 Node 版并排对比测试 |
-| `bridge/` | Node.js bridge（原始参考实现，与 `bridge-rs/` 共用配置与协议）：同时提供后台自启脚本（`scripts/`）、远端 SSH 助手（`remote/helper.mjs`）与 `test/` mock agent |
+| `bridge-rs/` | Rust bridge（`leash-bridge`，macOS、Linux、Windows）：单二进制后端，负责拉起 Agent、缓存会话记录、多端广播与审批、Team 协作线程/定时任务与内置 `mcp-relay`；`sidecar/` 负责将 JS 扩展与外发 HTTPS 委托给 Node；`scenarios/` 针对 mock agent 跑端到端手机场景测试 |
+| `bridge/` | 零外部依赖的宿主机辅助脚本（`remote/helper.mjs` 负责 `!` shell、文件上传/浏览/读取、远端 `/btw` 与额度查询；`remote/run-acp.sh` 负责远端 SSH Claude Code） |
 | `ios/` | Xcode 工程（SwiftUI，iOS 26 / macOS 26）：单 target iPhone App（`Leash`）与 Mac App（`LeashMac`，与 iPhone App 共用源码） |
 | `android/` | Gradle 工程（Kotlin、Jetpack Compose，minSdk 29）：主 App 与 `:tailnet` Go 模块；详见 `PLAN.md`、`PROGRESS.md`、`DESIGN.md` |
 | `tailnet/` | Go 模块（`tsnet`）：通过 `gomobile` 编译为 AAR / xcframework 供双端内置 Tailscale 使用；详见 `tailnet/README.md` |
@@ -27,9 +27,9 @@ Android (Compose)    ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 
 ## Bridge
 
-支持 macOS、Linux 与 Windows。主后端为 Rust 单二进制 **`leash-bridge`**（`bridge-rs/`）；Node.js 版（`bridge/`，Node.js 20+）共用同一套 `~/.leash/` 配置、数据文件与 CLI 子命令。
+支持 macOS、Linux 与 Windows，采用 Rust 单二进制 **`leash-bridge`**（`bridge-rs/`）。
 
-### Rust bridge（`bridge-rs/`，默认）
+### Rust bridge（`bridge-rs/`）
 
 ```bash
 cd bridge-rs
@@ -40,8 +40,7 @@ cargo build --release
 ./target/release/leash-bridge rotate     # 重置鉴权 token（需重新扫码配对）
 ```
 
-* 核心桥接（WebSocket、ACP、会话缓存、审批、Team、`mcp-relay`）全部由 Rust 原生运行，不依赖 Node.js。仅在启用用户 JS 扩展（`~/.leash/extensions`）、Bark 推送、操控手机 `operate`（外发 HTTPS）时通过内嵌 sidecar（`bridge-rs/sidecar/sidecar.mjs`）调用 Node.js 20+（涉及 `node:sqlite` 推荐 22.5+），或由 Claude Code / Codex 适配器自身使用 Node。
-* **Node.js 参考实现（`bridge/`）**：执行 `cd bridge && npm install && node src/index.mjs`（下文所有 `leash-bridge <子命令>` 在 Node 版中对应 `node src/index.mjs <子命令>`）。
+* 核心桥接（WebSocket、ACP、会话缓存、审批、Team、`mcp-relay`）全部由 Rust 原生运行，不依赖 Node.js。仅在内嵌 sidecar（`bridge-rs/sidecar/sidecar.mjs`）、独立的 `bridge/remote/helper.mjs`，或 Claude Code / Codex 适配器自身需要时调用 Node.js 20+（涉及 `node:sqlite` 推荐 22.5+）。
 
 * **配置**：`~/.leash/config.json`（Windows 下为 `%USERPROFILE%\.leash\config.json`），保存 `port`、`token`、`bind` 及可选的 `agents`、`bark`、`quota`。
 * **网络**：`bind: "auto"` 自动监听 `127.0.0.1`、Tailscale（`100.x`）和局域网（`192.168.x`），不可用时回退 `0.0.0.0`。Windows 首次弹防火墙提示时请允许**专用网络（Private）**。
@@ -51,16 +50,16 @@ cargo build --release
 
 | 系统 | 安装 / 卸载 | 日志位置 |
 |---|---|---|
-| macOS | 在 `~/Library/LaunchAgents/dev.leash.bridge.plist` 中将 `ProgramArguments` 指向 `leash-bridge serve`（Node 版脚本：`bash bridge/scripts/install-launchagent.sh`，传 `uninstall` 卸载） | `~/Library/Logs/leash-bridge.log` |
+| macOS | 在 `~/Library/LaunchAgents/dev.leash.bridge.plist` 中将 `ProgramArguments` 指向 `leash-bridge serve` | `~/Library/Logs/leash-bridge.log` |
 | Linux | systemd user service 运行 `leash-bridge serve` | 取决于你的配置 |
-| Windows | 计划任务运行 `leash-bridge serve` 并设置 `LEASH_LOG_FILE`（Node 版脚本：`powershell -ExecutionPolicy Bypass -File bridge\scripts\install-windows-task.ps1`，传 `-Uninstall` 卸载） | `%USERPROFILE%\.leash\bridge.log` |
+| Windows | 计划任务运行 `leash-bridge serve` 并设置 `LEASH_LOG_FILE` | `%USERPROFILE%\.leash\bridge.log` |
 
 ### Agent 说明
 
 * **Antigravity（`agy`）**：
   * 检测到 `~/.gemini/antigravity` 时默认以 `agy acp --app-data-dir antigravity` 启动以回放桌面端历史，否则运行 `agy acp`，新建 ACP 会话默认进入 `auto` 模式。若报 *Authentication required*（`google-antigravity/antigravity-cli#1672`），可在配置中将 `args` 设为 `["acp"]` 或执行 `leash-bridge add-agy [command]`。
   * **额度查询**（`leash-bridge quota`）：仅在手机端主动请求时触发（`bridge/quota`，缓存 2 分钟），通过 `script`（Unix）或 PowerShell ConPTY（Windows）拉起隐藏 `agy --settings '{"statusLine":…}'` TUI 读取额度后立即销毁，不发提示词。可用 `"quota": {"enabled": false}` 关闭。
-  * **桌面端忙碌锁**（`bridge-rs/src/agylock/` / `bridge/src/agylock.mjs`）：当桌面端正在某个对话运行回合时（`presence/<id>.lock` 被非本 bridge 进程树持有 **且** `conversation_summaries.db` 处于忙碌状态），拒绝手机端写入（`-32020`），完成后推送 `session_unlocked`。
+  * **桌面端忙碌锁**（`bridge-rs/src/agylock/`）：当桌面端正在某个对话运行回合时（`presence/<id>.lock` 被非本 bridge 进程树持有 **且** `conversation_summaries.db` 处于忙碌状态），拒绝手机端写入（`-32020`），完成后推送 `session_unlocked`。
   * **旁白提问、子 Agent、Turbo 与内联组件**：支持通过 ACP `session/fork` 进行 `/btw <问题>` 无痕旁白提问，支持将 `invoke_subagent` 工具调用合成为子 Agent 进度，支持按对话开启自动审批（`auto` 模式 + bridge 自动放行），并支持 `<agent-embed src="file://…">` 沙箱 HTML 小组件（可用 `node tools/embed-preview.mjs <widget.html> out.html dark` 预览）。
 * **Claude Code**：
   * **本机**：登录 `claude` CLI 后执行 `npm install --prefix ~/.leash/claude-acp @agentclientprotocol/claude-agent-acp` 并重启 bridge（或执行 `leash-bridge add-claude`），不使用 `npx`。
@@ -109,15 +108,15 @@ leash-bridge bark off                          # 关闭推送
 ```
 
 * **启用**：把模块放到 `~/.leash/extensions/<name>/index.mjs`，并在 `config.json` 里写上：`"extensions": {"<name>": {…选项}}`（`"enabled": false` 关闭，`"path"` 指向别处，相对 `~/.leash/extensions`）。bridge 启动时加载扩展；加载失败的扩展会记日志并跳过。
-* **模块写法**：默认导出的函数接收选项，返回 `attach({agentId, agentLabel, cwd})`、`tools(binding)`、`call(tool, args, {binding, agentId, sessionId, cwd, signal})`，可选 `instructions(binding)`、`title`、`close()`。完整格式见 `bridge/src/extensions.mjs` 开头的注释。
+* **模块写法**：默认导出的函数接收选项，返回 `attach({agentId, agentLabel, cwd})`、`tools(binding)`、`call(tool, args, {binding, agentId, sessionId, cwd, signal})`，可选 `instructions(binding)`、`title`、`close()`。完整契约见 `bridge-rs/src/ext/` 与 `bridge-rs/sidecar/sidecar.mjs`。
 * **哪些会话会挂上**：会话在 Leash 里创建时由 `attach()` 决定。它返回的 binding（比如角色、仓库）保存在 `~/.leash/extensions.json`，会话每次重新加载时原样再给一次。在别处（终端、桌面端）开的会话不会挂扩展。只有 `tools(binding)` 列出的工具能被调用，所以每个 binding 可以有自己的一套工具。
 * **Skill 文本**：`instructions(binding)` 进入 agent 的 system prompt。Claude Code 和 Codex 走 ACP 的 `systemPrompt`（append），agy 走 `_meta.antigravity.systemPrompt.append`，两者都不支持的 agent 则放进 server 的 MCP instructions。如果 agent 在重新加载时拒绝修改过的文本，会话照常打开，只是不带这次修改。
-* **Agent**：和 bridge 在同一台电脑上的 agent 会拿到一个由它自己启动的 stdio server（Rust 版内置 `leash-bridge mcp-relay`，Node 版为 `bridge/src/mcp-relay.mjs`）。所有 ACP agent 都支持这种方式；Codex 的 MCP over ACP 握手会失败（codex-acp 2.13）。其他电脑上的 agent 连不到 relay，支持 MCP over ACP 的（Claude Code）就通过 ACP 连接使用，不支持的就不挂扩展，日志里会说明。
+* **Agent**：和 bridge 在同一台电脑上的 agent 会拿到一个由它自己启动的 stdio server（`leash-bridge mcp-relay`）。所有 ACP agent 都支持这种方式；Codex 的 MCP over ACP 握手会失败（codex-acp 2.13）。其他电脑上的 agent 连不到 relay，支持 MCP over ACP 的（Claude Code）就通过 ACP 连接使用，不支持的就不挂扩展，日志里会说明。
 * relay 的 key 在每次重新加载和 bridge 重启时都会更换。agent 的 shell 就算读到它，也只能调用自己这个会话的工具。
 
 ### Team（跨 Agent 协作线程与定时任务）
 
-`bridge-rs/src/team/`（与 `bridge/src/team.mjs`，数据保存在 `~/.leash/team.json`）负责协调多个 Agent 之间流转的工作线程，在 Mac 客户端的 **Team** 工作区中操作：
+`bridge-rs/src/team/`（数据保存在 `~/.leash/team.json`）负责协调多个 Agent 之间流转的工作线程，在 Mac 客户端的 **Team** 工作区中操作：
 
 * **线程与交接**：一个线程记录各 Agent 在其中的会话与当前持有者。交接时先让当前持有者写交接说明，再连同附带的图片或文件转给目标 Agent（续接它在该线程里的已有会话或新建会话），也支持在同一 Agent 下以干净上下文开新会话继续（fresh）。
 * **自动交接**：线程内的会话都会自动挂载 bridge 内置的 `team` MCP server（提供 `hand_over` 与 `finish` 工具），Agent 请求的交接会在当前回合结束时按它提供的交接说明自动执行。连续自动交接达到上限（期间没有人工介入或批准）后，下一次会转为等待批准；首次交接到另一台电脑上的目录也会先询问一次。无人盯守时未交接而结束的回合会留在看板上等你处理。
@@ -166,11 +165,11 @@ leash-bridge bark off                          # 关闭推送
 agent 的 harness ─ mcp/message（ACP）─▶ bridge ─ WebSocket ─▶ iPhone 上的 Leash ─ loopback HTTP ─▶ Swipt
 ```
 
-* agent 所在的机器不需要能访问手机：请求走 Leash 自己和 bridge 的连接，Leash 能用的地方它就能用。bridge 负责和 Swipt 说 MCP（`bridge-rs/src/phone/` / `bridge/src/phone.mjs`）；Leash 只代发 bridge 交给它的请求并加上 Swipt 的 token，token 只存在手机上。工具就是 Swipt 自己的（`js`、`js_api`、`js_reset`）。`js_api` 默认只返回操作手机最先需要的部分（Swipt 约 100 KB 声明里的约 15 KB：全局、accessibility、input、device、screen）和其他模块的索引，其余按名字（`modules`）取。
+* agent 所在的机器不需要能访问手机：请求走 Leash 自己和 bridge 的连接，Leash 能用的地方它就能用。bridge 负责和 Swipt 说 MCP（`bridge-rs/src/phone/`）；Leash 只代发 bridge 交给它的请求并加上 Swipt 的 token，token 只存在手机上。工具就是 Swipt 自己的（`js`、`js_api`、`js_reset`）。`js_api` 默认只返回操作手机最先需要的部分（Swipt 约 100 KB 声明里的约 15 KB：全局、accessibility、input、device、screen）和其他模块的索引，其余按名字（`modules`）取。
 * **配置**：在 Swipt 里打开 Developer › API › Local Network，保持 Swipt 和它的 loopback VPN 运行。在 Leash **设置 → 操控手机** 里填 Swipt 的 MCP URL（host 换成 `127.0.0.1`）和 token，"保存并测试"会让 Swipt 应答一次。之后 **新建对话** 里会出现开关。是否开启在创建对话时决定。
 * **Agent**：开关只对声明了 MCP over ACP（`mcpCapabilities.acp`）的 agent 显示。通过 `claude-agent-acp` 运行的 Claude Code 支持（已用 0.109.1 验证）。
 * 这类对话的回合进行期间，Leash 会让自己在后台保持运行，因为它此时在 agent 操作的 App 后面。**设置 → 后台操控手机** 里每种保活方式各有一个开关：continued processing task（`BGContinuedProcessingTask`，会显示在系统的实时活动里；默认开）、"后台更新"用的静音音频（默认开）、最低精度的定位更新（默认关；需要"使用期间"定位权限，不读取位置）。后台任务和定位只能在 Leash 处于前台时启动，也就是发起回合的时候。按停止会结束手机上正在运行的脚本。
-* **operate（快速通道，可选）**：在 `config.json` 里配置 TypeSafe key（`"typesafe": {"key": "…"}`，或 bridge 环境里的 `TYPESAFE_API_KEY`）后，`phone` server 会多一个 `operate` 工具。agent 给出目标：App 有搜索框时附上搜索词（`search`，会先输入搜索框；在设置里搜“背面”到轻点背面两步 7 秒），知道路线时写上路线（例如 `设置 › 无障碍 › 触控 › 轻点背面`），bridge 自己逐步点过去：每步在手机上跑一次脚本、向 TypeSafe 的决策模型 Jev 发一次请求，由 Jev 判断哪个控件是下一步（问题和阈值都在 `bridge-rs/src/jev.rs` / `bridge/src/jev.mjs`）。只有答案明确时才动手（≥ 0.7，且第二名至少低 0.2），其余一律交还 agent：拿不准、删除/发送/支付/确认/允许类控件、开关、带勾选项的列表里的选项、输入框、弹窗、切到别的 App、Leash 自己、点了没变化、到达 `maxSteps`。它从不拨开关、不输入文字。iPhone 实测：五步到“轻点背面”约 15 秒，Jev 每步 0.3–0.6 秒，每步约 1,100 个输入 token。**每一步都会把目标和屏幕上的控件文字发给 TypeSafe**，而且一次调用里的多次点击只经过一次工具审批。
+* **operate（快速通道，可选）**：在 `config.json` 里配置 TypeSafe key（`"typesafe": {"key": "…"}`，或 bridge 环境里的 `TYPESAFE_API_KEY`）后，`phone` server 会多一个 `operate` 工具。agent 给出目标：App 有搜索框时附上搜索词（`search`，会先输入搜索框；在设置里搜“背面”到轻点背面两步 7 秒），知道路线时写上路线（例如 `设置 › 无障碍 › 触控 › 轻点背面`），bridge 自己逐步点过去：每步在手机上跑一次脚本、向 TypeSafe 的决策模型 Jev 发一次请求，由 Jev 判断哪个控件是下一步（问题和阈值都在 `bridge-rs/src/jev.rs`）。只有答案明确时才动手（≥ 0.7，且第二名至少低 0.2），其余一律交还 agent：拿不准、删除/发送/支付/确认/允许类控件、开关、带勾选项的列表里的选项、输入框、弹窗、切到别的 App、Leash 自己、点了没变化、到达 `maxSteps`。它从不拨开关、不输入文字。iPhone 实测：五步到“轻点背面”约 15 秒，Jev 每步 0.3–0.6 秒，每步约 1,100 个输入 token。**每一步都会把目标和屏幕上的控件文字发给 TypeSafe**，而且一次调用里的多次点击只经过一次工具审批。
 * **agent 能点手机上的任何东西，包括 Leash 自己的"允许"按钮。** Leash 没有对此设防。请把开了操控手机的对话当作可以自己批准自己操作的对话。
 
 ---
@@ -179,8 +178,7 @@ agent 的 harness ─ mcp/message（ACP）─▶ bridge ─ WebSocket ─▶ iPh
 
 ```bash
 cd bridge-rs && cargo test --bins && cargo test --test cli   # Rust 单元测试与 CLI 测试
-cd bridge-rs && node scenarios/run.mjs                       # 并排对比运行 Node 与 Rust 两版 bridge
-cd bridge && npm test                                        # Node bridge 测试（使用 mock agent，可在任意系统模拟 win32 路径/锁/额度逻辑）
+cd bridge-rs && node scenarios/run.mjs                       # 针对 mock agent 运行端到端手机场景测试
 cd android && ./gradlew testDebugUnitTest
 cd tailnet && go vet ./... && go test ./...
 ```

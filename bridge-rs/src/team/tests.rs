@@ -55,7 +55,7 @@ mod live {
     use crate::platform;
 
     fn node() -> String { std::env::var("LEASH_NODE").unwrap_or_else(|_| if platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() }) }
-    fn mock() -> String { format!("{}/../bridge/test/mock-agent.mjs", env!("CARGO_MANIFEST_DIR")) }
+    fn mock() -> String { format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR")) }
 
     struct T { claude: Hub, agy: Hub, team: Team, boards: Arc<Mutex<Vec<Value>>>, got: Arc<Mutex<Vec<Value>>>, phone: ClientRef, home: String }
 

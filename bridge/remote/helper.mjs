@@ -23,8 +23,97 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { safePath, normInput, shellSpec, killTree, findCommand, uploadName as safeUploadName } from '../src/platform.mjs';
+import { existsSync, statSync } from 'node:fs';
+
+// Platform helpers (Node builtins only: helper.mjs runs standalone on any host straight from a checkout).
+const pathApi = (platform = process.platform) => (platform === 'win32' ? path.win32 : path.posix);
+const defaultIsFile = p => { try { return statSync(p).isFile(); } catch { return false; } };
+const pathExts = (env = process.env) => (env.PATHEXT || env.PathExt || '.COM;.EXE;.BAT;.CMD').split(';').map(s => s.trim().toUpperCase()).filter(s => s.startsWith('.'));
+
+function extraBinDirs({ platform = process.platform, env = process.env, home: h = os.homedir() } = {}) {
+  const api = pathApi(platform);
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || api.join(h, 'AppData', 'Local');
+    const roaming = env.APPDATA || api.join(h, 'AppData', 'Roaming');
+    return [
+      api.join(local, 'agy', 'bin'), api.join(local, 'Programs', 'agy', 'bin'),
+      api.join(local, 'Programs', 'Antigravity', 'bin'), api.join(local, 'Antigravity'),
+      api.join(local, 'Microsoft', 'WinGet', 'Links'), api.join(roaming, 'npm'),
+      api.join(h, '.local', 'bin'), api.join(h, '.antigravity', 'bin'), api.join(h, '.gemini', 'bin'),
+    ];
+  }
+  return [api.join(h, '.local/bin'), api.join(h, 'bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/snap/bin',
+    api.join(h, '.antigravity/bin'), api.join(h, '.gemini/bin')];
+}
+
+function findCommand(cmd, { platform = process.platform, env = process.env, home: h = os.homedir(), isFile = defaultIsFile } = {}) {
+  if (!cmd) return null;
+  const api = pathApi(platform);
+  const win = platform === 'win32';
+  const exts = win ? pathExts(env) : [''];
+  const variants = base => !win ? [base] : exts.includes(api.extname(base).toUpperCase()) ? [base] : exts.map(e => base + e.toLowerCase());
+  if (/[\\/]/.test(cmd) || api.isAbsolute(cmd)) return variants(cmd).find(isFile) ?? null;
+  const pathVar = (win ? (env.PATH ?? env.Path) : env.PATH) || '';
+  const dirs = [...pathVar.split(api.delimiter).map(d => d.replace(/^"(.*)"$/, '$1')), ...extraBinDirs({ platform, env, home: h })];
+  for (const d of dirs) {
+    if (!d) continue;
+    for (const p of variants(api.join(d, cmd))) if (isFile(p)) return p;
+  }
+  return null;
+}
+
+function killTree(child, { platform = process.platform, signal = 'SIGTERM' } = {}) {
+  if (!child?.pid) return;
+  if (platform === 'win32') {
+    try { spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on?.('error', () => {}); return; } catch {}
+  }
+  try { child.kill(signal); } catch {}
+}
+
+function shellSpec(command, { platform = process.platform, env = process.env } = {}) {
+  if (platform !== 'win32') return { command: env.SHELL || '/bin/bash', args: ['-lc', command], options: { detached: true } };
+  const ps = findCommand('pwsh', { platform, env }) || findCommand('powershell', { platform, env }) || 'powershell.exe';
+  const script = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8\n' + command +
+    '\nif ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }';
+  return { command: ps, args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], options: { windowsHide: true } };
+}
+
+const expandHome = (p, h, platform = process.platform) =>
+  platform === 'win32' ? p.replace(/^~(?=$|[\\/])/, () => h) : p.replace(/^~(?=$|\/)/, () => h);
+
+function pathFromFileUri(uri, platform = process.platform) {
+  const s = String(uri ?? '');
+  if (!/^file:\/\//i.test(s)) return s;
+  let p = s.slice(7);
+  try { p = decodeURIComponent(p); } catch {}
+  return platform === 'win32' ? pathApi(platform).normalize(p.replace(/^\/(?=[A-Za-z]:)/, '')) : p;
+}
+
+function normInput(s, h, platform = process.platform) {
+  s = pathFromFileUri(String(s), platform);
+  if (platform === 'win32') s = s.replace(/^[\\/]+(?=[A-Za-z]:)/, '');
+  return expandHome(s, h, platform);
+}
+
+function safePath(p, { cwd = '', home: h, platform = process.platform } = {}) {
+  const api = pathApi(platform);
+  const norm = s => normInput(s, h, platform);
+  const abs = p ? api.resolve(cwd ? norm(cwd) : h, norm(p)) : h;
+  const rel = api.relative(h, abs);
+  if (rel === '..' || rel.startsWith('..' + api.sep) || api.isAbsolute(rel)) return null;
+  return abs;
+}
+
+const RESERVED_UPLOAD = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+function safeUploadName(name, platform = process.platform) {
+  const api = pathApi(platform);
+  let n = api.basename(String(name ?? '')).normalize('NFC').replace(/[\x00-\x1f\x7f/\\:*?"<>|\[\]()\s]+/g, '_').replace(/^[._]+/, '');
+  if (platform === 'win32') n = n.replace(/[._ ]+$/, '');
+  if (!n) n = 'file';
+  if (n.length > 120) { const ext = api.extname(n).slice(0, 16); n = n.slice(0, 120 - ext.length) + ext; }
+  if (platform === 'win32' && RESERVED_UPLOAD.test(n.replace(/\..*$/, ''))) n = '_' + n;
+  return n;
+}
 
 const home = os.homedir();
 // The bridge sends argv as one base64url(JSON) token so ssh's re-joining into a remote shell string

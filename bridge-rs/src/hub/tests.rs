@@ -5,7 +5,7 @@ use crate::client::Client;
 use crate::json::Map;
 
 fn node() -> String { std::env::var("LEASH_NODE").unwrap_or_else(|_| if platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() }) }
-fn mock() -> String { format!("{}/../bridge/test/mock-agent.mjs", env!("CARGO_MANIFEST_DIR")) }
+fn mock() -> String { format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR")) }
 fn helper_script() -> String { format!("{}/../bridge/remote/helper.mjs", env!("CARGO_MANIFEST_DIR")) }
 
 struct Phone { client: ClientRef, got: Arc<Mutex<Vec<Value>>> }

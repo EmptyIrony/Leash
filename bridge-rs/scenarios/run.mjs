@@ -1,10 +1,8 @@
-// Runs the same phone scenarios against the Node bridge (bridge/src/index.mjs) and the Rust one (leash-bridge serve),
-// both driving bridge/test/mock-agent.mjs, and compares what the phone sees. Ids, times and paths are normalized; the
-// messages of one step are compared as a set (notifications can race a result by a few ms).
+// Runs end-to-end phone scenarios against the Rust bridge (leash-bridge serve) driving tests/fixtures/mock-agent.mjs.
 //
 //   node scenarios/run.mjs [--rust path/to/leash-bridge] [--only name] [--show]   (TRACE=1 prints arrivals with times)
 //
-// Exit code 0 when every scenario matches, 1 otherwise; differences print as a diff of the two transcripts.
+// Exit code 0 when every scenario passes, 1 otherwise.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -19,13 +17,13 @@ const arg = n => { const i = process.argv.indexOf(n); return i > 0 ? process.arg
 const rustBin = arg('--rust') ?? path.join(here, '../target/debug/leash-bridge' + (process.platform === 'win32' ? '.exe' : ''));
 const only = arg('--only');
 const show = process.argv.includes('--show');
-const MOCK = path.join(repo, 'bridge/test/mock-agent.mjs');
+const MOCK = path.join(here, '../tests/fixtures/mock-agent.mjs');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const freePort = () => new Promise(res => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 
-async function startBridge(kind, sc) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), `leash-sc-${kind}-`));
+async function startBridge(sc) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-sc-rust-'));
   fs.mkdirSync(path.join(home, '.leash'));
   sc.setup?.(home);
   const agents = (sc.agents ?? ['mock']).map(id => ({ id, label: id.toUpperCase(), command: process.execPath, args: [MOCK], cwd: home, ...(sc.agentExtra ?? {}) }));
@@ -33,13 +31,12 @@ async function startBridge(kind, sc) {
   const port = await freePort();
   const env = { ...process.env, HOME: home, USERPROFILE: home, LEASH_PORT: String(port), LEASH_NODE: process.execPath };
   delete env.LEASH_LOG_FILE; delete env.LEASH_HOME; delete env.TYPESAFE_API_KEY;
-  const [cmd, args] = kind === 'node' ? [process.execPath, [path.join(repo, 'bridge/src/index.mjs'), 'serve']] : [rustBin, ['serve']];
-  const child = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(rustBin, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   child.stdout.on('data', d => { log += d; });
   child.stderr.on('data', d => { log += d; });
   for (let i = 0; i < 200 && !log.includes('listening on'); i++) await sleep(50);
-  if (!log.includes('listening on')) { child.kill(); throw new Error(kind + ' bridge did not start:\n' + log); }
+  if (!log.includes('listening on')) { child.kill(); throw new Error('rust bridge did not start:\n' + log); }
   return { home, port, child, log: () => log, stop: async () => { await stop(child); fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } };
 }
 
@@ -102,10 +99,11 @@ function normalizer(home) {
   return m => walk(m);
 }
 
-async function runOne(kind, sc) {
-  const b = await startBridge(kind, sc);
+async function runOne(sc) {
+  const b = await startBridge(sc);
   const norm = normalizer(b.home);
   const steps = [];
+  const errors = [];
   let p;
   try {
     p = await phone(b.port);
@@ -121,39 +119,22 @@ async function runOne(kind, sc) {
       },
     };
     for (const [name, step] of sc.steps) {
-      try { await step(ctx); } catch (e) { p.inbox.push({ harness: 'step failed: ' + e.message }); }
+      try { await step(ctx); } catch (e) { errors.push(`  step ${name}: ${e.message}`); }
       await sleep(sc.tail ?? 400);   // past the team board's 300 ms busy push, so it lands in the step that caused it
       const got = p.inbox.slice(seen).filter(m => !(sc.ignore ?? []).includes(m.op)).map(norm).map(m => JSON.stringify(m));
       seen = p.inbox.length;
       steps.push({ name, msgs: got.sort() });
     }
   } finally { p?.close(); await b.stop(); }
-  return steps;
-}
-
-function diff(a, b) {
-  const out = [];
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const [x, y] = [a[i], b[i]];
-    const name = (x ?? y).name;
-    const xs = new Set(x?.msgs ?? []), ys = new Set(y?.msgs ?? []);
-    const onlyNode = [...xs].filter(m => !ys.has(m)), onlyRust = [...ys].filter(m => !xs.has(m));
-    if (onlyNode.length || onlyRust.length) {
-      out.push('  step ' + name + ':');
-      for (const m of onlyNode) out.push('    - node: ' + m);
-      for (const m of onlyRust) out.push('    + rust: ' + m);
-    }
-  }
-  return out;
+  return { steps, errors };
 }
 
 let failed = 0;
 for (const sc of scenarios) {
   if (only && sc.name !== only) continue;
-  const [n, r] = [await runOne('node', sc), await runOne('rust', sc)];
-  const d = diff(n, r);
-  if (show) for (const s of n) console.log(sc.name, s.name, '\n  ' + s.msgs.join('\n  '));
-  console.log((d.length ? 'DIFF ' : 'same ') + sc.name + ' (' + n.reduce((k, s) => k + s.msgs.length, 0) + ' messages)');
-  if (d.length) { failed++; console.log(d.join('\n')); }
+  const { steps, errors } = await runOne(sc);
+  if (show) for (const s of steps) console.log(sc.name, s.name, '\n  ' + s.msgs.join('\n  '));
+  console.log((errors.length ? 'FAIL ' : 'pass ') + sc.name + ' (' + steps.reduce((k, s) => k + s.msgs.length, 0) + ' messages)');
+  if (errors.length) { failed++; console.log(errors.join('\n')); }
 }
 process.exit(failed ? 1 : 0);

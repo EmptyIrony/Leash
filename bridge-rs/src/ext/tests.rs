@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 fn node() -> String { std::env::var("LEASH_NODE").unwrap_or_else(|_| if platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() }) }
-fn bridge_file(f: &str) -> String { format!("{}/../bridge/{}", env!("CARGO_MANIFEST_DIR"), f) }
+fn fixture(f: &str) -> String { format!("{}/tests/fixtures/{}", env!("CARGO_MANIFEST_DIR"), f) }
 
 /// An extension as a user would write one: a role per agent, tools by role, a skill text naming the role.
 #[derive(Default)]
@@ -65,11 +65,11 @@ fn setup(o: Setup) -> T {
     let log: crate::hub::LogFn = Arc::new(move |s: String| { if std::env::var("EXT_DEBUG").is_ok() { eprintln!("{}", s); } l2.lock().unwrap().push(s) });
     let demo = Arc::new(Demo::default());
     let host = ExtensionHost::new(HostOptions { extensions: vec![demo.clone()], state_dir: Some(state_dir.clone()), version: "0".into(), log: log.clone(),
-        relay_command: vec![node(), bridge_file("src/mcp-relay.mjs")] });
+        relay_command: vec![node(), fixture("mcp-relay.mjs")] });
     let mut agent_env = platform::process_env();
     for (k, v) in [("MOCK_MCP_ACP", ""), ("MOCK_SYSPROMPT", "")].iter().chain(o.env) { agent_env.insert(k.to_string(), v.to_string()); }
     let hub = Hub::new(HubOptions {
-        id: o.id.into(), agent_command: node(), agent_args: vec![bridge_file("test/mock-agent.mjs")], agent_env, log, home: home.clone(), state_dir: Some(state_dir.clone()),
+        id: o.id.into(), agent_command: node(), agent_args: vec![fixture("mock-agent.mjs")], agent_env, log, home: home.clone(), state_dir: Some(state_dir.clone()),
         extensions: Some(host.clone()), prompt_via: o.prompt_via.map(String::from), remote: Some(o.remote), locks: Locks::Off, idle_close_ms: 0,
         phone: Some(crate::phone::PhoneUse::factory(None, None)), ..Default::default()
     });
@@ -188,7 +188,7 @@ fn an_agent_on_this_computer_gets_a_stdio_relay_the_skill_text_in_its_meta_only_
     let r = t.ext_turn(&sid, "ext: demo whoami");
     let decl = r.get("servers").idx(0).clone();
     assert_eq!(decl.get("command").as_str(), Some(node().as_str()));
-    assert_eq!(names(decl.get("args")), [bridge_file("src/mcp-relay.mjs")]);
+    assert_eq!(names(decl.get("args")), [fixture("mcp-relay.mjs")]);
     let env: Vec<String> = decl.get("env").items().iter().map(|e| e.get("name").to_js_string()).collect();
     assert_eq!(env, ["LEASH_MCP_URL", "LEASH_MCP_KEY"]);
     let (url, key) = (decl.get("env").idx(0).get("value").to_js_string(), decl.get("env").idx(1).get("value").to_js_string());

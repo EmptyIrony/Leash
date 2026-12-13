@@ -3,11 +3,11 @@
 [简体中文](README.zh-CN.md)
 
 Personal native client (iOS, Android and macOS) for **Antigravity (`agy`)**, **Claude Code**, and **Codex**.
-Clients connect over Tailscale or LAN to a lightweight **bridge** (Rust single binary in `bridge-rs/`, or the Node.js reference implementation in `bridge/`) running on your computer (macOS, Linux, or Windows), which drives official `agy acp`, `claude-agent-acp`, and `codex-acp` using your existing local login—no OAuth tokens are copied anywhere.
+Clients connect over Tailscale or LAN to a lightweight Rust **bridge** (`bridge-rs/`, single binary `leash-bridge`) running on your computer (macOS, Linux, or Windows), which drives official `agy acp`, `claude-agent-acp`, and `codex-acp` using your existing local login—no OAuth tokens are copied anywhere.
 
 ```
 iPhone (SwiftUI)    ─┐
-Mac (SwiftUI/AppKit) ├─ WebSocket + Bearer token (Tailscale / LAN) ─▶  bridge (Rust / Node)  ─stdio JSON-RPC─▶  agy acp, claude-agent-acp, codex-acp
+Mac (SwiftUI/AppKit) ├─ WebSocket + Bearer token (Tailscale / LAN) ─▶  leash-bridge (Rust)  ─stdio JSON-RPC─▶  agy acp, claude-agent-acp, codex-acp
 Android (Compose)   ─┘   (system Tailscale app or built-in tsnet)
 ```
 
@@ -15,8 +15,8 @@ Android (Compose)   ─┘   (system Tailscale app or built-in tsnet)
 
 | Path | Description |
 |---|---|
-| `bridge-rs/` | Rust bridge (`leash-bridge`, macOS, Linux, Windows): single-binary backend for agent lifecycle, session cache, multi-device fan-out, approvals, Team threads/schedules, and built-in `mcp-relay`; `sidecar/` delegates JS extensions & outbound HTTPS to Node; `scenarios/` compares Rust and Node side by side |
-| `bridge/` | Node.js bridge (original reference implementation, shares config & protocol with `bridge-rs/`): includes launch scripts (`scripts/`), remote SSH helper (`remote/helper.mjs`), and `test/` mock agent |
+| `bridge-rs/` | Rust bridge (`leash-bridge`, macOS, Linux, Windows): single-binary backend for agent lifecycle, session cache, multi-device fan-out, approvals, Team threads/schedules, and built-in `mcp-relay`; `sidecar/` delegates JS extensions & outbound HTTPS to Node; `scenarios/` runs end-to-end phone scenarios against a mock agent |
+| `bridge/` | Standalone zero-dependency host helpers (`remote/helper.mjs` for `!` shell, uploads, file browse/read, remote `/btw` & quota; `remote/run-acp.sh` for remote Claude Code over SSH) |
 | `ios/` | Xcode project (SwiftUI, iOS 26 / macOS 26): single-target iPhone app (`Leash`) and the Mac app (`LeashMac`, shares the iPhone app's sources) |
 | `android/` | Gradle project (Kotlin, Jetpack Compose, minSdk 29): main app + `:tailnet` Go module; see `PLAN.md`, `PROGRESS.md`, `DESIGN.md` |
 | `tailnet/` | Go module (`tsnet`) compiled via `gomobile` into an AAR / xcframework for built-in Tailscale; see `tailnet/README.md` |
@@ -27,9 +27,9 @@ Android (Compose)   ─┘   (system Tailscale app or built-in tsnet)
 
 ## Bridge
 
-Runs on macOS, Linux, and Windows. The primary backend is the Rust single binary **`leash-bridge`** (`bridge-rs/`); the Node.js implementation (`bridge/`, Node.js 20+) shares the same `~/.leash/` config, data files, and CLI subcommands.
+Runs on macOS, Linux, and Windows as a single Rust binary **`leash-bridge`** (`bridge-rs/`).
 
-### Rust bridge (`bridge-rs/`, default)
+### Rust bridge (`bridge-rs/`)
 
 ```bash
 cd bridge-rs
@@ -40,8 +40,7 @@ cargo build --release
 ./target/release/leash-bridge rotate     # rotate auth token (requires re-pairing)
 ```
 
-* Core bridging (WebSocket, ACP, session cache, approvals, Team, `mcp-relay`) runs natively in Rust with no Node.js runtime required. Node.js 20+ (22.5+ recommended for `node:sqlite`) is only spawned via an embedded sidecar (`bridge-rs/sidecar/sidecar.mjs`) when you use JS extensions (`~/.leash/extensions`), Bark pushes, or Phone Use `operate` (HTTPS), or when running the Claude Code / Codex ACP adapters.
-* **Node.js reference bridge (`bridge/`)**: run `cd bridge && npm install && node src/index.mjs` (every `leash-bridge <subcommand>` below has the identical `node src/index.mjs <subcommand>` form).
+* Core bridging (WebSocket, ACP, session cache, approvals, Team, `mcp-relay`) runs natively in Rust with no Node.js runtime required. Node.js 20+ (22.5+ recommended for `node:sqlite`) is only used by the embedded sidecar (`bridge-rs/sidecar/sidecar.mjs`), the standalone `bridge/remote/helper.mjs`, or the Claude Code / Codex ACP adapters.
 
 * **Config**: `~/.leash/config.json` (`%USERPROFILE%\.leash\config.json` on Windows) stores `port`, `token`, `bind`, optional `agents`, `bark`, and `quota`.
 * **Networking**: `bind: "auto"` listens on `127.0.0.1`, Tailscale (`100.x`), and LAN (`192.168.x`) addresses (falling back to `0.0.0.0`). On Windows, allow the bridge on **Private** networks when Windows Firewall prompts.
@@ -51,16 +50,16 @@ cargo build --release
 
 | OS | Install / Uninstall | Log Path |
 |---|---|---|
-| macOS | LaunchAgent `~/Library/LaunchAgents/dev.leash.bridge.plist` pointing `ProgramArguments` to `leash-bridge serve` (Node helper: `bash bridge/scripts/install-launchagent.sh`, pass `uninstall` to remove) | `~/Library/Logs/leash-bridge.log` |
+| macOS | LaunchAgent `~/Library/LaunchAgents/dev.leash.bridge.plist` pointing `ProgramArguments` to `leash-bridge serve` | `~/Library/Logs/leash-bridge.log` |
 | Linux | User systemd service running `leash-bridge serve` | User-configured |
-| Windows | Scheduled task running `leash-bridge serve` with `LEASH_LOG_FILE` (Node helper: `powershell -ExecutionPolicy Bypass -File bridge\scripts\install-windows-task.ps1`, `-Uninstall` to remove) | `%USERPROFILE%\.leash\bridge.log` |
+| Windows | Scheduled task running `leash-bridge serve` with `LEASH_LOG_FILE` | `%USERPROFILE%\.leash\bridge.log` |
 
 ### Agents
 
 * **Antigravity (`agy`)**:
   * Uses `agy acp --app-data-dir antigravity` when `~/.gemini/antigravity` exists (replays desktop history), otherwise `agy acp`, defaulting new ACP sessions to `auto` mode. If `--app-data-dir` triggers *Authentication required* (`google-antigravity/antigravity-cli#1672`), set `args: ["acp"]` in `config.json` or run `leash-bridge add-agy [command]`.
   * **Quota** (`leash-bridge quota`): Fetched on demand only (`bridge/quota`, 2 min cache) by spawning a hidden `agy --settings '{"statusLine":…}'` TUI via `script` (Unix) or PowerShell ConPTY (Windows). Disable with `"quota": {"enabled": false}`.
-  * **Desktop busy lock** (`bridge-rs/src/agylock/` / `bridge/src/agylock.mjs`): Refuses phone edits (`-32020`) while the desktop app is actively running a turn (`presence/<id>.lock` held outside our `agy acp` tree **and** `conversation_summaries.db` busy), pushing `session_unlocked` when done.
+  * **Desktop busy lock** (`bridge-rs/src/agylock/`): Refuses phone edits (`-32020`) while the desktop app is actively running a turn (`presence/<id>.lock` held outside our `agy acp` tree **and** `conversation_summaries.db` busy), pushing `session_unlocked` when done.
   * **Side questions, subagents, Turbo & embeds**: Supports `/btw <question>` throwaway side questions via ACP `session/fork`, synthesizes subagent updates for `invoke_subagent` calls, supports per-conversation auto-approval (`auto` mode + bridge approval), and `<agent-embed src="file://…">` HTML widgets (preview with `node tools/embed-preview.mjs <widget.html> out.html dark`).
 * **Claude Code**:
   * **Local**: Install `@agentclientprotocol/claude-agent-acp` into `~/.leash/claude-acp` (`npm install --prefix ~/.leash/claude-acp @agentclientprotocol/claude-agent-acp`) with `claude` CLI logged in, then restart the bridge (or run `leash-bridge add-claude`). Never uses `npx`.
@@ -109,15 +108,15 @@ agent on another computer (Claude Code over SSH) ─ mcp/message (MCP over ACP) 
 ```
 
 * **Turn one on**: put the module at `~/.leash/extensions/<name>/index.mjs` and name it in `config.json`: `"extensions": {"<name>": {…options}}` (`"enabled": false` turns it off, `"path"` points elsewhere, relative to `~/.leash/extensions`). The bridge loads extensions when it starts; one that fails to load is logged and left out.
-* **The module**: its default export receives the options and returns `attach({agentId, agentLabel, cwd})`, `tools(binding)`, `call(tool, args, {binding, agentId, sessionId, cwd, signal})`, and optionally `instructions(binding)`, `title` and `close()`. The header of `bridge/src/extensions.mjs` has the full shape.
+* **The module**: its default export receives the options and returns `attach({agentId, agentLabel, cwd})`, `tools(binding)`, `call(tool, args, {binding, agentId, sessionId, cwd, signal})`, and optionally `instructions(binding)`, `title` and `close()`. See `bridge-rs/src/ext/` and `bridge-rs/sidecar/sidecar.mjs` for the full contract.
 * **Which conversations**: `attach()` decides when a conversation is created in Leash. Its answer (the binding: a role, a repository) is kept in `~/.leash/extensions.json` and given again whenever the conversation is reloaded. Conversations started elsewhere (a terminal, the desktop app) never get an extension. Only the tools that `tools(binding)` lists can be called, so each binding can have its own set.
 * **Skill text**: `instructions(binding)` goes into the agent's system prompt. Claude Code and Codex get it through ACP's `systemPrompt` (append), agy through `_meta.antigravity.systemPrompt.append`. An agent with neither gets it as the server's MCP instructions. If an agent refuses a changed text when a conversation is reloaded, the conversation opens without the change.
-* **Agents**: an agent on the bridge's computer gets a stdio server that it starts itself (`leash-bridge mcp-relay` in Rust, or `bridge/src/mcp-relay.mjs` in Node). Every ACP agent takes those; Codex's MCP over ACP fails its handshake (codex-acp 2.13). An agent on another computer cannot reach the relay, so it takes the server over its ACP connection when it has MCP over ACP (Claude Code), and gets no extension otherwise; the log says so.
+* **Agents**: an agent on the bridge's computer gets a stdio server that it starts itself (`leash-bridge mcp-relay`). Every ACP agent takes those; Codex's MCP over ACP fails its handshake (codex-acp 2.13). An agent on another computer cannot reach the relay, so it takes the server over its ACP connection when it has MCP over ACP (Claude Code), and gets no extension otherwise; the log says so.
 * The relay's key changes on every reload and every bridge restart. An agent shell that reads it can call only its own conversation's tools.
 
 ### Team (cross-agent threads & schedules)
 
-`bridge-rs/src/team/` (and `bridge/src/team.mjs`, persisted in `~/.leash/team.json`) coordinates pieces of work that agents pass between each other, driven from the Mac app's **Team** workspace:
+`bridge-rs/src/team/` (persisted in `~/.leash/team.json`) coordinates pieces of work that agents pass between each other, driven from the Mac app's **Team** workspace:
 
 * **Threads & hand-overs**: A thread tracks each agent's conversation in it and who holds it now. Handing a thread over asks the current holder to write a handoff note and passes that note (plus any attached images or files) to the target agent—reusing its conversation in the thread, starting a new one, or continuing in a fresh conversation of the same agent.
 * **Autonomous hand-overs**: Every conversation inside a thread gets the bridge's built-in `team` MCP server (`hand_over` and `finish`). An agent's requested hand-over runs when its turn ends using the note it provided. After a consecutive auto-handover limit (with no human turn or approval in between), the next hand-over waits for your approval; the first hand-over to a folder on another computer also asks once. A turn that finishes without passing the thread on while nobody is driving it waits for you.
@@ -166,11 +165,11 @@ A conversation started with **Phone Use** on gives its agent an MCP server named
 agent's harness ─ mcp/message (ACP) ─▶ bridge ─ WebSocket ─▶ Leash on the iPhone ─ HTTP on loopback ─▶ Swipt
 ```
 
-* The agent's host never has to reach the phone: the requests ride Leash's own connection to the bridge, so it works wherever Leash does. The bridge speaks MCP with Swipt (`bridge-rs/src/phone/` / `bridge/src/phone.mjs`); Leash only posts what it is handed and adds Swipt's token, which stays on the phone. The tools are Swipt's own (`js`, `js_api`, `js_reset`). `js_api` answers what operating the phone needs first (about 15 KB of Swipt's 100 KB of declarations: globals, accessibility, input, device, screen) and an index of the other modules, which it gives by name (`modules`).
+* The agent's host never has to reach the phone: the requests ride Leash's own connection to the bridge, so it works wherever Leash does. The bridge speaks MCP with Swipt (`bridge-rs/src/phone/`); Leash only posts what it is handed and adds Swipt's token, which stays on the phone. The tools are Swipt's own (`js`, `js_api`, `js_reset`). `js_api` answers what operating the phone needs first (about 15 KB of Swipt's 100 KB of declarations: globals, accessibility, input, device, screen) and an index of the other modules, which it gives by name (`modules`).
 * **Set up**: in Swipt, turn on Developer › API › Local Network and keep Swipt and its loopback VPN running. In Leash **Settings → Phone Use**, enter Swipt's MCP URL with `127.0.0.1` as the host, and its token; "Save & check" asks Swipt to answer. The toggle then shows in **New Conversation**. It is decided when the conversation is created.
 * **Agents**: the toggle shows for an agent that advertises MCP over ACP (`mcpCapabilities.acp`). Claude Code through `claude-agent-acp` does; checked with 0.109.1.
 * While such a turn runs, Leash keeps itself running in the background, because it is behind the app the agent operates. **Settings → Phone Use in the Background** has a switch for each way of doing that: a continued processing task (`BGContinuedProcessingTask`, shown in a Live Activity of the system; on), the silent audio "Update in Background" uses (on), and location updates at the coarsest accuracy (off; needs When In Use permission, the position is never read). The task and location can only start while Leash is in the foreground, which is where a turn is started. Stop ends a script that is running on the phone.
-* **operate (fast path, optional)**: with a TypeSafe key in `config.json` (`"typesafe": {"key": "…"}`, or `TYPESAFE_API_KEY` in the bridge's environment), the `phone` server also offers `operate`. The agent names a goal, with search words when the app has a search field (`search`: they go in first; Settings › search "背面" to Back Tap took two steps and 7 s) or the way when it knows it (e.g. `Settings › Accessibility › Touch › Back Tap`), and the bridge taps through the app itself: each step is one script on the phone and one request to Jev, TypeSafe's decision model, which judges which control is the next step (`bridge-rs/src/jev.rs` / `bridge/src/jev.mjs` holds the questions and the threshold). It acts only on a clear answer (0.7 or more, with the runner-up at least 0.2 behind) and hands back on anything else: unsure, a control that deletes, sends, pays, confirms or allows, a switch, a choice in a list with a checked row, a text field, an alert, another app, Leash itself, no change after a tap, or `maxSteps`. It never flips switches or types. Measured on an iPhone: five steps to Back Tap in about 15 s, Jev 0.3 to 0.6 s a step, about 1,100 input tokens a step. **Each step sends the goal and the labels and text on the screen to TypeSafe**, and the many taps of one call run under one tool approval.
+* **operate (fast path, optional)**: with a TypeSafe key in `config.json` (`"typesafe": {"key": "…"}`, or `TYPESAFE_API_KEY` in the bridge's environment), the `phone` server also offers `operate`. The agent names a goal, with search words when the app has a search field (`search`: they go in first; Settings › search "背面" to Back Tap took two steps and 7 s) or the way when it knows it (e.g. `Settings › Accessibility › Touch › Back Tap`), and the bridge taps through the app itself: each step is one script on the phone and one request to Jev, TypeSafe's decision model, which judges which control is the next step (`bridge-rs/src/jev.rs` holds the questions and the threshold). It acts only on a clear answer (0.7 or more, with the runner-up at least 0.2 behind) and hands back on anything else: unsure, a control that deletes, sends, pays, confirms or allows, a switch, a choice in a list with a checked row, a text field, an alert, another app, Leash itself, no change after a tap, or `maxSteps`. It never flips switches or types. Measured on an iPhone: five steps to Back Tap in about 15 s, Jev 0.3 to 0.6 s a step, about 1,100 input tokens a step. **Each step sends the goal and the labels and text on the screen to TypeSafe**, and the many taps of one call run under one tool approval.
 * **The agent can tap anything on the phone, Leash's own Allow button included.** Leash does not guard against that. Treat a Phone Use conversation as one that can approve its own actions.
 
 ---
@@ -179,8 +178,7 @@ agent's harness ─ mcp/message (ACP) ─▶ bridge ─ WebSocket ─▶ Leash o
 
 ```bash
 cd bridge-rs && cargo test --bins && cargo test --test cli   # Rust unit & CLI tests
-cd bridge-rs && node scenarios/run.mjs                       # runs Node and Rust bridges side by side
-cd bridge && npm test                                        # Node bridge tests with mock agent (simulates win32 paths/locks/quota on any OS)
+cd bridge-rs && node scenarios/run.mjs                       # end-to-end phone scenarios against mock agent
 cd android && ./gradlew testDebugUnitTest
 cd tailnet && go vet ./... && go test ./...
 ```

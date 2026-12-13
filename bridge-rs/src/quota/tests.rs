@@ -22,7 +22,7 @@ fn quiet() -> LogFn { Arc::new(|_| {}) }
 fn reads_agy_statusline_quota_via_a_pty_and_kills_the_tui() {
     let work = temp("pty");
     let fake = format!("{}/agy", work);
-    script(&fake, &format!("#!/bin/sh\nexec '{}' '{}/../bridge/test/fake-agy-statusline.mjs' \"$@\"\n", node(), env!("CARGO_MANIFEST_DIR")));
+    script(&fake, &format!("#!/bin/sh\nexec '{}' '{}/tests/fixtures/fake-agy-statusline.mjs' \"$@\"\n", node(), env!("CARGO_MANIFEST_DIR")));
     let pushed = Arc::new(Mutex::new(Value::Null));
     let mut p = QuotaPoller::new(&fake, quiet());
     p.work_dir = format!("{}/w", work);

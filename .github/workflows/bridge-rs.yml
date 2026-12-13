@@ -1,5 +1,4 @@
-# The Rust bridge on Linux, macOS and Windows: unit and CLI tests, then the scenarios that run the
-# Node bridge and the Rust bridge side by side and compare what a phone sees.
+# The Rust bridge on Linux, macOS and Windows: unit and CLI tests, plus end-to-end phone scenarios.
 name: bridge-rs
 
 on:
@@ -28,9 +27,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Node bridge dependencies
-        working-directory: bridge
-        run: npm ci
       - name: Rust toolchain
         run: rustup update stable --no-self-update && rustup default stable
       # in steps of their own, each with a time limit, so a test that hangs shows which part it is in
@@ -45,7 +41,6 @@ jobs:
         working-directory: bridge-rs
         timeout-minutes: 10
         run: cargo test --test cli
-      - name: scenarios (Node and Rust bridges side by side)
+      - name: scenarios (end-to-end against mock agent)
         working-directory: bridge-rs
-        timeout-minutes: 15
         run: node scenarios/run.mjs

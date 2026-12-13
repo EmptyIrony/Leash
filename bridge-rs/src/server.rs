@@ -337,7 +337,7 @@ mod tests {
     fn phone_over_websocket() {
         let tmp = std::env::temp_dir().to_string_lossy().into_owned();
         let node = if crate::platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".to_string() } else { "node".into() };
-        let hub = Hub::new(HubOptions { agent_command: node, agent_args: vec![format!("{}/../bridge/test/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"))],
+        let hub = Hub::new(HubOptions { agent_command: node, agent_args: vec![format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"))],
             log: Arc::new(|_| {}), home: tmp.clone(), locks: Locks::Off, idle_close_ms: 0, ..Default::default() });
         hub.start_agent();
         let srv = Server::new(Arc::new(hub.clone()), "sekrit", Arc::new(|_| {}));
