@@ -111,7 +111,10 @@ extension AppModel {
     func existingStore(_ id: String) -> ChatStore? { stores[id] }
 
     func store(for id: String) -> ChatStore {
-        if let s = stores[id] { return s }
+        if let s = stores[id] {
+            if !s.attached && !running.contains(id) { s.running = false }
+            return s
+        }
         let s = ChatStore(sessionId: id)
         if let sum = sessions.first(where: { $0.id == id }) { s.cwd = sum.cwd; s.title = sum.title; s.agent = sum.agent }
         else if let p = pending.values.first(where: { $0.sessionId == id }) { s.agent = p.agentId }
@@ -120,8 +123,32 @@ extension AppModel {
         return s
     }
 
+    /// Applies the events and seq watermark from a `bridge/attach` response.
+    /// For incremental catch-up (`reset == false`), missed events are ingested BEFORE flushing any live buffered
+    /// chunks that arrived mid-RPC, and `lastSeq` never regresses behind a higher live seq.
+    func applyAttachPayload(_ r: JSON, to s: ChatStore) {
+        let events = r["events"]?.array ?? []
+        let isReset = r["reset"]?.bool == true
+        // a replay or catch-up lands in one frame: implicit animations (live step list, rows) stay out of it
+        var replay = Transaction()
+        replay.disablesAnimations = true
+        withTransaction(replay) {
+            if isReset {
+                bufferedChunks.removeValue(forKey: s.sessionId)
+                s.reset(events: events)
+            } else {
+                for e in events { s.ingest(seq: e["seq"]?.int ?? 0, update: e["update"] ?? .null) }   // catch-up: not live
+                flushBufferedChunks(for: s.sessionId)
+            }
+        }
+        s.epoch = r["epoch"]?.string
+        if let seq = r["lastSeq"]?.int {
+            s.lastSeq = isReset ? seq : max(s.lastSeq, seq)
+        }
+    }
+
     func attach(_ s: ChatStore) async {
-        guard isReady(s.agent) else { s.attached = true; return }
+        guard isReady(s.agent) else { s.pendingAttach = true; return }
         if s.attaching { s.reattachNeeded = true; return }
         s.attaching = true
         s.loading = s.entries.isEmpty
@@ -129,6 +156,7 @@ extension AppModel {
         defer {
             s.loading = false
             s.attaching = false
+            if s.attached { flushBufferedChunks(for: s.sessionId) }
             if s.reattachNeeded { s.reattachNeeded = false; Task { await attach(s) } }
         }
         // only a bubble that existed before this request can be judged by its result (a send during a re-attach can't)
@@ -141,21 +169,7 @@ extension AppModel {
             if let e = s.epoch { params["epoch"] = .string(e) }
             if let c = s.cwd { params["cwd"] = .string(c) }
             let r = try await link.call("bridge/attach", .object(params), timeout: 120)
-            let events = r["events"]?.array ?? []
-            // a replay or catch-up lands in one frame: implicit animations (live step list, rows) stay out of it
-            var replay = Transaction()
-            replay.disablesAnimations = true
-            withTransaction(replay) {
-                if r["reset"]?.bool == true {
-                    bufferedChunks.removeValue(forKey: s.sessionId)
-                    s.reset(events: events)
-                } else {
-                    flushBufferedChunks(for: s.sessionId)
-                    for e in events { s.ingest(seq: e["seq"]?.int ?? 0, update: e["update"] ?? .null) }   // catch-up: not live
-                }
-            }
-            s.epoch = r["epoch"]?.string
-            s.lastSeq = r["lastSeq"]?.int ?? s.lastSeq
+            applyAttachPayload(r, to: s)
             s.cwd = r["cwd"]?.string ?? s.cwd
             if let t = r["title"]?.string { s.title = t }
             s.running = r["running"]?.bool ?? false
@@ -180,6 +194,7 @@ extension AppModel {
             s.queued = QueuedMessage.list(r["queue"])
             for p in r["pending"]?.array ?? [] { addPending(p, notify: false) }
             s.attached = true
+            s.pendingAttach = false
             s.lockedBy = nil
             attachCount += 1
             // idle and the catch-up held no echo of it: the prompt never reached the bridge (connection dropped)
@@ -187,6 +202,7 @@ extension AppModel {
         } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {
             s.lockedBy = e.holder ?? "other"
             s.attached = false
+            s.pendingAttach = false
             if let echoAtStart, s.pendingEcho?.id == echoAtStart { withAnimation(Motion.layout) { s.pendingEcho = nil } }
         } catch {
             s.loadError = error.localizedDescription
@@ -221,6 +237,7 @@ extension AppModel {
     func detach(_ s: ChatStore) {
         // keep the store cached (cheap) but stop live updates for sessions we left
         s.attached = false
+        s.pendingAttach = false
         Task { _ = try? await link.call("bridge/detach", ["sessionId": .string(s.sessionId), "agent": .string(s.agent)]) }
     }
 

@@ -19,7 +19,7 @@ struct ActivityGroup: Identifiable {
             switch $0 {
             case .tool(let t): return !t.isStepsTool
             case .subagent: return true
-            case .message(let m): return m.role == .agent || (m.role == .thought && m.hasVisibleContent)
+            case .message(let m): return (m.role == .agent || m.role == .thought) && m.hasVisibleContent
             default: return false
             }
         }
@@ -160,7 +160,9 @@ struct TurnChanges: Identifiable {
     static func ranCommit(_ steps: [ChatEntry]) -> Bool {
         // "git commit", "git -C repo commit", "git -c k=v commit"; not "git commit-tree"
         tools(steps).contains { t in
-            t.kind == "execute" && (t.commandPreview ?? t.title).range(of: #"\bgit(\s+-[cC]\s+\S+|\s+--?[a-z][\w-]*(=\S+)?)*\s+commit(\s|$)"#, options: .regularExpression) != nil
+            t.kind == "execute"
+                && !["failed", "pending", "in_progress"].contains(t.status)
+                && (t.commandPreview ?? t.title).range(of: #"\bgit(\s+-[cC]\s+\S+|\s+--?[a-z][\w-]*(=\S+)?)*\s+commit(\s|$)"#, options: .regularExpression) != nil
         }
     }
 }

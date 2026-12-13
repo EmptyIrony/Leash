@@ -406,47 +406,52 @@ final class ConversationInvariantsTests: XCTestCase {
         XCTAssertFalse(UserBubble.hasContent(caveat), "Tag-only caveat messages must render nothing")
     }
 
-    // MARK: - Discovered Bugs (Broken Invariants / Counterexamples)
+    // MARK: - Regressions for Fixed State Machine Bugs
 
-    /// BUG #1 (Counterexample to catch-up completeness & seq monotonicity):
-    /// In AppModel+Sessions.swift:153-158, when `bridge/attach` returns `reset == false` (catch-up),
-    /// `flushBufferedChunks(for:)` runs BEFORE ingesting `events`. If a live chunk (`seq: 13`) was buffered
-    /// while attach was in flight, flushing it bumps `lastSeq = 13`, causing catch-up events `11` and `12`
-    /// to be silently dropped by `guard seq > lastSeq`.
+    /// BUG #1 regression:
+    /// Live updates arriving while `bridge/attach(reset: false)` is in flight must be held until catch-up
+    /// events [11, 12, 13] apply, and `lastSeq` must never regress behind a higher live seq (14).
     func testBug1_CatchupFlushBeforeMissedEventsDropsHistory() {
-        expectKnownBug("Bug #1: AppModel.attach(reset:false) flushes live bufferedChunks before ingesting catch-up events, dropping missed seqs")
-
         let model = AppModel(persisting: false)
         let store = model.store(for: "bug1")
         store.epoch = "ep1"
         store.lastSeq = 10
+        store.attaching = true
 
-        // Live chunk seq 13 arrived while attach(sinceSeq: 10) was in flight.
+        // Live chunks seq 13 and 14 arrived while attach(sinceSeq: 10) was in flight.
         model.handle([
             "op": "update", "sessionId": "bug1", "epoch": "ep1", "seq": 13,
             "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[13]"]],
         ])
+        model.handle([
+            "op": "update", "sessionId": "bug1", "epoch": "ep1", "seq": 14,
+            "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[14]"]],
+        ])
+        // Even if the 16ms flush timer fires mid-attach, buffered live updates stay held until attach completes.
+        model.flushAllBufferedChunks()
+        XCTAssertEqual(store.lastSeq, 10)
 
-        // Exact order currently executed by AppModel+Sessions.swift lines 153-154:
-        model.flushBufferedChunks(for: "bug1")
-        let catchup: [JSON] = [
-            ["seq": 11, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[11]"]]],
-            ["seq": 12, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[12]"]]],
-            ["seq": 13, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[13]"]]],
+        let attachResp: JSON = [
+            "epoch": "ep1",
+            "lastSeq": 13,
+            "reset": false,
+            "events": [
+                ["seq": 11, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[11]"]]],
+                ["seq": 12, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[12]"]]],
+                ["seq": 13, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[13]"]]],
+            ],
         ]
-        for e in catchup { store.ingest(seq: e["seq"]?.int ?? 0, update: e["update"] ?? .null) }
+        model.applyAttachPayload(attachResp, to: store)
+        store.attaching = false
 
         let text = store.entries.compactMap { if case .message(let m) = $0 { return m.text }; return nil }.joined()
-        XCTAssertEqual(text, "[11][12][13]", "Catch-up must preserve missed chunks 11 and 12 in order")
+        XCTAssertEqual(text, "[11][12][13][14]", "Catch-up must preserve missed chunks 11-12 and trailing live chunk 14 in order")
+        XCTAssertEqual(store.lastSeq, 14, "lastSeq must not regress from live 14 back to attach response 13")
     }
 
-    /// BUG #2 (Counterexample to per-turn plan isolation):
-    /// In ChatStore+Ingestion.swift:239-250, `planItem` is never cleared between turns (only on `plan_removed` or `reset`).
-    /// When Turn 2 sends a `plan` update, it mutates Turn 1's PlanItem in place — corrupting Turn 1's checklist
-    /// and leaving Turn 2 with an empty checklist!
+    /// BUG #2 regression:
+    /// `planItem` resets across turns so Turn 2's plan never overwrites Turn 1's plan.
     func testBug2_PlanItemLeaksAcrossTurns() throws {
-        expectKnownBug("Bug #2: ChatStore.planItem is never reset across turns, so Turn 2's plan overwrites Turn 1's plan")
-
         let fixture = try TestFixtures.loadJSON("queue-shell-plan")
         let events = try XCTUnwrap(fixture["twoTurnPlanEvents"]?.array)
 
@@ -460,13 +465,9 @@ final class ConversationInvariantsTests: XCTestCase {
         XCTAssertEqual(groups.last?.planEntries.map(\.content), ["Turn 2 step B"], "Turn 2 must own its own plan")
     }
 
-    /// BUG #4 (Counterexample to root/subagent tool isolation):
-    /// In ChatStore+Ingestion.swift:311-317, root and all subagents share one flat `toolIndex[toolCallId]`.
-    /// When a subagent emits a tool with the same `toolCallId` as a root tool (separate ACP sessions),
-    /// it overwrites the root's ToolItem instead of appending to the subagent's own entries.
+    /// BUG #4 regression:
+    /// Subagent toolCallIds are indexed per-subagent so they never collide with root tools.
     func testBug4_SubagentToolCallIdCollidesWithRootToolIndex() {
-        expectKnownBug("Bug #4: ChatStore.toolIndex is keyed only by toolCallId across root and subagents")
-
         let store = ChatStore(sessionId: "bug4-tool-collision")
         store.ingest(seq: 1, update: [
             "sessionUpdate": "tool_call", "toolCallId": "call_1", "title": "Root Read", "kind": "read", "status": "completed",
@@ -487,12 +488,9 @@ final class ConversationInvariantsTests: XCTestCase {
         XCTAssertEqual(subTools.first?.title, "Subagent Edit")
     }
 
-    /// BUG #5 (Counterexample to `attached` meaning loaded):
-    /// In AppModel+Sessions.swift:124, `attach(s)` when `!isReady(s.agent)` sets `s.attached = true` without
-    /// fetching history, which makes ChatView treat an unloaded offline conversation as an empty new chat.
+    /// BUG #5 regression:
+    /// `attach(s)` while agent is not ready sets `pendingAttach` without falsely setting `attached = true`.
     func testBug5_AttachWhileAgentNotReadyMarksStoreAttachedWithEmptyEntries() async {
-        expectKnownBug("Bug #5: AppModel.attach sets store.attached = true when agent is not ready, falsely triggering empty-chat state")
-
         let model = AppModel(persisting: false)
         // Disconnected / agent not ready
         XCTAssertFalse(model.isReady("agy"))
@@ -500,18 +498,16 @@ final class ConversationInvariantsTests: XCTestCase {
 
         await model.attach(store)
 
+        XCTAssertTrue(store.pendingAttach, "Should remember to attach once the agent becomes ready")
         XCTAssertFalse(
             store.attached && store.entries.isEmpty,
             "An unloaded conversation must not satisfy `store.attached && store.entries.isEmpty` while offline"
         )
     }
 
-    /// BUG #6 (Counterexample to diffAdds/diffDels matching current ToolItem.content):
-    /// In ChatEntryModels.swift:96-105, when `tool_call_update` replaces `content` with non-diff blocks,
-    /// `if !blocks.isEmpty` skips resetting `diffAdds`/`diffDels`, leaving stale diff counts.
+    /// BUG #6 regression:
+    /// `ToolItem.apply` resets `diffAdds`/`diffDels` to 0 when `content` is replaced with non-diff blocks.
     func testBug6_ToolUpdateReplacingContentWithNonDiffLeavesStaleDiffStats() {
-        expectKnownBug("Bug #6: ToolItem.apply leaves stale diffAdds/diffDels when a later update replaces content without diffs")
-
         let tool = ToolItem(toolCallId: "t-diff")
         tool.apply([
             "kind": "edit",
@@ -531,13 +527,9 @@ final class ConversationInvariantsTests: XCTestCase {
         XCTAssertEqual(tool.diffDels, 0, "diffDels must match current content diffs")
     }
 
-    /// BUG #7 (Counterexample to invisible/whitespace-only chunks not creating empty rows or splitting segments):
-    /// A whitespace-only interim `agent_message_chunk` (`"\n"`) between two tools gets demoted into `group.steps`,
-    /// splits the live tool run into two segments, emits a blank `.answer` row in `liveTimeline`,
-    /// and emits a blank `.note` row in `StepRowModel.build`.
+    /// BUG #7 regression:
+    /// Whitespace-only interim `agent_message_chunk` (`"\n"`) must not split live segments or emit blank rows.
     func testBug7_WhitespaceOnlyInterimAgentChunkSplitsLiveSegmentsAndEmitsBlankRow() {
-        expectKnownBug("Bug #7: Whitespace-only interim agent_message_chunk splits live segments and emits blank answer/note rows")
-
         let store = ChatStore(sessionId: "bug7-ws")
         store.running = true
         store.ingest(seq: 1, update: ["sessionUpdate": "user_message_chunk", "content": ["type": "text", "text": "Run two tools"]])
@@ -556,12 +548,9 @@ final class ConversationInvariantsTests: XCTestCase {
         XCTAssertEqual(segments.count, 1, "Whitespace-only interim chunk must not split consecutive tools into two segments")
     }
 
-    /// BUG #8 (Counterexample to TurnChanges.ranCommit only counting successful commits):
-    /// In ChatDisplayModels.swift:160-165, `TurnChanges.ranCommit` ignores tool status, so a FAILED
-    /// `git commit` suppresses `canCommit` on the edited turn.
+    /// BUG #8 regression:
+    /// Failed `git commit` tool calls must not suppress `TurnChanges.canCommit`.
     func testBug8_FailedGitCommitSuppressesCanCommit() {
-        expectKnownBug("Bug #8: TurnChanges.ranCommit does not check tool status, so a failed git commit suppresses canCommit")
-
         let store = ChatStore(sessionId: "bug8-failed-commit")
         store.ingest(seq: 1, update: ["sessionUpdate": "user_message_chunk", "content": ["type": "text", "text": "Edit and commit"]])
         store.ingest(seq: 2, update: [
@@ -578,12 +567,9 @@ final class ConversationInvariantsTests: XCTestCase {
         XCTAssertEqual(changes?.canCommit, true, "A failed git commit must not mark changes as already committed")
     }
 
-    /// BUG #9 (Counterexample to store.running staying in sync with AppModel.running on reconnect):
-    /// In AppModel+Inbound.swift:20,37 and AppModel+Sessions.swift:114, when `ready` arrives with `running: []`
-    /// while a cached store is detached (`attached == false`), `store.running` stays `true` even after `store(for:)` returns it.
+    /// BUG #9 regression:
+    /// Reconnecting (`ready`) clears stale `running = true` on detached cached stores not in `ready.running`.
     func testBug9_ReconnectReadyLeavesDetachedStoreRunningStale() {
-        expectKnownBug("Bug #9: Cached detached store keeps stale running=true after ready reports session idle")
-
         let model = AppModel(persisting: false)
         let store = model.store(for: "bug9-stale")
         store.running = true

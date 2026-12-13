@@ -90,6 +90,8 @@ final class ChatStore {
     @ObservationIgnored var epoch: String?
     @ObservationIgnored var attaching = false
     @ObservationIgnored var reattachNeeded = false
+    /// Conversation was opened while its agent was not ready; auto-attach once ready without faking `attached`.
+    @ObservationIgnored var pendingAttach = false
     @ObservationIgnored var lastSeq = 0
     @ObservationIgnored var toolIndex: [String: ToolItem] = [:]
     @ObservationIgnored var planItem: PlanItem?
@@ -133,8 +135,10 @@ final class ChatStore {
 
         func demoteAnswer() {
             if let a = answer {
-                if group == nil { group = ActivityGroup(id: a.id.derived(1)) }   // the message keeps its own id
-                group!.steps.append(.message(a))
+                if a.hasVisibleContent {
+                    if group == nil { group = ActivityGroup(id: a.id.derived(1)) }   // the message keeps its own id
+                    group!.steps.append(.message(a))
+                }
                 answer = nil
             }
         }
@@ -154,7 +158,7 @@ final class ChatStore {
                     if changes != nil { committedSince = committed } else if committed { committedSince = true }
                 }
             }
-            if let a = answer { out.append(.answer(a)) }
+            if let a = answer, a.hasVisibleContent { out.append(.answer(a)) }
             // answer, then what changed, then the stats line
             if let c = changes { latestChanges = out.count; out.append(.changes(c)) }
             group = nil; answer = nil
@@ -235,8 +239,10 @@ final class ChatStore {
         for s in g.steps {
             if case .message(let m) = s {
                 if m.role == .agent {
-                    flushRun(last: false)
-                    items.append(.answer(m))
+                    if m.hasVisibleContent {
+                        flushRun(last: false)
+                        items.append(.answer(m))
+                    }
                 } else if m.role == .thought {
                     if m.hasVisibleContent {
                         flushRun(last: false)

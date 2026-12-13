@@ -216,6 +216,7 @@ extension ChatStore {
             // The bridge records its own echo of every prompt as synthetic (hub.mjs #echo); only "!" shell entries
             // (synthetic + shell) are not the user's message.
             let shell = u["_meta"]?["leash"]?["shell"]?.bool == true
+            if !shell { planItem = nil }
             appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: synthetic, echo: !shell, live: live)
             return false
         case "agent_message_chunk":
@@ -268,6 +269,7 @@ extension ChatStore {
             if let used = u["used"]?.int, let size = u["size"]?.int { usage = (used, size) }
             return false
         case "leash_turn_stats":
+            planItem = nil
             entries.append(.stats(TurnStats(u)))
             return true
         case "leash_auto_approved":
@@ -305,16 +307,22 @@ extension ChatStore {
         switch u["sessionUpdate"]?.string {
         case "agent_message_chunk": s.appendText(role: .agent, block: u["content"] ?? .null, messageId: u["messageId"]?.string)
         case "agent_thought_chunk": s.appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string)
-        case "user_message_chunk": s.appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string)
-        case "session_message": s.applySessionMessage(u)
+        case "user_message_chunk":
+            s.planItem = nil
+            s.appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string)
+        case "session_message":
+            s.planItem = nil
+            s.applySessionMessage(u)
         case "session_message_chunk": s.applySessionMessageChunk(u)
         case "tool_call", "tool_call_update":
             guard let id = u["toolCallId"]?.string else { return }
-            if let t = toolIndex[id] { t.apply(u); return }
+            if let t = s.toolIndex[id] { t.apply(u); return }
             let t = ToolItem(toolCallId: id)
             t.apply(u)
-            toolIndex[id] = t
+            s.toolIndex[id] = t
             s.entries.append(.tool(t))
+        case "leash_auto_approved":
+            if let id = u["toolCallId"]?.string, let t = s.toolIndex[id] { t.autoApproved = true }
         case "subagent_update":
             announce(u, in: s, live: live)
         case "config_option_update":

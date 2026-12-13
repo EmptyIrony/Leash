@@ -57,16 +57,19 @@ extension AppModel {
                     }
                 }
             } catch {
-                // still waiting on its echo: the bridge refused it before any turn started, so nothing was sent
-                // (after the echo, the error is the turn failing; the bridge logs that as a notice)
+                // still waiting on its echo (or sent mid-turn without an echo): the bridge refused it before
+                // accepting it, so nothing was sent or queued (after an echo, the error is the turn failing,
+                // which the bridge logs as a notice)
                 let refused = echoID == nil || s.pendingEcho?.id == echoID
                 if let echoID, s.pendingEcho?.id == echoID {
                     withAnimation(Motion.layout) { dropEcho(s, echoID) }
                     if wasIdle { s.running = false; running.remove(s.sessionId) }
-                    s.unsentDraft = restore
-                    if !images.isEmpty { s.unsentImages = images }
                 }
-                if refused { s.composerError = error.localizedDescription }
+                if refused {
+                    if !restore.isEmpty { s.unsentDraft = restore }
+                    if !images.isEmpty { s.unsentImages = images }
+                    s.composerError = error.localizedDescription
+                }
                 Haptics.error()
             }
         }

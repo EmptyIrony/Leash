@@ -19,6 +19,7 @@ extension AppModel {
             for p in m["pending"]?.array ?? [] { addPending(p, notify: false) }
             running = Set((m["running"]?.array ?? []).compactMap { $0.string })
             turnStarts = turnStarts.filter { running.contains($0.key) }
+            for (sid, s) in stores where !s.attached && !running.contains(sid) { s.running = false }
             teamSupported = m["bridge"]?["team"]?.bool == true
             teamBoard = m["team"]
             deskAttended = m["desk"]?.bool == true
@@ -34,7 +35,7 @@ extension AppModel {
             phoneUseChanged()
             Task { await refreshSessions() }
             Task { await refreshQuota() }
-            for s in stores.values where s.attached { Task { await attach(s) } }
+            for s in stores.values where s.attached || s.pendingAttach { Task { await attach(s) } }
         case "agent":
             if let id = m["agentId"]?.string, let i = agents.firstIndex(where: { $0.id == id }) {
                 agents[i].state = m["state"]?.string ?? agents[i].state
@@ -51,9 +52,9 @@ extension AppModel {
                 if let orch = m["orchestrator"]?.bool { agents[i].orchestrator = orch }
             }
             if m["agentId"]?.string == nil || m["agentId"]?.string == "agy" { applyAgent(m) }
-            if agentState == "ready" {
+            if agentState == "ready" || m["state"]?.string == "ready" {
                 Task { await refreshSessions() }
-                for s in stores.values where s.attached { Task { await attach(s) } }
+                for s in stores.values where (s.attached || s.pendingAttach) && isReady(s.agent) { Task { await attach(s) } }
             }
         case "update":
             guard let sid = m["sessionId"]?.string, let store = stores[sid] else { return }
@@ -64,6 +65,11 @@ extension AppModel {
             }
             let seq = m["seq"]?.int ?? 0
             let upd = m["update"] ?? .null
+            if store.attaching {
+                // Hold live updates arriving while bridge/attach is in flight so catch-up events apply first.
+                bufferedChunks[sid, default: []].append((seq, upd))
+                return
+            }
             let kind = upd["sessionUpdate"]?.string
             if kind == "agent_message_chunk" || kind == "agent_thought_chunk" {
                 bufferedChunks[sid, default: []].append((seq, upd))
@@ -137,7 +143,7 @@ extension AppModel {
             // opened in Claude Code on the computer: the bridge dropped its copy; Retry reloads once it is closed there
             guard let sid = m["sessionId"]?.string else { return }
             let by = m["lockedBy"]?.string ?? "other"
-            if let s = stores[sid], !s.running { s.lockedBy = by; s.attached = false }
+            if let s = stores[sid], !s.running { s.lockedBy = by; s.attached = false; s.pendingAttach = false }
             if let i = sessions.firstIndex(where: { $0.id == sid }), sessions[i].lockedBy != by {
                 withAnimation(Motion.layout) { sessions[i].lockedBy = by }
             }
@@ -257,7 +263,10 @@ extension AppModel {
         let batches = bufferedChunks
         bufferedChunks.removeAll(keepingCapacity: true)
         for (sid, batch) in batches {
-            if let store = stores[sid], !batch.isEmpty {
+            guard let store = stores[sid], !batch.isEmpty else { continue }
+            if store.attaching {
+                bufferedChunks[sid, default: []].insert(contentsOf: batch, at: 0)
+            } else {
                 store.ingestBatch(batch, live: true)
             }
         }

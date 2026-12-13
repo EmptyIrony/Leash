@@ -68,7 +68,7 @@ struct StepRowModel: Identifiable {
                 if t.kind == "read" && t.status != "failed" { reads.append(t); continue }
                 flushReads(); out.append(StepRowModel(id: t.id, kind: .tool(t)))
             case .message(let m):
-                if m.role == .thought && !m.hasVisibleContent { continue }
+                if !m.hasVisibleContent { continue }
                 flushReads()
                 out.append(StepRowModel(id: m.id, kind: m.role == .thought ? .thought(m) : .note(m)))
             case .subagent(let s):

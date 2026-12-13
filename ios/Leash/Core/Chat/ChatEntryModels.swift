@@ -96,12 +96,10 @@ final class ToolItem: Identifiable {
         if let c = u["content"]?.array {
             content = c.compactMap(ToolItem.parseContent)
             let blocks = diffs
-            if !blocks.isEmpty {
-                // Claude Code's final update sends one block per hunk, each with its context lines on both sides
-                var add = 0, del = 0
-                for d in blocks { let s = LineDiff.cached(old: d.old, new: d.new).stats; add += s.add; del += s.del }
-                diffAdds = add; diffDels = del
-            }
+            // Claude Code's final update sends one block per hunk, each with its context lines on both sides
+            var add = 0, del = 0
+            for d in blocks { let s = LineDiff.cached(old: d.old, new: d.new).stats; add += s.add; del += s.del }
+            diffAdds = add; diffDels = del
         }
         if let l = u["locations"]?.array {
             locations = l.compactMap { loc in
@@ -265,6 +263,8 @@ final class SubagentItem: Identifiable {
     var startedAt: Date?
     var endedAt: Date?
     @ObservationIgnored var planItem: PlanItem?
+    /// Per-subagent tool index so child toolCallIds never collide with root or sibling subagents.
+    @ObservationIgnored var toolIndex: [String: ToolItem] = [:]
     /// Messages this child sent to its own children: their chunks are not part of its prompt.
     @ObservationIgnored var outgoing: Set<String> = []
     init(sessionId: String) { self.sessionId = sessionId }

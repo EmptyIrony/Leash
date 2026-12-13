@@ -164,11 +164,9 @@ final class FakeBridgeReplayTests: XCTestCase {
         XCTAssertNil(store.pendingEcho, "Optimistic bubble must be adopted by bridge echo")
     }
 
-    /// End-to-end WebSocket reproduction of BUG #1:
-    /// Live seq 13 arrives while catch-up attach [11, 12, 13] is in flight -> chunks 11 and 12 are lost.
+    /// End-to-end WebSocket regression for BUG #1:
+    /// Live seq 13 arriving while catch-up attach [11, 12, 13] is in flight must not drop chunks 11 and 12.
     func testReplayBug1_CatchupRaceOverWebSocketDropsMissedChunks() async throws {
-        expectKnownBug("Bug #1 (E2E): Live chunk during reset:false attach drops missed catch-up chunks 11 and 12")
-
         let model = try await connectModel()
         defer { model.link.disconnect() }
 
@@ -187,11 +185,9 @@ final class FakeBridgeReplayTests: XCTestCase {
         XCTAssertEqual(agentText, "[chunk-11][chunk-12][chunk-13]")
     }
 
-    /// End-to-end WebSocket reproduction of BUG #3:
-    /// Sending a message mid-turn when the bridge rejects it sets `composerError` but never restores `unsentDraft`.
+    /// End-to-end WebSocket regression for BUG #3:
+    /// Sending a message mid-turn when the bridge rejects it must set `composerError` AND restore `unsentDraft`.
     func testReplayBug3_MidTurnSendErrorDropsUnsentDraftOverWebSocket() async throws {
-        expectKnownBug("Bug #3 (E2E): Mid-turn send error sets composerError but drops unsentDraft because echoID is nil")
-
         let model = try await connectModel()
         defer { model.link.disconnect() }
 
