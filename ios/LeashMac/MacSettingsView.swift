@@ -30,7 +30,7 @@ struct MacSettingsView: View {
                 .tabItem { Label("Shortcuts", systemImage: "command") }
                 .tag(Tab.shortcuts)
         }
-        .frame(width: 560, height: 540)
+        .frame(width: 560, height: 600)
         .onAppear {
             if !model.isConfigured { selectedTab = .connection }
         }
@@ -43,6 +43,8 @@ private struct MacGeneralSettingsTab: View {
     @AppStorage("showThreadSessionsInSidebar") private var showThreadSessions = false
     @State private var notifications: UNNotificationSettings?
     @State private var geminiKeyDraft = ""
+    @State private var geminiVocabDraft = ""
+    @State private var newVocabTerm = ""
     @State private var isTestingGemini = false
     @State private var geminiTestResult: (ok: Bool, message: String)?
     private var textScale: MacTextScale { .shared }
@@ -170,6 +172,60 @@ private struct MacGeneralSettingsTab: View {
                             Text(verbatim: mode.displayName).tag(mode)
                         }
                     }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Text("自定义词表")
+                            Text(verbatim: "\(voice.geminiCustomVocabulary.count) / 1000")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(Theme.textTertiary)
+                            Spacer()
+                            Button("恢复默认") {
+                                voice.resetDefaultVocabulary()
+                                geminiVocabDraft = voice.geminiCustomVocabularyRaw
+                            }
+                            .buttonStyle(.borderless)
+                            .controlSize(.small)
+                            Button("清空") {
+                                voice.geminiCustomVocabularyRaw = ""
+                                geminiVocabDraft = ""
+                            }
+                            .buttonStyle(.borderless)
+                            .controlSize(.small)
+                            .disabled(voice.geminiCustomVocabulary.isEmpty)
+                        }
+
+                        HStack(spacing: 6) {
+                            TextField("输入新词回车添加（支持逗号批量）", text: $newVocabTerm)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit { addNewVocabTerms() }
+                            Button("添加") { addNewVocabTerms() }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(newVocabTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+
+                        TextEditor(text: $geminiVocabDraft)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .scrollContentBackground(.hidden)
+                            .padding(6)
+                            .frame(height: 88)
+                            .background(Theme.macSunkenBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(Theme.macHairline)
+                            }
+                            .onChange(of: geminiVocabDraft) { _, newValue in
+                                if voice.geminiCustomVocabularyRaw != newValue {
+                                    voice.geminiCustomVocabularyRaw = newValue
+                                }
+                            }
+
+                        Text("用逗号、顿号或换行分隔，可随时直接编辑删除。每次启动 AI Studio 转写时自动带上以提升专有名词准确率。")
+                            .font(.caption)
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    .padding(.vertical, 2)
                 }
 
                 Picker("默认语言", selection: Binding(
@@ -222,6 +278,7 @@ private struct MacGeneralSettingsTab: View {
         .formStyle(.grouped)
         .onAppear {
             geminiKeyDraft = MacVoiceInput.shared.geminiApiKey
+            geminiVocabDraft = MacVoiceInput.shared.geminiCustomVocabularyRaw
         }
         .task { await loadNotifications() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -247,6 +304,15 @@ private struct MacGeneralSettingsTab: View {
         notifications = await UNUserNotificationCenter.current().notificationSettings()
     }
 
+    private func addNewVocabTerms() {
+        let trimmed = newVocabTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let voice = MacVoiceInput.shared
+        voice.appendVocabularyTerms(trimmed)
+        geminiVocabDraft = voice.geminiCustomVocabularyRaw
+        newVocabTerm = ""
+    }
+
     private func testGeminiConnection() {
         let voice = MacVoiceInput.shared
         let key = geminiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -256,7 +322,8 @@ private struct MacGeneralSettingsTab: View {
         let cfg = GeminiLiveTranscribeClient.Config(
             apiKey: key,
             languageCodes: voice.localeChoice.geminiLanguageCodes,
-            mode: voice.geminiMode
+            mode: voice.geminiMode,
+            customVocabulary: voice.geminiCustomVocabulary
         )
         Task {
             let result = await GeminiLiveTranscribeClient.testConnection(config: cfg)
