@@ -1,12 +1,14 @@
 package dev.leash.personal.ui.chat
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -138,16 +140,16 @@ fun SegmentRow(segment: StepSegment, store: ChatStore, blocked: Boolean, onOpenS
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             Modifier.fillMaxWidth().pressable(scale = PressScale.Text) { store.toggleGroup(segment.id) }
-                .padding(start = if (active && !blocked) 12.dp else 26.dp).heightIn(min = 24.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(start = if (active && !blocked) 0.dp else 26.dp).heightIn(min = 24.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (active && !blocked) 8.dp else 4.dp),
         ) {
-            if (active && !blocked) OrbitLiveBeacon(phase, size = 5.dp)
+            if (active && !blocked) Box(Modifier.width(18.dp), contentAlignment = Alignment.Center) { OrbitLiveBeacon(phase, size = 4.5.dp) }
             Text(
                 res().let { r -> segment.liveLine?.let(r::liveText) ?: r.summaryText(segment.summary) }, style = Leash.type.footnote,
                 color = if (blocked) c.attention else if (active) c.textSecondary else c.textTertiary,
                 // the live action is cut in the middle (a command or path); the summary of the run so far wraps
                 maxLines = if (active) 1 else 2, overflow = if (active) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).shimmer(active && !blocked, phase, leadingInset = 18.dp),
+                modifier = Modifier.weight(1f, fill = false).shimmer(active && !blocked, phase, leadingInset = 26.dp),
             )
             if (rows.isNotEmpty()) Icon(LeashIcons.chevronDown, null, Modifier.size(14.dp).rotate(rot), tint = c.textTertiary)
         }

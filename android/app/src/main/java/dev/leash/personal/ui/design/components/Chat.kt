@@ -46,7 +46,6 @@ import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.LiveDots
 import dev.leash.personal.ui.design.Motion
-import dev.leash.personal.ui.design.OrbitLivePill
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.RingGauge
 import dev.leash.personal.ui.design.Spinner
@@ -115,8 +114,8 @@ fun CommandCapsule(command: String, modifier: Modifier = Modifier) {
 enum class ActivityState { Live, Blocked, Done, Failed, Stopped }
 
 /**
- * One collapsible row per agent turn (iOS ActivityRow header): sculpted Orbit telemetry capsule while live or blocked,
- * calming into a quiet summary row when done. [fixedPhase] pins the shimmer/matrix for screenshots.
+ * One collapsible row per agent turn (iOS ActivityRow header): frameless Orbit telemetry matrix + specular shimmer
+ * aligned cleanly on the 18 dp glyph rail while live, calming into a quiet summary row when done.
  */
 @Composable
 fun ActivityHeader(
@@ -136,25 +135,25 @@ fun ActivityHeader(
     val c = Leash.colors
     val live = state == ActivityState.Live
     val blocked = state == ActivityState.Blocked
-    val activePill = live || blocked
+    val active = live || blocked
     val phase = rememberLivePhase(live, fixedPhase)
     val density = LocalDensity.current
     val rot by animateFloatAsState(if (expanded) 180f else 0f, Motion.disclose(), label = "chevron")
     val swap = Motion.quick<Float>()
 
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (activePill) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                val clickMod = if (expandable) Modifier.pressable(scale = PressScale.Row, onClick = onClick) else Modifier
-                OrbitLivePill(
-                    phase = phase,
-                    modifier = clickMod,
-                    blocked = blocked,
-                    glyph = {
-                        if (blocked) Icon(LeashIcons.needsYou, null, Modifier.size(13.dp), tint = c.attention)
-                        else LiveDots(phase, size = 17.dp)
-                    },
-                ) {
+        if (active) {
+            val clickMod = if (expandable) Modifier.pressable(scale = PressScale.Text, onClick = onClick) else Modifier
+            Row(
+                Modifier.weight(1f).then(clickMod).padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                    if (blocked) Icon(LeashIcons.needsYou, null, Modifier.size(15.dp), tint = c.attention)
+                    else LiveDots(phase, size = 17.dp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     val primaryInk = if (blocked) c.attention else c.textPrimary.copy(alpha = if (c.dark) 0.68f else 0.70f)
                     AnimatedContent(title, transitionSpec = { fadeIn(swap) togetherWith fadeOut(swap) }, label = "liveTitle") { label ->
                         Text(
@@ -163,11 +162,11 @@ fun ActivityHeader(
                             color = primaryInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.shimmer(live, phase, leadingInset = 30.dp),
+                            modifier = Modifier.shimmer(live, phase, leadingInset = 26.dp),
                         )
                     }
                     if (timer != null) {
-                        Box(Modifier.width(1.dp).height(10.dp).background(if (blocked) c.attention.copy(alpha = 0.28f) else c.hairline))
+                        Text("·", style = Leash.type.footnote, color = c.textTertiary.copy(alpha = 0.75f))
                         Text(timer, style = Leash.type.footnote.tabular(), color = c.textTertiary, maxLines = 1)
                     }
                     if (expandable) {

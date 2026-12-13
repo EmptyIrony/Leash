@@ -214,16 +214,18 @@ private struct SubagentTranscript: View {
         case .activity(let g):
             VStack(alignment: .leading, spacing: 8) {
                 if g.live {
-                    OrbitLivePill(blocked: item.needsAction, compact: true) {
-                        if item.needsAction {
-                            Image(systemName: "hand.raised.fill")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Theme.attention)
-                                .symbolEffect(.pulse, options: .repeating)
-                        } else {
-                            LiveDots(size: 14)
+                    HStack(spacing: 8) {
+                        ZStack {
+                            if item.needsAction {
+                                Image(systemName: "hand.raised.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(Theme.attention)
+                                    .symbolEffect(.pulse, options: .repeating)
+                            } else {
+                                LiveDots(size: 15)
+                            }
                         }
-                    } content: {
+                        .frame(width: 18, height: 18)
                         Text(item.needsAction ? String(localized: "Waiting for your approval") : g.liveAction)
                             .id(item.needsAction ? "approval" : g.liveAction)
                             .transition(Motion.swap)

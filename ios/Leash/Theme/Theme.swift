@@ -622,7 +622,7 @@ struct LiveDots: View {
         let pitch = min(size.width, size.height) / 5
         let origin = CGPoint(x: (size.width - pitch * 5) / 2, y: (size.height - pitch * 5) / 2)
         let isDark = scheme == .dark
-        let substrateAlpha = (isDark ? 0.15 : 0.14) + (contrast == .increased ? 0.08 : 0)
+        let substrateAlpha = (isDark ? 0.14 : 0.12) + (contrast == .increased ? 0.08 : 0)
 
         for row in 0..<5 {
             for col in 0..<5 where !((row == 0 || row == 4) && (col == 0 || col == 4)) {
@@ -633,8 +633,8 @@ struct LiveDots: View {
                 // Soft emissive bloom behind active cells (zero blur-filter cost)
                 if energy > 0.28 {
                     let haloStrength = (energy - 0.28) / 0.72
-                    let haloAlpha = (isDark ? 0.30 : 0.18) * haloStrength * haloStrength
-                    let haloRadius = pitch * (0.80 + 0.55 * CGFloat(energy))
+                    let haloAlpha = (isDark ? 0.32 : 0.14) * haloStrength * haloStrength
+                    let haloRadius = pitch * (0.82 + 0.56 * CGFloat(energy))
                     let haloColor = cellColor(energy: energy, temp: temp, isDark: isDark)
                     let haloRect = CGRect(x: cx - haloRadius, y: cy - haloRadius, width: haloRadius * 2, height: haloRadius * 2)
                     ctx.fill(
@@ -657,7 +657,7 @@ struct LiveDots: View {
                 ctx.fill(cellPath, with: .color(Theme.accent.opacity(substrateAlpha)))
 
                 if energy > 0.02 {
-                    let activeAlpha = min(1.0, (isDark ? 0.20 : 0.24) + (isDark ? 0.80 : 0.76) * pow(energy, 0.84))
+                    let activeAlpha = min(1.0, (isDark ? 0.20 : 0.26) + (isDark ? 0.80 : 0.74) * pow(energy, 0.84))
                     ctx.fill(cellPath, with: .color(cellColor(energy: energy, temp: temp, isDark: isDark).opacity(activeAlpha)))
                 }
             }
@@ -689,199 +689,10 @@ struct LiveDots: View {
     }
 }
 
-/// Sculpted Orbit telemetry capsule for live thinking/working rows: machined capsule shell, concentric circular optical
-/// aperture well around the orbital matrix, directional hairline rim, and a synchronized traveling specular edge glint.
-struct OrbitLivePill<Glyph: View, Content: View>: View {
-    var blocked: Bool = false
-    var compact: Bool = false
-    var fixedPhase: Double? = nil
-    @ViewBuilder var glyph: () -> Glyph
-    @ViewBuilder var content: () -> Content
-
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var wellSize: CGFloat {
-        #if os(macOS)
-        compact ? 21 : 23
-        #else
-        compact ? 23 : 25
-        #endif
-    }
-
-    private var edgePadding: CGFloat { compact ? 3.5 : 4 }
-
-    var body: some View {
-        let isDark = scheme == .dark
-        HStack(spacing: compact ? 7 : 8) {
-            ZStack {
-                Circle()
-                    .fill(apertureFill(isDark: isDark))
-                    .overlay {
-                        Circle()
-                            .strokeBorder(apertureStroke(isDark: isDark), lineWidth: 0.6)
-                    }
-                glyph()
-            }
-            .frame(width: wellSize, height: wellSize)
-
-            content()
-        }
-        .padding(.leading, edgePadding)
-        .padding(.trailing, compact ? 10 : 12)
-        .padding(.vertical, edgePadding)
-        .background {
-            Capsule()
-                .fill(surfaceFill(isDark: isDark))
-                .overlay {
-                    // Subtle inner top sheen for crisp hardware tactility
-                    Capsule()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [Color.white.opacity(isDark ? 0.08 : 0.85), .clear],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.75
-                        )
-                        .padding(0.75)
-                }
-        }
-        .overlay {
-            Capsule()
-                .strokeBorder(rimGradient(isDark: isDark), lineWidth: 0.85)
-        }
-        .overlay {
-            if !blocked && !reduceMotion {
-                Group {
-                    if let fixedPhase {
-                        edgeGlint(phase: fixedPhase, isDark: isDark)
-                    } else {
-                        TimelineView(.animation) { tl in
-                            edgeGlint(phase: Shimmer.phase(at: tl.date), isDark: isDark)
-                        }
-                    }
-                }
-                .allowsHitTesting(false)
-            }
-        }
-        .shadow(
-            color: isDark ? Color.black.opacity(0.32) : Color(paletteHex: 0x0B1020, opacity: 0.055),
-            radius: isDark ? 6 : 5,
-            y: 2
-        )
-        .shadow(
-            color: (blocked ? Theme.attention : (isDark ? Theme.running : Theme.accent)).opacity(isDark ? 0.09 : 0.055),
-            radius: 11,
-            y: 2
-        )
-    }
-
-    private func surfaceFill(isDark: Bool) -> LinearGradient {
-        if blocked {
-            return LinearGradient(
-                colors: isDark
-                    ? [Color(paletteHex: 0x221A10), Color(paletteHex: 0x17120C)]
-                    : [Color(paletteHex: 0xFFFBF3), Color(paletteHex: 0xFFF5E6)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-        if isDark {
-            return LinearGradient(
-                colors: [Color(paletteHex: 0x171B2A), Color(paletteHex: 0x0F121D)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-        #if os(macOS)
-        return LinearGradient(
-            colors: [Color(paletteHex: 0xF8F9FD), Color(paletteHex: 0xF1F3FA)],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        #else
-        return LinearGradient(
-            colors: [Color(paletteHex: 0xFFFFFF), Color(paletteHex: 0xF7F8FD)],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        #endif
-    }
-
-    private func apertureFill(isDark: Bool) -> Color {
-        if blocked {
-            return Theme.attention.opacity(isDark ? 0.16 : 0.13)
-        }
-        return isDark ? Color(paletteHex: 0x080A12, opacity: 0.80) : Color(paletteHex: 0xE9ECF7, opacity: 0.88)
-    }
-
-    private func apertureStroke(isDark: Bool) -> Color {
-        if blocked {
-            return Theme.attention.opacity(isDark ? 0.34 : 0.28)
-        }
-        return Theme.accent.opacity(isDark ? 0.22 : 0.16)
-    }
-
-    private func rimGradient(isDark: Bool) -> LinearGradient {
-        if blocked {
-            return LinearGradient(
-                colors: [Theme.attention.opacity(isDark ? 0.48 : 0.42), Theme.attention.opacity(isDark ? 0.16 : 0.18)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
-        if isDark {
-            return LinearGradient(
-                stops: [
-                    .init(color: Theme.running.opacity(0.32), location: 0.0),
-                    .init(color: Theme.accent.opacity(0.24), location: 0.42),
-                    .init(color: Color.white.opacity(0.08), location: 1.0),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
-        return LinearGradient(
-            stops: [
-                .init(color: Theme.accent.opacity(0.24), location: 0.0),
-                .init(color: Theme.running.opacity(0.18), location: 0.42),
-                .init(color: Color(paletteHex: 0x0B1020, opacity: 0.09), location: 1.0),
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
-
-    private func edgeGlint(phase: Double, isDark: Bool) -> some View {
-        GeometryReader { g in
-            let band = Shimmer.band(span: g.size.width, phase: phase)
-            LinearGradient(
-                colors: [
-                    .clear,
-                    (isDark ? Color(paletteHex: 0xB8F3FF) : Theme.running).opacity(isDark ? 0.56 : 0.42),
-                    .clear,
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: band.width)
-            .offset(x: band.lead)
-        }
-        .mask {
-            LinearGradient(
-                colors: [.white, .white.opacity(0.28)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .mask { Capsule().strokeBorder(lineWidth: 1.0) }
-        }
-    }
-}
-
-/// Delicate breathing cyan-indigo beacon dot for active mid-turn segment rows underneath the main telemetry pill.
+/// Delicate breathing cyan-indigo beacon dot aligned on the left rail for active mid-turn segment rows.
 struct OrbitLiveBeacon: View {
-    var size: CGFloat = 5.5
+    var size: CGFloat = 4.5
+    var fixedPhase: Double? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
@@ -890,22 +701,27 @@ struct OrbitLiveBeacon: View {
             Circle()
                 .fill(Theme.running.opacity(0.85))
                 .frame(width: size, height: size)
+        } else if let fixedPhase {
+            beacon(phase: fixedPhase)
         } else {
             TimelineView(.animation) { tl in
-                let t = Shimmer.phase(at: tl.date)
-                let wave = 0.5 + 0.5 * sin(2 * .pi * t - .pi / 2)
-                let isDark = scheme == .dark
-                ZStack {
-                    Circle()
-                        .fill(Theme.running.opacity((isDark ? 0.34 : 0.22) * wave))
-                        .frame(width: size * (1.7 + 0.6 * wave), height: size * (1.7 + 0.6 * wave))
-                    Circle()
-                        .fill(Theme.accent.mix(with: Theme.running, by: 0.35 + 0.55 * wave))
-                        .frame(width: size, height: size)
-                }
-                .frame(width: size * 2.4, height: size * 2.4)
+                beacon(phase: Shimmer.phase(at: tl.date))
             }
         }
+    }
+
+    private func beacon(phase t: Double) -> some View {
+        let wave = 0.5 + 0.5 * sin(2 * .pi * t - .pi / 2)
+        let isDark = scheme == .dark
+        return ZStack {
+            Circle()
+                .fill(Theme.running.opacity((isDark ? 0.28 : 0.16) * wave))
+                .frame(width: size * (1.5 + 0.5 * wave), height: size * (1.5 + 0.5 * wave))
+            Circle()
+                .fill(Theme.accent.mix(with: Theme.running, by: 0.35 + 0.55 * wave))
+                .frame(width: size, height: size)
+        }
+        .frame(width: size * 2.1, height: size * 2.1)
     }
 }
 

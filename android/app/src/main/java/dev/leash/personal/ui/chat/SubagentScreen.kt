@@ -55,7 +55,6 @@ import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.LiveDots
-import dev.leash.personal.ui.design.OrbitLivePill
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.SpaceBackground
 import dev.leash.personal.ui.design.medium
@@ -141,20 +140,16 @@ fun SubagentScreen(model: AppModel, rootId: String, childId: String, onBack: () 
     }
 }
 
-/** The subagent's current action inside a compact Orbit telemetry capsule, or amber while waiting for approval. */
+/** The subagent's current action: frameless Orbit telemetry matrix and specular shimmer, or amber while blocked. */
 @Composable
 private fun LiveLine(text: String, blocked: Boolean) {
     val c = Leash.colors
     val phase = rememberLivePhase(!blocked)
-    OrbitLivePill(
-        phase = phase,
-        blocked = blocked,
-        compact = true,
-        glyph = {
-            if (blocked) Icon(LeashIcons.needsYou, null, Modifier.size(12.dp), tint = c.attention)
-            else LiveDots(phase, size = 14.dp)
-        },
-    ) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+            if (blocked) Icon(LeashIcons.needsYou, null, Modifier.size(15.dp), tint = c.attention)
+            else LiveDots(phase, size = 16.dp)
+        }
         Text(
             text,
             style = Leash.type.footnote.medium(),

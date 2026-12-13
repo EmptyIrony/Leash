@@ -10,9 +10,9 @@ struct ActivityRow: View {
     var turnStartedAt: Date?
     var openFile: (String) -> Void
 
-    /// The glyph column and the gap after it for the finished summary line.
+    /// The glyph column and the gap after it — shared across live header, live segment beacon, and finished summary.
     #if os(macOS)
-    private static let glyphColumn: CGFloat = 16
+    private static let glyphColumn: CGFloat = 18
     private static let liveMatrixSize: CGFloat = 16
     #else
     private static let glyphColumn: CGFloat = 18
@@ -83,27 +83,29 @@ struct ActivityRow: View {
                 if expanded { store.expandedGroups.remove(group.id) } else { store.expandedGroups.insert(group.id) }
             }
         } label: {
-            OrbitLivePill(blocked: blocked) {
-                if blocked {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.attention)
-                        .symbolEffect(.pulse, options: .repeating)
-                        .transition(Motion.pop)
-                } else {
-                    LiveDots(size: Self.liveMatrixSize)
-                        .transition(Motion.swap)
+            HStack(alignment: .center, spacing: Self.glyphSpacing) {
+                ZStack {
+                    if blocked {
+                        Image(systemName: "hand.raised.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Theme.attention)
+                            .symbolEffect(.pulse, options: .repeating)
+                            .transition(Motion.pop)
+                    } else {
+                        LiveDots(size: Self.liveMatrixSize)
+                            .transition(Motion.swap)
+                    }
                 }
-            } content: {
-                HStack(spacing: 7) {
+                .frame(width: Self.glyphColumn, height: Self.glyphColumn)
+
+                HStack(alignment: .center, spacing: 6) {
                     liveLabel
                         .lineLimit(1)
                         .truncationMode(.tail)
 
                     if let start = turnStartedAt {
-                        Rectangle()
-                            .fill(blocked ? Theme.attention.opacity(0.28) : Theme.hairline)
-                            .frame(width: 1, height: 10)
+                        Text(verbatim: "·")
+                            .foregroundStyle(Theme.textTertiary.opacity(0.75))
                         liveTimer(since: start)
                     }
 
@@ -116,8 +118,16 @@ struct ActivityRow: View {
                     }
                 }
             }
+            #if os(macOS)
+            .padding(.vertical, 4).padding(.horizontal, 6)
+            .macHover(cornerRadius: 6)
+            .padding(.horizontal, -6)
+            #else
+            .padding(.vertical, 2)
+            #endif
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.pressable(scale: canExpand ? 0.98 : 1))
+        .buttonStyle(.pressable(scale: 1))
         .allowsHitTesting(canExpand)
     }
 
@@ -325,9 +335,10 @@ struct SegmentRow: View {
                     if open { store.expandedGroups.remove(segment.id) } else { store.expandedGroups.insert(segment.id) }
                 }
             } label: {
-                HStack(alignment: .center, spacing: 6) {
+                HStack(alignment: .center, spacing: active && !blocked ? 8 : 4) {
                     if active && !blocked {
-                        OrbitLiveBeacon(size: 5)
+                        OrbitLiveBeacon(size: 4.5)
+                            .frame(width: 18)
                             .transition(Motion.pop)
                     }
                     // the active line cross-fades as the agent moves to its next action
@@ -342,7 +353,7 @@ struct SegmentRow: View {
                     .foregroundStyle(active ? Theme.textSecondary : Theme.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .shimmer(active && !blocked, leadingInset: 18)
+                    .shimmer(active && !blocked, leadingInset: 26)
                     if !rows.isEmpty {
                         Image(systemName: "chevron.down")
                             #if os(macOS)
@@ -355,11 +366,7 @@ struct SegmentRow: View {
                     }
                     Spacer(minLength: 6)
                 }
-                #if os(macOS)
-                .padding(.leading, active && !blocked ? 10 : 24)
-                #else
-                .padding(.leading, active && !blocked ? 12 : 26)
-                #endif
+                .padding(.leading, active && !blocked ? 0 : 26)
                 .frame(minHeight: 22)
                 .contentShape(Rectangle())
             }

@@ -1,27 +1,15 @@
 package dev.leash.personal.ui.design
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -213,7 +201,7 @@ fun LiveDots(
         val pitch = min(this.size.width, this.size.height) / 5f
         val ox = (this.size.width - pitch * 5f) / 2f
         val oy = (this.size.height - pitch * 5f) / 2f
-        val substrateAlpha = (if (dark) 0.15f else 0.14f) + if (highContrast) 0.08f else 0f
+        val substrateAlpha = (if (dark) 0.14f else 0.12f) + if (highContrast) 0.08f else 0f
         val t = phase.value
         val indigo = if (dark) Color(0xFF8088FF) else Color(0xFF4B50E6)
         val cyan = if (dark) Color(0xFF4FD8EE) else Color(0xFF0A9CB8)
@@ -231,8 +219,8 @@ fun LiveDots(
 
             if (energy > 0.28f) {
                 val h = (energy - 0.28f) / 0.72f
-                val haloAlpha = (if (dark) 0.30f else 0.18f) * h * h
-                val haloRadius = pitch * (0.80f + 0.55f * energy)
+                val haloAlpha = (if (dark) 0.32f else 0.14f) * h * h
+                val haloRadius = pitch * (0.82f + 0.56f * energy)
                 drawCircle(
                     brush = Brush.radialGradient(listOf(color.copy(alpha = haloAlpha), Color.Transparent), Offset(cx, cy), haloRadius),
                     radius = haloRadius,
@@ -247,107 +235,27 @@ fun LiveDots(
 
             drawRoundRect(c.accent.copy(alpha = substrateAlpha), topLeft, cellSize, corner)
             if (energy > 0.02f) {
-                val activeAlpha = (if (dark) 0.20f else 0.24f) + (if (dark) 0.80f else 0.76f) * energy.pow(0.84f)
+                val activeAlpha = (if (dark) 0.20f else 0.26f) + (if (dark) 0.80f else 0.74f) * energy.pow(0.84f)
                 drawRoundRect(color.copy(alpha = activeAlpha.coerceIn(0f, 1f)), topLeft, cellSize, corner)
             }
         }
     }
 }
 
-/**
- * Sculpted Orbit telemetry capsule for live thinking/working states (matches iOS `OrbitLivePill`):
- * continuous stadium capsule, concentric recessed circular optical aperture well, directional hairline rim,
- * and synchronized traveling top-edge specular glint.
- */
+/** Delicate breathing cyan-indigo beacon dot aligned on the left rail for active mid-turn segment rows. */
 @Composable
-fun OrbitLivePill(
-    phase: State<Float>,
-    modifier: Modifier = Modifier,
-    blocked: Boolean = false,
-    compact: Boolean = false,
-    glyph: @Composable () -> Unit,
-    content: @Composable RowScope.() -> Unit,
-) {
-    val c = Leash.colors
-    val dark = c.dark
-    val reduced = LocalReduceMotion.current
-    val pillShape = RoundedCornerShape(percent = 50)
-    val wellSize = if (compact) 23.dp else 25.dp
-    val edgePad = if (compact) 3.5.dp else 4.dp
-
-    val fillBrush = when {
-        blocked && dark -> Brush.verticalGradient(listOf(Color(0xFF221A10), Color(0xFF17120C)))
-        blocked -> Brush.verticalGradient(listOf(Color(0xFFFFFBF3), Color(0xFFFFF5E6)))
-        dark -> Brush.verticalGradient(listOf(Color(0xFF171B2A), Color(0xFF0F121D)))
-        else -> Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF7F8FD)))
-    }
-    val rimBrush = when {
-        blocked -> Brush.linearGradient(listOf(c.attention.copy(alpha = if (dark) 0.48f else 0.42f), c.attention.copy(alpha = 0.18f)))
-        dark -> Brush.linearGradient(listOf(c.running.copy(alpha = 0.32f), c.accent.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f)))
-        else -> Brush.linearGradient(listOf(c.accent.copy(alpha = 0.24f), c.running.copy(alpha = 0.18f), Color(0xFF0B1020).copy(alpha = 0.09f)))
-    }
-    val wellFill = when {
-        blocked -> c.attention.copy(alpha = if (dark) 0.16f else 0.13f)
-        dark -> Color(0xFF080A12).copy(alpha = 0.80f)
-        else -> Color(0xFFE9ECF7).copy(alpha = 0.88f)
-    }
-    val wellStroke = if (blocked) c.attention.copy(alpha = if (dark) 0.34f else 0.28f) else c.accent.copy(alpha = if (dark) 0.22f else 0.16f)
-    val glintColor = (if (dark) Color(0xFFB8F3FF) else c.running).copy(alpha = if (dark) 0.52f else 0.38f)
-
-    Row(
-        modifier = modifier
-            .shadow(
-                elevation = if (dark) 4.dp else 3.dp,
-                shape = pillShape,
-                ambientColor = if (blocked) c.attention else if (dark) c.running else c.accent,
-                spotColor = if (dark) Color.Black else Color(0xFF0B1020),
-            )
-            .clip(pillShape)
-            .background(fillBrush, pillShape)
-            .border(0.85.dp, rimBrush, pillShape)
-            .drawWithContent {
-                drawContent()
-                if (!blocked && !reduced) {
-                    val (lead, w) = LiveBand.band(size.width, phase.value, 76.dp.toPx())
-                    val strokePx = 1.dp.toPx()
-                    val radius = size.height / 2f
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(listOf(Color.Transparent, glintColor, Color.Transparent), startX = lead, endX = lead + w),
-                        topLeft = Offset(strokePx / 2f, strokePx / 2f),
-                        size = Size(size.width - strokePx, size.height - strokePx),
-                        cornerRadius = CornerRadius(radius, radius),
-                        style = Stroke(strokePx),
-                    )
-                }
-            }
-            .padding(start = edgePad, end = if (compact) 10.dp else 12.dp, top = edgePad, bottom = edgePad),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 8.dp),
-    ) {
-        Box(
-            Modifier.size(wellSize).clip(CircleShape).background(wellFill).border(0.6.dp, wellStroke, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            glyph()
-        }
-        content()
-    }
-}
-
-/** Delicate breathing cyan-indigo beacon dot for active mid-turn segment rows underneath the main telemetry pill. */
-@Composable
-fun OrbitLiveBeacon(phase: State<Float>, modifier: Modifier = Modifier, size: Dp = 5.5.dp) {
+fun OrbitLiveBeacon(phase: State<Float>, modifier: Modifier = Modifier, size: Dp = 4.5.dp) {
     val c = Leash.colors
     val reduced = LocalReduceMotion.current
-    Canvas(modifier.size(size * 2.4f)) {
+    Canvas(modifier.size(size * 2.1f)) {
         val r = size.toPx() / 2f
         val center = Offset(this.size.width / 2f, this.size.height / 2f)
         if (reduced) {
             drawCircle(c.running.copy(alpha = 0.85f), r, center)
         } else {
             val wave = (0.5f + 0.5f * sin(2f * PI.toFloat() * phase.value - PI.toFloat() / 2f))
-            val haloAlpha = (if (c.dark) 0.34f else 0.22f) * wave
-            drawCircle(c.running.copy(alpha = haloAlpha), r * (1.7f + 0.6f * wave), center)
+            val haloAlpha = (if (c.dark) 0.28f else 0.16f) * wave
+            drawCircle(c.running.copy(alpha = haloAlpha), r * (1.5f + 0.5f * wave), center)
             drawCircle(lerp(c.accent, c.running, 0.35f + 0.55f * wave), r, center)
         }
     }
