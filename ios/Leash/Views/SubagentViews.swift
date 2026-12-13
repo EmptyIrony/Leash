@@ -214,15 +214,31 @@ private struct SubagentTranscript: View {
         case .activity(let g):
             VStack(alignment: .leading, spacing: 8) {
                 if g.live {
-                    HStack(spacing: 8) {
-                        ActivitySpinner(size: 11)
+                    OrbitLivePill(blocked: item.needsAction, compact: true) {
+                        if item.needsAction {
+                            Image(systemName: "hand.raised.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Theme.attention)
+                                .symbolEffect(.pulse, options: .repeating)
+                        } else {
+                            LiveDots(size: 14)
+                        }
+                    } content: {
                         Text(item.needsAction ? String(localized: "Waiting for your approval") : g.liveAction)
-                            .id(item.needsAction ? "approval" : g.liveAction).transition(Motion.swap)
-                            .lineLimit(1).truncationMode(.middle)
+                            .id(item.needsAction ? "approval" : g.liveAction)
+                            .transition(Motion.swap)
+                            #if os(macOS)
+                            .font(Theme.MacFont.activityDetail.weight(.medium))
+                            #else
+                            .font(.footnote.weight(.medium))
+                            #endif
+                            .foregroundStyle(item.needsAction ? Theme.attention : Theme.textPrimary.opacity(0.70))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .shimmer(!item.needsAction, leadingInset: 26)
                     }
-                    .font(.footnote)
-                    .foregroundStyle(item.needsAction ? Theme.attention : Theme.textSecondary)
                     .animation(Motion.quick, value: g.liveAction)
+                    .animation(Motion.quick, value: item.needsAction)
                 }
                 let checklist = g.visibleChecklist
                 if !checklist.isEmpty { ChecklistView(steps: checklist) }

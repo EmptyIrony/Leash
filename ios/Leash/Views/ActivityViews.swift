@@ -1,22 +1,22 @@
 import SwiftUI
 
-/// One collapsible row per agent turn: "Worked for 2m 14s ⌄  ◔ 4/4 steps" + "Explored 12 files, ran 6 commands ›".
+/// One collapsible row per agent turn: sculpted Orbit telemetry pill while live, calming into a quiet summary line when done.
 struct ActivityRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     let group: ActivityGroup
     let store: ChatStore
     var blocked = false
     var turnStartedAt: Date?
     var openFile: (String) -> Void
-    @State private var showChecklist = false
-    /// Width of the live "Working · 12s" line: the shimmer's span runs from the glyph across it.
-    @State private var workingWidth: CGFloat = 0
 
-    /// The glyph column and the gap after it: where the header's words start, seen from the glyph's leading edge.
+    /// The glyph column and the gap after it for the finished summary line.
     #if os(macOS)
     private static let glyphColumn: CGFloat = 16
+    private static let liveMatrixSize: CGFloat = 16
     #else
     private static let glyphColumn: CGFloat = 18
+    private static let liveMatrixSize: CGFloat = 17
     #endif
     private static let glyphSpacing: CGFloat = 8
 
@@ -30,99 +30,28 @@ struct ActivityRow: View {
     }
 
     private var expanded: Bool { store.expandedGroups.contains(group.id) }
-    /// A live turn not opened in full lays its messages and runs out below the header (ChatStore.liveTimeline), with
-    /// the current action on its last run; the header keeps a sub-line only for an approval wait or before any step.
-    private var showsSubLine: Bool {
-        !group.live || expanded || blocked || (group.steps.isEmpty && !group.answerFollows)
-    }
+    private var hasSteps: Bool { !group.steps.isEmpty }
+    private var canExpand: Bool { !group.live || hasSteps || expanded }
+    private var isPureThinking: Bool { group.live && !blocked && !hasSteps && !group.answerFollows }
+    private var showChecklist: Bool { store.isChecklistExpanded(groupID: group.id, live: group.live) }
+    /// Finished turns show their summary sub-line on iOS; live turns carry their primary status inside the Orbit pill.
+    private var showsSubLine: Bool { !group.live }
 
     var body: some View {
         let checklist = group.visibleChecklist
         VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(Motion.disclose) {
-                    if expanded { store.expandedGroups.remove(group.id) } else { store.expandedGroups.insert(group.id) }
+            HStack(alignment: .center, spacing: 8) {
+                if group.live {
+                    liveHeaderButton
+                        .transition(Motion.swap)
+                    Spacer(minLength: 4)
+                } else {
+                    doneHeaderButton
+                        .transition(doneTransition)
                 }
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: Self.glyphSpacing) {
-                    leadingGlyph.frame(width: Self.glyphColumn)
-                    VStack(alignment: .leading, spacing: 3) {
-                        #if os(macOS)
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
-                            headerText
-                                .font(Theme.MacFont.activityHeader)
-                                .foregroundStyle(Theme.textSecondary)
-                                .layoutPriority(1)
-                            if inlineSummary && !group.summary.isEmpty {
-                                Text(verbatim: "·").foregroundStyle(Theme.textTertiary)
-                                Text(group.summary)
-                                    .foregroundStyle(Theme.textTertiary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .transition(Motion.swap)
-                            }
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Theme.textTertiary)
-                                .rotationEffect(.degrees(expanded ? 180 : 0))
-                        }
-                        .font(Theme.MacFont.activityDetail)
-                        #else
-                        HStack(spacing: 4) {
-                            headerText
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(Theme.textSecondary)
-                            Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Theme.textTertiary)
-                                .rotationEffect(.degrees(expanded ? 180 : 0))
-                        }
-                        #endif
-                        if showsSubLine && !inlineSummary {
-                            subLine
-                                #if os(macOS)
-                                .font(Theme.MacFont.activityDetail)
-                                #else
-                                .font(.footnote)
-                                #endif
-                                .foregroundStyle(blocked ? Theme.attention : (group.live ? Theme.textSecondary : Theme.textTertiary))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .transition(Motion.swap)
-                        }
-                    }
-                    Spacer(minLength: 6)
-                }
-                #if os(macOS)
-                // one hoverable line, its glyph still flush with the reading rail
-                .padding(.vertical, 4).padding(.horizontal, 6)
-                .macHover(cornerRadius: 6)
-                .padding(.horizontal, -6)
-                #endif
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.pressable(scale: 1))
-            .overlay(alignment: .topTrailing) {
+
                 if !checklist.isEmpty {
-                    Button { withAnimation(Motion.disclose) { showChecklist.toggle() } } label: {
-                        HStack(spacing: 5) {
-                            RingGauge(fraction: Double(checklist.filter { $0.status == "completed" }.count) / Double(max(1, checklist.count)), size: 13, lineWidth: 1.8, tint: group.live ? Theme.accent : Theme.textTertiary)
-                            Text("\(checklist.filter { $0.status == "completed" }.count)/\(checklist.count) steps")
-                                #if os(macOS)
-                                .font(Theme.MacFont.meta.monospacedDigit())
-                                #else
-                                .font(.footnote.monospacedDigit())
-                                #endif
-                                .contentTransition(.numericText())
-                                .foregroundStyle(Theme.textSecondary)
-                        }
-                        #if os(macOS)
-                        .padding(.vertical, 4)
-                        #else
-                        .padding(.vertical, 2)
-                        #endif
-                    }
-                    .buttonStyle(.pressable)
+                    checklistButton(checklist)
                 }
             }
 
@@ -140,31 +69,190 @@ struct ActivityRow: View {
         .padding(.vertical, 2)
         .animation(Motion.quick, value: group.live)
         .animation(Motion.quick, value: blocked)
-        .animation(Motion.quick, value: showsSubLine)
+        .animation(Motion.quick, value: hasSteps)
+        .animation(Motion.quick, value: group.liveAction)
+        .animation(Motion.disclose, value: checklist.isEmpty)
         .animation(Motion.quick, value: checklist.filter { $0.status == "completed" }.count)
         .haptic(.increase, trigger: checklist.filter { $0.status == "completed" }.count) { old, new in group.live && new > old }
     }
 
-    @ViewBuilder private var leadingGlyph: some View {
-        ZStack {
-            if blocked { Image(systemName: "hand.raised.fill").foregroundStyle(Theme.attention).font(.footnote).symbolEffect(.pulse, options: .repeating).transition(Motion.pop) }
-            // one moving signal per row: the dots only catch the header's shimmer band as it enters, no clock of their own
-            else if group.live {
-                LiveDots(textWidth: workingWidth, textInset: Self.glyphColumn + Self.glyphSpacing, columnWidth: Self.glyphColumn)
-                    .font(glyphFont)
-                    .transition(Motion.swap)
+    private var liveHeaderButton: some View {
+        Button {
+            guard canExpand else { return }
+            withAnimation(Motion.disclose) {
+                if expanded { store.expandedGroups.remove(group.id) } else { store.expandedGroups.insert(group.id) }
             }
-            // working → done: the dots blur away and the end-state ring resolves with the summary line
-            else {
-                Image(systemName: glyphName)
-                    .font(glyphFont)
-                    .foregroundStyle(glyphColor)
-                    .contentTransition(glyphSwap)
-                    .transition(doneTransition)
-                    .accessibilityLabel(glyphLabel ?? Text(verbatim: ""))
-                    .accessibilityHidden(glyphLabel == nil)
+        } label: {
+            OrbitLivePill(blocked: blocked) {
+                if blocked {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.attention)
+                        .symbolEffect(.pulse, options: .repeating)
+                        .transition(Motion.pop)
+                } else {
+                    LiveDots(size: Self.liveMatrixSize)
+                        .transition(Motion.swap)
+                }
+            } content: {
+                HStack(spacing: 7) {
+                    liveLabel
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if let start = turnStartedAt {
+                        Rectangle()
+                            .fill(blocked ? Theme.attention.opacity(0.28) : Theme.hairline)
+                            .frame(width: 1, height: 10)
+                        liveTimer(since: start)
+                    }
+
+                    if hasSteps || expanded {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Theme.textTertiary)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                            .transition(Motion.pop)
+                    }
+                }
             }
         }
+        .buttonStyle(.pressable(scale: canExpand ? 0.98 : 1))
+        .allowsHitTesting(canExpand)
+    }
+
+    @ViewBuilder private var liveLabel: some View {
+        let ink = blocked ? Theme.attention : Theme.textPrimary.opacity(scheme == .dark ? 0.68 : 0.70)
+        Group {
+            if blocked {
+                Text("Waiting for your approval")
+            } else if isPureThinking {
+                ZStack(alignment: .leading) {
+                    Text(group.liveAction).id(group.liveAction).transition(Motion.swap)
+                }
+            } else {
+                Text("Working")
+            }
+        }
+        #if os(macOS)
+        .font(Theme.MacFont.activityHeader)
+        #else
+        .font(.subheadline.weight(.medium))
+        #endif
+        .foregroundStyle(ink)
+        .shimmer(!blocked, leadingInset: 30)
+    }
+
+    private func liveTimer(since start: Date) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { tl in
+            let secs = tl.date.timeIntervalSince(start).rounded()
+            Text(durationText(secs))
+                #if os(macOS)
+                .font(Theme.MacFont.meta.monospacedDigit())
+                #else
+                .font(.footnote.monospacedDigit())
+                #endif
+                .foregroundStyle(Theme.textTertiary)
+                .contentTransition(.numericText(countsDown: false))
+                .animation(Motion.quick, value: secs)
+        }
+    }
+
+    private var doneHeaderButton: some View {
+        Button {
+            withAnimation(Motion.disclose) {
+                if expanded { store.expandedGroups.remove(group.id) } else { store.expandedGroups.insert(group.id) }
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: Self.glyphSpacing) {
+                doneGlyph.frame(width: Self.glyphColumn)
+                VStack(alignment: .leading, spacing: 3) {
+                    #if os(macOS)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        doneText
+                            .font(Theme.MacFont.activityHeader)
+                            .foregroundStyle(Theme.textSecondary)
+                            .layoutPriority(1)
+                        if inlineSummary && !group.summary.isEmpty {
+                            Text(verbatim: "·").foregroundStyle(Theme.textTertiary)
+                            Text(group.summary)
+                                .foregroundStyle(Theme.textTertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .transition(Motion.swap)
+                        }
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.textTertiary)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                    }
+                    .font(Theme.MacFont.activityDetail)
+                    #else
+                    HStack(spacing: 4) {
+                        doneText
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Theme.textSecondary)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Theme.textTertiary)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                    }
+                    #endif
+                    if showsSubLine && !inlineSummary {
+                        subLine
+                            #if os(macOS)
+                            .font(Theme.MacFont.activityDetail)
+                            #else
+                            .font(.footnote)
+                            #endif
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .transition(Motion.swap)
+                    }
+                }
+                Spacer(minLength: 6)
+            }
+            #if os(macOS)
+            // one hoverable line, its glyph still flush with the reading rail
+            .padding(.vertical, 4).padding(.horizontal, 6)
+            .macHover(cornerRadius: 6)
+            .padding(.horizontal, -6)
+            #endif
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable(scale: 1))
+    }
+
+    private func checklistButton(_ checklist: [ChecklistStep]) -> some View {
+        Button { withAnimation(Motion.disclose) { store.toggleChecklist(groupID: group.id, live: group.live) } } label: {
+            HStack(spacing: 5) {
+                RingGauge(fraction: Double(checklist.filter { $0.status == "completed" }.count) / Double(max(1, checklist.count)), size: 13, lineWidth: 1.8, tint: group.live ? Theme.accent : Theme.textTertiary)
+                Text("\(checklist.filter { $0.status == "completed" }.count)/\(checklist.count) steps")
+                    #if os(macOS)
+                    .font(Theme.MacFont.meta.monospacedDigit())
+                    #else
+                    .font(.footnote.monospacedDigit())
+                    #endif
+                    .contentTransition(.numericText())
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            #if os(macOS)
+            .padding(.vertical, 4)
+            #else
+            .padding(.vertical, 2)
+            #endif
+        }
+        .buttonStyle(.pressable)
+    }
+
+    private var doneGlyph: some View {
+        Image(systemName: glyphName)
+            .font(glyphFont)
+            .foregroundStyle(glyphColor)
+            .contentTransition(glyphSwap)
+            .accessibilityLabel(glyphLabel ?? Text(verbatim: ""))
+            .accessibilityHidden(glyphLabel == nil)
     }
 
     /// The header already says working / worked; only failure and a stop need saying.
@@ -188,41 +276,14 @@ struct ActivityRow: View {
     #if os(macOS)
     private var glyphFont: Font { .system(size: 13) }
     #else
-    private var glyphFont: Font { .footnote }   // the dots' box and every end-state ring share one size
+    private var glyphFont: Font { .footnote }
     #endif
 
     private var glyphSwap: ContentTransition { reduceMotion ? .opacity : .symbolEffect(.replace) }
 
-    /// Working → done is one calm swap: the live line blurs away, then the summary resolves in a beat later.
+    /// Working → done is one calm swap: the live pill blurs away, then the summary resolves in a beat later.
     private var doneTransition: AnyTransition {
         .asymmetric(insertion: Motion.swap.animation(Motion.quick.delay(0.12)), removal: Motion.swap)
-    }
-
-    private var headerText: some View {
-        ZStack(alignment: .leading) {
-            if group.live {
-                workingText.transition(Motion.swap)
-            } else {
-                doneText.transition(doneTransition)
-            }
-        }
-    }
-
-    private var workingText: some View {
-        Group {
-            if let start = turnStartedAt {
-                TimelineView(.periodic(from: .now, by: 1)) { tl in
-                    let secs = tl.date.timeIntervalSince(start).rounded()
-                    Text("Working · \(durationText(secs))").monospacedDigit()
-                        .contentTransition(.numericText(countsDown: false))
-                        .animation(Motion.quick, value: secs)
-                }
-            } else {
-                Text("Working")
-            }
-        }
-        .shimmer(!blocked, leadingInset: Self.glyphColumn + Self.glyphSpacing)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { workingWidth = $0 }
     }
 
     @ViewBuilder private var doneText: some View {
@@ -233,19 +294,19 @@ struct ActivityRow: View {
         }
     }
 
-    /// The live line cross-fades when the agent moves to its next action.
+    /// Summary line under finished iOS headers.
     private var subLine: some View {
-        let line: String = blocked ? String(localized: "Waiting for your approval") : (group.live ? group.liveAction : (group.summary.isEmpty ? " " : group.summary + "  ›"))
+        let line: String = group.summary.isEmpty ? " " : group.summary + "  ›"
         return ZStack(alignment: .leading) {
             Text(line).id(line).transition(Motion.swap)
         }
-        .foregroundStyle(blocked ? Theme.attention : (group.live ? Theme.textSecondary : Theme.textTertiary))
+        .foregroundStyle(Theme.textTertiary)
         .animation(Motion.quick, value: line)
     }
 }
 
 /// One run of tools in a live turn: "Explored 3 files, ran 2 commands ⌄", or the current action while it is the last
-/// run. No glyph of its own (the header carries the turn's status); it opens in place to its steps.
+/// run. Active runs carry a delicate breathing Orbit beacon and specular shimmer; completed runs stay quiet.
 struct SegmentRow: View {
     let segment: StepSegment
     let store: ChatStore
@@ -264,7 +325,11 @@ struct SegmentRow: View {
                     if open { store.expandedGroups.remove(segment.id) } else { store.expandedGroups.insert(segment.id) }
                 }
             } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                HStack(alignment: .center, spacing: 6) {
+                    if active && !blocked {
+                        OrbitLiveBeacon(size: 5)
+                            .transition(Motion.pop)
+                    }
                     // the active line cross-fades as the agent moves to its next action
                     ZStack(alignment: .leading) {
                         Text(line).id(line).transition(Motion.swap)
@@ -277,7 +342,7 @@ struct SegmentRow: View {
                     .foregroundStyle(active ? Theme.textSecondary : Theme.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .shimmer(active && !blocked)
+                    .shimmer(active && !blocked, leadingInset: 18)
                     if !rows.isEmpty {
                         Image(systemName: "chevron.down")
                             #if os(macOS)
@@ -291,9 +356,9 @@ struct SegmentRow: View {
                     Spacer(minLength: 6)
                 }
                 #if os(macOS)
-                .padding(.leading, 24)   // under the header's title, past its glyph column
+                .padding(.leading, active && !blocked ? 10 : 24)
                 #else
-                .padding(.leading, 26)   // under the header's title, past its glyph column
+                .padding(.leading, active && !blocked ? 12 : 26)
                 #endif
                 .frame(minHeight: 22)
                 .contentShape(Rectangle())

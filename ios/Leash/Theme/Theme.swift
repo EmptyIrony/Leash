@@ -426,36 +426,84 @@ struct ActivitySpinner: View {
     }
 }
 
-/// A soft highlight sweeping across text, like Apple Intelligence's "thinking" labels.
-/// The band is painted source-atop onto the content's own pixels: masking with a second copy of the content laid it
-/// out again, and a middle-truncated or mid-transition line came out different there, leaving ghost glyphs.
+/// A specular optical glint sweeping across live status text on the same clock as `LiveDots`.
+/// Painted source-atop onto the content's own pixels so middle-truncated or transitioning lines never ghost.
 struct Shimmer: ViewModifier {
-    /// Half accent, half ink: the band carries the live glyph's hue across the words.
-    static let glint = Theme.accent.mix(with: Theme.textPrimary, by: 0.5)
-    static let period = 2.0
+    static let period: Double = 2.4
+    private static let sweepStart: Double = 0.16
+    private static let sweepEnd: Double = 0.88
 
-    /// The band at `date` in a span `span` wide: its leading edge (0 = the span's leading edge) and its width.
-    /// Everything that catches the band reads it from here, on the same clock, so it is one band wherever it lands.
+    /// Normalized cycle phase in [0, 1) on the shared master clock.
+    static func phase(at date: Date) -> Double {
+        let raw = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
+        return raw < 0 ? raw + 1 : raw
+    }
+
+    /// Eased sweep progress in [0, 1] inside the active window (smoothstep with calm breathing pause).
+    static func sweepProgress(phase t: Double) -> Double {
+        if t <= sweepStart { return 0 }
+        if t >= sweepEnd { return 1 }
+        let u = (t - sweepStart) / (sweepEnd - sweepStart)
+        return u * u * (3 - 2 * u)
+    }
+
+    /// The band at `phase` in a span `span` wide: its leading edge (0 = the span's leading edge) and its width.
+    static func band(span: CGFloat, phase t: Double) -> (lead: CGFloat, width: CGFloat) {
+        let p = sweepProgress(phase: t)
+        let width = max(span * 0.56, 76)
+        return (-width + (span + width * 2) * CGFloat(p), width)
+    }
+
     static func band(span: CGFloat, at date: Date) -> (lead: CGFloat, width: CGFloat) {
-        let t = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
-        let width = max(span * 0.45, 60)
-        return (-width + (span + width * 2) * t, width)
+        band(span: span, phase: phase(at: date))
     }
 
     var active = true
-    /// Where this content starts inside the span the band crosses: `LiveDots` before the words shares the sweep.
+    /// Where this content starts inside the span the band crosses.
     var leadingInset: CGFloat = 0
+    /// Optional fixed phase (0..<1) for previews and deterministic renders.
+    var fixedPhase: Double? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+
+    private var gradient: LinearGradient {
+        if scheme == .dark {
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: Theme.accent.opacity(0.42), location: 0.26),
+                    .init(color: Color(paletteHex: 0xF0FBFF, opacity: 0.98), location: 0.50),
+                    .init(color: Theme.running.opacity(0.62), location: 0.74),
+                    .init(color: .clear, location: 1.0),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        } else {
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: Theme.accent.opacity(0.45), location: 0.24),
+                    .init(color: Color(paletteHex: 0x0EA5C6, opacity: 0.96), location: 0.50),
+                    .init(color: Theme.accent.opacity(0.50), location: 0.76),
+                    .init(color: .clear, location: 1.0),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        }
+    }
 
     func body(content: Content) -> some View {
         if active && !reduceMotion {
             content.overlay {
-                TimelineView(.animation) { tl in
-                    GeometryReader { g in
-                        let band = Shimmer.band(span: leadingInset + g.size.width, at: tl.date)
-                        LinearGradient(colors: [.clear, Shimmer.glint.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: band.width)
-                            .offset(x: band.lead - leadingInset)
+                Group {
+                    if let fixedPhase {
+                        sweepLayer(phase: fixedPhase)
+                    } else {
+                        TimelineView(.animation) { tl in
+                            sweepLayer(phase: Shimmer.phase(at: tl.date))
+                        }
                     }
                 }
                 .blendMode(.sourceAtop)
@@ -466,60 +514,396 @@ struct Shimmer: ViewModifier {
             content
         }
     }
+
+    private func sweepLayer(phase: Double) -> some View {
+        GeometryReader { g in
+            let band = Shimmer.band(span: leadingInset + g.size.width, phase: phase)
+            gradient
+                .frame(width: band.width)
+                .offset(x: band.lead - leadingInset)
+        }
+    }
 }
 
 extension View {
-    func shimmer(_ active: Bool = true, leadingInset: CGFloat = 0) -> some View {
-        modifier(Shimmer(active: active, leadingInset: leadingInset))
+    func shimmer(_ active: Bool = true, leadingInset: CGFloat = 0, fixedPhase: Double? = nil) -> some View {
+        modifier(Shimmer(active: active, leadingInset: leadingInset, fixedPhase: fixedPhase))
     }
 }
 
-/// A live turn's glyph: 21 accent dots (a 5×5 grid without its corners, round like the rings it hands off to)
-/// that swell as the header's shimmer band passes over them on its way into the words. No clock of its own: it reads
-/// `Shimmer.band` on the same span, so glyph and words carry one band of light. With Reduce Motion the band is off;
-/// the whole glyph only breathes in opacity on the same period. Boxed and baseline-aligned as the symbol it stands in
-/// for, so the row never reflows; sized by the environment's font.
+/// Leash's Orbit telemetry micro-matrix: 21 micro-squircle LED cells (a concentric 5×5 circular aperture with a center
+/// nucleus, 8-cell inner ring, and 12-cell outer rim). A clockwise orbital comet with phosphor trail, a counter-rotating
+/// inner harmonic, and a periodic core-to-rim radial ping run continuously on `Shimmer.period`, handing energy directly
+/// into the synchronized text shimmer. With Reduce Motion, the aperture holds a calm concentric glow that breathes softly.
 struct LiveDots: View {
-    /// Width of the words the band crosses after the glyph, and where they start, from the glyph column's leading edge.
-    var textWidth: CGFloat
-    var textInset: CGFloat
-    /// The column the glyph is centred in (the band's span starts at its leading edge).
-    var columnWidth: CGFloat
+    var textWidth: CGFloat = 0
+    var textInset: CGFloat = 0
+    var columnWidth: CGFloat = 18
+    /// Explicit square dimension when used inside `OrbitLivePill`; nil sizes to the environment font.
+    var size: CGFloat? = nil
+    /// Optional fixed phase (0..<1) for deterministic renders and previews.
+    var fixedPhase: Double? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        Image(systemName: "smallcircle.filled.circle")
-            .hidden()
-            .overlay {
-                TimelineView(.animation) { tl in
-                    Canvas { ctx, size in draw(&ctx, size: size, date: tl.date) }
-                }
+        Group {
+            if let size {
+                matrixCanvas.frame(width: size, height: size)
+            } else {
+                Image(systemName: "smallcircle.filled.circle")
+                    .hidden()
+                    .overlay { matrixCanvas }
             }
-            .accessibilityHidden(true)   // the header already says "Working"
+        }
+        .accessibilityHidden(true)
     }
 
-    private func draw(_ ctx: inout GraphicsContext, size: CGSize, date: Date) {
+    @ViewBuilder private var matrixCanvas: some View {
+        if let fixedPhase {
+            Canvas { ctx, sz in draw(&ctx, size: sz, phase: fixedPhase) }
+        } else {
+            TimelineView(.animation) { tl in
+                Canvas { ctx, sz in draw(&ctx, size: sz, phase: Shimmer.phase(at: tl.date)) }
+            }
+        }
+    }
+
+    /// Evaluates one cell's normalized energy [0, 1] and cyan-vs-indigo temperature [0, 1].
+    static func cellState(row: Int, col: Int, phase t: Double, reduceMotion: Bool) -> (energy: Double, temp: Double) {
+        let dx = Double(col) - 2.0
+        let dy = Double(row) - 2.0
+        let r = hypot(dx, dy)
+
+        if reduceMotion {
+            let breath = 0.5 + 0.5 * sin(2 * .pi * t - .pi / 2)
+            let radial = exp(-pow(r / 1.85, 2))
+            let energy = min(1.0, (0.28 + 0.62 * radial) * (0.68 + 0.32 * breath))
+            return (energy, 0.35 + 0.45 * radial)
+        }
+
+        let angle = atan2(dy, dx)
+
+        // 1. Outer orbital comet (clockwise, passes 3 o'clock at t = 0.25 to launch the shimmer)
+        let alpha1 = 2 * .pi * t - .pi / 2
+        let signed1 = atan2(sin(alpha1 - angle), cos(alpha1 - angle))
+        let comet1 = signed1 >= 0 ? exp(-signed1 / 1.05) : exp(-pow(signed1 / 0.28, 2))
+        let outerMask = exp(-pow((r - 2.08) / 0.52, 2))
+        let outerEnergy = outerMask * comet1 * 0.94
+
+        // 2. Inner counter-rotating harmonic (gentle intelligent interference)
+        let alpha2 = -2 * .pi * t + .pi / 4
+        let signed2 = atan2(sin(alpha2 - angle), cos(alpha2 - angle))
+        let comet2 = signed2 >= 0 ? exp(-signed2 / 1.15) : exp(-pow(signed2 / 0.35, 2))
+        let innerMask = exp(-pow((r - 1.18) / 0.50, 2))
+        let innerEnergy = innerMask * comet2 * 0.72
+
+        // 3. Center nucleus pulse & outward radial ping (t = 0.05..0.48)
+        let coreGather = r < 0.1 ? (0.42 + 0.54 * (0.5 + 0.5 * cos(2 * .pi * (t - 0.14)))) : 0.0
+        var ping = 0.0
+        if t >= 0.05 && t <= 0.49 {
+            let u = (t - 0.05) / 0.44
+            let waveR = u * 2.75
+            let env = sin(.pi * u)
+            ping = 0.80 * env * exp(-pow((r - waveR) / 0.52, 2))
+        }
+
+        let energy = min(1.0, max(outerEnergy, max(innerEnergy, max(ping, coreGather))))
+        let cyanSignal = max(outerEnergy, ping)
+        let indigoSignal = max(innerEnergy, coreGather * 0.5)
+        let temp = (cyanSignal + indigoSignal) > 0.001
+            ? min(1.0, max(0.0, cyanSignal / (cyanSignal + indigoSignal * 0.85)))
+            : 0.5
+        return (energy, temp)
+    }
+
+    private func draw(_ ctx: inout GraphicsContext, size: CGSize, phase t: Double) {
         let pitch = min(size.width, size.height) / 5
         let origin = CGPoint(x: (size.width - pitch * 5) / 2, y: (size.height - pitch * 5) / 2)
-        let pad = (columnWidth - size.width) / 2          // the canvas's leading edge inside the column
-        let base = contrast == .increased ? 0.7 : 0.5
-        let band = Shimmer.band(span: textInset + textWidth, at: date)
-        // Reduce Motion: no sweep, one opacity breath for the whole glyph
-        let t = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Shimmer.period) / Shimmer.period
-        let breath = max(base, 0.55) + (1 - max(base, 0.55)) * (0.5 - 0.5 * cos(2 * .pi * t))
+        let isDark = scheme == .dark
+        let substrateAlpha = (isDark ? 0.15 : 0.14) + (contrast == .increased ? 0.08 : 0)
+
         for row in 0..<5 {
             for col in 0..<5 where !((row == 0 || row == 4) && (col == 0 || col == 4)) {
-                let c = CGPoint(x: origin.x + (CGFloat(col) + 0.5) * pitch, y: origin.y + (CGFloat(row) + 0.5) * pitch)
-                var v = 0.0                                // how lit: the band's own triangle, 0 at its edges, 1 mid-band
-                if !reduceMotion {
-                    let u = Double((pad + c.x - band.lead) / band.width)
-                    v = max(0, 1 - abs(2 * u - 1))
+                let cx = origin.x + (CGFloat(col) + 0.5) * pitch
+                let cy = origin.y + (CGFloat(row) + 0.5) * pitch
+                let (energy, temp) = Self.cellState(row: row, col: col, phase: t, reduceMotion: reduceMotion)
+
+                // Soft emissive bloom behind active cells (zero blur-filter cost)
+                if energy > 0.28 {
+                    let haloStrength = (energy - 0.28) / 0.72
+                    let haloAlpha = (isDark ? 0.30 : 0.18) * haloStrength * haloStrength
+                    let haloRadius = pitch * (0.80 + 0.55 * CGFloat(energy))
+                    let haloColor = cellColor(energy: energy, temp: temp, isDark: isDark)
+                    let haloRect = CGRect(x: cx - haloRadius, y: cy - haloRadius, width: haloRadius * 2, height: haloRadius * 2)
+                    ctx.fill(
+                        Path(ellipseIn: haloRect),
+                        with: .radialGradient(
+                            Gradient(colors: [haloColor.opacity(haloAlpha), haloColor.opacity(0)]),
+                            center: CGPoint(x: cx, y: cy),
+                            startRadius: 0,
+                            endRadius: haloRadius
+                        )
+                    )
                 }
-                let d = pitch * (0.5 + 0.29 * v)          // 1.4pt → 2.2pt at a 2.8pt pitch: dots never touch
-                let opacity = reduceMotion ? breath : base + (1 - base) * v
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d)),
-                         with: .color(Theme.accent.opacity(opacity)))
+
+                // Precision micro-squircle cell: substrate always present, active light scales cleanly on top
+                let d = pitch * (0.48 + 0.29 * CGFloat(energy))
+                let rect = CGRect(x: cx - d / 2, y: cy - d / 2, width: d, height: d)
+                let corner = d * 0.34
+                let cellPath = Path(roundedRect: rect, cornerRadius: corner, style: .continuous)
+
+                ctx.fill(cellPath, with: .color(Theme.accent.opacity(substrateAlpha)))
+
+                if energy > 0.02 {
+                    let activeAlpha = min(1.0, (isDark ? 0.20 : 0.24) + (isDark ? 0.80 : 0.76) * pow(energy, 0.84))
+                    ctx.fill(cellPath, with: .color(cellColor(energy: energy, temp: temp, isDark: isDark).opacity(activeAlpha)))
+                }
+            }
+        }
+    }
+
+    private func cellColor(energy: Double, temp: Double, isDark: Bool) -> Color {
+        if isDark {
+            // Orbit Indigo (#8088FF) → Orbit Cyan (#4FD8EE) → Starlight Ice (#EFFAFF)
+            let base = lerpRGB(r0: 0.502, g0: 0.533, b0: 1.000, r1: 0.310, g1: 0.847, b1: 0.933, t: temp)
+            let hot = max(0, (energy - 0.62) / 0.38)
+            return lerpColor(base, r1: 0.937, g1: 0.980, b1: 1.000, t: hot * 0.88)
+        } else {
+            // Jewel Indigo (#4B50E6) → Orbit Cyan (#0A9CB8) → Backlit Cyan Core (#22C1DC)
+            let base = lerpRGB(r0: 0.294, g0: 0.314, b0: 0.902, r1: 0.039, g1: 0.612, b1: 0.722, t: temp)
+            let hot = max(0, (energy - 0.66) / 0.34)
+            return lerpColor(base, r1: 0.133, g1: 0.757, b1: 0.863, t: hot * 0.65)
+        }
+    }
+
+    private func lerpRGB(r0: Double, g0: Double, b0: Double, r1: Double, g1: Double, b1: Double, t: Double) -> (Double, Double, Double) {
+        let c = min(1, max(0, t))
+        return (r0 + (r1 - r0) * c, g0 + (g1 - g0) * c, b0 + (b1 - b0) * c)
+    }
+
+    private func lerpColor(_ c0: (Double, Double, Double), r1: Double, g1: Double, b1: Double, t: Double) -> Color {
+        let k = min(1, max(0, t))
+        return Color(.sRGB, red: c0.0 + (r1 - c0.0) * k, green: c0.1 + (g1 - c0.1) * k, blue: c0.2 + (b1 - c0.2) * k, opacity: 1)
+    }
+}
+
+/// Sculpted Orbit telemetry capsule for live thinking/working rows: machined capsule shell, concentric circular optical
+/// aperture well around the orbital matrix, directional hairline rim, and a synchronized traveling specular edge glint.
+struct OrbitLivePill<Glyph: View, Content: View>: View {
+    var blocked: Bool = false
+    var compact: Bool = false
+    var fixedPhase: Double? = nil
+    @ViewBuilder var glyph: () -> Glyph
+    @ViewBuilder var content: () -> Content
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var wellSize: CGFloat {
+        #if os(macOS)
+        compact ? 21 : 23
+        #else
+        compact ? 23 : 25
+        #endif
+    }
+
+    private var edgePadding: CGFloat { compact ? 3.5 : 4 }
+
+    var body: some View {
+        let isDark = scheme == .dark
+        HStack(spacing: compact ? 7 : 8) {
+            ZStack {
+                Circle()
+                    .fill(apertureFill(isDark: isDark))
+                    .overlay {
+                        Circle()
+                            .strokeBorder(apertureStroke(isDark: isDark), lineWidth: 0.6)
+                    }
+                glyph()
+            }
+            .frame(width: wellSize, height: wellSize)
+
+            content()
+        }
+        .padding(.leading, edgePadding)
+        .padding(.trailing, compact ? 10 : 12)
+        .padding(.vertical, edgePadding)
+        .background {
+            Capsule()
+                .fill(surfaceFill(isDark: isDark))
+                .overlay {
+                    // Subtle inner top sheen for crisp hardware tactility
+                    Capsule()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(isDark ? 0.08 : 0.85), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                        .padding(0.75)
+                }
+        }
+        .overlay {
+            Capsule()
+                .strokeBorder(rimGradient(isDark: isDark), lineWidth: 0.85)
+        }
+        .overlay {
+            if !blocked && !reduceMotion {
+                Group {
+                    if let fixedPhase {
+                        edgeGlint(phase: fixedPhase, isDark: isDark)
+                    } else {
+                        TimelineView(.animation) { tl in
+                            edgeGlint(phase: Shimmer.phase(at: tl.date), isDark: isDark)
+                        }
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .shadow(
+            color: isDark ? Color.black.opacity(0.32) : Color(paletteHex: 0x0B1020, opacity: 0.055),
+            radius: isDark ? 6 : 5,
+            y: 2
+        )
+        .shadow(
+            color: (blocked ? Theme.attention : (isDark ? Theme.running : Theme.accent)).opacity(isDark ? 0.09 : 0.055),
+            radius: 11,
+            y: 2
+        )
+    }
+
+    private func surfaceFill(isDark: Bool) -> LinearGradient {
+        if blocked {
+            return LinearGradient(
+                colors: isDark
+                    ? [Color(paletteHex: 0x221A10), Color(paletteHex: 0x17120C)]
+                    : [Color(paletteHex: 0xFFFBF3), Color(paletteHex: 0xFFF5E6)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        if isDark {
+            return LinearGradient(
+                colors: [Color(paletteHex: 0x171B2A), Color(paletteHex: 0x0F121D)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        #if os(macOS)
+        return LinearGradient(
+            colors: [Color(paletteHex: 0xF8F9FD), Color(paletteHex: 0xF1F3FA)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        #else
+        return LinearGradient(
+            colors: [Color(paletteHex: 0xFFFFFF), Color(paletteHex: 0xF7F8FD)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        #endif
+    }
+
+    private func apertureFill(isDark: Bool) -> Color {
+        if blocked {
+            return Theme.attention.opacity(isDark ? 0.16 : 0.13)
+        }
+        return isDark ? Color(paletteHex: 0x080A12, opacity: 0.80) : Color(paletteHex: 0xE9ECF7, opacity: 0.88)
+    }
+
+    private func apertureStroke(isDark: Bool) -> Color {
+        if blocked {
+            return Theme.attention.opacity(isDark ? 0.34 : 0.28)
+        }
+        return Theme.accent.opacity(isDark ? 0.22 : 0.16)
+    }
+
+    private func rimGradient(isDark: Bool) -> LinearGradient {
+        if blocked {
+            return LinearGradient(
+                colors: [Theme.attention.opacity(isDark ? 0.48 : 0.42), Theme.attention.opacity(isDark ? 0.16 : 0.18)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+        if isDark {
+            return LinearGradient(
+                stops: [
+                    .init(color: Theme.running.opacity(0.32), location: 0.0),
+                    .init(color: Theme.accent.opacity(0.24), location: 0.42),
+                    .init(color: Color.white.opacity(0.08), location: 1.0),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+        return LinearGradient(
+            stops: [
+                .init(color: Theme.accent.opacity(0.24), location: 0.0),
+                .init(color: Theme.running.opacity(0.18), location: 0.42),
+                .init(color: Color(paletteHex: 0x0B1020, opacity: 0.09), location: 1.0),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    private func edgeGlint(phase: Double, isDark: Bool) -> some View {
+        GeometryReader { g in
+            let band = Shimmer.band(span: g.size.width, phase: phase)
+            LinearGradient(
+                colors: [
+                    .clear,
+                    (isDark ? Color(paletteHex: 0xB8F3FF) : Theme.running).opacity(isDark ? 0.56 : 0.42),
+                    .clear,
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: band.width)
+            .offset(x: band.lead)
+        }
+        .mask {
+            LinearGradient(
+                colors: [.white, .white.opacity(0.28)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .mask { Capsule().strokeBorder(lineWidth: 1.0) }
+        }
+    }
+}
+
+/// Delicate breathing cyan-indigo beacon dot for active mid-turn segment rows underneath the main telemetry pill.
+struct OrbitLiveBeacon: View {
+    var size: CGFloat = 5.5
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if reduceMotion {
+            Circle()
+                .fill(Theme.running.opacity(0.85))
+                .frame(width: size, height: size)
+        } else {
+            TimelineView(.animation) { tl in
+                let t = Shimmer.phase(at: tl.date)
+                let wave = 0.5 + 0.5 * sin(2 * .pi * t - .pi / 2)
+                let isDark = scheme == .dark
+                ZStack {
+                    Circle()
+                        .fill(Theme.running.opacity((isDark ? 0.34 : 0.22) * wave))
+                        .frame(width: size * (1.7 + 0.6 * wave), height: size * (1.7 + 0.6 * wave))
+                    Circle()
+                        .fill(Theme.accent.mix(with: Theme.running, by: 0.35 + 0.55 * wave))
+                        .frame(width: size, height: size)
+                }
+                .frame(width: size * 2.4, height: size * 2.4)
             }
         }
     }

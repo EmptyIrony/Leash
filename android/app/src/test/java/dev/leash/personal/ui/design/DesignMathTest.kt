@@ -83,14 +83,21 @@ class DesignMathTest {
     }
 
     @Test fun liveBandSweepsAcrossTheSpan() {
-        val (lead0, w) = LiveBand.band(200f, 0f, 60f)
-        assertEquals(90f, w, eps)
-        assertEquals(-90f, lead0, eps)
-        val (lead1, _) = LiveBand.band(200f, 1f, 60f)
-        assertEquals(290f, lead1, eps) // fully past the span's end
+        val (lead0, w) = LiveBand.band(200f, 0f, 76f)
+        assertEquals(112f, w, eps)
+        assertEquals(-112f, lead0, eps)
+        val (lead1, _) = LiveBand.band(200f, 1f, 76f)
+        assertEquals(312f, lead1, eps) // fully past the span's end
+        assertEquals(0.5f, LiveBand.sweepProgress(0.52f), eps)
         assertEquals(1f, LiveBand.lit(45f, 0f, 90f), eps)
         assertEquals(0f, LiveBand.lit(0f, 0f, 90f), eps)
         assertTrue(abs(LiveBand.lit(200f, 0f, 90f)) < eps)
+        // Matrix cells stay bounded in [0, 1] and remain periodic across the cycle seam
+        val (e0, t0) = LiveBand.cellState(2, 2, 0f, reduceMotion = false)
+        val (e1, t1) = LiveBand.cellState(2, 2, 1f, reduceMotion = false)
+        assertTrue(e0 in 0f..1f && t0 in 0f..1f)
+        assertEquals(e0, e1, 1e-2f)
+        assertEquals(t0, t1, 1e-2f)
     }
 
     @Test fun starfieldMatchesTheIosGenerator() {

@@ -55,6 +55,7 @@ import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.LiveDots
+import dev.leash.personal.ui.design.OrbitLivePill
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.SpaceBackground
 import dev.leash.personal.ui.design.medium
@@ -140,21 +141,27 @@ fun SubagentScreen(model: AppModel, rootId: String, childId: String, onBack: () 
     }
 }
 
-/** The subagent's current action: live dots and the shimmer band on one clock, or the hand while it waits for you. */
+/** The subagent's current action inside a compact Orbit telemetry capsule, or amber while waiting for approval. */
 @Composable
 private fun LiveLine(text: String, blocked: Boolean) {
     val c = Leash.colors
     val phase = rememberLivePhase(!blocked)
-    var width by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.width(18.dp), contentAlignment = Alignment.Center) {
-            if (blocked) Icon(LeashIcons.needsYou, null, Modifier.size(15.dp), tint = c.attention)
-            else LiveDots(phase, with(density) { width.toDp() })
-        }
+    OrbitLivePill(
+        phase = phase,
+        blocked = blocked,
+        compact = true,
+        glyph = {
+            if (blocked) Icon(LeashIcons.needsYou, null, Modifier.size(12.dp), tint = c.attention)
+            else LiveDots(phase, size = 14.dp)
+        },
+    ) {
         Text(
-            text, style = Leash.type.footnote.medium(), color = if (blocked) c.attention else c.textSecondary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
-            modifier = Modifier.onSizeChanged { width = it.width }.shimmer(!blocked, phase, leadingInset = 26.dp),
+            text,
+            style = Leash.type.footnote.medium(),
+            color = if (blocked) c.attention else c.textPrimary.copy(alpha = if (c.dark) 0.68f else 0.70f),
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+            modifier = Modifier.shimmer(!blocked, phase, leadingInset = 26.dp),
         )
     }
 }

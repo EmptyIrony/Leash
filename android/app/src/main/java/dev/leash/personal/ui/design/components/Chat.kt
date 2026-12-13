@@ -38,7 +38,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +46,7 @@ import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.LiveDots
 import dev.leash.personal.ui.design.Motion
+import dev.leash.personal.ui.design.OrbitLivePill
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.RingGauge
 import dev.leash.personal.ui.design.Spinner
@@ -115,9 +115,8 @@ fun CommandCapsule(command: String, modifier: Modifier = Modifier) {
 enum class ActivityState { Live, Blocked, Done, Failed, Stopped }
 
 /**
- * One collapsible row per agent turn (iOS ActivityRow header): an 18 dp glyph column (live dots / done ring / failed /
- * stopped / blocked hand), the header words with the shimmer while live, a rotating chevron, an optional checklist
- * ring + "2/4 steps", and a one-line sub-line. [phase] can pin the shimmer for screenshots.
+ * One collapsible row per agent turn (iOS ActivityRow header): sculpted Orbit telemetry capsule while live or blocked,
+ * calming into a quiet summary row when done. [fixedPhase] pins the shimmer/matrix for screenshots.
  */
 @Composable
 fun ActivityHeader(
@@ -125,6 +124,8 @@ fun ActivityHeader(
     state: ActivityState,
     modifier: Modifier = Modifier,
     subLine: String? = null,
+    timer: String? = null,
+    expandable: Boolean = true,
     expanded: Boolean = false,
     checklist: Pair<Int, Int>? = null,
     checklistLabel: String? = null,
@@ -134,51 +135,83 @@ fun ActivityHeader(
 ) {
     val c = Leash.colors
     val live = state == ActivityState.Live
+    val blocked = state == ActivityState.Blocked
+    val activePill = live || blocked
     val phase = rememberLivePhase(live, fixedPhase)
-    var titleWidth by remember { mutableStateOf(0) }
     val density = LocalDensity.current
     val rot by animateFloatAsState(if (expanded) 180f else 0f, Motion.disclose(), label = "chevron")
     val swap = Motion.quick<Float>()
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Row(
-            Modifier.weight(1f).pressable(scale = PressScale.Text, onClick = onClick),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(Modifier.width(18.dp).height(with(density) { Leash.type.subheadline.lineHeight.toDp() }), contentAlignment = Alignment.Center) {
-                AnimatedContent(state, transitionSpec = { fadeIn(swap) togetherWith fadeOut(swap) }, label = "glyph") { s ->
-                    when (s) {
-                        ActivityState.Live -> LiveDots(phase, with(density) { titleWidth.toDp() })
-                        ActivityState.Blocked -> Icon(LeashIcons.needsYou, null, Modifier.size(15.dp), tint = c.attention)
-                        ActivityState.Done -> Icon(LeashIcons.done, null, Modifier.size(16.dp), tint = c.textTertiary)
-                        ActivityState.Failed -> Icon(LeashIcons.failed, null, Modifier.size(16.dp), tint = c.attention)
-                        ActivityState.Stopped -> Icon(LeashIcons.stopped, null, Modifier.size(16.dp), tint = c.textTertiary)
+
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (activePill) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                val clickMod = if (expandable) Modifier.pressable(scale = PressScale.Row, onClick = onClick) else Modifier
+                OrbitLivePill(
+                    phase = phase,
+                    modifier = clickMod,
+                    blocked = blocked,
+                    glyph = {
+                        if (blocked) Icon(LeashIcons.needsYou, null, Modifier.size(13.dp), tint = c.attention)
+                        else LiveDots(phase, size = 17.dp)
+                    },
+                ) {
+                    val primaryInk = if (blocked) c.attention else c.textPrimary.copy(alpha = if (c.dark) 0.68f else 0.70f)
+                    AnimatedContent(title, transitionSpec = { fadeIn(swap) togetherWith fadeOut(swap) }, label = "liveTitle") { label ->
+                        Text(
+                            label,
+                            style = Leash.type.subheadline.medium().tabular(),
+                            color = primaryInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.shimmer(live, phase, leadingInset = 30.dp),
+                        )
+                    }
+                    if (timer != null) {
+                        Box(Modifier.width(1.dp).height(10.dp).background(if (blocked) c.attention.copy(alpha = 0.28f) else c.hairline))
+                        Text(timer, style = Leash.type.footnote.tabular(), color = c.textTertiary, maxLines = 1)
+                    }
+                    if (expandable) {
+                        Icon(LeashIcons.chevronDown, null, Modifier.size(13.dp).rotate(rot), tint = c.textTertiary)
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        title,
-                        style = Leash.type.subheadline.medium().tabular(),
-                        color = c.textSecondary,
-                        maxLines = 1,
-                        modifier = Modifier.onSizeChanged { titleWidth = it.width }.shimmer(live, phase, leadingInset = 26.dp),
-                    )
-                    Icon(LeashIcons.chevronDown, null, Modifier.size(14.dp).rotate(rot), tint = c.textTertiary)
+        } else {
+            Row(
+                Modifier.weight(1f).pressable(scale = PressScale.Text, onClick = onClick),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.width(18.dp).height(with(density) { Leash.type.subheadline.lineHeight.toDp() }), contentAlignment = Alignment.Center) {
+                    AnimatedContent(state, transitionSpec = { fadeIn(swap) togetherWith fadeOut(swap) }, label = "glyph") { s ->
+                        when (s) {
+                            ActivityState.Live -> LiveDots(phase, size = 16.dp)
+                            ActivityState.Blocked -> Icon(LeashIcons.needsYou, null, Modifier.size(15.dp), tint = c.attention)
+                            ActivityState.Done -> Icon(LeashIcons.done, null, Modifier.size(16.dp), tint = c.textTertiary)
+                            ActivityState.Failed -> Icon(LeashIcons.failed, null, Modifier.size(16.dp), tint = c.attention)
+                            ActivityState.Stopped -> Icon(LeashIcons.stopped, null, Modifier.size(16.dp), tint = c.textTertiary)
+                        }
+                    }
                 }
-                if (subLine != null) {
-                    AnimatedContent(subLine, transitionSpec = { fadeIn(swap) togetherWith fadeOut(swap) }, label = "sub") { s ->
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            s,
-                            style = Leash.type.footnote,
-                            color = when (state) {
-                                ActivityState.Blocked -> c.attention
-                                else -> c.textSecondary
-                            },
-                            // a summary of three clauses is longer than one line in some languages
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            title,
+                            style = Leash.type.subheadline.medium().tabular(),
+                            color = c.textSecondary,
+                            maxLines = 1,
                         )
+                        Icon(LeashIcons.chevronDown, null, Modifier.size(14.dp).rotate(rot), tint = c.textTertiary)
+                    }
+                    if (subLine != null) {
+                        AnimatedContent(subLine, transitionSpec = { fadeIn(swap) togetherWith fadeOut(swap) }, label = "sub") { s ->
+                            Text(
+                                s,
+                                style = Leash.type.footnote,
+                                color = c.textSecondary,
+                                // a summary of three clauses is longer than one line in some languages
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

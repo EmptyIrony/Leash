@@ -51,7 +51,10 @@ import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.design.PressScale
+import dev.leash.personal.ui.design.OrbitLiveBeacon
 import dev.leash.personal.ui.design.Spinner
+import dev.leash.personal.ui.design.rememberLivePhase
+import dev.leash.personal.ui.design.shimmer
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.components.ActivityHeader
@@ -74,15 +77,20 @@ fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpen
     var showChecklist by rememberSaveable(group.id.toString()) { mutableStateOf(false) }
     val checklist = group.visibleChecklist
     val doneSteps = checklist.count { it.status == "completed" }
-    // a live turn not opened in full lays its messages and runs out below the header: the header keeps a sub-line only for an approval wait or before any step
-    val showsSubLine = !group.live || expanded || blocked || (group.steps.isEmpty() && !group.answerFollows)
+    val hasSteps = group.steps.isNotEmpty()
+    val isPureThinking = group.live && !blocked && !hasSteps && !group.answerFollows
     val startedAt = store.turnStartedAtMs
     val res = res()
+    val liveTimer = if (group.live && startedAt != null) {
+        val now by produceState(Clock.now(), startedAt) { while (true) { value = Clock.now(); kotlinx.coroutines.delay(1000) } }
+        res.durationText((now - startedAt) / 1000.0)
+    } else null
     val header = if (group.live) {
-        if (startedAt != null) {
-            val now by produceState(Clock.now(), startedAt) { while (true) { value = Clock.now(); kotlinx.coroutines.delay(1000) } }
-            stringResource(R.string.working_for, res.durationText((now - startedAt) / 1000.0))
-        } else stringResource(R.string.working)
+        when {
+            blocked -> stringResource(R.string.waiting_approval)
+            isPureThinking -> res.liveText(group.liveAction)
+            else -> stringResource(R.string.working)
+        }
     } else {
         val ms = group.stats?.durationMs
         if (ms != null) {
@@ -99,14 +107,13 @@ fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpen
         group.stats?.stopReason == "cancelled" -> ActivityState.Stopped
         else -> ActivityState.Done
     }
-    val subLine = if (!showsSubLine) null
-        else if (blocked) stringResource(R.string.waiting_approval)
-        else if (group.live) res.liveText(group.liveAction)
-        else if (group.summary.isEmpty) null else res.summaryText(group.summary) + " ›"
+    val subLine = if (group.live || group.summary.isEmpty) null else res.summaryText(group.summary) + " ›"
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ActivityHeader(
             header, state,
             subLine = subLine,
+            timer = liveTimer,
+            expandable = !group.live || hasSteps || expanded,
             expanded = expanded,
             checklist = if (checklist.isNotEmpty()) doneSteps to checklist.size else null,
             checklistLabel = if (checklist.isNotEmpty()) stringResource(R.string.steps_progress, doneSteps, checklist.size) else null,
@@ -126,18 +133,21 @@ fun SegmentRow(segment: StepSegment, store: ChatStore, blocked: Boolean, onOpenS
     val open = segment.id in store.expandedGroups
     val rows = StepRowModel.build(segment.steps)
     val active = segment.liveLine != null
+    val phase = rememberLivePhase(active && !blocked)
     val rot by animateFloatAsState(if (open) 180f else 0f, Motion.disclose(), label = "chevron")
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
-            Modifier.fillMaxWidth().pressable(scale = PressScale.Text) { store.toggleGroup(segment.id) }.padding(start = 26.dp).heightIn(min = 24.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Modifier.fillMaxWidth().pressable(scale = PressScale.Text) { store.toggleGroup(segment.id) }
+                .padding(start = if (active && !blocked) 12.dp else 26.dp).heightIn(min = 24.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (active && !blocked) OrbitLiveBeacon(phase, size = 5.dp)
             Text(
                 res().let { r -> segment.liveLine?.let(r::liveText) ?: r.summaryText(segment.summary) }, style = Leash.type.footnote,
                 color = if (blocked) c.attention else if (active) c.textSecondary else c.textTertiary,
                 // the live action is cut in the middle (a command or path); the summary of the run so far wraps
                 maxLines = if (active) 1 else 2, overflow = if (active) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
+                modifier = Modifier.weight(1f, fill = false).shimmer(active && !blocked, phase, leadingInset = 18.dp),
             )
             if (rows.isNotEmpty()) Icon(LeashIcons.chevronDown, null, Modifier.size(14.dp).rotate(rot), tint = c.textTertiary)
         }
