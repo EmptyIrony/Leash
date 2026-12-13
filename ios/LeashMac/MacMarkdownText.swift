@@ -270,7 +270,7 @@ final class MarkdownTextView: NSTextView {
             }
             guard let storage = textStorage else { return .zero }
             let used = Self.measure(storage, width: width ?? 100_000)
-            let result = CGSize(width: width ?? ceil(used.width), height: max(1, ceil(used.bottom - trailing)))
+            let result = CGSize(width: width ?? ceil(used.width), height: max(1, ceil(used.bottom)))
             Self.globalFitCache.setObject(NSValue(size: result), forKey: globalKey)
             if fits.count > 8 { fits.removeAll() }
             fits[key] = result
@@ -278,7 +278,7 @@ final class MarkdownTextView: NSTextView {
         }
         guard let storage = textStorage else { return .zero }
         let used = Self.measure(storage, width: width ?? 100_000)
-        let result = CGSize(width: width ?? ceil(used.width), height: max(1, ceil(used.bottom - trailing)))
+        let result = CGSize(width: width ?? ceil(used.width), height: max(1, ceil(used.bottom)))
         if fits.count > 8 { fits.removeAll() }
         fits[key] = result
         return result

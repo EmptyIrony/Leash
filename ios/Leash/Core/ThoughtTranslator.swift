@@ -20,6 +20,11 @@ final class ThoughtTranslator {
             UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
             if enabled {
                 Task { await refreshAvailability() }
+            } else {
+                // Cancel queued work cleanly when toggled off.
+                for job in queue { job.item?.isTranslating = false }
+                queue.removeAll()
+                queuedIds.removeAll()
             }
         }
     }
@@ -36,10 +41,22 @@ final class ThoughtTranslator {
     @ObservationIgnored private var installedSession: TranslationSession?
     @ObservationIgnored private var cache: [String: String] = [:]
     @ObservationIgnored private var cacheOrder: [String] = []
-    @ObservationIgnored private var pendingTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var queue: [QueuedJob] = []
+    @ObservationIgnored private var queuedIds: Set<UUID> = []
+    @ObservationIgnored private var inFlightIds: Set<UUID> = []
+    @ObservationIgnored private var activeWorkers = 0
     @ObservationIgnored private var autoPromptedDownload = false
 
+    private struct QueuedJob {
+        let id: UUID
+        weak var item: MessageItem?
+        let source: String
+    }
+
     private static let cacheLimit = 256
+    /// Bounded parallelism: translates up to 3 thoughts concurrently off the main thread via `translationd`
+    /// without saturating Apple's on-device translation daemon when expanding a long history turn.
+    private static let maxConcurrent = 3
 
     private init() {
         if UserDefaults.standard.object(forKey: Self.enabledKey) == nil {
@@ -109,18 +126,45 @@ final class ThoughtTranslator {
         if let hit = cache[trimmed] {
             item.translatedSource = trimmed
             item.translatedText = hit
+            item.isTranslating = false
             return
         }
 
-        pendingTasks[item.id]?.cancel()
         let itemId = item.id
-        pendingTasks[itemId] = Task { [weak self, weak item] in
-            guard let self, let item else { return }
-            await self.performTranslation(for: item, source: trimmed)
+        if inFlightIds.contains(itemId) { return }
+        if queuedIds.contains(itemId) {
+            if let idx = queue.firstIndex(where: { $0.id == itemId }) {
+                queue[idx] = QueuedJob(id: itemId, item: item, source: trimmed)
+            }
+            return
+        }
+
+        item.isTranslating = true
+        queuedIds.insert(itemId)
+        queue.append(QueuedJob(id: itemId, item: item, source: trimmed))
+        drainQueue()
+    }
+
+    private func drainQueue() {
+        while activeWorkers < Self.maxConcurrent, !queue.isEmpty {
+            // LIFO: translate the newest/bottom-most visible thought first, then catch up older ones above.
+            let job = queue.removeLast()
+            queuedIds.remove(job.id)
+            guard let item = job.item else { continue }
+            inFlightIds.insert(job.id)
+            activeWorkers += 1
+            Task { [weak self] in
+                guard let self else { return }
+                await self.performTranslation(for: item, source: job.source)
+                self.inFlightIds.remove(job.id)
+                self.activeWorkers -= 1
+                self.drainQueue()
+            }
         }
     }
 
     private func performTranslation(for item: MessageItem, source: String) async {
+        defer { item.isTranslating = false }
         guard enabled else { return }
         let latest = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let textToTranslate = latest.isEmpty ? source : latest

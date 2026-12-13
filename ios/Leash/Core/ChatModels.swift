@@ -17,6 +17,7 @@ final class MessageItem: Identifiable {
     var synthetic = false
     /// On-device Chinese translation for completed Gemini `.thought` messages (Apple Translation framework).
     var translatedText: String?
+    var isTranslating = false
     @ObservationIgnored var translatedSource: String?
     var hasVisibleContent: Bool {
         if !images.isEmpty || !files.isEmpty { return true }

@@ -356,14 +356,14 @@ final class IOSMarkdownTextView: UIView {
                 return sz
             }
             let used = Self.measure(storage, width: width ?? 100_000)
-            let result = CGSize(width: width ?? ceil(used.width), height: max(1, ceil(used.bottom - trailing)))
+            let result = CGSize(width: width ?? ceil(used.width), height: max(1, ceil(used.bottom)))
             Self.globalFitCache.setObject(NSValue(cgSize: result), forKey: globalKey)
             if fits.count > 8 { fits.removeAll() }
             fits[key] = result
             return result
         }
         let used = Self.measure(storage, width: width ?? 100_000)
-        let result = CGSize(width: width ?? ceil(used.width), height: max(1, ceil(used.bottom - trailing)))
+        let result = CGSize(width: width ?? ceil(used.width), height: max(1, ceil(used.bottom)))
         if fits.count > 8 { fits.removeAll() }
         fits[key] = result
         return result

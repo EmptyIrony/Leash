@@ -461,6 +461,7 @@ struct ThoughtRow: View {
         let shouldTranslate = translateToChinese && translator.enabled
         let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayed = shouldTranslate ? (item.translatedText ?? trimmed) : trimmed
+        let translating = shouldTranslate && (item.isTranslating || (translator.isPreparingDownload && !live && item.translatedText == nil && ThoughtTranslator.needsEnglishToChinese(trimmed)))
         let hasAttachments = !item.images.isEmpty || !item.files.isEmpty
         if !displayed.isEmpty || hasAttachments {
             #if os(macOS)
@@ -477,18 +478,18 @@ struct ThoughtRow: View {
                     #else
                     .font(.footnote)
                     #endif
-                    .foregroundStyle(live ? Theme.accent.opacity(0.85) : Theme.textTertiary)
-                    .symbolEffect(.pulse, options: .repeating, isActive: live && !reduceMotion)
+                    .foregroundStyle((live || translating) ? Theme.accent.opacity(0.85) : Theme.textTertiary)
+                    .symbolEffect(.pulse, options: .repeating, isActive: (live || translating) && !reduceMotion)
                     .frame(width: Self.glyphColumn)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     if !displayed.isEmpty {
                         Text(MarkdownView.inline(displayed, size: fontSize))
                             .font(.system(size: fontSize))
                             .italic()
                             .lineSpacing(lineSpacing)
-                            .foregroundStyle(Theme.textSecondary)
+                            .foregroundStyle(translating ? Theme.textSecondary.opacity(0.8) : Theme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                             .environment(\.openURL, OpenURLAction { url in
@@ -498,13 +499,27 @@ struct ThoughtRow: View {
                             })
                             .messageMenu(displayed)
                     }
+                    if translating {
+                        HStack(spacing: 5) {
+                            ActivitySpinner(size: 11, color: Theme.textTertiary)
+                            Text(translator.isPreparingDownload ? "正在下载本地翻译语言包…" : "正在翻译…")
+                                #if os(macOS)
+                                .font(Theme.MacFont.meta)
+                                #else
+                                .font(.caption)
+                                #endif
+                                .foregroundStyle(Theme.textTertiary)
+                        }
+                        .transition(.opacity)
+                    }
                     if hasAttachments {
                         MessageAttachments(images: item.images, files: item.files)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(Motion.quick, value: translating)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 3)
             .task(id: "\(item.id.uuidString)|\(live)|\(shouldTranslate)|\(translator.readinessVersion)") {
                 if shouldTranslate && !live {
                     translator.translateIfNeeded(item, live: false)
@@ -628,21 +643,38 @@ struct StepRow: View {
         let translator = ThoughtTranslator.shared
         let shouldTranslate = m.role == .thought && translateThoughts && translator.enabled
         let displayed = shouldTranslate ? (m.translatedText ?? m.text) : m.text
+        let translating = shouldTranslate && (m.isTranslating || (translator.isPreparingDownload && !live && m.translatedText == nil && ThoughtTranslator.needsEnglishToChinese(m.text)))
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             #if os(macOS)
-            icon.font(.system(size: 12)).foregroundStyle(Theme.textTertiary).frame(width: 16)
+            icon.font(.system(size: 12)).foregroundStyle(translating ? Theme.accent.opacity(0.85) : Theme.textTertiary).frame(width: 16)
             #else
-            icon.font(.caption).foregroundStyle(Theme.textTertiary).frame(width: 16)
+            icon.font(.caption).foregroundStyle(translating ? Theme.accent.opacity(0.85) : Theme.textTertiary).frame(width: 16)
             #endif
-            title
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .environment(\.openURL, OpenURLAction { url in
-                    guard let path = MarkdownImages.localPath(of: url) else { return .systemAction }
-                    openFile(path)
-                    return .handled
-                })
-                .messageMenu(displayed)
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .environment(\.openURL, OpenURLAction { url in
+                        guard let path = MarkdownImages.localPath(of: url) else { return .systemAction }
+                        openFile(path)
+                        return .handled
+                    })
+                    .messageMenu(displayed)
+                if translating {
+                    HStack(spacing: 5) {
+                        ActivitySpinner(size: 10, color: Theme.textTertiary)
+                        Text(translator.isPreparingDownload ? "正在下载本地翻译语言包…" : "正在翻译…")
+                            #if os(macOS)
+                            .font(Theme.MacFont.meta)
+                            #else
+                            .font(.caption2)
+                            #endif
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .animation(Motion.quick, value: translating)
             Spacer(minLength: 4)
         }
         .padding(.vertical, 4)
