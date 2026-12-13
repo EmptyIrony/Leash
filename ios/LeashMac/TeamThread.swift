@@ -1159,27 +1159,20 @@ private struct TeamAgentEntry: View {
                             .overlay { shape.strokeBorder(aura.opacity(0.35), lineWidth: 1) }
                     }
                 }
-                .overlay(alignment: .bottomTrailing) {
-                    if work == nil {
-                        copyButton
-                            .background(Theme.macCardBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.macCardBorder, lineWidth: 1))
-                            .shadow(color: Color.black.opacity(0.08), radius: 4, y: 1)
-                            .padding(note ? 8 : 0)
-                    }
-                }
-            if let work {
-                // footer: what it did meanwhile, and Copy (inside the row's bounds, so nothing spills into the next row)
-                HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                if let work {
                     Label(work, systemImage: "wrench.and.screwdriver")
                         .labelStyle(.titleAndIcon)
                         .font(Theme.MacFont.activityDetail)
                         .foregroundStyle(Theme.textTertiary)
                     Spacer(minLength: 0)
                     copyButton
+                } else {
+                    copyButton
+                    Spacer(minLength: 0)
                 }
-                .frame(minHeight: 24)
             }
+            .frame(minHeight: 24)
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -1194,21 +1187,25 @@ private struct TeamAgentEntry: View {
                 copied = false
             }
         } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(copied ? Theme.success : Theme.textSecondary)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 24, height: 24)
-                .macHover(cornerRadius: 6)
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .contentTransition(.symbolEffect(.replace))
+                Text(copied ? "Copied" : "Copy response")
+            }
+            .font(Theme.MacFont.meta)
+            .foregroundStyle(copied ? Theme.success : Theme.textTertiary)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .macHover(cornerRadius: 6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.leading, work == nil ? -6 : 0)
         .opacity(hovering || copied ? 1 : 0)
         .allowsHitTesting(hovering || copied)
         .animation(Motion.quick, value: hovering)
         .animation(Motion.quick, value: copied)
-        .help("Copy")
-        .accessibilityLabel("Copy")
+        .help("Copy response")
+        .accessibilityLabel("Copy response")
     }
 }
 

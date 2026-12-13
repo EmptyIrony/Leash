@@ -2602,13 +2602,19 @@ struct AnswerView: View {
         VStack(alignment: .leading, spacing: 10) {
             MarkdownView(text: item.text, live: live)
             if !item.images.isEmpty || !item.files.isEmpty { MessageAttachments(images: item.images, files: item.files) }
+            #if os(macOS)
+            if !live {
+                HStack(spacing: 0) {
+                    copyButton
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, -4)
+            }
+            #endif
         }
             .frame(maxWidth: .infinity, alignment: .leading)
             .messageMenu(item.text, markdown: true)
             #if os(macOS)
-            // pointer over a finished answer: one click copies its markdown, kept inside the answer's bounds so it
-            // never collides with a following ChangesRow, StatsLine, or prompt card in the LazyVStack.
-            .overlay(alignment: .bottomTrailing) { if !live { copyButton } }
             .onHover { hovering = $0 }
             #endif
     }
@@ -2624,23 +2630,25 @@ struct AnswerView: View {
                 copied = false
             }
         } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(copied ? Theme.success : Theme.textSecondary)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 26, height: 26)
-                .background(Theme.macCardBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.macCardBorder, lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.08), radius: 4, y: 1)
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .contentTransition(.symbolEffect(.replace))
+                Text(copied ? "Copied" : "Copy response")
+            }
+            .font(Theme.MacFont.meta)
+            .foregroundStyle(copied ? Theme.success : Theme.textTertiary)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .macHover(cornerRadius: 6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.leading, -6)
         .opacity(hovering || copied ? 1 : 0)
         .allowsHitTesting(hovering || copied)
         .animation(Motion.quick, value: hovering)
         .animation(Motion.quick, value: copied)
-        .help("Copy")
-        .accessibilityLabel("Copy")
+        .help("Copy response")
+        .accessibilityLabel("Copy response")
     }
     #endif
 }

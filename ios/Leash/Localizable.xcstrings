@@ -2208,6 +2208,16 @@
         }
       }
     },
+    "Copy response" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制回复"
+          }
+        }
+      }
+    },
     "Could not reach your tailnet in time. Check your network, auth key, or control URL in Settings." : {
       "localizations" : {
         "zh-Hans" : {
