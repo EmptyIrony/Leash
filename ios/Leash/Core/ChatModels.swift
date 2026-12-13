@@ -823,8 +823,8 @@ final class ChatStore {
             var changes: TurnChanges? = nil
             if var g = group {
                 g.stats = stats ?? g.stats
-                g.answerFollows = answer != nil
-                if g.live && !expandedGroups.contains(g.id) {
+                g.answerFollows = answer?.hasVisibleContent == true
+                if g.live && !g.answerFollows && !expandedGroups.contains(g.id) {
                     out.append(contentsOf: liveTimeline(g))
                 } else {
                     out.append(.activity(g))
@@ -890,8 +890,8 @@ final class ChatStore {
     }
 
     /// A live turn reads as it happens: the header, then thoughts and interim agent messages in full with each run
-    /// of tools/subagents between them folded to one expandable segment line. Once the turn ends, it folds back
-    /// into the single finished activity header above the final answer.
+    /// of tools/subagents between them folded to one expandable segment line. As soon as visible answer prose starts
+    /// streaming (or when the turn ends), it folds back into the single activity header above the answer.
     private func liveTimeline(_ g: ActivityGroup) -> [DisplayItem] {
         var items: [DisplayItem] = [.activity(g)]
         var run: [ChatEntry] = []
@@ -1074,9 +1074,10 @@ final class ChatStore {
         if case .message(let last)? = entries.last, last.role == role, last.messageId == messageId {
             // later image blocks of an adopted echo are already on screen
             if type == "image", last === adoptedEcho, echoImagesToSkip > 0 { echoImagesToSkip -= 1; return false }
-            let wasVisible = role == .thought ? last.hasVisibleContent : true
+            let tracksVisibility = role == .thought || role == .agent
+            let wasVisible = tracksVisibility ? last.hasVisibleContent : true
             if Self.merge(block, type: type, into: last, synthetic: synthetic) {
-                return role == .thought && !wasVisible && last.hasVisibleContent
+                return tracksVisibility && !wasVisible && last.hasVisibleContent
             }
         }
         guard let item = Self.newMessage(role: role, block: block, messageId: messageId) else { return false }
@@ -1148,8 +1149,7 @@ final class ChatStore {
             appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: synthetic, echo: !shell, live: live)
             return false
         case "agent_message_chunk":
-            appendText(role: .agent, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
-            return false
+            return appendText(role: .agent, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
         case "agent_thought_chunk":
             return appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
         case "tool_call":

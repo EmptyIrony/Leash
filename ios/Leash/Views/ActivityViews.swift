@@ -31,7 +31,7 @@ struct ActivityRow: View {
 
     private var expanded: Bool { store.expandedGroups.contains(group.id) }
     private var hasSteps: Bool { group.hasVisibleSteps }
-    private var hasExpandableSteps: Bool { !group.visibleTools.isEmpty || !group.subagents.isEmpty }
+    private var hasExpandableSteps: Bool { !group.visibleTools.isEmpty || !group.subagents.isEmpty || (group.answerFollows && hasSteps) }
     private var canExpand: Bool { !group.live || hasExpandableSteps || expanded }
     private var isPureThinking: Bool { group.live && !blocked && !hasSteps && !group.answerFollows }
     private var showChecklist: Bool { store.isChecklistExpanded(groupID: group.id, live: group.live) }
