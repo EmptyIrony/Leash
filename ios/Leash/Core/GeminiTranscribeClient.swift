@@ -280,17 +280,26 @@ final class GeminiLiveTranscribeClient: NSObject {
         sendJSON(["realtimeInput": ["audioStreamEnd": true]])
 
         // Wait briefly for the final `inputTranscription` / `turnComplete` flush.
+        scheduleFinalizeWatchdog(milliseconds: 2200)
+    }
+
+    private func scheduleFinalizeWatchdog(milliseconds: Int) {
         finalizeWatchdog?.cancel()
         finalizeWatchdog = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(2200))
+            try? await Task.sleep(for: .milliseconds(milliseconds))
             guard !Task.isCancelled, let self, self.state == .finishing else { return }
-            let finalText = self.currentTranscript
-            self.disconnect()
-            self.onFinalized?(finalText)
+            self.completeFinishing()
         }
     }
 
-    func disconnect() {
+    private func completeFinishing() {
+        guard state == .finishing else { return }
+        let finalText = currentTranscript
+        disconnect(graceful: true)
+        onFinalized?(finalText)
+    }
+
+    func disconnect(graceful: Bool = true) {
         setupWatchdog?.cancel()
         setupWatchdog = nil
         finalizeWatchdog?.cancel()
@@ -304,7 +313,16 @@ final class GeminiLiveTranscribeClient: NSObject {
         }
         if let s = session {
             session = nil
-            s.invalidateAndCancel()
+            if graceful {
+                // Allow the RFC 6455 normal-closure handshake to flush before tearing down the session.
+                s.finishTasksAndInvalidate()
+                Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    s.invalidateAndCancel()
+                }
+            } else {
+                s.invalidateAndCancel()
+            }
         }
         state = .closed
     }
@@ -532,10 +550,14 @@ final class GeminiLiveTranscribeClient: NSObject {
 
         let turnComplete = (serverContent["turnComplete"] as? Bool) == true
         let generationComplete = (serverContent["generationComplete"] as? Bool) == true
-        if state == .finishing && (receivedFinalSegment || turnComplete || generationComplete) {
-            let finalText = currentTranscript
-            disconnect()
-            onFinalized?(finalText)
+        if state == .finishing {
+            if turnComplete || generationComplete {
+                completeFinishing()
+            } else if receivedFinalSegment {
+                // Final transcript is already delivered to the UI; allow a brief drain window
+                // for any trailing `turnComplete` / `generationComplete` frame before closing.
+                scheduleFinalizeWatchdog(milliseconds: 250)
+            }
         }
     }
 
@@ -543,7 +565,7 @@ final class GeminiLiveTranscribeClient: NSObject {
         if state == .closed { return }
         if state == .finishing {
             let finalText = currentTranscript
-            disconnect()
+            disconnect(graceful: false)
             onFinalized?(finalText)
             return
         }
@@ -563,7 +585,7 @@ final class GeminiLiveTranscribeClient: NSObject {
 
     private func failAndClose(_ message: String) {
         let wasClosed = (state == .closed)
-        disconnect()
+        disconnect(graceful: false)
         if !wasClosed {
             onError?(message)
         }
