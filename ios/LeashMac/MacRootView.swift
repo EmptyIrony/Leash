@@ -1,44 +1,84 @@
 import SwiftUI
 
-/// The window: conversations in the sidebar, the selected one beside it. A subagent's transcript pushes inside the
-/// detail column, like on iPhone.
+/// The main macOS window: dedicated high-performance sidebar beside the active workspace (Launchpad / Chat / Team),
+/// topped with Spotlight-style Quick Switcher (⌘K), browser-style Back/Forward navigation, and floating Toast feedback.
 struct MacRootView: View {
     @Environment(AppModel.self) private var model
     @Environment(MacNavigation.self) private var navigation
-    @Environment(\.openSettings) private var openSettings
     @State private var path = NavigationPath()
-    /// The sidebar's pairing and connection rows ask for Settings, which on the Mac is a window of its own.
-    @State private var showSettings = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
 
     var body: some View {
         @Bindable var navigation = navigation
-        NavigationSplitView {
-            SessionListView(showSettings: $showSettings, showNew: $navigation.showNew, selection: $navigation.selection)
-                // narrow enough for a tall half-screen window (~860 pt): the chat keeps ~620 pt
-                .navigationSplitViewColumnWidth(min: 210, ideal: 236, max: 320)
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            MacSidebarView(
+                onOpenSwitcher: { withAnimation(Motion.quick) { navigation.showQuickSwitcher = true } },
+                onOpenQuota: { navigation.showQuota = true }
+            )
+            .navigationSplitViewColumnWidth(min: 204, ideal: 226, max: 300)
         } detail: {
-            NavigationStack(path: $path) { detail }
+            NavigationStack(path: $path) {
+                detail
+                    .toolbar {
+                        if (navigation.canGoBack || navigation.canGoForward) && navigation.selectedThreadID == nil {
+                            ToolbarItemGroup(placement: .navigation) {
+                                Button { navigation.goBack() } label: {
+                                    Label("Back", systemImage: "chevron.left")
+                                }
+                                .disabled(!navigation.canGoBack)
+                                .help(Text("Back (⌘[)"))
+
+                                Button { navigation.goForward() } label: {
+                                    Label("Forward", systemImage: "chevron.right")
+                                }
+                                .disabled(!navigation.canGoForward)
+                                .help(Text("Forward (⌘])"))
+                            }
+                        }
+                    }
+            }
         }
         .sheet(isPresented: $navigation.showNew) {
             MacNewSessionSheet { id in
                 navigation.showNew = false
-                navigation.selection = id
+                navigation.select(id)
             }
         }
-        .onChange(of: showSettings) { _, show in
-            guard show else { return }
-            showSettings = false
-            openSettings()
+        .sheet(isPresented: $navigation.showQuota) {
+            QuotaSheet()
         }
+        .overlay {
+            if navigation.showQuickSwitcher {
+                MacQuickSwitcher(
+                    isPresented: $navigation.showQuickSwitcher,
+                    onOpenQuota: { navigation.showQuota = true }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                .zIndex(50)
+            }
+        }
+        .overlay {
+            MacToastOverlay()
+                .zIndex(60)
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { sz in
+            navigation.windowSize = sz
+        }
+        .onChange(of: navigation.showInspector) { _, open in
+            // Only auto-collapse the left sidebar when forcing a Right Side inspector on a narrow window.
+            // In Portrait Bottom Split mode, sidebar + top/bottom deck can coexist comfortably!
+            if open && navigation.effectiveInspectorPlacement == .trailing && navigation.windowSize.width < 1080 && columnVisibility != .detailOnly {
+                withAnimation(Motion.layout) { columnVisibility = .detailOnly }
+            }
+        }
+        .animation(Motion.quick, value: navigation.showQuickSwitcher)
         // leaving conversations clears subagent stack (staying inside Team area keeps board + inspector mounted)
         .onChange(of: navigation.selection) { old, new in
-            ScrollDebug.log("select \(new.map { String($0.prefix(8)) } ?? "nil")")   // TEMP: click-to-shown timing
             if !(MacNavigation.isTeamArea(old) && MacNavigation.isTeamArea(new)) {
                 path = NavigationPath()
             }
         }
         .onChange(of: model.openRequest, initial: true) { _, request in consume(request) }
-        .onAppear { if !model.isConfigured { openSettings() } }
     }
 
     @ViewBuilder private var detail: some View {
@@ -47,18 +87,14 @@ struct MacRootView: View {
         } else if let id = navigation.selection {
             // one chat view across the selection: a switch hands it the next conversation (ChatView.switchConversation)
             // rather than rebuilding the toolbar, the composer and the window's layout around it
-            MacChatHostView(sessionId: id, openSession: { navigation.selection = $0 })
+            MacChatHostView(sessionId: id, openSession: { navigation.select($0) })
         } else {
-            ContentUnavailableView {
-                Label("No Conversation Selected", systemImage: "bubble.left.and.bubble.right")
-            } description: {
-                Text("Choose a conversation in the sidebar, or start a new one.")
-            } actions: {
-                Button("New Conversation") { navigation.showNew = true }
-                    .disabled(!model.agentReady)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { Theme.macCanvas.ignoresSafeArea() }
+            MacWelcomeView(
+                onOpenSwitcher: { withAnimation(Motion.quick) { navigation.showQuickSwitcher = true } },
+                onOpenQuota: { navigation.showQuota = true }
+            )
+            .navigationTitle("Leash")
+            .navigationSubtitle(model.statusText)
         }
     }
 
@@ -67,10 +103,11 @@ struct MacRootView: View {
         guard let request else { return }
         model.openRequest = nil
         navigation.showNew = false
+        navigation.showQuickSwitcher = false
         if let thread = request.threadId {
             navigation.openThread(thread)
         } else {
-            navigation.selection = request.sessionId
+            navigation.select(request.sessionId)
         }
     }
 }

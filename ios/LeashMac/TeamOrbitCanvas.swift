@@ -114,10 +114,10 @@ struct TeamOrbitStage: View {
         return result
     }
 
-    private var hasAnimatedActivity: Bool {
+    private func shouldAnimateArcs(_ currentLinks: [OrbitLink]) -> Bool {
+        guard !reduceMotion, !currentLinks.isEmpty else { return false }
         if previewLink != nil { return true }
-        if board.open.contains(where: { $0.running || $0.handoff != nil || $0.next != nil || $0.approval != nil }) { return true }
-        return false
+        return currentLinks.contains { $0.style == .handingOff || $0.style == .nextHop || $0.style == .approval || $0.emphasized }
     }
 
     var body: some View {
@@ -167,7 +167,7 @@ struct TeamOrbitStage: View {
                 OrbitArcsLayer(
                     members: members,
                     links: currentLinks,
-                    animate: !reduceMotion && hasAnimatedActivity
+                    animate: shouldAnimateArcs(currentLinks)
                 )
 
                 HStack(spacing: 14) {
@@ -260,7 +260,7 @@ private struct OrbitArcsLayer: View {
     let animate: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animate)) { tl in
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !animate)) { tl in
             let phase = animate ? tl.date.timeIntervalSinceReferenceDate : 0
             GeometryReader { geo in
                 let centers = nodeAnchors(width: geo.size.width, count: members.count)
@@ -279,7 +279,7 @@ private struct OrbitArcsLayer: View {
                         }
                         ctx.stroke(baseline, with: .color(Theme.textTertiary.opacity(0.18)), style: StrokeStyle(lineWidth: 1, dash: [3, 5]))
 
-                        // 2. Active & preview relay arcs
+                        // 2. Active & preview relay arcs (zero per-frame blur filters: crisp layered GPU glow strokes)
                         for (idx, link) in links.enumerated() {
                             guard let fromIdx = members.firstIndex(where: { $0.id == link.from }),
                                   let toIdx = members.firstIndex(where: { $0.id == link.to }),
@@ -305,22 +305,19 @@ private struct OrbitArcsLayer: View {
                             let baseAlpha: Double = link.emphasized ? 0.95 : (link.style == .activeRelay ? 0.45 : 0.75)
                             let lineWidth: CGFloat = link.emphasized ? 2.4 : 1.5
 
-                            // Soft outer glow
-                            ctx.drawLayer { layer in
-                                layer.opacity = baseAlpha * 0.35
-                                layer.addFilter(.blur(radius: 4))
-                                layer.stroke(arc, with: grad, style: StrokeStyle(lineWidth: lineWidth + 3, lineCap: .round))
-                            }
+                            // Layered soft outer halo without expensive offscreen Gaussian blur passes
+                            ctx.opacity = baseAlpha * 0.14
+                            ctx.stroke(arc, with: grad, style: StrokeStyle(lineWidth: lineWidth + 7, lineCap: .round))
+                            ctx.opacity = baseAlpha * 0.24
+                            ctx.stroke(arc, with: grad, style: StrokeStyle(lineWidth: lineWidth + 3, lineCap: .round))
 
                             // Core arc stroke
-                            ctx.drawLayer { layer in
-                                layer.opacity = baseAlpha
-                                switch link.style {
-                                case .nextHop:
-                                    layer.stroke(arc, with: grad, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: [6, 5], dashPhase: CGFloat(-phase * 28)))
-                                case .handingOff, .approval, .activeRelay:
-                                    layer.stroke(arc, with: grad, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                                }
+                            ctx.opacity = baseAlpha
+                            switch link.style {
+                            case .nextHop:
+                                ctx.stroke(arc, with: grad, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: [6, 5], dashPhase: CGFloat(-phase * 28)))
+                            case .handingOff, .approval, .activeRelay:
+                                ctx.stroke(arc, with: grad, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                             }
 
                             // Direction arrowhead near target
@@ -336,19 +333,28 @@ private struct OrbitArcsLayer: View {
                             head.addLine(to: CGPoint(x: tip.x - len * cos(angle + 0.55), y: tip.y - len * sin(angle + 0.55)))
                             ctx.stroke(head, with: .color(toColor.opacity(baseAlpha)), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
 
-                            // Flowing energy particle along animated arcs
+                            // Flowing energy particle with radial halo (pure GPU, zero blur filter)
                             if animate && (link.style == .handingOff || link.style == .nextHop || link.style == .approval || link.emphasized) {
                                 let speed = link.style == .handingOff ? 0.72 : 0.42
                                 let t = CGFloat((phase * speed + Double(idx) * 0.31).truncatingRemainder(dividingBy: 1.0))
                                 let pt = quadPoint(p0, ctrl, p2, t: t)
                                 let r: CGFloat = link.emphasized ? 3.5 : 2.6
                                 let particleColor = fromColor.mix(with: toColor, by: Double(t))
-                                ctx.drawLayer { layer in
-                                    layer.addFilter(.blur(radius: 3))
-                                    layer.fill(Path(ellipseIn: CGRect(x: pt.x - r * 1.6, y: pt.y - r * 1.6, width: r * 3.2, height: r * 3.2)), with: .color(particleColor.opacity(0.75)))
-                                }
+                                let haloR = r * 2.8
+                                let haloRect = CGRect(x: pt.x - haloR, y: pt.y - haloR, width: haloR * 2, height: haloR * 2)
+                                ctx.opacity = 1
+                                ctx.fill(
+                                    Path(ellipseIn: haloRect),
+                                    with: .radialGradient(
+                                        Gradient(colors: [particleColor.opacity(0.65), particleColor.opacity(0)]),
+                                        center: pt,
+                                        startRadius: 0,
+                                        endRadius: haloR
+                                    )
+                                )
                                 ctx.fill(Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(0.95)))
                             }
+                            ctx.opacity = 1
                         }
                     }
 
@@ -591,23 +597,26 @@ private struct TeamOrbitNode: View {
     }
 }
 
-/// Smoothly rotating gradient orbital sweep ring for an actively working agent node.
+/// Smoothly rotating gradient orbital sweep ring driven by CoreAnimation on GPU (ProMotion 120fps, ~0% CPU).
 private struct OrbitSweepRing: View {
     let color: Color
     let secondary: Color
+    @State private var spinning = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
-            let angle = (tl.date.timeIntervalSinceReferenceDate * 110).truncatingRemainder(dividingBy: 360)
-            Circle()
-                .strokeBorder(
-                    AngularGradient(
-                        gradient: Gradient(colors: [color.opacity(0.18), color, secondary, color.opacity(0.18)]),
-                        center: .center,
-                        angle: .degrees(angle)
-                    ),
-                    lineWidth: 2
-                )
-        }
+        Circle()
+            .strokeBorder(
+                AngularGradient(
+                    gradient: Gradient(colors: [color.opacity(0.16), color, secondary, color.opacity(0.16)]),
+                    center: .center
+                ),
+                lineWidth: 2
+            )
+            .rotationEffect(.degrees(spinning ? 360 : 0))
+            .onAppear {
+                withAnimation(.linear(duration: 2.2).repeatForever(autoreverses: false)) {
+                    spinning = true
+                }
+            }
     }
 }

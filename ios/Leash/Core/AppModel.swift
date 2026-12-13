@@ -24,6 +24,8 @@ struct AgentInfo: Identifiable, Hashable {
     var cliList = false
     /// Takes the "phone" MCP server the bridge serves (Phone Use): the agent can operate the iPhone.
     var phoneUse = false
+    /// Global Orchestrator toggle (Antigravity only; nil on agents without Orchestrator).
+    var orchestrator: Bool? = nil
     var isReady: Bool { state == "ready" }
 }
 
@@ -169,6 +171,9 @@ final class AppModel {
     @ObservationIgnored private var nextCursor: String?
     /// moves with every list asked for or pushed: only the newest one is applied
     @ObservationIgnored private var listVersion = 0
+    /// Coalesced rapid streaming text chunks per session so high-throughput token bursts apply once per frame.
+    @ObservationIgnored private var bufferedChunks: [String: [(seq: Int, update: JSON)]] = [:]
+    @ObservationIgnored private var chunkFlushScheduled = false
 
     var isConfigured: Bool { !host.isEmpty && !token.isEmpty }
     var isConnected: Bool { connection == .connected }
@@ -178,6 +183,8 @@ final class AppModel {
     func isReady(_ agentId: String) -> Bool { isConnected && (agent(agentId)?.isReady ?? (agentId == "agy" && agentState == "ready")) }
     func steers(_ agentId: String) -> Bool { agent(agentId)?.steering ?? false }
     func hasTurbo(_ agentId: String) -> Bool { agent(agentId)?.turbo ?? false }
+    func supportsOrchestrator(_ agentId: String) -> Bool { agent(agentId)?.orchestrator != nil }
+    func orchestratorEnabled(_ agentId: String) -> Bool { agent(agentId)?.orchestrator ?? true }
     func asksSideQuestions(_ agentId: String) -> Bool { agent(agentId)?.btw ?? false }
     func hasCliList(_ agentId: String) -> Bool { agent(agentId)?.cliList ?? false }
     /// A new conversation can have Phone Use: the agent takes it, and this is an iPhone with Swipt set up (Settings).
@@ -358,6 +365,7 @@ final class AppModel {
                 agents[i].btw = m["btw"]?.bool ?? false
                 agents[i].cliList = m["cliList"]?.bool ?? false
                 agents[i].phoneUse = m["phoneUse"]?.bool ?? false
+                if let orch = m["orchestrator"]?.bool { agents[i].orchestrator = orch }
             }
             if m["agentId"]?.string == nil || m["agentId"]?.string == "agy" { applyAgent(m) }
             if agentState == "ready" {
@@ -367,10 +375,20 @@ final class AppModel {
         case "update":
             guard let sid = m["sessionId"]?.string, let store = stores[sid] else { return }
             if let ep = m["epoch"]?.string, store.epoch != nil, ep != store.epoch {
+                flushBufferedChunks(for: sid)
                 Task { await attach(store) }   // agent restarted; resync
                 return
             }
-            store.ingest(seq: m["seq"]?.int ?? 0, update: m["update"] ?? .null, live: true)
+            let seq = m["seq"]?.int ?? 0
+            let upd = m["update"] ?? .null
+            let kind = upd["sessionUpdate"]?.string
+            if kind == "agent_message_chunk" || kind == "agent_thought_chunk" {
+                bufferedChunks[sid, default: []].append((seq, upd))
+                scheduleChunkFlush()
+            } else {
+                flushBufferedChunks(for: sid)
+                store.ingest(seq: seq, update: upd, live: true)
+            }
             return
         case "request":
             addPending(m, notify: true)
@@ -379,6 +397,7 @@ final class AppModel {
             refreshPendingCounts()
         case "turn":
             guard let sid = m["sessionId"]?.string else { return }
+            flushBufferedChunks(for: sid)
             // `running`: a prompt is in flight; with subagents still working the turn isn't over (the list, the
             // Live Activity and notifications wait for them), though the conversation takes a new message as usual
             let isRunning = m["running"]?.bool == true
@@ -427,6 +446,10 @@ final class AppModel {
             if let sid = m["sessionId"]?.string, let s = stores[sid] { s.shellRunning = m["running"]?.bool == true }
         case "session_flags":
             if let sid = m["sessionId"]?.string, let s = stores[sid] { s.autoApprove = m["autoApprove"]?.bool ?? false }
+        case "agent_flags":
+            if let id = m["agentId"]?.string, let i = agents.firstIndex(where: { $0.id == id }), let orch = m["orchestrator"]?.bool {
+                agents[i].orchestrator = orch
+            }
         case "session_locked":
             // opened in Claude Code on the computer: the bridge dropped its copy; Retry reloads once it is closed there
             guard let sid = m["sessionId"]?.string else { return }
@@ -470,7 +493,8 @@ final class AppModel {
                          turbo: a["turbo"]?.bool ?? false,
                          btw: a["btw"]?.bool ?? false,
                          cliList: a["cliList"]?.bool ?? false,
-                         phoneUse: a["phoneUse"]?.bool ?? false)
+                         phoneUse: a["phoneUse"]?.bool ?? false,
+                         orchestrator: a["orchestrator"]?.bool)
     }
 
     private func applyAgent(_ a: JSON?) {
@@ -514,12 +538,41 @@ final class AppModel {
     }
 
     private func withPendingCounts(_ list: [SessionSummary]) -> [SessionSummary] {
+        var counts: [String: Int] = [:]
+        counts.reserveCapacity(pending.count)
+        for req in pending.values {
+            if let sid = req.sessionId { counts[sid, default: 0] += 1 }
+        }
         var out = list
         for i in out.indices {
-            let id = out[i].id
-            out[i].pendingCount = pending.values.filter { $0.sessionId == id }.count
+            out[i].pendingCount = counts[out[i].id] ?? 0
         }
         return out
+    }
+
+    private func scheduleChunkFlush() {
+        guard !chunkFlushScheduled else { return }
+        chunkFlushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in
+            self?.flushAllBufferedChunks()
+        }
+    }
+
+    private func flushBufferedChunks(for sid: String) {
+        guard let batch = bufferedChunks.removeValue(forKey: sid), !batch.isEmpty, let store = stores[sid] else { return }
+        store.ingestBatch(batch, live: true)
+    }
+
+    private func flushAllBufferedChunks() {
+        chunkFlushScheduled = false
+        guard !bufferedChunks.isEmpty else { return }
+        let batches = bufferedChunks
+        bufferedChunks.removeAll(keepingCapacity: true)
+        for (sid, batch) in batches {
+            if let store = stores[sid], !batch.isEmpty {
+                store.ingestBatch(batch, live: true)
+            }
+        }
     }
 
     func pendingFor(_ sessionId: String) -> [PendingRequest] {
@@ -658,28 +711,23 @@ final class AppModel {
         // only a bubble that existed before this request can be judged by its result (a send during a re-attach can't)
         let echoAtStart = s.pendingEcho?.id
         do {
+            flushBufferedChunks(for: s.sessionId)
             var params: [String: JSON] = ["sessionId": .string(s.sessionId), "sinceSeq": JSON(s.lastSeq), "agent": .string(s.agent)]
             if let e = s.epoch { params["epoch"] = .string(e) }
             if let c = s.cwd { params["cwd"] = .string(c) }
-            let dbgSent = Date().timeIntervalSince1970 * 1000   // TEMP [scrolldbg]
             let r = try await link.call("bridge/attach", .object(params), timeout: 120)
-            let dbgBack = Date().timeIntervalSince1970 * 1000   // TEMP [scrolldbg]
             let events = r["events"]?.array ?? []
             // a replay or catch-up lands in one frame: implicit animations (live step list, rows) stay out of it
             var replay = Transaction()
             replay.disablesAnimations = true
             withTransaction(replay) {
                 if r["reset"]?.bool == true {
+                    bufferedChunks.removeValue(forKey: s.sessionId)
                     s.reset(events: events)
                 } else {
+                    flushBufferedChunks(for: s.sessionId)
                     for e in events { s.ingest(seq: e["seq"]?.int ?? 0, update: e["update"] ?? .null) }   // catch-up: not live
                 }
-            }
-            // TEMP [scrolldbg]: where an attach spends its time (bridge and app share this Mac's clock)
-            if let d = r["_dbg"] {
-                let num = { (k: String) in d[k]?.double ?? 0 }
-                let applied = Date().timeIntervalSince1970 * 1000
-                ScrollDebug.log("attach \(s.sessionId.prefix(8)) split: out=\(Int(num("recv") - dbgSent)) router=\(Int(num("hubIn") - num("recv"))) lock=\(Int(num("lock"))) load=\(Int(num("load"))) build=\(Int(num("hubOut") - num("hubIn") - num("lock") - num("load"))) reply=\(Int(num("sent") - num("hubOut"))) back=\(Int(dbgBack - num("sent"))) apply=\(Int(applied - dbgBack)) events=\(Int(num("events"))) reset=\(r["reset"]?.bool == true)")
             }
             s.epoch = r["epoch"]?.string
             s.lastSeq = r["lastSeq"]?.int ?? s.lastSeq
@@ -1065,6 +1113,21 @@ final class AppModel {
         Task {
             do { _ = try await link.call("session/set_mode", ["sessionId": .string(s.sessionId), "modeId": .string(mode), "agent": .string(s.agent)]); s.currentMode = mode }
             catch { s.composerError = error.localizedDescription }
+        }
+    }
+
+    func setOrchestrator(_ enabled: Bool, agent agentId: String = "agy") {
+        let prev = agent(agentId)?.orchestrator
+        if let i = agents.firstIndex(where: { $0.id == agentId }) { agents[i].orchestrator = enabled }
+        Task {
+            do {
+                let r = try await link.call("bridge/setOrchestrator", ["enabled": .bool(enabled), "agent": .string(agentId)])
+                if let actual = r["orchestrator"]?.bool, let i = agents.firstIndex(where: { $0.id == agentId }) {
+                    agents[i].orchestrator = actual
+                }
+            } catch {
+                if let prev, let i = agents.firstIndex(where: { $0.id == agentId }) { agents[i].orchestrator = prev }
+            }
         }
     }
 

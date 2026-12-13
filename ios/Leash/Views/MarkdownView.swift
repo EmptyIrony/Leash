@@ -156,26 +156,56 @@ struct MarkdownView: View {
         inlineEntry(s, size: size).attributed
     }
 
-    private struct InlineKey: Hashable {
-        let text: String
-        let size: CGFloat
-    }
-
-    private struct InlineEntry {
+    private final class InlineEntry: NSObject {
         let attributed: AttributedString
         let units: Int   // characters as drawn (markdown markers removed): the reveal's unit of progress
+        init(attributed: AttributedString, units: Int) {
+            self.attributed = attributed
+            self.units = units
+        }
     }
 
-    private static var inlineCache: [InlineKey: InlineEntry] = [:]
+    private final class PlanEntry: NSObject {
+        let pieces: [Piece]
+        let total: Double
+        init(pieces: [Piece], total: Double) {
+            self.pieces = pieces
+            self.total = total
+        }
+    }
+
+    private static let inlineCache: NSCache<NSString, InlineEntry> = {
+        let c = NSCache<NSString, InlineEntry>()
+        c.countLimit = 4000
+        return c
+    }()
+
+    private static let settledPlanCache: NSCache<NSString, PlanEntry> = {
+        let c = NSCache<NSString, PlanEntry>()
+        c.countLimit = 512
+        return c
+    }()
 
     private static func inlineEntry(_ s: String, size: CGFloat = Theme.readingSize) -> InlineEntry {
-        let key = InlineKey(text: s, size: size)
-        if let hit = inlineCache[key] { return hit }
+        let key = "\(Int((size * 2).rounded()))|\(s)" as NSString
+        if let hit = inlineCache.object(forKey: key) { return hit }
         let a = makeInline(s, size: size)
         let entry = InlineEntry(attributed: a, units: a.characters.count)
-        if inlineCache.count >= 600 { inlineCache.removeAll(keepingCapacity: true) }
-        inlineCache[key] = entry
+        inlineCache.setObject(entry, forKey: key)
         return entry
+    }
+
+    static func cachedPlan(_ text: String, streaming: Bool) -> (pieces: [Piece], total: Double) {
+        if !streaming {
+            let key = text as NSString
+            if let hit = settledPlanCache.object(forKey: key) {
+                return (hit.pieces, hit.total)
+            }
+            let built = pieces(parse(text, streaming: false))
+            settledPlanCache.setObject(PlanEntry(pieces: built.pieces, total: built.total), forKey: key)
+            return built
+        }
+        return pieces(parse(text, streaming: true))
     }
 
     private static func makeInline(_ s: String, size: CGFloat) -> AttributedString {
@@ -239,8 +269,8 @@ struct MarkdownView: View {
     @State private var linkedFile: FileRef?
 
     var body: some View {
-        // parsed once per text change; the reveal cursor lives below, so animating it never re-parses
-        let plan = MarkdownView.pieces(MarkdownView.parse(text, streaming: live))
+        // parsed once per settled message (LRU cached across scrolls and conversation switches); live streams parse incrementally
+        let plan = MarkdownView.cachedPlan(text, streaming: live)
         // read here (the Mac's text zoom changes it) and handed down: the blocks are Equatable and skip redraws
         let size = Theme.readingSize
         MarkdownStream(pieces: plan.pieces, total: plan.total, live: live, size: size)

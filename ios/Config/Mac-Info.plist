@@ -13,6 +13,16 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Leash uses your microphone for live voice-to-text input in the composer.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Leash transcribes your speech directly into messages for your coding agents.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Leash uses your upcoming calendar events to craft playful, schedule-aware welcome slogans.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Leash uses your upcoming calendar events to craft playful, schedule-aware welcome slogans.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Leash uses your approximate city to personalize welcome slogans.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

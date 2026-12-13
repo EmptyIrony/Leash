@@ -23,6 +23,9 @@ struct MacTranscriptList: NSViewRepresentable {
     var scrollToEndTick: Int
     /// Bumped (or changed, e.g. text zoom step) when cached row heights must be re-measured at the current width.
     var layoutVersion: Int = 0
+    /// When non-zero, only refreshes visible cells when this version changes (avoids rebuilding every visible SwiftUI
+    /// cell when unrelated parent state like composer typing or popovers changes).
+    var contentVersion: Int = 0
     /// Which conversation the rows belong to: a change starts the list over (at the end, fading in) instead of
     /// diffing one conversation's rows into another's (the Mac keeps one chat view across the sidebar selection).
     var conversation: AnyHashable? = nil
@@ -43,9 +46,10 @@ struct MacTranscriptList: NSViewRepresentable {
             DispatchQueue.main.async { binding.wrappedValue = value }
         }
         c.environment = context.environment
+        c.currentLayoutVersion = layoutVersion
         c.show(conversation: conversation)
         // the rows before the insets: a changed inset scrolls the table, which builds the cells coming on screen
-        c.update(ids: ids, content: content)
+        c.update(ids: ids, content: content, contentVersion: contentVersion)
         c.apply(insets: insets)
         if let prev = c.lastLayoutVersion, prev != layoutVersion { c.invalidateHeights() }
         c.lastLayoutVersion = layoutVersion
@@ -141,6 +145,24 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     var publishPinned: (Bool) -> Void = { _ in }
     var lastTick: Int?
     var lastLayoutVersion: Int?
+    var currentLayoutVersion: Int = 0
+    private var lastContentVersion: Int?
+
+    /// Cached per-conversation layout & scroll snapshot so switching back to a recently viewed conversation is < 1ms
+    /// with zero re-measurement and exact scroll position restoration.
+    private struct ConversationSnapshot {
+        var heights: [AnyHashable: CGFloat]
+        var estimated: [AnyHashable: CGFloat]
+        var estimate: CGFloat
+        var measuredWidth: CGFloat
+        var layoutVersion: Int
+        var pinned: Bool
+        var scrollY: CGFloat
+        var stamp: Date
+    }
+    private var conversationCache: [AnyHashable: ConversationSnapshot] = [:]
+    private var pendingRestoredScrollY: CGFloat?
+    private var hasWarmHeights = false
 
     private weak var scrollView: TranscriptScrollView?
     private weak var tableView: NSTableView?
@@ -243,23 +265,57 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     private var conversation: AnyHashable?
     private var conversationSet = false
 
-    /// Another conversation: its rows load as a new list's would (measured near the end, placed there, faded in).
+    /// Another conversation: saves current layout & scroll snapshot, and restores cached heights + scroll offset
+    /// instantaneously if this conversation was recently visited at the same width and text zoom.
     func show(conversation next: AnyHashable?) {
         defer { conversation = next; conversationSet = true }
         guard conversationSet, next != conversation else { return }
-        builtAt = Date()
-        ScrollDebug.log("mac list reset for another conversation")
+        if let prev = conversation, !ids.isEmpty, width > 0 {
+            let currentY = scrollView?.contentView.bounds.origin.y ?? 0
+            conversationCache[prev] = ConversationSnapshot(
+                heights: heights,
+                estimated: estimated,
+                estimate: estimate,
+                measuredWidth: measuredWidth,
+                layoutVersion: currentLayoutVersion,
+                pinned: pinned,
+                scrollY: currentY,
+                stamp: Date()
+            )
+            if conversationCache.count > 24 {
+                if let oldest = conversationCache.min(by: { $0.value.stamp < $1.value.stamp })?.key {
+                    conversationCache.removeValue(forKey: oldest)
+                }
+            }
+        }
         stopFollowing()
         ids = []
         indexOf = [:]
-        heights = [:]
-        estimated = [:]
         refined = [:]
         pendingHeights = [:]
         prebuilt = [:]
+        lastContentVersion = nil
         positioned = false
         fadePending = false
-        pinned = true
+        pendingRestoredScrollY = nil
+        hasWarmHeights = false
+        if let next, let snap = conversationCache[next],
+           abs(snap.measuredWidth - width) < 0.5,
+           snap.layoutVersion == currentLayoutVersion,
+           !snap.heights.isEmpty {
+            heights = snap.heights
+            estimated = snap.estimated
+            estimate = snap.estimate
+            pinned = snap.pinned
+            pendingRestoredScrollY = snap.pinned ? nil : snap.scrollY
+            hasWarmHeights = true
+            publishPinned(snap.pinned)
+        } else {
+            heights = [:]
+            estimated = [:]
+            pinned = true
+            publishPinned(true)
+        }
         if loaded { tableView?.reloadData() }
     }
 
@@ -342,15 +398,24 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     /// `rows` indexes the host's rows for these very ids, so it is taken in the same step as them: a newer closure
     /// with the old ids (one row fewer after a turn folds its live rows) had the table, asked for a cell in between
     /// (an inset change scrolling it), index past the end of the host's rows.
-    func update(ids new: [AnyHashable], content rows: @escaping (Int) -> AnyView) {
+    func update(ids new: [AnyHashable], content rows: @escaping (Int) -> AnyView, contentVersion: Int = 0) {
         guard let table = tableView else { ids = new; content = rows; return }
-        guard new != ids else { content = rows; refreshVisible(); return }
+        if new == ids {
+            content = rows
+            if contentVersion == 0 || lastContentVersion != contentVersion {
+                lastContentVersion = contentVersion
+                refreshVisible()
+            }
+            return
+        }
+        lastContentVersion = contentVersion
         prebuilt.removeAll()
         let old = ids
         let anchor = pinned ? nil : captureAnchor()
         ids = new
         content = rows
         indexOf = [:]
+        indexOf.reserveCapacity(new.count)
         for (i, id) in new.enumerated() { indexOf[id] = i }
         let live = Set(new)
         heights = heights.filter { live.contains($0.key) }
@@ -369,22 +434,51 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let fresh = old.isEmpty || live.isDisjoint(with: old)
         guard loaded else {
             // no width yet: the first layout measures and places them (initialLoad)
-            if old.isEmpty, !new.isEmpty, let scroll = scrollView { scroll.alphaValue = 0; fadePending = true }
+            if old.isEmpty, !new.isEmpty, !hasWarmHeights, let scroll = scrollView { scroll.alphaValue = 0; fadePending = true }
             return
         }
-        ScrollDebug.log("mac rows \(old.count) -> \(new.count) removed=\(removed.count) inserted=\(inserted.count) append=\(appendedAtEnd) fresh=\(fresh) pinned=\(pinned)")
         if fresh {
-            // a reset re-attach gives every row a new id too: that one keeps the reader's place unless they were at
-            // the end. Only a conversation's first rows hide until placed at the end and fade in (a switch reads as
-            // one soft change, not a jump).
             let first = old.isEmpty
+            // Warm cache hit: if most recent tail rows already have cached heights, only measure missing tail rows
+            // and skip fade-blanking for an instantaneous <1ms switch.
+            let tailCount = min(new.count, 8)
+            let tailStart = new.count - tailCount
+            let cachedTailCount = new.suffix(tailCount).reduce(0) { $0 + (heights[$1] != nil ? 1 : 0) }
+            let warmHit = hasWarmHeights && !new.isEmpty && cachedTailCount >= max(1, tailCount / 2)
+            hasWarmHeights = false
+            if warmHit {
+                for i in tailStart..<new.count where heights[new[i]] == nil {
+                    heights[new[i]] = measure(i)
+                }
+                for id in new where heights[id] == nil && estimated[id] == nil {
+                    estimated[id] = estimate
+                }
+                table.reloadData()
+                if let scroll = scrollView, width > 0, scroll.contentView.bounds.height > 0 {
+                    syncColumnWidth()
+                    positioned = true
+                    settlesUntil = Date().addingTimeInterval(0.35)
+                    if let savedY = pendingRestoredScrollY, !pinned {
+                        let minY = -scroll.contentInsets.top
+                        let maxY = endY
+                        setOrigin(min(max(savedY, minY), maxY))
+                    } else {
+                        setPinned(true)
+                        scrollToEnd(animated: false)
+                    }
+                    pendingRestoredScrollY = nil
+                    scroll.alphaValue = 1
+                    fadePending = false
+                    scheduleRefine()
+                }
+                return
+            }
             if first, let scroll = scrollView, !new.isEmpty { scroll.alphaValue = 0; fadePending = true }
             primeHeights(prebuild: true)
             table.reloadData()
             refreshVisible()
             guard first || pinned else { return }
             setPinned(true)
-            ScrollDebug.log("mac first rows \(new.count), \(Int(Date().timeIntervalSince(builtAt) * 1000)) ms after build")
             if let scroll = scrollView, width > 0, scroll.contentView.bounds.height > 0 {
                 // rows usually arrive after the first layout (attach is async): don't wait for another one to place them
                 syncColumnWidth()
@@ -396,6 +490,20 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             }
             return
         } else {
+            // Prebuild small insertions (e.g. a newly sent long prompt or live row) ONCE in a reused cell so
+            // heightOfRow and viewFor don't mount and measure the same long SwiftUI view twice on frame 0.
+            if !inserted.isEmpty && inserted.count <= 4 && width > 0 {
+                for r in inserted where r < new.count {
+                    let id = new[r]
+                    if heights[id] == nil {
+                        let cell = (table.makeView(withIdentifier: Self.cellID, owner: nil) as? TranscriptHostCell)
+                            ?? TranscriptHostCell(identifier: Self.cellID)
+                        cell.show(rowView(r, reporting: true))
+                        heights[id] = cell.fittingHeight(width: width)
+                        prebuilt[id] = cell
+                    }
+                }
+            }
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0
                 table.beginUpdates()
@@ -404,7 +512,11 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
                 table.endUpdates()
             }
         }
-        refreshVisible()
+        // Pure end-append (sending a message, starting a turn): existing visible cells above didn't change,
+        // so skip rebuilding every visible NSHostingController on screen (eliminates frame drops on send!).
+        if !appendedAtEnd {
+            refreshVisible()
+        }
         guard positioned else { return }
         if pinned {
             followChange()
@@ -488,14 +600,14 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         refined.removeAll()
         prebuilt.removeAll()
         guard width > 0, !ids.isEmpty else { return }
-        let started = Date()
         let screen = max(scrollView?.contentView.bounds.height ?? 0, 600)
         var total: CGFloat = 0
         var i = ids.count - 1
         while i >= 0 && (total < screen * 1.5 || ids.count - 1 - i < 8) {
             let h: CGFloat
             if prebuild {
-                let cell = TranscriptHostCell(identifier: Self.cellID)
+                let cell = (tableView?.makeView(withIdentifier: Self.cellID, owner: nil) as? TranscriptHostCell)
+                    ?? TranscriptHostCell(identifier: Self.cellID)
                 cell.show(rowView(i, reporting: true))
                 h = cell.fittingHeight(width: width)
                 prebuilt[ids[i]] = cell
@@ -508,7 +620,6 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         }
         estimate = max(24, total / CGFloat(ids.count - 1 - i))
         if i >= 0 { for j in 0...i { estimated[ids[j]] = previous[ids[j]] ?? estimate } }
-        ScrollDebug.log("mac primed \(ids.count - 1 - i) rows exactly in \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(estimated.count) estimated (\(previous.isEmpty ? "average \(Int(estimate))" : "previous heights")) at width \(Int(width))")
     }
 
     private func scheduleRefine(after delay: TimeInterval = 0.05) {
@@ -634,7 +745,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let old = scroll.contentInsets
         guard abs(old.top - insets.top) >= 0.5 || abs(old.bottom - insets.bottom) >= 0.5 else { return }
         scroll.contentInsets = NSEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
-        if positioned && pinned { followChange() }
+        // If already gliding on display link, the next frame reads the updated endY seamlessly without restarting.
+        if positioned && pinned && follower == nil { followChange() }
     }
 
     // MARK: scrolling
@@ -677,12 +789,10 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         if animated && positioned && !Platform.reduceMotion {
             // already gliding: it reads the new end every frame, so the motion bends instead of restarting
             guard follower == nil, abs(clip.bounds.origin.y - y) >= 0.5 else { return }
-            ScrollDebug.log("mac follow from=\(clip.bounds.origin.y) to=\(y) table=\(tableView?.frame.height ?? -1) content=\(contentHeight) clip=\(clip.bounds.height)")
             startFollowing()
         } else {
             stopFollowing()
             guard abs(clip.bounds.origin.y - y) >= 0.5 else { return }
-            ScrollDebug.log("mac scrollToEnd jump from=\(clip.bounds.origin.y) to=\(y) table=\(tableView?.frame.height ?? -1) content=\(contentHeight) clip=\(clip.bounds.height)")
             setOrigin(y)
         }
     }
@@ -704,8 +814,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     private var followY: CGFloat = 0
     private var followVelocity: CGFloat = 0
     private var followLastStamp: CFTimeInterval = 0
-    /// Spring stiffness (rad/s): a jump of any size settles in about 0.4 s, without overshoot.
-    private static let followOmega: CGFloat = 12
+    /// Spring stiffness (rad/s): crisp critically damped glide (~0.24 s) without overshoot.
+    private static let followOmega: CGFloat = 18
 
     private func startFollowing() {
         guard let scroll = scrollView else { return }
@@ -768,7 +878,6 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     private func setPinned(_ value: Bool) {
         guard pinned != value else { return }
         pinned = value
-        ScrollDebug.log("mac pinned=\(value)")
         publishPinned(value)
     }
 

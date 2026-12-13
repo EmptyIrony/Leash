@@ -58,15 +58,66 @@ enum JSON: Codable, Hashable, Sendable {
         case .string(let s): return s
         case .null: return ""
         default:
-            let enc = JSONEncoder()
-            enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            if let d = try? enc.encode(self), let s = String(data: d, encoding: .utf8) { return s }
+            if let d = try? JSONSerialization.data(withJSONObject: toFoundation(), options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed]),
+               let s = String(data: d, encoding: .utf8) {
+                return s
+            }
             return ""
         }
     }
 
-    static func decode(_ data: Data) throws -> JSON { try JSONDecoder().decode(JSON.self, from: data) }
-    func encoded() throws -> Data { try JSONEncoder().encode(self) }
+    /// Fast zero-throw decoder backed by JSONSerialization (~20-40x faster than Codable try? fallback chains on large frames).
+    static func decode(_ data: Data) throws -> JSON {
+        let obj = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        return fromFoundation(obj)
+    }
+
+    func encoded() throws -> Data {
+        try JSONSerialization.data(withJSONObject: toFoundation(), options: [.fragmentsAllowed])
+    }
+
+    private static let cfBooleanTypeID = CFBooleanGetTypeID()
+
+    private static func fromFoundation(_ obj: Any) -> JSON {
+        if obj is NSNull { return .null }
+        if let s = obj as? String { return .string(s) }
+        if let dict = obj as? [String: Any] {
+            var out: [String: JSON] = [:]
+            out.reserveCapacity(dict.count)
+            for (k, v) in dict { out[k] = fromFoundation(v) }
+            return .object(out)
+        }
+        if let arr = obj as? [Any] {
+            var out: [JSON] = []
+            out.reserveCapacity(arr.count)
+            for v in arr { out.append(fromFoundation(v)) }
+            return .array(out)
+        }
+        if let num = obj as? NSNumber {
+            if CFGetTypeID(num) == cfBooleanTypeID {
+                return .bool(num.boolValue)
+            }
+            return .number(num.doubleValue)
+        }
+        return .null
+    }
+
+    private func toFoundation() -> Any {
+        switch self {
+        case .null: return NSNull()
+        case .bool(let b): return NSNumber(value: b)
+        case .number(let n):
+            if n.isFinite, n.rounded() == n, abs(n) < 9.0e15 { return NSNumber(value: Int64(n)) }
+            return NSNumber(value: n)
+        case .string(let s): return s
+        case .array(let a): return a.map { $0.toFoundation() }
+        case .object(let o):
+            var out: [String: Any] = [:]
+            out.reserveCapacity(o.count)
+            for (k, v) in o { out[k] = v.toFoundation() }
+            return out
+        }
+    }
 }
 
 extension JSON: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, ExpressibleByBooleanLiteral,

@@ -2,9 +2,7 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Leash for Mac: the iPhone app's model and views in a window. A sidebar of conversations, the chat beside it,
-/// Settings in its own window, and the usual menu commands. The look is Leash's own on both; the behaviour here is
-/// the Mac's (pointer, keyboard, menus, a title bar).
+/// Leash for Mac: native macOS command center for AI coding agents.
 @main
 struct LeashMacApp: App {
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
@@ -22,10 +20,10 @@ struct LeashMacApp: App {
                 .environment(model)
                 .environment(navigation)
                 .onOpenURL { model.open($0) }
-                .frame(minWidth: 740, minHeight: 520)
+                .frame(minWidth: 520, minHeight: 560)
                 .background { MainWindowOpener() }
         }
-        .defaultSize(width: 1280, height: 800)
+        .defaultSize(width: 1100, height: 860)
         .commands {
             SidebarCommands()
             LeashCommands(model: model, navigation: navigation)
@@ -43,17 +41,95 @@ enum TeamTab: String, Hashable, CaseIterable {
     case board, schedules, done
 }
 
-/// What the window shows, shared with the menu bar's commands.
+/// Where the Workspace Inspector / Split Deck docks: automatically Bottom on portrait screens and Right on landscape.
+enum MacInspectorPlacement: String, CaseIterable, Hashable {
+    case auto
+    case bottom
+    case trailing
+}
+
+/// What the window shows, shared with the menu bar's commands, with browser-style Back / Forward history.
 @Observable
 @MainActor
 final class MacNavigation {
     /// The sidebar selection: Team (`teamTag`), a Team thread (`threadTag(id)`), or a conversation (`sessionId`).
-    var selection: String?
+    var selection: String? {
+        didSet {
+            guard !navigatingHistory, selection != oldValue else { return }
+            if let oldValue {
+                backStack.append(oldValue)
+                if backStack.count > 40 { backStack.removeFirst() }
+                forwardStack.removeAll()
+            }
+        }
+    }
     var showNew = false
+    /// Spotlight-style Quick Switcher & Command Bar (⌘K).
+    var showQuickSwitcher = false
+    /// Global Quota & Capacity sheet (⌘⇧Q).
+    var showQuota = false
+    /// Native macOS Workspace Inspector / Split Deck (⌘⌥I): closed by default for maximum reading space.
+    var showInspector = false
+    var inspectorTab: MacInspectorTab = .changes
+    var inspectorTarget: MacInspectorTarget?
+    /// Preferred Inspector placement (Auto adapts live to portrait vs landscape window geometry).
+    var inspectorPlacement: MacInspectorPlacement = {
+        let raw = UserDefaults.standard.string(forKey: "macInspectorPlacement") ?? "auto"
+        return MacInspectorPlacement(rawValue: raw) ?? .auto
+    }() {
+        didSet { UserDefaults.standard.set(inspectorPlacement.rawValue, forKey: "macInspectorPlacement") }
+    }
+    /// Live window dimensions reported by MacRootView to drive automatic portrait/landscape layout.
+    var windowSize: CGSize = CGSize(width: 1100, height: 860)
+    /// Height ratio of the Bottom Split Deck (persisted, default golden ~42%).
+    var bottomSplitRatio: CGFloat = {
+        let v = UserDefaults.standard.double(forKey: "macBottomSplitRatio")
+        return v > 0.2 ? CGFloat(v) : 0.42
+    }() {
+        didSet { UserDefaults.standard.set(Double(bottomSplitRatio), forKey: "macBottomSplitRatio") }
+    }
+    /// Optional second conversation pinned inside the Split tab (nil = Team Board or picker).
+    var splitSessionId: String?
+    /// Incremented by ⌘⇧M to toggle live Voice Input in whichever composer is currently visible.
+    var voiceToggleTick = 0
     /// File > New Thread… / New Schedule…: the Team view opens that sheet.
     var teamNew: TeamNewRequest?
     /// Active tab inside Team workspace.
     var teamTab: TeamTab = .board
+
+    /// True when the window is tall/portrait or narrow enough that a top/bottom vertical split reads dramatically better.
+    var isPortraitLayout: Bool {
+        windowSize.height > windowSize.width * 1.02 || windowSize.width < 1020
+    }
+
+    /// Resolved placement honoring user preference or adapting automatically to portrait vs landscape.
+    var effectiveInspectorPlacement: MacInspectorPlacement {
+        switch inspectorPlacement {
+        case .auto: return isPortraitLayout ? .bottom : .trailing
+        case .bottom: return .bottom
+        case .trailing: return .trailing
+        }
+    }
+
+    func toggleInspectorDockPosition() {
+        let next: MacInspectorPlacement = (effectiveInspectorPlacement == .bottom) ? .trailing : .bottom
+        withAnimation(Motion.layout) {
+            inspectorPlacement = next
+            showInspector = true
+        }
+    }
+
+    func openSplitView(sessionId: String? = nil) {
+        if let sessionId { splitSessionId = sessionId }
+        withAnimation(Motion.layout) {
+            inspectorTab = .split
+            showInspector = true
+        }
+    }
+
+    private var backStack: [String] = []
+    private var forwardStack: [String] = []
+    @ObservationIgnored private var navigatingHistory = false
 
     static let teamTag = "leash.team"
     static let threadTagPrefix = "leash.thread:"
@@ -67,6 +143,28 @@ final class MacNavigation {
     static func isTeamArea(_ selection: String?) -> Bool { isTeam(selection) || threadID(from: selection) != nil }
 
     var selectedThreadID: String? { Self.threadID(from: selection) }
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
+
+    func select(_ target: String?) {
+        selection = target
+    }
+
+    func goBack() {
+        guard let prev = backStack.popLast() else { return }
+        if let cur = selection { forwardStack.append(cur) }
+        navigatingHistory = true
+        selection = prev
+        navigatingHistory = false
+    }
+
+    func goForward() {
+        guard let next = forwardStack.popLast() else { return }
+        if let cur = selection { backStack.append(cur) }
+        navigatingHistory = true
+        selection = next
+        navigatingHistory = false
+    }
 
     func openTeam(tab: TeamTab = .board) {
         teamTab = tab
@@ -83,6 +181,32 @@ final class MacNavigation {
     func closeThread() {
         if Self.threadID(from: selection) != nil {
             selection = Self.teamTag
+        }
+    }
+
+    func inspectFile(_ path: String) {
+        inspectorTarget = .file(path)
+        if inspectorTab == .split { inspectorTab = .files }
+        withAnimation(Motion.layout) { showInspector = true }
+    }
+
+    func inspectChanges(_ changes: TurnChanges) {
+        inspectorTarget = .changes(changes)
+        inspectorTab = .changes
+        withAnimation(Motion.layout) { showInspector = true }
+    }
+
+    func clearInspectorTarget() {
+        inspectorTarget = nil
+    }
+
+    func jumpToNextPending(in model: AppModel) {
+        if let req = model.pending.values.sorted(by: { $0.key < $1.key }).first, let sid = req.sessionId {
+            selection = sid
+        } else if let t = TeamModel.shared.board.open.first(where: { $0.approval != nil }) {
+            openThread(t.id)
+        } else {
+            MacToastCenter.shared.show(String(localized: "All caught up — no pending approvals"), systemImage: "checkmark.circle.fill", tint: Theme.success)
         }
     }
 }
@@ -105,10 +229,65 @@ struct LeashCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Button("New Schedule…") { openTeam(.schedule) }
                 .keyboardShortcut("n", modifiers: [.command, .option])
+            Divider()
+            Button("Quick Jump…") {
+                openWindow(id: "main")
+                withAnimation(Motion.quick) { navigation.showQuickSwitcher.toggle() }
+            }
+            .keyboardShortcut("k")
+            Button("Voice Input") {
+                openWindow(id: "main")
+                navigation.voiceToggleTick += 1
+            }
+            .keyboardShortcut("m", modifiers: [.command, .shift])
         }
         CommandGroup(after: .sidebar) {
-            Button("Refresh") { Task { await model.refreshSessions() } }
-                .keyboardShortcut("r")
+            Button(navigation.showInspector ? "Hide Split Panel" : "Show Split Panel") {
+                withAnimation(Motion.layout) { navigation.showInspector.toggle() }
+            }
+            .keyboardShortcut("i", modifiers: [.command, .option])
+            Button(navigation.effectiveInspectorPlacement == .bottom ? "Dock Panel to Right" : "Dock Panel to Bottom") {
+                navigation.toggleInspectorDockPosition()
+            }
+            .keyboardShortcut("l", modifiers: [.command, .option])
+            Button("Split View (Dual Workspace)") {
+                navigation.openSplitView()
+            }
+            .keyboardShortcut("\\", modifiers: [.command, .shift])
+            Button("Browse Project Files") {
+                withAnimation(Motion.layout) {
+                    navigation.inspectorTab = .files
+                    navigation.showInspector = true
+                }
+            }
+            .keyboardShortcut("f", modifiers: [.command, .shift])
+            Divider()
+            Button("Back") { navigation.goBack() }
+                .keyboardShortcut("[")
+                .disabled(!navigation.canGoBack)
+            Button("Forward") { navigation.goForward() }
+                .keyboardShortcut("]")
+                .disabled(!navigation.canGoForward)
+            Divider()
+            Button("Next Pending Approval") {
+                openWindow(id: "main")
+                navigation.jumpToNextPending(in: model)
+            }
+            .keyboardShortcut("u", modifiers: [.command, .shift])
+            Button("Quota & Capacity") {
+                openWindow(id: "main")
+                navigation.showQuota = true
+            }
+            .keyboardShortcut("q", modifiers: [.command, .shift])
+            Button("Refresh") {
+                Task {
+                    await model.refreshSessions()
+                    await model.refreshQuota(force: true)
+                    MacToastCenter.shared.show(String(localized: "Synced with bridge"), systemImage: "arrow.clockwise")
+                }
+            }
+            .keyboardShortcut("r")
+            Divider()
             // ⌘0 is the system's Actual Size (text zoom below), so Team and Schedules take Shift
             Button("Team") {
                 openWindow(id: "main")
@@ -120,6 +299,10 @@ struct LeashCommands: Commands {
                 navigation.openTeam(tab: .schedules)
             }
             .keyboardShortcut("9", modifiers: [.command, .shift])
+            Button("Home Launchpad") {
+                openWindow(id: "main")
+                navigation.select(nil)
+            }
             // temporary: try the board on its sample without agents (TeamModel.forcesSample)
             Toggle("Sample Team Board", isOn: Binding(get: { TeamModel.shared.forcesSample }, set: { on in
                 withAnimation(Motion.layout) { TeamModel.shared.forcesSample = on }

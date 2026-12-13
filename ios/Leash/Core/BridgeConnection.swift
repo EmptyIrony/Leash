@@ -166,26 +166,24 @@ final class BridgeConnection: NSObject {
 
     private func receive(_ t: URLSessionWebSocketTask, gen: Int) {
         t.receive { [weak self] result in
-            let arrived = Date()   // TEMP [scrolldbg]
-            Task { @MainActor in
-                guard let self, gen == self.generation else { return }
-                switch result {
-                case .success(let msg):
-                    let data: Data?
-                    switch msg {
-                    case .data(let d): data = d
-                    case .string(let s): data = s.data(using: .utf8)
-                    @unknown default: data = nil
-                    }
-                    let hop = Date()   // TEMP [scrolldbg]
-                    if let data, let json = try? JSON.decode(data) {
-                        if json["op"]?.string == "result" {   // TEMP [scrolldbg]
-                            ScrollDebug.log("link result #\(json["id"]?.int ?? -1) \(data.count) B: wait for main \(Int(hop.timeIntervalSince(arrived) * 1000)) ms, decode \(Int(Date().timeIntervalSince(hop) * 1000)) ms")
-                        }
-                        self.handle(json)
-                    }
+            switch result {
+            case .success(let msg):
+                // Decode JSON off the main actor so multi-megabyte attach replays never stall UI frames.
+                let data: Data?
+                switch msg {
+                case .data(let d): data = d
+                case .string(let s): data = s.data(using: .utf8)
+                @unknown default: data = nil
+                }
+                let decoded = data.flatMap { try? JSON.decode($0) }
+                Task { @MainActor [weak self] in
+                    guard let self, gen == self.generation else { return }
+                    if let decoded { self.handle(decoded) }
                     self.receive(t, gen: gen)
-                case .failure(let error):
+                }
+            case .failure(let error):
+                Task { @MainActor [weak self] in
+                    guard let self, gen == self.generation else { return }
                     self.handleFailure(t, error: error, gen: gen)
                 }
             }

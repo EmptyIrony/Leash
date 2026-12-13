@@ -16,6 +16,14 @@ struct ChatView: View {
     /// The iPhone's Team tab is there (RootView): a conversation in a thread links to it, a standalone one can be handed
     /// over to the team. The Mac's MacChatHostView does both around ChatView.
     var openTeamThread: ((String) -> Void)? = nil
+    #if os(macOS)
+    /// Optional Mac Inspector callbacks: when provided, clicking files or changed-files cards opens them right beside
+    /// the conversation instead of presenting blocking modal sheets.
+    var onInspectFile: ((String) -> Void)? = nil
+    var onInspectChanges: ((TurnChanges) -> Void)? = nil
+    /// Bumped by ⌘⇧M on macOS to toggle live voice input in this chat's composer.
+    var voiceToggleTick: Int = 0
+    #endif
     #if os(iOS)
     @State private var teamHandOver: IOSTeamHandoverMode?
     #endif
@@ -73,6 +81,7 @@ struct ChatView: View {
     #if os(macOS)
     /// The detail column's width: the transcript and the composer keep 24 pt margins, 16 pt in a narrow window.
     @State private var detailWidth: CGFloat = 800
+    @State private var isDropTargeted = false
     private var sideMargin: CGFloat { detailWidth < 560 ? 16 : 24 }
     #endif
 
@@ -145,18 +154,32 @@ struct ChatView: View {
     /// The transcript on the Mac: an NSTableView (MacTranscriptList) hosting the same row views, so every row has its
     /// measured height before it is placed and following the end is one animated scroll.
     private var macScrollArea: some View {
-        let rowsStarted = Date()
         let rows = transcriptRows()
-        let rowsMs = Int(Date().timeIntervalSince(rowsStarted) * 1000)
-        if rowsMs >= 8 { ScrollDebug.log("transcriptRows \(rows.count) rows took \(rowsMs) ms") }   // TEMP
         let scaleStep = MacTextScale.shared.step
+        let layoutVer = (scaleStep &* 100) &+ Int(sideMargin)
+        var hasher = Hasher()
+        hasher.combine(store.structureVersion)
+        hasher.combine(store.running)
+        hasher.combine(store.loading)
+        hasher.combine(store.lastStopReason)
+        hasher.combine(store.loadError)
+        hasher.combine(store.lockedBy)
+        hasher.combine(store.pendingEcho?.id)
+        hasher.combine(store.expandedGroups)
+        hasher.combine(sendingSlow)
+        hasher.combine(!permissionRequests.isEmpty)
+        hasher.combine(model.isConnected)
+        hasher.combine(layoutVer)
+        let rawContentHash = hasher.finalize()
+        let contentVer = rawContentHash == 0 ? 1 : rawContentHash
         return GeometryReader { geo in
             MacTranscriptList(
                 ids: rows.map { AnyHashable($0.id) },
                 content: { i in AnyView(macRow(rows[i], before: i + 1 < rows.count ? rows[i + 1] : nil)) },
                 pinned: $pinned,
                 scrollToEndTick: macScrollTick,
-                layoutVersion: scaleStep,
+                layoutVersion: layoutVer,
+                contentVersion: contentVer,
                 conversation: AnyHashable(store.sessionId),
                 // 16 pt top padding under title bar, and 16 pt under the last row (10 of it is the row's own)
                 insets: EdgeInsets(top: geo.safeAreaInsets.top + 16, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0)
@@ -179,7 +202,49 @@ struct ChatView: View {
         .environment(\.embedAgent, store.agent)
         .environment(\.transcriptSession, store.sessionId)
         .overlay(alignment: .bottom) { jumpButton }
+        .overlay {
+            if isDropTargeted {
+                ZStack {
+                    Color.black.opacity(0.16).ignoresSafeArea()
+                    VStack(spacing: 10) {
+                        Image(systemName: "arrow.down.doc.fill")
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(AgentAura.color(for: store.agent))
+                        Text("Drop files or images to attach")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text("Will be sent to \(model.agentLabel(store.agent))")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 22)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 18))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(AgentAura.color(for: store.agent).opacity(0.65), style: StrokeStyle(lineWidth: 1.8, dash: [6, 4]))
+                    }
+                    .shadow(color: .black.opacity(0.18), radius: 24, y: 12)
+                }
+                .allowsHitTesting(false)
+                .transition(Motion.pop)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleMacDrop(providers)
+        }
+        .animation(Motion.quick, value: isDropTargeted)
         .safeAreaBar(edge: .bottom, spacing: 0) { bottomControls }
+        .background {
+            if store.running {
+                Button(String()) { stopTurn() }
+                    .keyboardShortcut(".", modifiers: .command)
+                    .frame(width: 1, height: 1)
+                    .opacity(0.001)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     /// One transcript row as the AppKit list hosts it: the reading column, and the stack's 10 pt spacing as padding.
@@ -336,16 +401,25 @@ struct ChatView: View {
             if !pinned {
                 Button(action: jumpToBottom) {
                     #if os(macOS)
-                    // floating chrome: an interactive glass circle, centred over the reading column
-                    Image(systemName: "arrow.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                        .frame(width: 34, height: 34)
-                        .contentShape(Circle())
+                    // floating chrome: an interactive Liquid Glass capsule with clear "Latest" label
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.down").font(.system(size: 11.5, weight: .bold))
+                        Text("Latest").font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Theme.textPrimary)
+                    .padding(.horizontal, 13)
+                    .frame(height: 32)
+                    .contentShape(Capsule())
                     #else
                     Image(systemName: "arrow.down").font(.callout.weight(.semibold)).frame(width: 36, height: 36)
                     #endif
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                #else
                 .glassEffect(.regular.interactive(), in: .circle)
+                #endif
                 .accessibilityLabel("Scroll to bottom")
                 .transition(Motion.pop)
             }
@@ -476,12 +550,6 @@ struct ChatView: View {
                 .navigationSubtitle(subtitle)
                 .inlineNavigationTitle()
                 .toolbar { ToolbarItem(placement: .trailingBar) { moreMenu } }
-                #if os(macOS)
-                // a crisp line under the title bar, so scrolled text never runs into the title
-                .overlay(alignment: .top) {
-                    Rectangle().fill(Theme.macHairline).frame(height: 1).allowsHitTesting(false)
-                }
-                #endif
         }
     }
 
@@ -538,9 +606,7 @@ struct ChatView: View {
         let base = content
             // keyed by the conversation: the Mac keeps this view while the sidebar selection moves (MacRootView)
             .task(id: store.sessionId) {
-                let started = Date()
                 await model.attach(store)
-                ScrollDebug.log("attach \(store.sessionId.prefix(8)) took \(Int(Date().timeIntervalSince(started) * 1000)) ms")   // TEMP
             }
             .task(id: store.sessionId) { await model.refreshQuotaIfStale() }
             .task(id: store.pendingEcho?.id) { await watchSending() }
@@ -569,11 +635,23 @@ struct ChatView: View {
                 if draft.isEmpty, let d = model.drafts[store.sessionId] { draft = d }
             }
             .onDisappear {
+                #if os(macOS)
+                if MacVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") { MacVoiceInput.shared.stop() }
+                #endif
                 model.unwatch(store)
                 // the undo window may end while no chat is on screen to see it: no shake-to-undo outlives this view
                 undoManager?.removeAllActions(withTarget: store)
                 model.setDraft(draft, for: store.sessionId)
             }
+            #if os(macOS)
+            .onChange(of: voiceToggleTick) { _, _ in
+                guard composerEnabled && !isShell && !isBtw else { return }
+                composerFocused = true
+                MacVoiceInput.shared.toggle(ownerID: "chat.\(store.sessionId)", currentDraft: draft) { updated in
+                    draft = updated
+                }
+            }
+            #endif
             .onChange(of: scenePhase) { _, phase in if phase != .active { model.setDraft(draft, for: store.sessionId) } }
             // sent (or cleared): a crash after that mustn't bring it back
             .onChange(of: draft.isEmpty) { _, empty in if empty { model.setDraft("", for: store.sessionId) } }
@@ -583,6 +661,9 @@ struct ChatView: View {
     /// doesn't rebuild the toolbar, the composer and the window's layout): what belonged to the one it showed goes
     /// with it, as leaving it would (onDisappear), and the next one starts as a newly opened view would.
     private func switchConversation(from old: String) {
+        #if os(macOS)
+        if MacVoiceInput.shared.isRecording(for: "chat.\(old)") { MacVoiceInput.shared.stop() }
+        #endif
         if let prev = model.existingStore(old) {
             model.setDraft(draft, for: old)
             undoManager?.removeAllActions(withTarget: prev)
@@ -697,6 +778,9 @@ struct ChatView: View {
             .frame(maxWidth: .infinity)
             .padding(.top, 40)
         } else if store.attached && store.entries.isEmpty && !store.running {
+            #if os(macOS)
+            macEmptyStarter
+            #else
             VStack(spacing: 10) {
                 AgentIcon(agent: store.agent, size: emptyMark)
                 Group {
@@ -710,6 +794,7 @@ struct ChatView: View {
                 if let cwd = store.cwd { Text(verbatim: model.shortPath(cwd, agent: store.agent)).font(Theme.mono).foregroundStyle(Theme.textTertiary) }
             }
             .frame(maxWidth: .infinity).padding(.top, 80)
+            #endif
         }
     }
 
@@ -786,7 +871,6 @@ struct ChatView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, isFirst || UserSegment.isContinuation(m.text) ? 0 : 20)
-                .transition(Motion.sent)
                 #else
                 VStack(alignment: .trailing, spacing: 4) {
                     UserBubble(item: m)
@@ -801,9 +885,9 @@ struct ChatView: View {
             ActivityRow(group: g, store: store,
                         blocked: g.live && !permissionRequests.isEmpty,
                         turnStartedAt: store.turnStartedAt,
-                        openFile: { fileToOpen = $0 })
+                        openFile: { openMacOrSheetFile($0) })
         case .segment(let s):
-            SegmentRow(segment: s, store: store, blocked: s.liveLine != nil && !permissionRequests.isEmpty, openFile: { fileToOpen = $0 })
+            SegmentRow(segment: s, store: store, blocked: s.liveLine != nil && !permissionRequests.isEmpty, openFile: { openMacOrSheetFile($0) })
         case .answer(let m):
             // the answer streaming at the end of a running turn reveals its new text as it arrives
             let streaming: Bool = {
@@ -822,8 +906,22 @@ struct ChatView: View {
         case .planDoc(let p):
             PlanCard(item: p)
         case .changes(let c):
-            ChangesRow(changes: c) { changesShown = c }
+            ChangesRow(changes: c) { openMacOrSheetChanges(c) }
         }
+    }
+
+    private func openMacOrSheetFile(_ path: String) {
+        #if os(macOS)
+        if let onInspectFile { onInspectFile(path); return }
+        #endif
+        fileToOpen = path
+    }
+
+    private func openMacOrSheetChanges(_ changes: TurnChanges) {
+        #if os(macOS)
+        if let onInspectChanges { onInspectChanges(changes); return }
+        #endif
+        changesShown = changes
     }
 
     /// Asks the agent, as a message in the conversation, to commit what its last turn changed.
@@ -1007,13 +1105,20 @@ struct ChatView: View {
             macComposerField
             macComposerBar
         }
-        .glassEffect(.regular.tint(macComposerTint), in: .rect(cornerRadius: Theme.Radius.composer))
+        .glassEffect(.regular.tint(isDropTargeted ? Theme.accent.opacity(0.16) : macComposerTint), in: .rect(cornerRadius: Theme.Radius.composer))
         .glassEffectID("slab", in: glassNS)
         .overlay {
-            if composerFocused {
-                macComposerShape.strokeBorder(macComposerFocusBorder, lineWidth: 1.5).allowsHitTesting(false)
+            if isDropTargeted {
+                macComposerShape
+                    .strokeBorder(AgentAura.color(for: store.agent), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .allowsHitTesting(false)
+            } else if composerFocused {
+                macComposerShape
+                    .strokeBorder(macComposerFocusGradient, lineWidth: 1.4)
+                    .allowsHitTesting(false)
             }
         }
+        .shadow(color: composerFocused ? AgentAura.color(for: store.agent).opacity(0.14) : .black.opacity(0.06), radius: composerFocused ? 18 : 10, y: 4)
         .animation(Motion.quick, value: isShell)
         .animation(Motion.quick, value: isBtw)
         .animation(Motion.quick, value: pickedCommand?.name)
@@ -1026,10 +1131,124 @@ struct ChatView: View {
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
     }
 
+    /// Handles Finder drag-and-drop onto the macOS composer card.
+    private func handleMacDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard composerEnabled, !isShell, !isBtw else { return false }
+        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !fileProviders.isEmpty else { return false }
+        for provider in fileProviders {
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let url: URL?
+                if let data = item as? Data { url = URL(dataRepresentation: data, relativeTo: nil) }
+                else if let u = item as? URL { url = u }
+                else { url = nil }
+                guard let url else { return }
+                Task { @MainActor in
+                    let ext = url.pathExtension.lowercased()
+                    let isImg = ["png", "jpg", "jpeg", "webp", "heic", "tiff", "gif"].contains(ext)
+                    if isImg, imageInput, let data = try? Data(contentsOf: url), let jpeg = ImageTools.jpeg(data) {
+                        withAnimation(Motion.quick) { images.append(jpeg) }
+                    } else {
+                        withAnimation(Motion.quick) { addFiles(PendingFile.load(.success([url]))) }
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     private var macComposerTint: Color {
         if isShell { return Theme.shell.opacity(0.14) }
         if isBtw { return Theme.accent.opacity(0.12) }
         return .clear
+    }
+
+    private var macComposerFocusGradient: LinearGradient {
+        if isShell {
+            return LinearGradient(colors: [Theme.shell.opacity(0.85), Theme.attention.opacity(0.65)], startPoint: .leading, endPoint: .trailing)
+        }
+        if isBtw {
+            return LinearGradient(colors: [Theme.accent.opacity(0.85), Theme.accent.opacity(0.45)], startPoint: .leading, endPoint: .trailing)
+        }
+        return AgentAura.gradient(for: store.agent)
+    }
+
+    /// Vibrant interactive starter shown inside an empty macOS conversation so anyone can start with 1 click.
+    private var macEmptyStarter: some View {
+        let starters: [(icon: String, title: LocalizedStringKey, prompt: String)] = [
+            ("map.fill", "Explain this project", "Give me a concise overview of this project's structure, key files, and how everything fits together."),
+            ("clock.arrow.circlepath", "Review recent changes", "Summarize recent git changes and uncommitted work in this folder, highlighting anything risky."),
+            ("ant.fill", "Find bugs & edge cases", "Inspect the codebase for subtle bugs, race conditions, or error-handling gaps."),
+            ("sparkles", "Suggest improvements", "Identify the highest-impact performance or UX improvements we can make next.")
+        ]
+
+        return VStack(spacing: 24) {
+            VStack(spacing: 12) {
+                MacAgentOrb(agent: store.agent, size: 54, pulsing: false)
+                Group {
+                    switch store.agent {
+                    case "claude": Text("What shall we build with Claude?")
+                    case "codex": Text("What shall we build with Codex?")
+                    default: Text("What shall we build with Antigravity?")
+                    }
+                }
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(Theme.textPrimary)
+
+                if let cwd = store.cwd, !cwd.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.accent)
+                        Text(verbatim: model.shortPath(cwd, agent: store.agent))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(Theme.macSunkenBg, in: Capsule())
+                    .overlay { Capsule().strokeBorder(Theme.macSunkenBorder) }
+                }
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(Array(starters.enumerated()), id: \.offset) { _, s in
+                    Button {
+                        draft = s.prompt
+                        send()
+                        composerFocused = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: s.icon)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(AgentAura.color(for: store.agent))
+                                .frame(width: 28, height: 28)
+                                .background(AgentAura.color(for: store.agent).opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            Text(s.title)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Theme.textTertiary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.macSunkenBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.macSunkenBorder) }
+                        .macHover(cornerRadius: 12)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.pressable(scale: 0.985))
+                    .disabled(!composerEnabled)
+                }
+            }
+            .frame(maxWidth: 560)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 56)
     }
 
     private var macComposerFocusBorder: Color {
@@ -1079,46 +1298,119 @@ struct ChatView: View {
     }
 
     private var macComposerField: some View {
-        TextField(placeholder, text: $draft, axis: .vertical)
-            .lineLimit(1...10)
-            .font(isShell ? Theme.MacFont.composerMono : Theme.MacFont.composer)
-            .lineSpacing(4)
-            .autocorrectionDisabled(isShell)
-            // Return sends, Shift- or Option-Return starts a new line (composerKeys). onSubmit, not a key press: an
-            // input method uses Return to confirm what is being composed, and that must not send
-            .textFieldStyle(.plain)
-            .onSubmit { send(); composerFocused = true }
-            .focused($composerFocused)
-            .disabled(!composerEnabled)
-            .onKeyPress(.return, phases: .down) { press in
-                if press.modifiers.contains(.command) { send(); return .handled }
-                return .ignored
+        let voiceOwner = "chat.\(store.sessionId)"
+        let voiceActive = MacVoiceInput.shared.isRecording(for: voiceOwner)
+        return ZStack(alignment: .topLeading) {
+            TextField(placeholder, text: $draft, axis: .vertical)
+                .lineLimit(1...10)
+                .font(isShell ? Theme.MacFont.composerMono : Theme.MacFont.composer)
+                .lineSpacing(4)
+                .autocorrectionDisabled(isShell)
+                // Return sends, Shift- or Option-Return starts a new line (composerKeys). onSubmit, not a key press: an
+                // input method uses Return to confirm what is being composed, and that must not send
+                .textFieldStyle(.plain)
+                .onSubmit { send(); composerFocused = true }
+                .focused($composerFocused)
+                .disabled(!composerEnabled)
+                .onKeyPress(.return, phases: .down) { press in
+                    if press.modifiers.contains(.command) { send(); return .handled }
+                    return .ignored
+                }
+                .opacity(voiceActive ? 0 : 1)
+                .allowsHitTesting(!voiceActive)
+
+            if voiceActive {
+                MacVoiceInPlaceField(
+                    ownerID: voiceOwner,
+                    font: Theme.MacFont.composer,
+                    tint: AgentAura.color(for: store.agent),
+                    onTapToEdit: { composerFocused = true }
+                )
             }
-            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
-            .frame(maxWidth: .infinity, minHeight: 42, alignment: .topLeading)
-            // a click in the card's margin around the text also puts the cursor in the field
-            .background {
-                Color.clear.contentShape(Rectangle())
-                    .onTapGesture { if composerEnabled { composerFocused = true } }
-            }
-            .opacity(composerEnabled ? 1 : 0.5)
+        }
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
+        .frame(maxWidth: .infinity, minHeight: 42, alignment: .topLeading)
+        // a click in the card's margin around the text also puts the cursor in the field
+        .background {
+            Color.clear.contentShape(Rectangle())
+                .onTapGesture { if composerEnabled { composerFocused = true } }
+        }
+        .opacity(composerEnabled ? 1 : 0.5)
     }
 
     private var macComposerBar: some View {
         HStack(spacing: 4) {
             macLeadingButton
+            macShellToggleButton
+            if !store.commands.isEmpty && !isShell && !isBtw { macSlashButton }
             if store.modelOption != nil || store.effortOption != nil { macModelEffortButton }
             macModeMenu
             Spacer(minLength: 6)
-            HStack(spacing: 6) {
-                macQuotaButton
-                macContextIndicator
+            HStack(spacing: 5) {
+                if detailWidth >= 520 {
+                    macQuotaButton
+                    macContextIndicator
+                }
+                if !isShell && !isBtw {
+                    MacVoiceButton(
+                        ownerID: "chat.\(store.sessionId)",
+                        draft: $draft,
+                        enabled: composerEnabled,
+                        onFocus: { composerFocused = true }
+                    )
+                }
                 actionButton
             }
         }
         .padding(.horizontal, 8)
         .frame(minHeight: 36)
         .padding(.bottom, 7)
+    }
+
+    /// Explicit 1-click Shell mode toggle so users never have to guess `!` syntax.
+    private var macShellToggleButton: some View {
+        Button {
+            withAnimation(Motion.quick) {
+                if isShell {
+                    draft.removeFirst()
+                } else {
+                    draft = "!" + draft
+                }
+                composerFocused = true
+            }
+        } label: {
+            Image(systemName: "terminal")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(isShell ? Theme.shell : Theme.textSecondary)
+                .frame(width: 28, height: 28)
+                .background(isShell ? Theme.shell.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .macHover(cornerRadius: 7)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!composerEnabled)
+        .help(Text(isShell ? "Exit shell mode" : "Run a shell command (!)"))
+    }
+
+    /// Explicit 1-click `/` command palette trigger.
+    private var macSlashButton: some View {
+        Button {
+            withAnimation(Motion.quick) {
+                if !draft.hasPrefix("/") { draft = "/" + draft }
+                composerFocused = true
+            }
+        } label: {
+            Image(systemName: "command")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(draft.hasPrefix("/") ? Theme.accent : Theme.textSecondary)
+                .frame(width: 28, height: 28)
+                .background(draft.hasPrefix("/") ? Theme.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .macHover(cornerRadius: 7)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!composerEnabled)
+        .help(Text("Slash commands (/)"))
     }
 
     private func macBarIcon(_ symbol: String, tint: Color) -> some View {
@@ -1201,6 +1493,8 @@ struct ChatView: View {
                 modelOption: store.modelOption,
                 effortOption: store.effortOption,
                 agent: store.agent,
+                orchestratorEnabled: model.agent(store.agent)?.orchestrator,
+                onToggleOrchestrator: { v in model.setOrchestrator(v, agent: store.agent) },
                 onSelectModel: { v in
                     if let opt = store.modelOption { model.setConfig(store, option: opt, value: .string(v)) }
                 },
@@ -1763,6 +2057,11 @@ struct ChatView: View {
 
     /// Stop the running turn and send the draft (plus anything queued) right after it.
     private func interruptAndSend() {
+        #if os(macOS)
+        if MacVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") {
+            MacVoiceInput.shared.stop(skipFinalDecode: true)
+        }
+        #endif
         guard canSend, !isShell, !isBtw else { return }
         clearComposerError()
         let wasAtEnd = pinned && lastExactAtEnd
@@ -1788,6 +2087,11 @@ struct ChatView: View {
 
     /// The draft clears, the message rises into the transcript and the scroll follows it.
     private func send() {
+        #if os(macOS)
+        if MacVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") {
+            MacVoiceInput.shared.stop(skipFinalDecode: true)
+        }
+        #endif
         guard canSend else { return }
         clearComposerError()
         if isBtw {
@@ -1797,6 +2101,21 @@ struct ChatView: View {
             return
         }
         let wasAtEnd = pinned && lastExactAtEnd
+        #if os(macOS)
+        // On macOS, snap the composer height back in one clean frame (no inset-vs-scroll fight) and let
+        // MacTranscriptList's CADisplayLink spring own the entire 120fps glide to the sent message.
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            if isShell {
+                model.runShell(store, command: shellCommand)
+                draft = ""
+            } else {
+                sendDraft(interrupt: false)
+            }
+            pinned = true
+        }
+        #else
         withAnimation(Motion.layout) {
             if isShell {
                 model.runShell(store, command: shellCommand)
@@ -1806,6 +2125,7 @@ struct ChatView: View {
             }
             pinned = true
         }
+        #endif
         if isShell || files.isEmpty { followSend(wasAtEnd: wasAtEnd) }
         sendTick += 1
     }
@@ -1947,6 +2267,8 @@ struct ChatView: View {
                 modelOption: store.modelOption,
                 effortOption: store.effortOption,
                 agent: store.agent,
+                orchestratorEnabled: model.agent(store.agent)?.orchestrator,
+                onToggleOrchestrator: { v in model.setOrchestrator(v, agent: store.agent) },
                 onSelectModel: { v in
                     if let opt = store.modelOption {
                         model.setConfig(store, option: opt, value: .string(v))
@@ -2181,6 +2503,7 @@ struct AnswerView: View {
     private var copyButton: some View {
         Button {
             Platform.copy(item.text)
+            MacToastCenter.shared.show(String(localized: "Copied response"), systemImage: "doc.on.doc")
             copied = true
             Task {
                 try? await Task.sleep(for: .seconds(1.5))

@@ -44,4 +44,33 @@ extension AppModel {
     func backgroundWork<T>(_ body: () async -> T) async -> T {
         await body()
     }
+
+    /// Awaits applying a config option (model / effort) on a newly created session so the first prompt runs with it.
+    func setConfigAsync(_ s: ChatStore, option: ConfigOption, value: JSON) async {
+        s.setLocalConfigValue(option.id, value)
+        var params: [String: JSON] = ["sessionId": .string(s.sessionId), "configId": .string(option.id), "value": value, "agent": .string(s.agent)]
+        if option.type == "boolean" { params["type"] = "boolean" }
+        if let r = try? await link.call("session/set_config_option", .object(params)) {
+            s.setConfigOptions(r["configOptions"])
+        }
+    }
+
+    /// Awaits applying a permission mode on a newly created session before sending the initial prompt.
+    func chooseModeAsync(_ mode: String, for s: ChatStore) async {
+        let turbo = mode == "turbo" && hasTurbo(s.agent)
+        if turbo != s.autoApprove {
+            s.autoApprove = turbo
+            _ = try? await link.call("bridge/setAutoApprove", ["sessionId": .string(s.sessionId), "enabled": .bool(turbo), "agent": .string(s.agent)])
+        }
+        let target = turbo ? "auto" : mode
+        if let opt = s.modeOption {
+            if opt.current.string != target, opt.choices.contains(where: { $0.value == target }) {
+                await setConfigAsync(s, option: opt, value: .string(target))
+            }
+        } else if s.currentMode != target, s.modes.contains(where: { $0.id == target }) {
+            if (try? await link.call("session/set_mode", ["sessionId": .string(s.sessionId), "modeId": .string(target), "agent": .string(s.agent)])) != nil {
+                s.currentMode = target
+            }
+        }
+    }
 }

@@ -710,11 +710,35 @@ final class ChatStore {
     }
     /// optimistic user bubble shown until the bridge echoes the user message
     var pendingEcho: PendingEcho?
-    /// bumps on every change so the chat view can auto-scroll
-    var revision = 0
+    /// bumps on structural transcript changes (entries added/reset, tool status/diff updates) — NOT on text streaming chunks
+    var structureVersion = 0
+    @ObservationIgnored private var cachedDisplayItems: [DisplayItem]?
+    @ObservationIgnored private var cachedDisplayKey: DisplayCacheKey?
+
+    private struct DisplayCacheKey: Equatable {
+        let structureVersion: Int
+        let running: Bool
+        let pendingEchoID: UUID?
+        let expandedGroups: Set<UUID>
+    }
 
     var expandedGroups: Set<UUID> = []
     var expandedSteps: Set<UUID> = []
+    /// Checklists open by default while their turn is live and collapse when it finishes; per-turn toggles override each state.
+    var collapsedLiveChecklists: Set<UUID> = []
+    var expandedDoneChecklists: Set<UUID> = []
+
+    func isChecklistExpanded(groupID: UUID, live: Bool) -> Bool {
+        live ? !collapsedLiveChecklists.contains(groupID) : expandedDoneChecklists.contains(groupID)
+    }
+
+    func toggleChecklist(groupID: UUID, live: Bool) {
+        if live {
+            if !collapsedLiveChecklists.insert(groupID).inserted { collapsedLiveChecklists.remove(groupID) }
+        } else {
+            if !expandedDoneChecklists.insert(groupID).inserted { expandedDoneChecklists.remove(groupID) }
+        }
+    }
     @ObservationIgnored let liveGroupID = UUID()
     @ObservationIgnored var epoch: String?
     @ObservationIgnored var attaching = false
@@ -735,7 +759,24 @@ final class ChatStore {
     init(sessionId: String) { self.sessionId = sessionId }
 
     /// Fold the flat transcript into: user message → activity group → final answer → stats.
+    /// Memoized on structural state so high-frequency text streaming & typing never re-fold the full history.
     func displayItems() -> [DisplayItem] {
+        let key = DisplayCacheKey(
+            structureVersion: structureVersion,
+            running: running,
+            pendingEchoID: pendingEcho?.id,
+            expandedGroups: expandedGroups
+        )
+        if let cached = cachedDisplayItems, cachedDisplayKey == key {
+            return cached
+        }
+        let built = buildDisplayItems()
+        cachedDisplayItems = built
+        cachedDisplayKey = key
+        return built
+    }
+
+    private func buildDisplayItems() -> [DisplayItem] {
         var out: [DisplayItem] = []
         var group: ActivityGroup? = nil
         var answer: MessageItem? = nil
@@ -855,15 +896,33 @@ final class ChatStore {
         for e in events { apply(e["update"] ?? .null) }
         if pendingEcho != nil { withoutAnimation { pendingEcho = nil } }
         adoptedEcho = nil; echoImagesToSkip = 0
-        revision += 1
+        cachedDisplayItems = nil
+        structureVersion += 1
     }
 
     /// `live`: just arrived over the socket (not a reattach catch-up), so a new user message animates in.
     func ingest(seq: Int, update: JSON, live: Bool = false) {
         guard seq > lastSeq else { return }
         lastSeq = seq
-        apply(update, live: live)
-        revision += 1
+        let beforeCount = entries.count
+        let structural = apply(update, live: live)
+        if structural || entries.count != beforeCount {
+            structureVersion += 1
+        }
+    }
+
+    /// Apply a coalesced burst of streaming text updates in a single pass.
+    func ingestBatch(_ batch: [(seq: Int, update: JSON)], live: Bool) {
+        var changedStructure = false
+        let beforeCount = entries.count
+        for item in batch {
+            guard item.seq > lastSeq else { continue }
+            lastSeq = item.seq
+            if apply(item.update, live: live) { changedStructure = true }
+        }
+        if changedStructure || entries.count != beforeCount {
+            structureVersion += 1
+        }
     }
 
     private func withoutAnimation(_ body: () -> Void) {
@@ -884,6 +943,9 @@ final class ChatStore {
     func setConfigOptions(_ j: JSON?) {
         guard let arr = j?.array else { return }
         configOptions = arr.compactMap(ConfigOption.init)
+        #if os(macOS)
+        MacModelCatalog.shared.learn(from: self)
+        #endif
     }
 
     /// available_commands_update's list (also in bridge/attach's result, which outlives the event log's trim).
@@ -905,6 +967,9 @@ final class ChatStore {
             return SessionMode(id: id, name: m["name"]?.string ?? id)
         }
         currentMode = j["currentModeId"]?.string
+        #if os(macOS)
+        MacModelCatalog.shared.learn(from: self)
+        #endif
     }
 
     /// Adds one more block of the same message to `last`; false when the block starts a row of its own.
@@ -942,8 +1007,12 @@ final class ChatStore {
         guard let item = Self.newMessage(role: role, block: block, messageId: messageId) else { return }
         item.synthetic = synthetic
         if echo && live {
+            #if os(macOS)
+            entries.append(.message(item))
+            #else
             // a message nobody here was waiting for (sent at turn end from the queue, or from another device)
             withAnimation(Motion.layout) { entries.append(.message(item)) }
+            #endif
         } else {
             entries.append(.message(item))
         }
@@ -973,43 +1042,59 @@ final class ChatStore {
         else if type == "resource" && FileRef(block: block) == nil { item.text = block["resource"]?["text"]?.string ?? item.text }
         else { _ = Self.merge(block, type: type, into: item, synthetic: synthetic) }
         adoptedEcho = item
+        #if os(macOS)
+        // AppKit's MacTranscriptList glides smoothly to the new live row on display link; avoid a fighting SwiftUI spring.
+        withoutAnimation {
+            pendingEcho = nil
+            entries.append(.message(item))
+        }
+        #else
         // the bubble itself doesn't change; only the turn's live row, now below it, fades in
         withAnimation(Motion.layout) {
             pendingEcho = nil
             entries.append(.message(item))
         }
+        #endif
     }
 
-    func apply(_ u: JSON, live: Bool = false) {
-        if let child = u["_meta"]?["leash"]?["subagent"]?.string { applyChild(child, u, live: live); return }
+    @discardableResult
+    func apply(_ u: JSON, live: Bool = false) -> Bool {
+        if let child = u["_meta"]?["leash"]?["subagent"]?.string { applyChild(child, u, live: live); return true }
         let synthetic = u["_meta"]?["leash"]?["synthetic"]?.bool == true
         switch u["sessionUpdate"]?.string {
         case "subagent_update":
             announce(u, in: nil, live: live)
+            return true
         case "user_message_chunk":
             // The bridge records its own echo of every prompt as synthetic (hub.mjs #echo); only "!" shell entries
             // (synthetic + shell) are not the user's message.
             let shell = u["_meta"]?["leash"]?["shell"]?.bool == true
             appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: synthetic, echo: !shell, live: live)
+            return false
         case "agent_message_chunk":
             appendText(role: .agent, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
+            return false
         case "agent_thought_chunk":
             appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
+            return false
         case "tool_call":
-            guard let id = u["toolCallId"]?.string else { return }
-            if let existing = toolIndex[id] { existing.apply(u); return }
+            guard let id = u["toolCallId"]?.string else { return false }
+            if let existing = toolIndex[id] { existing.apply(u); return true }
             let t = ToolItem(toolCallId: id)
             t.apply(u)
             toolIndex[id] = t
             entries.append(.tool(t))
+            return true
         case "tool_call_update":
-            guard let id = u["toolCallId"]?.string else { return }
+            guard let id = u["toolCallId"]?.string else { return false }
             if let t = toolIndex[id] { t.apply(u) } else {
                 let t = ToolItem(toolCallId: id); t.apply(u); toolIndex[id] = t; entries.append(.tool(t))
             }
+            return true
         case "plan":
             let p = planItem ?? newPlan()
             p.entries = (u["entries"]?.array ?? []).map { PlanEntry(content: $0["content"]?.string ?? "", status: $0["status"]?.string ?? "pending", priority: $0["priority"]?.string ?? "medium") }
+            return true
         case "plan_update":
             let p = planItem ?? newPlan()
             let plan = u["plan"]
@@ -1018,26 +1103,36 @@ final class ChatStore {
             } else {
                 p.entries = (plan?["entries"]?.array ?? []).map { PlanEntry(content: $0["content"]?.string ?? "", status: $0["status"]?.string ?? "pending", priority: $0["priority"]?.string ?? "medium") }
             }
+            return true
         case "plan_removed":
             if let p = planItem { entries.removeAll { if case .plan(let x) = $0 { return x === p }; return false }; planItem = nil }
+            return true
         case "config_option_update":
             setConfigOptions(u["configOptions"])
+            return false
         case "current_mode_update":
             currentMode = u["currentModeId"]?.string
+            return false
         case "session_info_update":
             if let t = u["title"]?.string { title = t }
+            return false
         case "available_commands_update":
             setCommands(u["availableCommands"])
+            return false
         case "usage_update":
             if let used = u["used"]?.int, let size = u["size"]?.int { usage = (used, size) }
+            return false
         case "leash_turn_stats":
             entries.append(.stats(TurnStats(u)))
+            return true
         case "leash_auto_approved":
             if let id = u["toolCallId"]?.string, let t = toolIndex[id] { t.autoApproved = true }
+            return true
         case "notice":
             entries.append(.notice(NoticeItem(update: u)))
+            return true
         default:
-            break
+            return false
         }
     }
 

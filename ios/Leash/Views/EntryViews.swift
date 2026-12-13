@@ -143,6 +143,10 @@ struct UserBubble: View {
     /// Something to draw: tag-only messages (a slash-command caveat, …) render nothing.
     static func hasContent(_ m: MessageItem) -> Bool {
         if !m.images.isEmpty || !m.files.isEmpty { return true }
+        // Fast path for normal user prompts (zero regex work on long messages during send/scroll)
+        if !m.text.contains("<") && !m.text.contains("](file://") {
+            return m.text.contains { !$0.isWhitespace && !$0.isNewline }
+        }
         let linked = FileRef.extractLinks(m.text)
         return !linked.refs.isEmpty || !UserSegment.parse(linked.text).isEmpty
     }
@@ -224,6 +228,7 @@ struct MacPromptCard: View {
     private var copyButton: some View {
         Button {
             Platform.copy(text)
+            MacToastCenter.shared.show(String(localized: "Copied prompt"), systemImage: "doc.on.doc")
             copied = true
             Task {
                 try? await Task.sleep(for: .seconds(1.5))

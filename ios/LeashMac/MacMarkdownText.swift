@@ -9,7 +9,7 @@ import SwiftUI
 /// Used for settled text only (MarkdownReveal): a block still revealing draws through the SwiftUI reveal renderer.
 /// The layout mirrors `MarkdownBlockView`'s Mac branch: same fonts, line spacing, list indents and block gaps.
 struct MacMarkdownText: NSViewRepresentable, Equatable {
-    struct Item: Equatable {
+    struct Item: Equatable, Hashable {
         let block: MarkdownView.Block
         /// Space above this block (MarkdownReveal.gap); ignored for the first item, whose gap sits outside the run.
         let spacingBefore: CGFloat
@@ -49,11 +49,55 @@ struct MacMarkdownText: NSViewRepresentable, Equatable {
         }
     }
 
-    // MARK: attributed text
+    // MARK: attributed text cache
+
+    private final class CacheKey: NSObject {
+        let items: [Item]
+        let size: CGFloat
+        let precomputedHash: Int
+        init(items: [Item], size: CGFloat) {
+            self.items = items
+            self.size = size
+            var h = Hasher()
+            h.combine(items)
+            h.combine(Int((size * 2).rounded()))
+            self.precomputedHash = h.finalize()
+        }
+        override var hash: Int { precomputedHash }
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? CacheKey else { return false }
+            return precomputedHash == other.precomputedHash && size == other.size && items == other.items
+        }
+    }
+
+    private final class CachedAttributed: NSObject {
+        let text: NSAttributedString
+        let trailing: CGFloat
+        init(text: NSAttributedString, trailing: CGFloat) {
+            self.text = text
+            self.trailing = trailing
+        }
+    }
+
+    @MainActor private static let attributedCache: NSCache<CacheKey, CachedAttributed> = {
+        let c = NSCache<CacheKey, CachedAttributed>()
+        c.countLimit = 600
+        return c
+    }()
 
     /// The run as one attributed string (one paragraph per block, a block's own line breaks as line separators) and
     /// the line spacing TextKit adds under its last line, which SwiftUI's `lineSpacing` does not.
     @MainActor static func attributed(_ items: [Item], size: CGFloat) -> (text: NSAttributedString, trailing: CGFloat) {
+        let key = CacheKey(items: items, size: size)
+        if let hit = attributedCache.object(forKey: key) {
+            return (hit.text, hit.trailing)
+        }
+        let built = buildAttributed(items, size: size)
+        attributedCache.setObject(CachedAttributed(text: built.text, trailing: built.trailing), forKey: key)
+        return built
+    }
+
+    @MainActor private static func buildAttributed(_ items: [Item], size: CGFloat) -> (text: NSAttributedString, trailing: CGFloat) {
         let out = NSMutableAttributedString()
         let primary = NSColor(Theme.textPrimary)
         let secondary = NSColor(Theme.textSecondary)
@@ -214,8 +258,24 @@ final class MarkdownTextView: NSTextView {
     /// The run's size at `width` (nil: its widest line), from a measuring stack set up like this view's: measuring
     /// here would re-lay this view out at the probed width while it stays on screen at another.
     func fit(width: CGFloat?) -> CGSize {
-        let key = width ?? -1
+        let key = width.map { ($0 * 2).rounded() / 2 } ?? -1
         if let hit = fits[key] { return hit }
+        if let items = shownItems {
+            let globalKey = MeasureKey(items: items, size: shownSize, width: key)
+            if let cached = Self.globalFitCache.object(forKey: globalKey) {
+                let sz = cached.sizeValue
+                if fits.count > 8 { fits.removeAll() }
+                fits[key] = sz
+                return sz
+            }
+            guard let storage = textStorage else { return .zero }
+            let used = Self.measure(storage, width: width ?? 100_000)
+            let result = CGSize(width: width ?? ceil(used.width), height: max(1, ceil(used.bottom - trailing)))
+            Self.globalFitCache.setObject(NSValue(size: result), forKey: globalKey)
+            if fits.count > 8 { fits.removeAll() }
+            fits[key] = result
+            return result
+        }
         guard let storage = textStorage else { return .zero }
         let used = Self.measure(storage, width: width ?? 100_000)
         let result = CGSize(width: width ?? ceil(used.width), height: max(1, ceil(used.bottom - trailing)))
@@ -223,6 +283,34 @@ final class MarkdownTextView: NSTextView {
         fits[key] = result
         return result
     }
+
+    private final class MeasureKey: NSObject {
+        let items: [MacMarkdownText.Item]
+        let size: CGFloat
+        let width: CGFloat
+        let precomputedHash: Int
+        init(items: [MacMarkdownText.Item], size: CGFloat, width: CGFloat) {
+            self.items = items
+            self.size = size
+            self.width = width
+            var h = Hasher()
+            h.combine(items)
+            h.combine(Int((size * 2).rounded()))
+            h.combine(Int((width * 2).rounded()))
+            self.precomputedHash = h.finalize()
+        }
+        override var hash: Int { precomputedHash }
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? MeasureKey else { return false }
+            return precomputedHash == other.precomputedHash && width == other.width && size == other.size && items == other.items
+        }
+    }
+
+    @MainActor private static let globalFitCache: NSCache<MeasureKey, NSValue> = {
+        let c = NSCache<MeasureKey, NSValue>()
+        c.countLimit = 1200
+        return c
+    }()
 
     private static let measuringStorage = NSTextStorage()
     private static let measuringContainer: NSTextContainer = {

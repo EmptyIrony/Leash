@@ -8,6 +8,9 @@ struct ModelEffortPopover: View {
     let modelOption: ConfigOption?
     let effortOption: ConfigOption?
     var agent: String = "agy"
+    /// Non-nil on agents with a global Orchestrator toggle (Antigravity).
+    var orchestratorEnabled: Bool? = nil
+    var onToggleOrchestrator: ((Bool) -> Void)? = nil
     var onSelectModel: (String) -> Void
     var onSelectEffort: (String) -> Void
 
@@ -24,12 +27,16 @@ struct ModelEffortPopover: View {
         modelOption: ConfigOption?,
         effortOption: ConfigOption?,
         agent: String = "agy",
+        orchestratorEnabled: Bool? = nil,
+        onToggleOrchestrator: ((Bool) -> Void)? = nil,
         onSelectModel: @escaping (String) -> Void,
         onSelectEffort: @escaping (String) -> Void
     ) {
         self.modelOption = modelOption
         self.effortOption = effortOption
         self.agent = agent
+        self.orchestratorEnabled = orchestratorEnabled
+        self.onToggleOrchestrator = onToggleOrchestrator
         self.onSelectModel = onSelectModel
         self.onSelectEffort = onSelectEffort
         _showModels = State(initialValue: effortOption == nil)
@@ -138,6 +145,10 @@ struct ModelEffortPopover: View {
                 .padding(.bottom, 8)
                 Divider().overlay(Theme.hairline)
             }
+            if let orch = orchestratorEnabled {
+                orchestratorRow(orch, option: opt)
+                Divider().overlay(Theme.hairline)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(groups(for: opt), id: \.provider) { g in
@@ -163,12 +174,58 @@ struct ModelEffortPopover: View {
         #endif
     }
 
+    private func orchestratorRow(_ enabled: Bool, option: ConfigOption) -> some View {
+        let fixedEffort = enabled && effortOption == nil && Self.isOrchestratorValue(option.current.string, option: option)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Orchestrator")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Text(fixedEffort ? "Effort is fixed in Orchestrator mode" : (enabled ? "Plan & execute mode" : "Single model · adjustable effort"))
+                    .font(.caption)
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: Binding(
+                get: { enabled },
+                set: { v in
+                    Haptics.selection()
+                    onToggleOrchestrator?(v)
+                }
+            ))
+            .labelsHidden()
+            #if os(macOS)
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            #endif
+            .accessibilityLabel(Text("Orchestrator"))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    static func isOrchestratorChoice(_ c: ConfigChoice) -> Bool {
+        c.value.localizedCaseInsensitiveContains("orchestrator") || c.name.localizedCaseInsensitiveContains("orchestrator")
+    }
+
+    private static func isOrchestratorValue(_ value: String?, option: ConfigOption) -> Bool {
+        if let v = value, v.localizedCaseInsensitiveContains("orchestrator") { return true }
+        return option.choices.first(where: { $0.value == value }).map(Self.isOrchestratorChoice) ?? false
+    }
+
+    private func visibleChoices(for opt: ConfigOption) -> [ConfigChoice] {
+        guard orchestratorEnabled == false else { return opt.choices }
+        let filtered = opt.choices.filter { !Self.isOrchestratorChoice($0) }
+        return filtered.isEmpty ? opt.choices : filtered
+    }
+
     #if os(macOS)
     private static let cardWidth: CGFloat = 320
     private static let listMaxHeight: CGFloat = 480
     /// First-frame guess before the list is measured, so the popover opens near its final size.
     private func estimatedListHeight(_ opt: ConfigOption) -> CGFloat {
-        let rows = opt.choices.reduce(CGFloat(0)) { $0 + ($1.description == nil ? 36 : 52) }
+        let rows = visibleChoices(for: opt).reduce(CGFloat(0)) { $0 + ($1.description == nil ? 36 : 52) }
         return 28 + CGFloat(groups(for: opt).count) * 36 + rows
     }
     #else
@@ -181,7 +238,7 @@ struct ModelEffortPopover: View {
 
     private func groups(for opt: ConfigOption) -> [(provider: Provider, choices: [ConfigChoice])] {
         let order: [Provider] = [.gemini, .anthropic, .openai, .other]
-        let byProvider = Dictionary(grouping: opt.choices) { provider(for: $0) }
+        let byProvider = Dictionary(grouping: visibleChoices(for: opt)) { provider(for: $0) }
         return order.compactMap { p in byProvider[p].map { (p, $0) } }
     }
 
