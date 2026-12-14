@@ -72,7 +72,7 @@ extension MacTranscriptCoordinator {
         let screen = max(scrollView?.contentView.bounds.height ?? 0, 600)
         var total: CGFloat = 0
         var i = ids.count - 1
-        while i >= 0 && (total < screen * 1.5 || ids.count - 1 - i < 8) {
+        while i >= 0 && (total < screen * 1.05 || ids.count - 1 - i < 5) {
             let h: CGFloat
             if prebuild {
                 let cell = (tableView?.makeView(withIdentifier: Self.cellID, owner: nil) as? TranscriptHostCell)
@@ -286,6 +286,9 @@ extension MacTranscriptCoordinator {
         followVelocity = 0
         followLastStamp = 0
         let link = scroll.displayLink(target: self, selector: #selector(followStep(_:)))
+        let screenFPS = Float(scroll.window?.screen?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond ?? 120)
+        let maxFPS = max(screenFPS, 60)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: min(80, maxFPS), maximum: maxFPS, preferred: maxFPS)
         link.add(to: .main, forMode: .common)
         follower = link
     }
@@ -301,7 +304,9 @@ extension MacTranscriptCoordinator {
         // something else moved the clip view (a jump, a clamp after the content shrank): go on from there
         let current = scroll.contentView.bounds.origin.y
         if abs(current - followY) >= 1 { followY = current }
-        let dt = CGFloat(followLastStamp == 0 ? 1.0 / 120 : min(max(link.timestamp - followLastStamp, 1.0 / 240), 1.0 / 30))
+        let fallbackStep = link.targetTimestamp > link.timestamp ? (link.targetTimestamp - link.timestamp) : (1.0 / 120.0)
+        let rawDt = followLastStamp == 0 ? fallbackStep : (link.timestamp - followLastStamp)
+        let dt = CGFloat(min(max(rawDt, 1.0 / 360.0), 1.0 / 30.0))
         followLastStamp = link.timestamp
         let target = endY
         let omega = Self.followOmega

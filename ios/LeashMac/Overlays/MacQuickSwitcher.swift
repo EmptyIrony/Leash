@@ -409,7 +409,7 @@ struct MacQuickSwitcher: View {
                     .strokeBorder(Theme.macCardBorder, lineWidth: 1)
                     .allowsHitTesting(false)
             }
-            .shadow(color: .black.opacity(0.22), radius: 36, y: 18)
+            .macGlassShadow(cornerRadius: 18, color: .black.opacity(0.22), radius: 36, y: 18)
             .padding(.top, 72)
             .frame(maxHeight: .infinity, alignment: .top)
         }

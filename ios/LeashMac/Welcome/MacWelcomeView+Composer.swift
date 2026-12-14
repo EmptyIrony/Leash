@@ -276,7 +276,12 @@ extension MacWelcomeView {
                 shape.strokeBorder(aura.opacity(0.55), lineWidth: 1.4).allowsHitTesting(false)
             }
         }
-        .shadow(color: composerFocused ? aura.opacity(0.12) : .black.opacity(0.06), radius: composerFocused ? 18 : 12, y: 5)
+        .macGlassShadow(
+            cornerRadius: Theme.Radius.composer,
+            color: composerFocused ? aura.opacity(0.12) : .black.opacity(0.06),
+            radius: composerFocused ? 18 : 12,
+            y: 5
+        )
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { handleDrop($0) }
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }

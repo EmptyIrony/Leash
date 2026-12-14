@@ -12,13 +12,52 @@ struct MarkdownStream: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     /// Reveal progress through the whole message, in units (see `MarkdownView.units(_:)`); only read while `revealing`.
     @State private var cursor: Double = 0
+    /// Conservative lower bound guaranteed already passed by the live reveal cursor, so completed prefix blocks
+    /// stay outside the per-frame `Animatable` subtree (O(1) per frame at 120-144Hz instead of O(N) block diffs).
+    @State private var settledCursor: Double = 0
+    @State private var animStart: Double = 0
+    @State private var animTarget: Double = 0
+    @State private var animStartTime: TimeInterval = 0
+    @State private var animDuration: TimeInterval = 0
     @State private var revealing = false
     @State private var settleTask: Task<Void, Never>?
 
     private var canReveal: Bool { live && !reduceMotion && !voiceOver }
 
+    /// Index of the first piece that may still be animating under `cursor`.
+    /// Always keeps at least the trailing piece inside `MarkdownReveal` so its `Animatable` identity persists smoothly.
+    private var activeSplitIndex: Int {
+        guard revealing, pieces.count > 1 else { return 0 }
+        let limit = pieces.count - 1
+        var idx = 0
+        while idx < limit {
+            let p = pieces[idx]
+            if p.start + p.units + StreamReveal.tail <= settledCursor {
+                idx += 1
+            } else {
+                break
+            }
+        }
+        return idx
+    }
+
     var body: some View {
-        MarkdownReveal(pieces: pieces, cursor: cursor, full: !revealing, size: size)
+        Group {
+            if !revealing {
+                MarkdownReveal(pieces: pieces, startIndex: 0, cursor: cursor, full: true, size: size)
+            } else {
+                let split = activeSplitIndex
+                VStack(alignment: .leading, spacing: 0) {
+                    if split > 0 {
+                        MarkdownSettledPrefix(pieces: Array(pieces[0..<split]), size: size)
+                            .equatable()
+                    }
+                    if split < pieces.count {
+                        MarkdownReveal(pieces: pieces, startIndex: split, cursor: cursor, full: false, size: size)
+                    }
+                }
+            }
+        }
             // what is on screen when the view appears (history, replay, a lazy row scrolled back in) shows at once
             .onAppear { if canReveal { seed(total) } }
             .onDisappear { settleTask?.cancel(); settleTask = nil }
@@ -44,8 +83,14 @@ struct MarkdownStream: View {
     /// Starts revealing from what is already shown (never seed and animate in one update: the animation would
     /// start from the unseeded value).
     private func seed(_ total: Double) {
+        let target = total + StreamReveal.tail
         snap {
-            cursor = total + StreamReveal.tail
+            cursor = target
+            settledCursor = target
+            animStart = target
+            animTarget = target
+            animStartTime = ProcessInfo.processInfo.systemUptime
+            animDuration = 0
             revealing = true
         }
     }
@@ -61,18 +106,47 @@ struct MarkdownStream: View {
         let target = total + StreamReveal.tail
         let delta = target - cursor
         guard delta > 0 else { return }   // never backwards: closing "**" shortens the count
+        let now = ProcessInfo.processInfo.systemUptime
         if delta > StreamReveal.snapUnits {
             settleTask?.cancel(); settleTask = nil
-            snap { cursor = target }   // a catch-up burst: show it, don't type it out
+            snap {
+                cursor = target
+                settledCursor = target
+                animStart = target
+                animTarget = target
+                animStartTime = now
+                animDuration = 0
+            }   // a catch-up burst: show it, don't type it out
             return
         }
+        let liveFloor: Double
+        if animDuration > 0 {
+            let progress = min(1.0, max(0.0, (now - animStartTime) / animDuration))
+            liveFloor = animStart + (animTarget - animStart) * progress
+        } else {
+            liveFloor = animTarget
+        }
+        let nextSettled = max(settledCursor, liveFloor - StreamReveal.tail)
         let duration = min(0.35, max(0.10, delta / 120))
+        if nextSettled > settledCursor {
+            snap { settledCursor = nextSettled }
+        }
+        animStart = liveFloor
+        animTarget = target
+        animStartTime = now
+        animDuration = duration
         withAnimation(.linear(duration: duration)) { cursor = target }
         settleTask?.cancel()
         settleTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(duration + 0.15))
             guard !Task.isCancelled, revealing, cursor == target else { return }
-            snap { cursor = target + 0.001 }
+            snap {
+                settledCursor = target
+                animStart = target
+                animTarget = target
+                animDuration = 0
+                cursor = target + 0.001
+            }
         }
     }
 }
@@ -87,10 +161,33 @@ enum StreamReveal {
     static let snapUnits: Double = 1500
 }
 
+/// Non-animatable prefix of already-revealed blocks during a live stream. Skipped completely on every 120-144Hz
+/// cursor frame so long streaming replies never diff completed blocks frame-by-frame.
+private struct MarkdownSettledPrefix: View, Equatable {
+    let pieces: [MarkdownView.Piece]
+    let size: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(pieces.indices, id: \.self) { i in
+                MarkdownBlockView(
+                    block: pieces[i].block,
+                    units: pieces[i].units,
+                    shown: pieces[i].units + StreamReveal.tail,
+                    size: size
+                )
+                .equatable()
+                .padding(.top, i == 0 ? 0 : MarkdownReveal.blockGap(after: pieces[i - 1].block, before: pieces[i].block))
+            }
+        }
+    }
+}
+
 /// The message's blocks, each shown as far as the cursor has reached. Animatable: SwiftUI interpolates `cursor`
-/// frame by frame, and blocks the cursor is not passing through compare equal and are skipped.
+/// frame by frame, and during streaming only the trailing slice starting at `startIndex` lives inside this view.
 struct MarkdownReveal: View, Animatable {
     let pieces: [MarkdownView.Piece]
+    var startIndex: Int = 0
     var cursor: Double
     let full: Bool
     let size: CGFloat
@@ -111,6 +208,14 @@ struct MarkdownReveal: View, Animatable {
         return min(max(cursor - p.start, 0), end)
     }
 
+    static func blockGap(after previous: MarkdownView.Block, before block: MarkdownView.Block) -> CGFloat {
+        #if os(macOS)
+        return gap(after: previous, before: block)
+        #else
+        return iosGap(after: previous, before: block)
+        #endif
+    }
+
     var body: some View {
         #if os(macOS)
         // spacing by what meets: list items group tight, headings get room above and hug what follows
@@ -122,7 +227,7 @@ struct MarkdownReveal: View, Animatable {
                         .padding(.top, segments[s].gap)
                 }
             } else {
-                ForEach(pieces.indices, id: \.self) { i in
+                ForEach(startIndex..<pieces.count, id: \.self) { i in
                     MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
                         .equatable()
                         .padding(.top, i == 0 ? 0 : Self.gap(after: pieces[i - 1].block, before: pieces[i].block))
@@ -138,7 +243,7 @@ struct MarkdownReveal: View, Animatable {
                         .padding(.top, segments[s].gap)
                 }
             } else {
-                ForEach(pieces.indices, id: \.self) { i in
+                ForEach(startIndex..<pieces.count, id: \.self) { i in
                     MarkdownBlockView(block: pieces[i].block, units: pieces[i].units, shown: shown(pieces[i]), size: size)
                         .equatable()
                         .padding(.top, i == 0 ? 0 : Self.iosGap(after: pieces[i - 1].block, before: pieces[i].block))
@@ -320,17 +425,22 @@ struct RevealRenderer: TextRenderer {
                 for (i, slice) in run.enumerated() {
                     let alpha = min(1, max(0, (shown - Double(first + i) * scale) / tail))
                     if alpha <= 0 { continue }
+                    if alpha >= 0.995 {
+                        ctx.draw(slice, options: .disablesSubpixelQuantization)
+                        continue
+                    }
                     var c = ctx
                     c.opacity = alpha
-                    if alpha < 1 {
-                        #if os(iOS)
-                        // Micro-vertical rise avoids 8 offscreen Metal Gaussian blur passes per frame on iPhone GPU
-                        c.translateBy(x: 0, y: CGFloat(1 - alpha) * 1.4)
-                        #else
-                        let radius = slice.typographicBounds.rect.height / 14 * CGFloat(1 - alpha)
+                    #if os(iOS)
+                    // Micro-vertical rise avoids 8 offscreen Metal Gaussian blur passes per frame on iPhone GPU
+                    c.translateBy(x: 0, y: CGFloat(1 - alpha) * 1.4)
+                    #else
+                    let radius = slice.typographicBounds.rect.height / 14 * CGFloat(1 - alpha)
+                    // Keep the full optical Gaussian reveal while skipping imperceptible sub-0.2pt offscreen passes
+                    if radius >= 0.2 {
                         c.addFilter(.blur(radius: radius))
-                        #endif
                     }
+                    #endif
                     c.draw(slice, options: .disablesSubpixelQuantization)
                 }
             }

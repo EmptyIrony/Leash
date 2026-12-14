@@ -65,7 +65,7 @@ struct MacVoiceButton: View {
                                     .controlSize(.mini)
                                     .tint(.white)
                             } else {
-                                MacVoiceMeter(level: voice.audioLevel)
+                                MacVoiceMeter()
                                 Image(systemName: "stop.fill")
                                     .font(.system(size: 9, weight: .bold))
                             }
@@ -113,16 +113,19 @@ private struct VoiceGlassStyle: ViewModifier {
 }
 
 /// Real microphone-reactive 4-bar waveform (moves strictly with real voice amplitude — zero fake idle motion).
+/// Reads `audioLevel` inside this leaf view and uses GPU `scaleEffect` so `MacVoiceButton`'s Liquid Glass never re-layouts.
 private struct MacVoiceMeter: View {
-    let level: CGFloat
     private let weights: [CGFloat] = [0.55, 1.0, 0.78, 0.45]
 
     var body: some View {
+        let level = MacVoiceInput.shared.audioLevel
         HStack(alignment: .center, spacing: 2) {
             ForEach(Array(weights.enumerated()), id: \.offset) { _, w in
+                let targetH = max(3, min(13, 3 + level * 11 * w))
                 Capsule()
                     .fill(.white)
-                    .frame(width: 2, height: max(3, min(13, 3 + level * 11 * w)))
+                    .frame(width: 2, height: 13)
+                    .scaleEffect(y: targetH / 13.0, anchor: .center)
             }
         }
         .frame(height: 13)

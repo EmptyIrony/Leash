@@ -61,12 +61,7 @@ struct MacVoiceInPlaceField: View {
                             .controlSize(.small)
                             .tint(tint)
                     } else {
-                        Circle()
-                            .fill(Theme.danger)
-                            .frame(width: 7, height: 7)
-                            .scaleEffect(0.85 + voice.audioLevel * 0.45)
-                            .shadow(color: Theme.danger.opacity(0.55), radius: 4)
-                            .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: voice.audioLevel)
+                        MacVoiceListeningDot()
                     }
                     Text(
                         voice.isPreparingMicrophone
@@ -128,13 +123,7 @@ struct MacVoiceInPlaceField: View {
 
                         // Soft sound-reactive live caret (hides while waiting for mic or during post-stop crystallize tail)
                         if !voice.isShowingPolishCompletion && !voice.isPreparingMicrophone {
-                            Capsule()
-                                .fill(voice.isFinalizing ? tint : Theme.danger)
-                                .frame(width: 2, height: 16)
-                                .opacity(0.55 + voice.audioLevel * 0.45)
-                                .padding(.leading, 2)
-                                .padding(.top, 2)
-                                .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: voice.audioLevel)
+                            MacVoiceLiveCaret(color: voice.isFinalizing ? tint : Theme.danger)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -174,6 +163,35 @@ struct MacVoiceInPlaceField: View {
             }
             onTapToEdit()
         }
+    }
+}
+
+/// Leaf audio-reactive dot so 60Hz `voice.audioLevel` ticks never re-evaluate the wrap layout or blur glyphs.
+private struct MacVoiceListeningDot: View {
+    var body: some View {
+        let level = MacVoiceInput.shared.audioLevel
+        Circle()
+            .fill(Theme.danger)
+            .frame(width: 7, height: 7)
+            .scaleEffect(0.85 + level * 0.45)
+            .shadow(color: Theme.danger.opacity(0.55), radius: 4)
+            .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: level)
+    }
+}
+
+/// Leaf audio-reactive caret isolated from the per-glyph blur-reveal tree.
+private struct MacVoiceLiveCaret: View {
+    let color: Color
+
+    var body: some View {
+        let level = MacVoiceInput.shared.audioLevel
+        Capsule()
+            .fill(color)
+            .frame(width: 2, height: 16)
+            .opacity(0.55 + level * 0.45)
+            .padding(.leading, 2)
+            .padding(.top, 2)
+            .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: level)
     }
 }
 

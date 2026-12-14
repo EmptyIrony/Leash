@@ -48,21 +48,26 @@ struct MacRootView: View {
             QuotaSheet()
         }
         .overlay {
-            if navigation.showQuickSwitcher {
-                MacQuickSwitcher(
-                    isPresented: $navigation.showQuickSwitcher,
-                    onOpenQuota: { navigation.showQuota = true }
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                .zIndex(50)
+            ZStack {
+                if navigation.showQuickSwitcher {
+                    MacQuickSwitcher(
+                        isPresented: $navigation.showQuickSwitcher,
+                        onOpenQuota: { navigation.showQuota = true }
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                }
             }
+            .animation(Motion.quick, value: navigation.showQuickSwitcher)
+            .zIndex(50)
         }
         .overlay {
             MacToastOverlay()
                 .zIndex(60)
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { sz in
-            navigation.windowSize = sz
+            if abs(navigation.windowSize.width - sz.width) >= 1 || abs(navigation.windowSize.height - sz.height) >= 1 {
+                navigation.windowSize = sz
+            }
         }
         .onChange(of: navigation.showInspector) { _, open in
             // Only auto-collapse the left sidebar when forcing a Right Side inspector on a narrow window.
@@ -71,7 +76,6 @@ struct MacRootView: View {
                 withAnimation(Motion.layout) { columnVisibility = .detailOnly }
             }
         }
-        .animation(Motion.quick, value: navigation.showQuickSwitcher)
         // leaving conversations clears subagent stack (staying inside Team area keeps board + inspector mounted)
         .onChange(of: navigation.selection) { old, new in
             if !(MacNavigation.isTeamArea(old) && MacNavigation.isTeamArea(new)) {

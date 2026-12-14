@@ -39,7 +39,7 @@ struct LiveDots: View {
                 Canvas { ctx, sz in draw(&ctx, size: sz, phase: Shimmer.phase(at: tl.date)) }
             }
             #else
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tl in
+            TimelineView(.animation) { tl in
                 Canvas { ctx, sz in draw(&ctx, size: sz, phase: Shimmer.phase(at: tl.date)) }
             }
             #endif
@@ -97,6 +97,16 @@ struct LiveDots: View {
         return evaluate(geo, phase: t, reduceMotion: reduceMotion)
     }
 
+    /// Fast angle wrap into (-π, π], avoiding per-cell sin/cos/atan2 calls at 120-144Hz.
+    @inline(__always)
+    private static func wrapAngle(_ raw: Double) -> Double {
+        let twoPi = 2.0 * Double.pi
+        var a = raw.truncatingRemainder(dividingBy: twoPi)
+        if a <= -Double.pi { a += twoPi }
+        else if a > Double.pi { a -= twoPi }
+        return a
+    }
+
     private static func evaluate(_ cell: CellGeo, phase t: Double, reduceMotion: Bool) -> (energy: Double, temp: Double) {
         if reduceMotion {
             let breath = 0.5 + 0.5 * sin(2 * .pi * t - .pi / 2)
@@ -106,13 +116,13 @@ struct LiveDots: View {
 
         // 1. Outer orbital comet (clockwise, passes 3 o'clock at t = 0.25 to launch the shimmer)
         let alpha1 = 2 * .pi * t - .pi / 2
-        let signed1 = atan2(sin(alpha1 - cell.angle), cos(alpha1 - cell.angle))
+        let signed1 = wrapAngle(alpha1 - cell.angle)
         let comet1 = signed1 >= 0 ? exp(-signed1 / 1.05) : exp(-pow(signed1 / 0.28, 2))
         let outerEnergy = cell.outerMask * comet1 * 0.94
 
         // 2. Inner counter-rotating harmonic (gentle intelligent interference)
         let alpha2 = -2 * .pi * t + .pi / 4
-        let signed2 = atan2(sin(alpha2 - cell.angle), cos(alpha2 - cell.angle))
+        let signed2 = wrapAngle(alpha2 - cell.angle)
         let comet2 = signed2 >= 0 ? exp(-signed2 / 1.15) : exp(-pow(signed2 / 0.35, 2))
         let innerEnergy = cell.innerMask * comet2 * 0.72
 

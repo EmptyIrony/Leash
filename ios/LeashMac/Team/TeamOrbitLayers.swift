@@ -6,87 +6,73 @@ struct OrbitArcsLayer: View {
     let links: [OrbitLink]
     let animate: Bool
 
+    private struct ResolvedArc: Identifiable {
+        let id: String
+        let index: Int
+        let style: OrbitLink.Style
+        let emphasized: Bool
+        let label: String?
+        let p0: CGPoint
+        let ctrl: CGPoint
+        let p2: CGPoint
+        let apex: CGPoint
+        let arcPath: Path
+        let headPath: Path
+        let fromColor: Color
+        let toColor: Color
+        let baseAlpha: Double
+        let lineWidth: CGFloat
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !animate)) { tl in
-            let phase = animate ? tl.date.timeIntervalSinceReferenceDate : 0
-            GeometryReader { geo in
-                let centers = nodeAnchors(width: geo.size.width, count: members.count)
-                ZStack {
-                    Canvas { ctx, size in
+        GeometryReader { geo in
+            let centers = nodeAnchors(width: geo.size.width, count: members.count)
+            let baseline = baselinePath(centers: centers)
+            let resolved = resolveArcs(centers: centers)
+
+            ZStack {
+                // Only the pure GPU Canvas ticks at full display refresh rate (120/144Hz); static labels stay outside.
+                TimelineView(.animation(paused: !animate)) { tl in
+                    let phase = animate ? tl.date.timeIntervalSinceReferenceDate : 0
+                    Canvas { ctx, _ in
                         guard centers.count >= 2 else { return }
 
                         // 1. Quiet ambient constellation rail connecting all nodes
-                        var baseline = Path()
-                        baseline.move(to: CGPoint(x: centers[0].x, y: 28))
-                        for i in 1..<centers.count {
-                            let a = CGPoint(x: centers[i - 1].x, y: 28)
-                            let b = CGPoint(x: centers[i].x, y: 28)
-                            let mid = CGPoint(x: (a.x + b.x) / 2, y: 18)
-                            baseline.addQuadCurve(to: b, control: mid)
-                        }
                         ctx.stroke(baseline, with: .color(Theme.textTertiary.opacity(0.18)), style: StrokeStyle(lineWidth: 1, dash: [3, 5]))
 
                         // 2. Active & preview relay arcs (zero per-frame blur filters: crisp layered GPU glow strokes)
-                        for (idx, link) in links.enumerated() {
-                            guard let fromIdx = members.firstIndex(where: { $0.id == link.from }),
-                                  let toIdx = members.firstIndex(where: { $0.id == link.to }),
-                                  fromIdx != toIdx else { continue }
-                            let p0 = CGPoint(x: centers[fromIdx].x, y: 26)
-                            let p2 = CGPoint(x: centers[toIdx].x, y: 26)
-                            let span = abs(toIdx - fromIdx)
-                            let lift: CGFloat = span > 1 ? 4 : (idx.isMultiple(of: 2) ? 10 : 15)
-                            let ctrl = CGPoint(x: (p0.x + p2.x) / 2, y: lift)
-
-                            var arc = Path()
-                            arc.move(to: p0)
-                            arc.addQuadCurve(to: p2, control: ctrl)
-
-                            let fromColor = link.style == .approval ? Theme.attention : AgentAura.color(for: link.from)
-                            let toColor = link.style == .approval ? Theme.attention : AgentAura.color(for: link.to)
+                        for item in resolved {
                             let grad = GraphicsContext.Shading.linearGradient(
-                                Gradient(colors: [fromColor, toColor]),
-                                startPoint: p0,
-                                endPoint: p2
+                                Gradient(colors: [item.fromColor, item.toColor]),
+                                startPoint: item.p0,
+                                endPoint: item.p2
                             )
 
-                            let baseAlpha: Double = link.emphasized ? 0.95 : (link.style == .activeRelay ? 0.45 : 0.75)
-                            let lineWidth: CGFloat = link.emphasized ? 2.4 : 1.5
-
                             // Layered soft outer halo without expensive offscreen Gaussian blur passes
-                            ctx.opacity = baseAlpha * 0.14
-                            ctx.stroke(arc, with: grad, style: StrokeStyle(lineWidth: lineWidth + 7, lineCap: .round))
-                            ctx.opacity = baseAlpha * 0.24
-                            ctx.stroke(arc, with: grad, style: StrokeStyle(lineWidth: lineWidth + 3, lineCap: .round))
+                            ctx.opacity = item.baseAlpha * 0.14
+                            ctx.stroke(item.arcPath, with: grad, style: StrokeStyle(lineWidth: item.lineWidth + 7, lineCap: .round))
+                            ctx.opacity = item.baseAlpha * 0.24
+                            ctx.stroke(item.arcPath, with: grad, style: StrokeStyle(lineWidth: item.lineWidth + 3, lineCap: .round))
 
                             // Core arc stroke
-                            ctx.opacity = baseAlpha
-                            switch link.style {
+                            ctx.opacity = item.baseAlpha
+                            switch item.style {
                             case .nextHop:
-                                ctx.stroke(arc, with: grad, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: [6, 5], dashPhase: CGFloat(-phase * 28)))
+                                ctx.stroke(item.arcPath, with: grad, style: StrokeStyle(lineWidth: item.lineWidth, lineCap: .round, dash: [6, 5], dashPhase: CGFloat(-phase * 28)))
                             case .handingOff, .approval, .activeRelay:
-                                ctx.stroke(arc, with: grad, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                                ctx.stroke(item.arcPath, with: grad, style: StrokeStyle(lineWidth: item.lineWidth, lineCap: .round))
                             }
 
                             // Direction arrowhead near target
-                            let arrowT: CGFloat = 0.88
-                            let tip = quadPoint(p0, ctrl, p2, t: arrowT)
-                            let tan = quadTangent(p0, ctrl, p2, t: arrowT)
-                            let angle = atan2(tan.y, tan.x)
-                            var head = Path()
-                            let len: CGFloat = link.emphasized ? 6.5 : 5.0
-                            head.move(to: tip)
-                            head.addLine(to: CGPoint(x: tip.x - len * cos(angle - 0.55), y: tip.y - len * sin(angle - 0.55)))
-                            head.move(to: tip)
-                            head.addLine(to: CGPoint(x: tip.x - len * cos(angle + 0.55), y: tip.y - len * sin(angle + 0.55)))
-                            ctx.stroke(head, with: .color(toColor.opacity(baseAlpha)), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                            ctx.stroke(item.headPath, with: .color(item.toColor.opacity(item.baseAlpha)), style: StrokeStyle(lineWidth: item.lineWidth, lineCap: .round))
 
                             // Flowing energy particle with radial halo (pure GPU, zero blur filter)
-                            if animate && (link.style == .handingOff || link.style == .nextHop || link.style == .approval || link.emphasized) {
-                                let speed = link.style == .handingOff ? 0.72 : 0.42
-                                let t = CGFloat((phase * speed + Double(idx) * 0.31).truncatingRemainder(dividingBy: 1.0))
-                                let pt = quadPoint(p0, ctrl, p2, t: t)
-                                let r: CGFloat = link.emphasized ? 3.5 : 2.6
-                                let particleColor = fromColor.mix(with: toColor, by: Double(t))
+                            if animate && (item.style == .handingOff || item.style == .nextHop || item.style == .approval || item.emphasized) {
+                                let speed = item.style == .handingOff ? 0.72 : 0.42
+                                let t = CGFloat((phase * speed + Double(item.index) * 0.31).truncatingRemainder(dividingBy: 1.0))
+                                let pt = quadPoint(item.p0, item.ctrl, item.p2, t: t)
+                                let r: CGFloat = item.emphasized ? 3.5 : 2.6
+                                let particleColor = item.fromColor.mix(with: item.toColor, by: Double(t))
                                 let haloR = r * 2.8
                                 let haloRect = CGRect(x: pt.x - haloR, y: pt.y - haloR, width: haloR * 2, height: haloR * 2)
                                 ctx.opacity = 1
@@ -104,35 +90,98 @@ struct OrbitArcsLayer: View {
                             ctx.opacity = 1
                         }
                     }
+                }
 
-                    // Apex pills for labeled links (e.g. "Handing Off…", "Approve", "↻ R3")
-                    ForEach(Array(links.enumerated()), id: \.element.id) { idx, link in
-                        if let label = link.label,
-                           let fromIdx = members.firstIndex(where: { $0.id == link.from }),
-                           let toIdx = members.firstIndex(where: { $0.id == link.to }),
-                           fromIdx != toIdx,
-                           centers.indices.contains(fromIdx), centers.indices.contains(toIdx) {
-                            let p0 = CGPoint(x: centers[fromIdx].x, y: 26)
-                            let p2 = CGPoint(x: centers[toIdx].x, y: 26)
-                            let span = abs(toIdx - fromIdx)
-                            let lift: CGFloat = span > 1 ? 4 : (idx.isMultiple(of: 2) ? 10 : 15)
-                            let apex = quadPoint(p0, CGPoint(x: (p0.x + p2.x) / 2, y: lift), p2, t: 0.5)
-                            let tint = link.style == .approval ? Theme.attention : AgentAura.color(for: link.to)
-
-                            Text(verbatim: label)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(tint)
-                                .padding(.horizontal, 7).padding(.vertical, 2)
-                                .background(Theme.bgBase.opacity(0.92), in: Capsule())
-                                .overlay { Capsule().strokeBorder(tint.opacity(0.45)) }
-                                .position(x: apex.x, y: max(10, apex.y - 4))
-                                .allowsHitTesting(false)
-                        }
+                // Apex pills for labeled links (e.g. "Handing Off…", "Approve", "↻ R3")
+                ForEach(resolved) { item in
+                    if let label = item.label {
+                        Text(verbatim: label)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(item.toColor)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Theme.bgBase.opacity(0.92), in: Capsule())
+                            .overlay { Capsule().strokeBorder(item.toColor.opacity(0.45)) }
+                            .position(x: item.apex.x, y: max(10, item.apex.y - 4))
+                            .allowsHitTesting(false)
                     }
                 }
             }
         }
         .allowsHitTesting(false)
+    }
+
+    private func baselinePath(centers: [CGPoint]) -> Path {
+        var baseline = Path()
+        guard centers.count >= 2 else { return baseline }
+        baseline.move(to: CGPoint(x: centers[0].x, y: 28))
+        for i in 1..<centers.count {
+            let a = CGPoint(x: centers[i - 1].x, y: 28)
+            let b = CGPoint(x: centers[i].x, y: 28)
+            let mid = CGPoint(x: (a.x + b.x) / 2, y: 18)
+            baseline.addQuadCurve(to: b, control: mid)
+        }
+        return baseline
+    }
+
+    private func resolveArcs(centers: [CGPoint]) -> [ResolvedArc] {
+        guard centers.count >= 2, !links.isEmpty else { return [] }
+        var memberIndex: [String: Int] = [:]
+        memberIndex.reserveCapacity(members.count)
+        for (i, m) in members.enumerated() { memberIndex[m.id] = i }
+
+        var out: [ResolvedArc] = []
+        out.reserveCapacity(links.count)
+        for (idx, link) in links.enumerated() {
+            guard let fromIdx = memberIndex[link.from],
+                  let toIdx = memberIndex[link.to],
+                  fromIdx != toIdx,
+                  centers.indices.contains(fromIdx),
+                  centers.indices.contains(toIdx) else { continue }
+            let p0 = CGPoint(x: centers[fromIdx].x, y: 26)
+            let p2 = CGPoint(x: centers[toIdx].x, y: 26)
+            let span = abs(toIdx - fromIdx)
+            let lift: CGFloat = span > 1 ? 4 : (idx.isMultiple(of: 2) ? 10 : 15)
+            let ctrl = CGPoint(x: (p0.x + p2.x) / 2, y: lift)
+
+            var arc = Path()
+            arc.move(to: p0)
+            arc.addQuadCurve(to: p2, control: ctrl)
+
+            let arrowT: CGFloat = 0.88
+            let tip = quadPoint(p0, ctrl, p2, t: arrowT)
+            let tan = quadTangent(p0, ctrl, p2, t: arrowT)
+            let angle = atan2(tan.y, tan.x)
+            var head = Path()
+            let len: CGFloat = link.emphasized ? 6.5 : 5.0
+            head.move(to: tip)
+            head.addLine(to: CGPoint(x: tip.x - len * cos(angle - 0.55), y: tip.y - len * sin(angle - 0.55)))
+            head.move(to: tip)
+            head.addLine(to: CGPoint(x: tip.x - len * cos(angle + 0.55), y: tip.y - len * sin(angle + 0.55)))
+
+            let fromColor = link.style == .approval ? Theme.attention : AgentAura.color(for: link.from)
+            let toColor = link.style == .approval ? Theme.attention : AgentAura.color(for: link.to)
+            let baseAlpha: Double = link.emphasized ? 0.95 : (link.style == .activeRelay ? 0.45 : 0.75)
+            let lineWidth: CGFloat = link.emphasized ? 2.4 : 1.5
+
+            out.append(ResolvedArc(
+                id: link.id,
+                index: idx,
+                style: link.style,
+                emphasized: link.emphasized,
+                label: link.label,
+                p0: p0,
+                ctrl: ctrl,
+                p2: p2,
+                apex: quadPoint(p0, ctrl, p2, t: 0.5),
+                arcPath: arc,
+                headPath: head,
+                fromColor: fromColor,
+                toColor: toColor,
+                baseAlpha: baseAlpha,
+                lineWidth: lineWidth
+            ))
+        }
+        return out
     }
 
     private func nodeAnchors(width: CGFloat, count: Int) -> [CGPoint] {

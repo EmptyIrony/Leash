@@ -245,7 +245,7 @@ extension AppModel {
         #if os(iOS)
         let delayMs = IOSPowerPolicy.shared.streamFlushIntervalMs
         #else
-        let delayMs = 16
+        let delayMs = 8
         #endif
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
             self?.flushAllBufferedChunks()

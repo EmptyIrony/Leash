@@ -275,6 +275,10 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     /// (an inset change scrolling it), index past the end of the host's rows.
     func update(ids new: [AnyHashable], content rows: @escaping (Int) -> AnyView, contentVersion: Int = 0) {
         guard let table = tableView else { ids = new; content = rows; return }
+        if contentVersion != 0 && lastContentVersion == contentVersion && new.count == ids.count && new.last == ids.last {
+            content = rows
+            return
+        }
         if new == ids {
             content = rows
             if contentVersion == 0 || lastContentVersion != contentVersion {

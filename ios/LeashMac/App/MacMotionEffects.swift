@@ -189,3 +189,49 @@ struct MacKeycap: View {
             }
     }
 }
+
+/// Hardware-friendly exterior drop shadow for Liquid Glass cards.
+/// Decouples shadow rendering from dynamic inner content (text cursors, list rows, typing) so CoreAnimation never
+/// re-rasterizes the entire glass subtree's alpha channel on every frame, while keeping glass refraction clear.
+struct MacGlassShadowBackdrop: View, Equatable {
+    let cornerRadius: CGFloat
+    let color: Color
+    let radius: CGFloat
+    let y: CGFloat
+
+    private var pad: CGFloat { ceil(radius * 3) + ceil(abs(y)) + 2 }
+
+    var body: some View {
+        let inset = pad
+        Canvas { ctx, size in
+            let cardRect = CGRect(
+                x: inset,
+                y: inset,
+                width: size.width - inset * 2,
+                height: size.height - inset * 2
+            )
+            guard cardRect.width > 0, cardRect.height > 0 else { return }
+            let cardPath = Path(roundedRect: cardRect, cornerRadius: cornerRadius, style: .continuous)
+            var exterior = Path()
+            exterior.addRect(CGRect(origin: .zero, size: size))
+            exterior.addPath(cardPath)
+            ctx.clip(to: exterior, style: FillStyle(eoFill: true))
+            ctx.drawLayer { layer in
+                layer.addFilter(.shadow(color: color, radius: radius, x: 0, y: y, options: .shadowOnly))
+                layer.fill(cardPath, with: .color(.black))
+            }
+        }
+        .padding(-inset)
+        .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    /// Renders a soft exterior drop shadow behind a Liquid Glass surface without rasterizing its dynamic contents.
+    func macGlassShadow(cornerRadius: CGFloat, color: Color, radius: CGFloat, y: CGFloat = 0) -> some View {
+        background {
+            MacGlassShadowBackdrop(cornerRadius: cornerRadius, color: color, radius: radius, y: y)
+                .equatable()
+        }
+    }
+}

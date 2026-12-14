@@ -97,7 +97,12 @@ extension ChatView {
                     .allowsHitTesting(false)
             }
         }
-        .shadow(color: composerFocused ? AgentAura.color(for: store.agent).opacity(0.14) : .black.opacity(0.06), radius: composerFocused ? 18 : 10, y: 4)
+        .macGlassShadow(
+            cornerRadius: Theme.Radius.composer,
+            color: composerFocused ? AgentAura.color(for: store.agent).opacity(0.14) : .black.opacity(0.06),
+            radius: composerFocused ? 18 : 10,
+            y: 4
+        )
         .animation(Motion.quick, value: isShell)
         .animation(Motion.quick, value: isBtw)
         .animation(Motion.quick, value: pickedCommand?.name)

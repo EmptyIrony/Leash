@@ -135,31 +135,23 @@ struct Shimmer: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
-    private var gradient: LinearGradient {
+    private var stops: [Gradient.Stop] {
         if scheme == .dark {
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: Theme.accent.opacity(0.42), location: 0.26),
-                    .init(color: Color(paletteHex: 0xF0FBFF, opacity: 0.98), location: 0.50),
-                    .init(color: Theme.running.opacity(0.62), location: 0.74),
-                    .init(color: .clear, location: 1.0),
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
+            [
+                .init(color: .clear, location: 0.0),
+                .init(color: Theme.accent.opacity(0.42), location: 0.26),
+                .init(color: Color(paletteHex: 0xF0FBFF, opacity: 0.98), location: 0.50),
+                .init(color: Theme.running.opacity(0.62), location: 0.74),
+                .init(color: .clear, location: 1.0),
+            ]
         } else {
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: Theme.accent.opacity(0.45), location: 0.24),
-                    .init(color: Color(paletteHex: 0x0EA5C6, opacity: 0.96), location: 0.50),
-                    .init(color: Theme.accent.opacity(0.50), location: 0.76),
-                    .init(color: .clear, location: 1.0),
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
+            [
+                .init(color: .clear, location: 0.0),
+                .init(color: Theme.accent.opacity(0.45), location: 0.24),
+                .init(color: Color(paletteHex: 0x0EA5C6, opacity: 0.96), location: 0.50),
+                .init(color: Theme.accent.opacity(0.50), location: 0.76),
+                .init(color: .clear, location: 1.0),
+            ]
         }
     }
 
@@ -191,12 +183,22 @@ struct Shimmer: ViewModifier {
         }
     }
 
+    /// Pure GPU Canvas sweep: zero per-frame GeometryReader or SwiftUI layout diff at 120-144Hz.
     private func sweepLayer(phase: Double) -> some View {
-        GeometryReader { g in
-            let band = Shimmer.band(span: leadingInset + g.size.width, phase: phase)
-            gradient
-                .frame(width: band.width)
-                .offset(x: band.lead - leadingInset)
+        let gradientStops = stops
+        return Canvas { ctx, size in
+            guard phase > Self.sweepStart && phase < Self.sweepEnd, size.width > 0, size.height > 0 else { return }
+            let band = Shimmer.band(span: leadingInset + size.width, phase: phase)
+            let x0 = band.lead - leadingInset
+            let rect = CGRect(x: x0, y: 0, width: band.width, height: size.height)
+            ctx.fill(
+                Path(rect),
+                with: .linearGradient(
+                    Gradient(stops: gradientStops),
+                    startPoint: CGPoint(x: x0, y: 0),
+                    endPoint: CGPoint(x: x0 + band.width, y: 0)
+                )
+            )
         }
     }
 }

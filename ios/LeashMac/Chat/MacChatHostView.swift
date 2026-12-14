@@ -99,7 +99,12 @@ struct MacChatHostView: View {
                     inspectorView(isBottom: true)
                         .frame(maxWidth: .infinity)
                         .frame(height: bottomH)
-                        .shadow(color: .black.opacity(0.08), radius: 14, y: -4)
+                        .background {
+                            Rectangle()
+                                .fill(Theme.macCanvas)
+                                .shadow(color: .black.opacity(0.08), radius: 14, y: -4)
+                                .allowsHitTesting(false)
+                        }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
