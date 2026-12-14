@@ -81,6 +81,7 @@ final class BackgroundKeepAlive {
         )
         request.strategy = .queue
 
+        #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
             DispatchQueue.global(qos: .userInitiated).async {
                 BGTaskScheduler.shared.submitTaskRequest(request) { error in
@@ -89,12 +90,13 @@ final class BackgroundKeepAlive {
                     }
                 }
             }
-        } else {
-            do {
-                try BGTaskScheduler.shared.submit(request)
-            } catch {
-                handleSubmissionResult(id: id, error: error)
-            }
+            return
+        }
+        #endif
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            handleSubmissionResult(id: id, error: error)
         }
     }
 
