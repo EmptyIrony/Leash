@@ -91,7 +91,7 @@ fn time_parse_matches_date_parse() {
 }
 
 #[test]
-fn btw_fork_cleanup_finds_the_data_dir_and_removes_only_that_conversation() {
+fn btw_fork_cleanup_uses_official_agy_conversations_clean_cli() {
     let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let posix = Platform::Posix;
     assert_eq!(resolve_agy_data_dir(&a(&["acp"]), "/home/u", None, posix), "/home/u/.gemini/antigravity-cli");
@@ -101,44 +101,27 @@ fn btw_fork_cleanup_finds_the_data_dir_and_removes_only_that_conversation() {
     assert_eq!(resolve_agy_data_dir(&a(&["acp"]), "/home/u", Some("/explicit/dir"), posix), "/explicit/dir");
     assert_eq!(resolve_agy_data_dir(&a(&["acp"]), "C:\\Users\\me", None, Platform::Win32), "C:\\Users\\me\\.gemini\\antigravity-cli");
 
-    let p = Platform::current();
-    let dir = std::env::temp_dir().join(format!("agr-agy-clean-{}", crate::crypto::random_hex(6))).to_string_lossy().into_owned();
-    let (keep, drop) = ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222");
-    let f = |parts: &[&str]| { let mut v = vec![dir.as_str()]; v.extend(parts); platform::join(p, &v) };
-    for sub in ["conversations", "presence"] { std::fs::create_dir_all(f(&[sub])).unwrap(); }
-    for id in [keep, drop] {
-        std::fs::write(f(&["conversations", &format!("{id}.db")]), "db").unwrap();
-        std::fs::write(f(&["conversations", &format!("{id}.db-wal")]), "wal").unwrap();
-        std::fs::write(f(&["presence", &format!("{id}.lock")]), "lock").unwrap();
-        std::fs::create_dir_all(f(&["brain", id])).unwrap();
-        std::fs::write(f(&["brain", id, "note.md"]), "hi").unwrap();
-    }
-    std::fs::write(f(&["conversation_summaries.db"]), "").unwrap();
-    let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+    assert!(uses_default_agy_data_dir(&a(&["acp"]), "/home/u", None, posix));
+    assert!(uses_default_agy_data_dir(&a(&["acp", "--app-data-dir", "antigravity-cli"]), "/home/u", None, posix));
+    assert!(!uses_default_agy_data_dir(&a(&["acp", "--app-data-dir", "antigravity"]), "/home/u", None, posix));
+    assert!(!uses_default_agy_data_dir(&a(&["acp"]), "/home/u", Some("/explicit/dir"), posix));
+    assert!(uses_default_agy_data_dir(&a(&["acp"]), "C:\\Users\\me", None, Platform::Win32));
+
+    let calls = Arc::new(Mutex::new(Vec::<(String, Vec<String>)>::new()));
     let c2 = calls.clone();
-    let run: RunFn = Arc::new(move |cmd: &str, args: &[String], _: &[i32], _| { c2.lock().unwrap().push(format!("{} {}", cmd, args[1])); Ok(String::new()) });
-    // the row: Node's SQLite when it works, else the sqlite3 command
-    let forgot = Arc::new(Mutex::new(Vec::<String>::new()));
-    let f2 = forgot.clone();
-    let forget: ForgetRowFn = Arc::new(move |_: &str, id: &str| { f2.lock().unwrap().push(id.into()); Ok(()) });
-    delete_agy_conversation(&dir, drop, p, Some(&forget), &run);
-    assert_eq!(*forgot.lock().unwrap(), [drop]);
-    assert!(calls.lock().unwrap().is_empty());
-    for gone in [f(&["conversations", &format!("{drop}.db")]), f(&["conversations", &format!("{drop}.db-wal")]), f(&["presence", &format!("{drop}.lock")]), f(&["brain", drop])] {
-        assert!(!std::path::Path::new(&gone).exists(), "{gone}");
-    }
-    assert!(std::path::Path::new(&f(&["conversations", &format!("{keep}.db")])).exists());
-    assert!(std::path::Path::new(&f(&["brain", keep, "note.md"])).exists());
-    let broken: ForgetRowFn = Arc::new(|_: &str, _: &str| Err("no node:sqlite".into()));
-    delete_agy_conversation(&dir, keep, p, Some(&broken), &run);
-    assert_eq!(*calls.lock().unwrap(), [format!("sqlite3 PRAGMA busy_timeout=3000; DELETE FROM conversation_summaries WHERE conversation_id = '{keep}';")]);
-    // an id that could reach outside the data dir is left alone
-    std::fs::create_dir_all(f(&["brain", "x"])).unwrap();
-    delete_agy_conversation(&dir, "../brain/x", p, None, &run);
-    delete_agy_conversation(&dir, "-x", p, None, &run);
-    assert!(std::path::Path::new(&f(&["brain", "x"])).exists());
+    let run: RunFn = Arc::new(move |cmd: &str, args: &[String], _: &[i32], _| {
+        c2.lock().unwrap().push((cmd.into(), args.to_vec()));
+        Ok(String::new())
+    });
+    let drop_id = "22222222-2222-2222-2222-222222222222";
+    clean_agy_conversation("/usr/local/bin/agy", drop_id, &run).unwrap();
+    assert_eq!(*calls.lock().unwrap(), [("/usr/local/bin/agy".into(), a(&["conversations", "clean", "--yes", drop_id]))]);
+
+    // unsafe ids or empty command are rejected without spawning anything
+    assert!(clean_agy_conversation("/usr/local/bin/agy", "../brain/x", &run).is_err());
+    assert!(clean_agy_conversation("/usr/local/bin/agy", "-x", &run).is_err());
+    assert!(clean_agy_conversation("", drop_id, &run).is_err());
     assert_eq!(calls.lock().unwrap().len(), 1);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -30,10 +30,9 @@ pub type ReadDbFn = Arc<dyn Fn(&str) -> Result<HashMap<String, Row>, String> + S
 
 pub fn run_cmd() -> RunFn {
     Arc::new(|cmd: &str, args: &[String], ok: &[i32], timeout_ms: u64| {
-        let mut c = std::process::Command::new(cmd);
-        #[cfg(windows)]
-        { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }
-        c.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        let spec = platform::spawn_spec(cmd, args, Platform::current(), &platform::process_env())?;
+        let mut c = platform::command_for(&spec);
+        c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         let child = c.spawn().map_err(|e| format!("{} failed: {}", cmd, crate::acp::io_code(&e)))?;
         let pid = child.id();
         let timer = rt::set_timeout(timeout_ms, move || platform::kill_pid_tree(pid, false));
@@ -278,31 +277,18 @@ pub fn resolve_agy_data_dir(args: &[String], home: &str, explicit: Option<&str>,
     platform::join(p, &[&base, &app])
 }
 
-/// Deletes a conversation's row from conversation_summaries.db: (db, id).
-pub type ForgetRowFn = Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
+/// Whether `agy acp` uses the CLI's own default data dir (~/.gemini/antigravity-cli), which `agy conversations clean`
+/// targets (that subcommand does not take --app-data-dir).
+pub fn uses_default_agy_data_dir(args: &[String], home: &str, explicit: Option<&str>, p: Platform) -> bool {
+    let actual = resolve_agy_data_dir(args, home, explicit, p);
+    let default = platform::join(p, &[home, ".gemini", "antigravity-cli"]);
+    platform::is_same_path(&actual, &default, p)
+}
 
-/// Remove a closed /btw fork from agy's data dir (its files and its conversation_summaries.db row), so side questions
-/// don't pile up in the desktop app's or the CLI's history. The row goes through `forget_row` (Node's SQLite) when
-/// given and it works, else the sqlite3 command. Nothing here fails the side question.
-pub fn delete_agy_conversation(data_dir: &str, sid: &str, p: Platform, forget_row: Option<&ForgetRowFn>, run: &RunFn) {
+/// Remove a closed /btw fork via the official `agy conversations clean --yes <id>` CLI subcommand.
+pub fn clean_agy_conversation(agent_command: &str, sid: &str, run: &RunFn) -> Result<(), String> {
     let ok_id = sid.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) && sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    if data_dir.is_empty() || !ok_id { return; }
-    let conv = platform::join(p, &[data_dir, "conversations"]);
-    let paths = [
-        platform::join(p, &[&conv, &format!("{}.db", sid)]),
-        platform::join(p, &[&conv, &format!("{}.db-wal", sid)]),
-        platform::join(p, &[&conv, &format!("{}.db-shm", sid)]),
-        platform::join(p, &[&conv, &format!("{}.pb", sid)]),
-        platform::join(p, &[data_dir, "annotations", &format!("{}.pbtxt", sid)]),
-        platform::join(p, &[data_dir, "presence", &format!("{}.lock", sid)]),
-        platform::join(p, &[data_dir, "brain", sid]),
-    ];
-    for f in &paths {
-        let _ = match std::fs::symlink_metadata(f) { Ok(m) if m.is_dir() => std::fs::remove_dir_all(f), Ok(_) => std::fs::remove_file(f), Err(_) => Ok(()) };
-    }
-    let db = platform::join(p, &[data_dir, "conversation_summaries.db"]);
-    if !std::path::Path::new(&db).exists() { return; }
-    if let Some(f) = forget_row { if f(&db, sid).is_ok() { return; } }
-    let sql = format!("PRAGMA busy_timeout=3000; DELETE FROM conversation_summaries WHERE conversation_id = '{}';", sid);
-    let _ = run("sqlite3", &[db, sql], &[], 5000);
+    if agent_command.is_empty() || !ok_id { return Err("invalid conversation id".into()); }
+    let args = vec!["conversations".into(), "clean".into(), "--yes".into(), sid.into()];
+    run(agent_command, &args, &[], 15_000).map(|_| ())
 }

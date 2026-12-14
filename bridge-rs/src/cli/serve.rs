@@ -110,13 +110,12 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             Some(crate::agylock::subagent_status_fn(agy_dir.clone().unwrap(), d.platform(), read_db, crate::agylock::run_cmd()))
         } else { None }
     } else { None };
-    // agy keeps every conversation, /btw forks too: they are deleted from its data dir once answered
-    let cleanup_fork: Option<crate::hub::CleanupForkFn> = is_agy.then(|| {
-        let dir = agy_dir.unwrap();
-        let forget = s.sidecar.as_ref().filter(|_| d.node_sqlite).map(|sc| sc.forget_fn());
+    // agy keeps every conversation, /btw forks too: remove them via the official `agy conversations clean` CLI when
+    // using the default CLI data dir (the subcommand does not take --app-data-dir); otherwise the hub persists them as hidden.
+    let cleanup_fork: Option<crate::hub::CleanupForkFn> = (is_agy && crate::agylock::uses_default_agy_data_dir(&args, &home, a.get("dataDir").as_str(), d.platform())).then(|| {
+        let cmd = command.clone();
         let run = crate::agylock::run_cmd();
-        let p = d.platform();
-        Arc::new(move |id: &str| { crate::agylock::delete_agy_conversation(&dir, id, p, forget.as_ref(), &run); Ok(()) }) as crate::hub::CleanupForkFn
+        Arc::new(move |id: &str| crate::agylock::clean_agy_conversation(&cmd, id, &run)) as crate::hub::CleanupForkFn
     });
     let (entry, d2) = (p.entry.clone(), d.clone());
     let default_mode = if a.has("defaultMode") { a.get("defaultMode").as_str().map(String::from) } else if is_agy { Some("auto".into()) } else { None };

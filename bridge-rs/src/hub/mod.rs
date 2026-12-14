@@ -273,6 +273,25 @@ impl Core {
     pub(crate) fn interrupted_file(&self) -> Option<String> {
         self.state_dir.as_ref().map(|d| platform::join(platform::Platform::current(), &[d, &format!("interrupted-{}.json", self.id)]))
     }
+    pub(crate) fn hidden_file(&self) -> Option<String> {
+        self.state_dir.as_ref().map(|d| platform::join(platform::Platform::current(), &[d, &format!("hidden-{}.json", self.id)]))
+    }
+    /// Remember an uncleaned /btw fork ID under `~/.leash/` so it stays out of Leash's session list across restarts.
+    pub(crate) fn persist_hidden_session(&self, sid: &str) {
+        let Some(path) = self.hidden_file() else { return };
+        let mut ids: Vec<String> = std::fs::read_to_string(&path).ok()
+            .and_then(|raw| crate::json::parse(&raw).ok())
+            .map(|v| v.items().iter().filter_map(|x| x.as_str().filter(|s| !s.is_empty()).map(String::from)).collect())
+            .unwrap_or_default();
+        ids.retain(|x| x != sid);
+        ids.push(sid.to_string());
+        if ids.len() > 500 { ids.drain(..ids.len() - 500); }
+        if let Some(dir) = std::path::Path::new(&path).parent() { let _ = std::fs::create_dir_all(dir); }
+        let arr = Value::Array(ids.into_iter().map(Value::from).collect());
+        if let Err(e) = crate::config::write_private(&path, &arr.to_json()) {
+            self.log(format!("failed to persist hidden session {}: {}", sid, e));
+        }
+    }
 }
 
 fn load_interrupted_ids(state_dir: Option<&str>, id: &str) -> HashSet<String> {
@@ -280,6 +299,13 @@ fn load_interrupted_ids(state_dir: Option<&str>, id: &str) -> HashSet<String> {
     let path = platform::join(platform::Platform::current(), &[dir, &format!("interrupted-{}.json", id)]);
     let Ok(raw) = std::fs::read_to_string(&path) else { return HashSet::new() };
     let _ = std::fs::remove_file(&path);
+    crate::json::parse(&raw).ok().map(|v| v.items().iter().filter_map(|x| x.as_str().filter(|s| !s.is_empty()).map(String::from)).collect()).unwrap_or_default()
+}
+
+fn load_hidden_ids(state_dir: Option<&str>, id: &str) -> HashSet<String> {
+    let Some(dir) = state_dir else { return HashSet::new() };
+    let path = platform::join(platform::Platform::current(), &[dir, &format!("hidden-{}.json", id)]);
+    let Ok(raw) = std::fs::read_to_string(&path) else { return HashSet::new() };
     crate::json::parse(&raw).ok().map(|v| v.items().iter().filter_map(|x| x.as_str().filter(|s| !s.is_empty()).map(String::from)).collect()).unwrap_or_default()
 }
 
@@ -296,6 +322,7 @@ impl Hub {
             None => Arc::new(NoPhone),
         };
         let interrupted_on_restart = load_interrupted_ids(o.state_dir.as_deref(), &id);
+        let hidden_sessions = load_hidden_ids(o.state_dir.as_deref(), &id);
         let state_dir = o.state_dir.clone();
         let idle_close_ms = o.idle_close_ms;
         let lock_sweep_ms = o.lock_sweep_ms;
@@ -326,7 +353,7 @@ impl Hub {
                     pending: OMap::default(), next_key: 1, known_cwds: OMap::default(), children: OMap::default(),
                     synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
-                    btw_forks: HashMap::new(), hidden_sessions: HashSet::new(), interrupted_on_restart,
+                    btw_forks: HashMap::new(), hidden_sessions, interrupted_on_restart,
                     orchestrator: o.orchestrator, last_standalone_model: None,
                 }),
                 listeners: Mutex::new(Vec::new()),

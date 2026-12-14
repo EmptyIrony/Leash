@@ -178,9 +178,14 @@ impl Hub {
         };
         if asked.is_err() && same { let _ = agent.notify("session/cancel", obj! { "sessionId" => fork_id.as_str() }); }
         if close { let _ = agent.call("session/close", obj! { "sessionId" => fork_id.as_str() }, 10000); }
-        if let Some(f) = &self.cleanup_fork {
-            if let Err(e) = f(&fork_id) { self.log(format!("btw fork cleanup failed for {}: {}", fork_id, e)); }
-        }
+        let cleaned = match &self.cleanup_fork {
+            Some(f) => match f(&fork_id) {
+                Ok(()) => true,
+                Err(e) => { self.log(format!("btw fork cleanup failed for {}: {}", fork_id, e)); false }
+            },
+            None => false,
+        };
+        if !cleaned { self.persist_hidden_session(&fork_id); }
         asked?;
         Ok(obj! { "text" => js_trim(&text), "durationMs" => (rt::now_ms() - started) as f64, "model" => model })
     }

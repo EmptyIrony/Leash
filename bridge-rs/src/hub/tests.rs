@@ -239,12 +239,35 @@ fn btw_over_a_session_fork_answers_mid_turn_refuses_requests_cleans_up_and_hides
     let off = Hub::new(HubOptions {
         id: "agy".into(), agent_command: node(), agent_args: vec![mock()], btw: Some(false),
         agent_env: { let mut e = platform::process_env(); e.insert("MOCK_FORK".into(), "1".into()); e },
-        log: Arc::new(|_| {}), home, locks: Locks::Off, idle_close_ms: 0, ..Default::default()
+        log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0, ..Default::default()
     });
     off.start_agent();
     assert!(!off.agent_summary().get("btw").truthy());
     assert!(off.btw(&obj! { "sessionId" => "s1", "question" => "hi" }).unwrap_err().message.contains("side questions"));
     off.stop();
+
+    // when a fork is not cleaned up (e.g. shared desktop data dir), its id is persisted as hidden across restarts
+    let state_dir = std::env::temp_dir().join(format!("leash-hidden-{}", crate::crypto::random_hex(6))).to_string_lossy().into_owned();
+    let h_keep = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
+        agent_env: { let mut e = platform::process_env(); e.insert("MOCK_FORK".into(), "1".into()); e },
+        log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0,
+        state_dir: Some(state_dir.clone()), ..Default::default()
+    });
+    h_keep.start_agent();
+    let sid2 = h_keep.handle_call(None, "session/new", obj! { "cwd" => home.as_str() }).unwrap().get("sessionId").to_js_string();
+    let r2 = h_keep.handle_call(None, "bridge/btw", obj! { "sessionId" => sid2.as_str(), "question" => "ping" }).unwrap();
+    let kept_fork = crate::json::parse(r2.get("text").str_or_empty()).unwrap().get("forkId").to_js_string();
+    h_keep.stop();
+
+    let h_restarted = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
+        agent_env: platform::process_env(), log: Arc::new(|_| {}), home, locks: Locks::Off, idle_close_ms: 0,
+        state_dir: Some(state_dir.clone()), ..Default::default()
+    });
+    assert!(h_restarted.lock().hidden_sessions.contains(&kept_fork), "persisted hidden fork is reloaded");
+    h_restarted.stop();
+    let _ = std::fs::remove_dir_all(&state_dir);
 }
 
 #[test]
