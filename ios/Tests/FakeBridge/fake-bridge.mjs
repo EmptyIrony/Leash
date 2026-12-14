@@ -189,7 +189,6 @@ function readyPayload() {
         steering: true,
         turbo: true,
         btw: true,
-        cliList: false,
         phoneUse: false,
       },
       {
@@ -201,7 +200,6 @@ function readyPayload() {
         steering: true,
         turbo: false,
         btw: true,
-        cliList: true,
         phoneUse: false,
       },
     ],
@@ -245,9 +243,6 @@ async function handleCall(client, state, id, method, params) {
     case 'bridge/detach':
     case 'bridge/noticed':
       return ok({ ok: true });
-
-    case 'bridge/cliVisibility':
-      return ok({ visible: false });
 
     case 'session/cancel':
       return ok({ ok: true });

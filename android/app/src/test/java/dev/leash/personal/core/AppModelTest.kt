@@ -70,7 +70,7 @@ class AppModelTest {
             jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "home" to "/Users/me", "turbo" to true,
                 "info" to jsonObj("agentInfo" to jsonObj("title" to "Antigravity CLI"), "agentCapabilities" to jsonObj("promptCapabilities" to jsonObj("image" to true))),
                 "quota" to jsonObj("pools" to listOf(jsonObj("id" to "gemini", "label" to "Gemini", "buckets" to listOf(jsonObj("id" to "b", "window" to "5h", "remainingFraction" to 0.4)))))),
-            jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "steering" to true, "btw" to true, "cliList" to true, "home" to "/home/me")),
+            jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "steering" to true, "btw" to true, "home" to "/home/me")),
         "pending" to pending, "running" to running,
     )
 
@@ -897,19 +897,6 @@ class AppModelTest {
         assertEquals("claude", r.link.callsOf("bridge/browse")[0]["agent"].string)
         assertNull(r.link.callsOf("bridge/browse")[0]["path"])
         assertEquals(Triple("hello", true, false), r.model.readFile("/x"))
-    }
-
-    @Test fun cliListingAndShowInCli() = runTest {
-        val r = Rig(this)
-        connect(r)
-        val st = r.model.store("a")
-        st.agent = "claude"
-        r.link.on("bridge/cliVisibility") { jsonObj("visible" to false) }
-        r.link.on("bridge/showInCli") { jsonObj("ok" to true) }
-        r.model.refreshCliListing(st)
-        assertEquals(false, st.listedInCli)
-        r.model.showInCli(st)
-        assertEquals(true, st.listedInCli)
     }
 
     // MARK: phase 3: notifications, background, network

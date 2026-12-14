@@ -67,8 +67,6 @@ class ChatStore(val sessionId: String) {
     var removedPrompt: Deferred<List<JsonElement>?>? = null
     /** /btw questions asked on this device, oldest first; kept until closed (not synced to other devices). */
     var sideQuestions: List<SideQuestion> by tracked(emptyList())
-    /** Claude Code's /resume list on the computer shows this conversation (null: not known yet). */
-    var listedInCli: Boolean? by tracked(null)
     /** optimistic user bubble shown until the bridge echoes the user message */
     var pendingEcho: PendingEcho? by tracked(null)
     var expandedGroups: Set<UUID> by tracked(emptySet())

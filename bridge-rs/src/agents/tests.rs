@@ -38,7 +38,7 @@ fn detection_only_agy_then_agy_and_claude_then_nothing() {
     assert_eq!(c.get("args").to_json(), format!("[\"{}\"]", ADAPTER));
     assert_eq!(c.get("helper").to_json(), format!("[\"{}\",\"/opt/leash/bridge/remote/helper.mjs\"]", NODE));
     assert_eq!(c.get("env").get("CLAUDE_CODE_EXECUTABLE").str_or_empty(), "/usr/bin/claude");
-    assert_eq!(c.get("envUnset").to_json(), r#"["ANTHROPIC_API_KEY"]"#);
+    assert!(c.get("envUnset").is_null());
     assert_eq!(ids(&plan("{}", &machine(M { files: vec![ADAPTER], ..M::default() }))), ["claude"]);
 
     let none = plan("{}", &machine(M::default()));
@@ -98,7 +98,7 @@ fn local_codex_detected_with_its_env_and_search_order() {
     assert_eq!(c.get("label").str_or_empty(), "Codex");
     assert_eq!(c.get("command").str_or_empty(), NODE);
     assert_eq!(c.get("args").to_json(), format!("[\"{}\"]", CODEX));
-    assert_eq!(c.get("envUnset").to_json(), r#"["OPENAI_API_KEY","CODEX_API_KEY"]"#);
+    assert!(c.get("envUnset").is_null());
     assert_eq!(c.get("env").get("NO_BROWSER").str_or_empty(), "1");
     assert_eq!(c.get("turbo").as_bool(), Some(false));
     assert!(c.get("helper").is_null());

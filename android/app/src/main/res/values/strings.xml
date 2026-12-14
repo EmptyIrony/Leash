@@ -221,11 +221,6 @@
     <string name="confirm_turbo_text">Every command and edit the agent asks for in this conversation will be approved automatically on the computer running the bridge.</string>
     <!-- menu and banners -->
     <string name="new_conversation_here">New conversation here</string>
-    <string name="show_on_computer">Show on computer</string>
-    <string name="show_on_computer_done">Already in Claude Code’s /resume</string>
-    <string name="show_on_computer_todo">Adds it to Claude Code’s /resume</string>
-    <string name="shown_on_computer">Added to Claude Code’s /resume</string>
-    <string name="couldnt_show_on_computer">Couldn’t show it on the computer</string>
     <string name="another_needs_approval">Another conversation needs approval</string>
 
     <!-- notifications -->

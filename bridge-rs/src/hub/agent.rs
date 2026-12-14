@@ -70,7 +70,7 @@ impl Hub {
         let mut msg = obj! {
             "op" => "agent", "state" => state, "error" => st.agent_error.clone(), "info" => st.agent_info.clone(), "label" => self.label.as_str(),
             "home" => self.home.as_str(), "steering" => self.steers(st), "turbo" => self.turbo, "btw" => self.side_questions(st),
-            "cliList" => self.cli_list, "phoneUse" => Core::phone_use(st),
+            "phoneUse" => Core::phone_use(st),
         };
         if let Some(orch) = st.orchestrator { msg.set("orchestrator", orch); }
         self.broadcast(msg);

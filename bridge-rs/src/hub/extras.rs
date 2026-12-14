@@ -1,4 +1,4 @@
-//! What a phone does beside talking to the agent: "!" shell commands, /btw, Claude Code's /resume list, uploads, and
+//! What a phone does beside talking to the agent: "!" shell commands, /btw, uploads, and
 //! browsing and reading files (read-only, under $HOME).
 
 use super::util::{escape_tag, shell_transcript};
@@ -183,18 +183,6 @@ impl Hub {
         }
         asked?;
         Ok(obj! { "text" => js_trim(&text), "durationMs" => (rt::now_ms() - started) as f64, "model" => model })
-    }
-
-    /// Claude Code's /resume list on the computer leaves out conversations started through the Agent SDK (all of
-    /// Leash's). The helper reports whether one is listed and relabels it so it is; nothing else about it changes.
-    pub fn cli_visibility(&self, params: &Value) -> RpcResult {
-        if !self.cli_list { return Err(RpcError::new(-32601, format!("{} has no Claude Code /resume list", self.label))); }
-        self.run_helper(&["cli-visibility".into(), str_arg(params.get("sessionId"))], 20000, None, None)
-    }
-
-    pub fn show_in_cli(&self, params: &Value) -> RpcResult {
-        if !self.cli_list { return Err(RpcError::new(-32601, format!("{} has no Claude Code /resume list", self.label))); }
-        self.run_helper(&["show-in-cli".into(), str_arg(params.get("sessionId"))], 20000, None, None)
     }
 
     fn safe_path(&self, p: &str, cwd: &str) -> RpcResult<String> {

@@ -107,7 +107,6 @@ final class AppModel {
     func supportsOrchestrator(_ agentId: String) -> Bool { agent(agentId)?.orchestrator != nil }
     func orchestratorEnabled(_ agentId: String) -> Bool { agent(agentId)?.orchestrator ?? true }
     func asksSideQuestions(_ agentId: String) -> Bool { agent(agentId)?.btw ?? false }
-    func hasCliList(_ agentId: String) -> Bool { agent(agentId)?.cliList ?? false }
     /// A new conversation can have Phone Use: the agent takes it, and this is an iPhone with Swipt set up (Settings).
     func offersPhoneUse(_ agentId: String) -> Bool {
         #if os(iOS)

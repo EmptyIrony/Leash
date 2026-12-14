@@ -63,7 +63,7 @@ pub fn quota(cfg: &Value, d: &Deps) -> i32 {
     }
 }
 
-/// process.env plus the entry's env overrides, minus envUnset (the local Claude Code uses its login, not an API key).
+/// process.env plus the entry's env overrides, minus any user-configured envUnset.
 fn run_env(def: &Value) -> Env {
     let mut env = platform::process_env();
     for (k, v) in def.get("env").as_object().into_iter().flat_map(|m| m.iter()) { env.insert(k.clone(), v.to_js_string()); }

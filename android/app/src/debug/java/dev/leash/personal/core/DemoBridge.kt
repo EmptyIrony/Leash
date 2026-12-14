@@ -101,10 +101,10 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         "op" to "ready", "bridge" to jsonObj("version" to "demo", "protocol" to 1, "hostname" to "demo-bridge", "home" to DemoScript.HOME, "multiAgent" to true),
         "agent" to jsonObj("state" to "ready"),
         "agents" to listOf(
-            jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "home" to DemoScript.HOME, "turbo" to true, "steering" to true, "btw" to false, "cliList" to false,
+            jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "home" to DemoScript.HOME, "turbo" to true, "steering" to true, "btw" to false,
                 "info" to jsonObj("agentInfo" to jsonObj("title" to "Antigravity (demo)"), "agentCapabilities" to jsonObj("promptCapabilities" to jsonObj("image" to true))),
                 "quota" to quota()),
-            jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "home" to DemoScript.HOME, "steering" to true, "btw" to true, "cliList" to true, "turbo" to false,
+            jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "home" to DemoScript.HOME, "steering" to true, "btw" to true, "turbo" to false,
                 "info" to jsonObj("agentInfo" to jsonObj("title" to "Claude Code (demo)"), "agentCapabilities" to jsonObj("promptCapabilities" to jsonObj("image" to true))),
                 "quota" to DemoScript.claudeQuota())),
         "pending" to pending.values.toList(),
@@ -146,8 +146,6 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
             "bridge/upload" -> upload(params)
             "bridge/shell" -> shell(s ?: throw BridgeError(-32004, "unknown session"), params)
             "bridge/btw" -> btw(params)
-            "bridge/cliVisibility" -> jsonObj("visible" to true)
-            "bridge/showInCli" -> jsonObj("ok" to true)
             else -> throw BridgeError(-32601, "method not allowed: " + method)
         }
     }

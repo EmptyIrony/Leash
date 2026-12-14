@@ -96,8 +96,8 @@ pub fn materialize(entry: &Value, d: &Deps) -> Value {
         "codex-local" => {
             let adapter = find_codex_adapter(d);
             let (command, args) = adapter_run(&adapter, d);
-            // the ChatGPT login (~/.codex/auth.json), not an API key from the environment; no browser sign-in from a phone
-            let mut o = spread(obj! { "home" => d.home.as_str(), "env" => obj! { "NO_BROWSER" => "1" }, "envUnset" => arr!["OPENAI_API_KEY", "CODEX_API_KEY"], "command" => command, "args" => args }, entry);
+            // no browser sign-in from a phone
+            let mut o = spread(obj! { "home" => d.home.as_str(), "env" => obj! { "NO_BROWSER" => "1" }, "command" => command, "args" => args }, entry);
             o.set("adapter", adapter_json(&adapter));
             o
         }
@@ -107,8 +107,7 @@ pub fn materialize(entry: &Value, d: &Deps) -> Value {
             let (command, args) = adapter_run(&adapter, d);
             let helper = arr![d.node.clone().unwrap_or_else(|| "node".into()), d.join(&[&d.bridge_dir, "remote", "helper.mjs"])];
             let env = claude.as_ref().map(|c| obj! { "CLAUDE_CODE_EXECUTABLE" => c.as_str() }).unwrap_or_else(Value::object);
-            // the subscription login, not an API key from the environment
-            let mut o = spread(obj! { "home" => d.home.as_str(), "helper" => helper, "env" => env, "envUnset" => arr!["ANTHROPIC_API_KEY"], "command" => command, "args" => args }, entry);
+            let mut o = spread(obj! { "home" => d.home.as_str(), "helper" => helper, "env" => env, "command" => command, "args" => args }, entry);
             o.set("adapter", adapter_json(&adapter));
             o.set("claudeCli", claude.map(Value::from).unwrap_or(Value::Null));
             o

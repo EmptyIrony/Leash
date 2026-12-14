@@ -14,8 +14,6 @@ struct AgentInfo: Identifiable, Hashable {
     var turbo = false
     /// /btw side questions (Claude Code: a throwaway fork on its host).
     var btw = false
-    /// Conversations can be put in Claude Code's own /resume list on its host.
-    var cliList = false
     /// Takes the "phone" MCP server the bridge serves (Phone Use): the agent can operate the iPhone.
     var phoneUse = false
     /// Global Orchestrator toggle (Antigravity only; nil on agents without Orchestrator).

@@ -142,8 +142,6 @@ fun ChatScreen(
         val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
         model.queueUndoWindowMs = if (am?.isTouchExplorationEnabled == true) 20_000L else 6_000L
     }
-    // on open and after each turn: a first turn here is what creates the transcript
-    LaunchedEffect(store.running) { if (!store.running) model.refreshCliListing(store) }
 
     // everything the screen draws is read here, so a change of the store's version redraws it (nested items change in place)
     val items = remember(version, state.sessions) { store.displayItems() }
@@ -376,11 +374,8 @@ fun ChatScreen(
     // MARK: menu actions
     var menu by remember { mutableStateOf(false) }
     var startingNew by remember { mutableStateOf(false) }
-    var showingInCli by remember { mutableStateOf(false) }
     val clipboard = LocalClipboard.current
     val startFailed = stringResource(R.string.couldnt_start)
-    val cliFailed = stringResource(R.string.couldnt_show_on_computer)
-    val cliDone = stringResource(R.string.shown_on_computer)
     fun startNewHere() {
         val folder = cwd ?: return
         if (startingNew) return
@@ -397,15 +392,6 @@ fun ChatScreen(
                 buzz(Haptic.Error)
                 snackbar.showSnackbar(startFailed + ": " + res.errorText(e))
             }
-        }
-    }
-    fun showOnComputer() {
-        if (showingInCli) return
-        showingInCli = true
-        scope.launch {
-            try { model.showInCli(store); buzz(Haptic.Success); snackbar.showSnackbar(cliDone) }
-            catch (e: CancellationException) { throw e } catch (e: Exception) { buzz(Haptic.Error); snackbar.showSnackbar(cliFailed + ": " + res.errorText(e)) }
-            finally { showingInCli = false }
         }
     }
 
@@ -499,14 +485,6 @@ fun ChatScreen(
                                     { menu = false; scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("path", cwd))); buzz(Haptic.Selection) } },
                                     icon = LeashIcons.copy,
                                 )
-                                if (state.hasCliList(agent)) {
-                                    val listed = store.listedInCli == true
-                                    LeashMenuItem(
-                                        stringResource(R.string.show_on_computer), { menu = false; showOnComputer() }, icon = LeashIcons.computer,
-                                        enabled = !listed && !showingInCli && state.isConnected,
-                                        supporting = stringResource(if (listed) R.string.show_on_computer_done else R.string.show_on_computer_todo),
-                                    )
-                                }
                             }
                         }
                     },

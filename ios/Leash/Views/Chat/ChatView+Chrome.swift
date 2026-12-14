@@ -98,9 +98,6 @@ extension ChatView {
             .alert("Couldn't start a conversation", isPresented: showNewError, presenting: newError) { _ in
                 Button("OK", role: .cancel) {}
             } message: { Text($0) }
-            .alert("Couldn't show it on the computer", isPresented: showCliError, presenting: cliError) { _ in
-                Button("OK", role: .cancel) {}
-            } message: { Text($0) }
     }
 
     @ViewBuilder var startingCapsule: some View {
@@ -114,10 +111,6 @@ extension ChatView {
 
     var showNewError: Binding<Bool> {
         Binding(get: { newError != nil }, set: { if !$0 { newError = nil } })
-    }
-
-    var showCliError: Binding<Bool> {
-        Binding(get: { cliError != nil }, set: { if !$0 { cliError = nil } })
     }
 
     func enableApproveAll(_ mode: String) {
@@ -139,8 +132,6 @@ extension ChatView {
             }
             .task(id: store.sessionId) { await model.refreshQuotaIfStale() }
             .task(id: store.pendingEcho?.id) { await watchSending() }
-            // on open and after each turn: a first turn here is what creates the transcript
-            .task(id: "\(store.sessionId) \(store.running)") { if !store.running { await model.refreshCliListing(store) } }
             .onChange(of: store.sessionId) { old, _ in switchConversation(from: old) }
             #if os(macOS)
             .onChange(of: pickerItems) { _, items in loadPicked(items) }
@@ -256,8 +247,6 @@ extension ChatView {
         chipOverflow = ChipOverflow()
         startingNew = false
         newError = nil
-        showingInCli = false
-        cliError = nil
         sendingSlow = false
         model.watch(store)
     }
@@ -345,13 +334,6 @@ extension ChatView {
                     #endif
                 } label: { Label("Copy Folder Path", systemImage: "doc.on.doc") }
             }
-            if model.hasCliList(store.agent) {
-                Button(action: showInCli) {
-                    Label("Show on Computer", systemImage: "desktopcomputer")
-                    Text(store.listedInCli == true ? "Already in Claude Code's /resume" : "Adds it to Claude Code's /resume")
-                }
-                .disabled(store.listedInCli == true || showingInCli || !model.isConnected)
-            }
             #if os(iOS)
             if openTeamThread != nil {
                 IOSChatTeamMenuItem(sessionId: store.sessionId, agent: store.agent,
@@ -362,17 +344,6 @@ extension ChatView {
             Image(systemName: "ellipsis")
         }
         .menuOrder(.fixed)
-    }
-
-    /// Claude Code on the computer leaves conversations started here out of /resume until the bridge relabels them.
-    func showInCli() {
-        guard !showingInCli else { return }
-        showingInCli = true
-        Task {
-            do { try await model.showInCli(store); Haptics.success() }
-            catch { cliError = error.localizedDescription; Haptics.error() }
-            showingInCli = false
-        }
     }
 
     /// A fresh conversation in this folder, replacing this one on the stack (Back goes to the list).

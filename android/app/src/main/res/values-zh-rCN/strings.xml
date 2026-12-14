@@ -215,11 +215,6 @@
     <string name="confirm_bypass_text">这个对话里 Claude Code 会直接执行所有命令和编辑，不再先问你。</string>
     <string name="confirm_turbo_text">这个对话里 agent 请求的所有命令和编辑，都会在运行 Bridge 的电脑上被自动批准。</string>
     <string name="new_conversation_here">在此新建对话</string>
-    <string name="show_on_computer">在电脑上显示</string>
-    <string name="show_on_computer_done">已在电脑端 /resume 列表中</string>
-    <string name="show_on_computer_todo">加入电脑端 /resume 列表</string>
-    <string name="shown_on_computer">已加入电脑端 /resume 列表</string>
-    <string name="couldnt_show_on_computer">无法在电脑上显示</string>
     <string name="another_needs_approval">另一个对话需要你批准</string>
     <string name="channel_needs_you">需要你处理</string>
     <string name="channel_needs_you_detail">Agent 请求批准或有问题要问你</string>

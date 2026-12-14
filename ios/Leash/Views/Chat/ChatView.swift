@@ -60,9 +60,6 @@ struct ChatView: View {
     /// "New Conversation Here" is waiting on the agent (session/new can take a while)
     @State var startingNew = false
     @State var newError: String?
-    /// "Show on Computer" is waiting on the bridge / failed.
-    @State var showingInCli = false
-    @State var cliError: String?
     @AppStorage("turboConfirmed") var turboConfirmed = false
     #if os(macOS)
     /// The AppKit transcript (MacTranscriptList); false falls back to the SwiftUI `ScrollView` + `LazyVStack` one.

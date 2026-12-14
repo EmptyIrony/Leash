@@ -268,7 +268,6 @@ fun StatesPage() {
                     LeashMenuDivider()
                     LeashMenuItem("Browse Files", {}, LeashIcons.folder)
                     LeashMenuItem("Run Shell Command", {}, LeashIcons.terminal)
-                    LeashMenuItem("Show on Computer", {}, LeashIcons.computer, supporting = "Adds it to Claude Code's /resume")
                     LeashMenuItem("Forget bridge", {}, LeashIcons.delete, destructive = true)
                 }
             }

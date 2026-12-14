@@ -31,8 +31,6 @@ data class AgentInfo(
     val turbo: Boolean = false,
     /** /btw side questions (Claude Code: a throwaway fork on its host). */
     val btw: Boolean = false,
-    /** Conversations can be put in Claude Code's own /resume list on its host. */
-    val cliList: Boolean = false,
     /** Global Orchestrator toggle (Antigravity only; null on agents without Orchestrator). */
     val orchestrator: Boolean? = null,
 ) {
@@ -161,7 +159,6 @@ data class AppState(
     fun supportsOrchestrator(agentId: String) = agent(agentId)?.orchestrator != null
     fun orchestratorEnabled(agentId: String) = agent(agentId)?.orchestrator ?: true
     fun asksSideQuestions(agentId: String) = agent(agentId)?.btw ?: false
-    fun hasCliList(agentId: String) = agent(agentId)?.cliList ?: false
     fun agentLabel(id: String): String = agent(id)?.label ?: if (id == "claude") "Claude Code" else "Antigravity"
     /** legacy single-agent accessors (Antigravity) */
     val quota: QuotaInfo? get() = quotas["agy"] ?: quotas.values.firstOrNull()
@@ -491,7 +488,6 @@ class AppModel(
                                     steering = m["steering"].bool ?: false,
                                     turbo = m["turbo"].bool ?: false,
                                     btw = m["btw"].bool ?: false,
-                                    cliList = m["cliList"].bool ?: false,
                                     orchestrator = m["orchestrator"].bool ?: a.orchestrator,
                                 )
                             }
@@ -608,7 +604,7 @@ class AppModel(
         return AgentInfo(id, a["label"].string ?: id, a["state"].string ?: "down", a["error"].string, a["home"].string,
             info["agentInfo"]["title"].string ?: info["agentInfo"]["name"].string,
             info["agentCapabilities"]["promptCapabilities"]["image"].bool ?: false,
-            a["steering"].bool ?: false, a["turbo"].bool ?: false, a["btw"].bool ?: false, a["cliList"].bool ?: false,
+            a["steering"].bool ?: false, a["turbo"].bool ?: false, a["btw"].bool ?: false,
             a["orchestrator"].bool)
     }
 
@@ -956,19 +952,6 @@ class AppModel(
             }
             st.shellRunning = false
         }
-    }
-
-    /** Whether Claude Code's /resume list on the computer shows this conversation (it leaves out ones started here). */
-    suspend fun refreshCliListing(st: ChatStore) {
-        if (!s.hasCliList(st.agent) || !s.isConnected) return
-        runCatching { link.call("bridge/cliVisibility", jsonObj("sessionId" to st.sessionId, "agent" to st.agent), 25_000) }
-            .getOrNull()?.let { st.listedInCli = it["visible"].bool }
-    }
-
-    /** The bridge relabels the conversation on the agent's host so Claude Code's /resume lists it. */
-    suspend fun showInCli(st: ChatStore) {
-        link.call("bridge/showInCli", jsonObj("sessionId" to st.sessionId, "agent" to st.agent), 25_000)
-        st.listedInCli = true
     }
 
     /** /btw: ask about the conversation without adding to it, also mid-turn. The bridge answers only this device. */

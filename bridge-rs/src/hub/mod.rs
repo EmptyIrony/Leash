@@ -185,7 +185,6 @@ pub struct Core {
     /// /btw as config.json sets it (None: on when there is a helper or the agent can fork a session)
     pub btw_opt: Option<bool>,
     pub cleanup_fork: Option<CleanupForkFn>,
-    pub cli_list: bool,
     pub remote: bool,
     pub prompt_via: Option<String>,
     pub state_dir: Option<String>,
@@ -316,7 +315,7 @@ impl Hub {
                 id: o.id, label: o.label, home: o.home, agent_cwd: o.agent_cwd, max_events: o.max_events, session_meta: o.session_meta,
                 helper: o.helper, local_helper: o.local_helper, max_listed: o.max_listed, list_per_cwd: o.list_per_cwd, idle_close_ms,
                 locks_max_age_ms: o.locks_max_age_ms, lock_reuse_ms, default_mode: o.default_mode, on_orchestrator_change: o.on_orchestrator_change,
-                turbo: o.turbo.unwrap_or(!has_helper), btw_opt: o.btw, cleanup_fork: o.cleanup_fork, cli_list: has_helper,
+                turbo: o.turbo.unwrap_or(!has_helper), btw_opt: o.btw, cleanup_fork: o.cleanup_fork,
                 remote: o.remote.unwrap_or(has_helper), prompt_via: o.prompt_via, state_dir, recheck: o.recheck, locks_fn,
                 subagent_status: o.subagent_status, synth_subagent_grace_ms: o.synth_subagent_grace_ms,
                 extensions: o.extensions.filter(|e| e.size() > 0), phone, quota: Mutex::new(None), clients, log_fn,
@@ -397,7 +396,7 @@ impl Hub {
         let mut out = obj! {
             "id" => self.id.as_str(), "label" => self.label.as_str(), "state" => st.agent_state, "error" => st.agent_error.clone(),
             "info" => st.agent_info.clone(), "home" => self.home.as_str(), "steering" => self.steers(&st), "turbo" => self.turbo,
-            "btw" => self.side_questions(&st), "cliList" => self.cli_list, "phoneUse" => Core::phone_use(&st), "quota" => self.quota_latest(),
+            "btw" => self.side_questions(&st), "phoneUse" => Core::phone_use(&st), "quota" => self.quota_latest(),
         };
         if let Some(orch) = st.orchestrator { out.set("orchestrator", orch); }
         out

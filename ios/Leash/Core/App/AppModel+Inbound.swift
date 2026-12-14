@@ -47,7 +47,6 @@ extension AppModel {
                 agents[i].steering = m["steering"]?.bool ?? false
                 agents[i].turbo = m["turbo"]?.bool ?? false
                 agents[i].btw = m["btw"]?.bool ?? false
-                agents[i].cliList = m["cliList"]?.bool ?? false
                 agents[i].phoneUse = m["phoneUse"]?.bool ?? false
                 if let orch = m["orchestrator"]?.bool { agents[i].orchestrator = orch }
             }
@@ -182,7 +181,6 @@ extension AppModel {
                          steering: a["steering"]?.bool ?? false,
                          turbo: a["turbo"]?.bool ?? false,
                          btw: a["btw"]?.bool ?? false,
-                         cliList: a["cliList"]?.bool ?? false,
                          phoneUse: a["phoneUse"]?.bool ?? false,
                          orchestrator: a["orchestrator"]?.bool)
     }

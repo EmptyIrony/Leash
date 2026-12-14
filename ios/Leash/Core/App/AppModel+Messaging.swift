@@ -119,21 +119,6 @@ extension AppModel {
     /// At most this many side questions are open at once; closing one makes room.
     static let maxSideQuestions = 3
 
-    /// Whether Claude Code's /resume list on the computer shows this conversation (it leaves out ones started here).
-    func refreshCliListing(_ s: ChatStore) async {
-        guard hasCliList(s.agent), isConnected else { return }
-        if let r = try? await link.call("bridge/cliVisibility", ["sessionId": .string(s.sessionId), "agent": .string(s.agent)], timeout: 25) {
-            let visible = r["visible"]?.bool
-            if s.listedInCli != visible { s.listedInCli = visible }
-        }
-    }
-
-    /// The bridge relabels the conversation on the agent's host so Claude Code's /resume lists it.
-    func showInCli(_ s: ChatStore) async throws {
-        _ = try await link.call("bridge/showInCli", ["sessionId": .string(s.sessionId), "agent": .string(s.agent)], timeout: 25)
-        s.listedInCli = true
-    }
-
     /// /btw: ask about the conversation without adding to it, also mid-turn. The bridge answers only this phone.
     func askSideQuestion(_ s: ChatStore, _ question: String) {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
