@@ -66,7 +66,7 @@ struct SideQuestionTray: View {
     @ViewBuilder private var content: some View {
         if let a = item.answer {
             VStack(alignment: .leading, spacing: 10) {
-                MarkdownView(text: a)
+                MarkdownView(text: a, animateEntrance: true, proseStyle: .shortReply, codeStyle: .code)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { answerHeight = $0 }
                     .frame(maxHeight: cap, alignment: .top)
@@ -84,18 +84,17 @@ struct SideQuestionTray: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .padding(.bottom, 4)
+                .transition(.opacity)
             }
             .padding(.trailing, 8)
         } else if let e = item.error {
             Label(e, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(Theme.danger)
                 .padding(.trailing, 8).padding(.bottom, 6)
         } else {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Answering from this conversation…").font(.callout).foregroundStyle(Theme.textSecondary)
-            }
-            .frame(minHeight: 32)
-            .padding(.bottom, 4)
+            RoseWaitView(label: String(localized: "Thinking"), labelSize: 13)
+                .frame(minHeight: 32, alignment: .leading)
+                .padding(.bottom, 4)
+                .transition(.opacity.animation(.easeOut(duration: StreamTokens.waitFadeOutSeconds)))
         }
     }
 }

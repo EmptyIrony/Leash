@@ -214,33 +214,42 @@ private struct SubagentTranscript: View {
         case .activity(let g):
             VStack(alignment: .leading, spacing: 8) {
                 if g.live {
-                    HStack(spacing: 8) {
-                        ZStack {
-                            if item.needsAction {
-                                Image(systemName: "hand.raised.fill")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(Theme.attention)
-                                    .symbolEffect(.pulse, options: .repeating)
-                            } else {
-                                LiveDots(size: 15)
+                    if !item.needsAction && !g.hasVisibleSteps {
+                        RoseWaitView(
+                            label: String(localized: "Thinking"),
+                            labelSize: 13,
+                            startedAt: item.startedAt
+                        )
+                        .transition(.opacity.animation(.easeOut(duration: StreamTokens.waitFadeOutSeconds)))
+                    } else {
+                        HStack(spacing: 8) {
+                            ZStack {
+                                if item.needsAction {
+                                    Image(systemName: "hand.raised.fill")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(Theme.attention)
+                                        .symbolEffect(.pulse, options: .repeating)
+                                } else {
+                                    LiveDots(size: 15)
+                                }
                             }
+                            .frame(width: 18, height: 18)
+                            Text(item.needsAction ? String(localized: "Waiting for your approval") : g.liveAction)
+                                .id(item.needsAction ? "approval" : g.liveAction)
+                                .transition(Motion.swap)
+                                #if os(macOS)
+                                .font(Theme.MacFont.activityDetail.weight(.medium))
+                                #else
+                                .font(.footnote.weight(.medium))
+                                #endif
+                                .foregroundStyle(item.needsAction ? Theme.attention : Theme.textPrimary.opacity(0.70))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .shimmer(!item.needsAction, leadingInset: 26)
                         }
-                        .frame(width: 18, height: 18)
-                        Text(item.needsAction ? String(localized: "Waiting for your approval") : g.liveAction)
-                            .id(item.needsAction ? "approval" : g.liveAction)
-                            .transition(Motion.swap)
-                            #if os(macOS)
-                            .font(Theme.MacFont.activityDetail.weight(.medium))
-                            #else
-                            .font(.footnote.weight(.medium))
-                            #endif
-                            .foregroundStyle(item.needsAction ? Theme.attention : Theme.textPrimary.opacity(0.70))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .shimmer(!item.needsAction, leadingInset: 26)
+                        .animation(Motion.quick, value: g.liveAction)
+                        .animation(Motion.quick, value: item.needsAction)
                     }
-                    .animation(Motion.quick, value: g.liveAction)
-                    .animation(Motion.quick, value: item.needsAction)
                 }
                 let checklist = g.visibleChecklist
                 if !checklist.isEmpty { ChecklistView(steps: checklist) }

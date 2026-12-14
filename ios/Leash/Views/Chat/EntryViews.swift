@@ -404,40 +404,6 @@ struct NoticeView: View {
     }
 }
 
-// MARK: - Tool calls
-
-struct CodeText: View {
-    let text: String
-    var maxLines = 200
-    @State private var expanded = false
-    var body: some View {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        let shown = expanded ? text : lines.prefix(maxLines).joined(separator: "\n")
-        VStack(alignment: .leading, spacing: 4) {
-            #if os(macOS)
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(shown).font(Theme.MacFont.toolOutput).lineSpacing(2).foregroundStyle(Theme.textSecondary).textSelection(.enabled).fixedSize(horizontal: true, vertical: false)
-                    .padding(10)
-            }
-            .background(Theme.bgSunken, in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
-            if lines.count > maxLines && !expanded {
-                Button("Show all \(lines.count) lines") { expanded = true }.font(Theme.MacFont.meta)
-            }
-            #else
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(shown).font(Theme.monoSmall).foregroundStyle(Theme.textSecondary).textSelection(.enabled).fixedSize(horizontal: true, vertical: false)
-                    .padding(10)
-            }
-            .background(Theme.bgSunken, in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
-            if lines.count > maxLines && !expanded {
-                Button("Show all \(lines.count) lines") { expanded = true }.font(.caption)
-            }
-            #endif
-        }
-    }
-}
-
 // MARK: - Plan
 
 struct PlanCard: View {

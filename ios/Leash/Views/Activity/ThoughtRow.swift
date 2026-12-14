@@ -44,13 +44,20 @@ struct ThoughtRow: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     if !displayed.isEmpty {
-                        Text(MarkdownView.inline(displayed, size: fontSize))
+                        let thoughtColor = dimForTranslation ? Theme.thoughtInk.opacity(0.78) : Theme.thoughtInk
+                        StreamTextSurface(
+                            text: displayed,
+                            live: live,
+                            style: .thought,
+                            inlineMarkdown: true,
+                            fontSize: fontSize,
+                            ink: thoughtColor
+                        )
                             .font(.system(size: fontSize))
                             .italic()
                             .lineSpacing(lineSpacing)
-                            .foregroundStyle(dimForTranslation ? Theme.thoughtInk.opacity(0.78) : Theme.thoughtInk)
+                            .foregroundStyle(thoughtColor)
                             .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
                             .environment(\.openURL, OpenURLAction { url in
                                 guard let path = MarkdownImages.localPath(of: url) else { return .systemAction }
                                 openFile(path)

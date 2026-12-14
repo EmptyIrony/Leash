@@ -1,29 +1,25 @@
 import SwiftUI
 
-/// One markdown block. `shown` runs from 0 to `units + tail`; at the end the block is settled and draws exactly as
-/// a static message does (plain text, selectable).
-struct MarkdownBlockView: View, Equatable {
+/// One markdown block. When `renderState` is nil, the block is settled and draws plain selectable text.
+struct MarkdownBlockView: View {
     let block: MarkdownView.Block
-    let units: Double
-    let shown: Double
-    /// Reading size (the Mac's text zoom): part of equality, so a zoom redraws every block.
+    /// Reading size (the Mac's text zoom).
     let size: CGFloat
+    var streamingInline: Bool = false
+    var renderState: StreamRenderState? = nil
+    var chromeOpacity: Double = 1.0
 
-    private var settled: Bool { shown >= units + StreamReveal.tail }
-    /// List markers, quote bars and the code card arrive with their first characters.
-    private var chrome: Double { settled ? 1 : min(1, shown / StreamReveal.tail) }
-    /// Tables, images, embeds and rules fade in as a whole.
-    private var whole: Double { settled ? 1 : min(1, shown / StreamReveal.blockUnits) }
+    private var settled: Bool { renderState == nil }
 
-    /// While revealing, the text draws through the renderer (selection would bypass it, and the block is still
-    /// changing anyway); once settled it is the plain, selectable text.
+    /// While streaming, draws through `StreamTextRenderer` (selection would bypass the renderer);
+    /// once settled it is plain, selectable text.
     @ViewBuilder private func reveal(_ text: Text) -> some View {
-        if settled {
+        if let state = renderState {
             text
+                .textRenderer(StreamTextRenderer(state: state))
+                .textSelection(.disabled)
         } else {
             text
-                .textRenderer(RevealRenderer(shown: shown, total: units))
-                .textSelection(.disabled)
         }
     }
 
@@ -32,25 +28,25 @@ struct MarkdownBlockView: View, Equatable {
         let spacing = Theme.MacFont.readingLineSpacing
         switch block {
         case .heading(let l, let t):
-            reveal(Text(MarkdownView.inline(t, size: size)).font(.system(size: size + (l == 1 ? 4 : (l == 2 ? 2 : 0.5)), weight: .semibold)))
+            reveal(Text(MarkdownView.inline(t, size: size, streaming: streamingInline)).font(.system(size: size + (l == 1 ? 4 : (l == 2 ? 2 : 0.5)), weight: .semibold)))
                 .lineSpacing(4)
         case .paragraph(let t):
-            reveal(Text(MarkdownView.inline(t, size: size))).lineSpacing(spacing).fixedSize(horizontal: false, vertical: true)
+            reveal(Text(MarkdownView.inline(t, size: size, streaming: streamingInline))).lineSpacing(spacing).fixedSize(horizontal: false, vertical: true)
         case .bullet(let t, let indent):
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Circle().fill(Theme.textSecondary).frame(width: 4.5, height: 4.5).opacity(chrome)
+                Circle().fill(Theme.textSecondary).frame(width: 4.5, height: 4.5).opacity(chromeOpacity)
                     .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + size * 0.25 }
-                reveal(Text(MarkdownView.inline(t, size: size))).lineSpacing(spacing).fixedSize(horizontal: false, vertical: true)
+                reveal(Text(MarkdownView.inline(t, size: size, streaming: streamingInline))).lineSpacing(spacing).fixedSize(horizontal: false, vertical: true)
             }.padding(.leading, 6 + CGFloat(indent) * 18)
         case .numbered(let n, let t, let indent):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(n + ".").foregroundStyle(Theme.textSecondary).monospacedDigit().opacity(chrome)
-                reveal(Text(MarkdownView.inline(t, size: size))).lineSpacing(spacing).fixedSize(horizontal: false, vertical: true)
+                Text(n + ".").foregroundStyle(Theme.textSecondary).monospacedDigit().opacity(chromeOpacity)
+                reveal(Text(MarkdownView.inline(t, size: size, streaming: streamingInline))).lineSpacing(spacing).fixedSize(horizontal: false, vertical: true)
             }.padding(.leading, 2 + CGFloat(indent) * 18)
         case .quote(let t):
             HStack(spacing: 10) {
-                Capsule().fill(Theme.accent.opacity(0.35)).frame(width: 2.5).opacity(chrome)
-                reveal(Text(MarkdownView.inline(t, size: size))).lineSpacing(spacing).foregroundStyle(Theme.textSecondary)
+                Capsule().fill(Theme.accent.opacity(0.35)).frame(width: 2.5).opacity(chromeOpacity)
+                reveal(Text(MarkdownView.inline(t, size: size, streaming: streamingInline))).lineSpacing(spacing).foregroundStyle(Theme.textSecondary)
             }
             .padding(.vertical, 2)
         case .code(let c, let lang):
@@ -61,44 +57,44 @@ struct MarkdownBlockView: View, Equatable {
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(12)
             }
-            .opacity(chrome)
+            .opacity(chromeOpacity)
         case .rule:
-            Rectangle().fill(Theme.macHairline).frame(height: 1).padding(.vertical, 4).opacity(whole)
+            Rectangle().fill(Theme.macHairline).frame(height: 1).padding(.vertical, 4).opacity(chromeOpacity)
         case .table(let header, let rows, let align):
-            MarkdownTable(header: header, rows: rows, align: align).opacity(whole)
+            MarkdownTable(header: header, rows: rows, align: align).opacity(chromeOpacity)
         case .embed(let src):
-            AgentEmbedView(src: src).padding(.vertical, 2).opacity(whole)
+            AgentEmbedView(src: src).padding(.vertical, 2).opacity(chromeOpacity)
         case .image(let src, let alt):
-            MarkdownImage(src: src, alt: alt).padding(.vertical, 2).opacity(whole)
+            MarkdownImage(src: src, alt: alt).padding(.vertical, 2).opacity(chromeOpacity)
         case .mentionedImages(let srcs):
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(srcs, id: \.self) { MarkdownImage(src: $0, quiet: true) }
             }
-            .opacity(whole)
+            .opacity(chromeOpacity)
         }
     }
     #else
     var body: some View {
         switch block {
         case .heading(let l, let t):
-            reveal(Text(MarkdownView.inline(t)).font(.system(size: l == 1 ? 19 : (l == 2 ? 17 : 16), weight: .semibold))).padding(.top, 6)
+            reveal(Text(MarkdownView.inline(t, streaming: streamingInline)).font(.system(size: l == 1 ? 19 : (l == 2 ? 17 : 16), weight: .semibold))).padding(.top, 6)
         case .paragraph(let t):
-            reveal(Text(MarkdownView.inline(t))).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+            reveal(Text(MarkdownView.inline(t, streaming: streamingInline))).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
         case .bullet(let t, let indent):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Circle().fill(Theme.textTertiary).frame(width: 4, height: 4).opacity(chrome)
+                Circle().fill(Theme.textTertiary).frame(width: 4, height: 4).opacity(chromeOpacity)
                     .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 5 }
-                reveal(Text(MarkdownView.inline(t))).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                reveal(Text(MarkdownView.inline(t, streaming: streamingInline))).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             }.padding(.leading, 4 + CGFloat(indent) * 16)
         case .numbered(let n, let t, let indent):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(n + ".").foregroundStyle(Theme.textTertiary).monospacedDigit().opacity(chrome)
-                reveal(Text(MarkdownView.inline(t))).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                Text(n + ".").foregroundStyle(Theme.textTertiary).monospacedDigit().opacity(chromeOpacity)
+                reveal(Text(MarkdownView.inline(t, streaming: streamingInline))).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             }.padding(.leading, CGFloat(indent) * 16)
         case .quote(let t):
             HStack(spacing: 10) {
-                Capsule().fill(Theme.accent.opacity(0.35)).frame(width: 2).opacity(chrome)
-                reveal(Text(MarkdownView.inline(t))).lineSpacing(4).foregroundStyle(Theme.textSecondary)
+                Capsule().fill(Theme.accent.opacity(0.35)).frame(width: 2).opacity(chromeOpacity)
+                reveal(Text(MarkdownView.inline(t, streaming: streamingInline))).lineSpacing(4).foregroundStyle(Theme.textSecondary)
             }
             .padding(.vertical, 2)
         case .code(let c, let lang):
@@ -109,20 +105,20 @@ struct MarkdownBlockView: View, Equatable {
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(10)
             }
-            .opacity(chrome)
+            .opacity(chromeOpacity)
         case .rule:
-            Rectangle().fill(Theme.hairline).frame(height: 1).padding(.vertical, 4).opacity(whole)
+            Rectangle().fill(Theme.hairline).frame(height: 1).padding(.vertical, 4).opacity(chromeOpacity)
         case .table(let header, let rows, let align):
-            MarkdownTable(header: header, rows: rows, align: align).opacity(whole)
+            MarkdownTable(header: header, rows: rows, align: align).opacity(chromeOpacity)
         case .embed(let src):
-            AgentEmbedView(src: src).padding(.vertical, 2).opacity(whole)
+            AgentEmbedView(src: src).padding(.vertical, 2).opacity(chromeOpacity)
         case .image(let src, let alt):
-            MarkdownImage(src: src, alt: alt).padding(.vertical, 2).opacity(whole)
+            MarkdownImage(src: src, alt: alt).padding(.vertical, 2).opacity(chromeOpacity)
         case .mentionedImages(let srcs):
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(srcs, id: \.self) { MarkdownImage(src: $0, quiet: true) }
             }
-            .opacity(whole)
+            .opacity(chromeOpacity)
         }
     }
     #endif

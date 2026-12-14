@@ -50,7 +50,16 @@ struct ActivityRow: View {
         let completedCount = checklist.reduce(0) { $0 + ($1.status == "completed" ? 1 : 0) }
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
-                if group.live {
+                if isPureThinking {
+                    RoseWaitView(
+                        label: String(localized: "Thinking"),
+                        labelSize: 13,
+                        startedAt: turnStartedAt
+                    )
+                    .padding(.vertical, 2)
+                    .transition(.opacity.animation(.easeOut(duration: StreamTokens.waitFadeOutSeconds)))
+                    Spacer(minLength: 4)
+                } else if group.live {
                     liveHeaderButton
                         .transition(Motion.swap)
                     Spacer(minLength: 4)

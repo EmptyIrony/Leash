@@ -20,10 +20,12 @@ struct AnswerView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.top, -4)
+                .transition(.opacity)
             }
             #endif
         }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(Motion.quick, value: live)
             .messageMenu(item.text, markdown: true)
             #if os(macOS)
             .onHover { hovering = $0 }

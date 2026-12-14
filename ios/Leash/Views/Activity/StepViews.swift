@@ -201,8 +201,26 @@ struct StepRow: View {
     #if os(macOS)
     @ViewBuilder private var title: some View {
         switch row.kind {
-        case .thought(let m): Text(Self.inline(thoughtDisplayText(m))).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.thoughtInk).italic()
-        case .note(let m): Text(Self.inline(m.text)).font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary)
+        case .thought(let m):
+            StreamTextSurface(
+                text: thoughtDisplayText(m).trimmingCharacters(in: .whitespacesAndNewlines),
+                live: live,
+                style: .thought,
+                inlineMarkdown: true,
+                fontSize: 12.5 + Theme.MacFont.zoom / 2,
+                ink: Theme.thoughtInk
+            )
+            .font(Theme.MacFont.stepTitle).foregroundStyle(Theme.thoughtInk).italic()
+        case .note(let m):
+            StreamTextSurface(
+                text: m.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                live: live,
+                style: .chatProse,
+                inlineMarkdown: true,
+                fontSize: 12.5 + Theme.MacFont.zoom / 2,
+                ink: Theme.textSecondary
+            )
+            .font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary)
         case .reads(let ts): Text("Read \(ts.count) files").font(Theme.MacFont.stepTitle).foregroundStyle(Theme.textSecondary)
         case .tool(let t):
             if t.kind == "execute", let cmd = t.commandPreview {
@@ -218,8 +236,26 @@ struct StepRow: View {
     #else
     @ViewBuilder private var title: some View {
         switch row.kind {
-        case .thought(let m): Text(Self.inline(thoughtDisplayText(m))).font(.footnote).foregroundStyle(Theme.thoughtInk).italic()
-        case .note(let m): Text(Self.inline(m.text)).font(.footnote).foregroundStyle(Theme.textSecondary)
+        case .thought(let m):
+            StreamTextSurface(
+                text: thoughtDisplayText(m).trimmingCharacters(in: .whitespacesAndNewlines),
+                live: live,
+                style: .thought,
+                inlineMarkdown: true,
+                fontSize: 13,
+                ink: Theme.thoughtInk
+            )
+            .font(.footnote).foregroundStyle(Theme.thoughtInk).italic()
+        case .note(let m):
+            StreamTextSurface(
+                text: m.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                live: live,
+                style: .chatProse,
+                inlineMarkdown: true,
+                fontSize: 13,
+                ink: Theme.textSecondary
+            )
+            .font(.footnote).foregroundStyle(Theme.textSecondary)
         case .reads(let ts): Text("Read \(ts.count) files").font(.footnote).foregroundStyle(Theme.textSecondary)
         case .tool(let t):
             if t.kind == "execute", let cmd = t.commandPreview {
@@ -257,13 +293,6 @@ struct StepRow: View {
         }
     }
 
-    /// Inline markdown only (bold, code, links), backed by MarkdownView's LRU cache.
-    private static func inline(_ s: String) -> AttributedString {
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return AttributedString() }
-        return MarkdownView.inline(t, size: 13)
-    }
-
     @ViewBuilder private var detail: some View {
         switch row.kind {
         case .thought, .note, .subagent:
@@ -281,10 +310,11 @@ struct StepRow: View {
                 #endif
                 if let d = t.firstDiff { DiffView(path: d.path, old: d.old, new: d.new, openFile: openFile, maxCollapsedLines: 12) }
                 // text and images in the tool's own order (by position: two blocks can be identical)
+                let toolLive = live && (t.status == "in_progress" || t.status == "pending" || t.status.isEmpty)
                 ForEach(Array(t.content.enumerated()), id: \.offset) { i, c in
-                    ToolOutputBlock(content: c, number: i + 1)
+                    ToolOutputBlock(content: c, number: i + 1, live: toolLive)
                 }
-                if t.content.isEmpty, let out = t.rawOutput, !out.pretty.isEmpty { CodeText(text: out.pretty, maxLines: 12) }
+                if t.content.isEmpty, let out = t.rawOutput, !out.pretty.isEmpty { CodeText(text: out.pretty, maxLines: 12, live: toolLive) }
                 ForEach(t.locations.prefix(3), id: \.self) { loc in
                     #if os(macOS)
                     Button { openFile(loc) } label: { Label(loc, systemImage: "doc").font(Theme.MacFont.meta).lineLimit(1).truncationMode(.head) }
@@ -322,10 +352,11 @@ private struct ReadDetail: View {
 private struct ToolOutputBlock: View {
     let content: ToolContent
     let number: Int
+    var live = false
 
     var body: some View {
         switch content {
-        case .text(let s): CodeText(text: s, maxLines: 12)
+        case .text(let s): CodeText(text: s, maxLines: 12, live: live)
         case .image(let image): TranscriptImage(source: image, number: number)
         case .diff, .terminal: EmptyView()
         }

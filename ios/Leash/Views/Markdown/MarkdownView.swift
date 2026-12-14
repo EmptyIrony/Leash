@@ -54,24 +54,26 @@ struct MarkdownView: View {
     }
 
     /// Inline markdown with quiet inline code: smaller mono, tinted ink, faint background. Memoized: a streaming
-    /// answer re-renders on every chunk (and its newest block on every reveal frame), tables measure every cell.
-    static func inline(_ s: String, size: CGFloat = Theme.readingSize) -> AttributedString {
-        inlineEntry(s, size: size).attributed
+    /// answer re-renders on every chunk, tables measure every cell.
+    static func inline(_ s: String, size: CGFloat = Theme.readingSize, streaming: Bool = false) -> AttributedString {
+        inlineEntry(s, size: size, streaming: streaming).attributed
     }
 
     private final class InlineEntry: NSObject {
         let attributed: AttributedString
+        let plainText: String
         let units: Int   // characters as drawn (markdown markers removed): the reveal's unit of progress
-        init(attributed: AttributedString, units: Int) {
+        init(attributed: AttributedString, plainText: String, units: Int) {
             self.attributed = attributed
+            self.plainText = plainText
             self.units = units
         }
     }
 
     private final class PlanEntry: NSObject {
         let pieces: [Piece]
-        let total: Double
-        init(pieces: [Piece], total: Double) {
+        let total: Int
+        init(pieces: [Piece], total: Int) {
             self.pieces = pieces
             self.total = total
         }
@@ -105,11 +107,13 @@ struct MarkdownView: View {
         return c
     }()
 
-    private static func inlineEntry(_ s: String, size: CGFloat = Theme.readingSize) -> InlineEntry {
-        let key = "\(Int((size * 2).rounded()))|\(s)" as NSString
+    private static func inlineEntry(_ s: String, size: CGFloat = Theme.readingSize, streaming: Bool = false) -> InlineEntry {
+        let effective = streaming ? MarkdownStreamSanitizer.sanitizeStreamingInline(s) : s
+        let key = "\(Int((size * 2).rounded()))|\(effective)" as NSString
         if let hit = inlineCache.object(forKey: key) { return hit }
-        let a = makeInline(s, size: size)
-        let entry = InlineEntry(attributed: a, units: a.characters.count)
+        let a = makeInline(effective, size: size)
+        let plain = String(a.characters)
+        let entry = InlineEntry(attributed: a, plainText: plain, units: plain.count)
         inlineCache.setObject(entry, forKey: key)
         return entry
     }
@@ -119,11 +123,11 @@ struct MarkdownView: View {
     private struct StreamingCache {
         var prefix: String = ""
         var prefixPieces: [Piece] = []
-        var prefixTotal: Double = 0
+        var prefixTotal: Int = 0
         var seenImages: Set<String> = []
         var shownMentions: Int = 0
         var lastFullText: String = ""
-        var lastResult: (pieces: [Piece], total: Double) = ([], 0)
+        var lastResult: (pieces: [Piece], total: Int) = ([], 0)
     }
 
     @MainActor private static var streamingCache = StreamingCache()
@@ -163,13 +167,13 @@ struct MarkdownView: View {
         return lastSafeSplit
     }
 
-    @MainActor static func cachedPlan(_ text: String, streaming: Bool) -> (pieces: [Piece], total: Double) {
+    @MainActor static func cachedPlan(_ text: String, streaming: Bool) -> (pieces: [Piece], total: Int) {
         if !streaming {
             let key = text as NSString
             if let hit = settledPlanCache.object(forKey: key) {
                 return (hit.pieces, hit.total)
             }
-            let built = pieces(parse(text, streaming: false))
+            let built = pieces(parse(text, streaming: false), streamingTail: false)
             settledPlanCache.setObject(PlanEntry(pieces: built.pieces, total: built.total), forKey: key)
             return built
         }
@@ -197,7 +201,7 @@ struct MarkdownView: View {
                     seen: &seen,
                     shown: &shown
                 )
-                let added = pieces(frozenWithMentions, startingAt: streamingCache.prefixTotal)
+                let added = pieces(frozenWithMentions, startingAt: streamingCache.prefixTotal, streamingTail: false)
                 streamingCache.seenImages = seen
                 streamingCache.shownMentions = shown
                 streamingCache.prefix += newlyFrozen
@@ -208,7 +212,7 @@ struct MarkdownView: View {
                 var tailShown = shown
                 let tailRaw = parseBlocksWithoutMentions(remainder, streaming: true)
                 let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown)
-                let tailBuilt = pieces(tailBlocks, startingAt: streamingCache.prefixTotal)
+                let tailBuilt = pieces(tailBlocks, startingAt: streamingCache.prefixTotal, streamingTail: true)
                 let combined = (pieces: streamingCache.prefixPieces + tailBuilt.pieces, total: tailBuilt.total)
                 streamingCache.lastFullText = text
                 streamingCache.lastResult = combined
@@ -218,7 +222,7 @@ struct MarkdownView: View {
                 var tailShown = streamingCache.shownMentions
                 let tailRaw = parseBlocksWithoutMentions(tail, streaming: true)
                 let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown)
-                let tailBuilt = pieces(tailBlocks, startingAt: streamingCache.prefixTotal)
+                let tailBuilt = pieces(tailBlocks, startingAt: streamingCache.prefixTotal, streamingTail: true)
                 let combined = (pieces: streamingCache.prefixPieces + tailBuilt.pieces, total: tailBuilt.total)
                 streamingCache.lastFullText = text
                 streamingCache.lastResult = combined
@@ -234,13 +238,13 @@ struct MarkdownView: View {
             var shown = 0
             let prefixRaw = parseBlocksWithoutMentions(prefix, streaming: false)
             let prefixBlocks = MarkdownImages.addMentions(prefixRaw, seen: &seen, shown: &shown)
-            let prefixBuilt = pieces(prefixBlocks, startingAt: 0)
+            let prefixBuilt = pieces(prefixBlocks, startingAt: 0, streamingTail: false)
 
             var tailSeen = seen
             var tailShown = shown
             let tailRaw = parseBlocksWithoutMentions(tail, streaming: true)
             let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown)
-            let tailBuilt = pieces(tailBlocks, startingAt: prefixBuilt.total)
+            let tailBuilt = pieces(tailBlocks, startingAt: prefixBuilt.total, streamingTail: true)
             let combined = (pieces: prefixBuilt.pieces + tailBuilt.pieces, total: tailBuilt.total)
 
             streamingCache = StreamingCache(
@@ -255,7 +259,7 @@ struct MarkdownView: View {
             return combined
         }
 
-        let built = pieces(parse(text, streaming: true))
+        let built = pieces(parse(text, streaming: true), streamingTail: true)
         streamingCache.lastFullText = text
         streamingCache.lastResult = built
         return built
@@ -352,7 +356,11 @@ struct MarkdownView: View {
             }
             para.append(line)
         }
-        if let code { blocks.append(.code(code.joined(separator: "\n"), lang: lang)) }
+        if let code {
+            if !streaming || MarkdownStreamSanitizer.shouldShowCodeBlock(lines: code, closed: false) {
+                blocks.append(.code(code.joined(separator: "\n"), lang: lang))
+            }
+        }
         flush()
         return blocks
     }
@@ -380,38 +388,48 @@ struct MarkdownView: View {
         return a
     }
 
-    /// A block placed on the message's reveal cursor: it starts where the blocks above it end.
+    /// A block placed on the message's pacing timeline: starts where the blocks above it end.
     struct Piece: Equatable {
         let block: Block
-        let start: Double
-        let units: Double
+        let start: Int
+        let units: Int
+        let plainText: String
+        let isStreamingTail: Bool
     }
 
-    /// Text and code count their drawn characters; tables, images, embeds and rules count as one short word.
-    static func units(_ b: Block) -> Double {
+    static func piecePlainText(_ b: Block, streaming: Bool) -> String {
         switch b {
-        case .heading(_, let t), .paragraph(let t), .quote(let t): return Double(inlineEntry(t).units)
-        case .bullet(let t, _), .numbered(_, let t, _): return Double(inlineEntry(t).units)
-        case .code(let c, _): return Double(c.count)
-        case .table, .rule, .embed, .image, .mentionedImages: return StreamReveal.blockUnits
+        case .heading(_, let t), .paragraph(let t), .quote(let t):
+            return inlineEntry(t, streaming: streaming).plainText
+        case .bullet(let t, _), .numbered(_, let t, _):
+            return inlineEntry(t, streaming: streaming).plainText
+        case .code(let c, _):
+            return c
+        case .table, .rule, .embed, .image, .mentionedImages:
+            return "\u{FFFC}"
         }
     }
 
-    static func pieces(_ blocks: [Block], startingAt initial: Double = 0) -> (pieces: [Piece], total: Double) {
+    static func pieces(_ blocks: [Block], startingAt initial: Int = 0, streamingTail: Bool = false) -> (pieces: [Piece], total: Int) {
         var out: [Piece] = []
         out.reserveCapacity(blocks.count)
-        var start: Double = initial
-        for b in blocks {
-            let u = units(b)
-            out.append(Piece(block: b, start: start, units: u))
+        var start = initial
+        for (idx, b) in blocks.enumerated() {
+            let tailBlock = streamingTail && idx == blocks.count - 1
+            let plain = piecePlainText(b, streaming: tailBlock)
+            let u = max(1, plain.count)
+            out.append(Piece(block: b, start: start, units: u, plainText: plain, isStreamingTail: tailBlock))
             start += u
         }
         return (out, start)
     }
 
-    /// The answer streaming right now: what has arrived is laid out at once, and its newest characters fade in at
-    /// a steady pace instead of jumping in network-sized chunks. Off by default (history, thoughts, plans).
+    /// The answer streaming right now: text buffers into `StreamPacer` and releases at a steady pace.
     var live = false
+    /// When true on a non-live short reply (e.g., `/btw`), animates its arrival once from empty to settled.
+    var animateEntrance = false
+    var proseStyle: StreamStyle = .chatProse
+    var codeStyle: StreamStyle = .code
 
     @Environment(\.embedAgent) private var agent
     @Environment(\.transcriptSession) private var session
@@ -422,7 +440,15 @@ struct MarkdownView: View {
         let plan = MarkdownView.cachedPlan(text, streaming: live)
         // read here (the Mac's text zoom changes it) and handed down: the blocks are Equatable and skip redraws
         let size = Theme.readingSize
-        MarkdownStream(pieces: plan.pieces, total: plan.total, live: live, size: size)
+        MarkdownStream(
+            pieces: plan.pieces,
+            total: plan.total,
+            live: live,
+            animateEntrance: animateEntrance,
+            proseStyle: proseStyle,
+            codeStyle: codeStyle,
+            size: size
+        )
             .font(.system(size: size))
             .foregroundStyle(Theme.textPrimary)
             .textSelection(.enabled)
