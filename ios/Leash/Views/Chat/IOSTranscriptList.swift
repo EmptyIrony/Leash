@@ -20,6 +20,7 @@ struct IOSTranscriptList: UIViewControllerRepresentable {
     var layoutVersion: Int = 0
     var contentVersion: Int = 0
     var conversation: AnyHashable? = nil
+    var activeRowIDs: Set<AnyHashable> = []
     var insets: EdgeInsets
 
     func makeCoordinator() -> IOSTranscriptCoordinator { IOSTranscriptCoordinator() }
@@ -39,6 +40,7 @@ struct IOSTranscriptList: UIViewControllerRepresentable {
         }
         c.environment = context.environment
         c.currentLayoutVersion = layoutVersion
+        c.activeRowIDs = activeRowIDs
         c.show(conversation: conversation)
         c.update(ids: ids, content: content, contentVersion: contentVersion)
         c.apply(insets: insets)

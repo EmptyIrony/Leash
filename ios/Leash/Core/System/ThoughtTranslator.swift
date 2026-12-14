@@ -25,6 +25,7 @@ final class ThoughtTranslator {
                 for job in queue { job.item?.isTranslating = false }
                 queue.removeAll()
                 queuedIds.removeAll()
+                retranslateAfterFlight.removeAll()
             }
         }
     }
@@ -41,19 +42,31 @@ final class ThoughtTranslator {
     @ObservationIgnored private var installedSession: TranslationSession?
     @ObservationIgnored private var cache: [String: String] = [:]
     @ObservationIgnored private var cacheOrder: [String] = []
+    @ObservationIgnored private var lineCache: [String: String] = [:]
+    @ObservationIgnored private var lineCacheOrder: [String] = []
     @ObservationIgnored private var queue: [QueuedJob] = []
     @ObservationIgnored private var queuedIds: Set<UUID> = []
     @ObservationIgnored private var inFlightIds: Set<UUID> = []
+    @ObservationIgnored private var retranslateAfterFlight: [UUID: PendingRetranslate] = [:]
     @ObservationIgnored private var activeWorkers = 0
     @ObservationIgnored private var autoPromptedDownload = false
+    /// Test-only hook to override on-device `TranslationSession` execution in unit tests.
+    @ObservationIgnored var testTranslateSegment: ((String) async throws -> String)?
 
     private struct QueuedJob {
         let id: UUID
         weak var item: MessageItem?
-        let source: String
+        /// Specific completed-paragraph prefix to translate during live streaming, or `nil` for full latest text.
+        let targetSource: String?
+    }
+
+    private enum PendingRetranslate {
+        case prefix(String)
+        case full
     }
 
     private static let cacheLimit = 256
+    private static let lineCacheLimit = 512
     /// Bounded parallelism: translates up to 3 thoughts concurrently off the main thread via `translationd`
     /// without saturating Apple's on-device translation daemon when expanding a long history turn.
     private static let maxConcurrent = 3
@@ -105,43 +118,83 @@ final class ThoughtTranslator {
         await refreshAvailability()
     }
 
-    /// Translates a completed Gemini thought `MessageItem` (English -> Simplified Chinese) on-device.
-    /// Intentionally waits until the thought finishes streaming (`live == false`) to avoid mid-stream flicker.
+    /// Translates completed paragraphs (`\n\n`-delimited prefix) of a still-streaming Gemini thought on-device.
+    /// Earlier paragraphs hit `lineCache` so each paragraph is translated once as soon as it closes.
+    func translateCompletedParagraphsIfNeeded(_ item: MessageItem) {
+        guard enabled, item.role == .thought else { return }
+        guard let prefix = Self.completedParagraphPrefix(of: item.text) else { return }
+        enqueue(item, targetSource: prefix)
+    }
+
+    /// Translates a completed or settled Gemini thought `MessageItem` (English -> Simplified Chinese) on-device.
     func translateIfNeeded(_ item: MessageItem, live: Bool) {
         guard enabled, !live, item.role == .thought else { return }
-        let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        enqueue(item, targetSource: nil)
+    }
 
-        if item.translatedSource == trimmed, item.translatedText != nil { return }
+    private func enqueue(_ item: MessageItem, targetSource: String?) {
+        let fullTrimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !fullTrimmed.isEmpty else { return }
+        let textToTranslate = targetSource ?? fullTrimmed
+        guard !textToTranslate.isEmpty else { return }
 
-        guard Self.needsEnglishToChinese(trimmed) else {
-            // Already Chinese or trivial punctuation: clear stale translation if any and skip.
-            if item.translatedSource != trimmed {
-                item.translatedSource = trimmed
+        // Already translated this exact text (or a longer prefix that already covers `targetSource`).
+        if let existing = item.translatedSource, item.translatedText != nil {
+            if existing == textToTranslate { return }
+            if targetSource != nil, existing.count >= textToTranslate.count, existing.hasPrefix(textToTranslate) {
+                return
+            }
+        }
+
+        guard Self.needsEnglishToChinese(textToTranslate) else {
+            // Already Chinese or trivial punctuation: only record stale-clear on full completion.
+            if targetSource == nil, item.translatedSource != textToTranslate {
+                item.translatedSource = textToTranslate
                 item.translatedText = nil
             }
             return
         }
 
-        if let hit = cache[trimmed] {
-            item.translatedSource = trimmed
+        if let hit = cache[textToTranslate] {
+            item.translatedSource = textToTranslate
             item.translatedText = hit
             item.isTranslating = false
             return
         }
 
         let itemId = item.id
-        if inFlightIds.contains(itemId) { return }
+        if inFlightIds.contains(itemId) {
+            if let prefix = targetSource {
+                switch retranslateAfterFlight[itemId] {
+                case .full:
+                    break
+                case .prefix(let existing) where existing.count >= prefix.count:
+                    break
+                default:
+                    retranslateAfterFlight[itemId] = .prefix(prefix)
+                }
+            } else {
+                retranslateAfterFlight[itemId] = .full
+            }
+            return
+        }
         if queuedIds.contains(itemId) {
             if let idx = queue.firstIndex(where: { $0.id == itemId }) {
-                queue[idx] = QueuedJob(id: itemId, item: item, source: trimmed)
+                let mergedTarget: String?
+                switch (queue[idx].targetSource, targetSource) {
+                case (nil, _), (_, nil):
+                    mergedTarget = nil
+                case (let old?, let next?):
+                    mergedTarget = next.count > old.count ? next : old
+                }
+                queue[idx] = QueuedJob(id: itemId, item: item, targetSource: mergedTarget)
             }
             return
         }
 
         item.isTranslating = true
         queuedIds.insert(itemId)
-        queue.append(QueuedJob(id: itemId, item: item, source: trimmed))
+        queue.append(QueuedJob(id: itemId, item: item, targetSource: targetSource))
         drainQueue()
     }
 
@@ -155,50 +208,80 @@ final class ThoughtTranslator {
             activeWorkers += 1
             Task { [weak self] in
                 guard let self else { return }
-                await self.performTranslation(for: item, source: job.source)
+                await self.performTranslation(for: item, targetSource: job.targetSource)
                 self.inFlightIds.remove(job.id)
+                let retry = self.retranslateAfterFlight.removeValue(forKey: job.id)
                 self.activeWorkers -= 1
+                if let retry, self.enabled {
+                    switch retry {
+                    case .full:
+                        self.translateIfNeeded(item, live: false)
+                    case .prefix:
+                        self.translateCompletedParagraphsIfNeeded(item)
+                    }
+                }
                 self.drainQueue()
             }
         }
     }
 
-    private func performTranslation(for item: MessageItem, source: String) async {
+    private func performTranslation(for item: MessageItem, targetSource: String?) async {
         defer { item.isTranslating = false }
         guard enabled else { return }
-        let latest = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let textToTranslate = latest.isEmpty ? source : latest
-        if item.translatedSource == textToTranslate, item.translatedText != nil { return }
+        let fullTrimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let textToTranslate = targetSource ?? fullTrimmed
+        guard !textToTranslate.isEmpty else { return }
+
+        if let existing = item.translatedSource, item.translatedText != nil {
+            if existing == textToTranslate { return }
+            if targetSource != nil, existing.count >= textToTranslate.count, existing.hasPrefix(textToTranslate) {
+                return
+            }
+        }
         if let hit = cache[textToTranslate] {
             item.translatedSource = textToTranslate
             item.translatedText = hit
             return
         }
 
-        if availability == nil {
-            await refreshAvailability()
-        }
-        guard !Task.isCancelled else { return }
+        let session: TranslationSession?
+        if testTranslateSegment != nil {
+            session = nil
+        } else {
+            if availability == nil {
+                await refreshAvailability()
+            }
+            guard !Task.isCancelled else { return }
 
-        switch availability {
-        case .installed:
-            break
-        case .supported:
-            requestDownload(userInitiated: false)
-            return
-        case .unsupported, .none:
-            return
-        }
+            switch availability {
+            case .installed:
+                break
+            case .supported:
+                requestDownload(userInitiated: false)
+                return
+            case .unsupported, .none:
+                return
+            }
 
-        let session = installedSession ?? TranslationSession(installedSource: Self.sourceLanguage, target: Self.targetLanguage)
-        installedSession = session
+            let s = installedSession ?? TranslationSession(installedSource: Self.sourceLanguage, target: Self.targetLanguage)
+            installedSession = s
+            session = s
+        }
 
         do {
             let translated = try await translatePreservingStructure(textToTranslate, using: session)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, enabled else { return }
             let cleaned = translated.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleaned.isEmpty else { return }
             storeCache(source: textToTranslate, translated: cleaned)
+
+            // Guard against a stale shorter prefix overwriting a newer longer translation.
+            let currentTrimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let existing = item.translatedSource, item.translatedText != nil,
+               existing.count > textToTranslate.count, currentTrimmed.hasPrefix(existing) {
+                return
+            }
+            guard currentTrimmed == textToTranslate || currentTrimmed.hasPrefix(textToTranslate) else { return }
             item.translatedSource = textToTranslate
             item.translatedText = cleaned
         } catch TranslationError.notInstalled {
@@ -210,15 +293,21 @@ final class ThoughtTranslator {
         }
     }
 
-    /// Translates line-by-line to keep paragraph breaks, bullet prefixes, bold headers, and inline code intact.
-    private func translatePreservingStructure(_ text: String, using session: TranslationSession) async throws -> String {
+    /// Translates line-by-line to keep paragraph breaks, bullet prefixes, bold headers, code fences, and inline code intact.
+    private func translatePreservingStructure(_ text: String, using session: TranslationSession?) async throws -> String {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         var out: [String] = []
         out.reserveCapacity(lines.count)
+        var inFence = false
         for rawLine in lines {
             let line = String(rawLine)
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty || !Self.needsEnglishToChinese(trimmed) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("```") {
+                inFence.toggle()
+                out.append(line)
+                continue
+            }
+            if inFence || trimmed.isEmpty || !Self.needsEnglishToChinese(trimmed) {
                 out.append(line)
                 continue
             }
@@ -244,14 +333,25 @@ final class ThoughtTranslator {
                 && !body.dropFirst(2).dropLast(2).contains("**")
             let core = isBoldHeader ? String(body.dropFirst(2).dropLast(2)) : body
 
-            let translatedCore = try await translateSegment(core, using: session)
+            let translatedCore: String
+            if let hit = lineCache[core] {
+                translatedCore = hit
+            } else {
+                let fresh = try await translateSegment(core, using: session)
+                storeLineCache(source: core, translated: fresh)
+                translatedCore = fresh
+            }
             let formatted = isBoldHeader ? "**\(translatedCore)**" : translatedCore
             out.append(prefix + formatted)
         }
         return out.joined(separator: "\n")
     }
 
-    private func translateSegment(_ text: String, using session: TranslationSession) async throws -> String {
+    private func translateSegment(_ text: String, using session: TranslationSession?) async throws -> String {
+        if let hook = testTranslateSegment {
+            return try await hook(text)
+        }
+        guard let session else { return text }
         if #available(iOS 26.4, macOS 26.4, *), text.contains("`") {
             let attr = Self.attributedSkippingInlineCode(text)
             let response = try await session.translate(attr)
@@ -262,30 +362,6 @@ final class ThoughtTranslator {
         }
         let response = try await session.translate(text)
         return response.targetText
-    }
-
-    /// Marks `` `inline code` `` spans with Apple's native `skipsTranslation` attribute so identifiers stay intact.
-    @available(iOS 26.4, macOS 26.4, *)
-    private static func attributedSkippingInlineCode(_ text: String) -> AttributedString {
-        var result = AttributedString()
-        var idx = text.startIndex
-        while idx < text.endIndex {
-            if let open = text[idx...].firstIndex(of: "`"),
-               let close = text[text.index(after: open)...].firstIndex(of: "`") {
-                if open > idx {
-                    result.append(AttributedString(text[idx..<open]))
-                }
-                let end = text.index(after: close)
-                var codeAttr = AttributedString(text[open..<end])
-                codeAttr.translation.skipsTranslation = true
-                result.append(codeAttr)
-                idx = end
-            } else {
-                result.append(AttributedString(text[idx...]))
-                break
-            }
-        }
-        return result
     }
 
     private func storeCache(source: String, translated: String) {
@@ -299,29 +375,27 @@ final class ThoughtTranslator {
         cache[source] = translated
     }
 
-    /// True when the prose (excluding `` `inline code` `` and URLs) is predominantly English rather than Chinese.
-    nonisolated static func needsEnglishToChinese(_ text: String) -> Bool {
-        var stripped = ""
-        stripped.reserveCapacity(text.count)
-        var inCode = false
-        for ch in text {
-            if ch == "`" { inCode.toggle(); continue }
-            if !inCode { stripped.append(ch) }
-        }
-
-        var latin = 0
-        var cjk = 0
-        for scalar in stripped.unicodeScalars {
-            let v = scalar.value
-            if (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) {
-                latin += 1
-            } else if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) {
-                cjk += 1
+    private func storeLineCache(source: String, translated: String) {
+        if lineCache[source] == nil {
+            lineCacheOrder.append(source)
+            if lineCacheOrder.count > Self.lineCacheLimit {
+                let oldest = lineCacheOrder.removeFirst()
+                lineCache.removeValue(forKey: oldest)
             }
         }
-        guard latin >= 6 else { return false }
-        if cjk == 0 { return true }
-        return cjk * 3 < latin
+        lineCache[source] = translated
+    }
+
+    func resetForTesting() {
+        for job in queue { job.item?.isTranslating = false }
+        queue.removeAll()
+        queuedIds.removeAll()
+        retranslateAfterFlight.removeAll()
+        cache.removeAll()
+        cacheOrder.removeAll()
+        lineCache.removeAll()
+        lineCacheOrder.removeAll()
+        testTranslateSegment = nil
     }
 }
 
@@ -358,7 +432,7 @@ struct GeminiTranslationSettingsSection: View {
         } header: {
             Text("思考过程本地翻译")
         } footer: {
-            Text("Apple 平台专属：仅对 Gemini 模型的英文思考过程，在整段生成完成后使用系统内置离线翻译译为中文，不调用任何外部翻译服务。")
+            Text("Apple 平台专属：仅对 Gemini 模型的英文思考过程，按段落完成或思考结束后使用系统内置离线翻译译为中文，不调用任何外部翻译服务。")
         }
         .task {
             await translator.refreshAvailability()

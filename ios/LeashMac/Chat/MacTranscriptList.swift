@@ -29,6 +29,8 @@ struct MacTranscriptList: NSViewRepresentable {
     /// Which conversation the rows belong to: a change starts the list over (at the end, fading in) instead of
     /// diffing one conversation's rows into another's (the Mac keeps one chat view across the sidebar selection).
     var conversation: AnyHashable? = nil
+    /// Rows (such as the live turn's ActivityRow header) that should still refresh on pure end-appends.
+    var activeRowIDs: Set<AnyHashable> = []
     /// Room under the title bar and above the composer bar: rows scroll beneath both.
     var insets: EdgeInsets
 
@@ -47,6 +49,7 @@ struct MacTranscriptList: NSViewRepresentable {
         }
         c.environment = context.environment
         c.currentLayoutVersion = layoutVersion
+        c.activeRowIDs = activeRowIDs
         c.show(conversation: conversation)
         // the rows before the insets: a changed inset scrolls the table, which builds the cells coming on screen
         c.update(ids: ids, content: content, contentVersion: contentVersion)

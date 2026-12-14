@@ -10,6 +10,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     var lastLayoutVersion: Int?
     var currentLayoutVersion: Int = 0
     var lastContentVersion: Int?
+    var activeRowIDs: Set<AnyHashable> = []
 
     /// Cached per-conversation layout & scroll snapshot so switching back to a recently viewed conversation is < 1ms
     /// with zero re-measurement and exact scroll position restoration.
@@ -386,9 +387,17 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
                 table.endUpdates()
             }
         }
-        // Pure end-append (sending a message, starting a turn): existing visible cells above didn't change,
-        // so skip rebuilding every visible NSHostingController on screen (eliminates frame drops on send!).
-        if !appendedAtEnd {
+        // Pure end-append (sending a message, starting a turn, or appending a tool/thought/answer during a live turn):
+        // avoid rebuilding every visible cell on screen, but refresh the previous last row (whose `live` state,
+        // `liveLine`, or `before:` spacing may have changed) and any active row (e.g. the live ActivityRow header).
+        if appendedAtEnd {
+            var toRefresh: Set<Int> = []
+            if !old.isEmpty { toRefresh.insert(old.count - 1) }
+            for id in activeRowIDs {
+                if let idx = indexOf[id], idx < old.count { toRefresh.insert(idx) }
+            }
+            refreshVisible(rows: toRefresh)
+        } else {
             refreshVisible()
         }
         guard positioned else { return }
@@ -405,6 +414,17 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         let range = table.rows(in: table.visibleRect)
         guard range.length > 0 else { return }
         for r in range.location..<min(range.location + range.length, ids.count) {
+            (table.view(atColumn: 0, row: r, makeIfNecessary: false) as? TranscriptHostCell)?.show(rowView(r, reporting: true))
+        }
+    }
+
+    /// Refreshes only the specified row indices if they are currently visible.
+    func refreshVisible(rows targetRows: Set<Int>) {
+        guard let table = tableView, !ids.isEmpty, !targetRows.isEmpty else { return }
+        let range = table.rows(in: table.visibleRect)
+        guard range.length > 0 else { return }
+        let upper = min(range.location + range.length, ids.count)
+        for r in targetRows where r >= range.location && r < upper {
             (table.view(atColumn: 0, row: r, makeIfNecessary: false) as? TranscriptHostCell)?.show(rowView(r, reporting: true))
         }
     }

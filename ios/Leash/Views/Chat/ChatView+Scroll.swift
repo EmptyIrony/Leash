@@ -32,12 +32,14 @@ extension ChatView {
         hasher.combine(sendingSlow)
         hasher.combine(!permissionRequests.isEmpty)
         hasher.combine(model.isConnected)
+        hasher.combine(store.isGemini)
         hasher.combine(ThoughtTranslator.shared.enabled)
         hasher.combine(ThoughtTranslator.shared.readinessVersion)
         hasher.combine(layoutVer)
         let rawHash = hasher.finalize()
         let contentVer = rawHash == 0 ? 1 : rawHash
         let lastIndex = rows.count - 1
+        let activeRowIDs = Self.liveActiveRowIDs(in: rows, running: store.running)
         return GeometryReader { geo in
             IOSTranscriptList(
                 ids: rows.map { AnyHashable($0.id) },
@@ -47,6 +49,7 @@ extension ChatView {
                 layoutVersion: layoutVer,
                 contentVersion: contentVer,
                 conversation: AnyHashable(store.sessionId),
+                activeRowIDs: activeRowIDs,
                 insets: EdgeInsets(top: geo.safeAreaInsets.top + 8, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0)
             )
             .ignoresSafeArea(.container, edges: .vertical)
@@ -94,11 +97,13 @@ extension ChatView {
         hasher.combine(sendingSlow)
         hasher.combine(!permissionRequests.isEmpty)
         hasher.combine(model.isConnected)
+        hasher.combine(store.isGemini)
         hasher.combine(ThoughtTranslator.shared.enabled)
         hasher.combine(ThoughtTranslator.shared.readinessVersion)
         hasher.combine(layoutVer)
         let rawContentHash = hasher.finalize()
         let contentVer = rawContentHash == 0 ? 1 : rawContentHash
+        let activeRowIDs = Self.liveActiveRowIDs(in: rows, running: store.running)
         return GeometryReader { geo in
             MacTranscriptList(
                 ids: rows.map { AnyHashable($0.id) },
@@ -108,6 +113,7 @@ extension ChatView {
                 layoutVersion: layoutVer,
                 contentVersion: contentVer,
                 conversation: AnyHashable(store.sessionId),
+                activeRowIDs: activeRowIDs,
                 // 16 pt top padding under title bar, and 16 pt under the last row (10 of it is the row's own)
                 insets: EdgeInsets(top: geo.safeAreaInsets.top + 16, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0)
             )
@@ -365,6 +371,17 @@ extension ChatView {
     }
 
     var bottomTargetID: TranscriptRow.ID? { transcriptRows().last?.id }
+
+    /// Live ActivityRow header IDs that can change chevron/checklist state when new steps append below them.
+    static func liveActiveRowIDs(in rows: [TranscriptRow], running: Bool) -> Set<AnyHashable> {
+        guard running else { return [] }
+        for row in rows.reversed() {
+            if case .item(.activity(let g), _) = row, g.live {
+                return [AnyHashable(row.id)]
+            }
+        }
+        return []
+    }
 
     func positionAtBottom() {
         scrollHelper.schedule(

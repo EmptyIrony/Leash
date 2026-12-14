@@ -3,6 +3,7 @@ import SwiftUI
 
 extension ChatStore {
     func reset(events: [JSON]) {
+        cancelThoughtIdleTranslation()
         entries = []
         toolIndex = [:]
         planItem = nil
@@ -12,16 +13,25 @@ extension ChatStore {
         adoptedEcho = nil; echoImagesToSkip = 0
         cachedDisplayItems = nil
         structureVersion += 1
+        if running && isGemini, let cur = trailingThought, cur.hasVisibleContent {
+            ThoughtTranslator.shared.translateCompletedParagraphsIfNeeded(cur)
+            scheduleThoughtIdleTranslation(for: cur)
+        }
     }
 
     /// `live`: just arrived over the socket (not a reattach catch-up), so a new user message animates in.
     func ingest(seq: Int, update: JSON, live: Bool = false) {
         guard seq > lastSeq else { return }
         lastSeq = seq
+        let prevThought = live ? trailingThought : nil
+        let prevLen = prevThought?.text.utf8.count ?? 0
         let beforeCount = entries.count
         let structural = apply(update, live: live)
         if structural || entries.count != beforeCount {
             structureVersion += 1
+        }
+        if live {
+            updateLiveThoughtTranslation(prevThought: prevThought, prevTextLen: prevLen)
         }
     }
 
@@ -29,13 +39,81 @@ extension ChatStore {
     func ingestBatch(_ batch: [(seq: Int, update: JSON)], live: Bool) {
         var changedStructure = false
         let beforeCount = entries.count
+        let batchPrevThought = live ? trailingThought : nil
+        let batchPrevLen = batchPrevThought?.text.utf8.count ?? 0
         for item in batch {
             guard item.seq > lastSeq else { continue }
             lastSeq = item.seq
+            let stepPrevThought = live ? trailingThought : nil
             if apply(item.update, live: live) { changedStructure = true }
+            if live, let prev = stepPrevThought, prev !== trailingThought {
+                finalizeCompletedThought(prev)
+            }
         }
         if changedStructure || entries.count != beforeCount {
             structureVersion += 1
+        }
+        if live {
+            updateLiveThoughtTranslation(prevThought: batchPrevThought, prevTextLen: batchPrevLen)
+        }
+    }
+
+    // MARK: - Live thought translation triggers
+
+    var trailingThought: MessageItem? {
+        if case .message(let m)? = entries.last, m.role == .thought { return m }
+        return nil
+    }
+
+    func cancelThoughtIdleTranslation() {
+        thoughtIdleTask?.cancel()
+        thoughtIdleTask = nil
+        pendingIdleThought = nil
+    }
+
+    func finalizeTrailingThought() {
+        cancelThoughtIdleTranslation()
+        guard isGemini, let cur = trailingThought, cur.hasVisibleContent else { return }
+        ThoughtTranslator.shared.translateIfNeeded(cur, live: false)
+    }
+
+    private func finalizeCompletedThought(_ item: MessageItem) {
+        if pendingIdleThought === item {
+            cancelThoughtIdleTranslation()
+        }
+        guard isGemini, item.hasVisibleContent else { return }
+        ThoughtTranslator.shared.translateIfNeeded(item, live: false)
+    }
+
+    private func updateLiveThoughtTranslation(prevThought: MessageItem?, prevTextLen: Int) {
+        let cur = trailingThought
+        if let prev = prevThought, prev !== cur {
+            finalizeCompletedThought(prev)
+        }
+        guard let cur, cur.hasVisibleContent else { return }
+        guard cur !== prevThought || cur.text.utf8.count != prevTextLen else { return }
+        guard isGemini else { return }
+        ThoughtTranslator.shared.translateCompletedParagraphsIfNeeded(cur)
+        if running {
+            scheduleThoughtIdleTranslation(for: cur)
+        } else {
+            ThoughtTranslator.shared.translateIfNeeded(cur, live: false)
+        }
+    }
+
+    func scheduleThoughtIdleTranslation(for item: MessageItem) {
+        guard isGemini, running, item.hasVisibleContent else { return }
+        thoughtIdleTask?.cancel()
+        pendingIdleThought = item
+        let delay = thoughtIdleDelay
+        thoughtIdleTask = Task { [weak self, weak item] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, let item else { return }
+            guard self.pendingIdleThought === item else { return }
+            self.pendingIdleThought = nil
+            self.thoughtIdleTask = nil
+            guard self.isGemini, item.hasVisibleContent else { return }
+            ThoughtTranslator.shared.translateIfNeeded(item, live: false)
         }
     }
 
@@ -292,7 +370,19 @@ extension ChatStore {
             subIndex[cid] = s
             if let parent { parent.entries.append(.subagent(s)) } else { entries.append(.subagent(s)) }
         }
+        let wasRunning = s.isRunning
         s.applyAnnouncement(u, live: live)
+        if live, wasRunning, !s.isRunning, isGeminiSubagent(s),
+           case .message(let m)? = s.entries.last, m.role == .thought, m.hasVisibleContent {
+            ThoughtTranslator.shared.translateIfNeeded(m, live: false)
+        }
+    }
+
+    private func isGeminiSubagent(_ s: SubagentItem) -> Bool {
+        if let m = s.model, !m.isEmpty {
+            return Self.isGeminiModel(agent: agent, modelValue: m, modelName: m)
+        }
+        return isGemini
     }
 
     /// An update from a subagent's own session goes into its transcript, never the root's state.
@@ -303,6 +393,26 @@ extension ChatStore {
             s = SubagentItem(sessionId: cid)
             subIndex[cid] = s
             entries.append(.subagent(s))
+        }
+        let prevThought: MessageItem? = {
+            guard live, case .message(let m)? = s.entries.last, m.role == .thought else { return nil }
+            return m
+        }()
+        let prevLen = prevThought?.text.utf8.count ?? 0
+        defer {
+            if live, isGeminiSubagent(s) {
+                let curThought: MessageItem? = {
+                    if case .message(let m)? = s.entries.last, m.role == .thought { return m }
+                    return nil
+                }()
+                if let prev = prevThought, prev !== curThought, prev.hasVisibleContent {
+                    ThoughtTranslator.shared.translateIfNeeded(prev, live: false)
+                }
+                if let cur = curThought, cur.hasVisibleContent,
+                   cur !== prevThought || cur.text.utf8.count != prevLen {
+                    ThoughtTranslator.shared.translateCompletedParagraphsIfNeeded(cur)
+                }
+            }
         }
         switch u["sessionUpdate"]?.string {
         case "agent_message_chunk": s.appendText(role: .agent, block: u["content"] ?? .null, messageId: u["messageId"]?.string)

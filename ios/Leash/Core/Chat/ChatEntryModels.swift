@@ -15,13 +15,30 @@ final class MessageItem: Identifiable {
     var files: [FileRef] = []
     var messageId: String?
     var synthetic = false
-    /// On-device Chinese translation for completed Gemini `.thought` messages (Apple Translation framework).
+    /// On-device Chinese translation for Gemini `.thought` messages (Apple Translation framework).
     var translatedText: String?
     var isTranslating = false
-    @ObservationIgnored var translatedSource: String?
+    var translatedSource: String?
     var hasVisibleContent: Bool {
         if !images.isEmpty || !files.isEmpty { return true }
         return text.contains { !$0.isWhitespace && !$0.isNewline }
+    }
+
+    /// Display text for a `.thought` message when Chinese translation is enabled.
+    /// If an earlier completed paragraph prefix (`translatedSource`) has already been translated while newer
+    /// paragraphs continue streaming into `text`, preserves the translated prefix and appends the untranslated
+    /// streaming suffix with zero flicker.
+    func displayedThoughtText(translate: Bool) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard translate, let translated = translatedText, !translated.isEmpty else { return trimmed }
+        guard let source = translatedSource, !source.isEmpty else { return translated }
+        if trimmed == source { return translated }
+        if trimmed.hasPrefix(source) {
+            let suffix = trimmed[source.endIndex...]
+            if suffix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return translated }
+            return translated + String(suffix)
+        }
+        return trimmed
     }
     init(role: Role, text: String, messageId: String?) {
         self.role = role; self.text = text; self.messageId = messageId

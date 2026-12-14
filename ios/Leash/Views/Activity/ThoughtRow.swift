@@ -14,8 +14,13 @@ struct ThoughtRow: View {
         let translator = ThoughtTranslator.shared
         let shouldTranslate = translateToChinese && translator.enabled
         let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayed = shouldTranslate ? (item.translatedText ?? trimmed) : trimmed
-        let translating = shouldTranslate && (item.isTranslating || (translator.isPreparingDownload && !live && item.translatedText == nil && ThoughtTranslator.needsEnglishToChinese(trimmed)))
+        let displayed = item.displayedThoughtText(translate: shouldTranslate)
+        // While still live, completed paragraphs translate silently in place without toggling a spinner row
+        // on every paragraph boundary (prevents height jitter). Show the spinner once streaming moves on,
+        // or while an explicit language pack download is preparing.
+        let preparing = shouldTranslate && translator.isPreparingDownload && item.translatedText == nil && ThoughtTranslator.needsEnglishToChinese(trimmed)
+        let translating = shouldTranslate && ((!live && item.isTranslating) || preparing)
+        let dimForTranslation = translating && item.translatedText == nil
         let hasAttachments = !item.images.isEmpty || !item.files.isEmpty
         if !displayed.isEmpty || hasAttachments {
             #if os(macOS)
@@ -43,7 +48,7 @@ struct ThoughtRow: View {
                             .font(.system(size: fontSize))
                             .italic()
                             .lineSpacing(lineSpacing)
-                            .foregroundStyle(translating ? Theme.thoughtInk.opacity(0.78) : Theme.thoughtInk)
+                            .foregroundStyle(dimForTranslation ? Theme.thoughtInk.opacity(0.78) : Theme.thoughtInk)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                             .environment(\.openURL, OpenURLAction { url in
@@ -75,7 +80,10 @@ struct ThoughtRow: View {
             }
             .padding(.vertical, 3)
             .task(id: "\(item.id.uuidString)|\(live)|\(shouldTranslate)|\(translator.readinessVersion)") {
-                if shouldTranslate && !live {
+                guard shouldTranslate else { return }
+                if live {
+                    translator.translateCompletedParagraphsIfNeeded(item)
+                } else {
                     translator.translateIfNeeded(item, live: false)
                 }
             }

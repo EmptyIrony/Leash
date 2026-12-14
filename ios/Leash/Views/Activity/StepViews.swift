@@ -112,8 +112,9 @@ struct StepRow: View {
     private func textStepBody(_ m: MessageItem) -> some View {
         let translator = ThoughtTranslator.shared
         let shouldTranslate = m.role == .thought && translateThoughts && translator.enabled
-        let displayed = shouldTranslate ? (m.translatedText ?? m.text) : m.text
-        let translating = shouldTranslate && (m.isTranslating || (translator.isPreparingDownload && !live && m.translatedText == nil && ThoughtTranslator.needsEnglishToChinese(m.text)))
+        let displayed = m.role == .thought ? m.displayedThoughtText(translate: shouldTranslate) : m.text
+        let preparing = shouldTranslate && translator.isPreparingDownload && m.translatedText == nil && ThoughtTranslator.needsEnglishToChinese(m.text)
+        let translating = shouldTranslate && ((!live && m.isTranslating) || preparing)
         let iconTint = translating ? Theme.accent.opacity(0.85) : (m.role == .thought ? Theme.thoughtInk.opacity(0.72) : Theme.textTertiary)
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             #if os(macOS)
@@ -151,7 +152,10 @@ struct StepRow: View {
         .padding(.vertical, 4)
         .padding(.leading, 6)
         .task(id: "\(m.id.uuidString)|\(live)|\(shouldTranslate)|\(translator.readinessVersion)") {
-            if shouldTranslate && !live {
+            guard shouldTranslate else { return }
+            if live {
+                translator.translateCompletedParagraphsIfNeeded(m)
+            } else {
                 translator.translateIfNeeded(m, live: false)
             }
         }
@@ -191,10 +195,7 @@ struct StepRow: View {
     }
 
     private func thoughtDisplayText(_ m: MessageItem) -> String {
-        if translateThoughts && ThoughtTranslator.shared.enabled {
-            return m.translatedText ?? m.text
-        }
-        return m.text
+        m.displayedThoughtText(translate: translateThoughts && ThoughtTranslator.shared.enabled)
     }
 
     #if os(macOS)

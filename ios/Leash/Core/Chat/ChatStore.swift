@@ -12,7 +12,13 @@ final class ChatStore {
     var cwd: String?
     var title: String?
     var entries: [ChatEntry] = []
-    var running = false
+    var running = false {
+        didSet {
+            if oldValue && !running {
+                finalizeTrailingThought()
+            }
+        }
+    }
     /// A "!" shell command from any device is running on the agent's host.
     var shellRunning = false
     var lastStopReason: String?
@@ -104,6 +110,11 @@ final class ChatStore {
     /// The optimistic bubble's item after the echo adopted it, and how many of the echo's image blocks it already shows.
     @ObservationIgnored weak var adoptedEcho: MessageItem?
     @ObservationIgnored var echoImagesToSkip = 0
+    /// Idle-debounce task that translates the trailing paragraph of a live Gemini thought when streaming pauses.
+    @ObservationIgnored var thoughtIdleTask: Task<Void, Never>?
+    @ObservationIgnored weak var pendingIdleThought: MessageItem?
+    /// Pause duration before translating the still-open trailing paragraph of a live Gemini thought (overridable in tests).
+    @ObservationIgnored var thoughtIdleDelay: Duration = .milliseconds(1000)
 
     init(sessionId: String) { self.sessionId = sessionId }
 

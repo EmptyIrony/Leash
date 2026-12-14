@@ -184,7 +184,7 @@ struct TeamCardLiveLine: View {
                 let line = m.text.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
                 if let line { return String(line).trimmingCharacters(in: .whitespaces) }
             case .thought(let m):
-                let source = (ThoughtTranslator.shared.enabled ? m.translatedText : nil) ?? m.text
+                let source = m.displayedThoughtText(translate: ThoughtTranslator.shared.enabled)
                 let line = source.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
                 if let line { return String(line).trimmingCharacters(in: .whitespaces) }
             case .user:

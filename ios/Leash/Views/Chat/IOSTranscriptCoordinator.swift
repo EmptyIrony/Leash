@@ -12,6 +12,7 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
     var lastLayoutVersion: Int?
     var currentLayoutVersion: Int = 0
     var lastContentVersion: Int?
+    var activeRowIDs: Set<AnyHashable> = []
 
     /// Shared across navigation pushes/pops so reopening a recent conversation restores heights and scroll in <1ms.
     struct ConversationSnapshot {
@@ -282,7 +283,9 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
         for id in refined.keys where !nextSet.contains(id) { refined.removeValue(forKey: id) }
         for id in pendingHeights.keys where !nextSet.contains(id) { pendingHeights.removeValue(forKey: id) }
 
-        // Pure end-append fast path: sending a message or starting a turn does NOT touch existing visible cells!
+        // Pure end-append fast path: avoid rebuilding every visible cell on screen, but refresh the previous
+        // last row (whose `live` state, `liveLine`, or `isLast` padding may have changed) and any active row
+        // (e.g. the live ActivityRow header).
         let appendedAtEnd = next.count > old.count && zip(old, next).allSatisfy(==)
         if appendedAtEnd {
             let insertedPaths = (old.count..<next.count).map { IndexPath(row: $0, section: 0) }
@@ -294,6 +297,12 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
             UIView.performWithoutAnimation {
                 table.insertRows(at: insertedPaths, with: .none)
             }
+            var toRefresh: Set<Int> = []
+            if !old.isEmpty { toRefresh.insert(old.count - 1) }
+            for id in activeRowIDs {
+                if let idx = indexOf[id], idx < old.count { toRefresh.insert(idx) }
+            }
+            refreshVisible(rows: toRefresh)
             if positioned && pinned { followChange() }
             return
         }
@@ -332,6 +341,14 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
     func refreshVisible() {
         guard let table = tableView, let visiblePaths = table.indexPathsForVisibleRows else { return }
         for ip in visiblePaths {
+            guard ip.row < ids.count, let cell = table.cellForRow(at: ip) as? IOSTranscriptCell else { continue }
+            cell.show(rowView(ip.row, reporting: true), rowID: ids[ip.row])
+        }
+    }
+
+    func refreshVisible(rows targetRows: Set<Int>) {
+        guard let table = tableView, !targetRows.isEmpty, let visiblePaths = table.indexPathsForVisibleRows else { return }
+        for ip in visiblePaths where targetRows.contains(ip.row) {
             guard ip.row < ids.count, let cell = table.cellForRow(at: ip) as? IOSTranscriptCell else { continue }
             cell.show(rowView(ip.row, reporting: true), rowID: ids[ip.row])
         }
