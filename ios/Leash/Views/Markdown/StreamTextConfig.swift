@@ -108,6 +108,17 @@ struct StreamStyle: Hashable, Sendable {
         }
     }
 
+    /// Age-based clearing speed (letters/s) used by front-measured effects so trailing text finishes settling
+    /// cleanly during mid-turn pauses or translations instead of freezing half-faded.
+    var coastSpeed: Double {
+        switch effect {
+        case .softEdge: return max(80.0, speed * 0.8)
+        case .decode: return 35.0
+        case .pixelTrail: return 55.0
+        case .blurIn, .rise: return speed
+        }
+    }
+
     /// Time a newly born unit needs before becoming plain settled text.
     func settleDuration(reducedMotion: Bool) -> Double {
         if reducedMotion { return StreamTokens.reducedMotionFadeDuration }

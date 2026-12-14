@@ -115,6 +115,7 @@ struct MarkdownStream: View {
                                 blockStartOffset: piece.start,
                                 shownCount: shown,
                                 front: front,
+                                coastSpeed: blockStyle.coastSpeed,
                                 now: now,
                                 birthTimes: births,
                                 fontSize: blockFontSize,

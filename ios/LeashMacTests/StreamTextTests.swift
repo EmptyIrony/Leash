@@ -189,4 +189,47 @@ final class StreamTextTests: XCTestCase {
         XCTAssertEqual(pZero.x, 32, accuracy: 0.01)
         XCTAssertEqual(pZero.y, 32, accuracy: 0.01)
     }
+
+    func testSoftEdgeThoughtSettlesDuringMidTurnPauseAndAfterTranslation() {
+        let pacer = StreamPacer(style: .thought)
+        var t: CFTimeInterval = 300.0
+        let dt = 1.0 / 60.0
+
+        // Stream an English Gemini thought while turn is still running (`streaming: true`).
+        let english = "Parsing logic needs robust handling for nested response structures before falling back."
+        pacer.update(text: english, streaming: true, reducedMotion: false, now: t)
+
+        // Advance ~1.5s while the stream pauses before the next tool call.
+        for _ in 0..<90 {
+            t += dt
+            pacer.step(now: t, dt: dt)
+        }
+        XCTAssertEqual(pacer.shownCount, english.count)
+        // Trailing characters must NOT freeze faded while waiting for the next tool call.
+        XCTAssertTrue(pacer.isRangeSettled(start: 0, count: english.count, effect: .softEdge, now: t))
+
+        // On-device translation replaces the English text with shorter Chinese while `streaming` is still true.
+        let chinese = "解析逻辑需要对嵌套响应结构进行稳健处理，确保准确跟踪活动任务与终止任务。"
+        t += 0.1
+        pacer.update(text: chinese, streaming: true, reducedMotion: false, now: t)
+        for _ in 0..<30 {
+            t += dt
+            pacer.step(now: t, dt: dt)
+        }
+        XCTAssertEqual(pacer.shownCount, chinese.count)
+        XCTAssertTrue(pacer.isRangeSettled(start: 0, count: chinese.count, effect: .softEdge, now: t))
+
+        // Appending a brand new paragraph later must give the new suffix fresh birth times without re-animating the prefix.
+        let extended = chinese + "\n继续检查剩余边界条件。"
+        let appendTime = t + 0.5
+        t = appendTime
+        pacer.update(text: extended, streaming: true, reducedMotion: false, now: t)
+        t += dt
+        pacer.step(now: t, dt: dt)
+        XCTAssertTrue(pacer.isRangeSettled(start: 0, count: chinese.count, effect: .softEdge, now: t))
+        if let newBorn = pacer.birthTime(forCharOffset: chinese.count) {
+            XCTAssertGreaterThanOrEqual(newBorn, appendTime)
+        }
+        pacer.stop()
+    }
 }

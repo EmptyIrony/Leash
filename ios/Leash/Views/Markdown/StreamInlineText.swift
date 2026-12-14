@@ -70,6 +70,7 @@ struct StreamTextSurface: View {
                     blockStartOffset: 0,
                     shownCount: pacer.shownCount,
                     front: pacer.front,
+                    coastSpeed: style.coastSpeed,
                     now: now,
                     birthTimes: births,
                     fontSize: fontSize,

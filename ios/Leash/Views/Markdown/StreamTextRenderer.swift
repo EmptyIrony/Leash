@@ -7,6 +7,7 @@ struct StreamRenderState {
     let blockStartOffset: Int
     let shownCount: Int
     let front: Double
+    let coastSpeed: Double
     let now: CFTimeInterval
     let birthTimes: [CFTimeInterval]
     let fontSize: CGFloat
@@ -87,6 +88,14 @@ struct StreamTextRenderer: TextRenderer {
         return t >= 0 ? t : nil
     }
 
+    @inline(__always)
+    private func effectiveDistance(local: Int, globalPos: Int) -> Double {
+        let frontDist = state.front - Double(globalPos)
+        guard let born = birthTime(forLocalIndex: local) else { return frontDist }
+        let ageDist = max(0, state.now - born) * state.coastSpeed
+        return max(frontDist, ageDist)
+    }
+
     // MARK: - Reduced Motion (150ms gentle fade, no blur/movement/stand-ins/pixels)
 
     private func drawReducedMotion(layout: Text.Layout, scale: Double, in ctx: inout GraphicsContext) {
@@ -141,7 +150,7 @@ struct StreamTextRenderer: TextRenderer {
                 let firstGlobal = state.blockStartOffset + firstLocal
                 let lastGlobal = state.blockStartOffset + lastLocal
                 if firstGlobal >= state.shownCount { continue }
-                if lastGlobal < state.shownCount && (state.front - Double(lastGlobal)) >= colorSpan {
+                if lastGlobal < state.shownCount && effectiveDistance(local: lastLocal, globalPos: lastGlobal) >= colorSpan {
                     ctx.draw(run)
                     continue
                 }
@@ -149,7 +158,7 @@ struct StreamTextRenderer: TextRenderer {
                     let local = localIndex(forGlyph: firstG + i, scale: scale)
                     let globalPos = state.blockStartOffset + local
                     guard globalPos < state.shownCount else { continue }
-                    let dist = state.front - Double(globalPos)
+                    let dist = effectiveDistance(local: local, globalPos: globalPos)
                     if dist <= 0 { continue }
                     if dist >= colorSpan {
                         ctx.draw(slice, options: .disablesSubpixelQuantization)
@@ -200,7 +209,7 @@ struct StreamTextRenderer: TextRenderer {
                 let firstGlobal = state.blockStartOffset + firstLocal
                 let lastGlobal = state.blockStartOffset + lastLocal
                 if firstGlobal >= state.shownCount { continue }
-                if lastGlobal < state.shownCount && (state.front - Double(lastGlobal)) >= tail {
+                if lastGlobal < state.shownCount && effectiveDistance(local: lastLocal, globalPos: lastGlobal) >= tail {
                     ctx.draw(run)
                     continue
                 }
@@ -208,7 +217,7 @@ struct StreamTextRenderer: TextRenderer {
                     let local = localIndex(forGlyph: firstG + i, scale: scale)
                     let globalPos = state.blockStartOffset + local
                     guard globalPos < state.shownCount else { continue }
-                    let dist = state.front - Double(globalPos)
+                    let dist = effectiveDistance(local: local, globalPos: globalPos)
                     if dist <= 0 { continue }
                     if dist >= tail {
                         ctx.draw(slice, options: .disablesSubpixelQuantization)
@@ -263,7 +272,7 @@ struct StreamTextRenderer: TextRenderer {
                 if firstGlobal >= state.shownCount { continue }
                 let lastAge = birthTime(forLocalIndex: lastLocal).map { state.now - $0 } ?? 10
                 if lastGlobal < state.shownCount
-                    && (state.front - Double(lastGlobal)) >= totalSpan
+                    && effectiveDistance(local: lastLocal, globalPos: lastGlobal) >= totalSpan
                     && lastAge >= StreamTokens.pixelParticleDuration {
                     ctx.draw(run)
                     continue
@@ -272,7 +281,7 @@ struct StreamTextRenderer: TextRenderer {
                     let local = localIndex(forGlyph: firstG + i, scale: scale)
                     let globalPos = state.blockStartOffset + local
                     guard globalPos < state.shownCount else { continue }
-                    let dist = state.front - Double(globalPos)
+                    let dist = effectiveDistance(local: local, globalPos: globalPos)
                     if dist <= 0 { continue }
                     let age = birthTime(forLocalIndex: local).map { state.now - $0 } ?? 10
                     if dist >= totalSpan {

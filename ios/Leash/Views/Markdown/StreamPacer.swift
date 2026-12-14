@@ -96,25 +96,34 @@ final class StreamPacer {
         let end = start + count
         guard count > 0 else { return shownCount >= start }
         guard shownCount >= end else { return false }
+        guard let lastBorn = birthTime(forCharOffset: end - 1) else { return false }
+        let age = max(0, now - lastBorn)
         if reducedMotion {
-            guard let lastBorn = birthTime(forCharOffset: end - 1) else { return false }
-            return (now - lastBorn) >= StreamTokens.reducedMotionFadeDuration
+            return age >= StreamTokens.reducedMotionFadeDuration
         }
+        let coast = coastSpeed(for: effect)
+        let effectiveDist = max(front - Double(end - 1), age * coast)
         switch effect {
         case .softEdge:
-            return (front - Double(end - 1)) >= StreamTokens.softEdgeWidth * StreamTokens.softEdgeColorMultiplier
+            return effectiveDist >= StreamTokens.softEdgeWidth * StreamTokens.softEdgeColorMultiplier
         case .decode:
-            return (front - Double(end - 1)) >= StreamTokens.decodeTail
+            return effectiveDist >= StreamTokens.decodeTail
         case .pixelTrail:
-            let tailDone = (front - Double(end - 1)) >= (StreamTokens.pixelCoarseLetters + StreamTokens.pixelFineLetters)
-            guard tailDone, let lastBorn = birthTime(forCharOffset: end - 1) else { return false }
-            return (now - lastBorn) >= StreamTokens.pixelParticleDuration
+            return effectiveDist >= (StreamTokens.pixelCoarseLetters + StreamTokens.pixelFineLetters)
+                && age >= StreamTokens.pixelParticleDuration
         case .blurIn:
-            guard let lastBorn = birthTime(forCharOffset: end - 1) else { return false }
-            return (now - lastBorn) >= StreamTokens.blurInDuration
+            return age >= StreamTokens.blurInDuration
         case .rise:
-            guard let lastBorn = birthTime(forCharOffset: end - 1) else { return false }
-            return (now - lastBorn) >= StreamTokens.riseDuration
+            return age >= StreamTokens.riseDuration
+        }
+    }
+
+    private func coastSpeed(for effect: StreamEffect) -> Double {
+        switch effect {
+        case .softEdge: return max(80.0, style.speed * 0.8)
+        case .decode: return 35.0
+        case .pixelTrail: return 55.0
+        case .blurIn, .rise: return style.speed
         }
     }
 
@@ -211,6 +220,7 @@ final class StreamPacer {
         self.reducedMotion = reducedMotion
         let wasStreaming = self.isStreaming
         self.isStreaming = streaming
+        self.frameTime = now
         let tokenized = StreamUnitTokenizer.tokenize(segments: segments, streaming: streaming)
         self.units = tokenized.spans
         let newTotal = tokenized.totalChars
@@ -219,6 +229,7 @@ final class StreamPacer {
             shownCount = min(shownCount, newTotal)
             front = min(front, Double(newTotal))
             releasedUnitCount = units.prefix(while: { $0.end <= shownCount }).count
+            birthTimes = birthTimes.filter { $0.key < newTotal }
         }
         totalChars = newTotal
 
@@ -326,12 +337,25 @@ final class StreamPacer {
         if isStreaming {
             let releasableChars = releasableCharCount()
             if shownCount < releasableChars || front < Double(releasableChars) - 0.01 { return true }
-            if hasDecodeSegments && !reducedMotion && shownCount > 0 { return true }
+            if hasUnsettledFrontTail(now: now) { return true }
             return hasUnsettledBirths(now: now)
         }
+        if shownCount < totalChars { return true }
+        if hasUnsettledFrontTail(now: now) { return true }
         let targetEnd = Double(totalChars) + activeClearTail
-        if shownCount < totalChars || front < targetEnd - 0.01 { return true }
+        if front < targetEnd - 0.01 && hasUnsettledFrontTail(now: now) { return true }
         return hasUnsettledBirths(now: now)
+    }
+
+    /// True if the last released character still has an active front-measured tail (Soft edge, Decode, Pixel trail).
+    private func hasUnsettledFrontTail(now: CFTimeInterval) -> Bool {
+        let clearTail = activeClearTail
+        guard clearTail > 0, !reducedMotion, shownCount > 0 else { return false }
+        let lastOffset = shownCount - 1
+        guard let born = birthTime(forCharOffset: lastOffset) else { return true }
+        let minCoast = hasDecodeSegments ? 35.0 : coastSpeed(for: style.effect)
+        let effectiveDist = max(front - Double(lastOffset), max(0, now - born) * minCoast)
+        return effectiveDist < clearTail
     }
 
     private func hasUnsettledBirths(now: CFTimeInterval) -> Bool {
