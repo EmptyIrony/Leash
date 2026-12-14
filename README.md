@@ -11,17 +11,34 @@ Mac (SwiftUI/AppKit) ├─ WebSocket + Bearer token (Tailscale / LAN) ─▶  l
 Android (Compose)   ─┘   (system Tailscale app or built-in tsnet)
 ```
 
+## Quick Start (Prebuilt Releases)
+
+Download prebuilt binaries and apps from the repository's **GitHub Releases** page—no local compiler required:
+
+1. **Install & start the bridge on your computer** (macOS, Linux, or Windows):
+   * Copy the one-line install command from the latest GitHub Release (`install-bridge.sh` for macOS/Linux, `install-bridge.ps1` for Windows), or unpack `leash-bridge-<os>-<arch>` directly.
+   * Run `leash-bridge doctor` to verify your installed agents (`agy`, Claude Code, Codex), Node.js, and network.
+   * Run `leash-bridge` to start the server and display the pairing `leash://pair?...` link and host/port/token.
+2. **Install the client on your device**:
+   * **Android**: download `Leash-Android-<version>-arm64.apk` (includes built-in Tailscale) and install.
+   * **macOS (26+)**: download `Leash-macOS-<version>.dmg`, drag `Leash.app` into `/Applications`, then clear the quarantine attribute before first launch (the build is ad-hoc signed, not Apple-notarized):
+     ```bash
+     xattr -cr /Applications/Leash.app
+     ```
+   * **iPhone (iOS 26+)**: download `Leash-iOS-<version>-unsigned.ipa` (includes built-in Tailscale) and sign/install it with **SideStore**, **AltStore**, **Sideloadly**, or your own signing tool.
+3. **Pair**: on Mac, open or paste the `leash://pair?...` URL in Settings (`⌘,`); on mobile, scan the QR code or enter the host, port, and token. Use the same LAN or Tailscale tailnet (or the mobile app's built-in Tailscale).
+
 ## Layout
 
 | Path | Description |
 |---|---|
-| `bridge-rs/` | Rust bridge (`leash-bridge`, macOS, Linux, Windows): single-binary backend for agent lifecycle, session cache, multi-device fan-out, approvals, Team threads/schedules, and built-in `mcp-relay`; `sidecar/` delegates JS extensions & outbound HTTPS to Node; `scenarios/` runs end-to-end phone scenarios against a mock agent |
+| `bridge-rs/` | Rust bridge (`leash-bridge`, macOS, Linux, Windows): single-binary backend for agent lifecycle, session cache, multi-device fan-out, approvals, Team threads/schedules, and built-in `mcp-relay`; embeds `sidecar/sidecar.mjs` and `bridge/remote/helper.mjs` for standalone distribution; `scenarios/` runs end-to-end phone scenarios against a mock agent |
 | `bridge/` | Standalone zero-dependency host helpers (`remote/helper.mjs` for `!` shell, uploads, file browse/read, remote `/btw` & quota; `remote/run-acp.sh` for remote Claude Code over SSH) |
 | `ios/` | Xcode project (SwiftUI, iOS 26 / macOS 26): single-target iPhone app (`Leash`) and the Mac app (`LeashMac`, shares the iPhone app's sources) |
 | `android/` | Gradle project (Kotlin, Jetpack Compose, minSdk 29): main app + `:tailnet` Go module; see `PLAN.md`, `DESIGN.md` |
 | `tailnet/` | Go module (`tsnet`) compiled via `gomobile` into an AAR / xcframework for built-in Tailscale; see `tailnet/README.md` |
 | `design/` | App icon SVG sources (`tools/make-icon.mjs` renders them into the iOS and Mac icon assets) |
-| `tools/` | Developer utilities: `embed-preview.mjs` (widget preview) and `make-icon.mjs` |
+| `tools/` | Install scripts (`install-bridge.sh`, `install-bridge.ps1`) and developer utilities (`embed-preview.mjs`, `make-icon.mjs`, `lint-apple.mjs`) |
 
 ---
 
@@ -182,3 +199,29 @@ cd bridge-rs && node scenarios/run.mjs                       # end-to-end phone 
 cd android && ./gradlew testDebugUnitTest
 cd tailnet && go vet ./... && go test ./...
 ```
+
+## Automated Releases (GitHub Actions)
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) builds and publishes all platforms automatically whenever a version tag (`v*`) is pushed (or manually via **Actions → release → Run workflow**):
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+Artifacts produced per release:
+* **Bridge**: `leash-bridge-{macos,linux}-{arm64,x86_64}.tar.gz`, `leash-bridge-windows-x86_64.zip`, `install-bridge.sh`, `install-bridge.ps1`
+* **Android**: `Leash-Android-<tag>-arm64.apk` (with built-in Tailscale)
+* **macOS**: `Leash-macOS-<tag>.dmg` (ad-hoc signed)
+* **iOS**: `Leash-iOS-<tag>-unsigned.ipa` (with built-in Tailscale, unsigned for self-signing / sideloading)
+* **Checksums**: `SHA256SUMS.txt`
+
+To publish **signed** Android APKs (so users can upgrade in place without uninstalling), add these repository secrets under **Settings → Secrets and variables → Actions**:
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded keystore file (`base64 -i android/signing/<your-keystore> \| tr -d '\n'`) |
+| `ANDROID_STORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Signing key alias |
+| `ANDROID_KEY_PASSWORD` | Key password |
+| `ANDROID_STORE_TYPE` | Optional (`pkcs12` by default) |

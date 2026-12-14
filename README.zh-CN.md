@@ -11,17 +11,34 @@ Mac (SwiftUI/AppKit)  ├─ WebSocket + Bearer token（Tailscale / LAN）─▶
 Android (Compose)    ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 ```
 
+## 快速上手（直接下载预编译产物）
+
+所有平台产物均由 GitHub Actions 自动构建并发布在 **GitHub Releases** 页面，无需在本地搭建编译环境：
+
+1. **在电脑上安装并启动 Bridge**（macOS / Linux / Windows）：
+   * 从最新 GitHub Release 复制一键安装命令（macOS/Linux 用 `install-bridge.sh`，Windows 用 `install-bridge.ps1`），或直接解压对应平台的 `leash-bridge` 压缩包。
+   * 执行 `leash-bridge doctor` 检查已安装的 Agent（`agy`、Claude Code、Codex）、Node.js 与网络状态。
+   * 执行 `leash-bridge` 启动服务，终端会打印配对链接（`leash://pair?...`）与地址/端口/Token。
+2. **在设备上安装客户端**：
+   * **Android**：下载 `Leash-Android-<版本>-arm64.apk`（已内置 Tailscale），直接安装即可。
+   * **macOS（26+）**：下载 `Leash-macOS-<版本>.dmg`，将 `Leash.app` 拖入 `/Applications`。因开源构建采用 Ad-hoc 签名（未经 Apple 公证），首次打开前需在终端执行一次解除隔离：
+     ```bash
+     xattr -cr /Applications/Leash.app
+     ```
+   * **iPhone（iOS 26+）**：下载 `Leash-iOS-<版本>-unsigned.ipa`（已内置 Tailscale，未签名），使用 **SideStore**、**AltStore**、**Sideloadly** 或你自己的签名工具自签安装。
+3. **配对使用**：Mac 在设置（`⌘,`）粘贴或直接打开 `leash://pair?...` 链接；手机端扫码或手动填写地址、端口与 Token（支持同一局域网、系统 Tailscale 或手机端内置 Tailscale）。
+
 ## 目录结构
 
 | 路径 | 说明 |
 |---|---|
-| `bridge-rs/` | Rust bridge（`leash-bridge`，macOS、Linux、Windows）：单二进制后端，负责拉起 Agent、缓存会话记录、多端广播与审批、Team 协作线程/定时任务与内置 `mcp-relay`；`sidecar/` 负责将 JS 扩展与外发 HTTPS 委托给 Node；`scenarios/` 针对 mock agent 跑端到端手机场景测试 |
+| `bridge-rs/` | Rust bridge（`leash-bridge`，macOS、Linux、Windows）：单二进制后端，负责拉起 Agent、缓存会话记录、多端广播与审批、Team 协作线程/定时任务与内置 `mcp-relay`；独立发布时内嵌 `sidecar/sidecar.mjs` 与 `bridge/remote/helper.mjs`；`scenarios/` 针对 mock agent 跑端到端手机场景测试 |
 | `bridge/` | 零外部依赖的宿主机辅助脚本（`remote/helper.mjs` 负责 `!` shell、文件上传/浏览/读取、远端 `/btw` 与额度查询；`remote/run-acp.sh` 负责远端 SSH Claude Code） |
 | `ios/` | Xcode 工程（SwiftUI，iOS 26 / macOS 26）：单 target iPhone App（`Leash`）与 Mac App（`LeashMac`，与 iPhone App 共用源码） |
 | `android/` | Gradle 工程（Kotlin、Jetpack Compose，minSdk 29）：主 App 与 `:tailnet` Go 模块；详见 `PLAN.md`、`DESIGN.md` |
 | `tailnet/` | Go 模块（`tsnet`）：通过 `gomobile` 编译为 AAR / xcframework 供双端内置 Tailscale 使用；详见 `tailnet/README.md` |
 | `design/` | App 图标 SVG 源文件（`tools/make-icon.mjs` 负责渲染进 iOS 与 Mac 的图标资源） |
-| `tools/` | 开发者辅助工具：`embed-preview.mjs`（小组件预览）与 `make-icon.mjs` |
+| `tools/` | 安装脚本（`install-bridge.sh`、`install-bridge.ps1`）与开发者辅助工具（`embed-preview.mjs`、`make-icon.mjs`、`lint-apple.mjs`） |
 
 ---
 
@@ -182,3 +199,29 @@ cd bridge-rs && node scenarios/run.mjs                       # 针对 mock agent
 cd android && ./gradlew testDebugUnitTest
 cd tailnet && go vet ./... && go test ./...
 ```
+
+## 自动化发布（GitHub Actions）
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) 会在推送版本标签（`v*`）时自动并行构建并发布全平台产物，也支持在 GitHub **Actions → release → Run workflow** 手动触发（留空 tag 时只做试跑构建，不创建 Release）：
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+每次发布自动产出：
+* **Bridge**：`leash-bridge-{macos,linux}-{arm64,x86_64}.tar.gz`、`leash-bridge-windows-x86_64.zip`、`install-bridge.sh`、`install-bridge.ps1`
+* **Android**：`Leash-Android-<tag>-arm64.apk`（含内置 Tailscale）
+* **macOS**：`Leash-macOS-<tag>.dmg`（Ad-hoc 签名）
+* **iOS**：`Leash-iOS-<tag>-unsigned.ipa`（含内置 Tailscale，未签名，供自签/侧载）
+* **校验文件**：`SHA256SUMS.txt`
+
+如需在 CI 中签出**正式签名 Android APK**（确保用户后续版本可直接覆盖升级不丢数据），在仓库 **Settings → Secrets and variables → Actions** 添加以下 Secrets：
+
+| Secret | 说明 |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | Keystore 文件的 Base64（`base64 -i android/signing/<你的keystore> \| tr -d '\n'`） |
+| `ANDROID_STORE_PASSWORD` | Keystore 密码 |
+| `ANDROID_KEY_ALIAS` | 签名密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 密钥密码 |
+| `ANDROID_STORE_TYPE` | 可选，默认为 `pkcs12` |

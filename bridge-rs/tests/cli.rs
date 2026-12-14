@@ -122,6 +122,9 @@ fn doctor_pair_and_bad_commands() {
     // the host is whatever this machine's tailscale or LAN address is (127.0.0.1 when it has none)
     let url = out.lines().find_map(|l| l.split("url  : ").nth(1)).unwrap_or_else(|| panic!("{}", out));
     assert!(url.starts_with("leash://pair?host=") && url.contains("&port=8787&token=sekrit"), "{}", out);
+    let v = cmd(&h, &["--version"]).output().unwrap();
+    assert!(v.status.success());
+    assert!(String::from_utf8_lossy(&v.stdout).starts_with("leash-bridge "));
     let u = cmd(&h, &["nope"]).output().unwrap();
     assert_eq!(u.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&u.stderr).starts_with("usage: leash-bridge"));

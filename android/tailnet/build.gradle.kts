@@ -72,14 +72,19 @@ abstract class InstallGo : DefaultTask() {
         fs.delete { delete(out) }
         out.mkdirs()
         logger.lifecycle("Unpacking Go ${version.get()}")
-        fs.copy { from(archives.zipTree(zip)); into(out) }   // the archive's top directory is go/
+        val tree = if (fileName.get().endsWith(".tar.gz") || fileName.get().endsWith(".tgz")) {
+            archives.tarTree(archives.gzip(zip))
+        } else {
+            archives.zipTree(zip)
+        }
+        fs.copy { from(tree); into(out) }   // the archive's top directory is go/
         check(File(out, "go/bin/" + if (System.getProperty("os.name").lowercase().contains("windows")) "go.exe" else "go").exists()) { "no go binary in the archive" }
     }
 }
 
 /** Runs a command with the pinned Go on PATH and every Go cache inside [cacheDir]; the output goes to a log that is shown when it fails. */
 abstract class GoTask : DefaultTask() {
-    @get:Internal abstract val goHome: DirectoryProperty
+    @get:Internal abstract val goRoot: DirectoryProperty
     @get:Internal abstract val cache: DirectoryProperty
     /** the Go sources as they are in the repo (the task's declared inputs, never touched by Go) */
     @get:Internal abstract val sourceDir: DirectoryProperty
@@ -91,7 +96,7 @@ abstract class GoTask : DefaultTask() {
     @get:Inject abstract val exec: ExecOperations
 
     protected fun env(): Map<String, String> {
-        val root = goHome.get().asFile.resolve("go")
+        val root = goRoot.get().asFile
         val bin = cache.get().asFile.resolve("bin")
         val sep = File.pathSeparator
         val systemEnv = System.getenv()
@@ -114,7 +119,7 @@ abstract class GoTask : DefaultTask() {
     /** An absolute path: the daemon's own PATH, not the environment passed to the process, is what resolves a bare name on Windows. */
     private fun exePath(name: String): String {
         val ext = if (System.getProperty("os.name").lowercase().contains("windows")) ".exe" else ""
-        val candidates = listOf(goHome.get().asFile.resolve("go/bin/$name$ext"), cache.get().asFile.resolve("bin/$name$ext"))
+        val candidates = listOf(goRoot.get().asFile.resolve("bin/$name$ext"), cache.get().asFile.resolve("bin/$name$ext"))
         return (candidates.firstOrNull { it.exists() } ?: throw GradleException("$name$ext not found in " + candidates.joinToString())).absolutePath
     }
 
@@ -191,6 +196,10 @@ extra["ndkVersion"] = ndkVersion
 
 val exe = if (isWindows) ".exe" else ""
 val goInstallDir = cacheDir.dir("go-$goVer")
+val externalGoRoot: File? = (providers.gradleProperty("goRoot").orNull ?: System.getenv("LEASH_GO_ROOT"))
+    ?.takeIf { it.isNotBlank() }
+    ?.let { File(it) }
+    ?.takeIf { it.resolve("bin/go$exe").isFile }
 val gomobileFile = cacheDir.file("bin/gomobile$exe")
 
 /** Fails early (it runs before the Go download when both are scheduled) when the host cannot build the AAR. */
@@ -203,14 +212,24 @@ val checkTailnetHost = tasks.register("checkTailnetHost") {
 }
 
 val installGo = tasks.register<InstallGo>("installGo") {
-    val (name, sha) = goArchives[platformKey] ?: throw GradleException("No pinned Go archive for $platformKey (add it to tailnet/build.gradle.kts)")
+    onlyIf { externalGoRoot == null }
+    val archive = goArchives[platformKey]
+    if (externalGoRoot == null && archive == null) {
+        throw GradleException("No pinned Go archive for $platformKey (set -PgoRoot / LEASH_GO_ROOT to an installed Go $goVer GOROOT, or add it to tailnet/build.gradle.kts)")
+    }
     mustRunAfter(checkTailnetHost)
-    fileName.set(name); sha256.set(sha); version.set(goVer)
+    fileName.set(archive?.first ?: "")
+    sha256.set(archive?.second ?: "")
+    version.set(goVer)
     goRoot.set(goInstallDir)
 }
 
 fun GoTask.common() {
-    goHome.set(goInstallDir)
+    if (externalGoRoot != null) {
+        goRoot.set(externalGoRoot)
+    } else {
+        goRoot.set(goInstallDir.dir("go"))
+    }
     cache.set(cacheDir)
     sourceDir.set(goSrcDir)
     workDir.set(project.layout.buildDirectory.dir("gosrc/$name"))
@@ -220,7 +239,7 @@ fun GoTask.common() {
 
 val installGomobile = tasks.register<InstallGomobile>("installGomobile") {
     common()
-    dependsOn(installGo)
+    if (externalGoRoot == null) dependsOn(installGo)
     goVersion.set(goVer)
     modFiles.from(goSrcDir.file("go.mod"), goSrcDir.file("go.sum"))
     gomobileBin.set(gomobileFile)

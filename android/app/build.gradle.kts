@@ -36,8 +36,8 @@ android {
         applicationId = "dev.leash.personal"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("leashVersionCode").orNull?.toIntOrNull() ?: 1
+        versionName = providers.gradleProperty("leashVersionName").orNull ?: "0.1.0"
     }
 
     signingConfigs {

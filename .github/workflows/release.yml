@@ -1,0 +1,435 @@
+# Automated multi-platform release for Leash:
+#   - leash-bridge (macOS arm64/x86_64, Linux x86_64/arm64 static musl, Windows x86_64)
+#   - Android APK (arm64-v8a with built-in Tailscale; signed when ANDROID_KEYSTORE_BASE64 secret is set)
+#   - macOS App DMG (LeashMac, ad-hoc signed)
+#   - iOS unsigned IPA (Leash with built-in Tailscale, ready for sideloading / self-signing)
+#
+# Triggered automatically when pushing a version tag (v*), or manually via workflow_dispatch.
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag (e.g. v0.2.0). Leave empty for a dry-run build (artifacts only, no GitHub Release).'
+        required: false
+        default: ''
+      draft:
+        description: 'Publish as a draft GitHub Release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Resolve tag, clean semver (without leading v), and monotonically increasing numeric build/versionCode.
+  meta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.info.outputs.tag }}
+      version: ${{ steps.info.outputs.version }}
+      build_number: ${{ steps.info.outputs.build_number }}
+      publish: ${{ steps.info.outputs.publish }}
+      draft: ${{ steps.info.outputs.draft }}
+    steps:
+      - name: Compute release metadata
+        id: info
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            PUBLISH="true"
+            DRAFT="false"
+          else
+            TAG="${{ inputs.tag }}"
+            if [ -n "$TAG" ]; then
+              PUBLISH="true"
+              DRAFT="${{ inputs.draft }}"
+            else
+              TAG="v0.0.0-dev.${GITHUB_RUN_NUMBER}"
+              PUBLISH="false"
+              DRAFT="true"
+            fi
+          fi
+
+          VERSION="${TAG#v}"
+          # Derive a strictly increasing Android versionCode / Apple build number from SemVer:
+          #   0.2.0 -> 200, 0.2.1 -> 201, 1.3.4 -> 10304 (fallback to run_number for non-semver tags)
+          CORE="${VERSION%%-*}"
+          IFS='.' read -r MAJ MIN PAT <<< "$CORE"
+          if [[ "${MAJ:-}" =~ ^[0-9]+$ && "${MIN:-}" =~ ^[0-9]+$ && "${PAT:-}" =~ ^[0-9]+$ ]]; then
+            BUILD_NUM=$((10#$MAJ * 10000 + 10#$MIN * 100 + 10#$PAT))
+            if [ "$BUILD_NUM" -lt 1 ]; then
+              BUILD_NUM="${GITHUB_RUN_NUMBER}"
+            fi
+          else
+            BUILD_NUM="${GITHUB_RUN_NUMBER}"
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
+          echo "draft=${DRAFT}" >> "$GITHUB_OUTPUT"
+
+  build-bridge:
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset: leash-bridge-macos-arm64.tar.gz
+            os: macos-latest
+            target: aarch64-apple-darwin
+            ext: ''
+            archive: tar.gz
+          - asset: leash-bridge-macos-x86_64.tar.gz
+            os: macos-latest
+            target: x86_64-apple-darwin
+            ext: ''
+            archive: tar.gz
+          - asset: leash-bridge-linux-x86_64.tar.gz
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            ext: ''
+            archive: tar.gz
+          - asset: leash-bridge-linux-arm64.tar.gz
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            ext: ''
+            archive: tar.gz
+          - asset: leash-bridge-windows-x86_64.zip
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: '.exe'
+            archive: zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain & target
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add "${{ matrix.target }}"
+
+      - name: Install musl linker tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Build leash-bridge (${{ matrix.target }})
+        working-directory: bridge-rs
+        env:
+          LEASH_BRIDGE_VERSION: ${{ needs.meta.outputs.version }}
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+        run: cargo build --release --target "${{ matrix.target }}"
+
+      - name: Smoke-test binary (native targets)
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: ./bridge-rs/target/${{ matrix.target }}/release/leash-bridge${{ matrix.ext }} --version
+
+      - name: Package archive
+        run: |
+          set -euo pipefail
+          BIN="bridge-rs/target/${{ matrix.target }}/release/leash-bridge${{ matrix.ext }}"
+          mkdir -p dist/stage
+          cp "$BIN" "dist/stage/leash-bridge${{ matrix.ext }}"
+          if [ "${{ matrix.archive }}" = "tar.gz" ]; then
+            chmod +x "dist/stage/leash-bridge${{ matrix.ext }}"
+            tar -czf "dist/${{ matrix.asset }}" -C dist/stage "leash-bridge${{ matrix.ext }}"
+          else
+            pwsh -NoLogo -NoProfile -Command "Compress-Archive -Path 'dist/stage/leash-bridge.exe' -DestinationPath 'dist/${{ matrix.asset }}' -Force"
+          fi
+
+      - name: Upload bridge artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-${{ matrix.target }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  build-android:
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Go (pinned by tailnet/go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: tailnet/go.mod
+          cache: true
+          cache-dependency-path: tailnet/go.sum
+
+      - name: Install Android SDK Platform 37, Build-Tools 36 & NDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0" "ndk;27.2.12479018"
+
+      - name: Configure release signing (when GitHub Secrets are set)
+        id: sign
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          STORE_TYPE: ${{ secrets.ANDROID_STORE_TYPE }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            mkdir -p android/signing
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > android/signing/release.keystore
+            cat > android/signing/keystore.properties <<EOF
+          storeFile=release.keystore
+          storeType=${STORE_TYPE:-pkcs12}
+          storePassword=${STORE_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::ANDROID_KEYSTORE_BASE64 secrets not configured; building an unsigned release APK."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Android Release APK (with built-in Tailscale)
+        working-directory: android
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          export ANDROID_NDK_HOME="$SDK/ndk/27.2.12479018"
+          export LEASH_GO_ROOT="$(go env GOROOT)"
+          chmod +x ./gradlew
+          ./gradlew assembleRelease \
+            -Ptailnet=on \
+            -PleashVersionName="${{ needs.meta.outputs.version }}" \
+            -PleashVersionCode="${{ needs.meta.outputs.build_number }}"
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            ./gradlew verifyReleaseSignature \
+              -Ptailnet=on \
+              -PleashVersionName="${{ needs.meta.outputs.version }}" \
+              -PleashVersionCode="${{ needs.meta.outputs.build_number }}"
+          fi
+
+      - name: Stage APK
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "dist/Leash-Android-${{ needs.meta.outputs.tag }}-arm64.apk"
+          else
+            cp android/app/build/outputs/apk/release/app-release-unsigned.apk "dist/Leash-Android-${{ needs.meta.outputs.tag }}-arm64-unsigned.apk"
+          fi
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+  build-macos:
+    needs: meta
+    # MACOSX_DEPLOYMENT_TARGET = 26.0 requires Xcode 26 SDK on macOS 26.
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build LeashMac (Release)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/Leash.xcodeproj \
+            -scheme LeashMac \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath build/macos \
+            MARKETING_VERSION="${{ needs.meta.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ needs.meta.outputs.build_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Ad-hoc sign & package DMG
+        run: |
+          set -euo pipefail
+          APP="build/macos/Build/Products/Release/Leash.app"
+          codesign --force --deep --sign - \
+            --entitlements ios/Config/LeashMac.entitlements \
+            "$APP"
+          codesign --verify --deep --strict "$APP"
+
+          mkdir -p build/dmg-stage dist
+          cp -R "$APP" build/dmg-stage/Leash.app
+          ln -s /Applications build/dmg-stage/Applications
+          hdiutil create \
+            -volname "Leash" \
+            -srcfolder build/dmg-stage \
+            -ov -format UDZO \
+            "dist/Leash-macOS-${{ needs.meta.outputs.tag }}.dmg"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  build-ios:
+    needs: meta
+    # IPHONEOS_DEPLOYMENT_TARGET = 26.0 requires Xcode 26 SDK on macOS 26.
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Set up Go (pinned by tailnet/go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: tailnet/go.mod
+          cache: true
+          cache-dependency-path: tailnet/go.sum
+
+      - name: Build Tailnet.xcframework (built-in Tailscale)
+        run: |
+          set -euo pipefail
+          cd tailnet
+          ./build-ios.sh
+
+      - name: Build Leash iOS (Release, unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project ios/Leash.xcodeproj \
+            -scheme Leash \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios \
+            MARKETING_VERSION="${{ needs.meta.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ needs.meta.outputs.build_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          mkdir -p build/ipa/Payload dist
+          cp -R build/ios/Build/Products/Release-iphoneos/Leash.app build/ipa/Payload/
+          (cd build/ipa && zip -qr "../../dist/Leash-iOS-${{ needs.meta.outputs.tag }}-unsigned.ipa" Payload)
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: dist/*.ipa
+          if-no-files-found: error
+
+  publish-release:
+    needs: [meta, build-bridge, build-android, build-macos, build-ios]
+    if: needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Stamp install scripts & compute SHA256SUMS
+        run: |
+          set -euo pipefail
+          REPO="${{ github.repository }}"
+          sed "s|^DEFAULT_REPO=\"\"|DEFAULT_REPO=\"${REPO}\"|" tools/install-bridge.sh > release-files/install-bridge.sh
+          chmod +x release-files/install-bridge.sh
+          sed "s|^\$DefaultRepo = ''|\$DefaultRepo = '${REPO}'|" tools/install-bridge.ps1 > release-files/install-bridge.ps1
+
+          (
+            cd release-files
+            sha256sum leash-bridge-* Leash-* | sort -k2 > SHA256SUMS.txt
+          )
+          cat release-files/SHA256SUMS.txt
+
+      - name: Generate release notes
+        run: |
+          set -euo pipefail
+          REPO="${{ github.repository }}"
+          TAG="${{ needs.meta.outputs.tag }}"
+          ANDROID_FILE="$(basename "$(ls release-files/Leash-Android-*.apk | head -n 1)")"
+          ANDROID_NOTE=""
+          if [[ "$ANDROID_FILE" == *-unsigned.apk ]]; then
+            ANDROID_NOTE="> ⚠️ This APK is unsigned because repository signing secrets are not configured yet."
+          fi
+
+          cat > release-notes.md <<EOF
+          ## Quick Install
+
+          ### 1. Bridge (run on your computer)
+
+          **macOS / Linux:**
+          \`\`\`bash
+          curl -fsSL https://github.com/${REPO}/releases/download/${TAG}/install-bridge.sh | sh
+          \`\`\`
+
+          **Windows (PowerShell):**
+          \`\`\`powershell
+          irm https://github.com/${REPO}/releases/download/${TAG}/install-bridge.ps1 | iex
+          \`\`\`
+
+          Then run \`leash-bridge doctor\` to verify your environment and \`leash-bridge\` to start & show pairing details.
+
+          ### 2. Clients
+
+          | Platform | File | Notes |
+          |---|---|---|
+          | **Android** | \`${ANDROID_FILE}\` | arm64-v8a with built-in Tailscale |
+          | **macOS** | \`Leash-macOS-${TAG}.dmg\` | macOS 26+, ad-hoc signed — after dragging \`Leash.app\` to \`/Applications\`, run \`xattr -cr /Applications/Leash.app\` before opening |
+          | **iOS (iPhone)** | \`Leash-iOS-${TAG}-unsigned.ipa\` | iOS 26+ with built-in Tailscale, unsigned — install with SideStore, AltStore, Sideloadly, or your own signing tool |
+
+          ${ANDROID_NOTE}
+
+          Checksums are available in \`SHA256SUMS.txt\`.
+          EOF
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: Leash ${{ needs.meta.outputs.tag }}
+          draft: ${{ needs.meta.outputs.draft == 'true' }}
+          generate_release_notes: true
+          body_path: release-notes.md
+          files: release-files/*

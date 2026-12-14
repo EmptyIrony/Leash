@@ -39,7 +39,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
-pub const BRIDGE_VERSION: &str = "0.1.0";
+pub const BRIDGE_VERSION: &str = match option_env!("LEASH_BRIDGE_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
 pub const BRIDGE_PROTOCOL: u32 = 1;
 /// Phone attachments (base64 grows them by 4/3; the bridge accepts frames up to 48 MiB).
 pub const MAX_UPLOAD: usize = 25 * 1024 * 1024;

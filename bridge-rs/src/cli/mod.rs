@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 mod pair;
 mod serve;
 
-pub const USAGE: &str = "usage: leash-bridge [serve|doctor|pair|rotate|quota|bark [key|off|encrypt [key|off]]|add-claude [--fn f|prefix…] [--repo p --home h]|add-agy [command]|add-codex|remove-claude|remove-codex]";
+pub const USAGE: &str = "usage: leash-bridge [serve|doctor|pair|rotate|quota|bark [key|off|encrypt [key|off]]|add-claude [--fn f|prefix…] [--repo p --home h]|add-agy [command]|add-codex|remove-claude|remove-codex|version]";
 
 // ---------------------------------------------------------------- output
 
@@ -40,9 +40,28 @@ pub fn log_fn() -> crate::hub::LogFn { Arc::new(|s: String| log(s)) }
 
 // ---------------------------------------------------------------- this machine
 
+/// Standalone release binaries carry bridge/remote/helper.mjs inside the executable and materialize it under
+/// `<config_dir>/bridge/remote/helper.mjs` when no repository checkout is found alongside the binary.
+pub const EMBEDDED_HELPER: &str = include_str!("../../../bridge/remote/helper.mjs");
+
+fn materialize_embedded_helper(bridge_root: &str) -> std::io::Result<String> {
+    let p = Platform::current();
+    let remote_dir = platform::join(p, &[bridge_root, "remote"]);
+    let helper_path = platform::join(p, &[&remote_dir, "helper.mjs"]);
+    let current = std::fs::read_to_string(&helper_path).ok();
+    if current.as_deref() != Some(EMBEDDED_HELPER) {
+        std::fs::create_dir_all(&remote_dir)?;
+        std::fs::write(&helper_path, EMBEDDED_HELPER)?;
+    }
+    Ok(helper_path)
+}
+
 /// The Node bridge's folder (bridge/): remote/helper.mjs, and adapters installed next to it. $LEASH_BRIDGE_DIR, or the
-/// nearest folder above this binary that holds remote/helper.mjs or bridge/remote/helper.mjs.
-pub fn bridge_dir() -> String {
+/// nearest folder above this binary that holds remote/helper.mjs or bridge/remote/helper.mjs, or `<config_dir>/bridge`
+/// populated from the embedded helper script when running as a standalone binary.
+pub fn bridge_dir() -> String { bridge_dir_for(&config::config_dir(), true) }
+
+fn bridge_dir_for(cfg_dir: &str, persist: bool) -> String {
     if let Ok(d) = std::env::var("LEASH_BRIDGE_DIR") { if !d.is_empty() { return d; } }
     let p = Platform::current();
     let exe = std::env::current_exe().ok();
@@ -54,7 +73,13 @@ pub fn bridge_dir() -> String {
         }
         dir = d.parent().map(|x| x.to_path_buf());
     }
-    exe.and_then(|e| e.parent().map(|d| d.to_string_lossy().into_owned())).unwrap_or_else(|| ".".into())
+    let fallback = platform::join(p, &[cfg_dir, "bridge"]);
+    if persist {
+        if let Err(e) = materialize_embedded_helper(&fallback) {
+            err(format!("cannot write embedded helper.mjs under {}: {}", fallback, e));
+        }
+    }
+    fallback
 }
 
 /// Node.js: $LEASH_NODE or node on PATH.
@@ -69,10 +94,12 @@ fn node_sqlite(node: &Option<String>) -> bool {
     config::run_with_timeout(n, &["-e", "require('node:sqlite')"], 5000).is_some()
 }
 
-pub fn system_deps() -> Deps {
+pub fn system_deps() -> Deps { system_deps_for(&config::config_dir(), true) }
+
+fn system_deps_for(cfg_dir: &str, persist: bool) -> Deps {
     let node = find_node();
     let sq = node_sqlite(&node);
-    Deps::system(node, sq, &bridge_dir())
+    Deps::system(node, sq, &bridge_dir_for(cfg_dir, persist))
 }
 
 fn this_exe() -> String { std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "leash-bridge".into()) }
@@ -84,10 +111,15 @@ pub fn run(args: Vec<String>) -> i32 {
     // the two the bridge starts itself: no config, no log file
     if cmd == "mcp-relay" { return crate::ext::relay::main(); }
     if cmd == "quota-sink" { return args.get(1).map(|f| crate::quota::sink_main(f)).unwrap_or(2); }
+    if matches!(cmd.as_str(), "version" | "--version" | "-V") {
+        out(format!("leash-bridge {}", crate::hub::BRIDGE_VERSION));
+        return 0;
+    }
     init_log_file();
     let dir = config::config_dir();
-    let cfg = load_config(&dir, cmd != "doctor");   // doctor never writes anything
-    let d = system_deps();
+    let persist = cmd != "doctor";
+    let cfg = load_config(&dir, persist);   // doctor never writes anything
+    let d = system_deps_for(&dir, persist);
     let rest = &args[1.min(args.len())..];
     match cmd.as_str() {
         "doctor" => serve::doctor(&cfg, &d),
@@ -216,4 +248,25 @@ fn bark(mut cfg: Value, d: &Deps, args: &[String]) -> i32 {
     sc.stop();
     out(if ok { format!("test notification sent{}", if encrypted { " (encrypted: \"Decryption Failed\" on the phone means the key in Bark does not match)" } else { "" }) } else { "test notification FAILED".into() });
     if ok { 0 } else { 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_helper_materializes_and_refreshes_stale_copy() {
+        let root = std::env::temp_dir().join(format!("leash-helper-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_str = root.to_string_lossy().into_owned();
+
+        let written = materialize_embedded_helper(&root_str).unwrap();
+        assert_eq!(std::fs::read_to_string(&written).unwrap(), EMBEDDED_HELPER);
+
+        std::fs::write(&written, "// stale").unwrap();
+        materialize_embedded_helper(&root_str).unwrap();
+        assert_eq!(std::fs::read_to_string(&written).unwrap(), EMBEDDED_HELPER);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
