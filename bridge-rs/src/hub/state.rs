@@ -165,9 +165,22 @@ pub struct Child {
     pub live: bool,
     pub synthetic: bool,
     pub tool_call_id: Value,
+    pub agy_conversation_id: Option<String>,
+    pub launched_at: u64,
+    pub seen_busy_in_db: bool,
+    pub settled: bool,
     pub modeled: bool,
     pub prompted: bool,
     pub replied: bool,
+}
+
+/// Pending agy subagent management / messaging tool call tracked across tool_call -> tool_call_update.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SynthManageAction {
+    KillAll,
+    Kill(Vec<String>),
+    List,
+    SendMessage { recipient: String, message: Option<String> },
 }
 
 #[derive(Clone)]
@@ -207,7 +220,8 @@ pub struct State {
     pub known_cwds: OMap<String>,
     pub children: OMap<Child>,
     pub synth_tool_children: OMap<String>,
-    pub synth_kill_all_tools: HashSet<String>,
+    pub synth_manage_tools: HashMap<String, SynthManageAction>,
+    pub subagent_poll_inflight: bool,
     pub mcp_calls: HashMap<String, rt::Cancel>,
     pub locks_cache: Option<LocksCache>,
     pub locks_inflight: Option<Deferred<Value>>,

@@ -4,8 +4,10 @@
 use super::state::*;
 use super::util::{child_busy, extract_tool_text, is_obj, normalize_update, with_leash, CHILD_DROPPED};
 use super::{subagents_running, Hub, HubEvent, Locked};
-use crate::json::{Map, Value};
+use crate::agylock::is_safe_conversation_id;
+use crate::json::{self, Map, Value};
 use crate::rt;
+use std::collections::{HashMap, HashSet};
 
 fn first_truthy<'a>(vs: &[&'a Value]) -> &'a Value { vs.iter().find(|v| v.truthy()).copied().unwrap_or(&crate::json::NULL) }
 
@@ -13,6 +15,113 @@ fn leash_meta(child: Option<&str>) -> Value {
     let mut l = obj! { "synthetic" => true };
     if let Some(c) = child { l.set("subagent", c); }
     obj! { "leash" => l }
+}
+
+const CID_KEYS: [&str; 4] = ["conversationId", "conversation_id", "ConversationId", "ConversationID"];
+
+fn cid_from_obj(v: &Value) -> Option<String> {
+    if !v.is_object() { return None; }
+    for k in CID_KEYS {
+        if let Some(s) = v.get(k).as_str().filter(|s| is_safe_conversation_id(s)) { return Some(s.to_string()); }
+    }
+    for nested in ["result", "subagent", "data"] {
+        if let Some(id) = cid_from_obj(v.get(nested)) { return Some(id); }
+    }
+    None
+}
+
+fn cid_from_text(text: &str) -> Option<String> {
+    for k in CID_KEYS {
+        let needle = format!("\"{}\"", k);
+        let mut rest = text;
+        while let Some(pos) = rest.find(&needle) {
+            rest = &rest[pos + needle.len()..];
+            let after_ws = rest.trim_start();
+            let Some(after_colon) = after_ws.strip_prefix(':') else { continue };
+            let after_ws2 = after_colon.trim_start();
+            let Some(after_quote) = after_ws2.strip_prefix('"') else { continue };
+            let Some(end) = after_quote.find('"') else { continue };
+            let candidate = &after_quote[..end];
+            if is_safe_conversation_id(candidate) { return Some(candidate.to_string()); }
+        }
+    }
+    None
+}
+
+/// Extract the agent-side subagent conversationId from an `invoke_subagent` tool update.
+pub(crate) fn extract_subagent_conversation_id(u: &Value) -> Option<String> {
+    if let Some(id) = cid_from_obj(u.get("rawOutput")) { return Some(id); }
+    if let Some(text) = extract_tool_text(u) {
+        if let Some(id) = cid_from_text(&text) { return Some(id); }
+    }
+    None
+}
+
+fn id_list_from(v: &Value) -> Vec<String> {
+    v.items().iter().filter_map(|x| x.as_str().filter(|s| is_safe_conversation_id(s)).map(String::from)).collect()
+}
+
+pub(crate) struct ManageListResult {
+    pub active_busy: HashSet<String>,
+    pub known_idle: HashMap<String, &'static str>,
+    pub authoritative_active_set: bool,
+}
+
+fn list_items(v: &Value) -> Option<&[Value]> {
+    if v.is_array() { return Some(v.items()); }
+    if v.is_object() {
+        for k in ["subagents", "Subagents", "activeSubagents", "items"] {
+            if v.get(k).is_array() { return Some(v.get(k).items()); }
+        }
+    }
+    None
+}
+
+fn parse_embedded_json(text: &str) -> Option<Value> {
+    if let Ok(v) = json::parse(text.trim()) { return Some(v); }
+    for (open, close) in [('[', ']'), ('{', '}')] {
+        if let (Some(a), Some(b)) = (text.find(open), text.rfind(close)) {
+            if a < b {
+                if let Ok(v) = json::parse(&text[a..=b]) { return Some(v); }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn parse_manage_list_output(u: &Value) -> Option<ManageListResult> {
+    let parsed_text;
+    let items: Option<&[Value]> = if let Some(its) = list_items(u.get("rawOutput")) {
+        Some(its)
+    } else if let Some(text) = extract_tool_text(u) {
+        let lower = text.to_lowercase();
+        if lower.contains("no active subagents") || lower.contains("0 active subagents") {
+            return Some(ManageListResult { active_busy: HashSet::new(), known_idle: HashMap::new(), authoritative_active_set: true });
+        }
+        parsed_text = parse_embedded_json(&text);
+        parsed_text.as_ref().and_then(list_items)
+    } else {
+        None
+    };
+    let items = items?;
+    let mut active_busy = HashSet::new();
+    let mut known_idle = HashMap::new();
+    for it in items {
+        if !it.is_object() { continue; }
+        let cid = cid_from_obj(it).or_else(|| it.get("id").as_str().filter(|s| is_safe_conversation_id(s)).map(String::from));
+        let Some(cid) = cid else { continue };
+        let killed = it.get("killed").as_bool() == Some(true) || it.get("isKilled").as_bool() == Some(true);
+        let state = ["runState", "run_state", "liveState", "live_state", "state", "status"]
+            .iter().find_map(|k| it.get(k).as_str()).unwrap_or("").to_lowercase();
+        if killed || state.contains("kill") || state.contains("cancel") {
+            known_idle.insert(cid, "cancelled");
+        } else if state.contains("idle") || state.contains("done") || state.contains("complete") || state.contains("finish") || state.contains("stop") {
+            known_idle.insert(cid, "end_turn");
+        } else {
+            active_busy.insert(cid);
+        }
+    }
+    Some(ManageListResult { active_busy, known_idle, authoritative_active_set: true })
 }
 
 impl Hub {
@@ -25,7 +134,8 @@ impl Hub {
         let before = if loading.is_some() { subagents_running(st, &root) } else { 0 };
         let mut c = st.children.get(&cid).cloned().unwrap_or(Child {
             root: root.clone(), parent: parent_id.to_string(), title: Value::Null, description: Value::Null, state: Value::Null,
-            live: false, synthetic: false, tool_call_id: Value::Null, modeled: false, prompted: false, replied: false,
+            live: false, synthetic: false, tool_call_id: Value::Null, agy_conversation_id: None, launched_at: 0,
+            seen_busy_in_db: false, settled: false, modeled: false, prompted: false, replied: false,
         });
         for k in ["title", "description", "state"] {
             if !u.has(k) { continue; }
@@ -52,12 +162,7 @@ impl Hub {
         let is_invoke = u.get("name").as_str() == Some("invoke_subagent") || st.synth_tool_children.has(&key);
         if !is_invoke {
             if !loading {
-                let action = if !args.get("Action").is_null() { args.get("Action") } else { args.get("action") };
-                if u.get("name").as_str() == Some("manage_subagents") && action.as_str() == Some("kill_all") { st.synth_kill_all_tools.insert(key.clone()); }
-                if st.synth_kill_all_tools.contains(&key) && matches!(status, "completed" | "failed" | "error") {
-                    st.synth_kill_all_tools.remove(&key);
-                    if status == "completed" { self.settle_synthetic_subagents(st, sid, "cancelled"); }
-                }
+                self.handle_synthetic_manage_or_message(st, sid, &key, u, &args, status, running);
             }
             return false;
         }
@@ -73,8 +178,10 @@ impl Hub {
         let description = type_name.clone();
         let failed = matches!(status, "failed" | "error");
         let terminal = failed || status == "completed";
+        let already_settled = prev.as_ref().is_some_and(|p| p.settled);
         let state = if loading { obj! { "state" => "idle", "stopReason" => if failed { "error" } else { "end_turn" } } }
             else if failed { obj! { "state" => "idle", "stopReason" => "error" } }
+            else if already_settled { prev.as_ref().unwrap().state.clone() }
             else if !running && terminal { obj! { "state" => "idle", "stopReason" => "end_turn" } }
             else { obj! { "state" => "running" } };
         let title_changed = prev.as_ref().is_none_or(|p| !title.is_null() && title != p.title);
@@ -85,10 +192,23 @@ impl Hub {
             let mut ann = obj! { "sessionUpdate" => "subagent_update", "sessionId" => child_id.as_str() };
             if title_changed { ann.set("title", title); }
             if desc_changed { ann.set("description", description); }
-            if state_changed { ann.set("state", state); }
+            if state_changed { ann.set("state", state.clone()); }
             ann.set("_meta", leash_meta(None));
             have = self.track_subagent(st, sid, &ann, Some((true, u.get("toolCallId").clone()))).is_some();
             self.record(st, sid, ann);
+        }
+        if have {
+            if let Some(ch) = st.children.get_mut(&child_id) {
+                let now = rt::now_ms();
+                if ch.launched_at == 0 { ch.launched_at = now; }
+                if !child_busy(&ch.state) { ch.settled = true; }
+                if let Some(agy_cid) = extract_subagent_conversation_id(u) {
+                    if ch.agy_conversation_id.is_none() {
+                        ch.agy_conversation_id = Some(agy_cid);
+                        ch.launched_at = now;
+                    }
+                }
+            }
         }
         let mut c = if have { st.children.get(&child_id).cloned() } else { None };
         if let Some(ch) = c.as_mut() {
@@ -121,14 +241,157 @@ impl Hub {
         true
     }
 
+    fn handle_synthetic_manage_or_message(&self, st: &mut Locked<'_>, sid: &str, key: &str, u: &Value, args: &Value, status: &str, running: bool) {
+        match u.get("name").as_str() {
+            Some("manage_subagents") => {
+                let action = first_truthy(&[args.get("Action"), args.get("action")]).as_str().unwrap_or("");
+                match action {
+                    "kill_all" => { st.synth_manage_tools.insert(key.to_string(), SynthManageAction::KillAll); }
+                    "kill" => {
+                        let ids = id_list_from(first_truthy(&[args.get("ConversationIds"), args.get("conversationIds"), args.get("conversation_ids")]));
+                        st.synth_manage_tools.insert(key.to_string(), SynthManageAction::Kill(ids));
+                    }
+                    "list" => { st.synth_manage_tools.insert(key.to_string(), SynthManageAction::List); }
+                    _ => {}
+                }
+            }
+            Some("send_message") => {
+                let recipient = first_truthy(&[args.get("Recipient"), args.get("recipient")]).as_str().filter(|s| is_safe_conversation_id(s));
+                if let Some(r) = recipient {
+                    let message = first_truthy(&[args.get("Message"), args.get("message")]).as_str().filter(|m| !m.is_empty()).map(String::from);
+                    st.synth_manage_tools.insert(key.to_string(), SynthManageAction::SendMessage { recipient: r.to_string(), message });
+                }
+            }
+            _ => {}
+        }
+        if !matches!(status, "completed" | "failed" | "error") { return; }
+        let Some(op) = st.synth_manage_tools.remove(key) else { return };
+        if status != "completed" { return; }
+        match op {
+            SynthManageAction::KillAll => { self.settle_synthetic_subagents(st, sid, "cancelled"); }
+            SynthManageAction::Kill(mut ids) => {
+                let ro = u.get("rawOutput");
+                for k in ["killed_conversation_ids", "killedConversationIds", "killed"] {
+                    for id in id_list_from(ro.get(k)) {
+                        if !ids.contains(&id) { ids.push(id); }
+                    }
+                }
+                if !ids.is_empty() {
+                    let targets: Vec<(String, Value)> = st.children.iter()
+                        .filter(|(_, c)| c.root == sid && c.synthetic && child_busy(&c.state) && c.agy_conversation_id.as_ref().is_some_and(|id| ids.contains(id)))
+                        .map(|(k, c)| (k.clone(), c.tool_call_id.clone()))
+                        .collect();
+                    for (child_id, tcid) in targets {
+                        self.settle_one_synthetic_subagent(st, sid, &child_id, tcid, "cancelled");
+                    }
+                }
+            }
+            SynthManageAction::List => {
+                let Some(res) = parse_manage_list_output(u) else { return };
+                let targets: Vec<(String, Value, &'static str)> = st.children.iter()
+                    .filter(|(_, c)| c.root == sid && c.synthetic && child_busy(&c.state))
+                    .filter_map(|(k, c)| {
+                        let reason = match &c.agy_conversation_id {
+                            Some(id) => res.known_idle.get(id).copied()
+                                .or_else(|| (res.authoritative_active_set && !res.active_busy.contains(id)).then_some("end_turn")),
+                            None => (res.authoritative_active_set && res.active_busy.is_empty()).then_some("end_turn"),
+                        }?;
+                        Some((k.clone(), c.tool_call_id.clone(), reason))
+                    })
+                    .collect();
+                for (child_id, tcid, reason) in targets {
+                    self.settle_one_synthetic_subagent(st, sid, &child_id, tcid, reason);
+                }
+            }
+            SynthManageAction::SendMessage { recipient, message } if running => {
+                self.wake_synthetic_subagent(st, sid, &recipient, message.as_deref());
+            }
+            SynthManageAction::SendMessage { .. } => {}
+        }
+    }
+
+    fn settle_one_synthetic_subagent(&self, st: &mut Locked<'_>, sid: &str, child_id: &str, tcid: Value, stop_reason: &str) {
+        let ann = obj! { "sessionUpdate" => "subagent_update", "sessionId" => child_id, "state" => obj! { "state" => "idle", "stopReason" => stop_reason }, "_meta" => leash_meta(None) };
+        self.track_subagent(st, sid, &ann, Some((true, tcid)));
+        if let Some(c) = st.children.get_mut(child_id) {
+            c.settled = true;
+            c.seen_busy_in_db = false;
+        }
+        self.record(st, sid, ann);
+    }
+
+    fn wake_synthetic_subagent(&self, st: &mut Locked<'_>, sid: &str, agy_cid: &str, message: Option<&str>) {
+        let found = st.children.iter()
+            .find(|(_, c)| c.root == sid && c.synthetic && c.agy_conversation_id.as_deref() == Some(agy_cid) && !child_busy(&c.state))
+            .map(|(k, c)| (k.clone(), c.tool_call_id.clone()));
+        let Some((child_id, tcid)) = found else { return };
+        if let Some(c) = st.children.get_mut(&child_id) {
+            c.settled = false;
+            c.seen_busy_in_db = false;
+            c.launched_at = rt::now_ms();
+        }
+        let ann = obj! { "sessionUpdate" => "subagent_update", "sessionId" => child_id.as_str(), "state" => obj! { "state" => "running" }, "_meta" => leash_meta(None) };
+        self.track_subagent(st, sid, &ann, Some((true, tcid)));
+        self.record(st, sid, ann);
+        if let Some(msg) = message.filter(|m| !m.is_empty()) {
+            self.record(st, sid, obj! { "sessionUpdate" => "user_message_chunk", "content" => obj! { "type" => "text", "text" => msg }, "_meta" => leash_meta(Some(&child_id)) });
+        }
+    }
+
     /// Close any still-running synthetic subagents of `sid` once its turn ends (agy acp emits no subagent end event).
     pub(crate) fn settle_synthetic_subagents(&self, st: &mut Locked<'_>, sid: &str, stop_reason: &str) {
         let ids: Vec<(String, Value)> = st.children.iter().filter(|(_, c)| c.root == sid && c.synthetic && child_busy(&c.state)).map(|(k, c)| (k.clone(), c.tool_call_id.clone())).collect();
         for (child_id, tcid) in ids {
-            let ann = obj! { "sessionUpdate" => "subagent_update", "sessionId" => child_id.as_str(), "state" => obj! { "state" => "idle", "stopReason" => stop_reason }, "_meta" => leash_meta(None) };
-            self.track_subagent(st, sid, &ann, Some((true, tcid)));
-            self.record(st, sid, ann);
+            self.settle_one_synthetic_subagent(st, sid, &child_id, tcid, stop_reason);
         }
+    }
+
+    /// Reconcile live synthetic subagents against Antigravity's status DB (only runs DB I/O when any are marked running).
+    pub fn poll_synthetic_subagents(&self) -> usize {
+        let Some(check) = self.subagent_status.clone() else { return 0 };
+        let ids: Vec<String> = {
+            let mut st = self.lock();
+            if st.subagent_poll_inflight { return 0; }
+            let mut ids = Vec::new();
+            for c in st.children.values() {
+                if c.synthetic && child_busy(&c.state) {
+                    if let Some(id) = &c.agy_conversation_id {
+                        if !ids.contains(id) { ids.push(id.clone()); }
+                    }
+                }
+            }
+            if ids.is_empty() { return 0; }
+            st.subagent_poll_inflight = true;
+            ids
+        };
+        let res = check(&ids);
+        let mut st = self.lock();
+        st.subagent_poll_inflight = false;
+        match res {
+            Ok(statuses) => self.reconcile_synthetic_subagents(&mut st, &statuses, rt::now_ms()),
+            Err(_) => 0,
+        }
+    }
+
+    pub(crate) fn reconcile_synthetic_subagents(&self, st: &mut Locked<'_>, statuses: &HashMap<String, bool>, now_ms: u64) -> usize {
+        let mut to_settle: Vec<(String, String, Value)> = Vec::new();
+        let keys = st.children.keys();
+        for child_id in keys {
+            let Some(c) = st.children.get_mut(&child_id) else { continue };
+            if !c.synthetic || !child_busy(&c.state) { continue; }
+            let Some(agy_id) = c.agy_conversation_id.as_deref() else { continue };
+            let Some(&is_busy) = statuses.get(agy_id) else { continue };
+            if is_busy {
+                c.seen_busy_in_db = true;
+            } else if c.seen_busy_in_db || now_ms.saturating_sub(c.launched_at) >= self.synth_subagent_grace_ms {
+                to_settle.push((c.root.clone(), child_id, c.tool_call_id.clone()));
+            }
+        }
+        let settled = to_settle.len();
+        for (root, child_id, tcid) in to_settle {
+            self.settle_one_synthetic_subagent(st, &root, &child_id, tcid, "end_turn");
+        }
+        settled
     }
 
     /// Phones see a turn as over once its prompt has returned and its last subagent has finished.

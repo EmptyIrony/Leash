@@ -49,6 +49,8 @@ pub const MAX_UPLOAD: usize = 25 * 1024 * 1024;
 
 pub type LogFn = Arc<dyn Fn(String) + Send + Sync>;
 pub type LocksFn = Arc<dyn Fn() -> RpcResult<Value> + Send + Sync>;
+/// Live busy state of synthetic subagents keyed by their agent-side conversation ID (missing = not yet known).
+pub type SubagentStatusFn = Arc<dyn Fn(&[String]) -> Result<HashMap<String, bool>, String> + Send + Sync>;
 /// recheck(): the agent's command, now found: {command, args?, env?}
 pub type RecheckFn = Arc<dyn Fn() -> Option<Value> + Send + Sync>;
 /// Removes a /btw fork's conversation from the agent's own storage once it is closed (agy keeps every one).
@@ -115,6 +117,9 @@ pub struct HubOptions {
     pub locks: Locks,
     pub locks_max_age_ms: u64,
     pub lock_sweep_ms: u64,
+    pub subagent_status: Option<SubagentStatusFn>,
+    pub subagent_poll_ms: u64,
+    pub synth_subagent_grace_ms: u64,
     pub turbo: Option<bool>,
     pub btw: Option<bool>,
     pub cleanup_fork: Option<CleanupForkFn>,
@@ -139,7 +144,7 @@ impl Default for HubOptions {
             id: "agy".into(), label: "Antigravity".into(), agent_command: String::new(), agent_args: vec!["acp".into()],
             agent_cwd: home.clone(), agent_env: platform::process_env(), log: Arc::new(|s| println!("{}", s)), max_events: 10000,
             home, session_meta: None, helper: None, max_listed: 0, list_per_cwd: false, idle_close_ms: 20 * 60 * 1000,
-            locks: Locks::Default, locks_max_age_ms: 3000, lock_sweep_ms: 15000, turbo: None, btw: None, cleanup_fork: None, unavailable: None,
+            locks: Locks::Default, locks_max_age_ms: 3000, lock_sweep_ms: 15000, subagent_status: None, subagent_poll_ms: 2500, synth_subagent_grace_ms: 4000, turbo: None, btw: None, cleanup_fork: None, unavailable: None,
             recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, orchestrator: None, on_orchestrator_change: None, remote: None, phone: None,
             local_helper: vec!["node".into(), "helper.mjs".into()],
         }
@@ -186,6 +191,8 @@ pub struct Core {
     pub state_dir: Option<String>,
     pub recheck: Option<RecheckFn>,
     pub locks_fn: Option<LocksFn>,
+    pub subagent_status: Option<SubagentStatusFn>,
+    pub synth_subagent_grace_ms: u64,
     pub extensions: Option<Arc<dyn ExtensionsApi>>,
     pub phone: Arc<dyn PhoneApi>,
     pub quota: Mutex<Option<Arc<dyn QuotaApi>>>,
@@ -293,6 +300,7 @@ impl Hub {
         let state_dir = o.state_dir.clone();
         let idle_close_ms = o.idle_close_ms;
         let lock_sweep_ms = o.lock_sweep_ms;
+        let subagent_poll_ms = o.subagent_poll_ms;
         let core = Arc::new_cyclic(|weak: &Weak<Core>| {
             // "open elsewhere" locks: on for hubs with a helper (Claude Code) unless turned off
             let locks_fn: Option<LocksFn> = match o.locks {
@@ -310,13 +318,14 @@ impl Hub {
                 locks_max_age_ms: o.locks_max_age_ms, lock_reuse_ms, default_mode: o.default_mode, on_orchestrator_change: o.on_orchestrator_change,
                 turbo: o.turbo.unwrap_or(!has_helper), btw_opt: o.btw, cleanup_fork: o.cleanup_fork, cli_list: has_helper,
                 remote: o.remote.unwrap_or(has_helper), prompt_via: o.prompt_via, state_dir, recheck: o.recheck, locks_fn,
+                subagent_status: o.subagent_status, synth_subagent_grace_ms: o.synth_subagent_grace_ms,
                 extensions: o.extensions.filter(|e| e.size() > 0), phone, quota: Mutex::new(None), clients, log_fn,
                 st: Mutex::new(State {
                     agent: None, agent_gen: 0, agent_state: "down", agent_info: Value::Null, agent_error: Value::Null, agent_command: o.agent_command,
                     agent_args: o.agent_args, agent_env: o.agent_env, unavailable: o.unavailable, restart_delay: 1000, restart_timer: None,
                     stopping: false, steering_broken: false, native_subagents: false, stderr_tail: VecDeque::new(), sessions: OMap::default(),
                     pending: OMap::default(), next_key: 1, known_cwds: OMap::default(), children: OMap::default(),
-                    synth_tool_children: OMap::default(), synth_kill_all_tools: HashSet::new(), mcp_calls: HashMap::new(),
+                    synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
                     btw_forks: HashMap::new(), hidden_sessions: HashSet::new(), interrupted_on_restart,
                     orchestrator: o.orchestrator, last_standalone_model: None,
@@ -330,6 +339,12 @@ impl Hub {
         if hub.locks_fn.is_some() && lock_sweep_ms > 0 {
             let w = hub.weak();
             let t = rt::set_interval(lock_sweep_ms, move || { if let Some(c) = w.upgrade() { let _ = Hub(c).sweep_locks(); } });
+            hub.timers.lock().unwrap().push(t);
+        }
+        // Reconcile synthetic agy subagents against Antigravity's status DB while any are marked running.
+        if hub.subagent_status.is_some() && subagent_poll_ms > 0 {
+            let w = hub.weak();
+            let t = rt::set_interval(subagent_poll_ms, move || { if let Some(c) = w.upgrade() { let _ = Hub(c).poll_synthetic_subagents(); } });
             hub.timers.lock().unwrap().push(t);
         }
         // Close sessions nobody is watching (each loaded Claude session is a live `claude` process).

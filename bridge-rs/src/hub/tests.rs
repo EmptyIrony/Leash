@@ -465,3 +465,232 @@ fn shell_command_triggers_model_turn_with_output() {
     assert!(h.lock().sessions.get(&sid).unwrap().shell_context.is_empty());
     h.stop();
 }
+
+#[test]
+fn synthetic_subagents_reconcile_mid_turn_from_status_db() {
+    let statuses: Arc<Mutex<HashMap<String, bool>>> = Arc::new(Mutex::new(HashMap::new()));
+    let s_ref = statuses.clone();
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
+        log: Arc::new(|_| {}), home: "/tmp".into(), locks: Locks::Off, idle_close_ms: 0,
+        subagent_status: Some(Arc::new(move |_| Ok(s_ref.lock().unwrap().clone()))),
+        subagent_poll_ms: 0, synth_subagent_grace_ms: 4000, ..Default::default()
+    });
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = "s-long-turn";
+    {
+        let mut st = h.lock();
+        let s = h.session_mut(&mut st, sid, Some("/tmp"));
+        s.loaded = true;
+        s.running = true;
+        s.subscribe(&p.client);
+    }
+    let cid_a = "0c3089bb-ba02-4f64-b48a-9f9e59bcd622";
+    let cid_b = "05963a26-c70c-4867-a391-9a4355e52f0d";
+    let cid_c = "2ef4246b-8e9d-4c3c-a93b-1c1ea8c31929";
+    let launch = |tcid: &str, role: &str, cid: &str| {
+        let mut st = h.lock();
+        let text = format!("Created the following subagent:\n{{\n  \"conversationId\":  \"{cid}\",\n  \"logAbsoluteUri\":  \"file:///tmp/{cid}.jsonl\"\n}}");
+        let u1 = obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => tcid, "name" => "invoke_subagent", "status" => "in_progress",
+            "args" => obj! { "Role" => role, "TypeName" => "research", "Prompt" => "inspect" }
+        };
+        assert!(h.handle_synthetic_subagent(&mut st, sid, &u1));
+        let u2 = obj! {
+            "sessionUpdate" => "tool_call_update", "toolCallId" => tcid, "status" => "completed",
+            "content" => vec![obj! { "type" => "content", "content" => obj! { "type" => "text", "text" => text } }]
+        };
+        assert!(h.handle_synthetic_subagent(&mut st, sid, &u2));
+    };
+    launch("tc-a", "Shot Reviewer A", cid_a);
+    launch("tc-b", "Shot Reviewer B", cid_b);
+    launch("tc-c", "Audio QA Director", cid_c);
+    assert_eq!(subagents_running(&h.lock(), sid), 3);
+
+    // Poll 1: A is busy in DB, B reports idle but is still inside launch grace window, C is absent -> none settled yet
+    {
+        let mut m = statuses.lock().unwrap();
+        m.insert(cid_a.into(), true);
+        m.insert(cid_b.into(), false);
+    }
+    assert_eq!(h.poll_synthetic_subagents(), 0);
+    assert_eq!(subagents_running(&h.lock(), sid), 3);
+
+    // Poll 2: A flips busy -> idle (seen_busy_in_db = true) -> settles immediately even within grace window
+    statuses.lock().unwrap().insert(cid_a.into(), false);
+    assert_eq!(h.poll_synthetic_subagents(), 1);
+    assert_eq!(subagents_running(&h.lock(), sid), 2);
+    assert_eq!(h.lock().children.get(&format!("agy-sub:{sid}:tc-a")).unwrap().state.get("state").as_str(), Some("idle"));
+
+    // A late tool_call_update for the original invoke_subagent must not resurrect A back to running
+    {
+        let mut st = h.lock();
+        let late = obj! { "sessionUpdate" => "tool_call_update", "toolCallId" => "tc-a", "status" => "completed" };
+        assert!(h.handle_synthetic_subagent(&mut st, sid, &late));
+        assert_eq!(subagents_running(&st, sid), 2);
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:tc-a")).unwrap().state.get("state").as_str(), Some("idle"));
+    }
+
+    // Poll 3: once grace window passes for fast-finishing B, reconcile settles B while missing C stays running
+    {
+        let mut st = h.lock();
+        let b_launch = st.children.get(&format!("agy-sub:{sid}:tc-b")).unwrap().launched_at;
+        let snap = statuses.lock().unwrap().clone();
+        assert_eq!(h.reconcile_synthetic_subagents(&mut st, &snap, b_launch + 4000), 1);
+        assert_eq!(subagents_running(&st, sid), 1);
+    }
+
+    // Follow-up send_message wakes A back up to running and records the follow-up message in A's transcript
+    {
+        let mut st = h.lock();
+        let sm1 = obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => "tc-msg-1", "name" => "send_message", "status" => "in_progress",
+            "args" => obj! { "Recipient" => cid_a, "Message" => "check shot 09 again" }
+        };
+        assert!(!h.handle_synthetic_subagent(&mut st, sid, &sm1));
+        let sm2 = obj! { "sessionUpdate" => "tool_call_update", "toolCallId" => "tc-msg-1", "status" => "completed" };
+        assert!(!h.handle_synthetic_subagent(&mut st, sid, &sm2));
+        assert_eq!(subagents_running(&st, sid), 2);
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:tc-a")).unwrap().state.get("state").as_str(), Some("running"));
+    }
+    assert!(p.ops("update").iter().any(|m| {
+        m.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk")
+            && m.at(&["update", "_meta", "leash", "subagent"]).as_str() == Some(format!("agy-sub:{sid}:tc-a").as_str())
+            && m.at(&["update", "content", "text"]).as_str() == Some("check shot 09 again")
+    }));
+    // And once A finishes again in DB (busy -> idle), it settles cleanly
+    statuses.lock().unwrap().insert(cid_a.into(), true);
+    assert_eq!(h.poll_synthetic_subagents(), 0);
+    statuses.lock().unwrap().insert(cid_a.into(), false);
+    assert_eq!(h.poll_synthetic_subagents(), 1);
+    assert_eq!(subagents_running(&h.lock(), sid), 1);
+    h.stop();
+}
+
+#[test]
+fn synthetic_subagents_settle_on_manage_kill_and_list() {
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
+        log: Arc::new(|_| {}), home: "/tmp".into(), locks: Locks::Off, idle_close_ms: 0,
+        subagent_poll_ms: 0, ..Default::default()
+    });
+    let sid = "s-manage";
+    {
+        let mut st = h.lock();
+        let s = h.session_mut(&mut st, sid, Some("/tmp"));
+        s.loaded = true;
+        s.running = true;
+    }
+    let cid_a = "11111111-1111-1111-1111-111111111111";
+    let cid_b = "22222222-2222-2222-2222-222222222222";
+    let cid_c = "33333333-3333-3333-3333-333333333333";
+    for (tcid, role, cid) in [("t1", "Reviewer A", cid_a), ("t2", "Reviewer B", cid_b), ("t3", "Reviewer C", cid_c)] {
+        let mut st = h.lock();
+        let u = obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => tcid, "name" => "invoke_subagent", "status" => "completed",
+            "args" => obj! { "Role" => role, "TypeName" => "research" },
+            "rawOutput" => obj! { "conversationId" => cid }
+        };
+        assert!(h.handle_synthetic_subagent(&mut st, sid, &u));
+    }
+    assert_eq!(subagents_running(&h.lock(), sid), 3);
+
+    // Targeted kill settles only A with stopReason=cancelled
+    {
+        let mut st = h.lock();
+        let k1 = obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => "mk-1", "name" => "manage_subagents", "status" => "in_progress",
+            "args" => obj! { "Action" => "kill", "ConversationIds" => arr![cid_a] }
+        };
+        assert!(!h.handle_synthetic_subagent(&mut st, sid, &k1));
+        let k2 = obj! { "sessionUpdate" => "tool_call_update", "toolCallId" => "mk-1", "status" => "completed" };
+        assert!(!h.handle_synthetic_subagent(&mut st, sid, &k2));
+        assert_eq!(subagents_running(&st, sid), 2);
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:t1")).unwrap().state.get("stopReason").as_str(), Some("cancelled"));
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:t2")).unwrap().state.get("state").as_str(), Some("running"));
+    }
+
+    // manage_subagents list settles B (reported idle) while leaving C (reported running)
+    {
+        let mut st = h.lock();
+        let l1 = obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => "ml-1", "name" => "manage_subagents", "status" => "in_progress",
+            "args" => obj! { "Action" => "list" }
+        };
+        assert!(!h.handle_synthetic_subagent(&mut st, sid, &l1));
+        let payload = format!("[{{\"conversationId\":\"{cid_b}\",\"runState\":\"RUN_STATE_IDLE\"}},{{\"conversationId\":\"{cid_c}\",\"runState\":\"RUN_STATE_RUNNING\"}}]");
+        let l2 = obj! {
+            "sessionUpdate" => "tool_call_update", "toolCallId" => "ml-1", "status" => "completed",
+            "content" => vec![obj! { "type" => "content", "content" => obj! { "type" => "text", "text" => payload } }]
+        };
+        assert!(!h.handle_synthetic_subagent(&mut st, sid, &l2));
+        assert_eq!(subagents_running(&st, sid), 1);
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:t2")).unwrap().state.get("stopReason").as_str(), Some("end_turn"));
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:t3")).unwrap().state.get("state").as_str(), Some("running"));
+    }
+
+    // manage_subagents list saying "No active subagents" settles remaining C
+    {
+        let mut st = h.lock();
+        let l3 = obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => "ml-2", "name" => "manage_subagents", "status" => "completed",
+            "args" => obj! { "Action" => "list" },
+            "rawOutput" => "No active subagents."
+        };
+        assert!(!h.handle_synthetic_subagent(&mut st, sid, &l3));
+        assert_eq!(subagents_running(&st, sid), 0);
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:t3")).unwrap().state.get("stopReason").as_str(), Some("end_turn"));
+    }
+    h.stop();
+}
+
+#[test]
+fn synthetic_subagent_poll_timer_auto_settles_and_idles_when_empty() {
+    let polls = Arc::new(Mutex::new(0usize));
+    let p_count = polls.clone();
+    let cid = "44444444-4444-4444-4444-444444444444";
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
+        log: Arc::new(|_| {}), home: "/tmp".into(), locks: Locks::Off, idle_close_ms: 0,
+        subagent_status: Some(Arc::new(move |ids| {
+            *p_count.lock().unwrap() += 1;
+            let mut m = HashMap::new();
+            for id in ids { m.insert(id.clone(), false); }
+            Ok(m)
+        })),
+        subagent_poll_ms: 30, synth_subagent_grace_ms: 0, ..Default::default()
+    });
+    let phone = Phone::new(1);
+    h.add_client(&phone.client);
+    // No running subagents -> timer performs zero status queries
+    rt::sleep_ms(80);
+    assert_eq!(*polls.lock().unwrap(), 0);
+    let sid = "s-timer";
+    {
+        let mut st = h.lock();
+        let s = h.session_mut(&mut st, sid, Some("/tmp"));
+        s.loaded = true;
+        s.running = true;
+        s.subscribe(&phone.client);
+        let u = obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => "t-timer", "name" => "invoke_subagent", "status" => "completed",
+            "args" => obj! { "Role" => "Worker", "TypeName" => "research" },
+            "rawOutput" => obj! { "conversationId" => cid }
+        };
+        assert!(h.handle_synthetic_subagent(&mut st, sid, &u));
+    }
+    // Timer automatically detects idle and broadcasts subagent_update + turn with subagents=0
+    let done = phone.wait_op("update", |m| {
+        m.at(&["update", "sessionUpdate"]).as_str() == Some("subagent_update")
+            && m.at(&["update", "state", "state"]).as_str() == Some("idle")
+    });
+    assert_eq!(done.at(&["update", "state", "stopReason"]).as_str(), Some("end_turn"));
+    phone.wait_op("turn", |m| m.get("sessionId").as_str() == Some(sid) && m.get("subagents").as_f64() == Some(0.0));
+    let settled_polls = *polls.lock().unwrap();
+    assert!(settled_polls >= 1);
+    // Once settled, timer goes back to zero queries
+    rt::sleep_ms(80);
+    assert_eq!(*polls.lock().unwrap(), settled_polls);
+    h.stop();
+}

@@ -102,9 +102,17 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             } else { (s.log_once)(format!("[{}] busy lock off: {}", p.id, ls.reason.unwrap_or_default())); Locks::Off }
         } else { Locks::Default };
     let home = a.get("home").as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(platform::home_dir);
+    let agy_dir = is_agy.then(|| crate::agylock::resolve_agy_data_dir(&args, &home, a.get("dataDir").as_str(), d.platform()));
+    // agy acp emits no subagent completion events: poll conversation_summaries.db while synthetic subagents are running
+    let subagent_status: Option<crate::hub::SubagentStatusFn> = if is_agy && p.ok {
+        let read_db = (d.os == "win32" && d.node_sqlite).then(|| s.sidecar.as_ref().map(|sc| sc.summaries_fn())).flatten();
+        if read_db.is_some() || (d.find)("sqlite3").is_some() {
+            Some(crate::agylock::subagent_status_fn(agy_dir.clone().unwrap(), d.platform(), read_db, crate::agylock::run_cmd()))
+        } else { None }
+    } else { None };
     // agy keeps every conversation, /btw forks too: they are deleted from its data dir once answered
     let cleanup_fork: Option<crate::hub::CleanupForkFn> = is_agy.then(|| {
-        let dir = crate::agylock::resolve_agy_data_dir(&args, &home, a.get("dataDir").as_str(), d.platform());
+        let dir = agy_dir.unwrap();
         let forget = s.sidecar.as_ref().filter(|_| d.node_sqlite).map(|sc| sc.forget_fn());
         let run = crate::agylock::run_cmd();
         let p = d.platform();
@@ -133,7 +141,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
         max_listed: a.get("maxListed").as_f64().unwrap_or(0.0) as usize,
         // Claude Code (reached through a helper) drops photo-first sessions from an unscoped list
         list_per_cwd: a.get("listPerCwd").as_bool().unwrap_or(helper.is_some()),
-        idle_close_ms: (a.get("idleCloseMin").as_f64().unwrap_or(20.0) * 60000.0) as u64, locks,
+        idle_close_ms: (a.get("idleCloseMin").as_f64().unwrap_or(20.0) * 60000.0) as u64, locks, subagent_status,
         turbo: a.get("turbo").as_bool(), btw: a.get("btw").as_bool(), cleanup_fork,
         unavailable: if p.ok { None } else { p.hint.clone() },
         // "Restart" in the app looks again (the CLI may have been installed meanwhile)

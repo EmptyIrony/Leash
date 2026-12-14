@@ -137,19 +137,53 @@ fn descends_from(pid: u32, roots: &HashSet<u32>, parent: &HashMap<u32, u32>) -> 
 
 /// The database through the sqlite3 command; a read-only open fails once the app has checkpointed and dropped -wal/-shm,
 /// so then a copy is read (opened read-write so SQLite can rebuild its WAL index; the original is untouched).
+pub fn read_summaries_sql_cli(run: RunFn, db: &str, sql: &str) -> Result<HashMap<String, Row>, String> {
+    let a = |extra: &[&str], file: &str| -> Vec<String> { extra.iter().map(|s| s.to_string()).chain(["-separator".into(), "|".into(), file.into(), sql.into()]).collect() };
+    if let Ok(out) = run("sqlite3", &a(&["-readonly"], db), &[], 8000) { return Ok(parse_summaries(&out)); }
+    let tmp = std::env::temp_dir().join(format!("agr-agy-{}", crate::crypto::random_hex(6)));
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let copy = tmp.join("s.db").to_string_lossy().into_owned();
+    let r = std::fs::copy(db, &copy).map_err(|e| e.to_string()).and_then(|_| {
+        for ext in ["-wal", "-shm"] { let _ = std::fs::copy(format!("{}{}", db, ext), format!("{}{}", copy, ext)); }
+        run("sqlite3", &a(&[], &copy), &[], 8000).map(|o| parse_summaries(&o))
+    });
+    let _ = std::fs::remove_dir_all(&tmp);
+    r
+}
+
 pub fn read_summaries_cli(run: RunFn) -> ReadDbFn {
-    Arc::new(move |db: &str| {
-        let a = |extra: &[&str], file: &str| -> Vec<String> { extra.iter().map(|s| s.to_string()).chain(["-separator".into(), "|".into(), file.into(), SQL.into()]).collect() };
-        if let Ok(out) = run("sqlite3", &a(&["-readonly"], db), &[], 8000) { return Ok(parse_summaries(&out)); }
-        let tmp = std::env::temp_dir().join(format!("agr-agy-{}", crate::crypto::random_hex(6)));
-        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-        let copy = tmp.join("s.db").to_string_lossy().into_owned();
-        let r = std::fs::copy(db, &copy).map_err(|e| e.to_string()).and_then(|_| {
-            for ext in ["-wal", "-shm"] { let _ = std::fs::copy(format!("{}{}", db, ext), format!("{}{}", copy, ext)); }
-            run("sqlite3", &a(&[], &copy), &[], 8000).map(|o| parse_summaries(&o))
-        });
-        let _ = std::fs::remove_dir_all(&tmp);
-        r
+    Arc::new(move |db: &str| read_summaries_sql_cli(run.clone(), db, SQL))
+}
+
+pub fn is_safe_conversation_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+pub fn summaries_sql_for_ids(ids: &[String]) -> Option<String> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let quoted: Vec<String> = ids.iter().filter(|id| is_safe_conversation_id(id) && seen.insert(id.as_str())).map(|id| format!("'{}'", id)).collect();
+    if quoted.is_empty() { None } else { Some(format!("{} where conversation_id in ({})", SQL, quoted.join(","))) }
+}
+
+/// Live busy state of Antigravity subagent conversations from `conversation_summaries.db`.
+pub fn subagent_status_fn(data_dir: String, p: Platform, read_db: Option<ReadDbFn>, run: RunFn) -> crate::hub::SubagentStatusFn {
+    Arc::new(move |ids: &[String]| {
+        if ids.is_empty() { return Ok(HashMap::new()); }
+        let db = platform::join(p, &[&data_dir, "conversation_summaries.db"]);
+        if !std::path::Path::new(&db).exists() { return Ok(HashMap::new()); }
+        let rows = match &read_db {
+            Some(read) => read(&db)?,
+            None => match summaries_sql_for_ids(ids) {
+                Some(sql) => read_summaries_sql_cli(run.clone(), &db, &sql)?,
+                None => return Ok(HashMap::new()),
+            },
+        };
+        let mut out = HashMap::new();
+        for id in ids {
+            if let Some(r) = rows.get(id) { out.insert(id.clone(), r.busy); }
+        }
+        Ok(out)
     })
 }
 

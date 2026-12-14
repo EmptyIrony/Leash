@@ -140,3 +140,44 @@ fn btw_fork_cleanup_finds_the_data_dir_and_removes_only_that_conversation() {
     assert_eq!(calls.lock().unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn subagent_status_reads_filtered_rows_and_rejects_unsafe_ids() {
+    assert!(is_safe_conversation_id(A));
+    assert!(!is_safe_conversation_id(""));
+    assert!(!is_safe_conversation_id("-bad"));
+    assert!(!is_safe_conversation_id("a'; drop table x;--"));
+    assert!(!is_safe_conversation_id("../etc/passwd"));
+    let sql = summaries_sql_for_ids(&[A.into(), "bad'id".into(), B.into(), A.into()]).unwrap();
+    assert_eq!(sql, format!("{SQL} where conversation_id in ('{A}','{B}')"));
+    assert!(summaries_sql_for_ids(&["bad'id".into()]).is_none());
+
+    let dir = std::env::temp_dir().join(format!("agr-agy-sub-{}", crate::crypto::random_hex(6)));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("conversation_summaries.db"), "x").unwrap();
+    let seen_sql = Arc::new(Mutex::new(Vec::<String>::new()));
+    let s2 = seen_sql.clone();
+    let run: RunFn = Arc::new(move |cmd: &str, args: &[String], _: &[i32], _| {
+        assert_eq!(cmd, "sqlite3");
+        s2.lock().unwrap().push(args.last().cloned().unwrap_or_default());
+        if args.first().map(String::as_str) == Some("-readonly") {
+            return Err("unable to open database file (14)".into());
+        }
+        Ok([
+            format!("{A}|CASCADE_RUN_STATUS_RUNNING|1|2026-12-14 08:24:17+00:00"),
+            format!("{B}|CASCADE_RUN_STATUS_IDLE|0|2026-12-14 08:26:08+00:00"),
+            format!("{C}||0|2026-12-14 08:26:08+00:00"),
+        ].join("\n"))
+    });
+    let check = subagent_status_fn(dir.to_string_lossy().into_owned(), Platform::Posix, None, run);
+    // empty input: no sqlite3 invocation
+    assert!(check(&[]).unwrap().is_empty());
+    assert!(seen_sql.lock().unwrap().is_empty());
+    let map = check(&[A.into(), B.into(), C.into(), D.into()]).unwrap();
+    assert_eq!(map.get(A), Some(&true));
+    assert_eq!(map.get(B), Some(&false));
+    assert!(!map.contains_key(C), "empty status row is treated as unknown");
+    assert!(!map.contains_key(D), "missing row is treated as unknown");
+    assert!(seen_sql.lock().unwrap().iter().all(|q| q.contains("where conversation_id in")));
+    let _ = std::fs::remove_dir_all(&dir);
+}

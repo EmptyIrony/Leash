@@ -107,7 +107,7 @@ impl Hub {
         for c in std::mem::take(&mut st.mcp_calls).into_values() { c.cancel(); }
         st.children.clear();
         st.synth_tool_children.clear();
-        st.synth_kill_all_tools.clear();
+        st.synth_manage_tools.clear();
         st.native_subagents = false;
         for key in st.pending.keys() { self.resolve_pending(&mut st, &key, obj! { "reason" => "agent_exited" }); }
         for sid in st.sessions.keys() {

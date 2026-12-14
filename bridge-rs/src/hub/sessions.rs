@@ -334,7 +334,7 @@ impl Hub {
             st.children.retain(|_, c| c.root != sid);
             let prefix = format!("{}:", sid);
             st.synth_tool_children.retain(|k, _| !k.starts_with(&prefix));
-            st.synth_kill_all_tools.retain(|k| !k.starts_with(&prefix));
+            st.synth_manage_tools.retain(|k, _| !k.starts_with(&prefix));
             (agent, use_cwd, d, caps)
         };
         let r = self.load(&agent, sid, &use_cwd, &caps);
