@@ -254,7 +254,7 @@ struct SessionRow: View, Equatable {
                 .transition(Motion.pop)
         case .running:
             ActivitySpinner(size: 14, color: Theme.textSecondary)
-                .transition(Motion.pop)
+                .transition(.opacity)
         case .locked:
             Image(systemName: "lock.fill").font(.system(size: 12)).foregroundStyle(Theme.textTertiary)
                 .frame(width: 22, height: 22)

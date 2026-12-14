@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Leash
 
@@ -102,5 +104,205 @@ final class CrashRegressionTests: XCTestCase {
         if let group, let changes {
             XCTAssertEqual(changes.id, group.id.derived(4))
         }
+    }
+
+    // MARK: - macOS NSDisplayCycle / NSSegmentedControl crash regression (Leash-2026-12-14-134139.ips)
+
+    /// Reproduces the root cause of the 2026-12-14 macOS crash (`NSGenericException` in
+    /// `-[NSWindow(NSDisplayCycle) _postWindowNeedsUpdateConstraints]` after 256 constraint passes):
+    /// `TeamApprovalCard` used `Menu(..., primaryAction:)` with `.buttonStyle(.glassProminent).controlSize(.small)`,
+    /// which SwiftUI bridged to `AppKitSegmentedControlAdaptor` -> `SwiftUI.SwiftUISegmentedControl` (height 20pt).
+    /// Under a scale transition (`Motion.pop`), `NSSegmentedControl.updateConstraints` divided backing-aligned sizes by
+    /// the animating scale (`18.5 / scale = 20.00..20.48`), mutating `NSContentSizeLayoutConstraint` every pass and
+    /// triggering a fatal `AppKitPlatformViewHost` <-> `NSHostingView` display-cycle loop.
+    func testTeamApprovalCardDoesNotEmbedNSSegmentedControlHost() {
+        let (board, thread) = Self.makeApprovalFixture()
+
+        for docked in [false, true] {
+            let root = NavigationSplitView {
+                Text("Sidebar")
+            } detail: {
+                NavigationStack {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 10, alignment: .top)]) {
+                            TeamApprovalCard(thread: thread, board: board, openThread: {}, docked: docked)
+                        }
+                        .padding(12)
+                    }
+                }
+            }
+            .environment(AppModel.shared)
+            .environment(MacNavigation())
+
+            let window = Self.makeHostedWindow(rootView: root)
+            defer { window.orderOut(nil) }
+            Self.pumpLayout(window, seconds: 0.15)
+
+            let scrollViews = Self.findViews(in: window.contentView) { $0 is NSScrollView }
+            XCTAssertFalse(scrollViews.isEmpty, "Expected detail ScrollView to be mounted (docked=\(docked))")
+
+            let segmentedControls = scrollViews.flatMap { sv in
+                Self.findViews(in: sv) { view in
+                    view is NSSegmentedControl || NSStringFromClass(type(of: view)).contains("AppKitSegmentedControlAdaptor")
+                }
+            }
+            XCTAssertTrue(
+                segmentedControls.isEmpty,
+                "TeamApprovalCard (docked=\(docked)) must not embed NSSegmentedControl / AppKitSegmentedControlAdaptor inside scrollable SwiftUI layout (found: \(segmentedControls.map { NSStringFromClass(type(of: $0)) }))"
+            )
+        }
+    }
+
+    /// Exercises real `TeamView` approval insertion and removal transitions inside a portrait `1080x1918` macOS window
+    /// (matching the crash report window geometry) and verifies no `NSSegmentedControl` host is mounted in the board
+    /// scroll hierarchy and no runaway `NSDisplayCycle` constraint loop occurs.
+    func testTeamViewApprovalTransitionsDoNotEmbedSegmentedControlOrLoop() {
+        let team = TeamModel.shared
+        let prevSample = team.sample
+        let prevForces = team.forcesSample
+        defer {
+            team.sample = prevSample
+            team.forcesSample = prevForces
+        }
+
+        let (baseBoard, approvalThread) = Self.makeApprovalFixture()
+        var emptyBoard = baseBoard
+        emptyBoard.threads = []
+
+        var twoApprovalThread = approvalThread
+        twoApprovalThread = TeamThread(
+            id: "t-approval-2",
+            ref: "#42",
+            title: "Second approval thread",
+            holder: "codex",
+            usual: "claude",
+            step: "Waiting for approval",
+            heldSince: Date(),
+            participants: ["codex"],
+            approval: TeamApproval(
+                from: "codex",
+                to: "claude",
+                note: "Please verify fix.",
+                question: "Check edge cases",
+                reason: .limit
+            )
+        )
+
+        team.forcesSample = true
+        team.sample = emptyBoard
+
+        let navigation = MacNavigation()
+        navigation.selection = MacNavigation.teamTag
+
+        let root = NavigationSplitView {
+            Text("Sidebar")
+                .navigationSplitViewColumnWidth(min: 204, ideal: 226, max: 300)
+        } detail: {
+            NavigationStack {
+                TeamView()
+            }
+        }
+        .environment(AppModel.shared)
+        .environment(navigation)
+
+        let window = Self.makeHostedWindow(rootView: root)
+        defer { window.orderOut(nil) }
+        Self.pumpLayout(window, seconds: 0.15)
+
+        // Drive 0 -> 1 -> 2 -> 1 -> 0 approval transitions (triggers insertion & removal animations).
+        let stages: [[TeamThread]] = [
+            [approvalThread],
+            [approvalThread, twoApprovalThread],
+            [twoApprovalThread],
+            [],
+            [approvalThread],
+            [],
+        ]
+        for (idx, threads) in stages.enumerated() {
+            var next = baseBoard
+            next.threads = threads
+            team.sample = next
+            Self.pumpLayout(window, seconds: 0.18)
+
+            // Verify no NSSegmentedControl / AppKitSegmentedControlAdaptor appears inside any ScrollView content
+            // (toolbar segmented picker lives in NSTitlebarContainerView, outside detail HostingScrollView).
+            let scrollViews = Self.findViews(in: window.contentView) { $0 is NSScrollView }
+            let offending = scrollViews.flatMap { sv in
+                Self.findViews(in: sv) { view in
+                    view is NSSegmentedControl || NSStringFromClass(type(of: view)).contains("AppKitSegmentedControlAdaptor")
+                }
+            }
+            XCTAssertTrue(
+                offending.isEmpty,
+                "Stage \(idx): TeamView board ScrollView must not host NSSegmentedControl / AppKitSegmentedControlAdaptor (found: \(offending.map { NSStringFromClass(type(of: $0)) }))"
+            )
+        }
+    }
+
+    // MARK: - Helpers
+
+    private static func makeApprovalFixture() -> (TeamBoard, TeamThread) {
+        let members = [
+            TeamMember(id: "claude", name: "Claude", role: "Architecture"),
+            TeamMember(id: "codex", name: "Codex", role: "Implementation"),
+            TeamMember(id: "agy", name: "Antigravity", role: "Review"),
+        ]
+        let thread = TeamThread(
+            id: "t-approval-1",
+            ref: "#41",
+            title: "Investigate macOS layout loop crash",
+            holder: "claude",
+            usual: "codex",
+            step: "Awaiting handoff approval",
+            heldSince: Date(),
+            participants: ["claude"],
+            approval: TeamApproval(
+                from: "claude",
+                to: "codex",
+                note: "Root cause isolated to NSSegmentedControl inside TeamApprovalCard.",
+                question: "Verify fix and regression tests",
+                reason: .limit
+            )
+        )
+        let board = TeamBoard(
+            members: members,
+            states: ["claude": .idle, "codex": .idle, "agy": .idle],
+            threads: [thread],
+            autoLimit: 0
+        )
+        return (board, thread)
+    }
+
+    private static func makeHostedWindow<V: View>(rootView: V) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1080, height: 1918),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = NSHostingView(rootView: rootView)
+        window.makeKeyAndOrderFront(nil)
+        return window
+    }
+
+    private static func pumpLayout(_ window: NSWindow, seconds: TimeInterval) {
+        window.updateConstraintsIfNeeded()
+        window.layoutIfNeeded()
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.016))
+        }
+        window.updateConstraintsIfNeeded()
+        window.layoutIfNeeded()
+    }
+
+    private static func findViews(in root: NSView?, matching predicate: (NSView) -> Bool) -> [NSView] {
+        guard let root else { return [] }
+        var matches: [NSView] = []
+        if predicate(root) { matches.append(root) }
+        for child in root.subviews {
+            matches.append(contentsOf: findViews(in: child, matching: predicate))
+        }
+        return matches
     }
 }

@@ -75,7 +75,7 @@ extension TeamView {
                     ForEach(items) { t in
                         card(t, b)
                             .modifier(CardMotion(id: t.id, namespace: cards, enabled: !reduceMotion))
-                            .transition(Motion.pop)
+                            .transition(.opacity)
                     }
                 }
             }

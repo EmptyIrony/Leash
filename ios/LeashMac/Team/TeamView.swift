@@ -358,23 +358,23 @@ struct TeamView: View {
                     ForEach(b.prompts) { p in
                         TeamPromptCard(prompt: p, board: b, openThread: p.thread.map { tid in { navigation.openThread(tid) } })
                             .onHover { inside in highlight(p.thread, inside: inside) }
-                            .transition(Motion.pop)
+                            .transition(.opacity)
                     }
                     ForEach(b.approvals) { t in
                         TeamApprovalCard(thread: t, board: b, openThread: { navigation.openThread(t.id) })
                             .onHover { inside in highlight(t.id, inside: inside) }
-                            .transition(Motion.pop)
+                            .transition(.opacity)
                     }
                     ForEach(b.stopped) { t in
                         stoppedCard(t, b)
                             .onHover { inside in highlight(t.id, inside: inside) }
-                            .transition(Motion.pop)
+                            .transition(.opacity)
                     }
                     ForEach(b.unassigned) { t in
                         unassignedCard(t, b)
                             .modifier(CardMotion(id: t.id, namespace: cards, enabled: !reduceMotion))
                             .onHover { inside in highlight(t.id, inside: inside) }
-                            .transition(Motion.pop)
+                            .transition(.opacity)
                     }
                 }
             }

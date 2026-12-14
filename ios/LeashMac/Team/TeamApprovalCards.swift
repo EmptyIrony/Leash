@@ -53,20 +53,35 @@ struct TeamApprovalCard: View {
                         .controlSize(.small)
                         .disabled(busy)
                         .help(Text("\(board.name(a.from)) keeps it and waits for you"))
-                    Menu {
-                        ForEach(board.members.filter { $0.id != a.to }) { m in
-                            Button("Hand to \(m.name) Instead") { approve(m.id) }
+                    let alternatives = board.members.filter { $0.id != a.to }
+                    // Avoid `Menu(..., primaryAction:)` with `.glassProminent` here: SwiftUI bridges it to
+                    // `AppKitSegmentedControlAdaptor` (`NSSegmentedControl`), whose Auto Layout content-size
+                    // constraints can enter a fatal `NSDisplayCycle` feedback loop inside scrollable SwiftUI views.
+                    HStack(spacing: 4) {
+                        Button("Approve") { approve(a.to) }
+                            .buttonStyle(.glassProminent)
+                            .controlSize(.small)
+                            .disabled(busy)
+                        if !alternatives.isEmpty {
+                            Menu {
+                                ForEach(alternatives) { m in
+                                    Button("Hand to \(m.name) Instead") { approve(m.id) }
+                                }
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .frame(width: 14, height: 14)
+                            }
+                            .menuStyle(.button)
+                            .buttonStyle(.glass)
+                            .controlSize(.small)
+                            .menuIndicator(.hidden)
+                            .disabled(busy)
+                            .help(Text("Hand to another agent instead"))
+                            .accessibilityLabel(Text("Hand to another agent instead"))
                         }
-                    } label: {
-                        Text("Approve")
-                    } primaryAction: {
-                        approve(a.to)
                     }
-                    .menuStyle(.button)
-                    .buttonStyle(.glassProminent)
-                    .controlSize(.small)
                     .fixedSize()
-                    .disabled(busy)
                     .popover(isPresented: Binding(get: { folderFor != nil }, set: { if !$0 { folderFor = nil } }), arrowEdge: .bottom) {
                         if let agent = folderFor { folderPrompt(agent) }
                     }

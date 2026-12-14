@@ -42,7 +42,7 @@ struct SubagentStepRow: View {
             Image(systemName: "exclamationmark.circle.fill").font(.caption).foregroundStyle(Theme.attention)
                 .accessibilityLabel("Needs approval").transition(Motion.pop)
         } else if item.isRunning {
-            ActivitySpinner(size: 11).transition(Motion.pop)
+            ActivitySpinner(size: 11).transition(.opacity)
         } else if item.stopReason == "cancelled" {
             Image(systemName: "stop.circle").font(.caption).foregroundStyle(Theme.textTertiary).accessibilityLabel("Stopped")
         } else if let r = item.stopReason, r != "end_turn" {
