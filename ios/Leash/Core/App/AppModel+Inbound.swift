@@ -32,7 +32,7 @@ extension AppModel {
             // the iPhone does) could mean never asking, so it asks once it is connected.
             notifier.askPermission()
             #endif
-            phoneUseChanged()
+            syncKeepRunning()
             Task { await refreshSessions() }
             Task { await refreshQuota() }
             for s in stores.values where s.attached || s.pendingAttach { Task { await attach(s) } }
@@ -94,10 +94,10 @@ extension AppModel {
             let wasBusy = running.contains(sid)
             let began = turnStarts[sid] ?? stores[sid]?.turnStartedAt
             if isBusy { running.insert(sid) } else { running.remove(sid) }
-            if phoneUseSessions.contains(sid) { phoneUseChanged() }
             if wasBusy && !isBusy && !sceneActive {
                 turnEndedOffScreen(sid, agent: m["agentId"]?.string, stopReason: m["stopReason"]?.string, began: began)
             }
+            syncKeepRunning()
             let startedAt = m["startedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
             if isBusy { turnStarts[sid] = startedAt ?? turnStarts[sid] ?? Date() } else { turnStarts[sid] = nil }
             if let s = stores[sid] {
@@ -121,6 +121,7 @@ extension AppModel {
                 withAnimation(Motion.layout) { sessions[i].title = t }
             }
             if let s = stores[sid], let t = m["title"]?.string { s.title = t }
+            if running.contains(sid) { syncKeepRunning() }
         case "desk":
             deskAttended = m["attended"]?.bool == true
         case "team":

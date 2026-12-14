@@ -1,15 +1,7 @@
 import SwiftUI
 
-// The iPhone-only parts the shared model talks to, as they are on a Mac: absent. There is no suspension to hold off
-// and no Taptic Engine. Same names and calls as the iOS types (BackgroundAudio, Haptics), so the shared code reads the
-// same on both.
-
-@MainActor
-final class BackgroundAudio {
-    var isOn: Bool { false }
-    var isPlaying: Bool { false }
-    func set(_ on: Bool) {}
-}
+// The iPhone-only parts the shared model talks to, as they are on a Mac: absent. There is no Taptic Engine.
+// Same names and calls as the iOS types (Haptics), so the shared code reads the same on both.
 
 @MainActor
 enum Haptics {

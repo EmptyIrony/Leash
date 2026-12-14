@@ -69,7 +69,7 @@ struct SettingsView: View {
 
                 PhoneUseSettingsSection()
 
-                PhoneUseKeepRunningSection()
+                BackgroundKeepAliveSection()
 
                 Section {
                     Toggle("Haptics", isOn: $haptics)

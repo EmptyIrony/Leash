@@ -23,6 +23,7 @@ extension AppModel {
         }
         s.running = true
         running.insert(s.sessionId)
+        syncKeepRunning(trigger: .userInitiated)
         if wasIdle { notifier.askPermission() }
         Task {
             do {
@@ -38,6 +39,7 @@ extension AppModel {
                 // opened on the computer meanwhile: nothing was sent; the bubble goes back toward the composer
                 withAnimation(Motion.layout) { dropEcho(s, echoID) }
                 s.running = false; running.remove(s.sessionId)
+                syncKeepRunning()
                 s.lockedBy = e.holder ?? "other"
                 s.attached = false
                 s.unsentDraft = restore
@@ -51,6 +53,7 @@ extension AppModel {
                 if s.attached && s.lockedBy == nil {
                     withAnimation(Motion.layout) { send(s, text: text, images: images, attachments: attachments, steer: steer, retried: true) }
                 } else {
+                    syncKeepRunning()
                     if s.lockedBy != nil {
                         s.unsentDraft = restore
                         if !images.isEmpty { s.unsentImages = images }
@@ -63,7 +66,7 @@ extension AppModel {
                 let refused = echoID == nil || s.pendingEcho?.id == echoID
                 if let echoID, s.pendingEcho?.id == echoID {
                     withAnimation(Motion.layout) { dropEcho(s, echoID) }
-                    if wasIdle { s.running = false; running.remove(s.sessionId) }
+                    if wasIdle { s.running = false; running.remove(s.sessionId); syncKeepRunning() }
                 }
                 if refused {
                     if !restore.isEmpty { s.unsentDraft = restore }
@@ -164,6 +167,7 @@ extension AppModel {
         s.turnStartedAt = Date()
         s.running = true
         running.insert(s.sessionId)
+        syncKeepRunning(trigger: .userInitiated)
         notifier.askPermission()
         Task {
             do {
@@ -172,6 +176,7 @@ extension AppModel {
                 // connection dropped; resync on reconnect
             } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {
                 s.running = false; running.remove(s.sessionId)
+                syncKeepRunning()
                 s.lastStopReason = prevStop
                 s.lockedBy = e.holder ?? "other"
                 s.attached = false
@@ -181,9 +186,12 @@ extension AppModel {
                 await attach(s)
                 if s.attached && s.lockedBy == nil && !s.running {
                     withAnimation(Motion.layout) { continueTurn(s, retried: true) }
+                } else {
+                    syncKeepRunning()
                 }
             } catch {
                 s.running = false; running.remove(s.sessionId)
+                syncKeepRunning()
                 s.lastStopReason = prevStop
                 s.composerError = error.localizedDescription
                 Haptics.error()
@@ -199,6 +207,7 @@ extension AppModel {
         if wasIdle { s.turnStartedAt = Date() }
         s.running = true
         running.insert(s.sessionId)
+        syncKeepRunning(trigger: .userInitiated)
         if wasIdle { notifier.askPermission() }
         Task {
             do {
@@ -207,13 +216,13 @@ extension AppModel {
                 // connection dropped; the bridge still sends it and we resync on reconnect
             } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {
                 // opened on the computer meanwhile: nothing was sent, the queue stays on the bridge
-                if wasIdle { s.running = false; running.remove(s.sessionId) }
+                if wasIdle { s.running = false; running.remove(s.sessionId); syncKeepRunning() }
                 s.lockedBy = e.holder ?? "other"
                 s.attached = false
                 Haptics.error()
             } catch {
                 // refused before any turn started (changed elsewhere, agent down, …): no turn op will clear it
-                if wasIdle { s.running = false; running.remove(s.sessionId) }
+                if wasIdle { s.running = false; running.remove(s.sessionId); syncKeepRunning() }
                 // still queued: nothing went out. Once the bridge has taken the queue, the error is the turn failing,
                 // which it logs as a notice in the transcript
                 if !s.queued.isEmpty { s.composerError = error.localizedDescription }

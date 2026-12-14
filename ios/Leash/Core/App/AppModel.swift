@@ -67,6 +67,8 @@ final class AppModel {
     var openRequest: OpenRequest?
     /// the app's scene is in the foreground (false while launched in the background for a notification action)
     @ObservationIgnored var sceneActive = false
+    /// previous scene phase, used to detect `.active -> .inactive` transitions when leaving foreground
+    @ObservationIgnored var lastScenePhase: ScenePhase?
     /// A Mac someone is at (unlocked) runs Leash and takes the alerts; the bridge says so (`desk` in ready, {op: "desk"}).
     @ObservationIgnored var deskAttended = false
     /// Leash posts its own alerts here while off screen. One device does, never two: a Mac while someone is at it
@@ -81,11 +83,8 @@ final class AppModel {
     /// when each running turn began
     @ObservationIgnored var turnStarts: [String: Date] = [:]
     @ObservationIgnored var backgroundJobs = 0
-    /// Conversations started with Phone Use (the bridge says so on create and attach), kept across launches: while
-    /// one runs a turn, Leash keeps itself running behind the app the agent operates.
+    /// Conversations started with Phone Use (the bridge says so on create and attach), kept across launches.
     @ObservationIgnored private(set) var phoneUseSessions: Set<String> = [] { didSet { if persistSettings { UserDefaults.standard.set(Array(phoneUseSessions), forKey: "phoneUseSessions") } } }
-    /// keeps the app running in the background during a Phone Use turn
-    @ObservationIgnored let backgroundAudio = BackgroundAudio()
     var notifier: LocalNotifier { .shared }
     let link = BridgeConnection()
     /// Built-in Tailscale (Settings): the bridge connection goes through the node it runs in-process.
@@ -121,14 +120,7 @@ final class AppModel {
     func notePhoneUse(_ sessionId: String, _ on: Bool) {
         guard phoneUseSessions.contains(sessionId) != on else { return }
         if on { phoneUseSessions.insert(sessionId) } else { phoneUseSessions.remove(sessionId) }
-        phoneUseChanged()
-    }
-
-    /// A Phone Use turn began or ended, or what counts as one changed: see syncKeepRunning (iPhone only).
-    func phoneUseChanged() {
-        #if os(iOS)
         syncKeepRunning()
-        #endif
     }
     func agentLabel(_ id: String) -> String { agent(id)?.label ?? (id == "claude" ? "Claude Code" : "Antigravity") }
 
@@ -150,7 +142,15 @@ final class AppModel {
         self.persistSettings = persisting && !inUnitTests && testArgs == nil
         self.bypassTailnetForTesting = !persisting || inUnitTests || testArgs != nil
         #if os(iOS)
-        PhoneUseTask.shared.register()   // the system wants launch handlers in place before launch is over
+        if !inUnitTests {
+            BackgroundKeepAlive.shared.onBegan = { [weak self] in
+                guard let self, self.isConfigured else { return }
+                self.link.ensureConnected()
+            }
+            BackgroundKeepAlive.shared.onExpired = { [weak self] in
+                self?.keepAliveExpired()
+            }
+        }
         IOSPowerPolicy.shared.registerMemoryTrim {
             MarkdownView.trimCaches()
             IOSMarkdownText.trimCaches()

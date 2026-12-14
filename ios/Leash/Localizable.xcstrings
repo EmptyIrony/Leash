@@ -1564,12 +1564,72 @@
         }
       }
     },
+    "Background" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后台运行"
+          }
+        }
+      }
+    },
     "Background Task" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "后台任务"
+            "value" : "连续后台任务"
+          }
+        }
+      }
+    },
+    "Keeps Leash running in the background while an agent is working, showing progress in the system Live Activity." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Agent 运行期间通过系统连续后台任务保持连接，并在灵动岛与实时活动中展示进度。"
+          }
+        }
+      }
+    },
+    "%lld tasks running" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个任务运行中"
+          }
+        }
+      }
+    },
+    "%@ is working" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 正在处理"
+          }
+        }
+      }
+    },
+    "Phone Use · %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操控手机 · %@"
+          }
+        }
+      }
+    },
+    "Working in background" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在后台运行"
           }
         }
       }
@@ -3411,16 +3471,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主机名或 IP"
-          }
-        }
-      }
-    },
-    "How Leash keeps running behind the app the agent operates, for as long as a Phone Use turn runs. Background Task shows the turn in a Live Activity of the system. Silent Audio can be stopped by a call or Siri. Location asks for permission and shows the location indicator; your position is never read." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "操控手机的回合进行期间，Leash 在 agent 操作的 App 后面保持运行的方式。“后台任务”会把这个回合显示在系统的实时活动里。“静音音频”可能被来电或 Siri 打断。“定位”需要授权并会显示定位指示，但不会读取你的位置。"
           }
         }
       }

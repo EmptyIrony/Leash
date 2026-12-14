@@ -45,18 +45,23 @@ extension AppModel {
     // MARK: scene
 
     func scenePhaseChanged(_ phase: ScenePhase) {
+        let prev = lastScenePhase
+        lastScenePhase = phase
         sceneActive = phase == .active
         link.visible = phase != .background
         switch phase {
         case .active:
             foreground()
             notifier.refresh()
-            // a Phone Use turn gets what only the foreground can start: its background task, location updates
-            syncKeepRunning()
+            syncKeepRunning(trigger: .stateUpdate)
             // back to the chat it finished in: that counts as opening it
             if let sid = visibleSessionId {
                 // a tap that brought the app forward to another conversation hasn't shown this one
                 if openRequest == nil { markSeen(sid) }
+            }
+        case .inactive:
+            if prev == .active {
+                syncKeepRunning(trigger: .backgrounding)
             }
         case .background:
             // Built-in Tailscale: with nothing keeping Leash running, backgroundWork closes the socket and stops the
@@ -68,16 +73,16 @@ extension AppModel {
 
     // MARK: background work
 
-    /// Leash has a reason to be on the network: on screen, kept running by the Live Activity, or doing work it was
-    /// woken for. Built-in Tailscale runs only then (a node left running in a suspended app comes back stale).
+    /// Leash has a reason to be on the network: on screen, kept running by the continued background task, or doing
+    /// work it was woken for. Built-in Tailscale runs only then (a node left running in a suspended app comes back stale).
     var connectionWanted: Bool {
         UIApplication.shared.applicationState != .background || keepRunningWanted || backgroundJobs > 0
     }
 
-    /// Something was asked to keep Leash running in the background (syncKeepRunning)…
-    private var keepRunningWanted: Bool { backgroundAudio.isOn || PhoneUseTask.shared.isOn || BackgroundLocation.shared.isOn }
-    /// …and something does.
-    private var keptRunning: Bool { backgroundAudio.isPlaying || PhoneUseTask.shared.isRunning || BackgroundLocation.shared.isRunning }
+    /// A continued background task was submitted or is running (syncKeepRunning)…
+    private var keepRunningWanted: Bool { BackgroundKeepAlive.shared.isActiveOrPending }
+    /// …and is actively running right now.
+    private var keptRunning: Bool { BackgroundKeepAlive.shared.isRunning }
     #endif
 
     /// Connected and `ready` (pending requests and running turns are then current), within `timeout`.
@@ -96,18 +101,21 @@ extension AppModel {
     }
 
     #if os(iOS)
+    private func beginRemoteBackgroundTaskIfNeeded() {
+        guard remoteBackgroundTask == .invalid else { return }
+        remoteBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "leash.remote") {
+            MainActor.assumeIsolated {
+                UIApplication.shared.endBackgroundTask(remoteBackgroundTask)
+                remoteBackgroundTask = .invalid
+            }
+        }
+    }
+
     /// Run work the system woke us for. A background task (the system's finish-what-you-started allowance, not a
     /// keep-alive) covers it; afterwards, if no scene is on screen and nothing keeps us running, the socket is closed.
     func backgroundWork<T>(_ body: () async -> T) async -> T {
         backgroundJobs += 1
-        if remoteBackgroundTask == .invalid {
-            remoteBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "leash.remote") {
-                MainActor.assumeIsolated {
-                    UIApplication.shared.endBackgroundTask(remoteBackgroundTask)
-                    remoteBackgroundTask = .invalid
-                }
-            }
-        }
+        beginRemoteBackgroundTaskIfNeeded()
         let result = await body()
         backgroundJobs -= 1
         if backgroundJobs == 0 {
@@ -127,19 +135,54 @@ extension AppModel {
         return result
     }
 
-    /// Keep running in the background through a turn whose agent may operate this iPhone (Phone Use): Leash is then
-    /// behind the app the agent works in, and a suspended Leash relays nothing. Such a turn has three ways of running
-    /// on, each with its switch in Settings (PhoneUseKeepAlive.swift). When all of it stops with Leash in the
-    /// background, let the final update land under a background task, then close the socket before iOS suspends us.
-    func syncKeepRunning() {
-        let phoneTurn = PhoneUse.isSetUp && !running.isDisjoint(with: phoneUseSessions)
-        let was = keepRunningWanted
-        backgroundAudio.set(phoneTurn && PhoneUse.keepsWithAudio)
-        PhoneUseTask.shared.set(phoneTurn && PhoneUse.keepsWithTask)
-        BackgroundLocation.shared.set(phoneTurn && PhoneUse.keepsWithLocation)
-        guard was && !keepRunningWanted, backgroundJobs == 0, UIApplication.shared.applicationState == .background else { return }
-        Task { await backgroundWork {} }
+    /// Unified background keep-alive via `BGContinuedProcessingTask`.
+    /// Starts when a prompt is sent on iPhone or when leaving active foreground while any turn is running, updates the
+    /// Live Activity title/subtitle as state changes, and finishes cleanly once all running turns end.
+    func syncKeepRunning(trigger: KeepAliveTrigger = .stateUpdate) {
+        let hasRunning = !running.isEmpty
+        let wasActive = keepRunningWanted
+        let willFinishInBackground = wasActive && (!hasRunning || !BackgroundKeepAlive.isEnabled)
+            && backgroundJobs == 0 && UIApplication.shared.applicationState == .background
+        if willFinishInBackground {
+            // Claim the short finish-what-you-started allowance before completing the continued task so
+            // `bridge/noticed` and clean socket/tailnet shutdown can finish before suspension.
+            beginRemoteBackgroundTaskIfNeeded()
+        }
+        BackgroundKeepAlive.shared.apply(
+            hasRunningTurns: hasRunning,
+            trigger: trigger,
+            copy: keepAliveCopy()
+        )
+        if willFinishInBackground {
+            Task { await backgroundWork {} }
+        }
     }
+
+    /// Called by `BackgroundKeepAlive` immediately before completing an expired/cancelled task.
+    func keepAliveExpired() {
+        guard backgroundJobs == 0, UIApplication.shared.applicationState == .background, !keptRunning else { return }
+        link.disconnect()
+        tailnet.stop()
+    }
+
+    private func keepAliveCopy() -> BackgroundKeepAliveCopy {
+        let count = running.count
+        let singleSid = count == 1 ? running.first : nil
+        let singleTitle = singleSid.flatMap { conversationTitle($0) }
+        let singleAgentId = singleSid.flatMap { sid in
+            existingStore(sid)?.agent ?? sessions.first(where: { $0.id == sid })?.agent
+        }
+        let label = singleAgentId.map { agentLabel($0) }
+        let isPhoneUse = singleSid.map { phoneUseSessions.contains($0) } ?? false
+        return BackgroundKeepAliveCopy.make(
+            runningCount: count,
+            singleTitle: singleTitle,
+            agentLabel: label,
+            isPhoneUse: isPhoneUse
+        )
+    }
+    #else
+    func syncKeepRunning(trigger: KeepAliveTrigger = .stateUpdate) {}
     #endif
 
     /// Answer a permission request and wait for the bridge to confirm it.

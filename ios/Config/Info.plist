@@ -15,16 +15,12 @@
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>
-		<string>audio</string>
-		<string>location</string>
 		<string>processing</string>
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>$(PRODUCT_BUNDLE_IDENTIFIER).phoneuse</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).keepalive.*</string>
 	</array>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Keeps Leash running in the background while an agent operates this iPhone. Your location is never read.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Leash uses your microphone for live voice-to-text input in the composer.</string>
 	<key>NSAppTransportSecurity</key>

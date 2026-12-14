@@ -190,7 +190,7 @@ extension AppModel {
             s.setCommands(r["availableCommands"])
             s.autoApprove = r["autoApprove"]?.bool ?? false
             notePhoneUse(s.sessionId, r["phoneUse"]?.bool ?? false)
-            if phoneUseSessions.contains(s.sessionId) { phoneUseChanged() }
+            syncKeepRunning()
             s.queued = QueuedMessage.list(r["queue"])
             for p in r["pending"]?.array ?? [] { addPending(p, notify: false) }
             s.attached = true
