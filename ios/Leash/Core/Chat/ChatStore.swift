@@ -80,6 +80,8 @@ final class ChatStore {
     /// Checklists open by default while their turn is live and collapse when it finishes; per-turn toggles override each state.
     var collapsedLiveChecklists: Set<UUID> = []
     var expandedDoneChecklists: Set<UUID> = []
+    /// Top ActivityRow header checklist peek while a live turn's timeline already shows inline checklist snapshots.
+    var expandedLiveHeaderChecklists: Set<UUID> = []
 
     func isChecklistExpanded(groupID: UUID, live: Bool) -> Bool {
         live ? !collapsedLiveChecklists.contains(groupID) : expandedDoneChecklists.contains(groupID)
@@ -92,6 +94,14 @@ final class ChatStore {
             if !expandedDoneChecklists.insert(groupID).inserted { expandedDoneChecklists.remove(groupID) }
         }
     }
+
+    func isLiveHeaderChecklistExpanded(groupID: UUID) -> Bool {
+        expandedLiveHeaderChecklists.contains(groupID)
+    }
+
+    func toggleLiveHeaderChecklist(groupID: UUID) {
+        if !expandedLiveHeaderChecklists.insert(groupID).inserted { expandedLiveHeaderChecklists.remove(groupID) }
+    }
     @ObservationIgnored let liveGroupID = UUID()
     @ObservationIgnored var epoch: String?
     @ObservationIgnored var attaching = false
@@ -101,6 +111,8 @@ final class ChatStore {
     @ObservationIgnored var lastSeq = 0
     @ObservationIgnored var toolIndex: [String: ToolItem] = [:]
     @ObservationIgnored var planItem: PlanItem?
+    @ObservationIgnored var markdownPlanItem: PlanItem?
+    @ObservationIgnored var turnPlanItems: [PlanItem] = []
     /// Every subagent of this conversation by child session id, nested ones included (observed: a pushed
     /// subagent view finds its item again after a reattach rebuilt the transcript).
     var subIndex: [String: SubagentItem] = [:]
@@ -196,7 +208,12 @@ final class ChatStore {
                 group!.steps.append(e)
             case .plan(let p):
                 if group == nil { group = ActivityGroup(id: p.id.derived(1)) }
-                group!.planEntries = p.entries
+                if !p.entries.isEmpty {
+                    group!.planEntries = p.entries
+                    group!.steps.append(e)
+                } else if p.markdown == nil {
+                    group!.planEntries = []
+                }
                 if p.markdown != nil { out.append(.planDoc(p)) }
             case .stats(let s):
                 let st = s
@@ -223,43 +240,73 @@ final class ChatStore {
         return out
     }
 
-    /// A live turn reads as it happens: the header, then thoughts and interim agent messages in full with each run
-    /// of tools/subagents between them folded to one expandable segment line. It stays unfolded across interim
-    /// summaries while the turn is running, and folds back into the finished activity header once the turn ends.
+    /// A live turn reads as it happens: the header, then thoughts, interim agent messages, and refreshed plan
+    /// checklists in full with each run of tools/subagents between them folded to one expandable segment line.
+    /// It stays unfolded across interim summaries while the turn is running, and folds back into the finished
+    /// activity header once the turn ends.
     private func liveTimeline(_ g: ActivityGroup) -> [DisplayItem] {
         var items: [DisplayItem] = [.activity(g)]
         var run: [ChatEntry] = []
+        var lastChecklistIndex: Int?
+        var lastChecklistSteps: [ChecklistStep]?
+        var visibleSinceLastChecklist = false
+
         func flushRun(last: Bool) {
             guard let first = run.first else { return }
-            let active = last && !g.answerFollows
             let listed = !StepRowModel.build(run).isEmpty
-            // a run with nothing to list (only the steps tool) shows only while it is the current live one
-            guard active || listed else { run = []; return }
-            let busy: Bool = {
-                switch run.last {
-                case .tool(let t)?: return t.status == "in_progress" || t.status == "pending" || t.status.isEmpty
-                case .subagent(let s)?: return s.isRunning
+            let busy: Bool = run.contains {
+                switch $0 {
+                case .tool(let t): return !t.isStepsTool && (t.status == "in_progress" || t.status == "pending" || t.status.isEmpty)
+                case .subagent(let s): return s.isRunning
                 default: return false
                 }
-            }()
+            }
+            let active = (last || busy) && !g.answerFollows
+            // a run with nothing to list (only the steps tool) shows only while it is the current live one
+            guard active || listed else { run = []; return }
             let seg = StepSegment(id: first.id.derived(2), steps: run)
             let liveAction = ActivityGroup(id: seg.id, steps: run, planEntries: g.planEntries).liveAction
             items.append(.segment(StepSegment(id: seg.id, steps: run, liveLine: active ? (busy || !listed ? liveAction : seg.summary) : nil)))
+            visibleSinceLastChecklist = true
             run = []
         }
+
         for s in g.steps {
             if case .message(let m) = s {
                 if m.role == .agent {
                     if m.hasVisibleContent {
                         flushRun(last: false)
                         items.append(.answer(m))
+                        visibleSinceLastChecklist = true
                     }
                 } else if m.role == .thought {
                     if m.hasVisibleContent {
                         flushRun(last: false)
                         items.append(.thought(m))
+                        visibleSinceLastChecklist = true
                     }
                 }
+            } else if let steps = ActivityGroup.checklistSteps(from: s) {
+                if steps == lastChecklistSteps {
+                    continue
+                }
+                flushRun(last: false)
+                if !visibleSinceLastChecklist, let prevIdx = lastChecklistIndex, case .checklist(let prev) = items[prevIdx] {
+                    items[prevIdx] = .checklist(LiveChecklist(id: prev.id, steps: steps, isLatest: true))
+                } else {
+                    if let prevIdx = lastChecklistIndex, case .checklist(var prev) = items[prevIdx] {
+                        prev.isLatest = false
+                        items[prevIdx] = .checklist(prev)
+                    }
+                    lastChecklistIndex = items.count
+                    items.append(.checklist(LiveChecklist(id: s.id.derived(8), steps: steps, isLatest: true)))
+                }
+                lastChecklistSteps = steps
+                visibleSinceLastChecklist = false
+            } else if case .tool(let t) = s, t.isStepsTool {
+                continue
+            } else if case .plan = s {
+                continue
             } else {
                 run.append(s)
             }

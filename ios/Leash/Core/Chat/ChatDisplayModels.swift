@@ -26,8 +26,24 @@ struct ActivityGroup: Identifiable {
     }
 
     var checklist: [ChecklistStep] {
-        if let t = tools.last(where: { $0.isStepsTool }) { let c = t.checklist; if !c.isEmpty { return c } }
+        for s in steps.reversed() {
+            if let c = Self.checklistSteps(from: s), !c.isEmpty { return c }
+        }
         return planEntries.enumerated().map { ChecklistStep(index: $0.offset, title: $0.element.content, status: ChecklistStep.normalize($0.element.status)) }
+    }
+
+    static func checklistSteps(from entry: ChatEntry) -> [ChecklistStep]? {
+        switch entry {
+        case .tool(let t) where t.isStepsTool:
+            let c = t.checklist
+            return c.isEmpty ? nil : c
+        case .plan(let p) where !p.entries.isEmpty:
+            return p.entries.enumerated().map {
+                ChecklistStep(index: $0.offset, title: $0.element.content, status: ChecklistStep.normalize($0.element.status))
+            }
+        default:
+            return nil
+        }
     }
 
     /// Hide stale unfinished plans on past turns (e.g. a 0/6 plan left behind after steering mid-turn or stopping).
@@ -57,7 +73,7 @@ struct ActivityGroup: Identifiable {
         if edited > 0 { clauses.append(edited == 1 ? String(localized: "edited 1 file") : String(localized: "edited \(edited) files")) }
         if browsed > 0 { clauses.append(browsed == 1 ? String(localized: "browsed 1 page") : String(localized: "browsed \(browsed) pages")) }
         if other > 0 { clauses.append(other == 1 ? String(localized: "used 1 tool") : String(localized: "used \(other) tools")) }
-        if clauses.isEmpty { return steps.isEmpty ? "" : String(localized: "Thought it through") }
+        if clauses.isEmpty { return hasVisibleSteps ? String(localized: "Thought it through") : "" }
         let sep = String(localized: "summary.separator", defaultValue: ", ")
         let more = clauses.count - 3
         let shown = clauses.prefix(3).joined(separator: sep) + (more > 0 ? String(localized: " +\(more) more") : "")
@@ -187,10 +203,18 @@ extension UUID {
     }
 }
 
+/// A point-in-time plan/checklist snapshot emitted inline during a live turn whenever the agent creates or refreshes its plan.
+struct LiveChecklist: Identifiable, Equatable {
+    let id: UUID
+    var steps: [ChecklistStep]
+    var isLatest: Bool
+}
+
 enum DisplayItem: Identifiable {
     case user(MessageItem)
     case activity(ActivityGroup)
     case segment(StepSegment)
+    case checklist(LiveChecklist)
     case thought(MessageItem)
     case answer(MessageItem)
     case stats(TurnStats)
@@ -202,6 +226,7 @@ enum DisplayItem: Identifiable {
         case .user(let m), .thought(let m), .answer(let m): return m.id
         case .activity(let g): return g.id
         case .segment(let s): return s.id
+        case .checklist(let c): return c.id
         case .stats(let s): return s.id
         case .notice(let n): return n.id
         case .planDoc(let p): return p.id

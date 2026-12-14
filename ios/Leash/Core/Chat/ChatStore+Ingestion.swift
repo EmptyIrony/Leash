@@ -6,7 +6,7 @@ extension ChatStore {
         cancelThoughtIdleTranslation()
         entries = []
         toolIndex = [:]
-        planItem = nil
+        resetTurnPlans()
         subIndex = [:]
         for e in events { apply(e["update"] ?? .null) }
         if pendingEcho != nil { withoutAnimation { pendingEcho = nil } }
@@ -294,7 +294,7 @@ extension ChatStore {
             // The bridge records its own echo of every prompt as synthetic (hub.mjs #echo); only "!" shell entries
             // (synthetic + shell) are not the user's message.
             let shell = u["_meta"]?["leash"]?["shell"]?.bool == true
-            if !shell { planItem = nil }
+            if !shell { resetTurnPlans() }
             appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: synthetic, echo: !shell, live: live)
             return false
         case "agent_message_chunk":
@@ -316,20 +316,22 @@ extension ChatStore {
             }
             return true
         case "plan":
-            let p = planItem ?? newPlan()
-            p.entries = (u["entries"]?.array ?? []).map { PlanEntry(content: $0["content"]?.string ?? "", status: $0["status"]?.string ?? "pending", priority: $0["priority"]?.string ?? "medium") }
-            return true
+            return applyPlanEntries(u["entries"]?.array ?? [])
         case "plan_update":
-            let p = planItem ?? newPlan()
             let plan = u["plan"]
             if plan?["type"]?.string == "markdown" {
+                let p = markdownPlanItem ?? planItem ?? newPlan()
+                markdownPlanItem = p
                 p.markdown = plan?["content"]?.string; p.path = plan?["path"]?.string
-            } else {
-                p.entries = (plan?["entries"]?.array ?? []).map { PlanEntry(content: $0["content"]?.string ?? "", status: $0["status"]?.string ?? "pending", priority: $0["priority"]?.string ?? "medium") }
+                return true
             }
-            return true
+            return applyPlanEntries(plan?["entries"]?.array ?? [])
         case "plan_removed":
-            if let p = planItem { entries.removeAll { if case .plan(let x) = $0 { return x === p }; return false }; planItem = nil }
+            if !turnPlanItems.isEmpty {
+                let removed = turnPlanItems
+                entries.removeAll { if case .plan(let x) = $0 { return removed.contains { $0 === x } }; return false }
+                resetTurnPlans()
+            }
             return true
         case "config_option_update":
             setConfigOptions(u["configOptions"])
@@ -347,7 +349,7 @@ extension ChatStore {
             if let used = u["used"]?.int, let size = u["size"]?.int { usage = (used, size) }
             return false
         case "leash_turn_stats":
-            planItem = nil
+            resetTurnPlans()
             entries.append(.stats(TurnStats(u)))
             return true
         case "leash_auto_approved":
@@ -447,9 +449,34 @@ extension ChatStore {
         }
     }
 
+    private func resetTurnPlans() {
+        planItem = nil
+        markdownPlanItem = nil
+        turnPlanItems = []
+    }
+
+    private func applyPlanEntries(_ raw: [JSON]) -> Bool {
+        let parsed = raw.map { PlanEntry(content: $0["content"]?.string ?? "", status: $0["status"]?.string ?? "pending", priority: $0["priority"]?.string ?? "medium") }
+        guard !parsed.isEmpty else {
+            guard !turnPlanItems.isEmpty else { return false }
+            for p in turnPlanItems { p.entries = [] }
+            return true
+        }
+        let nextSteps = parsed.enumerated().map { ChecklistStep(index: $0.offset, title: $0.element.content, status: ChecklistStep.normalize($0.element.status)) }
+        if let cur = planItem {
+            let curSteps = cur.entries.enumerated().map { ChecklistStep(index: $0.offset, title: $0.element.content, status: ChecklistStep.normalize($0.element.status)) }
+            if curSteps == nextSteps { return false }
+            if case .plan(let lastPlan)? = entries.last, lastPlan === cur { cur.entries = parsed; return true }
+        }
+        let fresh = newPlan()
+        fresh.entries = parsed
+        return true
+    }
+
     private func newPlan() -> PlanItem {
         let p = PlanItem()
         planItem = p
+        turnPlanItems.append(p)
         entries.append(.plan(p))
         return p
     }

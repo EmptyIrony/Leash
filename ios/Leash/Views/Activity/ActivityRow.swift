@@ -34,7 +34,14 @@ struct ActivityRow: View {
     private var hasExpandableSteps: Bool { !group.visibleTools.isEmpty || !group.subagents.isEmpty }
     private var canExpand: Bool { !group.live || hasExpandableSteps || expanded }
     private var isPureThinking: Bool { group.live && !blocked && !hasSteps && !group.answerFollows }
-    private var showChecklist: Bool { store.isChecklistExpanded(groupID: group.id, live: group.live) }
+    /// While a live turn's timeline is unfolded, checklists render inline at each plan refresh instead of
+    /// duplicating under the top header (tapping the top pill still lets the user peek there if scrolled up).
+    private var hasInlineLiveChecklist: Bool { group.live && !expanded }
+    private var showChecklist: Bool {
+        hasInlineLiveChecklist
+            ? store.isLiveHeaderChecklistExpanded(groupID: group.id)
+            : store.isChecklistExpanded(groupID: group.id, live: group.live)
+    }
     /// Finished turns show their summary sub-line on iOS; live turns carry their primary status inside the Orbit pill.
     private var showsSubLine: Bool { !group.live }
 
@@ -255,7 +262,13 @@ struct ActivityRow: View {
     private func checklistButton(_ checklist: [ChecklistStep], completedCount: Int) -> some View {
         Button {
             Haptics.selection()
-            withAnimation(Motion.disclose) { store.toggleChecklist(groupID: group.id, live: group.live) }
+            withAnimation(Motion.disclose) {
+                if hasInlineLiveChecklist {
+                    store.toggleLiveHeaderChecklist(groupID: group.id)
+                } else {
+                    store.toggleChecklist(groupID: group.id, live: group.live)
+                }
+            }
         } label: {
             HStack(spacing: 5) {
                 RingGauge(fraction: Double(completedCount) / Double(max(1, checklist.count)), size: 13, lineWidth: 1.8, tint: group.live ? Theme.accent : Theme.textTertiary)

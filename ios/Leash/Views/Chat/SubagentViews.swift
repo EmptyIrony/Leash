@@ -255,7 +255,7 @@ private struct SubagentTranscript: View {
             NoticeView(item: n)
         case .planDoc(let p):
             PlanCard(item: p)
-        case .stats, .segment, .changes:
+        case .stats, .segment, .changes, .checklist:
             EmptyView()
         }
     }

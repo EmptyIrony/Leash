@@ -26,6 +26,7 @@ final class ConversationInvariantsTests: XCTestCase {
         case .user(let m): return "user:\(m.text)"
         case .activity(let g): return "activity:live=\(g.live):ans=\(g.answerFollows):steps=\(g.steps.count):plan=\(g.planEntries.count)"
         case .segment(let s): return "segment:steps=\(s.steps.count):live=\(s.liveLine != nil)"
+        case .checklist(let c): return "checklist:steps=\(c.steps.count):latest=\(c.isLatest)"
         case .thought(let m): return "thought:\(m.text)"
         case .answer(let m): return "answer:\(m.text)"
         case .stats: return "stats"

@@ -175,6 +175,8 @@ extension ChatView {
                         openFile: { openMacOrSheetFile($0) })
         case .segment(let s):
             SegmentRow(segment: s, store: store, blocked: s.liveLine != nil && !permissionRequests.isEmpty, openFile: { openMacOrSheetFile($0) })
+        case .checklist(let c):
+            LiveChecklistRow(item: c, store: store)
         case .thought(let m):
             let streaming: Bool = {
                 guard store.running, !store.loading, store.pendingEcho == nil, case .message(let last)? = store.entries.last else { return false }

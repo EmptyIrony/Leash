@@ -363,10 +363,12 @@ struct ChecklistView: View {
                         .foregroundStyle(s.status == "in_progress" ? Theme.accent : Theme.textTertiary)
                     #if os(macOS)
                     Text(s.title).font(Theme.MacFont.stepTitle)
+                        .fontWeight(s.status == "in_progress" ? .medium : .regular)
                         .foregroundStyle(s.status == "completed" ? Theme.textTertiary : Theme.textPrimary)
                         .strikethrough(s.status == "completed", color: Theme.textTertiary)
                     #else
                     Text(s.title).font(.footnote)
+                        .fontWeight(s.status == "in_progress" ? .medium : .regular)
                         .foregroundStyle(s.status == "completed" ? Theme.textTertiary : Theme.textPrimary)
                         .strikethrough(s.status == "completed", color: Theme.textTertiary)
                     #endif

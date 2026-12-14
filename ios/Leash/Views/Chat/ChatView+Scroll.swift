@@ -372,15 +372,24 @@ extension ChatView {
 
     var bottomTargetID: TranscriptRow.ID? { transcriptRows().last?.id }
 
-    /// Live ActivityRow header IDs that can change chevron/checklist state when new steps append below them.
+    /// Live ActivityRow header and inline checklist row IDs that can change chevron/progress/latest state when new steps append below them.
     static func liveActiveRowIDs(in rows: [TranscriptRow], running: Bool) -> Set<AnyHashable> {
         guard running else { return [] }
+        var active: Set<AnyHashable> = []
         for row in rows.reversed() {
-            if case .item(.activity(let g), _) = row, g.live {
-                return [AnyHashable(row.id)]
+            if case .item(let item, _) = row {
+                switch item {
+                case .activity(let g) where g.live:
+                    active.insert(AnyHashable(row.id))
+                    return active
+                case .checklist:
+                    active.insert(AnyHashable(row.id))
+                default:
+                    break
+                }
             }
         }
-        return []
+        return active
     }
 
     func positionAtBottom() {
