@@ -12,7 +12,7 @@ final class LeashSmokeUITests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         guard let host = env["LEASH_FAKE_BRIDGE_HOST"], !host.isEmpty,
               let port = env["LEASH_FAKE_BRIDGE_PORT"], !port.isEmpty else {
-            throw XCTSkip("Set LEASH_FAKE_BRIDGE_HOST and LEASH_FAKE_BRIDGE_PORT (run via ./tools/run-apple-tests.sh --iphone)")
+            throw XCTSkip("Set LEASH_FAKE_BRIDGE_HOST and LEASH_FAKE_BRIDGE_PORT to run the physical iPhone smoke test")
         }
         let token = env["LEASH_FAKE_BRIDGE_TOKEN"] ?? "leash-test-token"
 
@@ -27,7 +27,8 @@ final class LeashSmokeUITests: XCTestCase {
             return false
         }
 
-        let app = XCUIApplication()
+        let bundleId = env["LEASH_TARGET_BUNDLE_ID"] ?? "dev.leash.personal"
+        let app = XCUIApplication(bundleIdentifier: bundleId)
         app.launchArguments = [
             "-leash-test-host", host,
             "-leash-test-port", port,

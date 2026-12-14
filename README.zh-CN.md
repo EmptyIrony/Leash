@@ -21,7 +21,7 @@ Android (Compose)    ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 | `android/` | Gradle 工程（Kotlin、Jetpack Compose，minSdk 29）：主 App 与 `:tailnet` Go 模块；详见 `PLAN.md`、`DESIGN.md` |
 | `tailnet/` | Go 模块（`tsnet`）：通过 `gomobile` 编译为 AAR / xcframework 供双端内置 Tailscale 使用；详见 `tailnet/README.md` |
 | `design/` | App 图标 SVG 源文件（`tools/make-icon.mjs` 负责渲染进 iOS 与 Mac 的图标资源） |
-| `tools/` | 开发者辅助工具：`embed-preview.mjs`（小组件预览）、`make-icon.mjs` 与 `install-leash-ios.command`（用本地描述文件签名并安装 Release 版 iOS App） |
+| `tools/` | 开发者辅助工具：`embed-preview.mjs`（小组件预览）与 `make-icon.mjs` |
 
 ---
 
@@ -129,7 +129,7 @@ leash-bridge bark off                          # 关闭推送
 
 ### iPhone（`ios/`，scheme `Leash`）
 
-* 单 target iOS App：使用 Xcode 打开 `ios/Leash.xcodeproj`，为 `Leash` 选择签名团队（个人免费账号即可，`LEASH_BUNDLE_ID` 控制 Bundle ID）后真机运行；也可以使用 `tools/install-leash-ios.command` 配合已 git 忽略的 `tools/install-leash-ios.local.env`，以本地描述文件签名并安装 Release 包。
+* 单 target iOS App：使用 Xcode 打开 `ios/Leash.xcodeproj`，为 `Leash` 选择签名团队（个人免费账号即可，`LEASH_BUNDLE_ID` 控制 Bundle ID）后真机运行。
 * 通知按钮可在 App 外直接响应审批请求；后台保活仅在操控手机（Phone Use）回合期间运行。
 
 ### Mac（`ios/`，scheme `LeashMac`）

@@ -11,7 +11,7 @@ final class FakeBridgeReplayTests: XCTestCase {
     private func connectModel() async throws -> AppModel {
         let env = ProcessInfo.processInfo.environment
         guard let portStr = env["LEASH_FAKE_BRIDGE_PORT"], let port = Int(portStr), port > 0 else {
-            throw XCTSkip("Set LEASH_FAKE_BRIDGE_PORT (run via ./tools/run-apple-tests.sh) to execute WebSocket replay tests")
+            throw XCTSkip("Set LEASH_FAKE_BRIDGE_PORT (start ios/Tests/FakeBridge/fake-bridge.mjs) to execute WebSocket replay tests")
         }
         let host = env["LEASH_FAKE_BRIDGE_HOST"] ?? "127.0.0.1"
         let token = env["LEASH_FAKE_BRIDGE_TOKEN"] ?? "leash-test-token"

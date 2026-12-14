@@ -19,8 +19,10 @@ Thumbs.db
 .env
 .env.local
 *.log
-# Device install values for tools/install-leash-ios.command (signing identity, profile, device)
+# Local iOS install & Apple test runner scripts (personal signing/device workflow)
 tools/*.local.env
+tools/install-leash-ios.command
+tools/run-apple-tests.sh
 
 # Node / JS
 node_modules/

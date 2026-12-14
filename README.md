@@ -21,7 +21,7 @@ Android (Compose)   ─┘   (system Tailscale app or built-in tsnet)
 | `android/` | Gradle project (Kotlin, Jetpack Compose, minSdk 29): main app + `:tailnet` Go module; see `PLAN.md`, `DESIGN.md` |
 | `tailnet/` | Go module (`tsnet`) compiled via `gomobile` into an AAR / xcframework for built-in Tailscale; see `tailnet/README.md` |
 | `design/` | App icon SVG sources (`tools/make-icon.mjs` renders them into the iOS and Mac icon assets) |
-| `tools/` | Developer utilities: `embed-preview.mjs` (widget preview), `make-icon.mjs`, and `install-leash-ios.command` (build, re-sign with a local profile, and install Release iOS build) |
+| `tools/` | Developer utilities: `embed-preview.mjs` (widget preview) and `make-icon.mjs` |
 
 ---
 
@@ -129,7 +129,7 @@ All clients support English and Simplified Chinese (`zh-Hans`), live session lis
 
 ### iPhone (`ios/`, scheme `Leash`)
 
-* Single-target iOS app: open `ios/Leash.xcodeproj`, select your signing team for `Leash` (free personal team works; `LEASH_BUNDLE_ID` controls the bundle ID), and run on device—or use `tools/install-leash-ios.command` with a git-ignored `tools/install-leash-ios.local.env` to build, sign with a local provisioning profile, and install a Release build.
+* Single-target iOS app: open `ios/Leash.xcodeproj`, select your signing team for `Leash` (free personal team works; `LEASH_BUNDLE_ID` controls the bundle ID), and run on device.
 * Notification actions answer approval requests from outside the app; background keep-alive runs only during a Phone Use turn.
 
 ### Mac (`ios/`, scheme `LeashMac`)
