@@ -99,10 +99,7 @@ struct MacLiveTelemetryPill: View {
             }
 
             dot
-            Text(verbatim: LiveTelemetryFormat.elapsed(snap.elapsedSeconds))
-                .foregroundStyle(Theme.textTertiary)
-                .contentTransition(.numericText())
-                .fixedSize()
+            LiveElapsedText(startedAt: store.turnStartedAt, fallbackSeconds: snap.elapsedSeconds)
         }
         .font(.system(size: 11.5).monospacedDigit())
         .lineLimit(1)

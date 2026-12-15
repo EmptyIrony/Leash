@@ -54,6 +54,32 @@ struct LiveTelemetryDot: View {
     }
 }
 
+/// Silky 10Hz local stopwatch anchored to `startedAt` so tenths of a second (`8.1s → 8.2s → 8.3s`)
+/// never skip frames while leaving `tok/s` and waveform updates at a calm 4Hz.
+struct LiveElapsedText: View {
+    let startedAt: Date?
+    var fallbackSeconds: Double = 0
+    #if os(iOS)
+    private var interval: TimeInterval { IOSPowerPolicy.shared.isActive ? 0.1 : 1.0 }
+    #else
+    private var interval: TimeInterval { 0.1 }
+    #endif
+
+    var body: some View {
+        if let start = startedAt {
+            TimelineView(.periodic(from: start, by: interval)) { ctx in
+                Text(verbatim: LiveTelemetryFormat.elapsed(max(0, ctx.date.timeIntervalSince(start))))
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize()
+            }
+        } else {
+            Text(verbatim: LiveTelemetryFormat.elapsed(fallbackSeconds))
+                .foregroundStyle(Theme.textTertiary)
+                .fixedSize()
+        }
+    }
+}
+
 /// Shared concise formatting helpers for Mac toolbar & iOS floating HUD pills.
 enum LiveTelemetryFormat {
     static func speed(_ tps: Double) -> String {

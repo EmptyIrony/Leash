@@ -85,10 +85,7 @@ struct IOSLiveTelemetryPill: View {
 
             Spacer(minLength: 4)
 
-            Text(verbatim: LiveTelemetryFormat.elapsed(snap.elapsedSeconds))
-                .foregroundStyle(Theme.textTertiary)
-                .contentTransition(.numericText())
-                .fixedSize()
+            LiveElapsedText(startedAt: store.turnStartedAt, fallbackSeconds: snap.elapsedSeconds)
 
             chevron
         }
