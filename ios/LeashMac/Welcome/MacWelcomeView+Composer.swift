@@ -327,6 +327,8 @@ extension MacWelcomeView {
                         Text(ModeNames.name(m.value, agent: selectedAgent, fallback: m.name)).tag(m.value)
                     }
                 }
+                .pickerStyle(.inline)
+                .labelsHidden()
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: approveAll ? "bolt.fill" : (current == "plan" ? "list.bullet.clipboard" : "shield"))

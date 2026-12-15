@@ -51,6 +51,10 @@ struct IOSVoiceInPlaceField: View {
         let isLineBreak: Bool
     }
 
+    private static let breakAfterChars: Set<Character> = [
+        "/", "-", "_", ".", "?", "&", "=", ":", ",", ";", "\\", "|", "+", "#", "@", "(", ")", "[", "]", "{", "}"
+    ]
+
     private static func staticChunks(_ text: String) -> [StaticChunk] {
         var out: [StaticChunk] = []
         var buf = ""
@@ -67,13 +71,14 @@ struct IOSVoiceInPlaceField: View {
                 flush()
                 out.append(StaticChunk(id: nextID, text: "\n", isLineBreak: true))
                 nextID += 1
-            } else if ch == " " || ch == "\t" {
+            } else if ch == " " || ch == "\t" || breakAfterChars.contains(ch) {
                 buf.append(ch)
                 flush()
             } else {
                 buf.append(ch)
-                // Keep CJK / emoji runs short enough to wrap naturally without overflowing a narrow phone line
-                if buf.count >= 4, let scalar = ch.unicodeScalars.first, scalar.value > 0x2E7F {
+                // Keep chunks short enough to wrap naturally even for unbroken URLs, paths, or CJK runs
+                let isWide = ch.unicodeScalars.first.map { $0.value > 0x2E7F } ?? false
+                if (isWide && buf.count >= 4) || buf.count >= 12 {
                     flush()
                 }
             }
@@ -100,8 +105,10 @@ struct IOSVoiceInPlaceField: View {
                     Text(voice.isFinalizing ? "正在整理标点…" : (voice.isConnecting ? "正在连接 AI Studio…" : "正在聆听，请说话…"))
                         .font(font)
                         .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 22, alignment: .leading)
             } else {
                 let settledChars = Array(settled)
                 let changedIndices = voice.polishedChangedIndices
@@ -201,13 +208,14 @@ struct IOSVoiceInPlaceField: View {
                                     .id("voiceCaret")
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
                             measuredHeight = newHeight
                         }
                     }
                     .scrollDisabled(!isScrollable)
-                    .frame(height: measuredHeight > 0 ? min(max(measuredHeight, 22), maxHeight) : nil)
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .frame(height: measuredHeight > 0 ? min(max(measuredHeight, 22), maxHeight) : 22)
                     .onChange(of: scrollToken) { _, _ in
                         guard measuredHeight > maxHeight else { return }
                         withAnimation(.easeOut(duration: 0.15)) {
@@ -217,6 +225,9 @@ struct IOSVoiceInPlaceField: View {
                 }
                 .clipped()
             }
+        }
+        .onChange(of: hasAnyText) { _, has in
+            if !has { measuredHeight = 0 }
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -374,6 +385,9 @@ private struct IOSVoiceWrapLayout: Layout {
     private let fallbackLineHeight: CGFloat = 22
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        if let proposedW = proposal.width, proposedW <= 0 {
+            return CGSize(width: 0, height: fallbackLineHeight)
+        }
         let maxW = proposal.width ?? 320
         var x: CGFloat = 0
         var y: CGFloat = 0
@@ -387,8 +401,16 @@ private struct IOSVoiceWrapLayout: Layout {
                 lineH = 0
                 continue
             }
-            let sz = sub.sizeThatFits(.unspecified)
-            if x > 0 && x + sz.width > maxW {
+            var sz = sub.sizeThatFits(.unspecified)
+            if maxW.isFinite && sz.width > maxW {
+                if x > 0 {
+                    y += lineH + lineSpacing
+                    x = 0
+                    lineH = 0
+                }
+                let constrained = sub.sizeThatFits(ProposedViewSize(width: maxW, height: nil))
+                sz = CGSize(width: min(constrained.width, maxW), height: constrained.height)
+            } else if x > 0 && x + sz.width > maxW {
                 y += lineH + lineSpacing
                 x = 0
                 lineH = 0
@@ -397,29 +419,39 @@ private struct IOSVoiceWrapLayout: Layout {
             lineH = max(lineH, sz.height)
             usedW = max(usedW, x)
         }
-        return CGSize(width: usedW, height: y + lineH)
+        let finalW = maxW.isFinite ? min(usedW, maxW) : usedW
+        return CGSize(width: finalW, height: max(y + lineH, fallbackLineHeight))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
+        let maxW = max(bounds.width, 0)
+        var lineX: CGFloat = 0
         var y = bounds.minY
         var lineH: CGFloat = 0
 
         for sub in subviews {
             if sub[IOSVoiceLineBreakKey.self] {
                 y += max(lineH, fallbackLineHeight) + lineSpacing
-                x = bounds.minX
+                lineX = 0
                 lineH = 0
                 continue
             }
-            let sz = sub.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + sz.width > bounds.maxX {
+            var sz = sub.sizeThatFits(.unspecified)
+            if maxW > 0 && sz.width > maxW {
+                if lineX > 0 {
+                    y += lineH + lineSpacing
+                    lineX = 0
+                    lineH = 0
+                }
+                let constrained = sub.sizeThatFits(ProposedViewSize(width: maxW, height: nil))
+                sz = CGSize(width: min(constrained.width, maxW), height: constrained.height)
+            } else if lineX > 0 && lineX + sz.width > maxW {
                 y += lineH + lineSpacing
-                x = bounds.minX
+                lineX = 0
                 lineH = 0
             }
-            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
-            x += sz.width
+            sub.place(at: CGPoint(x: bounds.minX + lineX, y: y), proposal: ProposedViewSize(sz))
+            lineX += sz.width
             lineH = max(lineH, sz.height)
         }
     }

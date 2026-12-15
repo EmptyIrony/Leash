@@ -311,9 +311,10 @@ struct IOSTeamThreadDock: View {
                         )
                         .padding(.top, 8)
                         .padding(.bottom, 4)
-                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 34, alignment: .leading)
                     }
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 IOSVoiceButton(
                     ownerID: voiceOwner,
                     draft: draftBinding,

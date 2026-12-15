@@ -186,6 +186,8 @@ extension ChatView {
                     // Antigravity only: Claude Code's own list already has Bypass permissions
                     if turbo { Label("Turbo · approve all", systemImage: "bolt.fill").tag("turbo") }
                 }
+                .pickerStyle(.inline)
+                .labelsHidden()
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: modeIcon(current)).font(.system(size: 12, weight: .semibold))
