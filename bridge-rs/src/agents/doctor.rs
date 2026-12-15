@@ -1,6 +1,7 @@
 //! "doctor": what this machine can run, as data, then as text.
 
-use super::{agy_data_dir, lock_support, plan_agents, quota_support, Deps};
+use super::{agy_data_dir, lock_support, materialize, plan_agents, quota_support, Deps};
+use crate::config::{local_claude_entry, local_codex_entry};
 use crate::json::Value;
 use crate::platform;
 use crate::rt::{self, Deferred};
@@ -27,18 +28,19 @@ pub fn probe_version(command: &str, args: &[String], d: &Deps) -> Option<String>
     Some(line)
 }
 
-fn node_major(v: &str) -> u32 { v.trim().trim_start_matches('v').split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0) }
-
 /// Everything "doctor" prints, as data.
 pub fn diagnose(cfg: &Value, d: &Deps, o: DiagnoseOpts) -> Result<Value, String> {
     let plan = plan_agents(cfg, d)?;
     let probe = o.probe_version.clone().unwrap_or_else(|| Arc::new(probe_version));
     let mut agents = vec![];
-    let mut needs_node = o.extensions;
+    // an adapter that runs on Bun, also one left out because there is none
+    let js = |def: &Value| def.get("adapter").get("kind").str_or_empty() == "js";
+    let mut needs_bun = o.extensions || plan.absent.iter().any(|a| js(&a.def))
+        || (!plan.explicit && [local_claude_entry(), local_codex_entry()].iter().any(|e| js(&materialize(e, d))));
     for a in &plan.agents {
         let kind = a.def.get("kind").str_or_empty();
         let local = kind == "claude-local" || kind == "codex-local";
-        if local && a.def.get("adapter").get("kind").str_or_empty() == "node" { needs_node = true; }
+        if local && a.def.get("adapter").get("kind").str_or_empty() == "js" { needs_bun = true; }
         let version = if a.ok && local { a.def.get("adapter").get("version").clone() }
             else if a.ok && a.def.get("helper").is_null() { probe(a.command.as_deref().unwrap_or(""), &["--version".to_string()], d).map(Value::from).unwrap_or(Value::Null) }
             else { Value::Null };
@@ -48,15 +50,16 @@ pub fn diagnose(cfg: &Value, d: &Deps, o: DiagnoseOpts) -> Result<Value, String>
             "hint" => a.hint.clone().map(Value::from).unwrap_or(Value::Null), "fallback" => a.source == "default",
             "remote" => a.def.get("helper").truthy() && kind != "claude-local", "note" => note });
     }
-    // Node: only what the adapters, the helper and the user's extensions need
-    let node_version = d.node.as_ref().and_then(|n| probe(n, &["--version".to_string()], d));
-    let node_ok = node_version.as_deref().is_some_and(|v| node_major(v) >= 20);
+    // Bun: the built-in one, or the one this build found ($LEASH_BUN, PATH); the adapters, the helper, extensions and
+    // HTTPS run on it
+    let bun_version = d.bun.as_ref().and_then(|b| if b.builtin { Some(crate::runtime::BUN_VERSION.to_string()).filter(|v| !v.is_empty()) } else { probe(&b.path, &["--version".to_string()], d) });
+    let bun_ok = d.bun.as_ref().is_some_and(|b| b.builtin) || bun_version.is_some();
     let data_dir = agy_data_dir(d);
     let (shell, _, _) = platform::shell_spec("x", d.platform(), &d.env, &*d.find);
     let usable = agents.iter().filter(|a| a.get("ok").truthy()).count();
     let mut problems: Vec<String> = vec![];
-    if needs_node && !node_ok {
-        problems.push(match &node_version { Some(v) => format!("Node {} is too old: install Node 20 or newer (the current LTS)", v.trim_start_matches('v')), None => "Node.js not found: Claude Code, Codex and extensions run on it; install Node 20 or newer (the current LTS)".into() });
+    if needs_bun && !bun_ok {
+        problems.push("No JavaScript runtime: Claude Code, Codex and extensions run on Bun, which release builds carry; this build has none, so install Bun (https://bun.sh) or set LEASH_BUN".into());
     }
     if usable == 0 { problems.push(format!("No agent can run on this machine. {}", agents.first().map(|a| a.get("hint").to_js_string()).filter(|h| h != "null").unwrap_or_default())); }
     for a in &agents { if !a.get("ok").truthy() && !a.get("fallback").truthy() { problems.push(format!("{}: {}", a.get("id").to_js_string(), a.get("hint").to_js_string())); } }
@@ -65,12 +68,13 @@ pub fn diagnose(cfg: &Value, d: &Deps, o: DiagnoseOpts) -> Result<Value, String>
     let support = |s: super::Support| obj! { "ok" => s.ok, "reason" => s.reason.map(Value::from).unwrap_or(Value::Null) };
     let arch = match std::env::consts::ARCH { "x86_64" => "x64", "aarch64" => "arm64", "x86" => "ia32", a => a };
     Ok(obj! {
-        "node" => obj! { "path" => d.node.clone().map(Value::from).unwrap_or(Value::Null), "version" => node_version.clone().map(|v| Value::from(v.trim_start_matches('v'))).unwrap_or(Value::Null), "ok" => node_ok, "needed" => needs_node },
+        "bun" => obj! { "path" => d.bun.as_ref().map(|b| Value::from(b.path.as_str())).unwrap_or(Value::Null), "builtin" => d.bun.as_ref().is_some_and(|b| b.builtin),
+            "version" => bun_version.clone().map(|v| Value::from(v.trim_start_matches('v'))).unwrap_or(Value::Null), "ok" => bun_ok, "needed" => needs_bun },
         "platform" => format!("{} {}", d.os, arch), "configPath" => d.config_path.as_str(), "configExists" => o.config_exists, "explicit" => plan.explicit, "agents" => Value::Array(agents),
         "agyDataDir" => obj! { "path" => data_dir.as_str(), "exists" => (d.exists)(&data_dir) },
         "quota" => support(quota_support(d)), "lock" => support(lock_support(d, &data_dir)), "shell" => obj! { "command" => shell },
         "net" => o.net.unwrap_or(Value::Null), "bark" => o.bark.map(Value::from).unwrap_or(Value::Null), "problems" => problems,
-        "ok" => usable > 0 && (!needs_node || node_ok),
+        "ok" => usable > 0 && (!needs_bun || bun_ok),
     })
 }
 
@@ -78,13 +82,13 @@ pub fn format_diagnosis(r: &Value) -> String {
     let mut l: Vec<String> = vec!["Leash bridge doctor".into()];
     let row = |l: &mut Vec<String>, k: &str, v: String| l.push(format!("  {:<12}{}", k, v));
     let s = |v: &Value| v.to_js_string();
-    let node = r.get("node");
-    row(&mut l, "Node", match (node.get("version").as_str(), node.get("needed").truthy(), node.get("ok").truthy()) {
-        (Some(v), _, true) => format!("v{} (ok)", v),
-        (Some(v), true, false) => format!("v{} (too old; needs 20 or newer)", v),
-        (Some(v), false, false) => format!("v{} (not used here)", v),
-        (None, true, _) => "MISSING (Claude Code, Codex and extensions need Node 20 or newer)".into(),
-        (None, false, _) => "not found (only Claude Code, Codex and extensions need it)".into(),
+    let bun = r.get("bun");
+    let version = bun.get("version").as_str().map(|v| format!("Bun {}", v)).unwrap_or_else(|| "Bun".into());
+    row(&mut l, "JS runtime", match (bun.get("ok").truthy(), bun.get("builtin").truthy(), bun.get("needed").truthy()) {
+        (true, true, _) => format!("{} (built in)", version),
+        (true, false, _) => format!("{} ({})", version, s(bun.get("path"))),
+        (false, _, true) => "MISSING (this build carries no Bun; Claude Code, Codex and extensions need one)".into(),
+        (false, _, false) => "none in this build (only Claude Code, Codex, extensions and HTTPS need it)".into(),
     });
     row(&mut l, "Platform", s(r.get("platform")));
     row(&mut l, "Config", format!("{}{}", s(r.get("configPath")), if r.get("configExists").truthy() { "" } else { " (not created yet)" }));

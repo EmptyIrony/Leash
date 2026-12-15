@@ -1,4 +1,4 @@
-//! Outbound HTTPS. The bridge has no TLS of its own (std only): the Node sidecar makes the request (sidecar.rs), and
+//! Outbound HTTPS. The bridge has no TLS of its own (std only): the sidecar, on the bridge's Bun, makes the request (sidecar.rs), and
 //! a test hands in its own FetchFn.
 
 use crate::json::{Map, Value};

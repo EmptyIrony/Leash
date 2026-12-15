@@ -68,7 +68,7 @@ try {
     Write-Host "Installed $InstalledVer to $TargetExe"
     Write-Host ""
     Write-Host "Next steps (open a new terminal if PATH was just updated):"
-    Write-Host "  leash-bridge doctor   # check agents, Node.js, and network"
+    Write-Host "  leash-bridge doctor   # check agents and network"
     Write-Host "  leash-bridge          # start the bridge and print pairing details"
 } finally {
     Remove-Item -Path $TmpDir -Recurse -Force -ErrorAction SilentlyContinue

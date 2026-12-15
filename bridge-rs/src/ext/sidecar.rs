@@ -1,5 +1,6 @@
-//! The Node sidecar (sidecar/sidecar.mjs, built into the binary): it runs the user's extensions and makes the
-//! bridge's outbound HTTPS requests. JSON-RPC over its stdio, through the same pipe code as an agent (acp.rs).
+//! The sidecar (sidecar/sidecar.mjs, built into the binary, run on the bridge's Bun: runtime.rs): it runs the user's
+//! extensions and makes the bridge's outbound HTTPS requests. JSON-RPC over its stdio, through the same pipe code as an
+//! agent (acp.rs).
 
 use super::{AttachCtx, CallCtx, Extension};
 use crate::acp::{AcpEvent, AcpProcess, AcpSpawn, RpcError};
@@ -17,17 +18,17 @@ const ASK_TIMEOUT_MS: u64 = 60_000;
 pub struct Sidecar { proc: AcpProcess }
 
 impl Sidecar {
-    /// Starts `node` with the sidecar script; its log lines and its stderr go to `log`.
-    pub fn start(node: &str, env: &Env, log: LogFn) -> Arc<Sidecar> {
-        let args = vec!["--input-type=module".to_string(), "--eval".to_string(), SCRIPT.to_string()];
+    /// Starts `bun` with the sidecar script; its log lines and its stderr go to `log`.
+    pub fn start(bun: &str, env: &Env, log: LogFn) -> Arc<Sidecar> {
+        let args: Vec<String> = crate::runtime::RUN_FLAGS.iter().map(|s| s.to_string()).chain(["--eval".to_string(), SCRIPT.to_string()]).collect();
         let l2 = log.clone();
         let sink = Arc::new(move |ev: AcpEvent| match ev {
             AcpEvent::Notification { method, params } if method == "log" => l2(params.get("text").to_js_string()),
             AcpEvent::Stderr(s) => l2(format!("sidecar: {}", s)),
-            AcpEvent::Exit { code, signal, error } => l2(format!("the Node sidecar exited (code {:?}, signal {:?}{})", code, signal, error.map(|e| format!(", {}", e)).unwrap_or_default())),
+            AcpEvent::Exit { code, signal, error } => l2(format!("the sidecar exited (code {:?}, signal {:?}{})", code, signal, error.map(|e| format!(", {}", e)).unwrap_or_default())),
             _ => {}
         });
-        let proc = AcpProcess::start(AcpSpawn { command: node, args: &args, cwd: None, env, log }, sink);
+        let proc = AcpProcess::start(AcpSpawn { command: bun, args: &args, cwd: None, env, log }, sink);
         Arc::new(Sidecar { proc })
     }
 
@@ -36,7 +37,7 @@ impl Sidecar {
 
     fn ask(&self, method: &str, params: Value, timeout_ms: u64, cancel: Option<&Cancel>) -> Result<Value, String> {
         self.proc.call_cancellable(method, params, timeout_ms, cancel).map_err(|e: RpcError| {
-            if e.code == -32099 { "the Node sidecar is not running".to_string() } else { e.message }
+            if e.code == -32099 { "the sidecar is not running".to_string() } else { e.message }
         })
     }
 
@@ -44,7 +45,7 @@ impl Sidecar {
     pub fn load(self: &Arc<Self>, config: &Value, dir: &str, version: &str) -> Vec<Arc<dyn Extension>> {
         if !config.is_object() || config.as_object().unwrap().is_empty() { return vec![]; }
         let r = match self.ask("ext/load", obj! { "config" => config.clone(), "dir" => dir, "version" => version }, 120_000, None) { Ok(r) => r, Err(_) => return vec![] };
-        r.get("extensions").items().iter().map(|e| Arc::new(NodeExt {
+        r.get("extensions").items().iter().map(|e| Arc::new(JsExt {
             name: e.get("name").to_js_string(), title: e.get("title").to_js_string(), sc: self.clone(),
         }) as Arc<dyn Extension>).collect()
     }
@@ -58,29 +59,20 @@ impl Sidecar {
         })
     }
 
-    /// Antigravity's conversation summaries through Node's built-in SQLite (for Windows without the sqlite3 command).
-    pub fn summaries_fn(self: &Arc<Self>) -> crate::agylock::ReadDbFn {
-        let me = self.clone();
-        Arc::new(move |db: &str| {
-            let r = me.ask("agy/summaries", obj! { "db" => db, "sql" => crate::agylock::SQL }, 10_000, None)?;
-            Ok(r.get("rows").items().iter().filter_map(|x| { let f = |i: usize| x.idx(i).str_or_empty().to_string(); crate::agylock::row(&f(0), &f(1), &f(2), &f(3)) }).collect())
-        })
-    }
-
     pub fn close_extensions(&self) { let _ = self.ask("ext/close", Value::object(), 10_000, None); }
 }
 
 /// An extension of the user's, running in the sidecar.
-struct NodeExt { name: String, title: String, sc: Arc<Sidecar> }
+struct JsExt { name: String, title: String, sc: Arc<Sidecar> }
 
-impl NodeExt {
+impl JsExt {
     fn ask(&self, method: &str, mut p: Value, timeout_ms: u64, cancel: Option<&Cancel>) -> Result<Value, String> {
         p.set("name", self.name.as_str());
         self.sc.ask(method, p, timeout_ms, cancel)
     }
 }
 
-impl Extension for NodeExt {
+impl Extension for JsExt {
     fn name(&self) -> &str { &self.name }
     fn title(&self) -> &str { &self.title }
     fn attach(&self, cx: &AttachCtx) -> Result<Value, String> {

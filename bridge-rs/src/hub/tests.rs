@@ -32,7 +32,7 @@ fn hub(env: &[(&str, &str)]) -> Hub {
     let h = Hub::new(HubOptions {
         id: "agy".into(), agent_command: node(), agent_args: vec![mock()], agent_env, log: Arc::new(|_| {}),
         home: std::env::temp_dir().to_string_lossy().into_owned(), locks: Locks::Off, idle_close_ms: 0,
-        local_helper: vec![node(), helper_script()], ..Default::default()
+        local_helper: crate::runtime::script_command(&crate::runtime::test_bun(), &helper_script()), ..Default::default()
     });
     h.start_agent();
     assert_eq!(h.agent_state(), "ready");

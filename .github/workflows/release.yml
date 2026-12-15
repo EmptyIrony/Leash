@@ -1,5 +1,5 @@
 # Automated multi-platform release for Leash:
-#   - leash-bridge (macOS arm64/x86_64, Linux x86_64/arm64 static musl, Windows x86_64)
+#   - leash-bridge (macOS arm64/x86_64, Linux x86_64/arm64 static musl, Windows x86_64), with the Bun runtime embedded
 #   - Android APK (arm64-v8a with built-in Tailscale; signed when ANDROID_KEYSTORE_BASE64 secret is set)
 #   - macOS App DMG (LeashMac, ad-hoc signed)
 #   - iOS unsigned IPA (Leash with built-in Tailscale, ready for sideloading / self-signing)
@@ -131,6 +131,9 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
+      - name: Fetch the Bun runtime to embed (pinned, SHA-256 checked)
+        run: tools/fetch-bun.sh "${{ matrix.target }}"
+
       - name: Build leash-bridge (${{ matrix.target }})
         working-directory: bridge-rs
         env:
@@ -141,7 +144,18 @@ jobs:
 
       - name: Smoke-test binary (native targets)
         if: matrix.target != 'x86_64-apple-darwin'
-        run: ./bridge-rs/target/${{ matrix.target }}/release/leash-bridge${{ matrix.ext }} --version
+        run: |
+          set -euo pipefail
+          BIN="$PWD/bridge-rs/target/${{ matrix.target }}/release/leash-bridge${{ matrix.ext }}"
+          "$BIN" --version
+          # a fresh home with no Node and no Bun on PATH: pair unpacks the built-in Bun and draws the QR code
+          H="$(mktemp -d)"
+          HN="$H"; if command -v cygpath >/dev/null 2>&1; then HN="$(cygpath -w "$H")"; fi   # Windows wants C:\ paths
+          env -i PATH="/usr/bin:/bin:/c/Windows/System32" SYSTEMROOT="${SYSTEMROOT:-}" HOME="$HN" USERPROFILE="$HN" "$BIN" pair | tee pair.txt
+          grep -q "leash://pair" pair.txt
+          BUN="$(ls "$H"/.leash/runtime/*/bun* | head -n 1)"
+          "$BUN" --version
+          "$BUN" -e "const r = await fetch('https://github.com'); if (!r.ok) process.exit(1)"
 
       - name: Package archive
         run: |
@@ -409,7 +423,7 @@ jobs:
           irm https://github.com/${REPO}/releases/download/${TAG}/install-bridge.ps1 | iex
           \`\`\`
 
-          Then run \`leash-bridge doctor\` to verify your environment and \`leash-bridge\` to start & show pairing details.
+          Then run \`leash-bridge doctor\` to verify your environment and \`leash-bridge\` to start & show pairing details. The bridge carries its own JavaScript runtime (Bun): nothing else to install, and the unpacked binary also starts with a double-click.
 
           ### 2. Clients
 

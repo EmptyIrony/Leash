@@ -1,6 +1,7 @@
-// The Leash bridge's Node sidecar: what the Rust bridge leaves to Node. The user's extensions (their code is ES
-// modules in ~/.leash/extensions) and outbound HTTPS (fetch). JSON-RPC over stdio, a message per line; the bridge
-// starts it (ext/sidecar.rs) and asks, and it answers. A "log" notification is a line for the bridge's log.
+// The Leash bridge's sidecar: what the Rust bridge leaves to JavaScript, run on the Bun the bridge carries (runtime.rs).
+// The user's extensions (their code is ES modules in ~/.leash/extensions) and outbound HTTPS (fetch). JSON-RPC over
+// stdio, a message per line; the bridge starts it (ext/sidecar.rs) and asks, and it answers. A "log" notification is a
+// line for the bridge's log.
 //
 //   ext/load {config, dir, version}           -> {extensions: [{name, title}]}   (one that fails to load is logged)
 //   ext/attach {name, agentId, agentLabel, cwd, thread} -> {binding}
@@ -9,10 +10,6 @@
 //   ext/call {name, tool, args, binding, agentId, sessionId, cwd} -> {result}   ($/cancel_request aborts its signal)
 //   ext/close                                 -> {}
 //   http/fetch {url, method, headers, body, timeoutMs} -> {status, headers, body}
-//   agy/summaries {db, sql}                   -> {rows: [[id, status, notFullyIdle, modified]]}   (node:sqlite, Node 22.5+)
-import fs from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -56,29 +53,8 @@ async function fetchIt({ url, method = 'GET', headers = {}, body, timeoutMs = 20
   const timeout = AbortSignal.timeout(timeoutMs || 20000);
   let res;
   try { res = await fetch(url, { method, headers, body, signal: AbortSignal.any([signal, timeout]) }); }
-  catch (e) { throw new Error(timeout.aborted ? 'timed out' : signal.aborted ? 'aborted' : String(e.cause?.code ?? e.message)); }
+  catch (e) { throw new Error(timeout.aborted ? 'timed out' : signal.aborted ? 'aborted' : String(e.cause?.code ?? e.code ?? e.message)); }
   return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() };
-}
-
-// Antigravity's conversation_summaries.db through Node's own SQLite (Windows rarely has the sqlite3 command). A read-only
-// open fails once the app has dropped -wal/-shm, so then a copy is read (the original is untouched).
-async function summaries({ db, sql }) {
-  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
-  const query = (file, opts) => {
-    const conn = new DatabaseSync(file, opts);
-    try { return conn.prepare(sql).all().map(r => [r.conversation_id, r.status, r.not_fully_idle, r.last_modified_time].map(v => v == null ? '' : String(v))); }
-    finally { conn.close(); }
-  };
-  try { return { rows: query(db, { readOnly: true }) }; }
-  catch {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'agr-agy-'));
-    try {
-      const copy = path.join(tmp, 's.db');
-      await fs.copyFile(db, copy);
-      for (const ext of ['-wal', '-shm']) { try { await fs.copyFile(db + ext, copy + ext); } catch {} }
-      return { rows: query(copy) };
-    } finally { await fs.rm(tmp, { recursive: true, force: true }); }
-  }
 }
 
 const methods = {
@@ -92,7 +68,6 @@ const methods = {
   },
   'ext/close': async () => { for (const e of extensions.values()) { try { await e.close?.(); } catch {} } return {}; },
   'http/fetch': (p, signal) => fetchIt(p, signal),
-  'agy/summaries': p => summaries(p),
 };
 
 async function onMessage(m) {

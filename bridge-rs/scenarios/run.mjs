@@ -29,7 +29,7 @@ async function startBridge(sc) {
   const agents = (sc.agents ?? ['mock']).map(id => ({ id, label: id.toUpperCase(), command: process.execPath, args: [MOCK], cwd: home, ...(sc.agentExtra ?? {}) }));
   fs.writeFileSync(path.join(home, '.leash/config.json'), JSON.stringify({ token: 'sekrit', port: 8787, bind: '127.0.0.1', agents, ...(sc.config ?? {}) }));
   const port = await freePort();
-  const env = { ...process.env, HOME: home, USERPROFILE: home, LEASH_PORT: String(port), LEASH_NODE: process.execPath };
+  const env = { ...process.env, HOME: home, USERPROFILE: home, LEASH_PORT: String(port) };
   delete env.LEASH_LOG_FILE; delete env.LEASH_HOME; delete env.TYPESAFE_API_KEY;
   const child = spawn(rustBin, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
@@ -37,7 +37,11 @@ async function startBridge(sc) {
   child.stderr.on('data', d => { log += d; });
   for (let i = 0; i < 200 && !log.includes('listening on'); i++) await sleep(50);
   if (!log.includes('listening on')) { child.kill(); throw new Error('rust bridge did not start:\n' + log); }
-  return { home, port, child, log: () => log, stop: async () => { await stop(child); fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } };
+  return { home, port, child, log: () => log, stop: async () => {
+    await stop(child);
+    // Windows may hold a file a moment longer (an antivirus scan of the Bun the bridge unpacked there): a temp folder left behind is no failure
+    try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { console.warn('left behind ' + home + ': ' + e.code); }
+  } };
 }
 
 // Windows has no SIGTERM: kill() ends the bridge alone and its agents keep the temp home open, so stop the tree

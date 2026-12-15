@@ -1,6 +1,17 @@
 use super::*;
 use std::sync::Mutex;
 
+/// A conversation_summaries.db as the desktop app keeps it (WAL), with these rows.
+fn summaries_db(dir: &std::path::Path, rows: &[(&str, &str, i64, Option<&str>)]) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let db = dir.join("conversation_summaries.db").to_string_lossy().into_owned();
+    let c = rusqlite::Connection::open(&db).unwrap();
+    c.query_row("pragma journal_mode=wal", [], |_| Ok(())).unwrap();
+    c.execute_batch("create table conversation_summaries (conversation_id text, status text, not_fully_idle integer, last_modified_time text)").unwrap();
+    for (id, status, nfi, t) in rows { c.execute("insert into conversation_summaries values (?1, ?2, ?3, ?4)", rusqlite::params![id, status, nfi, t]).unwrap(); }
+    db
+}
+
 const A: &str = "aaaaaaaa-1111-2222-3333-444444444444";
 const B: &str = "bbbbbbbb-1111-2222-3333-444444444444";
 const C: &str = "cccccccc-1111-2222-3333-444444444444";
@@ -10,17 +21,15 @@ const D: &str = "dddddddd-1111-2222-3333-444444444444";
 fn foreign_lock_and_busy_is_held_own_tree_and_idle_are_not() {
     let lsof = ["p100", "f212", &format!("n/x/presence/{A}.lock"), "n/x/presence", "p100", &format!("n/x/presence/{B}.lock"), "p501", &format!("n/x/presence/{C}.lock"), "p100", &format!("n/x/presence/{D}.lock")].join("\n");
     let ps = " 100 1\n 500 1\n 501 500\n".to_string();
-    let sums = [format!("{A}|CASCADE_RUN_STATUS_RUNNING|1|2026-11-23 07:57:29.1+00:00"), format!("{B}|CASCADE_RUN_STATUS_IDLE|1|2026-11-23 07:57:44.5+00:00"),
-        format!("{C}|CASCADE_RUN_STATUS_RUNNING|1|2026-11-23 07:00:00+00:00"), format!("{D}|CASCADE_RUN_STATUS_IDLE|0|2026-11-23 05:35:14.115698+00:00")].join("\n");
     let calls = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
     let c2 = calls.clone();
     let run: RunFn = Arc::new(move |cmd: &str, args: &[String], _: &[i32], _| {
         c2.lock().unwrap().push((cmd.into(), args[0].clone()));
-        match cmd { "lsof" => Ok(lsof.clone()), "ps" => Ok(ps.clone()), _ if args[0] == "-readonly" => Err("unable to open database file (14)".into()), _ => Ok(sums.clone()) }
+        match cmd { "lsof" => Ok(lsof.clone()), "ps" => Ok(ps.clone()), _ => Err(format!("unexpected {}", cmd)) }
     });
     let dir = std::env::temp_dir().join(format!("agr-agy-t-{}", crate::crypto::random_hex(4)));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("conversation_summaries.db"), "x").unwrap();
+    summaries_db(&dir, &[(A, "CASCADE_RUN_STATUS_RUNNING", 1, Some("2026-11-23 07:57:29.1+00:00")), (B, "CASCADE_RUN_STATUS_IDLE", 1, Some("2026-11-23 07:57:44.5+00:00")),
+        (C, "CASCADE_RUN_STATUS_RUNNING", 1, Some("2026-11-23 07:00:00+00:00")), (D, "CASCADE_RUN_STATUS_IDLE", 0, Some("2026-11-23 05:35:14.115698+00:00"))]);
     let mut l = AgyLocks::new(Arc::new(|| vec![500]));
     l.data_dir = dir.to_string_lossy().into_owned();
     l.run = run;
@@ -33,9 +42,8 @@ fn foreign_lock_and_busy_is_held_own_tree_and_idle_are_not() {
     assert_eq!(r.get("touched").get(D).as_f64(), Some(1_795_412_114_115.0));
     assert_eq!(r.get("touched").get(A).as_f64(), Some(parse_time("2026-11-23T07:57:29.100Z").unwrap() as f64));
     assert!(r.get("ownWrites").truthy());
-    assert!(calls.lock().unwrap().iter().any(|(c, a)| c == "sqlite3" && a == "-separator"), "fell back to a read-write copy");
+    assert!(calls.lock().unwrap().iter().all(|(c, _)| c == "lsof" || c == "ps"), "the database is read in process, no sqlite3");
     assert!(parse_presence_lsof("p1\nn/p/not-a-lock.txt").is_empty());
-    assert!(parse_summaries("garbage").is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -125,42 +133,28 @@ fn btw_fork_cleanup_uses_official_agy_conversations_clean_cli() {
 }
 
 #[test]
-fn subagent_status_reads_filtered_rows_and_rejects_unsafe_ids() {
+fn subagent_status_reads_the_summaries_and_rejects_unsafe_ids() {
     assert!(is_safe_conversation_id(A));
     assert!(!is_safe_conversation_id(""));
     assert!(!is_safe_conversation_id("-bad"));
     assert!(!is_safe_conversation_id("a'; drop table x;--"));
     assert!(!is_safe_conversation_id("../etc/passwd"));
-    let sql = summaries_sql_for_ids(&[A.into(), "bad'id".into(), B.into(), A.into()]).unwrap();
-    assert_eq!(sql, format!("{SQL} where conversation_id in ('{A}','{B}')"));
-    assert!(summaries_sql_for_ids(&["bad'id".into()]).is_none());
 
     let dir = std::env::temp_dir().join(format!("agr-agy-sub-{}", crate::crypto::random_hex(6)));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("conversation_summaries.db"), "x").unwrap();
-    let seen_sql = Arc::new(Mutex::new(Vec::<String>::new()));
-    let s2 = seen_sql.clone();
-    let run: RunFn = Arc::new(move |cmd: &str, args: &[String], _: &[i32], _| {
-        assert_eq!(cmd, "sqlite3");
-        s2.lock().unwrap().push(args.last().cloned().unwrap_or_default());
-        if args.first().map(String::as_str) == Some("-readonly") {
-            return Err("unable to open database file (14)".into());
-        }
-        Ok([
-            format!("{A}|CASCADE_RUN_STATUS_RUNNING|1|2026-12-14 08:24:17+00:00"),
-            format!("{B}|CASCADE_RUN_STATUS_IDLE|0|2026-12-14 08:26:08+00:00"),
-            format!("{C}||0|2026-12-14 08:26:08+00:00"),
-        ].join("\n"))
-    });
-    let check = subagent_status_fn(dir.to_string_lossy().into_owned(), Platform::Posix, None, run);
-    // empty input: no sqlite3 invocation
+    let db = summaries_db(&dir, &[(A, "CASCADE_RUN_STATUS_RUNNING", 1, Some("2026-12-14 08:24:17+00:00")), (B, "CASCADE_RUN_STATUS_IDLE", 0, None), (C, "", 0, Some("2026-12-14 08:26:08+00:00"))]);
+    let rows = read_summaries(&db).unwrap();
+    assert_eq!(rows[B], Row { status: "CASCADE_RUN_STATUS_IDLE".into(), busy: false, modified_at: 0 });
+    assert!(read_summaries(&format!("{}/missing.db", dir.to_string_lossy())).is_err());
+    let reads = Arc::new(Mutex::new(0));
+    let r2 = reads.clone();
+    let check = subagent_status_fn(dir.to_string_lossy().into_owned(), Platform::Posix, Arc::new(move |db: &str| { *r2.lock().unwrap() += 1; read_summaries(db) }));
+    // empty input: the database is not read
     assert!(check(&[]).unwrap().is_empty());
-    assert!(seen_sql.lock().unwrap().is_empty());
+    assert_eq!(*reads.lock().unwrap(), 0);
     let map = check(&[A.into(), B.into(), C.into(), D.into()]).unwrap();
     assert_eq!(map.get(A), Some(&true));
     assert_eq!(map.get(B), Some(&false));
     assert!(!map.contains_key(C), "empty status row is treated as unknown");
     assert!(!map.contains_key(D), "missing row is treated as unknown");
-    assert!(seen_sql.lock().unwrap().iter().all(|q| q.contains("where conversation_id in")));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -27,6 +27,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # the sidecar and helper.mjs run on Bun (release builds embed it; a test build takes it from PATH)
+      - name: Bun version
+        id: bun
+        run: echo "version=$(tr -d ' \r\n' < bridge-rs/runtime/BUN_VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
       - name: Rust toolchain
         run: rustup update stable --no-self-update && rustup default stable
       # in steps of their own, each with a time limit, so a test that hangs shows which part it is in

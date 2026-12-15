@@ -22,7 +22,7 @@ fn home(tag: &str) -> String {
 }
 fn cmd(h: &str, args: &[&str]) -> Command {
     let mut c = Command::new(BIN);
-    c.args(args).env("HOME", h).env("USERPROFILE", h).env("LEASH_NODE", node()).env_remove("LEASH_LOG_FILE").env_remove("LEASH_PORT").env_remove("LEASH_HOME");
+    c.args(args).env("HOME", h).env("USERPROFILE", h).env_remove("LEASH_LOG_FILE").env_remove("LEASH_PORT").env_remove("LEASH_HOME");
     c
 }
 fn free_port() -> u16 { std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port() }

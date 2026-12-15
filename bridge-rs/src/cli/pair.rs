@@ -33,14 +33,12 @@ pub fn pairing_info(cfg: &Value) -> Pairing {
     Pairing { host, dns, ips, lan, url }
 }
 
-/// The QR code, drawn by qrcode-terminal next to the Node bridge when Node and that package are there.
-fn qr(url: &str, d: &Deps) -> Option<String> {
-    let node = d.node.as_ref()?;
-    let pkg = crate::platform::join(d.platform(), &[&d.bridge_dir, "node_modules", "qrcode-terminal"]);
-    if !(d.exists)(&pkg) { return None; }
-    let script = format!("require({}).generate({}, {{ small: true }}, q => process.stdout.write(q))", Value::from(pkg.as_str()).to_json(), Value::from(url).to_json());
-    let o = std::process::Command::new(node).args(["-e", &script]).stdin(std::process::Stdio::null()).output().ok()?;
-    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+/// The QR code as terminal text, two modules per character. Light modules are drawn (the terminal's text colour) and
+/// dark ones left blank, for the usual dark terminal, as qrcode-terminal draws it.
+pub fn qr(url: &str) -> Option<String> {
+    use qrcode::render::unicode::Dense1x2;
+    let code = qrcode::QrCode::new(url.as_bytes()).ok()?;
+    Some(code.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).quiet_zone(true).build())
 }
 
 pub fn print_pairing(cfg: &Value, d: &Deps) {
@@ -56,9 +54,9 @@ pub fn print_pairing(cfg: &Value, d: &Deps) {
         if !plan.agents.iter().any(|a| a.ok) { out("  No agent is installed yet: run  leash-bridge doctor"); }
     }
     let _ = &p.dns;
-    match qr(&p.url, d) {
+    match qr(&p.url) {
         Some(q) => out(format!("\n{}", q)),
-        None => out("(no QR code here: open the url above on the phone, or npm install in the bridge folder for one)"),
+        None => out("(no QR code for this link: open the url above on the phone)"),
     }
     out("Scan this in the app: Settings > Pair with QR.\n");
 }

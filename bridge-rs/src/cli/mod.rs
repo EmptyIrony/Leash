@@ -56,7 +56,7 @@ fn materialize_embedded_helper(bridge_root: &str) -> std::io::Result<String> {
     Ok(helper_path)
 }
 
-/// The Node bridge's folder (bridge/): remote/helper.mjs, and adapters installed next to it. $LEASH_BRIDGE_DIR, or the
+/// The bridge's JS folder (bridge/): remote/helper.mjs, and adapters installed next to it. $LEASH_BRIDGE_DIR, or the
 /// nearest folder above this binary that holds remote/helper.mjs or bridge/remote/helper.mjs, or `<config_dir>/bridge`
 /// populated from the embedded helper script when running as a standalone binary.
 pub fn bridge_dir() -> String { bridge_dir_for(&config::config_dir(), true) }
@@ -82,25 +82,28 @@ fn bridge_dir_for(cfg_dir: &str, persist: bool) -> String {
     fallback
 }
 
-/// Node.js: $LEASH_NODE or node on PATH.
-pub fn find_node() -> Option<String> {
-    std::env::var("LEASH_NODE").ok().filter(|s| !s.is_empty()).or_else(|| platform::find_command("node"))
-}
-
-/// node:sqlite works in this Node (22.5+); asked only on Windows, where it reads the Antigravity database.
-fn node_sqlite(node: &Option<String>) -> bool {
-    let Some(n) = node else { return false };
-    if !cfg!(windows) { return false; }
-    config::run_with_timeout(n, &["-e", "require('node:sqlite')"], 5000).is_some()
-}
-
 pub fn system_deps() -> Deps { system_deps_for(&config::config_dir(), true) }
 
 fn system_deps_for(cfg_dir: &str, persist: bool) -> Deps {
-    let node = find_node();
-    let sq = node_sqlite(&node);
-    Deps::system(node, sq, &bridge_dir_for(cfg_dir, persist))
+    // doctor (persist false) never writes: it reports the built-in Bun without unpacking it
+    let bun = crate::runtime::locate(cfg_dir, persist, &|m| err(m));
+    Deps::system(bun, &bridge_dir_for(cfg_dir, persist))
 }
+
+/// Windows: a double-click in Explorer gives the bridge a console of its own, which closes when it exits. On a failure
+/// keep it open so the reason can be read (not for the background task, which logs to LEASH_LOG_FILE).
+#[cfg(windows)]
+pub fn hold_console_on_failure(code: i32) {
+    unsafe extern "system" { fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32; }
+    if code == 0 || std::env::var_os("LEASH_LOG_FILE").is_some() { return; }
+    let mut pids = [0u32; 2];
+    if unsafe { GetConsoleProcessList(pids.as_mut_ptr(), 2) } == 1 {
+        err("Press Enter to close this window.");
+        let _ = std::io::stdin().read_line(&mut String::new());
+    }
+}
+#[cfg(not(windows))]
+pub fn hold_console_on_failure(_: i32) {}
 
 fn this_exe() -> String { std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "leash-bridge".into()) }
 
@@ -242,7 +245,7 @@ fn bark(mut cfg: Value, d: &Deps, args: &[String]) -> i32 {
         None => {}
     }
     let bs = match bark_settings(cfg.get("bark")) { Ok(Some(b)) => b, Ok(None) => { err("no bark key configured: leash-bridge bark <key>"); return 2; } Err(e) => { err(e); return 2; } };
-    let Some(sc) = d.node.as_ref().map(|n| crate::ext::Sidecar::start(n, &platform::process_env(), Arc::new(|_| {}))) else { err("test notification FAILED: Bark is reached over HTTPS, which needs Node.js (not found)"); return 1; };
+    let Some(sc) = d.bun.as_ref().map(|b| crate::ext::Sidecar::start(&b.path, &platform::process_env(), Arc::new(|_| {}))) else { err("test notification FAILED: Bark is reached over HTTPS, which needs Bun (this build carries none and there is none on PATH)"); return 1; };
     let encrypted = bs.encrypt.is_some();
     let ok = crate::notify::BarkNotifier::new(bs, Arc::new(Vec::new), sc.fetch_fn(), Arc::new(|m: String| err(m))).test();
     sc.stop();

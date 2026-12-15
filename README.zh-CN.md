@@ -16,8 +16,8 @@ Android (Compose)    ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 所有平台产物均由 GitHub Actions 自动构建并发布在 **GitHub Releases** 页面，无需在本地搭建编译环境：
 
 1. **在电脑上安装并启动 Bridge**（macOS / Linux / Windows）：
-   * 从最新 GitHub Release 复制一键安装命令（macOS/Linux 用 `install-bridge.sh`，Windows 用 `install-bridge.ps1`），或直接解压对应平台的 `leash-bridge` 压缩包。
-   * 执行 `leash-bridge doctor` 检查已安装的 Agent（`agy`、Claude Code、Codex）、Node.js 与网络状态。
+   * 从最新 GitHub Release 复制一键安装命令（macOS/Linux 用 `install-bridge.sh`，Windows 用 `install-bridge.ps1`），或直接解压对应平台的 `leash-bridge` 压缩包。二进制自带 JavaScript 运行时（Bun），不用再装任何环境，双击即可运行。
+   * 执行 `leash-bridge doctor` 检查已安装的 Agent（`agy`、Claude Code、Codex）与网络状态。
    * 执行 `leash-bridge` 启动服务，终端会打印配对链接（`leash://pair?...`）与地址/端口/Token。
 2. **在设备上安装客户端**：
    * **Android**：下载 `Leash-Android-<版本>-arm64.apk`（已内置 Tailscale），直接安装即可。
@@ -49,6 +49,7 @@ Android (Compose)    ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 ### Rust bridge（`bridge-rs/`）
 
 ```bash
+tools/fetch-bun.sh                       # 可选：下载要内嵌的固定版本 Bun（bridge-rs/runtime/）；不下载则使用 PATH 上的 bun
 cd bridge-rs
 cargo build --release
 ./target/release/leash-bridge doctor     # 检查环境、Agent、网络与 Bark 配置（只读）
@@ -57,7 +58,7 @@ cargo build --release
 ./target/release/leash-bridge rotate     # 重置鉴权 token（需重新扫码配对）
 ```
 
-* 核心桥接（WebSocket、ACP、会话缓存、审批、Team、`mcp-relay`）全部由 Rust 原生运行，不依赖 Node.js。仅在内嵌 sidecar（`bridge-rs/sidecar/sidecar.mjs`）、独立的 `bridge/remote/helper.mjs`，或 Claude Code / Codex 适配器自身需要时调用 Node.js 20+（涉及 `node:sqlite` 推荐 22.5+）。
+* 核心桥接（WebSocket、ACP、会话缓存、审批、Team、`mcp-relay`、SQLite）全部由 Rust 原生运行。必须用 JavaScript 的部分（负责扩展与出站 HTTPS 的 sidecar `bridge-rs/sidecar/sidecar.mjs`、`bridge/remote/helper.mjs`、npm 版 Claude Code / Codex ACP 适配器）运行在 Bun 上：release 构建内嵌固定版本的官方 Bun（版本见 `bridge-rs/runtime/BUN_VERSION`，由 `tools/fetch-bun.sh` 下载并校验 SHA-256），首次运行时解压到 `~/.leash/runtime/`。`LEASH_BUN` 可指定其他 bun；未内嵌 Bun 的构建使用 PATH 上的 `bun`。本机不再需要 Node.js（通过 SSH 连接的远程 Claude Code 主机仍用它自己的 Node 运行 `helper.mjs` 与适配器）。
 
 * **配置**：`~/.leash/config.json`（Windows 下为 `%USERPROFILE%\.leash\config.json`），保存 `port`、`token`、`bind` 及可选的 `agents`、`bark`、`quota`。
 * **网络**：`bind: "auto"` 自动监听 `127.0.0.1`、Tailscale（`100.x`）和局域网（`192.168.x`），不可用时回退 `0.0.0.0`。Windows 首次弹防火墙提示时请允许**专用网络（Private）**。
@@ -95,7 +96,7 @@ cargo build --release
 | **`!` Shell 模式** | 登录 Shell | 登录 Shell | PowerShell | Windows 优先 `pwsh`，否则 `powershell.exe`，保留 UTF-8 输出 |
 | **文件浏览与读取（`safePath`）** | `$HOME` 内 | `$HOME` 内 | `%USERPROFILE%` 内 | 拒绝跨盘符路径（如 `D:\`） |
 | **Antigravity（`agy`）额度查询** | ✅ | ✅（需 `script`） | ✅ | Unix 用 `script(1)`；Windows 用 PowerShell ConPTY |
-| **Antigravity（`agy`）桌面端忙碌锁** | ✅ | ✅（`lsof`/`ps`/`sqlite3`） | ✅（Node 22.5+ 或 `sqlite3`） | Windows 用 `rstrtmgr.dll` + `Win32_Process` + `node:sqlite` |
+| **Antigravity（`agy`）桌面端忙碌锁** | ✅ | ✅（`lsof`/`ps`） | ✅ | Windows 用 `rstrtmgr.dll` + `Win32_Process`；数据库由 bridge 内置 SQLite 读取 |
 | **本地 Claude Code 忙碌锁** | ❌ | ✅ | ❌ | 依赖 Linux `/proc` PID namespace |
 | **本地 Claude Code 额度与 `/btw`** | ✅ | ✅ | 仅 `.exe` | npm `.cmd` 垫片在直接 `execFile` 下会失败 |
 | **远端 Claude Code（`add-claude --fn`）** | ✅ | ✅（需 `zsh`） | ❌ 不支持 `--fn` | Windows 若有 `ssh` 可改用 `ssh -T user@host` 前缀 |
@@ -117,7 +118,7 @@ leash-bridge bark off                          # 关闭推送
 
 ### 扩展（自己的 MCP 工具）
 
-扩展是你自己写的 MCP server，bridge 只把它提供给在 Leash 里创建的会话，可以附带一段给 agent 的 skill 文本。适合放属于你自己环境、而不属于 Leash 的工具，比如带你 token 的 issue 系统、给每个 agent 分配角色。扩展的代码和密钥不进这个仓库；扩展在 bridge（在 `bridge-rs/` 中通过 Node sidecar）里运行，agent 只能通过工具使用它。和 bridge 在同一台电脑上的 agent 以同一个用户运行，仍然读得到扩展的文件，所以硬性限制（比如分支保护）要设在服务本身。
+扩展是你自己写的 MCP server，bridge 只把它提供给在 Leash 里创建的会话，可以附带一段给 agent 的 skill 文本。适合放属于你自己环境、而不属于 Leash 的工具，比如带你 token 的 issue 系统、给每个 agent 分配角色。扩展的代码和密钥不进这个仓库；扩展在 bridge 的 sidecar（跑在内置 Bun 上）里运行，agent 只能通过工具使用它。和 bridge 在同一台电脑上的 agent 以同一个用户运行，仍然读得到扩展的文件，所以硬性限制（比如分支保护）要设在服务本身。
 
 ```
 本机 agent（agy、Codex）─ stdio ─▶ leash-bridge mcp-relay ─ 127.0.0.1 上的 HTTP，每个会话一个 key ─▶ bridge ─▶ 扩展

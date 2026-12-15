@@ -101,5 +101,5 @@ esac
 
 echo ""
 echo "Next steps:"
-echo "  leash-bridge doctor   # check agents, Node.js, and network"
+echo "  leash-bridge doctor   # check agents and network"
 echo "  leash-bridge          # start the bridge and print pairing details"

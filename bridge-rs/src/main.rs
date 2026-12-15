@@ -25,6 +25,11 @@ pub mod quota;
 pub mod usage;
 pub mod agents;
 pub mod cli;
+pub mod runtime;
 #[cfg(test)]
 pub mod golden;
-fn main() { std::process::exit(cli::run(std::env::args().skip(1).collect())) }
+fn main() {
+    let code = cli::run(std::env::args().skip(1).collect());
+    cli::hold_console_on_failure(code);
+    std::process::exit(code)
+}

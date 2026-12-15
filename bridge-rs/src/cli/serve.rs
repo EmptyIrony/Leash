@@ -72,7 +72,7 @@ fn run_env(def: &Value) -> Env {
 }
 fn env_json(env: &Env) -> Value { let mut o = Value::object(); for (k, v) in env { o.set(k.as_str(), v.as_str()); } o }
 
-struct Shared { d: Deps, cfg: Value, log_once: Arc<dyn Fn(String) + Send + Sync>, host: Arc<ExtensionHost>, fetch: FetchFn, sidecar: Option<Arc<Sidecar>>, phone: crate::hub::PhoneFactory, usage: crate::usage::UsageStore }
+struct Shared { d: Deps, cfg: Value, log_once: Arc<dyn Fn(String) + Send + Sync>, host: Arc<ExtensionHost>, fetch: FetchFn, phone: crate::hub::PhoneFactory, usage: crate::usage::UsageStore }
 
 fn make_hub(p: &Planned, s: &Shared) -> Hub {
     let (a, d) = (&p.def, &s.d);
@@ -97,7 +97,6 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
                 let cell = hub_cell.clone();
                 let mut l = AgyLocks::new(Arc::new(move || cell.lock().unwrap().as_ref().and_then(|w| w.upgrade()).and_then(|h| h.agent_pid()).into_iter().collect()));
                 l.data_dir = data_dir;
-                if d.os == "win32" && d.node_sqlite { if let Some(sc) = &s.sidecar { l.read_db = Some(sc.summaries_fn()); } }
                 Locks::With(l.locks_fn())
             } else { (s.log_once)(format!("[{}] busy lock off: {}", p.id, ls.reason.unwrap_or_default())); Locks::Off }
         } else { Locks::Default };
@@ -105,10 +104,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
     let agy_dir = is_agy.then(|| crate::agylock::resolve_agy_data_dir(&args, &home, a.get("dataDir").as_str(), d.platform()));
     // agy acp emits no subagent completion events: poll conversation_summaries.db while synthetic subagents are running
     let subagent_status: Option<crate::hub::SubagentStatusFn> = if is_agy && p.ok {
-        let read_db = (d.os == "win32" && d.node_sqlite).then(|| s.sidecar.as_ref().map(|sc| sc.summaries_fn())).flatten();
-        if read_db.is_some() || (d.find)("sqlite3").is_some() {
-            Some(crate::agylock::subagent_status_fn(agy_dir.clone().unwrap(), d.platform(), read_db, crate::agylock::run_cmd()))
-        } else { None }
+        Some(crate::agylock::subagent_status_fn(agy_dir.clone().unwrap(), d.platform(), Arc::new(|db: &str| crate::agylock::read_summaries(db))))
     } else { None };
     // agy keeps every conversation, /btw forks too: remove them via the official `agy conversations clean` CLI when
     // using the default CLI data dir (the subcommand does not take --app-data-dir); otherwise the hub persists them as hidden.
@@ -132,7 +128,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             if let Err(e) = config::save_config(&disk, &dir) { log(format!("save orchestrator setting failed: {}", e)); }
         }) as crate::hub::OrchestratorChangeFn
     });
-    let local_helper = vec![d.node.clone().unwrap_or_else(|| "node".into()), platform::join(d.platform(), &[&d.bridge_dir, "remote", "helper.mjs"])];
+    let local_helper = d.script(&platform::join(d.platform(), &[&d.bridge_dir, "remote", "helper.mjs"]));
     let hub = Hub::new(HubOptions {
         id: p.id.clone(), label: p.label.clone(), agent_command: command.clone(), agent_args: args,
         agent_cwd: a.get("cwd").as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(platform::home_dir), agent_env: run_env(a),
@@ -200,10 +196,10 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     log(if plan.explicit { format!("agents from config: {}", plan.agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ")) }
         else { format!("no \"agents\" in config; detected: {}", plan.agents.iter().map(|a| format!("{}{}", a.id, if a.ok { "" } else { " (not found)" })).collect::<Vec<_>>().join(", ")) });
 
-    // Node: the user's extensions and outbound HTTPS (Bark, TypeSafe) go through the sidecar
-    let sidecar = d.node.as_ref().map(|n| Sidecar::start(n, &platform::process_env(), log_fn()));
-    if sidecar.is_none() { log("Node.js not found: extensions, Bark and Phone Use's operate are off"); }
-    let fetch: FetchFn = sidecar.as_ref().map(|s| s.fetch_fn()).unwrap_or_else(|| no_fetch("HTTPS needs Node.js, which was not found"));
+    // Bun: the user's extensions and outbound HTTPS (Bark, TypeSafe) go through the sidecar
+    let sidecar = d.bun.as_ref().map(|b| Sidecar::start(&b.path, &platform::process_env(), log_fn()));
+    if sidecar.is_none() { log("no Bun (this build carries none, and none is on PATH): extensions, Bark and Phone Use's operate are off"); }
+    let fetch: FetchFn = sidecar.as_ref().map(|s| s.fetch_fn()).unwrap_or_else(|| no_fetch("HTTPS needs Bun, which this build does not carry"));
     let dir = config::config_dir();
     // the user's own MCP servers and skill texts (only what config.json names, from ~/.leash/extensions), plus the
     // bridge's own "team" tools, which let an agent in a thread pass it on (the router is made below)
@@ -214,7 +210,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     // Phone Use's operate tool: config.json "typesafe": {"key", "model"}, else TYPESAFE_API_KEY
     let jev = crate::jev::jev_settings(&cfg, &platform::process_env());
     let usage = crate::usage::UsageStore::open(Some(&dir), log_fn());
-    let shared = Shared { phone: crate::phone::PhoneUse::factory(jev.clone(), Some(fetch.clone())), d, cfg: cfg.clone(), log_once, host: host.clone(), fetch: fetch.clone(), sidecar: sidecar.clone(), usage: usage.clone() };
+    let shared = Shared { phone: crate::phone::PhoneUse::factory(jev.clone(), Some(fetch.clone())), d, cfg: cfg.clone(), log_once, host: host.clone(), fetch: fetch.clone(), usage: usage.clone() };
     let hubs: Vec<Hub> = plan.agents.iter().map(|p| make_hub(p, &shared)).collect();
 
     let router = match Router::new(RouterOptions { log: log_fn(), team_file: Some(platform::join(Platform::current(), &[&dir, "team.json"])), usage: Some(usage), ..RouterOptions::new(hubs.clone()) }) {

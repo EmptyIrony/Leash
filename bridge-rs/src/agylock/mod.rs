@@ -101,11 +101,6 @@ pub fn parse_presence_lsof(out: &str) -> HashMap<String, Vec<u32>> {
     held
 }
 
-/// sqlite3 "id|status|nfi|time" rows
-pub fn parse_summaries(out: &str) -> HashMap<String, Row> {
-    out.split('\n').filter_map(|l| { let f: Vec<&str> = l.split('|').collect(); row(f[0], f.get(1).copied().unwrap_or(""), f.get(2).copied().unwrap_or(""), f.get(3).copied().unwrap_or("")) }).collect()
-}
-
 /// pid -> ppid for the whole machine (to skip our own agy acp and anything it spawned).
 pub fn parse_ps(out: &str) -> HashMap<u32, u32> {
     out.split('\n').filter_map(|l| { let mut w = l.split_whitespace(); let p: u32 = w.next()?.parse().ok()?; Some((p, w.next().and_then(|x| x.parse().ok()).unwrap_or(0))) }).filter(|(p, _)| *p > 0).collect()
@@ -134,24 +129,35 @@ fn descends_from(pid: u32, roots: &HashSet<u32>, parent: &HashMap<u32, u32>) -> 
     false
 }
 
-/// The database through the sqlite3 command; a read-only open fails once the app has checkpointed and dropped -wal/-shm,
-/// so then a copy is read (opened read-write so SQLite can rebuild its WAL index; the original is untouched).
-pub fn read_summaries_sql_cli(run: RunFn, db: &str, sql: &str) -> Result<HashMap<String, Row>, String> {
-    let a = |extra: &[&str], file: &str| -> Vec<String> { extra.iter().map(|s| s.to_string()).chain(["-separator".into(), "|".into(), file.into(), sql.into()]).collect() };
-    if let Ok(out) = run("sqlite3", &a(&["-readonly"], db), &[], 8000) { return Ok(parse_summaries(&out)); }
+/// conversation_summaries.db through the bridge's own SQLite. A read-only open fails once the app has checkpointed and
+/// dropped -wal/-shm, so then a copy is read (opened read-write so SQLite can rebuild its WAL index; the original is
+/// untouched).
+pub fn read_summaries(db: &str) -> Result<HashMap<String, Row>, String> {
+    use rusqlite::{types::ValueRef, Connection, OpenFlags};
+    let query = |file: &str, flags: OpenFlags| -> rusqlite::Result<HashMap<String, Row>> {
+        let conn = Connection::open_with_flags(file, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        conn.busy_timeout(std::time::Duration::from_millis(2000))?;
+        let mut st = conn.prepare(SQL)?;
+        let text = |r: &rusqlite::Row<'_>, i: usize| match r.get_ref(i) {
+            Ok(ValueRef::Integer(n)) => n.to_string(),
+            Ok(ValueRef::Real(f)) => f.to_string(),
+            Ok(ValueRef::Text(t)) => String::from_utf8_lossy(t).into_owned(),
+            _ => String::new(),
+        };
+        let rows = st.query_map([], |r| Ok(row(&text(r, 0), &text(r, 1), &text(r, 2), &text(r, 3))))?;
+        Ok(rows.filter_map(|x| x.ok().flatten()).collect())
+    };
+    if !std::path::Path::new(db).exists() { return Err(format!("{} not found", db)); }
+    let first = match query(db, OpenFlags::SQLITE_OPEN_READ_ONLY) { Ok(r) => return Ok(r), Err(e) => e.to_string() };
     let tmp = std::env::temp_dir().join(format!("agr-agy-{}", crate::crypto::random_hex(6)));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let copy = tmp.join("s.db").to_string_lossy().into_owned();
     let r = std::fs::copy(db, &copy).map_err(|e| e.to_string()).and_then(|_| {
         for ext in ["-wal", "-shm"] { let _ = std::fs::copy(format!("{}{}", db, ext), format!("{}{}", copy, ext)); }
-        run("sqlite3", &a(&[], &copy), &[], 8000).map(|o| parse_summaries(&o))
+        query(&copy, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|e| format!("{} (read-only: {})", e, first))
     });
     let _ = std::fs::remove_dir_all(&tmp);
     r
-}
-
-pub fn read_summaries_cli(run: RunFn) -> ReadDbFn {
-    Arc::new(move |db: &str| read_summaries_sql_cli(run.clone(), db, SQL))
 }
 
 pub fn is_safe_conversation_id(id: &str) -> bool {
@@ -159,25 +165,13 @@ pub fn is_safe_conversation_id(id: &str) -> bool {
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-pub fn summaries_sql_for_ids(ids: &[String]) -> Option<String> {
-    let mut seen: HashSet<&str> = HashSet::new();
-    let quoted: Vec<String> = ids.iter().filter(|id| is_safe_conversation_id(id) && seen.insert(id.as_str())).map(|id| format!("'{}'", id)).collect();
-    if quoted.is_empty() { None } else { Some(format!("{} where conversation_id in ({})", SQL, quoted.join(","))) }
-}
-
 /// Live busy state of Antigravity subagent conversations from `conversation_summaries.db`.
-pub fn subagent_status_fn(data_dir: String, p: Platform, read_db: Option<ReadDbFn>, run: RunFn) -> crate::hub::SubagentStatusFn {
+pub fn subagent_status_fn(data_dir: String, p: Platform, read_db: ReadDbFn) -> crate::hub::SubagentStatusFn {
     Arc::new(move |ids: &[String]| {
         if ids.is_empty() { return Ok(HashMap::new()); }
         let db = platform::join(p, &[&data_dir, "conversation_summaries.db"]);
         if !std::path::Path::new(&db).exists() { return Ok(HashMap::new()); }
-        let rows = match &read_db {
-            Some(read) => read(&db)?,
-            None => match summaries_sql_for_ids(ids) {
-                Some(sql) => read_summaries_sql_cli(run.clone(), &db, &sql)?,
-                None => return Ok(HashMap::new()),
-            },
-        };
+        let rows = read_db(&db)?;
         let mut out = HashMap::new();
         for id in ids {
             if let Some(r) = rows.get(id) { out.insert(id.clone(), r.busy); }
@@ -215,7 +209,7 @@ impl AgyLocks {
         let p = self.platform;
         let db = platform::join(p, &[&self.data_dir, "conversation_summaries.db"]);
         let presence = platform::join(p, &[&self.data_dir, "presence"]);
-        let read = self.read_db.clone().unwrap_or_else(|| read_summaries_cli(self.run.clone()));
+        let read = self.read_db.clone().unwrap_or_else(|| Arc::new(|db: &str| read_summaries(db)));
         let touched = |rows: &HashMap<String, Row>| { let mut t = Value::object(); for (id, r) in rows { if r.modified_at > 0 { t.set(id.as_str(), r.modified_at); } } t };
         let (locks, parent, rows);
         if p.is_win() {

@@ -311,7 +311,7 @@ export default async function create(options, { name, log }) {
 "#;
 
 #[test]
-fn the_node_sidecar_loads_the_users_extensions_runs_them_and_fetches() {
+fn the_sidecar_loads_the_users_extensions_runs_them_and_fetches() {
     let dir = std::env::temp_dir().join(format!("leash-sidecar-{}", crate::crypto::random_hex(6))).to_string_lossy().into_owned();
     std::fs::create_dir_all(format!("{}/demo", dir)).unwrap();
     std::fs::create_dir_all(format!("{}/half", dir)).unwrap();
@@ -320,7 +320,7 @@ fn the_node_sidecar_loads_the_users_extensions_runs_them_and_fetches() {
     std::fs::write(format!("{}/other.mjs", dir), "export function create(o) { return { attach: () => o.x, tools: () => [], call: () => '' }; }").unwrap();
     let logs = Arc::new(Mutex::new(Vec::<String>::new()));
     let l2 = logs.clone();
-    let sc = Sidecar::start(&node(), &platform::process_env(), Arc::new(move |s| l2.lock().unwrap().push(s)));
+    let sc = Sidecar::start(&crate::runtime::test_bun(), &platform::process_env(), Arc::new(move |s| l2.lock().unwrap().push(s)));
     let config = json::parse(r#"{"bad name!":{},"missing":{},"half":{},"off":{"enabled":false},"team":{},"mine":{"path":"other.mjs","x":1},"demo":{"roles":{"codex":"reviewer"}}}"#).unwrap();
     let exts = sc.load(&config, &dir, "9");
     assert_eq!(exts.iter().map(|e| e.name().to_string()).collect::<Vec<_>>(), ["mine", "demo"]);
@@ -367,23 +367,4 @@ fn the_node_sidecar_loads_the_users_extensions_runs_them_and_fetches() {
     assert!(fetch(crate::net::HttpRequest::get(&format!("http://127.0.0.1:{}/", port)).timeout(2000)).is_err(), "nobody listens any more");
     sc.close_extensions();
     sc.stop();
-}
-
-#[test]
-fn the_sidecar_reads_antigravity_summaries_with_node_sqlite() {
-    let dir = std::env::temp_dir().join(format!("leash-agy-{}", crate::crypto::random_hex(6))).to_string_lossy().into_owned();
-    std::fs::create_dir_all(&dir).unwrap();
-    let db = format!("{}/conversation_summaries.db", dir);
-    let make = "const { DatabaseSync } = require('node:sqlite'); const d = new DatabaseSync(process.argv[1]);\
-      d.exec(\"create table conversation_summaries (conversation_id text, status text, not_fully_idle integer, last_modified_time text);\
-      insert into conversation_summaries values ('a1', 'CASCADE_RUN_STATUS_RUNNING', 1, '2026-11-23 05:35:14.115698+00:00'), ('b2', 'CASCADE_RUN_STATUS_IDLE', 0, null)\"); d.close();";
-    let st = std::process::Command::new(node()).args(["-e", make, &db]).stderr(std::process::Stdio::null()).status().unwrap();
-    assert!(st.success());
-    let sc = Sidecar::start(&node(), &platform::process_env(), Arc::new(|_| {}));
-    let rows = (sc.summaries_fn())(&db).unwrap();
-    assert_eq!(rows["a1"], crate::agylock::Row { status: "CASCADE_RUN_STATUS_RUNNING".into(), busy: true, modified_at: 1_795_412_114_115 });
-    assert_eq!(rows["b2"], crate::agylock::Row { status: "CASCADE_RUN_STATUS_IDLE".into(), busy: false, modified_at: 0 });
-    assert!((sc.summaries_fn())(&format!("{}/missing.db", dir)).is_err());
-    sc.stop();
-    let _ = std::fs::remove_dir_all(&dir);
 }

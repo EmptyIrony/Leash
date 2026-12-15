@@ -16,8 +16,8 @@ Android (Compose)   ─┘   (system Tailscale app or built-in tsnet)
 Download prebuilt binaries and apps from the repository's **GitHub Releases** page—no local compiler required:
 
 1. **Install & start the bridge on your computer** (macOS, Linux, or Windows):
-   * Copy the one-line install command from the latest GitHub Release (`install-bridge.sh` for macOS/Linux, `install-bridge.ps1` for Windows), or unpack `leash-bridge-<os>-<arch>` directly.
-   * Run `leash-bridge doctor` to verify your installed agents (`agy`, Claude Code, Codex), Node.js, and network.
+   * Copy the one-line install command from the latest GitHub Release (`install-bridge.sh` for macOS/Linux, `install-bridge.ps1` for Windows), or unpack `leash-bridge-<os>-<arch>` directly. The binary carries its own JavaScript runtime (Bun), so nothing else needs installing, and it starts with a double-click.
+   * Run `leash-bridge doctor` to verify your installed agents (`agy`, Claude Code, Codex) and network.
    * Run `leash-bridge` to start the server and display the pairing `leash://pair?...` link and host/port/token.
 2. **Install the client on your device**:
    * **Android**: download `Leash-Android-<version>-arm64.apk` (includes built-in Tailscale) and install.
@@ -49,6 +49,7 @@ Runs on macOS, Linux, and Windows as a single Rust binary **`leash-bridge`** (`b
 ### Rust bridge (`bridge-rs/`)
 
 ```bash
+tools/fetch-bun.sh                       # optional: the pinned Bun to embed (bridge-rs/runtime/); without it the build uses bun on PATH
 cd bridge-rs
 cargo build --release
 ./target/release/leash-bridge doctor     # check environment, agents, network, Bark (read-only)
@@ -57,7 +58,7 @@ cargo build --release
 ./target/release/leash-bridge rotate     # rotate auth token (requires re-pairing)
 ```
 
-* Core bridging (WebSocket, ACP, session cache, approvals, Team, `mcp-relay`) runs natively in Rust with no Node.js runtime required. Node.js 20+ (22.5+ recommended for `node:sqlite`) is only used by the embedded sidecar (`bridge-rs/sidecar/sidecar.mjs`), the standalone `bridge/remote/helper.mjs`, or the Claude Code / Codex ACP adapters.
+* Core bridging (WebSocket, ACP, session cache, approvals, Team, `mcp-relay`, SQLite) runs natively in Rust. What has to be JavaScript (the sidecar `bridge-rs/sidecar/sidecar.mjs` for extensions and outbound HTTPS, `bridge/remote/helper.mjs`, and the npm Claude Code / Codex ACP adapters) runs on Bun: release builds embed the pinned official Bun (`bridge-rs/runtime/BUN_VERSION`, fetched and SHA-256 checked by `tools/fetch-bun.sh`) and unpack it once to `~/.leash/runtime/`. `LEASH_BUN` points at another bun; a build without the embedded one uses `bun` on PATH. Node.js is not needed on this computer (a remote Claude Code host reached over SSH still runs `helper.mjs` and its adapter on its own Node).
 
 * **Config**: `~/.leash/config.json` (`%USERPROFILE%\.leash\config.json` on Windows) stores `port`, `token`, `bind`, optional `agents`, `bark`, and `quota`.
 * **Networking**: `bind: "auto"` listens on `127.0.0.1`, Tailscale (`100.x`), and LAN (`192.168.x`) addresses (falling back to `0.0.0.0`). On Windows, allow the bridge on **Private** networks when Windows Firewall prompts.
@@ -95,7 +96,7 @@ cargo build --release
 | **`!` shell mode** | Login shell | Login shell | PowerShell | Uses `pwsh`, else `powershell.exe` on Windows; UTF-8 preserved |
 | **File browse / read (`safePath`)** | Under `$HOME` | Under `$HOME` | Under `%USERPROFILE%` | Other drives (e.g. `D:\`) are refused |
 | **Antigravity (`agy`) quota** | Yes | Yes (`script`) | Yes | Unix uses `script(1)`; Windows uses PowerShell ConPTY |
-| **Antigravity (`agy`) desktop busy lock** | Yes | Yes (`lsof`, `ps`, `sqlite3`) | Yes (Node 22.5+ or `sqlite3`) | Windows uses `rstrtmgr.dll`, `Win32_Process`, and `node:sqlite` |
+| **Antigravity (`agy`) desktop busy lock** | Yes | Yes (`lsof`, `ps`) | Yes | Windows uses `rstrtmgr.dll` and `Win32_Process`; the database is read by the bridge's own SQLite |
 | **Local Claude Code busy lock** | Unsupported | Yes | Unsupported | Relies on Linux `/proc` PID namespaces |
 | **Local Claude Code quota & `/btw`** | Yes | Yes | `.exe` only | npm `.cmd` shims fail with direct `execFile` |
 | **Remote Claude Code (`add-claude --fn`)** | Yes | Yes (`zsh`) | Unsupported (`--fn`) | Use `ssh -T user@host` prefix on Windows if `ssh` is available |
@@ -117,7 +118,7 @@ With encryption enabled, `detail` (conversation/tool titles) defaults to on; wit
 
 ### Extensions (your own MCP tools)
 
-An extension is an MCP server of your own that the bridge serves to the conversations it creates, with an optional skill text for the agent. Use it for tools that belong to your setup rather than to Leash: an issue tracker with your token, a role per agent. Its code and secrets stay outside this repository; the extension runs inside the bridge (or its Node sidecar in `bridge-rs/`) and the agent reaches it only through its tools. An agent on the same computer runs as the same user, so it could still read the extension's files: keep hard limits (branch protection, say) on the service itself.
+An extension is an MCP server of your own that the bridge serves to the conversations it creates, with an optional skill text for the agent. Use it for tools that belong to your setup rather than to Leash: an issue tracker with your token, a role per agent. Its code and secrets stay outside this repository; the extension runs inside the bridge's sidecar (on its built-in Bun) and the agent reaches it only through its tools. An agent on the same computer runs as the same user, so it could still read the extension's files: keep hard limits (branch protection, say) on the service itself.
 
 ```
 agent on this computer (agy, Codex) ─ stdio ─▶ leash-bridge mcp-relay ─ HTTP on 127.0.0.1, a key per conversation ─▶ bridge ─▶ extension
@@ -195,7 +196,7 @@ agent's harness ─ mcp/message (ACP) ─▶ bridge ─ WebSocket ─▶ Leash o
 
 ```bash
 cd bridge-rs && cargo test --bins && cargo test --test cli   # Rust unit & CLI tests
-cd bridge-rs && node scenarios/run.mjs                       # end-to-end phone scenarios against mock agent
+cd bridge-rs && node scenarios/run.mjs                       # end-to-end phone scenarios against mock agent (needs bun on PATH too)
 cd android && ./gradlew testDebugUnitTest
 cd tailnet && go vet ./... && go test ./...
 ```

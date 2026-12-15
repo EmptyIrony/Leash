@@ -56,7 +56,7 @@ pub type RecheckFn = Arc<dyn Fn() -> Option<Value> + Send + Sync>;
 /// Removes a /btw fork's conversation from the agent's own storage once it is closed (agy keeps every one).
 pub type CleanupForkFn = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
-/// The user's extensions (extensions.rs; the code itself runs in the Node sidecar).
+/// The user's extensions (extensions.rs; the code itself runs in the sidecar, on Bun).
 pub trait ExtensionsApi: Send + Sync {
     fn size(&self) -> usize;
     /// {mcpServers, prompts, ids, names} for a conversation being created, or null
@@ -134,7 +134,7 @@ pub struct HubOptions {
     pub remote: Option<bool>,
     pub phone: Option<PhoneFactory>,
     pub usage: Option<crate::usage::UsageStore>,
-    /// the helper run on this computer: [node, .../remote/helper.mjs]
+    /// the helper run on this computer: [bun, flags…, .../remote/helper.mjs]
     pub local_helper: Vec<String>,
 }
 
@@ -147,7 +147,7 @@ impl Default for HubOptions {
             home, session_meta: None, helper: None, max_listed: 0, list_per_cwd: false, idle_close_ms: 20 * 60 * 1000,
             locks: Locks::Default, locks_max_age_ms: 3000, lock_sweep_ms: 15000, subagent_status: None, subagent_poll_ms: 2500, synth_subagent_grace_ms: 4000, turbo: None, btw: None, cleanup_fork: None, unavailable: None,
             recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, orchestrator: None, on_orchestrator_change: None, remote: None, phone: None, usage: None,
-            local_helper: vec!["node".into(), "helper.mjs".into()],
+            local_helper: vec!["bun".into(), "helper.mjs".into()],
         }
     }
 }
