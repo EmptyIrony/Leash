@@ -19,6 +19,7 @@ struct FileViewer: View {
     @State private var note: String?
     @State private var error: String?
     @State private var tooLarge: String?
+    @State private var isDirectory = false
     @State private var wrap = false
 
     /// "path/to/file.swift:42" -> ("path/to/file.swift", 42)
@@ -91,7 +92,20 @@ struct FileViewer: View {
             case .text(let text): textView(text)
             case .preview(let url): QuickLookView(url: url).ignoresSafeArea(edges: .bottom)
             case nil:
-                if let tooLarge {
+                if isDirectory {
+                    ContentUnavailableView {
+                        Label(name, systemImage: "folder.fill")
+                    } description: {
+                        Text(verbatim: parsed.path)
+                    } actions: {
+                        #if os(macOS)
+                        if let local = MacFinder.localPath(parsed.path, agent: agent, sessionId: sessionId) {
+                            Button("Show in Finder") { MacFinder.reveal(local) }
+                        }
+                        #endif
+                        Button("Copy Path") { Platform.copy(parsed.path); Haptics.selection() }
+                    }
+                } else if let tooLarge {
                     ContentUnavailableView {
                         Label("File Too Large", systemImage: "doc")
                     } description: {
@@ -160,6 +174,8 @@ struct FileViewer: View {
             } else {
                 content = .preview(url)
             }
+        } catch let e as BridgeError where e.code == -32006 {
+            isDirectory = true
         } catch let e as BridgeError where e.code == AppModel.fileTooLarge {
             // can't hand over the whole file; a text file still shows its start
             if let r = try? await model.readTextPreview(parsed.path, agent: agent, sessionId: sessionId), !r.binary, let t = r.text {

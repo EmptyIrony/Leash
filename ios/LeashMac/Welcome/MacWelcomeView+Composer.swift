@@ -284,7 +284,7 @@ extension MacWelcomeView {
         )
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { handleDrop($0) }
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0, agent: selectedAgent, model: model)) }
         .animation(Motion.quick, value: selectedAgent)
         .animation(Motion.quick, value: composerFocused)
         .animation(Motion.quick, value: isDropTargeted)

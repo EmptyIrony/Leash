@@ -111,17 +111,16 @@ extension MacWelcomeView {
 
     func takePasted(_ p: PastedAttachment) {
         switch p {
-        case .files(let urls): addFiles(PendingFile.load(.success(urls)))
+        case .files(let urls): addFiles(PendingFile.load(.success(urls), agent: selectedAgent, model: model))
         case .image(let data):
             if imageInput, let jpeg = ImageTools.jpeg(data) { images.append(jpeg) }
             else if let png = ImageTools.png(data) { files.append(PendingFile(name: "pasted-image.png", data: png)) }
         }
     }
 
-    func addFiles(_ r: (files: [PendingFile], tooLarge: [String], unreadable: [String])) {
+    func addFiles(_ r: PendingFile.LoadResult) {
         files += r.files
-        if !r.tooLarge.isEmpty { launchError = String(localized: "Files over 25 MB can't be attached: \(r.tooLarge.joined(separator: ", "))") }
-        else if !r.unreadable.isEmpty { launchError = String(localized: "Couldn't read: \(r.unreadable.joined(separator: ", "))") }
+        if let msg = r.errorMessage { launchError = msg }
     }
 
     func loadPicked(_ items: [PhotosPickerItem]) {
@@ -150,7 +149,7 @@ extension MacWelcomeView {
                     if isImg, imageInput, let data = try? Data(contentsOf: url), let jpeg = ImageTools.jpeg(data) {
                         withAnimation(Motion.quick) { images.append(jpeg) }
                     } else {
-                        withAnimation(Motion.quick) { addFiles(PendingFile.load(.success([url]))) }
+                        withAnimation(Motion.quick) { addFiles(PendingFile.load(.success([url]), agent: selectedAgent, model: model)) }
                     }
                 }
             }

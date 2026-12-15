@@ -118,30 +118,6 @@ struct FileRef: Hashable, Identifiable {
     static func sizeText(_ n: Int) -> String { Int64(n).formatted(.byteCount(style: .file)) }
 }
 
-/// A file picked in the composer, not sent yet.
-struct PendingFile: Identifiable, Equatable {
-    let id = UUID()
-    let name: String
-    let data: Data
-    var size: Int { data.count }
-
-    /// Files from the document picker; ones over the upload limit are reported by name.
-    static func load(_ result: Result<[URL], Error>) -> (files: [PendingFile], tooLarge: [String], unreadable: [String]) {
-        guard case .success(let urls) = result else { return ([], [], []) }
-        var files: [PendingFile] = [], tooLarge: [String] = [], unreadable: [String] = []
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            if size > AppModel.maxUpload { tooLarge.append(url.lastPathComponent); continue }
-            guard let data = try? Data(contentsOf: url) else { unreadable.append(url.lastPathComponent); continue }
-            if data.count > AppModel.maxUpload { tooLarge.append(url.lastPathComponent); continue }
-            files.append(PendingFile(name: url.lastPathComponent, data: data))
-        }
-        return (files, tooLarge, unreadable)
-    }
-}
-
 // MARK: - Paste into the composer (Mac)
 
 /// What ⌘V in the composer attaches instead of typing: files copied in the Finder, or a picture (a screenshot taken
@@ -288,6 +264,19 @@ struct FetchedFile {
         try data.write(to: url, options: .atomic)
         return url
     }
+
+    /// Removes stale local preview copies written under `temporaryDirectory/leash-files/`.
+    nonisolated static func cleanupStaleTempFiles(in root: URL? = nil, now: Date = Date(), maxAge: TimeInterval = 24 * 3600) {
+        let fm = FileManager.default
+        let base = root ?? fm.temporaryDirectory.appending(path: "leash-files", directoryHint: .isDirectory)
+        guard let entries = try? fm.contentsOfDirectory(at: base, includingPropertiesForKeys: [.contentModificationDateKey], options: []) else { return }
+        for entry in entries {
+            let mtime = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if now.timeIntervalSince(mtime) > maxAge {
+                try? fm.removeItem(at: entry)
+            }
+        }
+    }
 }
 
 extension AppModel {
@@ -309,17 +298,62 @@ extension AppModel {
         try await upload(f, agent: s.agent, sessionId: s.sessionId)
     }
 
+    #if os(macOS)
+    /// Builds a direct `resource_link` block when a local Mac path is directly reachable by `context.agentId`
+    /// (native Mac agent or inside Claude Code's bind mounts), avoiding any upload copy.
+    nonisolated static func directResourceLink(
+        for localURL: URL,
+        name: String,
+        size: Int?,
+        isDirectory: Bool,
+        context: MacAttachmentMapper.HostContext
+    ) -> JSON? {
+        guard let mapped = MacAttachmentMapper.mapToAgentPath(localURL, context: context) else { return nil }
+        let uri = MacAttachmentMapper.fileURI(forPath: mapped.agentPath)
+        var block: [String: JSON] = ["type": "resource_link", "uri": .string(uri), "name": .string(name)]
+        if let size { block["size"] = JSON(size) }
+        if !isDirectory, let mime = FileRef.type(of: name)?.preferredMIMEType { block["mimeType"] = .string(mime) }
+        return .object(block)
+    }
+    #endif
+
     /// Stores a picked file on an agent's host (for a conversation, or a Team thread: the folder is named after
     /// `sessionId`, "misc" without one) and returns the prompt block that points at it.
+    /// On macOS, files/folders directly reachable by the target agent return a direct `resource_link` without copying.
     func upload(_ f: PendingFile, agent: String, sessionId: String?) async throws -> JSON {
-        guard f.size <= Self.maxUpload else {
-            throw BridgeError(code: Self.fileTooLarge, message: String(localized: "\(f.name) is larger than 25 MB"))
+        switch f.source {
+        case .upload(let data):
+            return try await uploadData(data, name: f.name, agent: agent, sessionId: sessionId)
+        #if os(macOS)
+        case .hostPath(let localURL, _, let cachedSize, let cachedDir):
+            let ctx = MacAttachmentMapper.context(for: agent, in: self)
+            if let direct = Self.directResourceLink(for: localURL, name: f.name, size: cachedSize, isDirectory: cachedDir, context: ctx) {
+                return direct
+            }
+            // Target agent changed (e.g. switched to containerized Claude Code) and can't see this path directly: fall back to temporary upload.
+            let scoped = localURL.startAccessingSecurityScopedResource()
+            defer { if scoped { localURL.stopAccessingSecurityScopedResource() } }
+            let vals = try? localURL.resourceValues(forKeys: [.isDirectoryKey])
+            if cachedDir || vals?.isDirectory == true || localURL.hasDirectoryPath {
+                throw BridgeError(code: -3, message: String(localized: "Folders outside mounted folders (~/workspace, ~/Downloads) can't be attached: \(f.name)"))
+            }
+            guard let data = try? Data(contentsOf: localURL) else {
+                throw BridgeError(code: -3, message: String(localized: "Couldn't read: \(f.name)"))
+            }
+            return try await uploadData(data, name: f.name, agent: agent, sessionId: sessionId)
+        #endif
         }
-        var params: [String: JSON] = ["name": .string(f.name), "data": .string(f.data.base64EncodedString()), "agent": .string(agent)]
+    }
+
+    private func uploadData(_ data: Data, name: String, agent: String, sessionId: String?) async throws -> JSON {
+        guard data.count <= Self.maxUpload else {
+            throw BridgeError(code: Self.fileTooLarge, message: String(localized: "\(name) is larger than 25 MB"))
+        }
+        var params: [String: JSON] = ["name": .string(name), "data": .string(data.base64EncodedString()), "agent": .string(agent)]
         if let sessionId, !sessionId.isEmpty { params["sessionId"] = .string(sessionId) }
         let r = try await link.call("bridge/upload", .object(params), timeout: 300)
         guard let uri = r["uri"]?.string else { throw BridgeError(code: -3, message: String(localized: "Upload failed")) }
-        var b: [String: JSON] = ["type": "resource_link", "uri": .string(uri), "name": .string(r["name"]?.string ?? f.name), "size": JSON(f.size)]
+        var b: [String: JSON] = ["type": "resource_link", "uri": .string(uri), "name": .string(r["name"]?.string ?? name), "size": JSON(data.count)]
         if let m = r["mimeType"]?.string { b["mimeType"] = .string(m) }
         return .object(b)
     }

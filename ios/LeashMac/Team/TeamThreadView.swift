@@ -149,6 +149,13 @@ struct TeamThreadView: View {
         return !t.merged && t.handoff == nil
     }
 
+    var currentTargetAgent: String {
+        let b = team.board
+        guard let t = b.thread(threadID) else { return model.agents.first?.id ?? "agy" }
+        let id = targetID(t, b)
+        return id.isEmpty ? (model.agents.first?.id ?? "agy") : id
+    }
+
     /// Pictures go in as pictures when the agent receiving them takes images, otherwise as PNG files.
     var targetTakesImages: Bool {
         let b = team.board

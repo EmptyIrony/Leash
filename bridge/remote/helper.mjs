@@ -6,8 +6,9 @@
 //                                 mode "base64" for the whole file's bytes (download / inline images), refused past max
 //   helper.mjs upload <sessionId> <name> <bytes>
 //                                 store a file sent from the phone (base64 on stdin, exactly <bytes> once decoded) in
-//                                 ~/.leash/uploads/<sessionId>/ and return its path; the Mac bridge runs this file
-//                                 locally for agents on the Mac itself
+//                                 ~/.leash/uploads/<sessionId>/ and return its path; prunes stale/over-cap uploads
+//                                 automatically; the Mac bridge runs this file locally for agents on the Mac itself
+//   helper.mjs prune-uploads      remove expired (>72h) or over-budget (>256 MiB) files under ~/.leash/uploads/
 //   helper.mjs quota              Claude subscription limits via the local "/usage" command (0 tokens)
 //   helper.mjs locks              Claude Code sessions another live process (terminal / desktop app) has open
 //   helper.mjs exec <cwd> <cmd>   run a "!" shell command for the phone in a conversation's folder (login shell,
@@ -282,6 +283,91 @@ async function exec(cwd, command) {
 
 /** Stored names stay readable (Unicode kept) but safe inside a markdown link and a path: no separators, spaces or brackets. */
 const uploadName = name => safeUploadName(name);
+const DEFAULT_UPLOAD_TTL_MS = 72 * 60 * 60 * 1000;      // 3 days
+const DEFAULT_UPLOAD_MAX_BYTES = 256 * 1024 * 1024;     // 256 MiB total cap across all uploaded copies
+
+function envPositiveNumber(name, fallback) {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+function uploadsRoot() {
+  return process.env.LEASH_UPLOADS_DIR || path.join(home, '.leash', 'uploads');
+}
+
+/**
+ * Removes uploaded copies older than `maxAgeMs` and evicts oldest files when total size exceeds `maxTotalBytes`,
+ * then removes empty session subdirectories. Never deletes `keepPath` (the file just written).
+ */
+async function pruneUploads(root = uploadsRoot(), {
+  now = Date.now(),
+  maxAgeMs = envPositiveNumber('LEASH_UPLOAD_TTL_MS', DEFAULT_UPLOAD_TTL_MS),
+  maxTotalBytes = envPositiveNumber('LEASH_UPLOAD_MAX_BYTES', DEFAULT_UPLOAD_MAX_BYTES),
+  keepPath = null,
+} = {}) {
+  const keepAbs = keepPath ? path.resolve(keepPath) : null;
+  const keepDir = keepAbs ? path.dirname(keepAbs) : null;
+  let topEntries;
+  try { topEntries = await fs.readdir(root, { withFileTypes: true }); }
+  catch (e) { if (e.code === 'ENOENT') return { removedFiles: 0, removedBytes: 0, remainingFiles: 0, remainingBytes: 0 }; throw e; }
+
+  const files = [];
+  const subdirs = [];
+  for (const ent of topEntries) {
+    const full = path.resolve(root, ent.name);
+    if (ent.isDirectory()) {
+      subdirs.push(full);
+      let children;
+      try { children = await fs.readdir(full, { withFileTypes: true }); } catch { continue; }
+      for (const ch of children) {
+        if (!ch.isFile()) continue;
+        const fp = path.resolve(full, ch.name);
+        try {
+          const st = await fs.stat(fp);
+          files.push({ path: fp, size: st.size, mtimeMs: st.mtimeMs });
+        } catch {}
+      }
+    } else if (ent.isFile()) {
+      try {
+        const st = await fs.stat(full);
+        files.push({ path: full, size: st.size, mtimeMs: st.mtimeMs });
+      } catch {}
+    }
+  }
+
+  let removedFiles = 0, removedBytes = 0;
+  const kept = [];
+  for (const f of files) {
+    if (f.path !== keepAbs && now - f.mtimeMs > maxAgeMs) {
+      try { await fs.unlink(f.path); removedFiles++; removedBytes += f.size; continue; } catch {}
+    }
+    kept.push(f);
+  }
+
+  let totalBytes = kept.reduce((sum, f) => sum + f.size, 0);
+  if (totalBytes > maxTotalBytes) {
+    kept.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    const survivors = [];
+    for (const f of kept) {
+      if (totalBytes > maxTotalBytes && f.path !== keepAbs) {
+        try { await fs.unlink(f.path); removedFiles++; removedBytes += f.size; totalBytes -= f.size; continue; } catch {}
+      }
+      survivors.push(f);
+    }
+    kept.length = 0;
+    kept.push(...survivors);
+  }
+
+  for (const d of subdirs) {
+    if (d === keepDir) continue;
+    try {
+      const rem = await fs.readdir(d);
+      if (rem.length === 0) await fs.rmdir(d);
+    } catch {}
+  }
+
+  return { removedFiles, removedBytes, remainingFiles: kept.length, remainingBytes: totalBytes };
+}
 
 async function upload(sessionId, name, bytes) {
   const want = Number(bytes);
@@ -291,13 +377,18 @@ async function upload(sessionId, name, bytes) {
   const buf = Buffer.from(b64.replace(/\s+/g, ''), 'base64');
   if (!Number.isFinite(want) || buf.length !== want) throw Object.assign(new Error(`upload arrived incomplete (${buf.length} of ${want} bytes); the host transport may not forward stdin`), { code: -32008 });
   const sid = String(sessionId ?? '').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '') || 'misc';
-  const dir = path.join(home, '.leash', 'uploads', sid);
+  const root = uploadsRoot();
+  const dir = path.join(root, sid);
   await fs.mkdir(dir, { recursive: true });
   const base = uploadName(name);
   const ext = path.extname(base), stem = base.slice(0, base.length - ext.length);
   for (let i = 1; i < 1000; i++) {
     const p = path.join(dir, i === 1 ? base : `${stem}-${i}${ext}`);
-    try { await fs.writeFile(p, buf, { flag: 'wx' }); return { path: p, name: path.basename(p), size: buf.length, mimeType: mimeFor(p) }; }
+    try {
+      await fs.writeFile(p, buf, { flag: 'wx' });
+      await pruneUploads(root, { keepPath: p }).catch(() => {});
+      return { path: p, name: path.basename(p), size: buf.length, mimeType: mimeFor(p) };
+    }
     catch (e) { if (e.code !== 'EEXIST') throw e; }
   }
   throw Object.assign(new Error('too many files with this name'), { code: -32008 });
@@ -358,6 +449,7 @@ try {
   if (cmd === 'browse') out(await browse(arg));
   else if (cmd === 'read') out(await read(arg, arg2, argv[3], argv[4]));
   else if (cmd === 'upload') out(await upload(arg, arg2, argv[3]));
+  else if (cmd === 'prune-uploads') out(await pruneUploads());
   else if (cmd === 'quota') out(await quota());
   else if (cmd === 'locks') out(await locks());
   else if (cmd === 'exec') out(await exec(arg, arg2));

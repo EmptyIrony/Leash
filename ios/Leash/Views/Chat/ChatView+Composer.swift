@@ -237,14 +237,19 @@ extension ChatView {
             if let e { AccessibilityNotification.Announcement(e).post() }
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) {
+            #if os(macOS)
+            addFiles(PendingFile.load($0, agent: store.agent, model: model))
+            #else
+            addFiles(PendingFile.load($0))
+            #endif
+        }
     }
 
     /// Files picked or pasted; the ones that can't go are named in the composer.
-    func addFiles(_ r: (files: [PendingFile], tooLarge: [String], unreadable: [String])) {
+    func addFiles(_ r: PendingFile.LoadResult) {
         files += r.files
-        if !r.tooLarge.isEmpty { store.composerError = String(localized: "Files over 25 MB can't be attached: \(r.tooLarge.joined(separator: ", "))"); Haptics.error() }
-        else if !r.unreadable.isEmpty { store.composerError = String(localized: "Couldn't read: \(r.unreadable.joined(separator: ", "))"); Haptics.error() }
+        if let msg = r.errorMessage { store.composerError = msg; Haptics.error() }
     }
 
     var slabTint: Color {

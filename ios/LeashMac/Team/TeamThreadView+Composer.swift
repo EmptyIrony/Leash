@@ -114,7 +114,7 @@ extension TeamThreadView {
         .animation(Motion.quick, value: composerError)
         .animation(Motion.layout, value: images.count + files.count)
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0, agent: target, model: model)) }
     }
 
     var hasAttachments: Bool { !images.isEmpty || !files.isEmpty }
@@ -310,17 +310,16 @@ extension TeamThreadView {
 
     // MARK: - Attachments
 
-    func addFiles(_ r: (files: [PendingFile], tooLarge: [String], unreadable: [String])) {
+    func addFiles(_ r: PendingFile.LoadResult) {
         files += r.files
-        if !r.tooLarge.isEmpty { composerError = String(localized: "Files over 25 MB can't be attached: \(r.tooLarge.joined(separator: ", "))") }
-        else if !r.unreadable.isEmpty { composerError = String(localized: "Couldn't read: \(r.unreadable.joined(separator: ", "))") }
+        if let msg = r.errorMessage { composerError = msg }
     }
 
     /// ⌘V with files or a picture on the clipboard: a picture goes in as a photo when the agent receiving it takes
     /// images, otherwise as a PNG file.
     func takePasted(_ p: PastedAttachment) {
         switch p {
-        case .files(let urls): addFiles(PendingFile.load(.success(urls)))
+        case .files(let urls): addFiles(PendingFile.load(.success(urls), agent: currentTargetAgent, model: model))
         case .image(let data):
             if targetTakesImages, let jpeg = ImageTools.jpeg(data) { images.append(jpeg) }
             else if let png = ImageTools.png(data) { files.append(PendingFile(name: "pasted-image.png", data: png)) }
@@ -413,7 +412,9 @@ extension TeamThreadView {
     /// resource_link that goes with the message. The sample board has no bridge: a stand-in link.
     func uploadLink(_ f: PendingFile, agent: String, thread t: TeamThread) async throws -> JSON {
         guard !team.isSample else {
-            return .object(["type": "resource_link", "uri": .string("file:///sample/" + f.name), "name": .string(f.name), "size": JSON(f.size)])
+            var block: [String: JSON] = ["type": "resource_link", "uri": .string("file:///sample/" + f.name), "name": .string(f.name)]
+            if let size = f.size { block["size"] = JSON(size) }
+            return .object(block)
         }
         let key = agent + "|" + f.id.uuidString
         if let done = uploaded[key] { return done }

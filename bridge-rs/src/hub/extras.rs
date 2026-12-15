@@ -253,6 +253,14 @@ impl Hub {
         Ok(out)
     }
 
+    /// Removes expired or over-budget uploaded copies in `~/.leash/uploads/` on this agent's host.
+    pub fn prune_uploads(&self) -> RpcResult {
+        self.run_helper(&["prune-uploads".into()], 60000, Some(&self.helper_or_local()), None)
+    }
+
+    /// Identity of the helper command used for filesystem/upload ops (for deduplicating periodic sweeps per host).
+    pub fn helper_key(&self) -> Vec<String> { self.helper_or_local() }
+
     pub fn browse(&self, p: &Value) -> RpcResult {
         let p = if p.truthy() { p.to_js_string() } else { String::new() };
         if self.helper.is_some() {

@@ -123,7 +123,7 @@ extension ChatView {
             if let e { AccessibilityNotification.Announcement(e).post() }
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0, agent: store.agent, model: model)) }
     }
 
     /// Handles Finder drag-and-drop onto the macOS composer card.
@@ -144,7 +144,7 @@ extension ChatView {
                     if isImg, imageInput, let data = try? Data(contentsOf: url), let jpeg = ImageTools.jpeg(data) {
                         withAnimation(Motion.quick) { images.append(jpeg) }
                     } else {
-                        withAnimation(Motion.quick) { addFiles(PendingFile.load(.success([url]))) }
+                        withAnimation(Motion.quick) { addFiles(PendingFile.load(.success([url]), agent: store.agent, model: model)) }
                     }
                 }
             }

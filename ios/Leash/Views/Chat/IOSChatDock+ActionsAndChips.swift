@@ -130,12 +130,11 @@ extension IOSChatDock {
         }
     }
 
-    func addFiles(_ r: (files: [PendingFile], tooLarge: [String], unreadable: [String])) {
+    func addFiles(_ r: PendingFile.LoadResult) {
         if !r.files.isEmpty {
             withAnimation(Motion.quick) { composer.files += r.files }
         }
-        if !r.tooLarge.isEmpty { store.composerError = String(localized: "Files over 25 MB can't be attached: \(r.tooLarge.joined(separator: ", "))"); Haptics.error() }
-        else if !r.unreadable.isEmpty { store.composerError = String(localized: "Couldn't read: \(r.unreadable.joined(separator: ", "))"); Haptics.error() }
+        if let msg = r.errorMessage { store.composerError = msg; Haptics.error() }
     }
 
     // MARK: - Selector chips

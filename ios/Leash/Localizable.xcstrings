@@ -2348,6 +2348,26 @@
         }
       }
     },
+    "Couldn't read from clipboard (drag & drop it, use +, or move to ~/Downloads): %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法从剪贴板读取（请拖入、用 + 选择，或放入 ~/Downloads）：%@"
+          }
+        }
+      }
+    },
+    "Folders outside mounted folders (~/workspace, ~/Downloads) can't be attached: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未挂载目录下的文件夹（仅支持 ~/workspace、~/Downloads）无法直接附加：%@"
+          }
+        }
+      }
+    },
     "Couldn't send your answer" : {
       "localizations" : {
         "zh-Hans" : {

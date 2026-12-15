@@ -39,6 +39,8 @@ final class AppModel {
     var agentError: String?
     var agentName: String?
     var bridgeHome: String?
+    var bridgeHostname: String?
+    var bridgePlatform: String?
     var imageInput = false
     var sessions: [SessionSummary] = []
     var sessionsLoading = false
@@ -148,6 +150,9 @@ final class AppModel {
         let testArgs = (persisting && !inUnitTests) ? Self.testBridgeArgs() : nil
         self.persistSettings = persisting && !inUnitTests && testArgs == nil
         self.bypassTailnetForTesting = !persisting || inUnitTests || testArgs != nil
+        if !inUnitTests {
+            Task.detached(priority: .utility) { FetchedFile.cleanupStaleTempFiles() }
+        }
         #if os(iOS)
         if !inUnitTests {
             BackgroundKeepAlive.shared.onBegan = { [weak self] in

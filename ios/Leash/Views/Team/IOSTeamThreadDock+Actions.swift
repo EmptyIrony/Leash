@@ -108,13 +108,12 @@ extension IOSTeamThreadDock {
         }
     }
 
-    func addFiles(_ r: (files: [PendingFile], tooLarge: [String], unreadable: [String])) {
+    func addFiles(_ r: PendingFile.LoadResult) {
         if !r.files.isEmpty {
             withAnimation(Motion.quick) { composer.files += r.files }
             Haptics.selection()
         }
-        if !r.tooLarge.isEmpty { composer.composerError = String(localized: "Files over 25 MB can't be attached: \(r.tooLarge.joined(separator: ", "))"); Haptics.error() }
-        else if !r.unreadable.isEmpty { composer.composerError = String(localized: "Couldn't read: \(r.unreadable.joined(separator: ", "))"); Haptics.error() }
+        if let msg = r.errorMessage { composer.composerError = msg; Haptics.error() }
     }
 
     func loadPicked(_ items: [PhotosPickerItem]) {

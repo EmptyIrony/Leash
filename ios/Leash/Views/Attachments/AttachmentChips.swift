@@ -118,19 +118,37 @@ struct ComposerFileChip: View {
     var uploading = false
     var remove: () -> Void
 
+    private var chipSymbol: String {
+        file.isDirectory ? "folder.fill" : FileRef.symbol(for: file.name)
+    }
+
+    @MainActor private var chipSubtitle: String {
+        #if os(macOS)
+        if let mapped = file.mappedHostPath {
+            return MacAttachmentMapper.compactFolderLabel(for: mapped, macHome: MacWorkspaceMapper.macHome)
+        }
+        #endif
+        if let size = file.size { return FileRef.sizeText(size) }
+        return file.isDirectory ? String(localized: "Folder") : ""
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             #if os(macOS)
-            Image(systemName: FileRef.symbol(for: file.name)).font(.system(size: 17)).foregroundStyle(Theme.accent).frame(width: 22)
+            Image(systemName: chipSymbol).font(.system(size: 17)).foregroundStyle(Theme.accent).frame(width: 22)
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: file.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.textPrimary).lineLimit(1).truncationMode(.middle)
-                Text(verbatim: FileRef.sizeText(file.size)).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                if !chipSubtitle.isEmpty {
+                    Text(verbatim: chipSubtitle).font(.system(size: 11)).foregroundStyle(Theme.textSecondary).lineLimit(1).truncationMode(.middle)
+                }
             }
             #else
-            Image(systemName: FileRef.symbol(for: file.name)).font(.system(size: 22)).foregroundStyle(Theme.accent).frame(width: 28)
+            Image(systemName: chipSymbol).font(.system(size: 22)).foregroundStyle(Theme.accent).frame(width: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: file.name).font(.footnote.weight(.medium)).foregroundStyle(Theme.textPrimary).lineLimit(1).truncationMode(.middle)
-                Text(verbatim: FileRef.sizeText(file.size)).font(.caption2).foregroundStyle(Theme.textSecondary)
+                if !chipSubtitle.isEmpty {
+                    Text(verbatim: chipSubtitle).font(.caption2).foregroundStyle(Theme.textSecondary).lineLimit(1).truncationMode(.middle)
+                }
             }
             #endif
             Spacer(minLength: 0)

@@ -717,3 +717,86 @@ fn synthetic_subagent_poll_timer_auto_settles_and_idles_when_empty() {
     assert_eq!(*polls.lock().unwrap(), settled_polls);
     h.stop();
 }
+
+#[test]
+fn upload_prunes_expired_and_over_budget_copies() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let root = std::env::temp_dir().join(format!("leash-upload-prune-{}", rt::now_ms()));
+    let _ = std::fs::remove_dir_all(&root);
+    let old_dir = root.join("old-sess");
+    let fresh_dir = root.join("fresh-sess");
+    std::fs::create_dir_all(&old_dir).unwrap();
+    std::fs::create_dir_all(&fresh_dir).unwrap();
+
+    let old_file = old_dir.join("stale.bin");
+    let fresh_file = fresh_dir.join("keep.bin");
+    std::fs::write(&old_file, vec![b'a'; 128]).unwrap();
+    std::fs::write(&fresh_file, vec![b'b'; 128]).unwrap();
+
+    // Backdate `old_file` by 4 days so it exceeds the 72h TTL.
+    let status = Command::new(node())
+        .args(["-e", "const fs=require('fs'); const t=Date.now()/1000 - 4*86400; fs.utimesSync(process.argv[1], t, t);", old_file.to_str().unwrap()])
+        .status().unwrap();
+    assert!(status.success());
+
+    // 1. Uploading a new file automatically prunes expired copies and removes empty session dirs.
+    let payload = b"fresh-upload-body";
+    let b64 = crate::crypto::base64(payload);
+    let mut child = Command::new(node())
+        .args([helper_script().as_str(), "upload", "new-sess", "doc.txt", &payload.len().to_string()])
+        .env("LEASH_UPLOADS_DIR", &root)
+        .env("LEASH_UPLOAD_TTL_MS", (72 * 3600 * 1000u64).to_string())
+        .env("LEASH_UPLOAD_MAX_BYTES", (1024 * 1024u64).to_string())
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b64.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let uploaded = crate::json::parse(&String::from_utf8_lossy(&out.stdout)).unwrap();
+    let uploaded_path = std::path::PathBuf::from(uploaded.get("path").str_or_empty());
+    assert!(uploaded_path.exists());
+    assert!(!old_file.exists(), "expired upload should be deleted");
+    assert!(!old_dir.exists(), "empty expired session directory should be removed");
+    assert!(fresh_file.exists(), "fresh upload within TTL should survive");
+
+    // 2. Backdate `fresh_file` slightly (still within TTL) so it is older than `uploaded_path`, then enforce a tight
+    // total size budget via `prune-uploads`: oldest file is evicted, newest stays.
+    let status2 = Command::new(node())
+        .args(["-e", "const fs=require('fs'); const t=Date.now()/1000 - 300; fs.utimesSync(process.argv[1], t, t);", fresh_file.to_str().unwrap()])
+        .status().unwrap();
+    assert!(status2.success());
+
+    let out2 = Command::new(node())
+        .args([helper_script().as_str(), "prune-uploads"])
+        .env("LEASH_UPLOADS_DIR", &root)
+        .env("LEASH_UPLOAD_TTL_MS", (72 * 3600 * 1000u64).to_string())
+        .env("LEASH_UPLOAD_MAX_BYTES", "64")
+        .output().unwrap();
+    assert!(out2.status.success(), "stderr: {}", String::from_utf8_lossy(&out2.stderr));
+    let stats = crate::json::parse(&String::from_utf8_lossy(&out2.stdout)).unwrap();
+    assert_eq!(stats.get("removedFiles").as_f64(), Some(1.0));
+    assert!(!fresh_file.exists(), "older file over budget should be evicted");
+    assert!(!fresh_dir.exists(), "empty session directory after eviction should be removed");
+    assert!(uploaded_path.exists(), "newest file within budget should survive");
+
+    // 3. Uploading a file larger than maxTotalBytes never deletes the newly uploaded file itself.
+    let big = vec![b'z'; 96];
+    let big_b64 = crate::crypto::base64(&big);
+    let mut child3 = Command::new(node())
+        .args([helper_script().as_str(), "upload", "new-sess", "big.bin", &big.len().to_string()])
+        .env("LEASH_UPLOADS_DIR", &root)
+        .env("LEASH_UPLOAD_MAX_BYTES", "32")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().unwrap();
+    child3.stdin.take().unwrap().write_all(big_b64.as_bytes()).unwrap();
+    let out3 = child3.wait_with_output().unwrap();
+    assert!(out3.status.success(), "stderr: {}", String::from_utf8_lossy(&out3.stderr));
+    let uploaded3 = crate::json::parse(&String::from_utf8_lossy(&out3.stdout)).unwrap();
+    let big_path = std::path::PathBuf::from(uploaded3.get("path").str_or_empty());
+    assert!(big_path.exists(), "newly uploaded file must never be pruned during its own upload");
+    assert!(!uploaded_path.exists(), "prior file should be evicted to respect budget");
+
+    let _ = std::fs::remove_dir_all(&root);
+}

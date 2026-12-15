@@ -12,6 +12,8 @@ extension AppModel {
         case "ready":
             applyAgent(m["agent"])
             bridgeHome = m["bridge"]?["home"]?.string
+            bridgeHostname = m["bridge"]?["hostname"]?.string
+            bridgePlatform = m["bridge"]?["platform"]?.string
             agents = (m["agents"]?.array ?? []).compactMap(AppModel.agentInfo)
             for a in m["agents"]?.array ?? [] { if let id = a["id"]?.string, let q = QuotaInfo(a["quota"]) { quotas[id] = q } }
             if agents.isEmpty, let q = QuotaInfo(m["quota"]) { quotas["agy"] = q }

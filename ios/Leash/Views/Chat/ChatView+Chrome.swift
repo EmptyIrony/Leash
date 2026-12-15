@@ -262,7 +262,12 @@ extension ChatView {
     /// images, otherwise as a PNG file.
     func takePasted(_ p: PastedAttachment) {
         switch p {
-        case .files(let urls): addFiles(PendingFile.load(.success(urls)))
+        case .files(let urls):
+            #if os(macOS)
+            addFiles(PendingFile.load(.success(urls), agent: store.agent, model: model))
+            #else
+            addFiles(PendingFile.load(.success(urls)))
+            #endif
         case .image(let data):
             if imageInput, let jpeg = ImageTools.jpeg(data) { images.append(jpeg) }
             else if let png = ImageTools.png(data) { files.append(PendingFile(name: "pasted-image.png", data: png)) }

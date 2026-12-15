@@ -252,6 +252,24 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     if cfg.get("bind").str_or_empty() == "auto" { rt::set_interval(30_000, bind_all); }   // pick up Tailscale coming up later
 
     for h in &hubs { let h = h.clone(); rt::spawn("agent-start", move || h.start_agent()); }
+    // Sweep stale temporary uploads (~/.leash/uploads/, >72h or >256 MiB) once per unique host at startup and every 6 h.
+    let prune_hubs: Vec<Hub> = {
+        let mut seen = HashSet::<Vec<String>>::new();
+        hubs.iter().filter(|h| seen.insert(h.helper_key())).cloned().collect()
+    };
+    let sweep_uploads = move || {
+        for h in &prune_hubs {
+            let h = h.clone();
+            rt::spawn("prune-uploads", move || {
+                if let Ok(r) = h.prune_uploads() {
+                    let n = r.get("removedFiles").as_f64().unwrap_or(0.0) as u64;
+                    if n > 0 { h.log(format!("pruned {} expired uploaded attachment(s)", n)); }
+                }
+            });
+        }
+    };
+    sweep_uploads();
+    rt::set_interval(6 * 60 * 60 * 1000, sweep_uploads);
     if std::io::IsTerminal::is_terminal(&std::io::stdout()) { super::pair::print_pairing(&cfg, &shared.d); }
 
     on_signals();
