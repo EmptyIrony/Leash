@@ -17,7 +17,6 @@ struct ChatView: View {
     /// the conversation instead of presenting blocking modal sheets.
     var onInspectFile: ((String) -> Void)? = nil
     var onInspectChanges: ((TurnChanges) -> Void)? = nil
-    var onOpenUsage: (() -> Void)? = nil
     /// Bumped by ⌘⇧M on macOS to toggle live voice input in this chat's composer.
     var voiceToggleTick: Int = 0
     #endif
@@ -96,7 +95,6 @@ struct ChatView: View {
         openTeamThread: ((String) -> Void)? = nil,
         onInspectFile: ((String) -> Void)? = nil,
         onInspectChanges: ((TurnChanges) -> Void)? = nil,
-        onOpenUsage: (() -> Void)? = nil,
         voiceToggleTick: Int = 0
     ) {
         self.store = store
@@ -105,7 +103,6 @@ struct ChatView: View {
         self.openTeamThread = openTeamThread
         self.onInspectFile = onInspectFile
         self.onInspectChanges = onInspectChanges
-        self.onOpenUsage = onOpenUsage
         self.voiceToggleTick = voiceToggleTick
     }
     #else

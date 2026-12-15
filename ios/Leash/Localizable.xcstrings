@@ -8582,6 +8582,96 @@
           }
         }
       }
+    },
+    "Streaming" : {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输出中"
+          }
+        }
+      }
+    },
+    "Running tools" : {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行工具"
+          }
+        }
+      }
+    },
+    "This Turn (Live)" : {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本轮（实时）"
+          }
+        }
+      }
+    },
+    "Live Speed" : {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时速率"
+          }
+        }
+      }
+    },
+    "Last Burst" : {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上段速率"
+          }
+        }
+      }
+    },
+    "Peak Speed" : {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "峰值速率"
+          }
+        }
+      }
+    },
+    "Elapsed" : {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已耗时"
+          }
+        }
+      }
+    },
+    "Generated" : {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已生成"
+          }
+        }
+      }
+    },
+    "Live generation telemetry & session totals" : {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时生成速率与会话统计"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

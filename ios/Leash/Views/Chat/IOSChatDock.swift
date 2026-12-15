@@ -207,6 +207,12 @@ struct IOSChatDock: View {
                             .glassEffectTransition(.materialize)
                             .transition(Motion.tray)
                     }
+                    if store.running && !showTray {
+                        IOSLiveTelemetryPill(store: store)
+                            .glassEffectID("telemetry", in: glassNS)
+                            .glassEffectTransition(.materialize)
+                            .transition(Motion.tray)
+                    }
                     slab
                 }
                 .padding(.horizontal, 12)
@@ -220,6 +226,7 @@ struct IOSChatDock: View {
             .animation(Motion.layout, value: store.sideQuestions.map(\.id))
             .animation(Motion.layout, value: store.runningSubagents.isEmpty)
             .animation(Motion.layout, value: commands.isEmpty)
+            .animation(Motion.layout, value: store.running)
             .animation(Motion.disclose, value: store.removedQueued)
         }
         .haptic(.impact(weight: .light), trigger: sendTick)

@@ -349,6 +349,7 @@ extension ChatStore {
             return false
         case "usage_update":
             if let used = u["used"]?.int, let size = u["size"]?.int { usage = (used, size) }
+            recordUsageUpdate(u)
             return false
         case "leash_turn_stats":
             resetTurnPlans()

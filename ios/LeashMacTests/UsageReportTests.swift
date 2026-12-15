@@ -150,13 +150,59 @@ final class UsageReportTests: XCTestCase {
 
     func testChatStoreSessionTelemetryAndLiveSpeed() throws {
         let store = ChatStore(sessionId: "s-telemetry")
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        store.turnStartedAt = t0
         store.running = true
-        store.recordLiveChunk(["type": "text", "text": .string(String(repeating: "hello ", count: 35))])
-        let firstAt = try XCTUnwrap(store.liveFirstOutputAt)
-        let tps = try XCTUnwrap(store.liveTokensPerSecond(at: firstAt.addingTimeInterval(2.0)))
-        XCTAssertGreaterThan(tps, 20.0)
 
+        // Active streaming chunks -> sliding-window tok/s & 6-bar waveform
+        store.recordLiveChunk(["type": "text", "text": .string(String(repeating: "hello ", count: 35))], at: t0.addingTimeInterval(0.5))
+        store.recordLiveChunk(["type": "text", "text": .string(String(repeating: "world ", count: 35))], at: t0.addingTimeInterval(1.5))
+        let snapStreaming = store.liveTelemetrySnapshot(at: t0.addingTimeInterval(1.7))
+        XCTAssertEqual(snapStreaming.phase, .streaming)
+        XCTAssertGreaterThan(try XCTUnwrap(snapStreaming.instantTps), 25.0)
+        XCTAssertEqual(snapStreaming.bars.count, 6)
+        XCTAssertGreaterThan(snapStreaming.outputTokens, 100)
+        XCTAssertTrue(snapStreaming.outputIsEstimated)
+        XCTAssertEqual(try XCTUnwrap(snapStreaming.ttftSeconds), 0.5, accuracy: 1e-6)
+
+        // Mid-turn usage_update surfaces real cache hit & cost BEFORE turn ends
         store.ingest(seq: 1, update: [
+            "sessionUpdate": "usage_update",
+            "used": 18000,
+            "size": 200000,
+            "cost": ["amount": 0.042, "currency": "USD"],
+            "_meta": [
+                "antigravity": [
+                    "turnUsage": [
+                        "inputTokens": 2000,
+                        "cachedReadTokens": 18000,
+                        "cachedWriteTokens": 0,
+                        "outputTokens": 150,
+                        "thoughtTokens": 40,
+                    ]
+                ]
+            ]
+        ], live: true)
+        // Tool starts executing and streaming pauses -> phase becomes .tools, last burst speed preserved
+        store.ingest(seq: 2, update: [
+            "sessionUpdate": "tool_call",
+            "toolCallId": "tc-1",
+            "title": "Run command",
+            "status": "in_progress",
+        ], live: true)
+        let snapTools = store.liveTelemetrySnapshot(at: t0.addingTimeInterval(5.0))
+        XCTAssertEqual(snapTools.phase, .tools)
+        XCTAssertNil(snapTools.instantTps)
+        XCTAssertGreaterThan(try XCTUnwrap(snapTools.displayTps), 25.0)
+        XCTAssertEqual(try XCTUnwrap(snapTools.cacheHitRate), 0.9, accuracy: 1e-6)
+        XCTAssertFalse(snapTools.cacheFromSession)
+        XCTAssertEqual(snapTools.inputTokens, 2000)
+        XCTAssertEqual(snapTools.outputTokens, 150)
+        XCTAssertFalse(snapTools.outputIsEstimated)
+        XCTAssertEqual(try XCTUnwrap(snapTools.costUsd), 0.042, accuracy: 1e-6)
+
+        // Turn completes
+        store.ingest(seq: 3, update: [
             "sessionUpdate": "leash_turn_stats",
             "usage": [
                 "inputTokens": 1000,
