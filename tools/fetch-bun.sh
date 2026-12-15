@@ -20,7 +20,7 @@ case "$TARGET" in
   *) echo "error: no Bun build for $TARGET" >&2; exit 1 ;;
 esac
 
-EXPECTED="$(awk -v f="$ASSET.zip" '$2 == f { print $1 }' "$RT/SHA256SUMS")"
+EXPECTED="$(awk -v f="$ASSET.zip" '{ sub(/\r$/, "") } $2 == f { print $1 }' "$RT/SHA256SUMS")"
 [ -n "$EXPECTED" ] || { echo "error: $ASSET.zip is not in $RT/SHA256SUMS" >&2; exit 1; }
 OUT="$RT/bun-$TARGET.zip"
 

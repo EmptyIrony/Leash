@@ -39,7 +39,8 @@ async function startBridge(sc) {
   if (!log.includes('listening on')) { child.kill(); throw new Error('rust bridge did not start:\n' + log); }
   return { home, port, child, log: () => log, stop: async () => {
     await stop(child);
-    // Windows may hold a file a moment longer (an antivirus scan of the Bun the bridge unpacked there): a temp folder left behind is no failure
+    // on Windows the Bun the bridge unpacked into this home can stay locked for a while after it stops (cause not pinned
+    // down: no process is left, and the folder deletes fine later): a temp folder left behind is no failure
     try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { console.warn('left behind ' + home + ': ' + e.code); }
   } };
 }

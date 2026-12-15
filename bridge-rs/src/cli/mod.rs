@@ -95,7 +95,8 @@ fn system_deps_for(cfg_dir: &str, persist: bool) -> Deps {
 #[cfg(windows)]
 pub fn hold_console_on_failure(code: i32) {
     unsafe extern "system" { fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32; }
-    if code == 0 || std::env::var_os("LEASH_LOG_FILE").is_some() { return; }
+    use std::io::IsTerminal;
+    if code == 0 || std::env::var_os("LEASH_LOG_FILE").is_some() || !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() { return; }
     let mut pids = [0u32; 2];
     if unsafe { GetConsoleProcessList(pids.as_mut_ptr(), 2) } == 1 {
         err("Press Enter to close this window.");

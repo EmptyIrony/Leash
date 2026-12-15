@@ -3,3 +3,6 @@
 *.ps1 text eol=lf
 *.js text eol=lf
 *.mjs text eol=lf
+# read by tools/fetch-bun.sh (bash, awk) and build.rs on every runner, Windows included
+runtime/BUN_VERSION text eol=lf
+runtime/SHA256SUMS text eol=lf
