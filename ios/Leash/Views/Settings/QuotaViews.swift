@@ -61,7 +61,7 @@ struct QuotaSheet: View {
             .scrollContentBackground(.hidden)
             .background { SpaceBackground(stars: false) }
             .scrollEdgeEffectStyle(.soft, for: .top)
-            .navigationTitle(tab == .quota ? "Quota" : "Usage")
+            .navigationTitle(tab == .quota ? LocalizedStringKey("Quota") : LocalizedStringKey("Usage"))
             .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }

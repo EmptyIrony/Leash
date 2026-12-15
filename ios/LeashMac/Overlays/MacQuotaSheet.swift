@@ -85,9 +85,11 @@ struct MacQuotaSheet: View {
                     .frame(width: 150)
                 },
                 subtitle: {
-                    Text(tab == .quota
-                         ? "Remaining capacity and reset windows across agents"
-                         : "Periodic token consumption and API-equivalent USD across agents")
+                    if tab == .quota {
+                        Text("Remaining capacity and reset windows across agents")
+                    } else {
+                        Text("Periodic token consumption and API-equivalent USD across agents")
+                    }
                 }
             )
             ScrollView {

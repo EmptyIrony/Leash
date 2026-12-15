@@ -145,7 +145,7 @@ struct MacUsageView: View {
                 tokenCell(
                     label: "Output",
                     value: compactNumber(t.outputTokens),
-                    sub: t.thoughtTokens > 0 ? "incl. \(compactNumber(t.thoughtTokens)) thought" : nil
+                    sub: t.thoughtTokens > 0 ? String(localized: "incl. \(compactNumber(t.thoughtTokens)) thought") : nil
                 )
             }
         }
@@ -157,7 +157,7 @@ struct MacUsageView: View {
 
     private func costCaption(_ t: UsageTotals) -> String {
         if t.reportedCostUsd > 0 && t.estimatedCostUsd > 0 {
-            return "Exact \(UsageFormat.usd(t.reportedCostUsd)) · Est. \(UsageFormat.usd(t.estimatedCostUsd))"
+            return String(localized: "Exact \(UsageFormat.usd(t.reportedCostUsd)) · Est. \(UsageFormat.usd(t.estimatedCostUsd))")
         }
         if t.reportedCostUsd > 0 {
             return String(localized: "SDK exact USD")
@@ -226,7 +226,7 @@ struct MacUsageView: View {
                             Text(verbatim: a.label)
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(Theme.textPrimary)
-                            Text(verbatim: "\(a.turns)t")
+                            Text("\(a.turns) turns")
                                 .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(Theme.textTertiary)
                             Spacer(minLength: 8)
@@ -276,7 +276,7 @@ struct MacUsageView: View {
                                     .background(Theme.bgSunken, in: Capsule())
                                     .overlay { Capsule().strokeBorder(Theme.hairline) }
                             }
-                            Text(verbatim: "↑\(compactNumber(m.inputTokens)) · cache \(compactNumber(m.cachedReadTokens)) · write \(compactNumber(m.cachedWriteTokens)) · ↓\(compactNumber(m.outputTokens)) · \(m.turns)t")
+                            Text("↑\(compactNumber(m.inputTokens)) · cache \(compactNumber(m.cachedReadTokens)) · write \(compactNumber(m.cachedWriteTokens)) · ↓\(compactNumber(m.outputTokens)) · \(m.turns) turns")
                                 .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(Theme.textTertiary)
                                 .lineLimit(1)
@@ -338,7 +338,7 @@ struct MacUsageView: View {
             Text("No usage recorded yet")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
-            Text("Token and equivalent USD consumption will appear here in real time as turns finish through the bridge.")
+            Text("Token and equivalent USD consumption appears here in real time as turns finish through the bridge.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
         }

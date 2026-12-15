@@ -39,7 +39,7 @@ struct UsageBarChart: View {
                     Text(verbatim: UsageFormat.usd(b.costUsd))
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(Theme.accent)
-                    Text(verbatim: "· \(compactNumber(b.totalTokens)) tok · \(b.turns)t")
+                    Text("· \(compactNumber(b.totalTokens)) tok · \(b.turns) turns")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(Theme.textSecondary)
                 } else {
@@ -49,7 +49,7 @@ struct UsageBarChart: View {
                 }
                 Spacer(minLength: 4)
                 if let peak = buckets.map(\.costUsd).max(), peak > 0 {
-                    Text(verbatim: "max \(UsageFormat.usd(peak))")
+                    Text("Peak \(UsageFormat.usd(peak))")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(Theme.textTertiary)
                 }
@@ -258,7 +258,7 @@ struct IOSUsageContentView: View {
             }
 
             if t.reportedCostUsd > 0 && t.estimatedCostUsd > 0 {
-                Text(verbatim: "SDK exact \(UsageFormat.usd(t.reportedCostUsd)) · Est. \(UsageFormat.usd(t.estimatedCostUsd))")
+                Text("SDK exact \(UsageFormat.usd(t.reportedCostUsd)) · Est. \(UsageFormat.usd(t.estimatedCostUsd))")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(Theme.textTertiary)
             } else if t.estimatedCostUsd > 0 {
@@ -348,7 +348,7 @@ struct IOSUsageContentView: View {
                                 .background(Theme.hairline.opacity(0.6), in: Capsule())
                                 .foregroundStyle(Theme.textSecondary)
                         }
-                        Text(verbatim: "↑\(compactNumber(m.inputTokens)) · cache \(compactNumber(m.cachedReadTokens)) · ↓\(compactNumber(m.outputTokens)) · \(m.turns)t")
+                        Text("↑\(compactNumber(m.inputTokens)) · cache \(compactNumber(m.cachedReadTokens)) · ↓\(compactNumber(m.outputTokens)) · \(m.turns) turns")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(Theme.textTertiary)
                     }
