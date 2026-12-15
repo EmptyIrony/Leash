@@ -178,6 +178,68 @@ struct UsageModelRow: Identifiable, Equatable, Hashable {
     }
 }
 
+struct QuotaWindowTelemetry: Identifiable, Equatable, Hashable {
+    let id: String // "<agent>:<poolId>:<window>"
+    let agent: String
+    let agentLabel: String
+    let poolId: String
+    let poolLabel: String
+    let poolModel: String?
+    let planTier: String?
+    let window: String // 5h | weekly | daily | monthly
+    let windowDurationMs: Double
+    let windowStartMs: Double
+    let hasLiveQuota: Bool
+    let remainingFraction: Double?
+    let resetDate: Date?
+    let windowSpendUsd: Double
+    let windowTokens: Int
+    let windowTurns: Int
+    let estimatedCapUsd: Double
+    let baselineCapUsd: Double
+    let capSource: String // custom | observed | baseline
+    let impliedCapUsd: Double?
+    let observedCapUsd: Double?
+    let observedSamples: Int
+    let customCapUsd: Double?
+
+    init?(_ j: JSON) {
+        guard let key = j["key"]?.string,
+              let agent = j["agent"]?.string,
+              let window = j["window"]?.string else { return nil }
+        id = key
+        self.agent = agent
+        agentLabel = j["agentLabel"]?.string ?? agent
+        poolId = j["poolId"]?.string ?? agent
+        poolLabel = j["poolLabel"]?.string ?? agentLabel
+        poolModel = j["poolModel"]?.string
+        planTier = j["planTier"]?.string
+        self.window = window
+        windowDurationMs = j["windowDurationMs"]?.double ?? (window == "weekly" ? 604_800_000 : 18_000_000)
+        windowStartMs = j["windowStartMs"]?.double ?? 0
+        hasLiveQuota = j["hasLiveQuota"]?.bool ?? false
+        remainingFraction = j["remainingFraction"]?.double
+        if let ms = j["resetMs"]?.double {
+            resetDate = Date(timeIntervalSince1970: ms / 1000)
+        } else if let isoStr = j["resetTime"]?.string {
+            let iso = ISO8601DateFormatter()
+            resetDate = iso.date(from: isoStr)
+        } else {
+            resetDate = nil
+        }
+        windowSpendUsd = j["windowSpendUsd"]?.double ?? 0
+        windowTokens = j["windowTokens"]?.int ?? 0
+        windowTurns = j["windowTurns"]?.int ?? 0
+        estimatedCapUsd = j["estimatedCapUsd"]?.double ?? 20
+        baselineCapUsd = j["baselineCapUsd"]?.double ?? estimatedCapUsd
+        capSource = j["capSource"]?.string ?? "baseline"
+        impliedCapUsd = j["impliedCapUsd"]?.double
+        observedCapUsd = j["observedCapUsd"]?.double
+        observedSamples = j["observedSamples"]?.int ?? 0
+        customCapUsd = j["customCapUsd"]?.double
+    }
+}
+
 struct UsageReport: Equatable, Hashable {
     let period: UsagePeriod
     let granularity: String
@@ -188,6 +250,7 @@ struct UsageReport: Equatable, Hashable {
     let buckets: [UsageBucket]
     let byAgent: [UsageAgentRow]
     let byModel: [UsageModelRow]
+    let quotaWindows: [QuotaWindowTelemetry]
 
     init?(_ j: JSON?) {
         guard let j, !j.isNull, j["totals"] != nil else { return nil }
@@ -200,6 +263,7 @@ struct UsageReport: Equatable, Hashable {
         buckets = (j["buckets"]?.array ?? []).compactMap(UsageBucket.init)
         byAgent = (j["byAgent"]?.array ?? []).compactMap(UsageAgentRow.init)
         byModel = (j["byModel"]?.array ?? []).compactMap(UsageModelRow.init)
+        quotaWindows = (j["quotaWindows"]?.array ?? []).compactMap(QuotaWindowTelemetry.init)
     }
 }
 

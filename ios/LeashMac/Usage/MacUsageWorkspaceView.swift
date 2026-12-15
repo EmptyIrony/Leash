@@ -33,6 +33,7 @@ struct MacUsageWorkspaceView: View {
 
                 if let r = activeReport {
                     kpiGrid(r)
+                    MacQuotaRunwayCard(report: r, selectedAgent: selectedAgent, isWide: isWide)
                     MacUsageChartCard(
                         report: r,
                         agentOrder: agentOrder,
@@ -52,6 +53,7 @@ struct MacUsageWorkspaceView: View {
                 } else if let err = model.usageError {
                     MacSheetBanner(text: Text(verbatim: err), systemImage: "exclamationmark.triangle.fill", tint: Theme.danger)
                 } else {
+                    MacQuotaRunwayCard(report: nil, selectedAgent: selectedAgent, isWide: isWide)
                     emptyState
                 }
             }
@@ -81,7 +83,7 @@ struct MacUsageWorkspaceView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    Task { await load() }
+                    Task { await refreshAll() }
                 } label: {
                     if refreshing {
                         ProgressView().controlSize(.small)
@@ -93,8 +95,14 @@ struct MacUsageWorkspaceView: View {
                 .help(Text("Refresh"))
             }
         }
+        .task {
+            await model.refreshQuotaIfStale(olderThan: 120)
+        }
         .task(id: "\(period.rawValue)|\(selectedAgent ?? "")|\(model.usageVersion)") {
             await load()
+        }
+        .onChange(of: model.quotas) { _, _ in
+            Task { await load() }
         }
     }
 
@@ -108,6 +116,15 @@ struct MacUsageWorkspaceView: View {
     private func load() async {
         refreshing = true
         defer { refreshing = false }
+        if let fetched = await model.refreshUsage(period: period, agent: selectedAgent) {
+            report = fetched
+        }
+    }
+
+    private func refreshAll() async {
+        refreshing = true
+        defer { refreshing = false }
+        await model.refreshQuota(force: true)
         if let fetched = await model.refreshUsage(period: period, agent: selectedAgent) {
             report = fetched
         }

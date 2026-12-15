@@ -176,8 +176,27 @@ impl Router {
         if method == "bridge/info" { return Ok(self.info()); }
         if method == "bridge/agents" { return Ok(obj! { "agents" => self.order.iter().map(|id| self.hubs[id].agent_summary()).collect::<Vec<_>>() }); }
         if method == "bridge/usage" {
-            let labels: HashMap<String, String> = self.hubs.iter().map(|(id, h)| (id.clone(), h.label.clone())).collect();
-            return Ok(self.usage.query(&params, &labels));
+            let agents: Vec<crate::usage::AgentQuotaInput> = self
+                .order
+                .iter()
+                .map(|id| {
+                    let h = &self.hubs[id];
+                    let quota = h.quota().map(|q| q.latest()).unwrap_or(Value::Null);
+                    crate::usage::AgentQuotaInput { id: id.clone(), label: h.label.clone(), quota }
+                })
+                .collect();
+            return Ok(self.usage.query_with_quotas(&params, &agents));
+        }
+        if method == "bridge/usageBudget" {
+            let key = params.get("key").str_or_empty();
+            let mode = params.get("mode").str_or("custom");
+            let usd = params.get("usd").as_f64();
+            let res = self
+                .usage
+                .set_quota_budget(key, mode, usd, rt::now_ms())
+                .map_err(|e| RpcError::new(-32602, e))?;
+            self.broadcast(&obj! { "op" => "usage_changed" });
+            return Ok(res);
         }
         if method.starts_with("team/") { return self.team.handle(method, &params); }
         let agent = params.get("agent").clone();

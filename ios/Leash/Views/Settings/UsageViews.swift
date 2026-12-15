@@ -163,6 +163,7 @@ struct IOSUsageContentView: View {
 
             if let r = activeReport {
                 summaryCard(r)
+                IOSQuotaRunwayCard(report: r, selectedAgent: selectedAgent)
                 chartCard(r)
                 if !r.byAgent.isEmpty && selectedAgent == nil {
                     agentsCard(r)
@@ -185,11 +186,18 @@ struct IOSUsageContentView: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.attention)
             } else {
+                IOSQuotaRunwayCard(report: nil, selectedAgent: selectedAgent)
                 emptyCard
             }
         }
+        .task {
+            await model.refreshQuotaIfStale(olderThan: 120)
+        }
         .task(id: "\(period.rawValue)|\(selectedAgent ?? "")|\(model.usageVersion)") {
             await load()
+        }
+        .onChange(of: model.quotas) { _, _ in
+            Task { await load() }
         }
     }
 

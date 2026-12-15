@@ -62,6 +62,8 @@ final class AppModel {
     var usageError: String?
     /// Incremented whenever the bridge broadcasts `usage_changed` so open Usage panels refresh live.
     var usageVersion = 0
+    /// Optimistic local USD quota cap drafts while adjusting sliders (synced via `bridge/usageBudget`).
+    var quotaBudgetDrafts: [String: QuotaBudgetAdjustment] = [:]
     /// legacy single-agent accessors (Antigravity)
     var quota: QuotaInfo? { quotas["agy"] ?? quotas.values.first }
     var quotaError: String? { quotaErrors["agy"] }

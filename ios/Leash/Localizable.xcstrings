@@ -8682,6 +8682,346 @@
           }
         }
       }
+    },
+    "Custom" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手动"
+          }
+        }
+      }
+    },
+    "5H" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5小时"
+          }
+        }
+      }
+    },
+    "1W" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1周"
+          }
+        }
+      }
+    },
+    "1D" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1天"
+          }
+        }
+      }
+    },
+    "1M" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1月"
+          }
+        }
+      }
+    },
+    "/d" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/天"
+          }
+        }
+      }
+    },
+    "/h" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/时"
+          }
+        }
+      }
+    },
+    "Tomorrow %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "明天 %@"
+          }
+        }
+      }
+    },
+    "Est. empty %@ (in %@)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预计 %1$@ 用完（%2$@ 后）"
+          }
+        }
+      }
+    },
+    "Est. %lld%% left at reset (≈ %@)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置时预计剩 %1$lld%%（≈ %2$@）"
+          }
+        }
+      }
+    },
+    "Exhausted" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已用尽"
+          }
+        }
+      }
+    },
+    "Est. 100%% left at reset (≈ %@)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置时预计剩 100%%（≈ %@）"
+          }
+        }
+      }
+    },
+    "Measuring pace · %lld%% used" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "统计速率中 · 已用 %lld%%"
+          }
+        }
+      }
+    },
+    "No spend in %@ window" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "近 %@ 无消耗"
+          }
+        }
+      }
+    },
+    "Over %@ reference cap" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已超 %@ 参考额度"
+          }
+        }
+      }
+    },
+    "~%@ runway at %@ pace" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 %2$@ 速率可撑 ~%1$@"
+          }
+        }
+      }
+    },
+    "Within reference budget" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在参考额度内"
+          }
+        }
+      }
+    },
+    "Rolling 7d" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "滚动 7 天"
+          }
+        }
+      }
+    },
+    "Rolling 5h" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "滚动 5 小时"
+          }
+        }
+      }
+    },
+    "Resetting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置中"
+          }
+        }
+      }
+    },
+    "Resets in %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 后重置"
+          }
+        }
+      }
+    },
+    "%@ avg · %lld turns" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "均值 %1$@ · %2$lld 轮"
+          }
+        }
+      }
+    },
+    "Ledger %@ · %lld turns" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "账单 %1$@ · %2$lld 轮"
+          }
+        }
+      }
+    },
+    "Window ledger: %@ (%lld turns) · %lld%% quota used" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前窗口账单：%1$@（%2$lld 轮）· 额度已用 %3$lld%%"
+          }
+        }
+      }
+    },
+    "Implied 100%% value: ≈ %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "反推满额约值：≈ %@"
+          }
+        }
+      }
+    },
+    "Use Auto" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切回自动"
+          }
+        }
+      }
+    },
+    "Learned auto baseline: ≈ %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已学习自动估值：≈ %@"
+          }
+        }
+      }
+    },
+    "Auto refines from recorded spend once ≥5%% of the window is used." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前窗口消耗满 5%% 后，将根据实际账单自动校准估值。"
+          }
+        }
+      }
+    },
+    "No live quota feed for this agent. Reference cap tracks rolling %@ ledger spend (%@)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该 Agent 暂无实时额度接口，将按参考额度跟踪滚动 %1$@ 账单消耗（%2$@）。"
+          }
+        }
+      }
+    },
+    "Quota Value & Runway" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "额度估值与消耗预测"
+          }
+        }
+      }
+    },
+    "Refresh live quota" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷新实时额度"
+          }
+        }
+      }
+    },
+    "Ledger" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "账单推算"
+          }
+        }
+      }
+    },
+    "Quota %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "额度 %@"
+          }
+        }
+      }
+    },
+    "Adjust estimated USD value for this window" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调整该窗口的等效美元估值"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

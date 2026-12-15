@@ -654,6 +654,191 @@ fn router_and_hub_record_live_turn_into_sqlite_and_serve_bridge_usage() {
     assert!(report.at(&["totals", "costUsd"]).as_f64().unwrap_or(0.0) > 0.0);
     assert_eq!(report.get("byAgent").items().len(), 1);
     assert_eq!(report.get("byAgent").items()[0].get("label").as_str(), Some("Antigravity"));
+    assert_eq!(report.get("quotaWindows").items().len(), 2);
+
+    // Dynamic budget adjustment via bridge/usageBudget broadcasts usage_changed and persists in store
+    let adj = r
+        .call(
+            Some(&client),
+            "bridge/usageBudget",
+            obj! { "key" => "agy:agy:5h", "mode" => "custom", "usd" => 42.5 },
+        )
+        .unwrap();
+    assert_eq!(adj.get("ok").as_bool(), Some(true));
+    assert_eq!(adj.get("mode").as_str(), Some("custom"));
+    assert_eq!(adj.get("usd").as_f64(), Some(42.5));
+
+    let report2 = r.call(Some(&client), "bridge/usage", obj! { "period" => "today" }).unwrap();
+    let w5h = report2
+        .get("quotaWindows")
+        .items()
+        .iter()
+        .find(|w| w.get("key").as_str() == Some("agy:agy:5h"))
+        .expect("5h window");
+    assert_eq!(w5h.get("estimatedCapUsd").as_f64(), Some(42.5));
+    assert_eq!(w5h.get("capSource").as_str(), Some("custom"));
 
     r.stop();
+}
+
+#[test]
+fn quota_budget_iso_parsing_and_pool_matching() {
+    use super::budget::{model_belongs_to_pool, parse_iso_ms};
+
+    // 2026-12-15T10:30:00Z
+    let utc = parse_iso_ms("2026-12-15T10:30:00Z").expect("valid Z");
+    let offset = parse_iso_ms("2026-12-15T18:30:00+08:00").expect("valid +08:00");
+    let frac = parse_iso_ms("2026-12-15T10:30:00.500Z").expect("valid frac");
+    assert_eq!(utc, offset);
+    assert_eq!(frac, utc + 500);
+    assert!(parse_iso_ms("not-a-date").is_none());
+
+    // Antigravity pool attribution separates Gemini vs 3p (Claude/GPT) vs Argon
+    assert!(model_belongs_to_pool("agy", "gemini", None, "gemini-4-neon"));
+    assert!(!model_belongs_to_pool("agy", "gemini", None, "claude-opus-5-5"));
+    assert!(!model_belongs_to_pool("agy", "gemini", None, "gemini-pro-orchestrator-argon"));
+    assert!(model_belongs_to_pool("agy", "3p", None, "claude-opus-5-5"));
+    assert!(model_belongs_to_pool("agy", "3p", None, "gpt-6.2-sol"));
+    assert!(!model_belongs_to_pool("agy", "3p", None, "gemini-4-neon"));
+    assert!(model_belongs_to_pool("agy", "gemini-argon", None, "gemini-pro-orchestrator-argon"));
+
+    // Claude general vs model-scoped pool
+    assert!(model_belongs_to_pool("claude", "claude", None, "claude-opus-5-5"));
+    assert!(model_belongs_to_pool("claude", "claude-fable", Some("Fable"), "claude-fable-1"));
+    assert!(!model_belongs_to_pool("claude", "claude-fable", Some("Fable"), "claude-opus-5-5"));
+}
+
+#[test]
+fn quota_windows_window_spend_implied_calibration_and_override() {
+    let store = UsageStore::memory();
+    // Anchor: 2026-12-15T12:00:00Z
+    let now_ms = super::budget::parse_iso_ms("2026-12-15T12:00:00Z").unwrap();
+    // 5h window resets at 14:00:00Z => active window is [09:00:00Z, 12:00:00Z] (3h elapsed)
+    let inside_5h = super::budget::parse_iso_ms("2026-12-15T10:30:00Z").unwrap();
+    let before_5h_inside_wk = super::budget::parse_iso_ms("2026-12-14T10:30:00Z").unwrap();
+
+    // Claude turn inside 5h window: $6.00 reported
+    store.record(UsageRecord {
+        ts: inside_5h,
+        agent: "claude".into(),
+        session_id: "s1".into(),
+        cwd: None,
+        kind: "turn".into(),
+        models: vec![ModelUsageEntry {
+            model: "claude-opus-5-5".into(),
+            tokens: TokenBreakdown { input_tokens: 1000, output_tokens: 500, total_tokens: 1500, ..Default::default() },
+        }],
+        reported_cost_usd: Some(6.00),
+        session_cost_usd: None,
+        duration_ms: None,
+    });
+    // Older Claude turn outside 5h window, inside weekly window: $14.00 reported
+    store.record(UsageRecord {
+        ts: before_5h_inside_wk,
+        agent: "claude".into(),
+        session_id: "s0".into(),
+        cwd: None,
+        kind: "turn".into(),
+        models: vec![ModelUsageEntry {
+            model: "claude-opus-5-5".into(),
+            tokens: TokenBreakdown { input_tokens: 2000, output_tokens: 1000, total_tokens: 3000, ..Default::default() },
+        }],
+        reported_cost_usd: Some(14.00),
+        session_cost_usd: None,
+        duration_ms: None,
+    });
+    // Codex turn inside rolling 5h window: $3.00 reported
+    store.record(UsageRecord {
+        ts: inside_5h,
+        agent: "codex".into(),
+        session_id: "s2".into(),
+        cwd: None,
+        kind: "turn".into(),
+        models: vec![ModelUsageEntry {
+            model: "gpt-6.2-sol".into(),
+            tokens: TokenBreakdown { input_tokens: 1000, output_tokens: 500, total_tokens: 1500, ..Default::default() },
+        }],
+        reported_cost_usd: Some(3.00),
+        session_cost_usd: None,
+        duration_ms: None,
+    });
+
+    let claude_quota = obj! {
+        "planTier" => "Max",
+        "pools" => arr![
+            obj! {
+                "id" => "claude",
+                "label" => "Claude",
+                "buckets" => arr![
+                    obj! { "id" => "session", "window" => "5h", "remainingFraction" => 0.70, "resetTime" => "2026-12-15T14:00:00Z" },
+                    obj! { "id" => "weekly", "window" => "weekly", "remainingFraction" => 0.80, "resetTime" => "2026-12-18T12:00:00Z" }
+                ]
+            }
+        ],
+        "fetchedAt" => now_ms,
+    };
+
+    let agents = vec![
+        AgentQuotaInput { id: "claude".into(), label: "Claude Code".into(), quota: claude_quota.clone() },
+        AgentQuotaInput { id: "codex".into(), label: "Codex".into(), quota: Value::Null },
+    ];
+
+    let report = store.query_with_quotas(&obj! { "period" => "7d", "nowMs" => now_ms }, &agents);
+    let windows = report.get("quotaWindows").items();
+    assert_eq!(windows.len(), 4);
+
+    // Claude 5h: $6.00 spent across 30% used => implied full cap = $20.00!
+    let c5 = windows.iter().find(|w| w.get("key").as_str() == Some("claude:claude:5h")).unwrap();
+    assert_eq!(c5.get("hasLiveQuota").as_bool(), Some(true));
+    assert!((c5.get("windowSpendUsd").as_f64().unwrap() - 6.0).abs() < 1e-6);
+    assert_eq!(c5.get("windowTurns").as_u64(), Some(1));
+    assert!((c5.get("impliedCapUsd").as_f64().unwrap() - 20.0).abs() < 0.01);
+    assert!((c5.get("estimatedCapUsd").as_f64().unwrap() - 20.0).abs() < 0.01);
+    assert_eq!(c5.get("capSource").as_str(), Some("observed"));
+
+    // Claude weekly: $6 + $14 = $20 across 20% used => implied full cap = $100.00!
+    let cw = windows.iter().find(|w| w.get("key").as_str() == Some("claude:claude:weekly")).unwrap();
+    assert!((cw.get("windowSpendUsd").as_f64().unwrap() - 20.0).abs() < 1e-6);
+    assert_eq!(cw.get("windowTurns").as_u64(), Some(2));
+    assert!((cw.get("impliedCapUsd").as_f64().unwrap() - 100.0).abs() < 0.01);
+    assert!((cw.get("estimatedCapUsd").as_f64().unwrap() - 100.0).abs() < 0.01);
+
+    // Codex has no live quota -> rolling 5h & weekly ledger windows
+    let x5 = windows.iter().find(|w| w.get("key").as_str() == Some("codex:codex:5h")).unwrap();
+    assert_eq!(x5.get("hasLiveQuota").as_bool(), Some(false));
+    assert!((x5.get("windowSpendUsd").as_f64().unwrap() - 3.0).abs() < 1e-6);
+    assert_eq!(x5.get("capSource").as_str(), Some("baseline"));
+
+    // After 5h window resets to 100% remaining, learned EMA ($20.00) is preserved in Auto mode!
+    let fresh_claude_quota = obj! {
+        "planTier" => "Max",
+        "pools" => arr![
+            obj! {
+                "id" => "claude",
+                "label" => "Claude",
+                "buckets" => arr![
+                    obj! { "id" => "session", "window" => "5h", "remainingFraction" => 1.0, "resetTime" => "2026-12-15T19:00:00Z" }
+                ]
+            }
+        ],
+        "fetchedAt" => now_ms + 3 * 3_600_000,
+    };
+    let agents_fresh = vec![AgentQuotaInput { id: "claude".into(), label: "Claude Code".into(), quota: fresh_claude_quota }];
+    let after_reset = store.query_with_quotas(&obj! { "period" => "7d", "nowMs" => now_ms + 3 * 3_600_000 }, &agents_fresh);
+    let c5_fresh = after_reset.get("quotaWindows").items().first().unwrap();
+    assert_eq!(c5_fresh.get("capSource").as_str(), Some("observed"));
+    assert!((c5_fresh.get("estimatedCapUsd").as_f64().unwrap() - 20.0).abs() < 0.01);
+
+    // Custom override takes priority over observed, and reset-to-auto restores observed!
+    store.set_quota_budget("claude:claude:5h", "custom", Some(35.0), now_ms).unwrap();
+    let custom_rep = store.query_with_quotas(&obj! { "period" => "7d", "nowMs" => now_ms }, &agents);
+    let c5_custom = custom_rep.get("quotaWindows").items().iter().find(|w| w.get("key").as_str() == Some("claude:claude:5h")).unwrap();
+    assert_eq!(c5_custom.get("capSource").as_str(), Some("custom"));
+    assert_eq!(c5_custom.get("estimatedCapUsd").as_f64(), Some(35.0));
+
+    store.set_quota_budget("claude:claude:5h", "auto", None, now_ms).unwrap();
+    let auto_rep = store.query_with_quotas(&obj! { "period" => "7d", "nowMs" => now_ms }, &agents);
+    let c5_auto = auto_rep.get("quotaWindows").items().iter().find(|w| w.get("key").as_str() == Some("claude:claude:5h")).unwrap();
+    assert_eq!(c5_auto.get("capSource").as_str(), Some("observed"));
+    assert!((c5_auto.get("estimatedCapUsd").as_f64().unwrap() - 20.0).abs() < 0.01);
 }

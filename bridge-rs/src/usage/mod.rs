@@ -2,6 +2,7 @@
 //! shared across all agent hubs.
 
 pub mod aggregate;
+pub mod budget;
 pub mod extract;
 pub mod pricing;
 pub mod speed;
@@ -9,6 +10,7 @@ pub mod speed;
 mod tests;
 
 pub use aggregate::Period;
+pub use budget::{AgentQuotaInput, QuotaBudgetState};
 pub use extract::{
     compute_session_cost_delta, extract_btw_helper_usage, extract_prompt_usage, merge_model_entries,
     resolve_session_model, usage_update_cost_usd, ModelUsageEntry, TokenBreakdown,
@@ -81,6 +83,8 @@ pub struct UsageRecord {
 struct Inner {
     conn: Connection,
     pricing_path: Option<String>,
+    budgets_path: Option<String>,
+    budgets: QuotaBudgetState,
     log: crate::hub::LogFn,
 }
 
@@ -101,6 +105,8 @@ impl UsageStore {
     pub fn open(state_dir: Option<&str>, log: crate::hub::LogFn) -> Self {
         let pl = Platform::current();
         let pricing_path = state_dir.map(|d| platform::join(pl, &[d, "pricing.json"]));
+        let budgets_path = state_dir.map(|d| platform::join(pl, &[d, "quota-budgets.json"]));
+        let budgets = QuotaBudgetState::load(budgets_path.as_deref());
         let conn = match state_dir {
             Some(dir) => {
                 let _ = std::fs::create_dir_all(dir);
@@ -135,7 +141,7 @@ impl UsageStore {
                 mem
             }
         };
-        UsageStore(Arc::new(Mutex::new(Inner { conn, pricing_path, log })))
+        UsageStore(Arc::new(Mutex::new(Inner { conn, pricing_path, budgets_path, budgets, log })))
     }
 
     /// In-memory SQLite store (used in unit tests without touching disk).
@@ -223,10 +229,20 @@ impl UsageStore {
 
     /// Query aggregated usage for `bridge/usage` using an indexed time-range scan in SQLite.
     pub fn query(&self, params_val: &Value, agent_labels: &HashMap<String, String>) -> Value {
+        let mut agents: Vec<AgentQuotaInput> = agent_labels
+            .iter()
+            .map(|(id, label)| AgentQuotaInput { id: id.clone(), label: label.clone(), quota: Value::Null })
+            .collect();
+        agents.sort_by(|a, b| a.id.cmp(&b.id));
+        self.query_with_quotas(params_val, &agents)
+    }
+
+    /// Query aggregated usage plus per-harness quota window telemetry & dynamic USD capacity estimates.
+    pub fn query_with_quotas(&self, params_val: &Value, agents: &[AgentQuotaInput]) -> Value {
         let period = Period::parse(params_val.get("period").str_or("7d"));
         let agent_filter = params_val.get("agent").as_str().filter(|s| !s.is_empty());
         let now_ms = params_val.get("nowMs").as_u64().unwrap_or_else(rt::now_ms);
-        let g = self.0.lock().unwrap();
+        let mut g = self.0.lock().unwrap();
         let pricing = PricingTable::load(g.pricing_path.as_deref());
 
         let earliest_ts = if period == Period::All {
@@ -235,14 +251,66 @@ impl UsageStore {
             None
         };
         let (from_ms, to_ms) = aggregate::query_window(period, now_ms, earliest_ts);
-        let records = match load_records_in_range(&g.conn, from_ms, to_ms, agent_filter) {
+        let quota_from_ms = budget::required_lookback_ms(agents, now_ms);
+        let scan_from = from_ms.min(quota_from_ms);
+        let scan_to = to_ms.max(now_ms.saturating_add(1));
+
+        let records = match load_records_in_range(&g.conn, scan_from, scan_to, agent_filter) {
             Ok(r) => r,
             Err(e) => {
                 (g.log)(format!("usage: sqlite query failed: {}", e));
                 Vec::new()
             }
         };
-        aggregate::aggregate(&records, &pricing, agent_labels, period, agent_filter, now_ms)
+        let agent_labels: HashMap<String, String> = agents
+            .iter()
+            .map(|a| (a.id.clone(), a.label.clone()))
+            .collect();
+        let mut report = aggregate::aggregate(&records, &pricing, &agent_labels, period, agent_filter, now_ms);
+
+        let (quota_windows, dirty) = budget::build_quota_windows(
+            agents,
+            &records,
+            &pricing,
+            &mut g.budgets,
+            agent_filter,
+            now_ms,
+        );
+        if dirty {
+            if let Err(e) = g.budgets.save(g.budgets_path.as_deref()) {
+                (g.log)(format!("usage: save quota budgets failed: {}", e));
+            }
+        }
+        report.set("quotaWindows", quota_windows);
+        report
+    }
+
+    /// Update or reset a harness/pool/window USD capacity override (`bridge/usageBudget`).
+    pub fn set_quota_budget(
+        &self,
+        key: &str,
+        mode: &str,
+        usd: Option<f64>,
+        now_ms: u64,
+    ) -> Result<Value, String> {
+        let mut g = self.0.lock().unwrap();
+        let normalized_mode = mode.trim().to_lowercase();
+        if normalized_mode == "auto" || normalized_mode == "reset" {
+            g.budgets.set_auto(key);
+        } else if normalized_mode == "custom" {
+            let val = usd.ok_or_else(|| "usd is required for custom mode".to_string())?;
+            g.budgets.set_custom(key, val, now_ms)?;
+        } else {
+            return Err(format!("unknown mode: {}", mode));
+        }
+        g.budgets.save(g.budgets_path.as_deref())?;
+        let active_usd = g.budgets.overrides.get(key.trim()).map(|o| o.usd);
+        Ok(obj! {
+            "ok" => true,
+            "key" => key.trim(),
+            "mode" => if active_usd.is_some() { "custom" } else { "auto" },
+            "usd" => active_usd.map(Value::from).unwrap_or(Value::Null),
+        })
     }
 
     pub fn len(&self) -> usize {
