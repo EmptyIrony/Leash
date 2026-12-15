@@ -204,10 +204,17 @@ mod tests {
         let t = set_timeout(10, move || { n2.fetch_add(100, Ordering::SeqCst); });
         clear_timer(t);
         let n3 = n.clone();
-        let iv = set_interval(5, move || { n3.fetch_add(1, Ordering::SeqCst); });
+        let two_ticks = Deferred::new();
+        let two_ticks2 = two_ticks.clone();
+        let iv = set_interval(5, move || {
+            if n3.fetch_add(1, Ordering::SeqCst) + 1 >= 2 {
+                two_ticks2.resolve(());
+            }
+        });
         assert_eq!(d.wait_timeout(1000), Some(1));
-        sleep_ms(20);
+        assert_eq!(two_ticks.wait_timeout(1000), Some(()));
         clear_timer(iv);
+        sleep_ms(15);
         let v = n.load(Ordering::SeqCst);
         assert!(v >= 2 && v < 100, "{v}");
     }

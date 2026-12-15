@@ -115,11 +115,25 @@ fn win32_writes_statusline_cmd_and_spawns_powershell_conpty() {
 #[test]
 fn concurrent_refreshes_share_one_run_and_fn_poller_checks_pools() {
     let runs = Arc::new(Mutex::new(0));
+    let entered = rt::Deferred::new();
+    let release = rt::Deferred::new();
     let r2 = runs.clone();
-    let p = FnQuotaPoller::new(Arc::new(move || { *r2.lock().unwrap() += 1; rt::sleep_ms(100); Ok(obj! { "pools" => arr![] }) }), quiet());
+    let entered2 = entered.clone();
+    let release2 = release.clone();
+    let p = FnQuotaPoller::new(
+        Arc::new(move || {
+            *r2.lock().unwrap() += 1;
+            entered2.resolve(());
+            release2.wait_timeout(2000);
+            Ok(obj! { "pools" => arr![] })
+        }),
+        quiet(),
+    );
     let p2 = p.clone();
     let t = std::thread::spawn(move || p2.refresh(0));
-    rt::sleep_ms(20);
+    assert_eq!(entered.wait_timeout(2000), Some(()));
+    let release3 = release.clone();
+    rt::set_timeout(40, move || { release3.resolve(()); });
     let a = p.refresh(0).unwrap();
     assert_eq!(t.join().unwrap().unwrap(), a);
     assert_eq!(*runs.lock().unwrap(), 1);
