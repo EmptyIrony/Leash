@@ -221,6 +221,9 @@ struct TelemetryPopoverView: View {
                 if let d = s.durationMs {
                     row("Duration", durationText(Double(d) / 1000))
                 }
+                if let g = s.generationMs, s.durationMs == nil || abs((s.durationMs ?? 0) - g) >= 500 {
+                    row("Generation", durationText(Double(g) / 1000))
+                }
                 if let hit = s.cacheHitRate {
                     row("Cache Hit", "\(Int((hit * 100).rounded()))%", tint: hit >= 0.5 ? Theme.success : Theme.textPrimary)
                 }

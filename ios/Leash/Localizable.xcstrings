@@ -8672,6 +8672,16 @@
           }
         }
       }
+    },
+    "Generation" : {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "生成耗时"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -4,6 +4,7 @@
 pub mod aggregate;
 pub mod extract;
 pub mod pricing;
+pub mod speed;
 #[cfg(test)]
 mod tests;
 
@@ -13,6 +14,7 @@ pub use extract::{
     resolve_session_model, usage_update_cost_usd, ModelUsageEntry, TokenBreakdown,
 };
 pub use pricing::{CostSource, ModelPrice, PricingTable, TurnCostResult};
+pub use speed::TurnSpeedClock;
 
 use crate::json::Value;
 use crate::platform::{self, Platform};

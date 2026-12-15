@@ -305,6 +305,7 @@ extension ChatStore {
             return appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
         case "tool_call":
             guard let id = u["toolCallId"]?.string else { return false }
+            if live { recordLiveToolCall() }
             if let existing = toolIndex[id] { existing.apply(u); return true }
             let t = ToolItem(toolCallId: id)
             t.apply(u)
@@ -353,7 +354,9 @@ extension ChatStore {
             return false
         case "leash_turn_stats":
             resetTurnPlans()
-            entries.append(.stats(TurnStats(u)))
+            let stats = TurnStats(u)
+            if live { calibrateFromTurnStats(stats) }
+            entries.append(.stats(stats))
             return true
         case "leash_auto_approved":
             if let id = u["toolCallId"]?.string, let t = toolIndex[id] { t.autoApproved = true }

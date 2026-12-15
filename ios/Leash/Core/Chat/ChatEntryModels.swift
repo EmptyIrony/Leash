@@ -241,6 +241,7 @@ struct TurnStats: Identifiable {
     let cachedTokens: Int?
     let cachedWriteTokens: Int?
     let durationMs: Int?
+    let generationMs: Int?
     let ttftMs: Int?
     let tokensPerSecond: Double?
     let model: String?
@@ -256,6 +257,7 @@ struct TurnStats: Identifiable {
         cachedTokens = us?["cachedReadTokens"]?.int
         cachedWriteTokens = us?["cachedWriteTokens"]?.int
         durationMs = u["durationMs"]?.int
+        generationMs = u["generationMs"]?.int
         ttftMs = u["ttftMs"]?.int
         tokensPerSecond = u["tokensPerSecond"]?.double
         model = u["model"]?.string

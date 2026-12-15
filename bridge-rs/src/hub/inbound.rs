@@ -95,8 +95,30 @@ impl Hub {
             _ => {}
         }
         let s = st.sessions.get_mut(&sid).unwrap();
-        if s.running && s.turn_first_output == 0 && matches!(u.get("sessionUpdate").as_str(), Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call")) {
-            s.turn_first_output = rt::now_ms();
+        if s.running {
+            let now = rt::now_ms();
+            let kind = u.get("sessionUpdate").as_str().unwrap_or("");
+            if s.turn_first_output == 0 && matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call") {
+                s.turn_first_output = now;
+            }
+            match kind {
+                "agent_message_chunk" | "agent_thought_chunk" => {
+                    if let Some(txt) = u.get("content").get("text").as_str() {
+                        s.speed_clock.on_stream_chunk(now, txt.len() as u64);
+                    }
+                }
+                "tool_call" => {
+                    let id = u.get("toolCallId").str_or_empty();
+                    let status = u.get("status").str_or_empty();
+                    s.speed_clock.on_tool_call(now, id, status);
+                }
+                "tool_call_update" => {
+                    let id = u.get("toolCallId").str_or_empty();
+                    let status = u.get("status").str_or_empty();
+                    s.speed_clock.on_tool_update(now, id, status);
+                }
+                _ => {}
+            }
         }
         self.record(&mut st, &sid, u);
     }
@@ -145,7 +167,11 @@ impl Hub {
             }
             let key = format!("{}:r{}", self.id, st.next_key);
             st.next_key += 1;
-            let p = Pending { key: key.clone(), rpc_id: rpc_id.clone(), method: method.to_string(), params, session_id: sid, subagent, created_at: rt::now_ms(), noticed_at: None };
+            let now = rt::now_ms();
+            if let Some(s) = st.sessions.get_mut(&sid) {
+                if s.running { s.speed_clock.on_permission_request(now, &key); }
+            }
+            let p = Pending { key: key.clone(), rpc_id: rpc_id.clone(), method: method.to_string(), params, session_id: sid, subagent, created_at: now, noticed_at: None };
             let msg = self.pending_msg(&p);
             st.pending.insert(key, p);
             self.broadcast(msg.clone());
@@ -195,6 +221,9 @@ impl Hub {
 
     pub(crate) fn resolve_pending(&self, st: &mut Locked<'_>, key: &str, info: Value) -> Option<Pending> {
         let p = st.pending.remove(key)?;
+        if let Some(s) = st.sessions.get_mut(&p.session_id) {
+            if s.running { s.speed_clock.on_permission_resolved(rt::now_ms(), key); }
+        }
         let mut msg = obj! { "op" => "resolved", "key" => key, "sessionId" => p.session_id.as_str() };
         if let Some(m) = info.as_object() { msg.obj_mut().extend(m); }
         self.broadcast(msg);

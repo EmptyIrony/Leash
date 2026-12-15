@@ -255,8 +255,10 @@ impl Hub {
         s.inflight += 1;
         s.running = true;
         if !was_running {
-            s.turn_start = rt::now_ms();
+            let now = rt::now_ms();
+            s.turn_start = now;
             s.turn_first_output = 0;
+            s.speed_clock.reset(now);
             s.last_stop_reason = None;
             s.end_pending = false;
             self.broadcast_turn(st, sid, Value::object());
@@ -379,23 +381,29 @@ impl Hub {
 
     fn record_turn_stats(&self, st: &mut Locked<'_>, sid: &str, usage: Value) {
         let end = rt::now_ms();
-        let (duration_ms, ttft_ms, tps, model_name, effort_name, stop_reason, cwd, models, reported_cost_usd, next_session_cost) = {
+        let (duration_ms, generation_ms, ttft_ms, tps, model_name, effort_name, stop_reason, cwd, models, reported_cost_usd, next_session_cost) = {
             let Some(s) = st.sessions.get_mut(sid) else { return };
-            let out = usage.get("outputTokens").as_f64().unwrap_or(0.0) + usage.get("thoughtTokens").as_f64().unwrap_or(0.0);
-            let gen_ms = if s.turn_first_output > 0 { end.saturating_sub(s.turn_first_output) } else { 0 };
+            let models = std::mem::take(&mut s.accum_models);
+            // Use probe-verified billable output tokens so `thoughtTokens` nested inside `outputTokens`
+            // (agy, codex) are never double-counted.
+            let mut exact_out = crate::usage::TokenBreakdown::from_value(&usage).billable_output_tokens();
+            if exact_out == 0 && !models.is_empty() {
+                exact_out = models.iter().map(|m| m.tokens.billable_output_tokens()).sum();
+            }
+            let speed = s.speed_clock.finish(end, exact_out);
+            let generation_ms = speed.map(|(ms, _)| ms);
+            let tps = speed.map(|(_, r)| Value::from(r)).unwrap_or(Value::Null);
             let find = |cat: &str| s.config_options.items().iter().find(|o| o.get("category").as_str() == Some(cat) || o.get("id").as_str() == Some(cat)).cloned();
             let name = |opt: Option<Value>| -> Value {
                 let Some(opt) = opt else { return Value::Null };
                 let v = opt.get("currentValue");
                 super::sessions::flat_options(&opt).iter().find(|o| o.get("value") == v).map(|o| o.get("name").clone()).filter(|n| !n.is_null()).unwrap_or_else(|| v.clone())
             };
-            let tps = if out > 0.0 && gen_ms > 250 { Value::from((out / (gen_ms as f64 / 1000.0) * 10.0).round() / 10.0) } else { Value::Null };
             let duration_ms = (s.turn_start > 0).then(|| end.saturating_sub(s.turn_start));
             let ttft_ms = if s.turn_first_output > 0 && s.turn_start > 0 { Value::from(s.turn_first_output as f64 - s.turn_start as f64) } else { Value::Null };
             let (reported_cost_usd, next_session_cost) = crate::usage::compute_session_cost_delta(s.last_session_cost_usd, s.turn_cost_latest.take());
             s.last_session_cost_usd = next_session_cost;
-            let models = std::mem::take(&mut s.accum_models);
-            (duration_ms, ttft_ms, tps, name(find("model")), name(find("thought_level")), s.last_stop_reason.clone(), s.cwd.clone(), models, reported_cost_usd, next_session_cost)
+            (duration_ms, generation_ms, ttft_ms, tps, name(find("model")), name(find("thought_level")), s.last_stop_reason.clone(), s.cwd.clone(), models, reported_cost_usd, next_session_cost)
         };
         let mut recorded_cost: Option<f64> = None;
         if let Some(store) = &self.usage {
@@ -421,6 +429,7 @@ impl Hub {
             "sessionUpdate" => "leash_turn_stats",
             "usage" => usage.clone(),
             "durationMs" => duration_ms.map(Value::from).unwrap_or(Value::Null),
+            "generationMs" => generation_ms.map(Value::from).unwrap_or(Value::Null),
             "ttftMs" => ttft_ms,
             "tokensPerSecond" => tps,
             "model" => model_name, "effort" => effort_name,
