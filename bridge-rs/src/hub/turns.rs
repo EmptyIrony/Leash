@@ -230,6 +230,9 @@ impl Hub {
             s.synth_user_text.clear();
             s.turn_seq = s.seq;   // the turn's log starts after turn_seq (team.rs reads it)
             s.accum_usage = None;
+            s.accum_models.clear();
+            s.turn_usage_fallback = None;
+            s.turn_cost_latest = None;
         }
         s.steer_after_pending = false;
         self.echo(st, sid, &mut items);
@@ -274,6 +277,9 @@ impl Hub {
             Ok(v) => {
                 s.last_stop_reason = Some(if v.get("stopReason").is_null() { "end_turn".into() } else { v.get("stopReason").to_js_string() });
                 let usage = v.get("usage").clone();
+                let fallback_model = crate::usage::resolve_session_model(&s.config_options, s.last_usage_model.as_deref());
+                let models = crate::usage::extract_prompt_usage(v, s.turn_usage_fallback.as_ref(), &fallback_model);
+                crate::usage::merge_model_entries(&mut s.accum_models, models);
                 if s.inflight <= 1 {
                     let total = merge_usage(s.accum_usage.take(), usage);
                     self.record_turn_stats(&mut st, sid, total);
@@ -292,6 +298,9 @@ impl Hub {
         if s.inflight > 0 { return r; }
         s.inflight = 0;
         s.accum_usage = None;
+        s.accum_models.clear();
+        s.turn_usage_fallback = None;
+        s.turn_cost_latest = None;
         s.turn_ended_at = Some(rt::now_ms());
         if lock_own_writes { s.ext_baseline = Some((rt::now_ms() + 3000) as f64); }   // our own turn just wrote the shared status DB
         // Queued messages go out right away (running stays true, no idle blip); a plain Stop or a failure keeps them.
@@ -369,26 +378,57 @@ impl Hub {
     }
 
     fn record_turn_stats(&self, st: &mut Locked<'_>, sid: &str, usage: Value) {
-        let Some(s) = st.sessions.get(sid) else { return };
         let end = rt::now_ms();
-        let out = usage.get("outputTokens").as_f64().unwrap_or(0.0) + usage.get("thoughtTokens").as_f64().unwrap_or(0.0);
-        let gen_ms = if s.turn_first_output > 0 { end.saturating_sub(s.turn_first_output) } else { 0 };
-        let find = |cat: &str| s.config_options.items().iter().find(|o| o.get("category").as_str() == Some(cat) || o.get("id").as_str() == Some(cat)).cloned();
-        let name = |opt: Option<Value>| -> Value {
-            let Some(opt) = opt else { return Value::Null };
-            let v = opt.get("currentValue");
-            super::sessions::flat_options(&opt).iter().find(|o| o.get("value") == v).map(|o| o.get("name").clone()).filter(|n| !n.is_null()).unwrap_or_else(|| v.clone())
+        let (duration_ms, ttft_ms, tps, model_name, effort_name, stop_reason, cwd, models, reported_cost_usd, next_session_cost) = {
+            let Some(s) = st.sessions.get_mut(sid) else { return };
+            let out = usage.get("outputTokens").as_f64().unwrap_or(0.0) + usage.get("thoughtTokens").as_f64().unwrap_or(0.0);
+            let gen_ms = if s.turn_first_output > 0 { end.saturating_sub(s.turn_first_output) } else { 0 };
+            let find = |cat: &str| s.config_options.items().iter().find(|o| o.get("category").as_str() == Some(cat) || o.get("id").as_str() == Some(cat)).cloned();
+            let name = |opt: Option<Value>| -> Value {
+                let Some(opt) = opt else { return Value::Null };
+                let v = opt.get("currentValue");
+                super::sessions::flat_options(&opt).iter().find(|o| o.get("value") == v).map(|o| o.get("name").clone()).filter(|n| !n.is_null()).unwrap_or_else(|| v.clone())
+            };
+            let tps = if out > 0.0 && gen_ms > 250 { Value::from((out / (gen_ms as f64 / 1000.0) * 10.0).round() / 10.0) } else { Value::Null };
+            let duration_ms = (s.turn_start > 0).then(|| end.saturating_sub(s.turn_start));
+            let ttft_ms = if s.turn_first_output > 0 && s.turn_start > 0 { Value::from(s.turn_first_output as f64 - s.turn_start as f64) } else { Value::Null };
+            let (reported_cost_usd, next_session_cost) = crate::usage::compute_session_cost_delta(s.last_session_cost_usd, s.turn_cost_latest.take());
+            s.last_session_cost_usd = next_session_cost;
+            let models = std::mem::take(&mut s.accum_models);
+            (duration_ms, ttft_ms, tps, name(find("model")), name(find("thought_level")), s.last_stop_reason.clone(), s.cwd.clone(), models, reported_cost_usd, next_session_cost)
         };
-        let tps = if out > 0.0 && gen_ms > 250 { Value::from((out / (gen_ms as f64 / 1000.0) * 10.0).round() / 10.0) } else { Value::Null };
-        let u = obj! {
+        let mut recorded_cost: Option<f64> = None;
+        if let Some(store) = &self.usage {
+            if !models.is_empty() {
+                let rec = crate::usage::UsageRecord {
+                    ts: end,
+                    agent: self.id.clone(),
+                    session_id: sid.to_string(),
+                    cwd,
+                    kind: "turn".into(),
+                    models,
+                    reported_cost_usd,
+                    session_cost_usd: next_session_cost,
+                    duration_ms,
+                };
+                if let Some((cost, _)) = store.record(rec) {
+                    recorded_cost = Some(cost);
+                    self.broadcast(obj! { "op" => "usage_changed" });
+                }
+            }
+        }
+        let mut u = obj! {
             "sessionUpdate" => "leash_turn_stats",
             "usage" => usage.clone(),
-            "durationMs" => if s.turn_start > 0 { Value::from(end.saturating_sub(s.turn_start)) } else { Value::Null },
-            "ttftMs" => if s.turn_first_output > 0 && s.turn_start > 0 { Value::from(s.turn_first_output as f64 - s.turn_start as f64) } else { Value::Null },
+            "durationMs" => duration_ms.map(Value::from).unwrap_or(Value::Null),
+            "ttftMs" => ttft_ms,
             "tokensPerSecond" => tps,
-            "model" => name(find("model")), "effort" => name(find("thought_level")),
-            "stopReason" => s.last_stop_reason.clone(),
+            "model" => model_name, "effort" => effort_name,
+            "stopReason" => stop_reason,
         };
+        if let Some(c) = recorded_cost {
+            u.set("costUsd", (c * 1_000_000.0).round() / 1_000_000.0);
+        }
         self.record(st, sid, u);
     }
 

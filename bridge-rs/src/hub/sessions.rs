@@ -102,6 +102,8 @@ impl Hub {
             let s = self.session_mut(&mut st, &sid, Some(&cwd));
             s.config_options = r.get("configOptions").clone();
             s.modes = r.get("modes").clone();
+            // Fresh session created by this bridge starts at $0.0 cumulative wire cost.
+            s.last_session_cost_usd = Some(0.0);
         }
         self.apply_default_mode(&agent, &sid);
         self.apply_orchestrator_policy(&agent, &sid, false, false);
@@ -377,6 +379,9 @@ impl Hub {
             let s = st.sessions.get_mut(sid).unwrap();
             if r.get("configOptions").truthy() { s.config_options = r.get("configOptions").clone(); }
             if r.get("modes").truthy() { s.modes = r.get("modes").clone(); }
+            if s.last_session_cost_usd.is_none() {
+                s.last_session_cost_usd = self.usage.as_ref().and_then(|u| u.session_cost_baseline(&self.id, sid));
+            }
         }
         self.apply_default_mode(agent, sid);
         let mut st = self.lock();

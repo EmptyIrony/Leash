@@ -21,6 +21,7 @@ extension AppModel {
             turnStarts = turnStarts.filter { running.contains($0.key) }
             for (sid, s) in stores where !s.attached && !running.contains(sid) { s.running = false }
             teamSupported = m["bridge"]?["team"]?.bool == true
+            usageSupported = m["bridge"]?["usage"]?.bool == true
             teamBoard = m["team"]
             deskAttended = m["desk"]?.bool == true
             // after deskAttended: whether this device alerts depends on it
@@ -159,6 +160,8 @@ extension AppModel {
             }
         case "quota":
             if let q = QuotaInfo(m["quota"]) { quotas[m["agentId"]?.string ?? "agy"] = q; quotaErrors[m["agentId"]?.string ?? "agy"] = nil }
+        case "usage_changed":
+            usageVersion += 1
         case "session_created":
             Task { await refreshSessions() }
         case "sessions":

@@ -342,7 +342,14 @@ async function btw() {
         return reject(Object.assign(new Error('btw: ' + why), { code: -32603 }));
       }
       if (j.is_error && !j.result) return reject(Object.assign(new Error('btw: ' + (j.subtype || 'failed')), { code: -32603 }));
-      resolve({ text: String(j.result ?? ''), durationMs: Date.now() - started, model: Object.keys(j.modelUsage ?? {})[0] ?? null });
+      resolve({
+        text: String(j.result ?? ''),
+        durationMs: Date.now() - started,
+        model: Object.keys(j.modelUsage ?? {})[0] ?? null,
+        usage: j.usage ?? null,
+        modelUsage: j.modelUsage ?? null,
+        costUsd: typeof j.total_cost_usd === 'number' && Number.isFinite(j.total_cost_usd) ? j.total_cost_usd : null,
+      });
     });
   });
 }

@@ -245,6 +245,7 @@ struct TurnStats: Identifiable {
     let model: String?
     let effort: String?
     let stopReason: String?
+    let costUsd: Double?
 
     init(_ u: JSON) {
         let us = u["usage"]
@@ -258,6 +259,7 @@ struct TurnStats: Identifiable {
         model = u["model"]?.string
         effort = u["effort"]?.string
         stopReason = u["stopReason"]?.string
+        costUsd = u["costUsd"]?.double
     }
 }
 

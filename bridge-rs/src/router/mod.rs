@@ -8,6 +8,7 @@ use crate::json::{Map, Value};
 use crate::rt::{self, TimerId};
 use crate::server::Front;
 use crate::team::{Team, TeamOptions, NOTE_TIMEOUT_MS};
+use crate::usage::UsageStore;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -22,6 +23,7 @@ pub struct RouterOptions {
     pub hubs: Vec<Hub>,
     pub log: LogFn,
     pub team_file: Option<String>,
+    pub usage: Option<UsageStore>,
     pub note_timeout_ms: u64,
     pub session_sync_ms: u64,
     pub session_sync_soon_ms: u64,
@@ -29,7 +31,7 @@ pub struct RouterOptions {
 
 impl RouterOptions {
     pub fn new(hubs: Vec<Hub>) -> Self {
-        RouterOptions { hubs, log: Arc::new(|_| {}), team_file: None, note_timeout_ms: NOTE_TIMEOUT_MS, session_sync_ms: SESSION_SYNC_MS, session_sync_soon_ms: SESSION_SYNC_SOON_MS }
+        RouterOptions { hubs, log: Arc::new(|_| {}), team_file: None, usage: None, note_timeout_ms: NOTE_TIMEOUT_MS, session_sync_ms: SESSION_SYNC_MS, session_sync_soon_ms: SESSION_SYNC_SOON_MS }
     }
 }
 
@@ -52,6 +54,7 @@ pub struct RouterCore {
     owner: Mutex<HashMap<String, String>>,
     pub log: LogFn,
     pub team: Team,
+    pub usage: UsageStore,
     soon_ms: u64,
     sync: Mutex<Sync>,
     timers: Mutex<Vec<TimerId>>,
@@ -70,9 +73,10 @@ impl Router {
         // threads that agents pass between them (the Team board), across every hub
         let team = Team::new(TeamOptions { file: o.team_file, log: o.log.clone(), note_timeout_ms: o.note_timeout_ms,
             broadcast: Arc::new(move |m| c2.send_all(&m)), ..TeamOptions::new(o.hubs.clone()) });
+        let usage = o.usage.or_else(|| o.hubs.iter().find_map(|h| h.usage.clone())).unwrap_or_else(UsageStore::memory);
         let r = Router(Arc::new(RouterCore {
             hubs: o.hubs.iter().map(|h| (h.id.clone(), h.clone())).collect(), order: o.hubs.iter().map(|h| h.id.clone()).collect(),
-            clients, owner: Mutex::new(HashMap::new()), log: o.log, team, soon_ms: o.session_sync_soon_ms, sync: Mutex::new(Sync::default()),
+            clients, owner: Mutex::new(HashMap::new()), log: o.log, team, usage, soon_ms: o.session_sync_soon_ms, sync: Mutex::new(Sync::default()),
             timers: Mutex::new(Vec::new()),
         }));
         // the session list, pushed ({op: 'sessions'}) when it changed: every session_sync_ms, and soon after something here
@@ -141,6 +145,7 @@ impl Router {
         let mut bridge = first.get("bridge").clone();
         bridge.set("multiAgent", true);
         bridge.set("team", true);
+        bridge.set("usage", true);
         obj! {
             "bridge" => bridge,
             "agent" => first.get("agent").clone(),   // legacy single-agent field
@@ -170,6 +175,10 @@ impl Router {
     pub fn call(&self, client: Option<&ClientRef>, method: &str, params: Value) -> RpcResult {
         if method == "bridge/info" { return Ok(self.info()); }
         if method == "bridge/agents" { return Ok(obj! { "agents" => self.order.iter().map(|id| self.hubs[id].agent_summary()).collect::<Vec<_>>() }); }
+        if method == "bridge/usage" {
+            let labels: HashMap<String, String> = self.hubs.iter().map(|(id, h)| (id.clone(), h.label.clone())).collect();
+            return Ok(self.usage.query(&params, &labels));
+        }
         if method.starts_with("team/") { return self.team.handle(method, &params); }
         let agent = params.get("agent").clone();
         let mut rest = if params.is_object() { params.clone() } else { Value::object() };

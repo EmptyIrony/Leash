@@ -186,6 +186,17 @@ struct MacQuickSwitcher: View {
                 onOpenQuota()
             },
             ActionItem(
+                id: "usage",
+                title: String(localized: "Token Usage & Cost"),
+                subtitle: String(localized: "View periodic token consumption and equivalent USD"),
+                symbol: "chart.bar.xaxis",
+                tint: Theme.accent,
+                shortcut: "⌘⇧Y",
+                keywords: "usage cost usd dollar tokens spend billing chart"
+            ) {
+                navigation.openQuota(tab: .usage)
+            },
+            ActionItem(
                 id: "schedules",
                 title: String(localized: "Open Schedules"),
                 subtitle: String(localized: "Manage recurring automated agent runs"),

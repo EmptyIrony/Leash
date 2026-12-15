@@ -13,7 +13,7 @@ struct MacRootView: View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             MacSidebarView(
                 onOpenSwitcher: { withAnimation(Motion.quick) { navigation.showQuickSwitcher = true } },
-                onOpenQuota: { navigation.showQuota = true }
+                onOpenQuota: { navigation.openQuota(tab: .quota) }
             )
             .navigationSplitViewColumnWidth(min: 204, ideal: 226, max: 300)
         } detail: {
@@ -45,14 +45,14 @@ struct MacRootView: View {
             }
         }
         .sheet(isPresented: $navigation.showQuota) {
-            QuotaSheet()
+            QuotaSheet(initialTab: navigation.quotaTab)
         }
         .overlay {
             ZStack {
                 if navigation.showQuickSwitcher {
                     MacQuickSwitcher(
                         isPresented: $navigation.showQuickSwitcher,
-                        onOpenQuota: { navigation.showQuota = true }
+                        onOpenQuota: { navigation.openQuota(tab: .quota) }
                     )
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 }
@@ -95,7 +95,7 @@ struct MacRootView: View {
         } else {
             MacWelcomeView(
                 onOpenSwitcher: { withAnimation(Motion.quick) { navigation.showQuickSwitcher = true } },
-                onOpenQuota: { navigation.showQuota = true }
+                onOpenQuota: { navigation.openQuota(tab: .quota) }
             )
             .navigationTitle("Leash")
             .navigationSubtitle(model.statusText)

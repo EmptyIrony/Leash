@@ -447,6 +447,7 @@ struct StatsLine: View {
                     if let d = stats.durationMs { GridRow { label("Duration"); value(durationText(Double(d) / 1000)) } }
                     if let t = stats.thoughtTokens { GridRow { label("Thinking"); value(compactNumber(t) + " tok") } }
                     if let c = stats.cachedTokens, c > 0 { GridRow { label("Cached"); value(compactNumber(c) + " tok") } }
+                    if let usd = stats.costUsd, usd > 0 { GridRow { label("Est. Cost"); value(UsageFormat.usd(usd)) } }
                     if let r = stats.stopReason { GridRow { label("Stop"); value(r) } }
                 }
                 .padding(.leading, 2)

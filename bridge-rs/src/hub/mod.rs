@@ -133,6 +133,7 @@ pub struct HubOptions {
     pub on_orchestrator_change: Option<OrchestratorChangeFn>,
     pub remote: Option<bool>,
     pub phone: Option<PhoneFactory>,
+    pub usage: Option<crate::usage::UsageStore>,
     /// the helper run on this computer: [node, .../remote/helper.mjs]
     pub local_helper: Vec<String>,
 }
@@ -145,7 +146,7 @@ impl Default for HubOptions {
             agent_cwd: home.clone(), agent_env: platform::process_env(), log: Arc::new(|s| println!("{}", s)), max_events: 10000,
             home, session_meta: None, helper: None, max_listed: 0, list_per_cwd: false, idle_close_ms: 20 * 60 * 1000,
             locks: Locks::Default, locks_max_age_ms: 3000, lock_sweep_ms: 15000, subagent_status: None, subagent_poll_ms: 2500, synth_subagent_grace_ms: 4000, turbo: None, btw: None, cleanup_fork: None, unavailable: None,
-            recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, orchestrator: None, on_orchestrator_change: None, remote: None, phone: None,
+            recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, orchestrator: None, on_orchestrator_change: None, remote: None, phone: None, usage: None,
             local_helper: vec!["node".into(), "helper.mjs".into()],
         }
     }
@@ -194,6 +195,7 @@ pub struct Core {
     pub synth_subagent_grace_ms: u64,
     pub extensions: Option<Arc<dyn ExtensionsApi>>,
     pub phone: Arc<dyn PhoneApi>,
+    pub usage: Option<crate::usage::UsageStore>,
     pub quota: Mutex<Option<Arc<dyn QuotaApi>>>,
     pub clients: Clients,
     log_fn: LogFn,
@@ -345,7 +347,7 @@ impl Hub {
                 turbo: o.turbo.unwrap_or(!has_helper), btw_opt: o.btw, cleanup_fork: o.cleanup_fork,
                 remote: o.remote.unwrap_or(has_helper), prompt_via: o.prompt_via, state_dir, recheck: o.recheck, locks_fn,
                 subagent_status: o.subagent_status, synth_subagent_grace_ms: o.synth_subagent_grace_ms,
-                extensions: o.extensions.filter(|e| e.size() > 0), phone, quota: Mutex::new(None), clients, log_fn,
+                extensions: o.extensions.filter(|e| e.size() > 0), phone, usage: o.usage, quota: Mutex::new(None), clients, log_fn,
                 st: Mutex::new(State {
                     agent: None, agent_gen: 0, agent_state: "down", agent_info: Value::Null, agent_error: Value::Null, agent_command: o.agent_command,
                     agent_args: o.agent_args, agent_env: o.agent_env, unavailable: o.unavailable, restart_delay: 1000, restart_timer: None,

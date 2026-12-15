@@ -1,0 +1,659 @@
+//! Tests grounded in real ACP probe captures from Antigravity (`agy` 1.5.31),
+//! Claude Code (`@agentclientprotocol/claude-agent-acp` 0.109.1), and
+//! Codex (`@agentclientprotocol/codex-acp` 2.13.0).
+
+use super::*;
+use crate::json;
+use crate::localtime;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+// ------------------------------------------------------------------ real probe fixtures
+
+const AGY_SESSION_CONFIG: &str = r#"[
+  {
+    "id": "model", "name": "Model", "category": "model", "type": "select",
+    "currentValue": "gemini-4-neon",
+    "options": [
+      { "value": "gemini-4-neon", "name": "Gemini 4 Neon" },
+      { "value": "gemini-4-carbon", "name": "Gemini 4 Carbon" },
+      { "value": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen" },
+      { "value": "claude-opus-5-5", "name": "Claude Opus 5.5" }
+    ]
+  }
+]"#;
+
+const AGY_TURN1_RESULT: &str = r#"{
+  "stopReason": "end_turn",
+  "usage": {
+    "inputTokens": 10977,
+    "outputTokens": 35,
+    "cachedReadTokens": 0,
+    "cachedWriteTokens": 0,
+    "thoughtTokens": 33,
+    "totalTokens": 11012
+  }
+}"#;
+
+const AGY_TURN2_RESULT: &str = r#"{
+  "stopReason": "end_turn",
+  "usage": {
+    "inputTokens": 2315,
+    "outputTokens": 26,
+    "cachedReadTokens": 8778,
+    "cachedWriteTokens": 0,
+    "thoughtTokens": 24,
+    "totalTokens": 11119
+  }
+}"#;
+
+const CLAUDE_SESSION_CONFIG: &str = r#"[
+  {
+    "id": "model", "name": "Model", "category": "model", "type": "select",
+    "currentValue": "default",
+    "options": [
+      { "value": "default", "name": "Default (recommended)", "description": "Opus 5.5" },
+      { "value": "opus", "name": "Opus 5.5" },
+      { "value": "sonnet", "name": "Sonnet 5.5" }
+    ]
+  }
+]"#;
+
+const CLAUDE_TURN1_RESULT: &str = r#"{
+  "stopReason": "end_turn",
+  "usage": {
+    "inputTokens": 2,
+    "outputTokens": 119,
+    "cachedReadTokens": 0,
+    "cachedWriteTokens": 24567,
+    "totalTokens": 24688
+  },
+  "_meta": {
+    "quota": {
+      "token_count": {
+        "totalTokens": 24688,
+        "inputTokens": 2,
+        "cachedInputTokens": 0,
+        "cachedWriteTokens": 24567,
+        "outputTokens": 119,
+        "reasoningOutputTokens": 0
+      },
+      "model_usage": [
+        {
+          "model": "claude-haiku-5-5",
+          "token_count": {
+            "totalTokens": 1221,
+            "inputTokens": 1209,
+            "cachedInputTokens": 0,
+            "cachedWriteTokens": 0,
+            "outputTokens": 12,
+            "reasoningOutputTokens": 0
+          }
+        },
+        {
+          "model": "claude-opus-5-5",
+          "token_count": {
+            "totalTokens": 24688,
+            "inputTokens": 2,
+            "cachedInputTokens": 0,
+            "cachedWriteTokens": 24567,
+            "outputTokens": 119,
+            "reasoningOutputTokens": 0
+          }
+        }
+      ]
+    }
+  }
+}"#;
+
+const CLAUDE_TURN1_USAGE_UPDATE: &str = r#"{
+  "sessionUpdate": "usage_update",
+  "used": 24688,
+  "size": 1000000,
+  "cost": { "amount": 0.1990509, "currency": "USD" },
+  "_meta": { "_claude/origin": { "kind": "human" }, "_claude/model": "claude-opus-5-5" }
+}"#;
+
+const CLAUDE_TURN2_RESULT: &str = r#"{
+  "stopReason": "end_turn",
+  "usage": {
+    "inputTokens": 2,
+    "outputTokens": 3,
+    "cachedReadTokens": 24567,
+    "cachedWriteTokens": 1280,
+    "totalTokens": 25852
+  },
+  "_meta": {
+    "quota": {
+      "token_count": {
+        "totalTokens": 25852,
+        "inputTokens": 2,
+        "cachedInputTokens": 24567,
+        "cachedWriteTokens": 1280,
+        "outputTokens": 3,
+        "reasoningOutputTokens": 0
+      },
+      "model_usage": [
+        {
+          "model": "claude-opus-5-5",
+          "token_count": {
+            "totalTokens": 25852,
+            "inputTokens": 2,
+            "cachedInputTokens": 24567,
+            "cachedWriteTokens": 1280,
+            "outputTokens": 3,
+            "reasoningOutputTokens": 0
+          }
+        }
+      ]
+    }
+  }
+}"#;
+
+const CLAUDE_TURN2_USAGE_UPDATE: &str = r#"{
+  "sessionUpdate": "usage_update",
+  "used": 25852,
+  "size": 1000000,
+  "cost": { "amount": 0.2142723, "currency": "USD" },
+  "_meta": { "_claude/origin": { "kind": "human" }, "_claude/model": "claude-opus-5-5" }
+}"#;
+
+// Resumed in a brand-new claude-agent-acp process via session/load: cost.amount continues cumulatively!
+const CLAUDE_TURN3_RESUMED_RESULT: &str = r#"{
+  "stopReason": "end_turn",
+  "usage": {
+    "inputTokens": 2,
+    "outputTokens": 3,
+    "cachedReadTokens": 25847,
+    "cachedWriteTokens": 12018,
+    "totalTokens": 37870
+  },
+  "_meta": {
+    "quota": {
+      "token_count": {
+        "totalTokens": 37870,
+        "inputTokens": 2,
+        "cachedInputTokens": 25847,
+        "cachedWriteTokens": 12018,
+        "outputTokens": 3,
+        "reasoningOutputTokens": 0
+      },
+      "model_usage": [
+        {
+          "model": "claude-opus-5-5",
+          "token_count": {
+            "totalTokens": 37870,
+            "inputTokens": 2,
+            "cachedInputTokens": 25847,
+            "cachedWriteTokens": 12018,
+            "outputTokens": 3,
+            "reasoningOutputTokens": 0
+          }
+        }
+      ]
+    }
+  }
+}"#;
+
+const CLAUDE_TURN3_RESUMED_USAGE_UPDATE: &str = r#"{
+  "sessionUpdate": "usage_update",
+  "used": 37870,
+  "size": 1000000,
+  "cost": { "amount": 0.3156537, "currency": "USD" },
+  "_meta": { "_claude/model": "claude-opus-5-5" }
+}"#;
+
+const CODEX_TURN1_RESULT: &str = r#"{
+  "stopReason": "end_turn",
+  "usage": {
+    "totalTokens": 19901,
+    "inputTokens": 6968,
+    "cachedReadTokens": 12928,
+    "cachedWriteTokens": 0,
+    "outputTokens": 5,
+    "thoughtTokens": 0
+  },
+  "_meta": {
+    "quota": {
+      "token_count": {
+        "totalTokens": 19901,
+        "inputTokens": 6968,
+        "cachedInputTokens": 12928,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 5,
+        "reasoningOutputTokens": 0
+      },
+      "model_usage": [
+        {
+          "model": "gpt-6.2-sol",
+          "token_count": {
+            "totalTokens": 19901,
+            "inputTokens": 6968,
+            "cachedInputTokens": 12928,
+            "cacheWriteInputTokens": 0,
+            "outputTokens": 5,
+            "reasoningOutputTokens": 0
+          }
+        }
+      ]
+    }
+  }
+}"#;
+
+const CODEX_TURN2_RESULT: &str = r#"{
+  "stopReason": "end_turn",
+  "usage": {
+    "totalTokens": 19922,
+    "inputTokens": 24,
+    "cachedReadTokens": 19893,
+    "cachedWriteTokens": 0,
+    "outputTokens": 5,
+    "thoughtTokens": 0
+  },
+  "_meta": {
+    "quota": {
+      "token_count": {
+        "totalTokens": 19922,
+        "inputTokens": 24,
+        "cachedInputTokens": 19893,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 5,
+        "reasoningOutputTokens": 0
+      },
+      "model_usage": [
+        {
+          "model": "gpt-6.2-sol",
+          "token_count": {
+            "totalTokens": 19922,
+            "inputTokens": 24,
+            "cachedInputTokens": 19893,
+            "cacheWriteInputTokens": 0,
+            "outputTokens": 5,
+            "reasoningOutputTokens": 0
+          }
+        }
+      ]
+    }
+  }
+}"#;
+
+fn approx(a: f64, b: f64, eps: f64) {
+    assert!((a - b).abs() <= eps, "expected {b} (±{eps}), got {a} (diff={})", (a - b).abs());
+}
+
+#[test]
+fn agy_probe_thought_tokens_not_double_counted() {
+    let cfg = json::parse(AGY_SESSION_CONFIG).unwrap();
+    let model = resolve_session_model(&cfg, None);
+    assert_eq!(model, "gemini-4-neon");
+
+    let t1 = extract_prompt_usage(&json::parse(AGY_TURN1_RESULT).unwrap(), None, &model);
+    assert_eq!(t1.len(), 1);
+    assert_eq!(t1[0].model, "gemini-4-neon");
+    assert_eq!(t1[0].tokens.input_tokens, 10977);
+    assert_eq!(t1[0].tokens.output_tokens, 35);
+    assert_eq!(t1[0].tokens.thought_tokens, 33);
+    assert!(!t1[0].tokens.thought_separate, "agy outputTokens already includes thoughtTokens (10977+35==11012)");
+    assert_eq!(t1[0].tokens.billable_output_tokens(), 35);
+    assert_eq!(t1[0].tokens.effective_total_tokens(), 11012);
+
+    let t2 = extract_prompt_usage(&json::parse(AGY_TURN2_RESULT).unwrap(), None, &model);
+    assert_eq!(t2.len(), 1);
+    assert_eq!(t2[0].tokens.input_tokens, 2315);
+    assert_eq!(t2[0].tokens.cached_read_tokens, 8778);
+    assert_eq!(t2[0].tokens.output_tokens, 26);
+    assert_eq!(t2[0].tokens.thought_tokens, 24);
+    assert!(!t2[0].tokens.thought_separate, "2315 + 8778 + 26 == 11119");
+    assert_eq!(t2[0].tokens.billable_output_tokens(), 26);
+
+    // Pricing check: gemini-4-neon = $2/M in, $12/M out, $0.20/M cache read
+    let pricing = PricingTable::default();
+    let c1 = pricing.price_turn(&t1, None);
+    approx(c1.total_cost_usd, (10977.0 * 2.0 + 35.0 * 12.0) / 1e6, 1e-9);
+    assert_eq!(c1.source, CostSource::Estimated);
+
+    let c2 = pricing.price_turn(&t2, None);
+    approx(c2.total_cost_usd, (2315.0 * 2.0 + 8778.0 * 0.20 + 26.0 * 12.0) / 1e6, 1e-9);
+}
+
+#[test]
+fn claude_probe_multi_model_and_calibrated_cost_match_sdk_exactly() {
+    let cfg = json::parse(CLAUDE_SESSION_CONFIG).unwrap();
+    // Fallback model resolves "default" via option description or usage_update _claude/model
+    assert_eq!(resolve_session_model(&cfg, None), "Opus 5.5");
+    assert_eq!(resolve_session_model(&cfg, Some("claude-opus-5-5")), "claude-opus-5-5");
+
+    // Turn 1: Opus 5.5 + auxiliary Haiku 5.5 (title gen)
+    let r1 = json::parse(CLAUDE_TURN1_RESULT).unwrap();
+    let u1 = json::parse(CLAUDE_TURN1_USAGE_UPDATE).unwrap();
+    let entries1 = extract_prompt_usage(&r1, None, "Opus 5.5");
+    assert_eq!(entries1.len(), 2);
+    assert_eq!(entries1[0].model, "claude-haiku-5-5");
+    assert_eq!(entries1[0].tokens.input_tokens, 1209);
+    assert_eq!(entries1[0].tokens.output_tokens, 12);
+    assert_eq!(entries1[1].model, "claude-opus-5-5");
+    assert_eq!(entries1[1].tokens.cached_write_tokens, 24567);
+    assert_eq!(entries1[1].tokens.output_tokens, 119);
+
+    let (delta1, base1) = compute_session_cost_delta(Some(0.0), usage_update_cost_usd(&u1));
+    approx(delta1.unwrap(), 0.1990509, 1e-9);
+    approx(base1.unwrap(), 0.1990509, 1e-9);
+
+    // Pricing table estimate matches the live Claude SDK wire cost to the microdollar!
+    let pricing = PricingTable::default();
+    let est1 = pricing.price_turn(&entries1, None);
+    approx(est1.total_cost_usd, 0.1990509, 1e-7);
+
+    // Reported cost allocates across Haiku + Opus and sums strictly to wire delta
+    let rep1 = pricing.price_turn(&entries1, delta1);
+    assert_eq!(rep1.source, CostSource::Reported);
+    approx(rep1.total_cost_usd, 0.1990509, 1e-9);
+    approx(rep1.per_model[0].1 + rep1.per_model[1].1, 0.1990509, 1e-9);
+
+    // Turn 2: cumulative 0.2142723 -> delta 0.0152214
+    let r2 = json::parse(CLAUDE_TURN2_RESULT).unwrap();
+    let u2 = json::parse(CLAUDE_TURN2_USAGE_UPDATE).unwrap();
+    let entries2 = extract_prompt_usage(&r2, None, "claude-opus-5-5");
+    assert_eq!(entries2.len(), 1);
+    assert_eq!(entries2[0].tokens.cached_read_tokens, 24567);
+    assert_eq!(entries2[0].tokens.cached_write_tokens, 1280);
+
+    let (delta2, base2) = compute_session_cost_delta(base1, usage_update_cost_usd(&u2));
+    approx(delta2.unwrap(), 0.0152214, 1e-9);
+    let est2 = pricing.price_turn(&entries2, None);
+    approx(est2.total_cost_usd, 0.0152214, 1e-7);
+
+    // Turn 3 (after process restart / session/load):
+    // Case A: bridge persisted base2 -> exact delta 0.1013814
+    let r3 = json::parse(CLAUDE_TURN3_RESUMED_RESULT).unwrap();
+    let u3 = json::parse(CLAUDE_TURN3_RESUMED_USAGE_UPDATE).unwrap();
+    let entries3 = extract_prompt_usage(&r3, None, "claude-opus-5-5");
+    let (delta3, base3) = compute_session_cost_delta(base2, usage_update_cost_usd(&u3));
+    approx(delta3.unwrap(), 0.1013814, 1e-9);
+    approx(base3.unwrap(), 0.3156537, 1e-9);
+    let est3 = pricing.price_turn(&entries3, None);
+    approx(est3.total_cost_usd, 0.1013814, 1e-7);
+
+    // Case B: resumed foreign session with NO prior baseline (None):
+    // MUST NOT book full cumulative $0.3156537! Must fall back to pricing table ($0.1013814) and seed baseline!
+    let (foreign_delta, seeded_base) = compute_session_cost_delta(None, usage_update_cost_usd(&u3));
+    assert!(foreign_delta.is_none(), "foreign resumed session must not subtract from 0.0");
+    approx(seeded_base.unwrap(), 0.3156537, 1e-9);
+    let foreign_priced = pricing.price_turn(&entries3, foreign_delta);
+    assert_eq!(foreign_priced.source, CostSource::Estimated);
+    approx(foreign_priced.total_cost_usd, 0.1013814, 1e-7);
+}
+
+#[test]
+fn codex_probe_uses_model_usage_and_cache_write_key() {
+    let r1 = json::parse(CODEX_TURN1_RESULT).unwrap();
+    let e1 = extract_prompt_usage(&r1, None, "unknown");
+    assert_eq!(e1.len(), 1);
+    assert_eq!(e1[0].model, "gpt-6.2-sol");
+    assert_eq!(e1[0].tokens.input_tokens, 6968);
+    assert_eq!(e1[0].tokens.cached_read_tokens, 12928);
+    assert_eq!(e1[0].tokens.output_tokens, 5);
+    assert_eq!(e1[0].tokens.effective_total_tokens(), 19901);
+
+    let r2 = json::parse(CODEX_TURN2_RESULT).unwrap();
+    let e2 = extract_prompt_usage(&r2, None, "unknown");
+    assert_eq!(e2.len(), 1);
+    assert_eq!(e2[0].tokens.input_tokens, 24);
+    assert_eq!(e2[0].tokens.cached_read_tokens, 19893);
+    assert_eq!(e2[0].tokens.output_tokens, 5);
+    assert_eq!(e2[0].tokens.effective_total_tokens(), 19922);
+
+    // Verify codex-acp's `cacheWriteInputTokens` key name is parsed when non-zero
+    let custom_codex = json::parse(r#"{
+      "_meta": { "quota": { "model_usage": [{
+        "model": "gpt-6.2-sol[ultra]",
+        "token_count": { "totalTokens": 1500, "inputTokens": 200, "cachedInputTokens": 800, "cacheWriteInputTokens": 400, "outputTokens": 100, "reasoningOutputTokens": 60 }
+      }] } }
+    }"#).unwrap();
+    let ec = extract_prompt_usage(&custom_codex, None, "unknown");
+    assert_eq!(ec[0].tokens.cached_write_tokens, 400);
+    assert_eq!(ec[0].tokens.thought_tokens, 60);
+    assert!(!ec[0].tokens.thought_separate, "200+800+400+100 == 1500");
+
+    // Pricing check: gpt-6.2-sol = $1.75/M in, $14/M out, $0.175/M cache read
+    let pricing = PricingTable::default();
+    let c1 = pricing.price_turn(&e1, None);
+    approx(c1.total_cost_usd, (6968.0 * 1.75 + 12928.0 * 0.175 + 5.0 * 14.0) / 1e6, 1e-9);
+    let c2 = pricing.price_turn(&e2, None);
+    approx(c2.total_cost_usd, (24.0 * 1.75 + 19893.0 * 0.175 + 5.0 * 14.0) / 1e6, 1e-9);
+    // Bracketed effort suffix normalizes to the same model price
+    assert_eq!(pricing.lookup("gpt-6.2-sol[ultra]"), pricing.lookup("gpt-6.2-sol"));
+}
+
+#[test]
+fn detects_disjoint_thought_tokens_when_adapter_reports_them_separately() {
+    let raw = json::parse(r#"{
+      "usage": {
+        "inputTokens": 1000,
+        "cachedReadTokens": 500,
+        "outputTokens": 200,
+        "thoughtTokens": 300,
+        "totalTokens": 2000
+      }
+    }"#).unwrap();
+    let e = extract_prompt_usage(&raw, None, "gemini-4-neon");
+    assert!(e[0].tokens.thought_separate, "1000+500+200+300 == 2000");
+    assert_eq!(e[0].tokens.billable_output_tokens(), 500);
+    let pricing = PricingTable::default();
+    let c = pricing.price_turn(&e, None);
+    approx(c.total_cost_usd, (1000.0 * 2.0 + 500.0 * 0.20 + 500.0 * 12.0) / 1e6, 1e-9);
+}
+
+#[test]
+fn btw_helper_usage_and_cost_extracted() {
+    let resp = json::parse(r#"{
+      "text": "answer",
+      "durationMs": 1200,
+      "model": "claude-opus-5-5",
+      "costUsd": 0.0123,
+      "modelUsage": {
+        "claude-opus-5-5": {
+          "inputTokens": 10,
+          "outputTokens": 50,
+          "cacheReadInputTokens": 20000,
+          "cacheCreationInputTokens": 0
+        }
+      }
+    }"#).unwrap();
+    let (models, cost) = extract_btw_helper_usage(&resp, "default");
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].model, "claude-opus-5-5");
+    assert_eq!(models[0].tokens.cached_read_tokens, 20000);
+    assert_eq!(models[0].tokens.output_tokens, 50);
+    approx(cost.unwrap(), 0.0123, 1e-9);
+}
+
+#[test]
+fn pricing_overrides_and_model_normalization() {
+    assert_eq!(pricing::normalize_model_key("claude-haiku-4-5-20251001"), "claude-haiku-4-5");
+    assert_eq!(pricing::normalize_model_key("gemini-4-neon-xhigh"), "gemini-4-neon");
+    assert_eq!(pricing::normalize_model_key("gpt-6.3-astra[persistent]"), "gpt-6.3-astra");
+    assert_eq!(pricing::normalize_model_key("anthropic/claude-sonnet-5-5-high"), "claude-sonnet-5-5");
+
+    let custom = PricingTable::from_overrides_json(&json::parse(r#"{
+      "my-private-model": { "input": 10.0, "output": 40.0, "cacheRead": 1.0, "cacheWrite": 12.5 },
+      "gpt-6.2-sol": { "input": 2.0, "output": 16.0, "cacheRead": 0.2, "cacheWrite": 0.0 }
+    }"#).unwrap());
+    assert_eq!(custom.lookup("my-private-model-high"), Some(ModelPrice::new(10.0, 40.0, 1.0, 12.5)));
+    assert_eq!(custom.lookup("gpt-6.2-sol"), Some(ModelPrice::new(2.0, 16.0, 0.2, 0.0)));
+    assert_eq!(custom.lookup("totally-unknown-model"), None);
+}
+
+#[test]
+fn sqlite_persistence_baseline_and_periodic_aggregation() {
+    let dir = std::env::temp_dir()
+        .join(format!("leash-usage-test-{}", crate::crypto::random_hex(6)))
+        .to_string_lossy()
+        .into_owned();
+    let _ = std::fs::create_dir_all(&dir);
+
+    let now = 1797310000000u64; // arbitrary fixed timestamp
+    let today_noon = localtime::at_local(now, 0, 12, 0);
+    let yesterday_noon = localtime::at_local(now, -1, 12, 0);
+    let ten_days_ago = localtime::at_local(now, -10, 12, 0);
+
+    {
+        let store = UsageStore::open(Some(&dir), Arc::new(|_| {}));
+        // Record Claude Turn 1 (today) with session cost baseline
+        let claude_t1 = extract_prompt_usage(&json::parse(CLAUDE_TURN1_RESULT).unwrap(), None, "claude-opus-5-5");
+        store.record(UsageRecord {
+            ts: today_noon,
+            agent: "claude".into(),
+            session_id: "s-claude-1".into(),
+            cwd: Some("/repo".into()),
+            kind: "turn".into(),
+            models: claude_t1,
+            reported_cost_usd: Some(0.1990509),
+            session_cost_usd: Some(0.1990509),
+            duration_ms: Some(2500),
+        }).unwrap();
+
+        // Record Antigravity Turn 2 (yesterday)
+        let agy_t2 = extract_prompt_usage(&json::parse(AGY_TURN2_RESULT).unwrap(), None, "gemini-4-neon");
+        store.record(UsageRecord {
+            ts: yesterday_noon,
+            agent: "agy".into(),
+            session_id: "s-agy-1".into(),
+            cwd: Some("/repo".into()),
+            kind: "turn".into(),
+            models: agy_t2,
+            reported_cost_usd: None,
+            session_cost_usd: None,
+            duration_ms: Some(1800),
+        }).unwrap();
+
+        // Record Codex Turn 1 (10 days ago -> in previous 7d window, and in current 30d window!)
+        let codex_t1 = extract_prompt_usage(&json::parse(CODEX_TURN1_RESULT).unwrap(), None, "gpt-6.2-sol");
+        store.record(UsageRecord {
+            ts: ten_days_ago,
+            agent: "codex".into(),
+            session_id: "s-codex-1".into(),
+            cwd: Some("/repo".into()),
+            kind: "turn".into(),
+            models: codex_t1,
+            reported_cost_usd: None,
+            session_cost_usd: None,
+            duration_ms: Some(1100),
+        }).unwrap();
+        assert_eq!(store.len(), 3);
+    }
+
+    // Reopen fresh UsageStore from the SQLite database on disk (simulates bridge restart)
+    let reopened = UsageStore::open(Some(&dir), Arc::new(|_| {}));
+    assert_eq!(reopened.len(), 3);
+    approx(reopened.session_cost_baseline("claude", "s-claude-1").unwrap(), 0.1990509, 1e-9);
+    assert!(reopened.session_cost_baseline("claude", "never-seen").is_none());
+
+    let labels: HashMap<String, String> = [
+        ("agy".into(), "Antigravity".into()),
+        ("claude".into(), "Claude Code".into()),
+        ("codex".into(), "Codex".into()),
+    ].into_iter().collect();
+
+    // 1. Today query: 24 hourly buckets, 1 turn (Claude), previous period (yesterday) has 1 turn (agy)
+    let q_today = reopened.query(&obj! { "period" => "today", "nowMs" => today_noon + 3600_000 }, &labels);
+    assert_eq!(q_today.get("granularity").as_str(), Some("hour"));
+    assert_eq!(q_today.get("buckets").items().len(), 24);
+    assert_eq!(q_today.at(&["totals", "turns"]).as_u64(), Some(1));
+    approx(q_today.at(&["totals", "costUsd"]).as_f64().unwrap(), 0.199051, 1e-5);
+    approx(q_today.at(&["totals", "reportedCostUsd"]).as_f64().unwrap(), 0.199051, 1e-5);
+    assert_eq!(q_today.at(&["previous", "turns"]).as_u64(), Some(1));
+    assert!(q_today.at(&["previous", "costUsd"]).as_f64().unwrap() > 0.0);
+
+    // 2. 7d query: 7 daily buckets, 2 turns (Claude + agy), previous 7d has 1 turn (Codex)
+    let q_7d = reopened.query(&obj! { "period" => "7d", "nowMs" => today_noon + 3600_000 }, &labels);
+    assert_eq!(q_7d.get("granularity").as_str(), Some("day"));
+    assert_eq!(q_7d.get("buckets").items().len(), 7);
+    assert_eq!(q_7d.at(&["totals", "turns"]).as_u64(), Some(2));
+    assert_eq!(q_7d.get("byAgent").items().len(), 2);
+    assert_eq!(q_7d.get("byModel").items().len(), 3); // opus 5.5 + haiku 5.5 + gemini-4-neon
+    assert_eq!(q_7d.at(&["previous", "turns"]).as_u64(), Some(1));
+
+    // 3. 30d query: all 3 turns included across all 3 agents
+    let q_30d = reopened.query(&obj! { "period" => "30d", "nowMs" => today_noon + 3600_000 }, &labels);
+    assert_eq!(q_30d.get("buckets").items().len(), 30);
+    assert_eq!(q_30d.at(&["totals", "turns"]).as_u64(), Some(3));
+    assert_eq!(q_30d.get("byAgent").items().len(), 3);
+
+    // 4. Agent filter
+    let q_codex = reopened.query(&obj! { "period" => "30d", "agent" => "codex", "nowMs" => today_noon + 3600_000 }, &labels);
+    assert_eq!(q_codex.at(&["totals", "turns"]).as_u64(), Some(1));
+    assert_eq!(q_codex.get("byAgent").items()[0].get("agent").as_str(), Some("codex"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn router_and_hub_record_live_turn_into_sqlite_and_serve_bridge_usage() {
+    use crate::client::Client;
+    use crate::hub::{Hub, HubOptions, Locks};
+    use crate::json::Map;
+    use crate::router::{Router, RouterOptions};
+    use crate::server::Front;
+    use std::sync::Mutex;
+
+    let node = std::env::var("LEASH_NODE").unwrap_or_else(|_| {
+        if crate::platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() }
+    });
+    let mock = format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"));
+    let store = UsageStore::memory();
+    let h = Hub::new(HubOptions {
+        id: "agy".into(),
+        label: "Antigravity".into(),
+        agent_command: node,
+        agent_args: vec![mock],
+        agent_env: crate::platform::process_env(),
+        log: Arc::new(|_| {}),
+        home: std::env::temp_dir().to_string_lossy().into_owned(),
+        locks: Locks::Off,
+        idle_close_ms: 0,
+        usage: Some(store.clone()),
+        ..Default::default()
+    });
+    h.start_agent();
+    let r = Router::new(RouterOptions {
+        usage: Some(store.clone()),
+        session_sync_ms: 0,
+        ..RouterOptions::new(vec![h.clone()])
+    }).unwrap();
+
+    let got = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let g = got.clone();
+    let client = Client::new(1, Box::new(move |v| g.lock().unwrap().push(v)), Map::new());
+    r.add_client(&client);
+
+    let info = r.call(Some(&client), "bridge/info", Value::object()).unwrap();
+    assert_eq!(info.at(&["bridge", "usage"]).as_bool(), Some(true));
+
+    let created = r.call(Some(&client), "session/new", obj! { "cwd" => "/tmp" }).unwrap();
+    let sid = created.get("sessionId").to_js_string();
+    let res = r.call(
+        Some(&client),
+        "session/prompt",
+        obj! { "sessionId" => sid.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "hello usage" }] },
+    ).unwrap();
+    assert_eq!(res.get("stopReason").as_str(), Some("end_turn"));
+
+    assert_eq!(store.len(), 1);
+    let msgs = got.lock().unwrap().clone();
+    assert!(msgs.iter().any(|m| m.get("op").as_str() == Some("usage_changed")));
+    let stats = msgs
+        .iter()
+        .find(|m| m.at(&["update", "sessionUpdate"]).as_str() == Some("leash_turn_stats"))
+        .expect("leash_turn_stats emitted");
+    assert!(stats.at(&["update", "costUsd"]).as_f64().is_some_and(|c| c > 0.0));
+
+    let report = r.call(Some(&client), "bridge/usage", obj! { "period" => "today" }).unwrap();
+    assert_eq!(report.at(&["totals", "turns"]).as_u64(), Some(1));
+    assert!(report.at(&["totals", "totalTokens"]).as_u64().unwrap_or(0) > 0);
+    assert!(report.at(&["totals", "costUsd"]).as_f64().unwrap_or(0.0) > 0.0);
+    assert_eq!(report.get("byAgent").items().len(), 1);
+    assert_eq!(report.get("byAgent").items()[0].get("label").as_str(), Some("Antigravity"));
+
+    r.stop();
+}

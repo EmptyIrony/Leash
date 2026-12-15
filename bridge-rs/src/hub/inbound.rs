@@ -80,6 +80,18 @@ impl Hub {
                 if s.running && u.get("content").get("type").as_str() == Some("text") && !s.synth_user_text.is_empty()
                     && s.synth_user_text.contains(&u.get("content").get("text").to_js_string()) { return; }
             }
+            "usage_update" => {
+                let s = st.sessions.get_mut(&sid).unwrap();
+                if let Some(m) = u.at(&["_meta", "_claude/model"]).as_str().filter(|m| !m.is_empty()) {
+                    s.last_usage_model = Some(m.to_string());
+                }
+                if u.at(&["_meta", "antigravity", "turnUsage"]).is_object() {
+                    s.turn_usage_fallback = Some(u.at(&["_meta", "antigravity", "turnUsage"]).clone());
+                }
+                if let Some(cost) = crate::usage::usage_update_cost_usd(&u) {
+                    s.turn_cost_latest = Some(cost);
+                }
+            }
             _ => {}
         }
         let s = st.sessions.get_mut(&sid).unwrap();

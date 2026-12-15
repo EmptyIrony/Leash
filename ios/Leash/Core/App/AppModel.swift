@@ -56,6 +56,12 @@ final class AppModel {
     var teamBoard: JSON?
     var quotas: [String: QuotaInfo] = [:]
     var quotaErrors: [String: String] = [:]
+    var usageSupported = false
+    var usageReports: [UsagePeriod: UsageReport] = [:]
+    var usageLoading = false
+    var usageError: String?
+    /// Incremented whenever the bridge broadcasts `usage_changed` so open Usage panels refresh live.
+    var usageVersion = 0
     /// legacy single-agent accessors (Antigravity)
     var quota: QuotaInfo? { quotas["agy"] ?? quotas.values.first }
     var quotaError: String? { quotaErrors["agy"] }

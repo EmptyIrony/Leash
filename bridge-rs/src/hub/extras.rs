@@ -136,8 +136,28 @@ impl Hub {
         };
         if self.helper.is_none() { return self.btw_via_fork(&sid_s, &q, cwd, model); }
         let env = self.session_meta.as_ref().map(|m| m.at(&["claudeCode", "options", "settings", "env"]).clone()).unwrap_or(Value::Null);
-        let input = obj! { "sessionId" => sid, "cwd" => cwd, "question" => q, "model" => model, "env" => env }.to_json();
+        let input = obj! { "sessionId" => sid, "cwd" => cwd.clone(), "question" => q, "model" => model.clone(), "env" => env }.to_json();
         let r = self.run_helper(&["btw".into()], 170000, None, Some(input))?;
+        if let Some(store) = &self.usage {
+            let fallback_model = model.as_str().unwrap_or("");
+            let (models, cost_usd) = crate::usage::extract_btw_helper_usage(&r, fallback_model);
+            if !models.is_empty() {
+                let rec = crate::usage::UsageRecord {
+                    ts: rt::now_ms(),
+                    agent: self.id.clone(),
+                    session_id: sid_s,
+                    cwd,
+                    kind: "btw".into(),
+                    models,
+                    reported_cost_usd: cost_usd,
+                    session_cost_usd: None,
+                    duration_ms: r.get("durationMs").as_u64(),
+                };
+                if store.record(rec).is_some() {
+                    self.broadcast(obj! { "op" => "usage_changed" });
+                }
+            }
+        }
         Ok(obj! { "text" => str_arg(r.get("text")), "durationMs" => r.get("durationMs").clone(), "model" => r.get("model").clone() })
     }
 
@@ -146,6 +166,7 @@ impl Hub {
     /// closed and removed from the agent's storage.
     fn btw_via_fork(&self, sid: &str, question: &str, cwd: Option<String>, parent_model: Value) -> RpcResult {
         let started = rt::now_ms();
+        let cwd_for_usage = cwd.clone();
         let (agent, fork_params) = {
             let st = self.lock();
             let agent = self.require_agent(&st)?;
@@ -186,8 +207,29 @@ impl Hub {
             None => false,
         };
         if !cleaned { self.persist_hidden_session(&fork_id); }
-        asked?;
-        Ok(obj! { "text" => js_trim(&text), "durationMs" => (rt::now_ms() - started) as f64, "model" => model })
+        let prompt_res = asked?;
+        let duration_ms = rt::now_ms().saturating_sub(started);
+        if let Some(store) = &self.usage {
+            let fallback_model = model.as_str().unwrap_or("");
+            let models = crate::usage::extract_prompt_usage(&prompt_res, None, fallback_model);
+            if !models.is_empty() {
+                let rec = crate::usage::UsageRecord {
+                    ts: rt::now_ms(),
+                    agent: self.id.clone(),
+                    session_id: sid.to_string(),
+                    cwd: cwd_for_usage,
+                    kind: "btw".into(),
+                    models,
+                    reported_cost_usd: None,
+                    session_cost_usd: None,
+                    duration_ms: Some(duration_ms),
+                };
+                if store.record(rec).is_some() {
+                    self.broadcast(obj! { "op" => "usage_changed" });
+                }
+            }
+        }
+        Ok(obj! { "text" => js_trim(&text), "durationMs" => duration_ms as f64, "model" => model })
     }
 
     fn safe_path(&self, p: &str, cwd: &str) -> RpcResult<String> {

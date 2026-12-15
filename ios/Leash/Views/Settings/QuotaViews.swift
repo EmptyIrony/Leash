@@ -25,31 +25,57 @@ struct QuotaRings: View {
 struct QuotaSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    var initialTab: QuotaSheetTab = .quota
+    @State private var tab: QuotaSheetTab = .quota
+    @State private var usagePeriod: UsagePeriod = .days7
     @State private var refreshing = false
+
+    init(initialTab: QuotaSheetTab = .quota) {
+        self.initialTab = initialTab
+        _tab = State(initialValue: initialTab)
+    }
 
     var body: some View {
         #if os(macOS)
         // the Mac draws its own sheet (LeashMac/MacQuotaSheet): New Thread's flat chrome, agents side by side
-        MacQuotaSheet()
+        MacQuotaSheet(initialTab: initialTab)
         #else
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    ForEach(agentIds, id: \.self) { id in agentSection(id) }
+                VStack(alignment: .leading, spacing: 20) {
+                    Picker("Section", selection: $tab) {
+                        ForEach(QuotaSheetTab.allCases) { t in
+                            Text(t.label).tag(t)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    if tab == .quota {
+                        ForEach(agentIds, id: \.self) { id in agentSection(id) }
+                    } else {
+                        IOSUsageContentView(period: $usagePeriod)
+                    }
                 }
                 .padding(16)
             }
             .scrollContentBackground(.hidden)
             .background { SpaceBackground(stars: false) }
             .scrollEdgeEffectStyle(.soft, for: .top)
-            .navigationTitle("Quota")
+            .navigationTitle(tab == .quota ? "Quota" : "Usage")
             .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         refreshing = true
-                        Task { await model.refreshQuota(force: true); refreshing = false }
+                        Task {
+                            if tab == .quota {
+                                await model.refreshQuota(force: true)
+                            } else {
+                                await model.refreshUsage(period: usagePeriod)
+                            }
+                            refreshing = false
+                        }
                     } label: {
                         if refreshing { ActivitySpinner(size: 16) } else { Image(systemName: "arrow.clockwise") }
                     }

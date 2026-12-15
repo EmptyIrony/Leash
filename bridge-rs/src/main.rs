@@ -22,6 +22,7 @@ pub mod ext;
 pub mod notify;
 pub mod agylock;
 pub mod quota;
+pub mod usage;
 pub mod agents;
 pub mod cli;
 #[cfg(test)]

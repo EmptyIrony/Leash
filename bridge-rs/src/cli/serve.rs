@@ -72,7 +72,7 @@ fn run_env(def: &Value) -> Env {
 }
 fn env_json(env: &Env) -> Value { let mut o = Value::object(); for (k, v) in env { o.set(k.as_str(), v.as_str()); } o }
 
-struct Shared { d: Deps, cfg: Value, log_once: Arc<dyn Fn(String) + Send + Sync>, host: Arc<ExtensionHost>, fetch: FetchFn, sidecar: Option<Arc<Sidecar>>, phone: crate::hub::PhoneFactory }
+struct Shared { d: Deps, cfg: Value, log_once: Arc<dyn Fn(String) + Send + Sync>, host: Arc<ExtensionHost>, fetch: FetchFn, sidecar: Option<Arc<Sidecar>>, phone: crate::hub::PhoneFactory, usage: crate::usage::UsageStore }
 
 fn make_hub(p: &Planned, s: &Shared) -> Hub {
     let (a, d) = (&p.def, &s.d);
@@ -150,7 +150,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             Some(obj! { "command" => found, "args" => if m.get("args").is_array() { m.get("args").clone() } else { arr![] }, "env" => env_json(&run_env(&m)) })
         })),
         state_dir: Some(config::config_dir()), extensions: Some(s.host.clone()), prompt_via: is_agy.then(|| "antigravity".into()), default_mode, orchestrator, on_orchestrator_change,
-        remote: Some(helper.is_some() && a.get("kind").str_or_empty() != "claude-local"), phone: Some(s.phone.clone()), local_helper,
+        remote: Some(helper.is_some() && a.get("kind").str_or_empty() != "claude-local"), phone: Some(s.phone.clone()), usage: Some(s.usage.clone()), local_helper,
         ..Default::default()
     });
     *hub_cell.lock().unwrap() = Some(hub.downgrade());
@@ -213,10 +213,11 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     let host = ExtensionHost::new(HostOptions { extensions: exts, state_dir: Some(dir.clone()), version: BRIDGE_VERSION.into(), log: log_fn(), relay_command: vec![this_exe(), "mcp-relay".into()] });
     // Phone Use's operate tool: config.json "typesafe": {"key", "model"}, else TYPESAFE_API_KEY
     let jev = crate::jev::jev_settings(&cfg, &platform::process_env());
-    let shared = Shared { phone: crate::phone::PhoneUse::factory(jev.clone(), Some(fetch.clone())), d, cfg: cfg.clone(), log_once, host: host.clone(), fetch: fetch.clone(), sidecar: sidecar.clone() };
+    let usage = crate::usage::UsageStore::open(Some(&dir), log_fn());
+    let shared = Shared { phone: crate::phone::PhoneUse::factory(jev.clone(), Some(fetch.clone())), d, cfg: cfg.clone(), log_once, host: host.clone(), fetch: fetch.clone(), sidecar: sidecar.clone(), usage: usage.clone() };
     let hubs: Vec<Hub> = plan.agents.iter().map(|p| make_hub(p, &shared)).collect();
 
-    let router = match Router::new(RouterOptions { log: log_fn(), team_file: Some(platform::join(Platform::current(), &[&dir, "team.json"])), ..RouterOptions::new(hubs.clone()) }) {
+    let router = match Router::new(RouterOptions { log: log_fn(), team_file: Some(platform::join(Platform::current(), &[&dir, "team.json"])), usage: Some(usage), ..RouterOptions::new(hubs.clone()) }) {
         Ok(r) => r, Err(e) => { err(e); return 1; }
     };
     team_ext.set_team(&router.team);

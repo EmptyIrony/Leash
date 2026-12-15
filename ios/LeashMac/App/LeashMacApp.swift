@@ -70,8 +70,14 @@ final class MacNavigation {
     var showNew = false
     /// Spotlight-style Quick Switcher & Command Bar (⌘K).
     var showQuickSwitcher = false
-    /// Global Quota & Capacity sheet (⌘⇧Q).
+    /// Global Quota & Usage sheet (⌘⇧Q / ⌘⇧Y).
     var showQuota = false
+    var quotaTab: QuotaSheetTab = .quota
+
+    func openQuota(tab: QuotaSheetTab = .quota) {
+        quotaTab = tab
+        showQuota = true
+    }
     /// Native macOS Workspace Inspector / Split Deck (⌘⌥I): closed by default for maximum reading space.
     var showInspector = false
     var inspectorTab: MacInspectorTab = .changes
@@ -280,9 +286,14 @@ struct LeashCommands: Commands {
             .keyboardShortcut("u", modifiers: [.command, .shift])
             Button("Quota & Capacity") {
                 openWindow(id: "main")
-                navigation.showQuota = true
+                navigation.openQuota(tab: .quota)
             }
             .keyboardShortcut("q", modifiers: [.command, .shift])
+            Button("Token Usage & Cost") {
+                openWindow(id: "main")
+                navigation.openQuota(tab: .usage)
+            }
+            .keyboardShortcut("y", modifiers: [.command, .shift])
             Button("Refresh") {
                 Task {
                     await model.refreshSessions()
