@@ -147,4 +147,35 @@ final class UsageReportTests: XCTestCase {
         model.handle(["op": "usage_changed"])
         XCTAssertEqual(model.usageVersion, 1)
     }
+
+    func testChatStoreSessionTelemetryAndLiveSpeed() throws {
+        let store = ChatStore(sessionId: "s-telemetry")
+        store.running = true
+        store.recordLiveChunk(["type": "text", "text": .string(String(repeating: "hello ", count: 35))])
+        let firstAt = try XCTUnwrap(store.liveFirstOutputAt)
+        let tps = try XCTUnwrap(store.liveTokensPerSecond(at: firstAt.addingTimeInterval(2.0)))
+        XCTAssertGreaterThan(tps, 20.0)
+
+        store.ingest(seq: 1, update: [
+            "sessionUpdate": "leash_turn_stats",
+            "usage": [
+                "inputTokens": 1000,
+                "cachedReadTokens": 8000,
+                "cachedWriteTokens": 1000,
+                "outputTokens": 200,
+                "thoughtTokens": 50,
+            ],
+            "tokensPerSecond": 45.0,
+            "costUsd": 0.025,
+        ])
+        store.running = false
+
+        let latest = try XCTUnwrap(store.latestTurnStats)
+        XCTAssertEqual(try XCTUnwrap(latest.cacheHitRate), 0.8, accuracy: 1e-6)
+        let sess = try XCTUnwrap(store.sessionTelemetry)
+        XCTAssertEqual(sess.turns, 1)
+        XCTAssertEqual(sess.totalTokens, 10200)
+        XCTAssertEqual(sess.costUsd, 0.025, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(sess.cacheHitRate), 0.8, accuracy: 1e-6)
+    }
 }

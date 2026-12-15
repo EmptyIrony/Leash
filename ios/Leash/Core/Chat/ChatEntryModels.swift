@@ -239,6 +239,7 @@ struct TurnStats: Identifiable {
     let outputTokens: Int?
     let thoughtTokens: Int?
     let cachedTokens: Int?
+    let cachedWriteTokens: Int?
     let durationMs: Int?
     let ttftMs: Int?
     let tokensPerSecond: Double?
@@ -253,6 +254,7 @@ struct TurnStats: Identifiable {
         outputTokens = us?["outputTokens"]?.int
         thoughtTokens = us?["thoughtTokens"]?.int
         cachedTokens = us?["cachedReadTokens"]?.int
+        cachedWriteTokens = us?["cachedWriteTokens"]?.int
         durationMs = u["durationMs"]?.int
         ttftMs = u["ttftMs"]?.int
         tokensPerSecond = u["tokensPerSecond"]?.double
@@ -260,6 +262,15 @@ struct TurnStats: Identifiable {
         effort = u["effort"]?.string
         stopReason = u["stopReason"]?.string
         costUsd = u["costUsd"]?.double
+    }
+
+    var cacheHitRate: Double? {
+        let inp = inputTokens ?? 0
+        let read = cachedTokens ?? 0
+        let write = cachedWriteTokens ?? 0
+        let total = inp + read + write
+        guard total > 0 else { return nil }
+        return Double(read) / Double(total)
     }
 }
 

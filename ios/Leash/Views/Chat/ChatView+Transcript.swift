@@ -8,6 +8,8 @@ extension ChatView {
         for item in store.displayItems() {
             // tag-only messages (a slash-command caveat, …) render nothing; skip them so the last row is always visible
             if case .user(let m) = item, !UserBubble.hasContent(m) { continue }
+            // Turn telemetry (tok/s, cache hit, tokens, cost) lives in the composer telemetry rail instead of inline prose.
+            if case .stats = item { continue }
             rows.append(.item(item, isFirst: firstVisible))
             firstVisible = false
         }

@@ -6,10 +6,11 @@ extension MacSidebarView {
     func workspaceBentoDeck(_ board: TeamBoard) -> some View {
         let isHome = navigation.selection == nil
         let isTeam = MacNavigation.isTeam(navigation.selection)
+        let isUsage = MacNavigation.isUsage(navigation.selection)
         let teamAlerts = board.needsYouCount
 
-        return GlassEffectContainer(spacing: 6) {
-            HStack(spacing: 6) {
+        return GlassEffectContainer(spacing: 5) {
+            HStack(spacing: 5) {
                 navPill(
                     title: "首页",
                     symbol: "sparkles",
@@ -30,6 +31,16 @@ extension MacSidebarView {
                     select(MacNavigation.teamTag)
                 }
                 .id(ScrollID.team)
+
+                navPill(
+                    title: "Usage",
+                    symbol: "chart.bar.xaxis",
+                    tint: Theme.success,
+                    selected: isUsage,
+                    badge: nil
+                ) {
+                    navigation.openUsage()
+                }
             }
         }
     }
@@ -43,22 +54,24 @@ extension MacSidebarView {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4.5) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(selected ? tint : Theme.textSecondary)
                 Text(title)
-                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 if let badge, badge > 0 {
                     Text("\(badge)")
-                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .font(.system(size: 9.5, weight: .bold).monospacedDigit())
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .padding(.horizontal, 4.5).padding(.vertical, 1)
                         .background(Theme.attention, in: .capsule)
                 }
             }
+            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
             .frame(height: 32)
             .contentShape(Capsule())

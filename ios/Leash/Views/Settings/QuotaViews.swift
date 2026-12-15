@@ -37,8 +37,8 @@ struct QuotaSheet: View {
 
     var body: some View {
         #if os(macOS)
-        // the Mac draws its own sheet (LeashMac/MacQuotaSheet): New Thread's flat chrome, agents side by side
-        MacQuotaSheet(initialTab: initialTab)
+        // the Mac draws its own pure Quota sheet (LeashMac/MacQuotaSheet); Usage lives in its own full-canvas workspace
+        MacQuotaSheet()
         #else
         NavigationStack {
             ScrollView {

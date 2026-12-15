@@ -80,6 +80,7 @@ extension ChatView {
     /// send). A focus ring only while typing; at rest the glass's own edge is enough.
     var macComposer: some View {
         VStack(alignment: .leading, spacing: 0) {
+            ComposerTelemetryRail(store: store, onOpenUsage: onOpenUsage)
             macComposerBanners
             macComposerField
             macComposerBar

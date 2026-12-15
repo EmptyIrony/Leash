@@ -8,18 +8,9 @@ import SwiftUI
 struct MacQuotaSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    var initialTab: QuotaSheetTab = .quota
-    @State private var tab: QuotaSheetTab = .quota
-    @State private var usagePeriod: UsagePeriod = .days7
-    @State private var usageAgent: String?
     @State private var refreshing = false
     @State private var refreshingAgents: Set<String> = []
     @State private var contentHeight: CGFloat = 0
-
-    init(initialTab: QuotaSheetTab = .quota) {
-        self.initialTab = initialTab
-        _tab = State(initialValue: initialTab)
-    }
 
     private var agentIds: [String] { model.agents.isEmpty ? ["agy"] : model.agents.map(\.id) }
 
@@ -64,7 +55,6 @@ struct MacQuotaSheet: View {
     }
 
     private var bodyHeight: CGFloat {
-        if tab == .usage { return 540 }
         let measured = contentHeight > 0 ? contentHeight : estimatedHeight
         return min(max(measured, 200), 600)
     }
@@ -72,39 +62,16 @@ struct MacQuotaSheet: View {
     var body: some View {
         let windows = primaryWindows
         VStack(spacing: 0) {
-            MacSheetHeader(
-                tab == .quota ? "Quota" : "Token Usage & Cost",
-                cancelShortcut: true,
-                close: { dismiss() },
-                accessory: {
-                    Picker("Section", selection: $tab) {
-                        ForEach(QuotaSheetTab.allCases) { t in Text(t.label).tag(t) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 150)
-                },
-                subtitle: {
-                    if tab == .quota {
-                        Text("Remaining capacity and reset windows across agents")
-                    } else {
-                        Text("Periodic token consumption and API-equivalent USD across agents")
-                    }
-                }
-            )
+            MacSheetHeader("Quota", subtitle: "Remaining capacity and reset windows across agents", cancelShortcut: true) { dismiss() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if tab == .quota {
-                        ForEach(agentIds, id: \.self) { id in card(id, windows: windows) }
-                    } else {
-                        MacUsageView(period: $usagePeriod, selectedAgent: $usageAgent, refreshing: $refreshing)
-                    }
+                    ForEach(agentIds, id: \.self) { id in card(id, windows: windows) }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 2)
                 .padding(.bottom, 18)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-                    if tab == .quota && abs(h - contentHeight) > 0.5 { contentHeight = h }
+                    if abs(h - contentHeight) > 0.5 { contentHeight = h }
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -335,11 +302,7 @@ struct MacQuotaSheet: View {
         guard !refreshing else { return }
         refreshing = true
         Task {
-            if tab == .quota {
-                await model.refreshQuota(force: true)
-            } else {
-                await model.refreshUsage(period: usagePeriod, agent: usageAgent)
-            }
+            await model.refreshQuota(force: true)
             refreshing = false
         }
     }

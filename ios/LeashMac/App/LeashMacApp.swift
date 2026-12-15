@@ -70,14 +70,8 @@ final class MacNavigation {
     var showNew = false
     /// Spotlight-style Quick Switcher & Command Bar (⌘K).
     var showQuickSwitcher = false
-    /// Global Quota & Usage sheet (⌘⇧Q / ⌘⇧Y).
+    /// Global Quota & Capacity sheet (⌘⇧Q).
     var showQuota = false
-    var quotaTab: QuotaSheetTab = .quota
-
-    func openQuota(tab: QuotaSheetTab = .quota) {
-        quotaTab = tab
-        showQuota = true
-    }
     /// Native macOS Workspace Inspector / Split Deck (⌘⌥I): closed by default for maximum reading space.
     var showInspector = false
     var inspectorTab: MacInspectorTab = .changes
@@ -142,9 +136,11 @@ final class MacNavigation {
     @ObservationIgnored private var navigatingHistory = false
 
     static let teamTag = "leash.team"
+    static let usageTag = "leash.usage"
     static let threadTagPrefix = "leash.thread:"
 
     static func isTeam(_ selection: String?) -> Bool { selection == teamTag }
+    static func isUsage(_ selection: String?) -> Bool { selection == usageTag }
     static func threadTag(_ id: String) -> String { threadTagPrefix + id }
     static func threadID(from selection: String?) -> String? {
         guard let s = selection, s.hasPrefix(threadTagPrefix) else { return nil }
@@ -181,6 +177,10 @@ final class MacNavigation {
         if !Self.isTeamArea(selection) || tab != .board {
             selection = Self.teamTag
         }
+    }
+
+    func openUsage() {
+        selection = Self.usageTag
     }
 
     func openThread(_ id: String) {
@@ -286,12 +286,12 @@ struct LeashCommands: Commands {
             .keyboardShortcut("u", modifiers: [.command, .shift])
             Button("Quota & Capacity") {
                 openWindow(id: "main")
-                navigation.openQuota(tab: .quota)
+                navigation.showQuota = true
             }
             .keyboardShortcut("q", modifiers: [.command, .shift])
             Button("Token Usage & Cost") {
                 openWindow(id: "main")
-                navigation.openQuota(tab: .usage)
+                navigation.openUsage()
             }
             .keyboardShortcut("y", modifiers: [.command, .shift])
             Button("Refresh") {

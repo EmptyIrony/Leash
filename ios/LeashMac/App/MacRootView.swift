@@ -13,7 +13,7 @@ struct MacRootView: View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             MacSidebarView(
                 onOpenSwitcher: { withAnimation(Motion.quick) { navigation.showQuickSwitcher = true } },
-                onOpenQuota: { navigation.openQuota(tab: .quota) }
+                onOpenQuota: { navigation.showQuota = true }
             )
             .navigationSplitViewColumnWidth(min: 204, ideal: 226, max: 300)
         } detail: {
@@ -45,14 +45,14 @@ struct MacRootView: View {
             }
         }
         .sheet(isPresented: $navigation.showQuota) {
-            QuotaSheet(initialTab: navigation.quotaTab)
+            QuotaSheet()
         }
         .overlay {
             ZStack {
                 if navigation.showQuickSwitcher {
                     MacQuickSwitcher(
                         isPresented: $navigation.showQuickSwitcher,
-                        onOpenQuota: { navigation.openQuota(tab: .quota) }
+                        onOpenQuota: { navigation.showQuota = true }
                     )
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 }
@@ -88,6 +88,8 @@ struct MacRootView: View {
     @ViewBuilder private var detail: some View {
         if MacNavigation.isTeamArea(navigation.selection) {
             TeamView()
+        } else if MacNavigation.isUsage(navigation.selection) {
+            MacUsageWorkspaceView()
         } else if let id = navigation.selection {
             // one chat view across the selection: a switch hands it the next conversation (ChatView.switchConversation)
             // rather than rebuilding the toolbar, the composer and the window's layout around it
@@ -95,7 +97,7 @@ struct MacRootView: View {
         } else {
             MacWelcomeView(
                 onOpenSwitcher: { withAnimation(Motion.quick) { navigation.showQuickSwitcher = true } },
-                onOpenQuota: { navigation.openQuota(tab: .quota) }
+                onOpenQuota: { navigation.showQuota = true }
             )
             .navigationTitle("Leash")
             .navigationSubtitle(model.statusText)

@@ -194,7 +194,7 @@ struct MacQuickSwitcher: View {
                 shortcut: "⌘⇧Y",
                 keywords: "usage cost usd dollar tokens spend billing chart"
             ) {
-                navigation.openQuota(tab: .usage)
+                navigation.openUsage()
             },
             ActionItem(
                 id: "schedules",

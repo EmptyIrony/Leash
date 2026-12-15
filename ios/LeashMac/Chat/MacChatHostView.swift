@@ -71,6 +71,7 @@ struct MacChatHostView: View {
                     openSession: openSession,
                     onInspectFile: { path in navigation.inspectFile(path) },
                     onInspectChanges: { changes in navigation.inspectChanges(changes) },
+                    onOpenUsage: { navigation.openUsage() },
                     voiceToggleTick: navigation.voiceToggleTick
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

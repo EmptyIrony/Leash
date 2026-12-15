@@ -9,6 +9,7 @@ extension IOSChatDock {
         let iosVoiceActive = IOSVoiceInput.shared.isRecording(for: voiceOwner)
         let iosVoiceCapturing = IOSVoiceInput.shared.isActivelyCapturing(for: voiceOwner)
         return VStack(alignment: .leading, spacing: 8) {
+            ComposerTelemetryRail(store: store)
             if let e = store.composerError { composerErrorLine(e).transition(Motion.reveal) }
             if iosVoiceCapturing {
                 IOSVoiceStatusBar(

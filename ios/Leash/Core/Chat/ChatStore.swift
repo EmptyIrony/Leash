@@ -14,7 +14,10 @@ final class ChatStore {
     var entries: [ChatEntry] = []
     var running = false {
         didSet {
-            if oldValue && !running {
+            if !oldValue && running {
+                liveOutputChars = 0
+                liveFirstOutputAt = nil
+            } else if oldValue && !running {
                 finalizeTrailingThought()
             }
         }
@@ -125,6 +128,9 @@ final class ChatStore {
     @ObservationIgnored weak var pendingIdleThought: MessageItem?
     /// Pause duration before translating the still-open trailing paragraph of a live Gemini thought (overridable in tests).
     @ObservationIgnored var thoughtIdleDelay: Duration = .milliseconds(1000)
+    /// Live streaming telemetry counters for the running turn (unobserved so 120Hz text bursts never invalidate ChatView).
+    @ObservationIgnored var liveOutputChars = 0
+    @ObservationIgnored var liveFirstOutputAt: Date?
 
     init(sessionId: String) { self.sessionId = sessionId }
 

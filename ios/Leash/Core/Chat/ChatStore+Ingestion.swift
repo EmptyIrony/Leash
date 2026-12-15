@@ -298,8 +298,10 @@ extension ChatStore {
             appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: synthetic, echo: !shell, live: live)
             return false
         case "agent_message_chunk":
+            if live { recordLiveChunk(u["content"]) }
             return appendText(role: .agent, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
         case "agent_thought_chunk":
+            if live { recordLiveChunk(u["content"]) }
             return appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
         case "tool_call":
             guard let id = u["toolCallId"]?.string else { return false }
