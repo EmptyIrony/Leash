@@ -40,17 +40,19 @@ struct IOSLiveTelemetryPill: View {
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.textPrimary)
                     .contentTransition(.numericText())
-                LiveSpeedBars(bars: snap.bars, active: true, tint: tint)
+                    .fixedSize()
+                LiveSpeedBars(bars: snap.bars, tint: tint)
             } else {
                 Text(LiveTelemetryFormat.phaseLabel(snap.phase))
                     .fontWeight(.medium)
                     .foregroundStyle(Theme.textSecondary)
+                    .fixedSize()
                 if let prev = snap.displayTps {
                     dot
                     Text(verbatim: LiveTelemetryFormat.compactSpeed(prev))
                         .foregroundStyle(Theme.textTertiary)
+                        .fixedSize()
                 }
-                LiveSpeedBars(bars: snap.bars, active: false, tint: tint)
             }
 
             if snap.outputTokens > 0 {
@@ -58,12 +60,14 @@ struct IOSLiveTelemetryPill: View {
                 Text(verbatim: LiveTelemetryFormat.outputCount(snap.outputTokens, estimated: snap.outputIsEstimated))
                     .foregroundStyle(Theme.textSecondary)
                     .contentTransition(.numericText())
+                    .fixedSize()
             }
 
             if let hit = snap.cacheHitRate {
                 dot
                 Text("Cache \(Int((hit * 100).rounded()))%")
                     .foregroundStyle(hit >= 0.5 ? Theme.success : Theme.textSecondary)
+                    .fixedSize()
             }
 
             Spacer(minLength: 4)
@@ -71,6 +75,7 @@ struct IOSLiveTelemetryPill: View {
             Text(verbatim: LiveTelemetryFormat.elapsed(snap.elapsedSeconds))
                 .foregroundStyle(Theme.textTertiary)
                 .contentTransition(.numericText())
+                .fixedSize()
 
             Image(systemName: "chevron.up.chevron.down")
                 .font(.system(size: 8.5, weight: .semibold))

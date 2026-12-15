@@ -71,6 +71,7 @@ struct MacChatHostView: View {
                     openSession: openSession,
                     onInspectFile: { path in navigation.inspectFile(path) },
                     onInspectChanges: { changes in navigation.inspectChanges(changes) },
+                    onOpenUsage: { navigation.openUsage() },
                     voiceToggleTick: navigation.voiceToggleTick
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -122,14 +123,6 @@ struct MacChatHostView: View {
                 .inspectorColumnWidth(min: 270, ideal: 330, max: 480)
         }
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                MacToolbarTelemetryPill(
-                    store: store,
-                    compact: navigation.windowSize.width < 980,
-                    onOpenUsage: { navigation.openUsage() }
-                )
-            }
-
             if thread == nil, (model.teamSupported || team.isSample), !otherMembers.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {

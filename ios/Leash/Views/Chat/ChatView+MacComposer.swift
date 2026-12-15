@@ -54,6 +54,16 @@ extension ChatView {
                         .glassEffectTransition(.materialize)
                         .transition(Motion.tray)
                 }
+                if store.running && !trayVisible {
+                    HStack {
+                        Spacer(minLength: 0)
+                        MacLiveTelemetryPill(store: store, compact: detailWidth < 520, onOpenUsage: onOpenUsage)
+                            .glassEffectID("telemetry", in: glassNS)
+                            .glassEffectTransition(.materialize)
+                        Spacer(minLength: 0)
+                    }
+                    .transition(Motion.tray)
+                }
                 macComposer
             }
         }
@@ -66,6 +76,7 @@ extension ChatView {
         .animation(Motion.layout, value: store.sideQuestions.map(\.id))
         .animation(Motion.layout, value: store.runningSubagents.isEmpty)
         .animation(Motion.layout, value: commands.isEmpty)
+        .animation(Motion.layout, value: store.running)
         .animation(Motion.disclose, value: store.removedQueued)
         .frame(maxWidth: Theme.readingWidth)
         .frame(maxWidth: .infinity)

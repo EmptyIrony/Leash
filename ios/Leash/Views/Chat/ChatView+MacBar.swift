@@ -12,6 +12,9 @@ extension ChatView {
             Spacer(minLength: 6)
             HStack(spacing: 5) {
                 if detailWidth >= 520 {
+                    if !store.running && detailWidth >= 560 {
+                        MacSettledTelemetryButton(store: store, compact: detailWidth < 620, onOpenUsage: onOpenUsage)
+                    }
                     macQuotaButton
                     macContextIndicator
                 }

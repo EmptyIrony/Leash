@@ -3,21 +3,20 @@ import SwiftUI
 /// 6-bar mini speed waveform driven by the sliding-window tok/s ring buffer.
 struct LiveSpeedBars: View {
     let bars: [Double]
-    let active: Bool
     let tint: Color
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 1.5) {
+        HStack(alignment: .bottom, spacing: 1.8) {
             ForEach(Array(bars.enumerated()), id: \.offset) { idx, level in
-                let clamped = active ? min(1.0, max(0.18, level)) : 0.18
+                let clamped = min(1.0, max(0.24, level))
                 Capsule(style: .continuous)
-                    .fill(active ? tint.opacity(0.45 + 0.55 * clamped) : Theme.textTertiary.opacity(0.32))
-                    .frame(width: 2, height: max(2.2, 11 * clamped))
+                    .fill(tint.opacity(0.48 + 0.52 * clamped))
+                    .frame(width: 2.2, height: max(3.0, 12.0 * clamped))
                     .animation(.easeOut(duration: 0.22), value: clamped)
                     .id(idx)
             }
         }
-        .frame(height: 11, alignment: .bottom)
+        .frame(height: 12, alignment: .bottom)
     }
 }
 
@@ -82,7 +81,7 @@ enum LiveTelemetryFormat {
         switch phase {
         case .streaming: return "Streaming"
         case .tools: return "Running tools"
-        case .thinking: return "Thinking"
+        case .thinking: return "Thinking…"
         }
     }
 }
