@@ -207,7 +207,7 @@ struct IOSChatDock: View {
                             .glassEffectTransition(.materialize)
                             .transition(Motion.tray)
                     }
-                    if store.running && !showTray {
+                    if (store.running || (!composerFocused && store.latestTurnStats != nil)) && !showTray {
                         IOSLiveTelemetryPill(store: store)
                             .glassEffectID("telemetry", in: glassNS)
                             .glassEffectTransition(.materialize)
@@ -227,6 +227,7 @@ struct IOSChatDock: View {
             .animation(Motion.layout, value: store.runningSubagents.isEmpty)
             .animation(Motion.layout, value: commands.isEmpty)
             .animation(Motion.layout, value: store.running)
+            .animation(Motion.layout, value: composerFocused)
             .animation(Motion.disclose, value: store.removedQueued)
         }
         .haptic(.impact(weight: .light), trigger: sendTick)

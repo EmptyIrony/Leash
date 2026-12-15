@@ -147,7 +147,7 @@ extension IOSChatDock {
                 modeChip
                 quotaChip
                 contextChip
-                if !store.running && store.latestTurnStats != nil {
+                if !store.running && composerFocused && store.latestTurnStats != nil {
                     IOSSettledTelemetryChip(store: store)
                 }
             }

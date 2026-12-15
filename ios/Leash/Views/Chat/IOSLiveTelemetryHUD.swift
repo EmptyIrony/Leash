@@ -1,37 +1,50 @@
 #if os(iOS)
 import SwiftUI
 
-/// Floating Liquid Glass live telemetry HUD docked right above the iOS composer slab while AI is running.
-/// Dissolves away cleanly when the turn settles so the composer stays uncluttered.
+/// Floating Liquid Glass telemetry HUD docked right above the iOS composer slab:
+/// - While AI is running: displays real-time sliding-window tok/s, 6-bar waveform, live ↓tok,
+///   mid-turn prompt cache hit rate, and elapsed timer.
+/// - Once the turn finishes: stays calmly in-place while reading (never vanishes abruptly when a turn ends),
+///   settling into final tok/s, cache hit rate, tokens, and estimated USD.
 struct IOSLiveTelemetryPill: View {
     let store: ChatStore
     @State private var showDetails = false
 
     private var tint: Color { Theme.agentTint(for: store.agent) }
     private var tickInterval: TimeInterval { IOSPowerPolicy.shared.isActive ? 0.25 : 1.0 }
+    private var latest: TurnStats? { store.latestTurnStats }
 
     var body: some View {
-        Button {
-            Haptics.selection()
-            showDetails = true
-        } label: {
-            TimelineView(.periodic(from: .now, by: tickInterval)) { ctx in
-                pillContent(store.liveTelemetrySnapshot(at: ctx.date))
+        if store.running || latest != nil {
+            Button {
+                Haptics.selection()
+                showDetails = true
+            } label: {
+                Group {
+                    if store.running {
+                        TimelineView(.periodic(from: .now, by: tickInterval)) { ctx in
+                            liveContent(store.liveTelemetrySnapshot(at: ctx.date))
+                        }
+                    } else if let s = latest {
+                        settledContent(s)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 30)
+                .frame(maxWidth: .infinity)
+                .contentShape(Capsule())
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 32)
-            .frame(maxWidth: .infinity)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.tint(tint.opacity(0.08)).interactive(), in: .capsule)
-        .popover(isPresented: $showDetails, arrowEdge: .bottom) {
-            TelemetryPopoverView(store: store, onDismiss: { showDetails = false })
-                .presentationCompactAdaptation(.popover)
+            .buttonStyle(.plain)
+            .glassEffect(.regular.tint(store.running ? tint.opacity(0.08) : .clear).interactive(), in: .capsule)
+            .animation(Motion.quick, value: store.running)
+            .popover(isPresented: $showDetails, arrowEdge: .bottom) {
+                TelemetryPopoverView(store: store, onDismiss: { showDetails = false })
+                    .presentationCompactAdaptation(.popover)
+            }
         }
     }
 
-    private func pillContent(_ snap: LiveTelemetrySnapshot) -> some View {
+    private func liveContent(_ snap: LiveTelemetrySnapshot) -> some View {
         HStack(spacing: 6) {
             LiveTelemetryDot(phase: snap.phase, tint: tint)
 
@@ -77,9 +90,48 @@ struct IOSLiveTelemetryPill: View {
                 .contentTransition(.numericText())
                 .fixedSize()
 
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: 8.5, weight: .semibold))
-                .foregroundStyle(Theme.textTertiary.opacity(0.65))
+            chevron
+        }
+        .font(.caption2.monospacedDigit())
+        .lineLimit(1)
+    }
+
+    private func settledContent(_ s: TurnStats) -> some View {
+        let hit = s.cacheHitRate
+        return HStack(spacing: 6) {
+            Image(systemName: "bolt.fill")
+                .font(.system(size: 8.5))
+                .foregroundStyle(Theme.accent.opacity(0.85))
+
+            if let tps = s.tokensPerSecond {
+                Text(verbatim: LiveTelemetryFormat.speed(tps))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize()
+            }
+
+            if let hit {
+                if s.tokensPerSecond != nil { dot }
+                Text("Cache \(Int((hit * 100).rounded()))%")
+                    .foregroundStyle(hit >= 0.5 ? Theme.success : Theme.textSecondary)
+                    .fixedSize()
+            }
+
+            if let out = s.outputTokens, out > 0 {
+                if s.tokensPerSecond != nil || hit != nil { dot }
+                Text(verbatim: "↓\(compactNumber(out))")
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize()
+            }
+
+            Spacer(minLength: 4)
+
+            if let cost = s.costUsd, cost > 0 {
+                Text(verbatim: UsageFormat.usd(cost))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize()
+            }
+
+            chevron
         }
         .font(.caption2.monospacedDigit())
         .lineLimit(1)
@@ -89,9 +141,16 @@ struct IOSLiveTelemetryPill: View {
         Text(verbatim: "·")
             .foregroundStyle(Theme.textTertiary.opacity(0.55))
     }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.up.chevron.down")
+            .font(.system(size: 8.5, weight: .semibold))
+            .foregroundStyle(Theme.textTertiary.opacity(0.65))
+    }
 }
 
-/// Compact settled telemetry chip rendered inside iOS `chipRow` at rest (beside Quota and Context chips).
+/// Compact settled telemetry chip shown inside iOS `chipRow` only when typing (while the keyboard is up
+/// and the floating pill above the composer tucks away to preserve reading room).
 struct IOSSettledTelemetryChip: View {
     let store: ChatStore
     @State private var showDetails = false
