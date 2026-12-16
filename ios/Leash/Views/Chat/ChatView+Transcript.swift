@@ -283,6 +283,7 @@ extension ChatView {
             openFile: { fileToOpen = $0 },
             onShowQuota: { showQuota = true },
             onPickMode: pickMode,
+            onSecondOpinion: { showSecondOpinion = true },
             onSent: {
                 pinned = true
                 scrollToBottom(animated: true)

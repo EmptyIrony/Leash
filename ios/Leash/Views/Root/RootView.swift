@@ -12,7 +12,11 @@ struct RootView: View {
     @State private var tab: IOSTab = .chats
     @State private var showSettings = false
     @State private var showNew = false
+    @State private var showParallelRace = false
     @State private var gateDismissed = false
+    @State private var showIgnition = false
+    @State private var ignitionReplay = false
+    @State private var ignitionHasRun = false
     /// Whether the last bridge kept Team threads: until this launch's bridge says (ready), the layout starts as it was
     /// instead of starting as one stack and switching to tabs a moment later.
     @AppStorage("teamTabs") private var lastTeamTabs = false
@@ -50,11 +54,42 @@ struct RootView: View {
                 .transition(reduceMotion ? .opacity : .scale(scale: 1.04).combined(with: .opacity))
             }
 
+            if !showBootGate && !showIgnition {
+                IOSOrbitLivePill { id in route(to: id) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 6)
+                    .zIndex(20)
+            }
+
             IOSToastOverlay()
+                .zIndex(30)
+
+            if showIgnition {
+                IOSIgnitionOverlay(
+                    agents: model.agents,
+                    replayMode: ignitionReplay
+                ) {
+                    showIgnition = false
+                    ignitionReplay = false
+                }
+                .zIndex(50)
+            }
         }
         .animation(Motion.layout, value: showBootGate)
-        .onChange(of: tab) { _, _ in Haptics.selection() }
-        .sheet(isPresented: $showSettings) { SettingsView() }
+        .onChange(of: tab) { _, _ in
+            Haptics.selection()
+            LeashSoundEngine.shared.play(.swap)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(onReplayIgnition: {
+                showSettings = false
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(260))
+                    ignitionReplay = true
+                    showIgnition = true
+                }
+            })
+        }
         .sheet(isPresented: $showNew) {
             NewSessionView { id in
                 // One motion, like Messages: the chat is pushed in place under the sheet without animation,
@@ -66,7 +101,17 @@ struct RootView: View {
             }
             .sheetDetents([.medium, .large])
         }
+        .sheet(isPresented: $showParallelRace) {
+            IOSParallelRaceSheet { id in
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { tab = .chats; path.append(id) }
+                showParallelRace = false
+            }
+            .sheetDetents([.large])
+        }
         .onAppear {
+            LeashSoundEngine.shared.warmUp()
             if !model.isConfigured {
                 gateDismissed = true
                 showSettings = true
@@ -75,12 +120,16 @@ struct RootView: View {
             } else if case .connected = model.tailnet.status {
                 gateDismissed = true
             }
+            triggerColdBootIgnitionIfNeeded()
         }
         .onChange(of: model.openRequest, initial: true) { _, request in
             consumeOpenRequest(request)
         }
         .onChange(of: showBootGate) { _, gating in
-            if !gating { consumeOpenRequest(model.openRequest) }
+            if !gating {
+                consumeOpenRequest(model.openRequest)
+                triggerColdBootIgnitionIfNeeded()
+            }
         }
         .onChange(of: model.tailnet.enabled) { _, on in
             if !on { gateDismissed = true }
@@ -96,7 +145,7 @@ struct RootView: View {
     /// tabs (its composer sits at the bottom edge).
     private func chatsStack(inTabBar: Bool) -> some View {
         NavigationStack(path: $path) {
-            SessionListView(showSettings: $showSettings, showNew: $showNew, inTabBar: inTabBar)
+            SessionListView(showSettings: $showSettings, showNew: $showNew, showRace: $showParallelRace, inTabBar: inTabBar)
                 .navigationDestination(for: String.self) { id in
                     ChatView(store: model.store(for: id), openSession: { next in
                         // Replace, don't stack: Back from the other conversation returns to the list.
@@ -175,6 +224,16 @@ struct RootView: View {
 
     /// A thread from a Team notification, a conversation's Team strip or a new thread made from a conversation:
     /// the Team tab with that thread over the board.
+    private func triggerColdBootIgnitionIfNeeded() {
+        guard !ignitionHasRun, !showBootGate, model.isConfigured else { return }
+        guard !model.bypassTailnetForTesting else { return }
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        ignitionHasRun = true
+        guard IOSIgnitionOverlay.isEnabled else { return }
+        ignitionReplay = false
+        showIgnition = true
+    }
+
     private func routeToThread(_ id: String) {
         showSettings = false
         showNew = false

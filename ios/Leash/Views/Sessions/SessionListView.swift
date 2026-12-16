@@ -22,6 +22,7 @@ struct SessionListView: View {
     #if os(iOS)
     /// The Chats tab next to Team (RootView): compose and search move to the navigation bar, clear of the tab bar, and
     /// conversations of open Team threads live in Team unless Settings › Team says otherwise.
+    @Binding var showRace: Bool
     var inTabBar = false
     @AppStorage("showThreadSessionsInChats") var showThreadSessions = false
     #endif
@@ -176,7 +177,10 @@ struct SessionListView: View {
                         ForEach(model.agents) { a in Text(verbatim: a.label).tag(a.id) }
                     }
                     .pickerStyle(.segmented)
-                    .onChange(of: filter) { _, _ in Haptics.selection() }
+                    .onChange(of: filter) { _, _ in
+                        Haptics.selection()
+                        LeashSoundEngine.shared.play(.swap)
+                    }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
@@ -228,10 +232,12 @@ struct SessionListView: View {
     init(
         showSettings: Binding<Bool>,
         showNew: Binding<Bool>,
+        showRace: Binding<Bool> = .constant(false),
         inTabBar: Bool = false
     ) {
         self._showSettings = showSettings
         self._showNew = showNew
+        self._showRace = showRace
         self.inTabBar = inTabBar
     }
     #endif
@@ -290,6 +296,18 @@ struct SessionListView: View {
                 Button { showSettings = true } label: { ConnectionDot() }
             }
             if model.isConnected {
+                if multiAgent && model.agentReady {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            Haptics.selection()
+                            LeashSoundEngine.shared.play(.swap)
+                            showRace = true
+                        } label: {
+                            Image(systemName: "flag.checkered")
+                        }
+                        .accessibilityLabel("Parallel Race")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showQuota = true } label: { QuotaRings(pool: model.tightestPool, known: !model.quotas.isEmpty) }
                 }

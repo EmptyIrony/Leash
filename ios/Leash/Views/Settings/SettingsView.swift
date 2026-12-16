@@ -5,13 +5,16 @@ import VisionKit
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    var onReplayIgnition: (() -> Void)? = nil
     @State private var host = ""
     @State private var port = ""
     @State private var token = ""
     @State private var scanning = false
+    @State private var showDailyReceipt = false
     @State private var pasteError: String?
     @AppStorage("haptics") private var haptics = true
     @AppStorage(LeashSoundEngine.enabledDefaultsKey) private var soundEffects = true
+    @AppStorage(IOSIgnitionOverlay.enabledDefaultsKey) private var ignitionAnimation = true
     @AppStorage("showThreadSessionsInChats") private var showThreadSessions = false
 
     var body: some View {
@@ -75,8 +78,29 @@ struct SettingsView: View {
                 Section {
                     Toggle("Haptics", isOn: $haptics)
                     Toggle("Sound Effects", isOn: $soundEffects)
-                } header: { Text("Feedback") } footer: {
-                    Text("Subtle taps and chimes for sending, approvals, and finished tasks. Respects system mute and Settings › Sounds & Haptics.")
+                    Toggle("Launch Ignition Animation", isOn: $ignitionAnimation)
+                    Button {
+                        Haptics.success()
+                        LeashSoundEngine.shared.play(.complete, force: true)
+                    } label: {
+                        Label("Preview Orbit Chime", systemImage: "speaker.wave.2")
+                    }
+                    if let onReplayIgnition {
+                        Button {
+                            Haptics.selection()
+                            onReplayIgnition()
+                        } label: {
+                            Label("Replay Boot Ignition", systemImage: "sparkles")
+                        }
+                    }
+                    Button {
+                        Haptics.selection()
+                        showDailyReceipt = true
+                    } label: {
+                        Label("Orbit Debrief Card", systemImage: "rectangle.portrait.and.arrow.forward")
+                    }
+                } header: { Text("Feel & Ritual") } footer: {
+                    Text("Tactile haptics, Orbit chimes, cold-boot avionics ignition, and holographic daily debrief cards. Respects system mute and Reduce Motion.")
                 }
 
                 Section {
@@ -128,6 +152,9 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear { host = model.host; port = String(model.port); token = model.token }
+            .sheet(isPresented: $showDailyReceipt) {
+                IOSDailyReceiptSheet(initialPeriod: .today)
+            }
             .sheet(isPresented: $scanning) {
                 QRScanner { code in
                     scanning = false

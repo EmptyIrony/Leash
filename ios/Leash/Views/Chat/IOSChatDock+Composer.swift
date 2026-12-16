@@ -179,6 +179,15 @@ extension IOSChatDock {
                     Divider()
                     Button { Haptics.selection(); composer.draft = "/btw " + composer.draft; composerFocused = true } label: { Label("Ask a side question", systemImage: "bubble.left.and.bubble.right") }
                 }
+                if let onSecondOpinion, IOSSecondOpinion.canReview(store: store, model: model) {
+                    Divider()
+                    Button {
+                        Haptics.selection()
+                        onSecondOpinion()
+                    } label: {
+                        Label("Second Opinion", systemImage: "person.2.wave.2")
+                    }
+                }
             } label: {
                 Image(systemName: "plus").font(.body.weight(.semibold)).foregroundStyle(Theme.textSecondary).frame(width: 34, height: 34)
                     .contentTransition(.symbolEffect(.replace))
@@ -364,8 +373,17 @@ extension IOSChatDock {
             .contentTransition(.symbolEffect(.replace))
             .frame(width: 34, height: 34)
             .background(Circle().fill(fill))
-            .scaleEffect(glyph.isDisabled ? 0.92 : 1)
+            .scaleEffect(launchBounce ? 1.15 : (glyph.isDisabled ? 0.92 : 1))
             .animation(Motion.quick, value: glyph)
+            .animation(.spring(response: 0.28, dampingFraction: 0.52), value: launchBounce)
+            .onChange(of: sendTick) { _, _ in
+                guard !Platform.reduceMotion else { return }
+                launchBounce = true
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(140))
+                    launchBounce = false
+                }
+            }
     }
 }
 #endif

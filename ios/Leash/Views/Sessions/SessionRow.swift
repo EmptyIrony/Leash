@@ -173,8 +173,9 @@ struct SessionRow: View, Equatable {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Circle().fill(onAccent ? .white : Theme.accent)
                     .frame(width: 9, height: 9)
-                    .scaleEffect(unread ? 1 : 0.4)
+                    .scaleEffect(unread ? 1 : 0.35)
                     .opacity(unread ? 1 : 0)
+                    .animation(.spring(response: 0.32, dampingFraction: 0.56), value: unread)
                     .accessibilityLabel(Text("Unread"))
                     .accessibilityHidden(!unread)
                 VStack(alignment: .leading, spacing: 3) {
@@ -268,10 +269,15 @@ struct SessionRow: View, Equatable {
         case .needsYou:
             Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(onAccent ? .white : Theme.attention)
                 .frame(width: 26, height: 26)
-                .background(onAccent ? Color.white.opacity(0.2) : Theme.attention.opacity(0.15), in: Circle())
+                .background(onAccent ? Color.white.opacity(0.2) : Theme.attention.opacity(0.16), in: Circle())
+                .overlay(Circle().stroke(Theme.attention.opacity(onAccent ? 0.45 : 0.38), lineWidth: 1))
                 .transition(Motion.pop)
         case .running:
-            ActivitySpinner(size: 16, color: onAccent ? .white.opacity(0.8) : Theme.textSecondary)
+            let tint = Theme.agentTint(for: session.agent)
+            ActivitySpinner(size: 14, color: onAccent ? .white.opacity(0.9) : tint)
+                .frame(width: 26, height: 26)
+                .background(onAccent ? Color.white.opacity(0.14) : tint.opacity(0.13), in: Circle())
+                .overlay(Circle().stroke((onAccent ? Color.white : tint).opacity(0.28), lineWidth: 0.8))
                 .transition(Motion.pop)
         case .locked:
             Image(systemName: "lock.fill").font(.caption).foregroundStyle(onAccent ? .white.opacity(0.8) : Theme.textTertiary)

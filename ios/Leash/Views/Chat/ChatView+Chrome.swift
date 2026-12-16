@@ -74,6 +74,9 @@ extension ChatView {
                 .sheet(item: $teamHandOver) { mode in
                     IOSTeamHandoverSheet(mode: mode) { tid in openTeamThread?(tid) }
                 }
+                .sheet(isPresented: $showSecondOpinion) {
+                    IOSSecondOpinionSheet(store: store, onOpenSession: openSession)
+                }
                 #endif
                 .navigationTitle(store.title ?? String(localized: "Conversation"))
                 .navigationSubtitle(subtitle)

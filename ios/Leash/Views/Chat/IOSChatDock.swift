@@ -60,6 +60,7 @@ struct IOSChatDock: View {
     let openFile: (String) -> Void
     let onShowQuota: () -> Void
     let onPickMode: (String) -> Void
+    var onSecondOpinion: (() -> Void)? = nil
     let onSent: () -> Void
     let onStopped: () -> Void
 
@@ -75,6 +76,7 @@ struct IOSChatDock: View {
     @State var sendTick = 0
     @State var stopTick = 0
     @State var settleTick = 0
+    @State var launchBounce = false
     @State var observedSessionId = ""
 
     struct ChipOverflow: Equatable {
@@ -141,6 +143,7 @@ struct IOSChatDock: View {
         openFile: @escaping (String) -> Void,
         onShowQuota: @escaping () -> Void,
         onPickMode: @escaping (String) -> Void,
+        onSecondOpinion: (() -> Void)? = nil,
         onSent: @escaping () -> Void,
         onStopped: @escaping () -> Void
     ) {
@@ -150,6 +153,7 @@ struct IOSChatDock: View {
         self.openFile = openFile
         self.onShowQuota = onShowQuota
         self.onPickMode = onPickMode
+        self.onSecondOpinion = onSecondOpinion
         self.onSent = onSent
         self.onStopped = onStopped
     }

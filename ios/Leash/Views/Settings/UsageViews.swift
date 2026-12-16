@@ -138,6 +138,7 @@ struct IOSUsageContentView: View {
     @State private var selectedAgent: String?
     @State private var report: UsageReport?
     @State private var loading = false
+    @State private var showReceipt = false
 
     private var activeReport: UsageReport? {
         selectedAgent == nil ? (report ?? model.usageReports[period]) : report
@@ -199,6 +200,9 @@ struct IOSUsageContentView: View {
         .onChange(of: model.quotas) { _, _ in
             Task { await load() }
         }
+        .sheet(isPresented: $showReceipt) {
+            IOSDailyReceiptSheet(initialPeriod: period == .today ? .today : .days7)
+        }
     }
 
     private func load() async {
@@ -252,6 +256,24 @@ struct IOSUsageContentView: View {
                         .foregroundStyle(d.increased ? Theme.attention : Theme.success)
                 }
                 Spacer(minLength: 4)
+                Button {
+                    Haptics.selection()
+                    LeashSoundEngine.shared.play(.swap)
+                    showReceipt = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Debrief")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Theme.accent.opacity(0.14), in: Capsule())
+                    .overlay(Capsule().stroke(Theme.accent.opacity(0.32), lineWidth: 0.8))
+                }
+                .buttonStyle(.pressable)
             }
 
             HStack(spacing: 12) {
