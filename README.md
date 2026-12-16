@@ -16,7 +16,7 @@ Android (Compose)   ─┘   (system Tailscale app or built-in tsnet)
 Download prebuilt binaries and apps from the repository's **GitHub Releases** page—no local compiler required:
 
 1. **Install & start the bridge on your computer** (macOS, Linux, or Windows):
-   * Copy the one-line install command from the latest GitHub Release (`install-bridge.sh` for macOS/Linux, `install-bridge.ps1` for Windows), or unpack `leash-bridge-<os>-<arch>` directly. The binary carries its own JavaScript runtime (Bun), so nothing else needs installing, and it starts with a double-click.
+   * Copy the one-line install command from the latest GitHub Release (`install-bridge.sh` for macOS/Linux, `install-bridge.ps1` for Windows), or unpack `leash-bridge-<os>-<arch>` directly. The binary carries its own JavaScript runtime (Bun) and starts with a double-click: Antigravity and extensions need nothing else installed, while local Claude Code / Codex still need their ACP adapter (see Agents below).
    * Run `leash-bridge doctor` to verify your installed agents (`agy`, Claude Code, Codex) and network.
    * Run `leash-bridge` to start the server and display the pairing `leash://pair?...` link and host/port/token.
 2. **Install the client on your device**:

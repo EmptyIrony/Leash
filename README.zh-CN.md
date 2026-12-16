@@ -16,7 +16,7 @@ Android (Compose)    ─┘   （系统 Tailscale App 或内置 tsnet 节点）
 所有平台产物均由 GitHub Actions 自动构建并发布在 **GitHub Releases** 页面，无需在本地搭建编译环境：
 
 1. **在电脑上安装并启动 Bridge**（macOS / Linux / Windows）：
-   * 从最新 GitHub Release 复制一键安装命令（macOS/Linux 用 `install-bridge.sh`，Windows 用 `install-bridge.ps1`），或直接解压对应平台的 `leash-bridge` 压缩包。二进制自带 JavaScript 运行时（Bun），不用再装任何环境，双击即可运行。
+   * 从最新 GitHub Release 复制一键安装命令（macOS/Linux 用 `install-bridge.sh`，Windows 用 `install-bridge.ps1`），或直接解压对应平台的 `leash-bridge` 压缩包。二进制自带 JavaScript 运行时（Bun），双击即可运行：Antigravity 和扩展不用再装任何环境，本机 Claude Code / Codex 仍需先装对应的 ACP 适配器（见下文 Agent 部分）。
    * 执行 `leash-bridge doctor` 检查已安装的 Agent（`agy`、Claude Code、Codex）与网络状态。
    * 执行 `leash-bridge` 启动服务，终端会打印配对链接（`leash://pair?...`）与地址/端口/Token。
 2. **在设备上安装客户端**：

@@ -423,7 +423,7 @@ jobs:
           irm https://github.com/${REPO}/releases/download/${TAG}/install-bridge.ps1 | iex
           \`\`\`
 
-          Then run \`leash-bridge doctor\` to verify your environment and \`leash-bridge\` to start & show pairing details. The bridge carries its own JavaScript runtime (Bun): nothing else to install, and the unpacked binary also starts with a double-click.
+          Then run \`leash-bridge doctor\` to verify your environment and \`leash-bridge\` to start & show pairing details. The bridge carries its own JavaScript runtime (Bun) and the unpacked binary starts with a double-click: Antigravity and extensions need nothing else installed; local Claude Code / Codex still need their ACP adapter (see the README).
 
           ### 2. Clients
 
