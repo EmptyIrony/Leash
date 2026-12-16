@@ -24,6 +24,7 @@ struct SessionListView: View {
     /// conversations of open Team threads live in Team unless Settings › Team says otherwise.
     @Binding var showRace: Bool
     var inTabBar = false
+    var onOpenSession: (String) -> Void = { _ in }
     @AppStorage("showThreadSessionsInChats") var showThreadSessions = false
     #endif
     @State var search = ""
@@ -177,10 +178,7 @@ struct SessionListView: View {
                         ForEach(model.agents) { a in Text(verbatim: a.label).tag(a.id) }
                     }
                     .pickerStyle(.segmented)
-                    .onChange(of: filter) { _, _ in
-                        Haptics.selection()
-                        LeashSoundEngine.shared.play(.swap)
-                    }
+                    .onChange(of: filter) { _, _ in Haptics.selection() }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
@@ -233,12 +231,14 @@ struct SessionListView: View {
         showSettings: Binding<Bool>,
         showNew: Binding<Bool>,
         showRace: Binding<Bool> = .constant(false),
-        inTabBar: Bool = false
+        inTabBar: Bool = false,
+        onOpenSession: @escaping (String) -> Void = { _ in }
     ) {
         self._showSettings = showSettings
         self._showNew = showNew
         self._showRace = showRace
         self.inTabBar = inTabBar
+        self.onOpenSession = onOpenSession
     }
     #endif
 
@@ -290,6 +290,9 @@ struct SessionListView: View {
             }
         }
         #else
+        .safeAreaBar(edge: .top, spacing: 0) {
+            IOSOrbitLivePill(onOpenSession: onOpenSession)
+        }
         .modifier(ChatsSearch(text: $search, inTabBar: inTabBar))
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -300,7 +303,6 @@ struct SessionListView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             Haptics.selection()
-                            LeashSoundEngine.shared.play(.swap)
                             showRace = true
                         } label: {
                             Image(systemName: "flag.checkered")

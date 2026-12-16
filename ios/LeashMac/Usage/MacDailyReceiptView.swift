@@ -82,7 +82,6 @@ struct MacDailyReceiptSheet: View {
         }
         .frame(width: 528).fixedSize(horizontal: false, vertical: true).background(Theme.bgBase)
         .task(id: period) { await load(period) }
-        .onChange(of: period) { _, _ in LeashSoundEngine.shared.play(.swap) }
         .onDisappear { copyResetTask?.cancel() }
     }
 
@@ -138,7 +137,6 @@ struct MacDailyReceiptSheet: View {
         guard let cg = renderExportCGImage() else { return }
         let nsImage = NSImage(cgImage: cg, size: NSSize(width: CGFloat(cg.width) / 2, height: CGFloat(cg.height) / 2))
         NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects([nsImage])
-        LeashSoundEngine.shared.play(.approve)
         MacToastCenter.shared.show(String(localized: "Receipt card copied"), systemImage: "doc.on.doc.fill", tint: Theme.success)
         copyResetTask?.cancel()
         withAnimation(Motion.quick) { copiedFeedback = true }
@@ -160,7 +158,6 @@ struct MacDailyReceiptSheet: View {
             Task { @MainActor in
                 do {
                     try pngData.write(to: url, options: .atomic)
-                    LeashSoundEngine.shared.play(.approve)
                     MacToastCenter.shared.show(String(localized: "Saved PNG receipt"), systemImage: "arrow.down.circle.fill", tint: Theme.success)
                 } catch {
                     MacToastCenter.shared.show(error.localizedDescription, systemImage: "exclamationmark.triangle.fill", tint: Theme.danger)

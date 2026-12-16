@@ -241,7 +241,7 @@ struct IOSParallelRaceSheet: View {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let activeAgents = selectedAgents.filter { model.isReady($0) }
         guard !trimmed.isEmpty, !activeAgents.isEmpty else { return }
-        promptFocused = false; LeashSoundEngine.shared.play(.send); Haptics.impact(.heavy)
+        promptFocused = false; Haptics.impact(.heavy)
         let now = Date(); nextRank = 1
         lanes = activeAgents.map { IOSRaceLane(id: $0, agentId: $0, label: model.agentLabel($0), startedAt: now) }
         selectedLaneId = activeAgents[0]
@@ -295,7 +295,7 @@ struct IOSParallelRaceSheet: View {
     }
 
     private func adoptSession(_ sessionId: String) {
-        LeashSoundEngine.shared.play(.approve); Haptics.success(); dismiss(); onAdopt(sessionId)
+        Haptics.success(); dismiss(); onAdopt(sessionId)
     }
 
     private func normalizeWorkspace(_ raw: String, agent: String) -> String {

@@ -71,7 +71,6 @@ struct IOSDailyReceiptSheet: View {
         .task(id: period) { await load(period) }
         .onChange(of: period) { _, _ in
             Haptics.selection()
-            LeashSoundEngine.shared.play(.swap)
         }
         .onDisappear { copyResetTask?.cancel() }
         .sheet(item: $shareItem) { item in
@@ -219,7 +218,6 @@ struct IOSDailyReceiptSheet: View {
         guard let image = renderExportImage() else { return }
         Platform.copy(image: image)
         Haptics.success()
-        LeashSoundEngine.shared.play(.approve)
         copyResetTask?.cancel()
         withAnimation(Motion.quick) { copiedFeedback = true }
         copyResetTask = Task {

@@ -231,7 +231,6 @@ struct MacQuickSwitcher: View {
                 keywords: "pill notch floating ambient capsule hud 胶囊 悬浮"
             ) {
                 let pinned = MacAmbientPillController.shared.togglePinned()
-                LeashSoundEngine.shared.play(.swap)
                 MacToastCenter.shared.show(
                     pinned ? String(localized: "Ambient pill pinned") : String(localized: "Ambient pill set to auto"),
                     systemImage: pinned ? "pin.fill" : "sparkles"

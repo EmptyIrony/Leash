@@ -60,20 +60,16 @@ struct IOSOrbitLivePill: View {
 
     var body: some View {
         if let target = candidate {
-            ZStack(alignment: .top) {
+            GlassEffectContainer(spacing: 12) {
                 if isExpanded {
-                    Color.black.opacity(0.001).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { collapse() }
+                    expandedCard(for: target).glassEffectID("orbit-live-pill", in: pillNS).transition(Motion.pop)
+                } else {
+                    compactCapsule(for: target).glassEffectID("orbit-live-pill", in: pillNS).transition(Motion.pop)
                 }
-                GlassEffectContainer(spacing: 12) {
-                    if isExpanded {
-                        expandedCard(for: target).glassEffectID("orbit-live-pill", in: pillNS).transition(Motion.pop)
-                    } else {
-                        compactCapsule(for: target).glassEffectID("orbit-live-pill", in: pillNS).transition(Motion.pop)
-                    }
-                }
-                .padding(.top, 6).padding(.horizontal, 16)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
             .environment(\.colorScheme, .dark)
             .task(id: shouldSampleTelemetry) {
                 guard shouldSampleTelemetry else { return }
@@ -208,7 +204,6 @@ struct IOSOrbitLivePill: View {
                 if let allow = quick.allow {
                     actionButton(title: String(localized: "Allow"), icon: "checkmark", fg: Color(paletteHex: 0x041F11), bg: Theme.success) {
                         model.answerPermission(pending, optionId: allow.id, kind: allow.kind)
-                        LeashSoundEngine.shared.play(.approve)
                         Haptics.success()
                         if model.pendingFor(target.id).isEmpty { collapse(haptic: false) }
                     }
@@ -230,7 +225,6 @@ struct IOSOrbitLivePill: View {
 
     private func openChatButton(for sessionId: String) -> some View {
         actionButton(title: String(localized: "Open Chat"), trailingIcon: "arrow.up.forward", fg: Self.inkPrimary, bg: Theme.accent) {
-            LeashSoundEngine.shared.play(.swap)
             Haptics.selection()
             withAnimation(morphAnimation) { isExpanded = false }
             onOpenSession(sessionId)

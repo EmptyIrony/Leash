@@ -54,13 +54,6 @@ struct RootView: View {
                 .transition(reduceMotion ? .opacity : .scale(scale: 1.04).combined(with: .opacity))
             }
 
-            if !showBootGate && !showIgnition {
-                IOSOrbitLivePill { id in route(to: id) }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .padding(.top, 6)
-                    .zIndex(20)
-            }
-
             IOSToastOverlay()
                 .zIndex(30)
 
@@ -76,10 +69,7 @@ struct RootView: View {
             }
         }
         .animation(Motion.layout, value: showBootGate)
-        .onChange(of: tab) { _, _ in
-            Haptics.selection()
-            LeashSoundEngine.shared.play(.swap)
-        }
+        .onChange(of: tab) { _, _ in Haptics.selection() }
         .sheet(isPresented: $showSettings) {
             SettingsView(onReplayIgnition: {
                 showSettings = false
@@ -145,7 +135,13 @@ struct RootView: View {
     /// tabs (its composer sits at the bottom edge).
     private func chatsStack(inTabBar: Bool) -> some View {
         NavigationStack(path: $path) {
-            SessionListView(showSettings: $showSettings, showNew: $showNew, showRace: $showParallelRace, inTabBar: inTabBar)
+            SessionListView(
+                showSettings: $showSettings,
+                showNew: $showNew,
+                showRace: $showParallelRace,
+                inTabBar: inTabBar,
+                onOpenSession: { id in route(to: id) }
+            )
                 .navigationDestination(for: String.self) { id in
                     ChatView(store: model.store(for: id), openSession: { next in
                         // Replace, don't stack: Back from the other conversation returns to the list.

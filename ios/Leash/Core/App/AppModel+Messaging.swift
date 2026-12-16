@@ -5,7 +5,7 @@ extension AppModel {
     /// Mid-turn plain messages wait in the queue for the turn's end; `steer` injects the message (plus anything
     /// queued) right after the current step finishes without stopping running tools.
     /// `attachments`: resource_link blocks of files already stored on the agent's host (see `upload`).
-    func send(_ s: ChatStore, text: String, images: [Data], attachments: [JSON] = [], steer: Bool = false, retried: Bool = false, sound: LeashSound? = .send) {
+    func send(_ s: ChatStore, text: String, images: [Data], attachments: [JSON] = [], steer: Bool = false, retried: Bool = false, sound: LeashSound? = nil) {
         var blocks: [JSON] = []
         if !text.isEmpty { blocks.append(["type": "text", "text": .string(text)]) }
         for img in images { blocks.append(["type": "image", "mimeType": "image/jpeg", "data": .string(img.base64EncodedString())]) }
@@ -153,7 +153,6 @@ extension AppModel {
         s.turnStartedAt = Date()
         s.running = true
         running.insert(s.sessionId)
-        if !retried { LeashSoundEngine.shared.play(.send) }
         syncKeepRunning(trigger: .userInitiated)
         notifier.askPermission()
         Task {
@@ -194,7 +193,6 @@ extension AppModel {
         if wasIdle { s.turnStartedAt = Date() }
         s.running = true
         running.insert(s.sessionId)
-        LeashSoundEngine.shared.play(.send)
         syncKeepRunning(trigger: .userInitiated)
         if wasIdle { notifier.askPermission() }
         Task {

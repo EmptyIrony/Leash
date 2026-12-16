@@ -267,7 +267,6 @@ enum MacSecondOpinion {
         do {
             let newId = try await model.newSession(cwd: resolved.cwd, agent: targetAgentId)
             let reviewStore = model.store(for: newId)
-            LeashSoundEngine.shared.play(.swap)
             if navigation.showInspector && navigation.inspectorTab == .split && navigation.splitSessionId == store.sessionId {
                 navigation.select(newId)
             } else {

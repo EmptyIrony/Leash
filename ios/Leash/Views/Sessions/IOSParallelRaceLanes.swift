@@ -60,7 +60,6 @@ struct IOSRaceArenaView: View {
                         lane: lane, store: lane.sessionId.flatMap { model.existingStore($0) }, isSelected: selectedLaneId == lane.id,
                         onSelect: {
                             guard selectedLaneId != lane.id else { return }
-                            LeashSoundEngine.shared.play(.swap)
                             withAnimation(.spring(duration: 0.30, bounce: 0.20)) { selectedLaneId = lane.id }
                         },
                         onFinish: { onFinish(lane.id, $0) }, onFail: { onFail(lane.id, $0) }

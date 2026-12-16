@@ -354,7 +354,7 @@ struct IOSSecondOpinionSheet: View {
                 let reviewStore = model.store(for: newId)
                 if !reviewStore.attached { await model.attach(reviewStore) }
                 model.send(reviewStore, text: prompt, images: [], sound: nil)
-                LeashSoundEngine.shared.play(.swap); Haptics.impact(.medium)
+                Haptics.impact(.medium)
                 launching = false; dismiss(); onOpenSession(newId)
             } catch {
                 launching = false; errorMessage = error.localizedDescription; Haptics.error()

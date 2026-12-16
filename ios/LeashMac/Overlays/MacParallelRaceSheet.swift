@@ -235,7 +235,7 @@ struct MacParallelRaceSheet: View {
                     RaceLaneColumn(
                         lane: lane, store: lane.sessionId.flatMap { model.existingStore($0) },
                         onFinish: { markLaneFinished(lane.id, cancelled: $0) }, onFail: { markLaneFailed(lane.id, message: $0) },
-                        onAdopt: { LeashSoundEngine.shared.play(.complete); onAdopt($0) }
+                        onAdopt: { onAdopt($0) }
                     ).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -267,7 +267,6 @@ struct MacParallelRaceSheet: View {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let activeAgents = selectedAgents.filter { model.isReady($0) }
         guard !trimmed.isEmpty, !activeAgents.isEmpty else { return }
-        LeashSoundEngine.shared.play(.send)
         let now = Date(); nextRank = 1
         lanes = activeAgents.map { RaceLane(id: $0, agentId: $0, label: model.agentLabel($0), startedAt: now) }
         withAnimation(Motion.layout) { isRacing = true }

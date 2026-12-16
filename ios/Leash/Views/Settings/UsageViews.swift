@@ -258,7 +258,6 @@ struct IOSUsageContentView: View {
                 Spacer(minLength: 4)
                 Button {
                     Haptics.selection()
-                    LeashSoundEngine.shared.play(.swap)
                     showReceipt = true
                 } label: {
                     HStack(spacing: 4) {
