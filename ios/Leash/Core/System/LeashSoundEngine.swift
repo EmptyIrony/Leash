@@ -19,12 +19,12 @@ enum LeashSound: String, CaseIterable, Sendable {
 
     var volume: Float {
         switch self {
-        case .ignition: return 0.44
+        case .ignition: return 0.46
         case .send: return 0.34
-        case .attention: return 0.50
-        case .complete: return 0.48
-        case .approve: return 0.38
-        case .swap: return 0.36
+        case .attention: return 0.44
+        case .complete: return 0.50
+        case .approve: return 0.46
+        case .swap: return 0.32
         }
     }
 
