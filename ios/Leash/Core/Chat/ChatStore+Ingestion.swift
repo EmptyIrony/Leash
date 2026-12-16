@@ -134,7 +134,7 @@ extension ChatStore {
 
     /// True when a specific turn's model (falling back to the active model) is Gemini.
     func isGeminiTurn(_ group: ActivityGroup) -> Bool {
-        if let m = group.stats?.model, !m.isEmpty {
+        if let m = group.stats?.model ?? group.turnModel, !m.isEmpty {
             return Self.isGeminiModel(agent: agent, modelValue: m, modelName: m)
         }
         return isGemini

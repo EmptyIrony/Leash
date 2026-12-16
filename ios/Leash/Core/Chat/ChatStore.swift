@@ -153,29 +153,31 @@ final class ChatStore {
     private func buildDisplayItems() -> [DisplayItem] {
         var out: [DisplayItem] = []
         var group: ActivityGroup? = nil
-        var answer: MessageItem? = nil
+        var answers: [MessageItem] = []
         /// the newest turn's changes (by index in `out`), and whether a commit ran in or after that turn
         var latestChanges: Int?
         var committedSince = false
 
-        func demoteAnswer() {
-            if let a = answer {
-                if a.hasVisibleContent {
-                    if group == nil { group = ActivityGroup(id: a.id.derived(1)) }   // the message keeps its own id
-                    group!.steps.append(.message(a))
-                }
-                answer = nil
+        func demoteAnswers() {
+            guard !answers.isEmpty else { return }
+            for a in answers where a.hasVisibleContent {
+                if group == nil { group = ActivityGroup(id: a.id.derived(1)) }   // the message keeps its own id
+                group!.steps.append(.message(a))
             }
+            answers = []
         }
         func flush(stats: TurnStats? = nil) {
             var changes: TurnChanges? = nil
+            let visibleAnswers = answers.filter(\.hasVisibleContent)
             if var g = group {
                 g.stats = stats ?? g.stats
-                g.answerFollows = answer?.hasVisibleContent == true
+                g.answerFollows = !visibleAnswers.isEmpty
                 if g.live && !expandedGroups.contains(g.id) {
                     out.append(contentsOf: liveTimeline(g))
-                } else {
+                } else if g.live {
                     out.append(.activity(g))
+                } else {
+                    out.append(contentsOf: finishedTimeline(g))
                 }
                 if !g.live {
                     changes = TurnChanges(g)
@@ -183,10 +185,10 @@ final class ChatStore {
                     if changes != nil { committedSince = committed } else if committed { committedSince = true }
                 }
             }
-            if let a = answer, a.hasVisibleContent { out.append(.answer(a)) }
+            for a in visibleAnswers { out.append(.answer(a)) }
             // answer, then what changed, then the stats line
             if let c = changes { latestChanges = out.count; out.append(.changes(c)) }
-            group = nil; answer = nil
+            group = nil; answers = []
         }
 
         for e in entries {
@@ -194,18 +196,18 @@ final class ChatStore {
             case .message(let m):
                 switch m.role {
                 case .user: flush(); out.append(.user(m))
-                case .agent: demoteAnswer(); answer = m
+                case .agent: answers.append(m)
                 case .thought:
-                    demoteAnswer()
+                    if m.hasVisibleContent { demoteAnswers() }
                     if group == nil { group = ActivityGroup(id: m.id.derived(1)) }
                     group!.steps.append(e)
                 }
             case .tool(let t):
-                demoteAnswer()
+                if !t.isStepsTool { demoteAnswers() }
                 if group == nil { group = ActivityGroup(id: t.id.derived(1)) }
                 group!.steps.append(e)
             case .subagent(let s):
-                demoteAnswer()
+                demoteAnswers()
                 if group == nil { group = ActivityGroup(id: s.id.derived(1)) }
                 group!.steps.append(e)
             case .plan(let p):
@@ -231,7 +233,7 @@ final class ChatStore {
             // the trailing group (or a fresh one) is live; an answer streaming at the end stays visible
             if group == nil {
                 let lastIsUser: Bool = { if case .user? = out.last { return true }; return false }()
-                if lastIsUser || out.isEmpty || answer != nil { group = ActivityGroup(id: liveGroupID) }
+                if lastIsUser || out.isEmpty || !answers.isEmpty { group = ActivityGroup(id: liveGroupID) }
             }
             group?.live = true
         }
@@ -240,6 +242,74 @@ final class ChatStore {
         // the optimistic bubble is drawn as the transcript's last user row, so the echo can adopt it in place
         if let p = pendingEcho { out.append(.user(p.item)) }
         return out
+    }
+
+    /// A finished turn collapses thoughts, tools, and subagents into expandable activity rows, while keeping
+    /// every visible assistant message inline in full prose so answers are never hidden inside a collapsed step rail.
+    private func finishedTimeline(_ g: ActivityGroup) -> [DisplayItem] {
+        let hasInlineAgentMessage = g.steps.contains {
+            if case .message(let m) = $0 { return m.role == .agent && m.hasVisibleContent }
+            return false
+        }
+        guard hasInlineAgentMessage else { return [.activity(g)] }
+
+        var items: [DisplayItem] = []
+        var run: [ChatEntry] = []
+        var lastActivityIndex: Int?
+
+        func flushRun() {
+            guard let first = run.first else { return }
+            let sub = ActivityGroup(id: first.id.derived(1), steps: run)
+            if sub.hasVisibleSteps {
+                lastActivityIndex = items.count
+                items.append(.activity(sub))
+            }
+            run = []
+        }
+
+        for s in g.steps {
+            switch s {
+            case .message(let m) where m.role == .agent:
+                if m.hasVisibleContent {
+                    flushRun()
+                    items.append(.answer(m))
+                }
+            case .tool(let t) where t.isStepsTool:
+                continue
+            case .plan:
+                continue
+            default:
+                run.append(s)
+            }
+        }
+        flushRun()
+
+        let finalChecklistEntries: [PlanEntry] = {
+            let visible = g.visibleChecklist
+            if !visible.isEmpty {
+                return visible.map { PlanEntry(content: $0.title, status: $0.status, priority: "medium") }
+            }
+            return []
+        }()
+        if let idx = lastActivityIndex, case .activity(var lastGroup) = items[idx] {
+            lastGroup.stats = g.stats
+            lastGroup.planEntries = finalChecklistEntries
+            lastGroup.answerFollows = g.answerFollows
+            items[idx] = .activity(lastGroup)
+        } else if !finalChecklistEntries.isEmpty {
+            var planGroup = ActivityGroup(id: g.id, stats: g.stats, planEntries: finalChecklistEntries)
+            planGroup.answerFollows = g.answerFollows
+            items.insert(.activity(planGroup), at: 0)
+        }
+        if let model = g.stats?.model, !model.isEmpty {
+            for i in items.indices where i != lastActivityIndex {
+                if case .activity(var earlier) = items[i] {
+                    earlier.turnModel = model
+                    items[i] = .activity(earlier)
+                }
+            }
+        }
+        return items
     }
 
     /// A live turn reads as it happens: the header, then thoughts, interim agent messages, and refreshed plan

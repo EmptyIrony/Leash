@@ -187,7 +187,7 @@ struct SubagentView: View {
     }
 }
 
-private struct SubagentTranscript: View {
+struct SubagentTranscript: View {
     let item: SubagentItem
     let store: ChatStore
     var openFile: (String) -> Void
@@ -281,40 +281,48 @@ private struct SubagentTranscript: View {
         return false
     }
 
-    /// Prompt → steps → reply, like a turn of the main conversation (no live timeline: the steps are already open).
+    /// Prompt → steps → reply, keeping every visible assistant message inline in full prose.
     static func fold(_ s: SubagentItem) -> [DisplayItem] {
         var out: [DisplayItem] = []
         var group: ActivityGroup? = nil
-        var answer: MessageItem? = nil
-        func demoteAnswer() {
-            if let a = answer {
-                if group == nil { group = ActivityGroup(id: a.id.derived(1)) }
-                group!.steps.append(.message(a))
-                answer = nil
-            }
+        var answers: [MessageItem] = []
+        func flushGroup() {
+            if let g = group { out.append(.activity(g)) }
+            group = nil
+        }
+        func flushAnswers() {
+            for a in answers where a.hasVisibleContent { out.append(.answer(a)) }
+            answers = []
         }
         func flush() {
-            if let g = group { out.append(.activity(g)) }
-            if let a = answer { out.append(.answer(a)) }
-            group = nil; answer = nil
+            flushGroup()
+            flushAnswers()
         }
         for e in s.entries {
             switch e {
             case .message(let m):
                 switch m.role {
                 case .user: flush(); out.append(.user(m))
-                case .agent: demoteAnswer(); answer = m
+                case .agent:
+                    if m.hasVisibleContent {
+                        flushGroup()
+                        answers.append(m)
+                    }
                 case .thought:
-                    demoteAnswer()
-                    if group == nil { group = ActivityGroup(id: m.id) }
+                    if m.hasVisibleContent { flushAnswers() }
+                    if group == nil { group = ActivityGroup(id: m.id.derived(1)) }
                     group!.steps.append(e)
                 }
-            case .tool, .subagent:
-                demoteAnswer()
-                if group == nil { group = ActivityGroup(id: e.id) }
+            case .tool(let t):
+                if !t.isStepsTool { flushAnswers() }
+                if group == nil { group = ActivityGroup(id: t.id.derived(1)) }
+                group!.steps.append(e)
+            case .subagent(let sub):
+                flushAnswers()
+                if group == nil { group = ActivityGroup(id: sub.id.derived(1)) }
                 group!.steps.append(e)
             case .plan(let p):
-                if group == nil { group = ActivityGroup(id: p.id) }
+                if group == nil { group = ActivityGroup(id: p.id.derived(1)) }
                 group!.planEntries = p.entries
             case .notice(let n):
                 flush(); out.append(.notice(n))

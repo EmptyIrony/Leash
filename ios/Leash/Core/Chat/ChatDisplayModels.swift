@@ -6,6 +6,7 @@ struct ActivityGroup: Identifiable {
     let id: UUID
     var steps: [ChatEntry] = []          // thoughts, tools, interim agent notes (.message with role .agent)
     var stats: TurnStats?
+    var turnModel: String?
     var live = false
     var answerFollows = false            // a message streams right after this (live) group
     var planEntries: [PlanEntry] = []

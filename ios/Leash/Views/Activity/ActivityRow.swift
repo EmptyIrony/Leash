@@ -42,8 +42,10 @@ struct ActivityRow: View {
             ? store.isLiveHeaderChecklistExpanded(groupID: group.id)
             : store.isChecklistExpanded(groupID: group.id, live: group.live)
     }
+    /// When a finished activity row has no turn duration, its summary becomes the primary header line directly.
+    private var doneTitleIsSummary: Bool { group.stats?.durationMs == nil && !group.summary.isEmpty }
     /// Finished turns show their summary sub-line on iOS; live turns carry their primary status inside the Orbit pill.
-    private var showsSubLine: Bool { !group.live }
+    private var showsSubLine: Bool { !group.live && !doneTitleIsSummary }
 
     var body: some View {
         let checklist = group.visibleChecklist
@@ -216,8 +218,10 @@ struct ActivityRow: View {
                         doneText
                             .font(Theme.MacFont.activityHeader)
                             .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                             .layoutPriority(1)
-                        if inlineSummary && !group.summary.isEmpty {
+                        if inlineSummary && !doneTitleIsSummary && !group.summary.isEmpty {
                             Text(verbatim: "·").foregroundStyle(Theme.textTertiary)
                             Text(group.summary)
                                 .foregroundStyle(Theme.textTertiary)
@@ -236,6 +240,8 @@ struct ActivityRow: View {
                         doneText
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         Image(systemName: "chevron.down")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Theme.textTertiary)
@@ -342,6 +348,8 @@ struct ActivityRow: View {
     @ViewBuilder private var doneText: some View {
         if let ms = group.stats?.durationMs {
             Text("Worked for \(durationText(Double(ms) / 1000))") + (group.failedCount > 0 ? Text(" · \(group.failedCount) failed") : Text(verbatim: ""))
+        } else if !group.summary.isEmpty {
+            Text(group.summary) + (group.failedCount > 0 ? Text(" · \(group.failedCount) failed") : Text(verbatim: ""))
         } else {
             if group.visibleTools.count == 1 { Text("1 step") } else { Text("\(group.visibleTools.count) steps") }
         }
