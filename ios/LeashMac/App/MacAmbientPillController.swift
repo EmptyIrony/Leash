@@ -99,6 +99,12 @@ final class MacAmbientPillController {
         return alwaysShow
     }
 
+    /// Deterministic state helper for visual snapshot and layout tests (never creates floating panels).
+    func configureForSnapshot(visible: Bool, expanded: Bool) {
+        isVisible = visible
+        isExpanded = expanded
+    }
+
     /// Updates hover expansion with a brief exit grace period so moving toward action buttons never flickers.
     func setExpanded(_ expanded: Bool, immediate: Bool = false) {
         collapseTask?.cancel()

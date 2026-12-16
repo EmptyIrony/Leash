@@ -21,6 +21,7 @@ struct MacIgnitionOverlay: View {
     }
 
     let agents: [AgentInfo]
+    var freezeAtPeak: Bool = false
     let onFinish: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -291,6 +292,12 @@ struct MacIgnitionOverlay: View {
         started = true
         let frozenNodes = Self.resolveNodes(from: agents)
         snapshotNodes = frozenNodes
+        if freezeAtPeak {
+            ringScale = 1.0; ringTrim = 1.0; ringOpacity = 1.0; glowOpacity = 1.0
+            emblemScale = 1.0; emblemOpacity = 1.0; statusVisible = true
+            ignitedCount = frozenNodes.count
+            return
+        }
         LeashSoundEngine.shared.play(.ignition)
         installKeyMonitor()
 

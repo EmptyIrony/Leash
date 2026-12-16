@@ -70,13 +70,13 @@ struct MacAmbientPillView: View {
                 }
             }
             .background { obsidianSurface(shape: shape, expanded: expanded) }
-            .clipShape(shape)
             .overlay(alignment: .top) {
                 if controller.isVisible, expanded, topPending == nil, !model.running.isEmpty {
-                    MacAuroraBeam(primary: AgentAura.color(for: activeAgentId), secondary: AgentAura.secondary(for: activeAgentId), height: 1.5)
-                        .clipShape(shape).allowsHitTesting(false)
+                    MacAuroraBeam(primary: AgentAura.color(for: activeAgentId), secondary: AgentAura.secondary(for: activeAgentId), height: 2.0)
+                        .allowsHitTesting(false)
                 }
             }
+            .clipShape(shape)
             .overlay {
                 shape.strokeBorder(
                     LinearGradient(colors: [.white.opacity(expanded ? 0.24 : 0.20), auraColor.opacity(topPending != nil ? 0.55 : 0.34), .white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing),
@@ -131,8 +131,9 @@ struct MacAmbientPillView: View {
                         .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Self.inkSecondary).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(minWidth: 168, maxWidth: 220)
+            .padding(.horizontal, 14)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: 118)
             .frame(height: MacAmbientPillController.compactPillHeight)
             .contentShape(Capsule())
         }

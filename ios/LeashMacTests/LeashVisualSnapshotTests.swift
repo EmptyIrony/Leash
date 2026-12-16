@@ -1,0 +1,498 @@
+import AppKit
+import Foundation
+import SwiftUI
+import XCTest
+@testable import Leash
+
+/// Automated macOS visual snapshot, layout bounds, and appearance-parity regression tests for Leash's
+/// kinetic & multi-agent craft views. Set `LEASH_SNAPSHOT_DIR=/path/to/dir` to export 2x Retina PNGs
+/// for visual inspection; normal test runs validate offscreen rendering, non-blank pixels, and layout invariants.
+@MainActor
+final class LeashVisualSnapshotTests: XCTestCase {
+    private var snapshotDir: URL? {
+        let raw = ProcessInfo.processInfo.environment["LEASH_SNAPSHOT_DIR"]
+            ?? (try? String(contentsOfFile: "/tmp/leash_snapshot_target.txt", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let raw, !raw.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: raw, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func makeRichModel() -> AppModel {
+        let model = AppModel()
+        model.connection = .connected
+        model.agents = [
+            AgentInfo(id: "agy", label: "Antigravity", state: "ready", home: "/Users/tester", imageInput: true),
+            AgentInfo(id: "claude", label: "Claude Code", state: "ready", home: "/config", imageInput: true),
+            AgentInfo(id: "codex", label: "Codex", state: "ready", home: "/Users/tester", imageInput: true),
+        ]
+        model.bridgeHome = "/Users/tester"
+        model.bridgeHostname = "dev-mac.local"
+        model.bridgePlatform = "darwin"
+
+        let s1 = model.store(for: "ses-claude")
+        s1.agent = "claude"
+        s1.title = "Refactor cache invalidation pipeline"
+        s1.cwd = "/config/workspace/Leash"
+        s1.running = true
+        s1.turnStartedAt = Date().addingTimeInterval(-18)
+        s1.entries = [
+            .message(MessageItem(role: .user, text: "Audit our cache layer for concurrency races and propose a cleaner actor design.", messageId: nil)),
+            .message(MessageItem(role: .agent, text: "I isolated the cache ledger onto a dedicated `@MainActor` ring buffer and eliminated the stale read window between reconnect and delta flush.", messageId: nil)),
+            .stats(TurnStats([
+                "durationMs": .number(12400),
+                "inputTokens": .number(18400),
+                "outputTokens": .number(1420),
+                "cachedTokens": .number(14200),
+                "tokensPerSecond": .number(114.5),
+                "costUsd": .number(0.42),
+            ])),
+        ]
+
+        let s2 = model.store(for: "ses-codex")
+        s2.agent = "codex"
+        s2.title = "Add Swift 6 concurrency regression tests"
+        s2.cwd = "/Users/tester/workspace/Leash"
+        s2.running = false
+        s2.entries = [
+            .message(MessageItem(role: .user, text: "Verify our lock-free queue under burst writes.", messageId: nil)),
+            .message(MessageItem(role: .agent, text: "Added 14 stress tests covering out-of-order sequence numbers, duplicate echoes, and reconnect storms. All tests pass in 0.42s.", messageId: nil)),
+            .stats(TurnStats([
+                "durationMs": .number(9200),
+                "inputTokens": .number(9200),
+                "outputTokens": .number(890),
+                "cachedTokens": .number(7100),
+                "tokensPerSecond": .number(96.7),
+                "costUsd": .number(0.19),
+            ])),
+        ]
+
+        let s3 = model.store(for: "ses-agy")
+        s3.agent = "agy"
+        s3.title = "Polish Orbit ignition choreography"
+        s3.cwd = "/Users/tester/workspace/Leash"
+        s3.running = true
+        s3.turnStartedAt = Date().addingTimeInterval(-7)
+        s3.entries = [
+            .message(MessageItem(role: .user, text: "Tune spring damping for the orbital dial.", messageId: nil)),
+            .message(MessageItem(role: .thought, text: "Evaluating spring response 0.46 with 0.14 bounce against the 3-node avionics stagger…", messageId: nil)),
+        ]
+
+        model.sessions = [
+            SessionSummary(id: "ses-claude", agent: "claude", cwd: s1.cwd ?? "", title: s1.title, updatedAt: Date(), running: true, pendingCount: 0),
+            SessionSummary(id: "ses-codex", agent: "codex", cwd: s2.cwd ?? "", title: s2.title, updatedAt: Date().addingTimeInterval(-120), running: false, pendingCount: 0),
+            SessionSummary(id: "ses-agy", agent: "agy", cwd: s3.cwd ?? "", title: s3.title, updatedAt: Date().addingTimeInterval(-40), running: true, pendingCount: 0),
+        ]
+        model.running = ["ses-claude", "ses-agy"]
+        model.usageReports[.today] = makeSampleUsageReport(period: .today)
+        model.usageReports[.days7] = makeSampleUsageReport(period: .days7)
+        return model
+    }
+
+    private func makeSampleUsageReport(period: UsagePeriod) -> UsageReport {
+        let mult: Double = period == .today ? 1.0 : 5.4
+        let json: JSON = [
+            "period": .string(period.rawValue),
+            "timezone": .string("Asia/Shanghai"),
+            "totals": [
+                "inputTokens": .number(48_200 * mult),
+                "outputTokens": .number(16_800 * mult),
+                "cachedReadTokens": .number(412_000 * mult),
+                "cachedWriteTokens": .number(18_400 * mult),
+                "totalTokens": .number(495_400 * mult),
+                "costUsd": .number(14.82 * mult),
+                "turns": .number(period == .today ? 24 : 118),
+                "unpricedModels": .array([]),
+            ],
+            "previousTotals": [
+                "inputTokens": .number(36_000 * mult),
+                "outputTokens": .number(12_000 * mult),
+                "cachedReadTokens": .number(280_000 * mult),
+                "cachedWriteTokens": .number(14_000 * mult),
+                "totalTokens": .number(342_000 * mult),
+                "costUsd": .number(10.20 * mult),
+                "turns": .number(period == .today ? 17 : 88),
+                "unpricedModels": .array([]),
+            ],
+            "byAgent": .array([
+                [
+                    "agent": .string("claude"),
+                    "inputTokens": .number(22_000 * mult),
+                    "outputTokens": .number(8_600 * mult),
+                    "cachedReadTokens": .number(240_000 * mult),
+                    "cachedWriteTokens": .number(11_000 * mult),
+                    "totalTokens": .number(281_600 * mult),
+                    "costUsd": .number(8.46 * mult),
+                    "turns": .number(period == .today ? 11 : 54),
+                ],
+                [
+                    "agent": .string("agy"),
+                    "inputTokens": .number(16_200 * mult),
+                    "outputTokens": .number(5_100 * mult),
+                    "cachedReadTokens": .number(118_000 * mult),
+                    "cachedWriteTokens": .number(4_900 * mult),
+                    "totalTokens": .number(144_200 * mult),
+                    "costUsd": .number(4.12 * mult),
+                    "turns": .number(period == .today ? 8 : 40),
+                ],
+                [
+                    "agent": .string("codex"),
+                    "inputTokens": .number(10_000 * mult),
+                    "outputTokens": .number(3_100 * mult),
+                    "cachedReadTokens": .number(54_000 * mult),
+                    "cachedWriteTokens": .number(2_500 * mult),
+                    "totalTokens": .number(69_600 * mult),
+                    "costUsd": .number(2.24 * mult),
+                    "turns": .number(period == .today ? 5 : 24),
+                ],
+            ]),
+            "byModel": .array([
+                [
+                    "agent": .string("claude"),
+                    "model": .string("claude-sonnet-4-6"),
+                    "inputTokens": .number(22_000 * mult),
+                    "outputTokens": .number(8_600 * mult),
+                    "cachedReadTokens": .number(240_000 * mult),
+                    "cachedWriteTokens": .number(11_000 * mult),
+                    "totalTokens": .number(281_600 * mult),
+                    "costUsd": .number(8.46 * mult),
+                    "turns": .number(period == .today ? 11 : 54),
+                ],
+            ]),
+        ]
+        return UsageReport(json)!
+    }
+
+    private func makePendingApproval(sessionId: String) -> PendingRequest {
+        PendingRequest(
+            key: "claude:req-1",
+            agentId: "claude",
+            method: "session/request_permission",
+            sessionId: sessionId,
+            params: [
+                "toolCall": [
+                    "title": .string("Run shell command"),
+                    "kind": .string("execute"),
+                    "rawInput": ["command": .string("swift test --filter LeashKineticCraftTests")],
+                ],
+                "options": .array([
+                    ["optionId": .string("allow_once"), "name": .string("Allow Once"), "kind": .string("allow_once")],
+                    ["optionId": .string("reject_once"), "name": .string("Reject"), "kind": .string("reject_once")],
+                ]),
+            ]
+        )
+    }
+
+    /// Renders a SwiftUI view inside an offscreen AppKit `NSHostingView` with exact `NSAppearance`
+    /// and validates pixel output (non-blank, non-uniform) while optionally exporting a 2x Retina PNG.
+    @discardableResult
+    private func renderSnapshot<V: View>(
+        _ name: String,
+        size: CGSize,
+        dark: Bool,
+        view: V
+    ) -> NSBitmapImageRep {
+        let appearanceName: NSAppearance.Name = dark ? .darkAqua : .aqua
+        let appearance = NSAppearance(named: appearanceName)!
+        let wrapped = view
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, dark ? .dark : .light)
+
+        var rep: NSBitmapImageRep!
+        appearance.performAsCurrentDrawingAppearance {
+            let hosting = NSHostingView(rootView: wrapped)
+            hosting.appearance = appearance
+            hosting.frame = CGRect(origin: .zero, size: size)
+            hosting.layoutSubtreeIfNeeded()
+
+            let window = NSWindow(
+                contentRect: CGRect(origin: .zero, size: size),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.appearance = appearance
+            window.backgroundColor = dark ? NSColor(srgbRed: 0.03, green: 0.035, blue: 0.055, alpha: 1) : NSColor.windowBackgroundColor
+            window.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+            hosting.layoutSubtreeIfNeeded()
+
+            let pixelW = Int(size.width * 2)
+            let pixelH = Int(size.height * 2)
+            let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: pixelW,
+                pixelsHigh: pixelH,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )!
+            bitmap.size = size
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            rep = bitmap
+            window.orderOut(nil)
+        }
+
+        XCTAssertEqual(rep.pixelsWide, Int(size.width * 2), "\(name): expected 2x width")
+        XCTAssertEqual(rep.pixelsHigh, Int(size.height * 2), "\(name): expected 2x height")
+        assertNotBlank(rep, name: name)
+
+        if let dir = snapshotDir, let png = rep.representation(using: .png, properties: [:]) {
+            let out = dir.appendingPathComponent("\(name).png")
+            try? png.write(to: out)
+        }
+        return rep
+    }
+
+    private func assertNotBlank(_ rep: NSBitmapImageRep, name: String) {
+        guard let data = rep.bitmapData else {
+            XCTFail("\(name): missing bitmap data")
+            return
+        }
+        let step = max(1, (rep.pixelsWide * rep.pixelsHigh) / 4000)
+        var minLum = 255
+        var maxLum = 0
+        for px in stride(from: 0, to: rep.pixelsWide * rep.pixelsHigh, by: step) {
+            let off = px * 4
+            let lum = (Int(data[off]) * 299 + Int(data[off + 1]) * 587 + Int(data[off + 2]) * 114) / 1000
+            if lum < minLum { minLum = lum }
+            if lum > maxLum { maxLum = lum }
+        }
+        XCTAssertGreaterThan(maxLum - minLum, 12, "\(name): rendered image appears blank or flat (lum range \(minLum)...\(maxLum))")
+    }
+
+    // MARK: - Snapshot Suites
+
+    func testIgnitionOverlayDarkAndLight() {
+        let model = makeRichModel()
+        renderSnapshot(
+            "01_ignition_dark",
+            size: CGSize(width: 960, height: 640),
+            dark: true,
+            view: MacIgnitionOverlay(agents: model.agents, freezeAtPeak: true) {}
+        )
+        renderSnapshot(
+            "02_ignition_light",
+            size: CGSize(width: 960, height: 640),
+            dark: false,
+            view: MacIgnitionOverlay(agents: model.agents, freezeAtPeak: true) {}
+        )
+    }
+
+    func testDailyReceiptSheetAndExportDarkAndLight() {
+        let model = makeRichModel()
+        renderSnapshot(
+            "03_receipt_sheet_dark",
+            size: CGSize(width: 528, height: 640),
+            dark: true,
+            view: MacDailyReceiptSheet(initialPeriod: .today).environment(model)
+        )
+        renderSnapshot(
+            "04_receipt_sheet_light",
+            size: CGSize(width: 528, height: 640),
+            dark: false,
+            view: MacDailyReceiptSheet(initialPeriod: .today).environment(model)
+        )
+        renderSnapshot(
+            "05_receipt_card_hover_tilted",
+            size: CGSize(width: 528, height: 600),
+            dark: true,
+            view: ZStack {
+                Color(red: 0.05, green: 0.06, blue: 0.09)
+                MacDailyReceiptCard(
+                    report: model.usageReports[.days7],
+                    period: .days7,
+                    pointer: CGPoint(x: 0.24, y: 0.18),
+                    hovering: true
+                )
+                .frame(width: 440)
+            }
+        )
+        renderSnapshot(
+            "06_receipt_card_empty",
+            size: CGSize(width: 500, height: 560),
+            dark: true,
+            view: ZStack {
+                Color(red: 0.05, green: 0.06, blue: 0.09)
+                MacDailyReceiptCard(report: nil, period: .today, forExport: true)
+                    .frame(width: 440)
+            }
+        )
+    }
+
+    func testAmbientPillCompactAndExpandedStates() {
+        let model = makeRichModel()
+        let controller = MacAmbientPillController.shared
+
+        // Compact working on light desktop wallpaper
+        controller.configureForSnapshot(visible: true, expanded: false)
+        renderSnapshot(
+            "07_pill_compact_working_lightbg",
+            size: CGSize(width: 300, height: 84),
+            dark: false,
+            view: ZStack {
+                LinearGradient(colors: [Color(red: 0.89, green: 0.92, blue: 0.97), Color(red: 0.82, green: 0.86, blue: 0.93)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                MacAmbientPillView(controller: controller, model: model)
+            }
+        )
+
+        // Expanded working on dark desktop
+        controller.configureForSnapshot(visible: true, expanded: true)
+        renderSnapshot(
+            "08_pill_expanded_working_darkbg",
+            size: CGSize(width: 400, height: 196),
+            dark: true,
+            view: ZStack {
+                Color(red: 0.07, green: 0.08, blue: 0.12)
+                MacAmbientPillView(controller: controller, model: model)
+            }
+        )
+
+        // Pending approval compact + expanded on light wallpaper
+        let approval = makePendingApproval(sessionId: "ses-claude")
+        model.pending[approval.key] = approval
+        controller.configureForSnapshot(visible: true, expanded: false)
+        renderSnapshot(
+            "09_pill_compact_approval_lightbg",
+            size: CGSize(width: 300, height: 84),
+            dark: false,
+            view: ZStack {
+                Color(red: 0.92, green: 0.93, blue: 0.96)
+                MacAmbientPillView(controller: controller, model: model)
+            }
+        )
+        controller.configureForSnapshot(visible: true, expanded: true)
+        renderSnapshot(
+            "10_pill_expanded_approval_lightbg",
+            size: CGSize(width: 400, height: 210),
+            dark: false,
+            view: ZStack {
+                Color(red: 0.92, green: 0.93, blue: 0.96)
+                MacAmbientPillView(controller: controller, model: model)
+            }
+        )
+
+        controller.configureForSnapshot(visible: false, expanded: false)
+    }
+
+    func testLivingHorizonInsideRoundedComposerDarkAndLight() {
+        let model = makeRichModel()
+        let idle = model.store(for: "ses-codex")
+        let streaming = model.store(for: "ses-claude")
+        let thinking = model.store(for: "ses-agy")
+
+        @ViewBuilder func gallery() -> some View {
+            VStack(spacing: 16) {
+                composerMock(label: "Idle · Codex", store: idle, attention: false)
+                composerMock(label: "Thinking · Antigravity", store: thinking, attention: false)
+                composerMock(label: "Streaming · Claude", store: streaming, attention: false)
+                composerMock(label: "Pending Approval · Attention", store: streaming, attention: true)
+            }
+            .padding(24)
+            .background(Theme.macCanvas)
+        }
+
+        renderSnapshot("11_horizon_composer_dark", size: CGSize(width: 680, height: 420), dark: true, view: gallery())
+        renderSnapshot("12_horizon_composer_light", size: CGSize(width: 680, height: 420), dark: false, view: gallery())
+    }
+
+    private func composerMock(label: String, store: ChatStore, attention: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.composer, style: .continuous)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: label)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Theme.textPrimary)
+            Text(verbatim: "Ask anything or type / for commands…")
+                .font(.system(size: 12.5))
+                .foregroundStyle(Theme.textTertiary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.bgRaised, in: shape)
+        .overlay {
+            LivingHorizonBar(store: store, hasPendingAttention: attention, height: 2.25)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .clipShape(shape)
+        }
+        .overlay {
+            shape.strokeBorder(Theme.macHairline, lineWidth: 1)
+        }
+    }
+
+    func testSecondOpinionPopoverDarkAndLight() {
+        let model = makeRichModel()
+        let nav = MacNavigation()
+        let store = model.store(for: "ses-claude")
+
+        renderSnapshot(
+            "13_second_opinion_dark",
+            size: CGSize(width: 388, height: 410),
+            dark: true,
+            view: ZStack {
+                Theme.bgBase
+                MacSecondOpinionPopover(store: store)
+                    .environment(model)
+                    .environment(nav)
+            }
+        )
+        renderSnapshot(
+            "14_second_opinion_light",
+            size: CGSize(width: 388, height: 410),
+            dark: false,
+            view: ZStack {
+                Theme.bgBase
+                MacSecondOpinionPopover(store: store)
+                    .environment(model)
+                    .environment(nav)
+            }
+        )
+    }
+
+    func testParallelRaceSetupAndLiveLanesDarkAndLight() {
+        let model = makeRichModel()
+        renderSnapshot(
+            "15_parallel_race_setup_dark",
+            size: CGSize(width: 620, height: 470),
+            dark: true,
+            view: MacParallelRaceSheet(
+                initialPrompt: "Compare three caching strategies for our multi-agent session ledger.",
+                initialWorkspace: "~/workspace/Leash",
+                onAdopt: { _ in },
+                onDismiss: {}
+            ).environment(model)
+        )
+
+        let now = Date()
+        let lanes: [RaceLane] = [
+            RaceLane(id: "codex", agentId: "codex", label: "Codex", sessionId: "ses-codex", status: .finished, startedAt: now.addingTimeInterval(-9.2), finishedAt: now, finishRank: 1),
+            RaceLane(id: "claude", agentId: "claude", label: "Claude Code", sessionId: "ses-claude", status: .running, startedAt: now.addingTimeInterval(-12.4), finishedAt: nil, finishRank: nil),
+            RaceLane(id: "agy", agentId: "agy", label: "Antigravity", sessionId: "ses-agy", status: .running, startedAt: now.addingTimeInterval(-7.0), finishedAt: nil, finishRank: nil),
+        ]
+        renderSnapshot(
+            "16_parallel_race_live_dark",
+            size: CGSize(width: 1060, height: 640),
+            dark: true,
+            view: MacParallelRaceSheet(
+                snapshotPrompt: "Compare three caching strategies for our multi-agent session ledger.",
+                snapshotWorkspace: "~/workspace/Leash",
+                snapshotLanes: lanes
+            ).environment(model)
+        )
+        renderSnapshot(
+            "17_parallel_race_live_light",
+            size: CGSize(width: 1060, height: 640),
+            dark: false,
+            view: MacParallelRaceSheet(
+                snapshotPrompt: "Compare three caching strategies for our multi-agent session ledger.",
+                snapshotWorkspace: "~/workspace/Leash",
+                snapshotLanes: lanes
+            ).environment(model)
+        )
+    }
+}

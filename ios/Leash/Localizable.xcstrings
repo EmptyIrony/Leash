@@ -545,6 +545,16 @@
         }
       }
     },
+    "%lld agents racing side-by-side": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 位 Agent 即将并排赛跑"
+          }
+        }
+      }
+    },
     "%lld agents still running": {
       "localizations": {
         "en": {
@@ -688,6 +698,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "已连续自动交接 %1$lld/%2$lld 次，达到上限后需人工批准"
+          }
+        }
+      }
+    },
+    "%lld of %lld finished": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成 %lld / %lld"
           }
         }
       }
@@ -907,6 +927,16 @@
         }
       }
     },
+    "1 agent selected": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已选 1 位 Agent"
+          }
+        }
+      }
+    },
     "1 file": {
       "localizations": {
         "zh-Hans": {
@@ -983,6 +1013,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "1周"
+          }
+        }
+      }
+    },
+    "2x Retina PNG export": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持导出 2x Retina 高清图"
           }
         }
       }
@@ -1291,6 +1331,16 @@
         }
       }
     },
+    "All %lld finished": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部 %lld 位已完赛"
+          }
+        }
+      }
+    },
     "All Agents": {
       "localizations": {
         "zh-Hans": {
@@ -1591,6 +1641,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "每次询问"
+          }
+        }
+      }
+    },
+    "Ask a hard question, propose an architecture, or compare fixes across agents…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入一个难题、架构方案或修复任务，看看各家 Agent 谁更胜一筹…"
           }
         }
       }
@@ -2536,6 +2596,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制回复"
+          }
+        }
+      }
+    },
+    "Correctness, edge cases & simpler options": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正确性、边界条件与更简洁方案"
           }
         }
       }
@@ -3953,6 +4023,16 @@
         }
       }
     },
+    "Hover to tilt · 2x Retina PNG": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "悬停预览光影 · 支持导出 2x 高清图"
+          }
+        }
+      }
+    },
     "How many hand-overs agents can make on their own before asking you to approve the next": {
       "extractionState": "stale",
       "localizations": {
@@ -4298,6 +4378,16 @@
         }
       }
     },
+    "Launching session…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在拉起会话…"
+          }
+        }
+      }
+    },
     "Learned auto baseline: ≈ %@": {
       "localizations": {
         "zh-Hans": {
@@ -4507,6 +4597,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "退出 tailnet？"
+          }
+        }
+      }
+    },
+    "Logic bugs, races & failure paths": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "逻辑漏洞、竞态隐患与异常路径"
           }
         }
       }
@@ -5075,6 +5175,16 @@
         }
       }
     },
+    "No agents are ready right now. Connect your Bridge or start an agent first.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前没有就绪的 Agent，请先连接 Bridge 或启动 Agent。"
+          }
+        }
+      }
+    },
     "No answer came back.": {
       "localizations": {
         "zh-Hans": {
@@ -5601,6 +5711,16 @@
         }
       }
     },
+    "Opens in Split View": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在分屏视图中打开"
+          }
+        }
+      }
+    },
     "Opens the file": {
       "localizations": {
         "zh-Hans": {
@@ -5628,6 +5748,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "可选"
+          }
+        }
+      }
+    },
+    "Optional note (e.g. check races)…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "补充评审焦点（如：重点看并发竞态）…"
+          }
+        }
+      }
+    },
+    "Orbit Debrief": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轨道战绩卡片"
           }
         }
       }
@@ -5692,6 +5832,16 @@
         }
       }
     },
+    "Over-engineering & cleaner designs": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "过度设计与更清晰的结构"
+          }
+        }
+      }
+    },
     "Pair": {
       "localizations": {
         "zh-Hans": {
@@ -5718,6 +5868,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "多 Agent 并发赛跑…"
+          }
+        }
+      }
+    },
+    "Parallel Race": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多 Agent 并发赛跑"
           }
         }
       }
@@ -6067,6 +6227,26 @@
       }
     },
     "Quota unknown": {},
+    "Racers (Up to 3)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参赛 Agent（最多 3 位）"
+          }
+        }
+      }
+    },
+    "Racing…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "赛跑中…"
+          }
+        }
+      }
+    },
     "Read %@ · Write %@": {
       "localizations": {
         "zh-Hans": {
@@ -6138,6 +6318,16 @@
         }
       }
     },
+    "Receipt card copied": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "战绩卡片已复制到剪贴板"
+          }
+        }
+      }
+    },
     "Recent Folders": {
       "localizations": {
         "zh-Hans": {
@@ -6204,6 +6394,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "刷新实时额度"
+          }
+        }
+      }
+    },
+    "Refreshing telemetry…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在刷新遥测…"
           }
         }
       }
@@ -6554,6 +6754,16 @@
         }
       }
     },
+    "Review with %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让 %@ 交叉评审"
+          }
+        }
+      }
+    },
     "Role": {
       "localizations": {
         "zh-Hans": {
@@ -6786,6 +6996,16 @@
         }
       }
     },
+    "Saved PNG receipt": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存高清 PNG 战绩卡片"
+          }
+        }
+      }
+    },
     "Scan pairing QR code": {
       "localizations": {
         "zh-Hans": {
@@ -6907,12 +7127,32 @@
         }
       }
     },
+    "Select All Ready": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全选就绪"
+          }
+        }
+      }
+    },
     "Select Text": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "选择文本"
+          }
+        }
+      }
+    },
+    "Selected": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已选"
           }
         }
       }
@@ -6943,6 +7183,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "立即发送"
+          }
+        }
+      }
+    },
+    "Send one prompt to multiple agents head-to-head and adopt the winner": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一指令并发派给多位 Agent 正面比拼，一键采纳最佳结果"
           }
         }
       }
@@ -7614,6 +7864,16 @@
         }
       }
     },
+    "Streaming…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输出中…"
+          }
+        }
+      }
+    },
     "Submit": {
       "localizations": {
         "zh-Hans": {
@@ -7697,6 +7957,16 @@
       }
     },
     "Switch model, %@": {},
+    "Syncing orbital telemetry…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在同步遥测数据…"
+          }
+        }
+      }
+    },
     "Tailscale": {
       "localizations": {
         "zh-Hans": {
@@ -8777,6 +9047,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作中…"
+          }
+        }
+      }
+    },
+    "Workspace": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作目录"
           }
         }
       }

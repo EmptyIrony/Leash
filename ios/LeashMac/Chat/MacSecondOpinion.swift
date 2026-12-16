@@ -25,9 +25,9 @@ enum MacSecondOpinion {
 
         var subtitle: String {
             switch self {
-            case .balanced: return String(localized: "Correctness, edge cases, and simpler alternatives")
-            case .bugs: return String(localized: "Logic bugs, race conditions, regressions, and failure modes")
-            case .architecture: return String(localized: "Over-engineering, abstractions, and cleaner designs")
+            case .balanced: return String(localized: "Correctness, edge cases & simpler options")
+            case .bugs: return String(localized: "Logic bugs, races & failure paths")
+            case .architecture: return String(localized: "Over-engineering & cleaner designs")
             }
         }
 
@@ -457,31 +457,30 @@ struct MacSecondOpinionPopover: View {
                     }
                 }
 
-                TextField("Optional focus note (e.g. check race conditions)…", text: $customNote)
+                TextField("Optional note (e.g. check races)…", text: $customNote)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
                     .onSubmit { triggerLaunch() }
 
                 HStack {
                     Spacer()
+                    let ctaTint = AgentAura.color(for: activeAgentId)
+                    let disabled = launching || activeAgentId.isEmpty || navigation == nil
                     Button { triggerLaunch() } label: {
-                        HStack(spacing: 5) {
-                            if launching { ProgressView().controlSize(.mini) }
+                        HStack(spacing: 6) {
+                            if launching { ProgressView().controlSize(.mini).tint(.white) }
                             else { Image(systemName: "arrow.triangle.branch").font(.system(size: 11, weight: .semibold)) }
                             Text(String(localized: "Review with \(model.agentLabel(activeAgentId))")).font(.system(size: 12, weight: .semibold))
                         }
+                        .foregroundStyle(.white).padding(.horizontal, 13).frame(height: 30)
+                        .background(ctaTint.opacity(disabled ? 0.42 : 1.0), in: Capsule()).contentShape(Capsule())
                     }
-                    .buttonStyle(.glassProminent)
-                    .controlSize(.small)
-                    .disabled(launching || activeAgentId.isEmpty || navigation == nil)
+                    .buttonStyle(.pressable).disabled(disabled)
                 }
             }
         }
-        .padding(14)
-        .frame(width: 316)
-        .onAppear {
-            if selectedAgentId.isEmpty { selectedAgentId = initialAgentId ?? peers.first?.id ?? "" }
-        }
+        .padding(14).frame(width: 348)
+        .onAppear { if selectedAgentId.isEmpty { selectedAgentId = initialAgentId ?? peers.first?.id ?? "" } }
     }
 
     private func triggerLaunch() {
