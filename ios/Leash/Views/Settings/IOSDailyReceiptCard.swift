@@ -17,8 +17,8 @@ struct IOSDailyReceiptCard: View {
     private static let amber = Color(red: 0.96, green: 0.73, blue: 0.34)
     private static let iridescentCyan = Color(red: 0.40, green: 0.88, blue: 0.98)
     private static let inkPrimary = Color.white.opacity(0.96)
-    private static let inkSecondary = Color.white.opacity(0.66)
-    private static let inkMuted = Color.white.opacity(0.44)
+    private static let inkSecondary = Color.white.opacity(0.70)
+    private static let inkMuted = Color.white.opacity(0.54)
 
     private var totals: UsageTotals? { report?.totals }
     private var activeAgents: [UsageAgentRow] {
@@ -96,7 +96,7 @@ struct IOSDailyReceiptCard: View {
                 Text(verbatim: IOSReceiptFormatting.dateWindowLabel(date: refDate, period: period)).font(.system(size: 9.5, weight: .medium, design: .monospaced)).tracking(0.5).foregroundStyle(Self.inkMuted).lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 6)
                 if let tz = report?.timezone, !tz.isEmpty {
-                    Text(verbatim: tz).font(.system(size: 9, design: .monospaced)).foregroundStyle(Color.white.opacity(0.34)).lineLimit(1)
+                    Text(verbatim: tz).font(.system(size: 9.5, design: .monospaced)).foregroundStyle(Color.white.opacity(0.48)).lineLimit(1)
                 }
             }
         }
@@ -108,6 +108,9 @@ struct IOSDailyReceiptCard: View {
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
                 microLabel("ESTIMATED API VALUE")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 4)
                 if let delta {
                     let c = delta.increased ? Self.amber : Self.emerald
                     badge("\(delta.text) \(period.comparisonCaption)", tint: c, text: c, fill: 0.15, stroke: 0.28)

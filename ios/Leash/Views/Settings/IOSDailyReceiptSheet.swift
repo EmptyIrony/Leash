@@ -11,19 +11,23 @@ struct IOSDailyReceiptSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private struct TiltState: Equatable {
+        var active = false
+        var pointer = CGPoint(x: 0.5, y: 0.5)
+    }
+
     @State private var period: UsagePeriod
     @State private var report: UsageReport?
     @State private var loading = false
-    @State private var pointer = CGPoint(x: 0.5, y: 0.5)
-    @State private var tilting = false
+    @GestureState private var tiltState = TiltState()
     @State private var cardSize = CGSize(width: 356, height: 460)
     @State private var copiedFeedback = false
     @State private var copyResetTask: Task<Void, Never>?
     @State private var shareItem: ShareablePNG?
+    @State private var lastExportedURL: URL?
 
     private static let maxTilt: Double = 10.0
     private static let exportWidth: CGFloat = 380
-    private static let emerald = Color(red: 0.23, green: 0.86, blue: 0.58)
 
     init(initialPeriod: UsagePeriod = .today) {
         _period = State(initialValue: initialPeriod == .days7 ? .days7 : .today)
@@ -32,26 +36,34 @@ struct IOSDailyReceiptSheet: View {
     private var activeReport: UsageReport? {
         (report?.period == period ? report : nil) ?? model.usageReports[period]
     }
+    private var canExport: Bool { activeReport != nil }
 
-    private var activeTilt: Bool { tilting && !reduceMotion }
+    private var activeTilt: Bool { tiltState.active && !reduceMotion }
+    private var pointer: CGPoint { tiltState.pointer }
     private var tiltX: Double { activeTilt ? -(pointer.y - 0.5) * 2 * Self.maxTilt : 0 }
     private var tiltY: Double { activeTilt ? (pointer.x - 0.5) * 2 * Self.maxTilt : 0 }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
-                periodHeader
-                Spacer(minLength: 0)
-                holographicStage
-                Text("Drag card to inspect holographic sheen")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textTertiary)
-                Spacer(minLength: 0)
-                actionBar
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 14) {
+                    periodHeader
+                    holographicStage
+                    Text("Hold & drag card to inspect holographic sheen")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, 14)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
-            .padding(.bottom, 16)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                actionBar
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                    .padding(.bottom, 14)
+                    .background(.ultraThinMaterial)
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.bgBase.ignoresSafeArea())
             .navigationTitle("Orbit Debrief")
@@ -72,10 +84,14 @@ struct IOSDailyReceiptSheet: View {
         .onChange(of: period) { _, _ in
             Haptics.selection()
         }
-        .onDisappear { copyResetTask?.cancel() }
-        .sheet(item: $shareItem) { item in
-            IOSReceiptActivitySheet(items: [item.url])
-                .presentationDetents([.medium, .large])
+        .onDisappear {
+            copyResetTask?.cancel()
+            cleanupExportedTemp()
+        }
+        .sheet(item: $shareItem, onDismiss: { cleanupExportedTemp() }) { item in
+            IOSReceiptActivitySheet(items: [item.url]) {
+                cleanupExportedTemp()
+            }
         }
     }
 
@@ -130,22 +146,26 @@ struct IOSDailyReceiptSheet: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { sz in
             if sz.width > 1, sz.height > 1 { cardSize = sz }
         }
+        .animation(tiltState.active ? nil : .spring(response: 0.42, dampingFraction: 0.68), value: tiltState)
         .gesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                .onChanged { value in
-                    let nx = min(max(value.location.x / max(cardSize.width, 1), 0), 1)
-                    let ny = min(max(value.location.y / max(cardSize.height, 1), 0), 1)
-                    withAnimation(.interactiveSpring(response: 0.16, dampingFraction: 0.82)) {
-                        pointer = CGPoint(x: nx, y: ny)
-                        tilting = true
+            LongPressGesture(minimumDuration: 0.10)
+                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+                .updating($tiltState) { value, state, _ in
+                    switch value {
+                    case .first(true):
+                        state.active = true
+                    case .second(true, let drag):
+                        state.active = true
+                        if let loc = drag?.location {
+                            let nx = min(max(loc.x / max(cardSize.width, 1), 0), 1)
+                            let ny = min(max(loc.y / max(cardSize.height, 1), 0), 1)
+                            state.pointer = CGPoint(x: nx, y: ny)
+                        }
+                    default: break
                     }
                 }
                 .onEnded { _ in
-                    Haptics.impact(.soft, intensity: 0.45)
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.66)) {
-                        tilting = false
-                        pointer = CGPoint(x: 0.5, y: 0.5)
-                    }
+                    Haptics.impact(.soft, intensity: 0.40)
                 }
         )
     }
@@ -160,14 +180,15 @@ struct IOSDailyReceiptSheet: View {
                     systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
                 )
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(copiedFeedback ? Self.emerald : Theme.textPrimary)
+                .foregroundStyle(copiedFeedback ? Theme.success : Theme.textPrimary)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
             }
             .buttonStyle(.glass)
             .controlSize(.large)
-            .tint(copiedFeedback ? Self.emerald : nil)
+            .tint(copiedFeedback ? Theme.success : nil)
+            .disabled(!canExport)
 
             Button(action: sharePNG) {
                 Label("Share PNG", systemImage: "square.and.arrow.up")
@@ -178,6 +199,7 @@ struct IOSDailyReceiptSheet: View {
             .buttonStyle(.glassProminent)
             .controlSize(.large)
             .tint(Theme.accent)
+            .disabled(!canExport)
         }
     }
 
@@ -235,11 +257,20 @@ struct IOSDailyReceiptSheet: View {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("leash-orbit-debrief-\(slug)-\(stamp).png")
         do {
+            cleanupExportedTemp()
             try data.write(to: url, options: .atomic)
+            lastExportedURL = url
             Haptics.impact(.light)
             shareItem = ShareablePNG(url: url)
         } catch {
             Haptics.error()
+        }
+    }
+
+    private func cleanupExportedTemp() {
+        if let url = lastExportedURL {
+            try? FileManager.default.removeItem(at: url)
+            lastExportedURL = nil
         }
     }
 }
@@ -251,9 +282,12 @@ private struct ShareablePNG: Identifiable {
 
 private struct IOSReceiptActivitySheet: UIViewControllerRepresentable {
     let items: [Any]
+    var onComplete: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, _, _, _ in onComplete?() }
+        return vc
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}

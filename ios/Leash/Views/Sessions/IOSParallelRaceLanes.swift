@@ -13,7 +13,15 @@ struct IOSRaceLane: Identifiable {
     var isLaunching: Bool { status == .launching }; var isRunningState: Bool { status == .running }
     var isFinished: Bool { status == .finished }; var isStopped: Bool { status == .stopped }
     var errorMessage: String? { if case .failed(let msg) = status { return msg }; return nil }
-    var rankTint: Color { finishRank == 1 ? Theme.success : (finishRank == 2 ? Color(paletteHex: 0xEAB308) : Color(paletteHex: 0x9CA3AF)) }
+    var rankTint: Color { finishRank == 1 ? Theme.success : (finishRank == 2 ? Theme.attention : Theme.textSecondary) }
+    var shortLabel: String {
+        switch agentId {
+        case "agy": return "AGY"
+        case "claude": return "Claude"
+        case "codex": return "Codex"
+        default: return label
+        }
+    }
 }
 
 struct IOSRaceAgentPill: View {
@@ -54,10 +62,11 @@ struct IOSRaceArenaView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ForEach(lanes) { lane in
                     IOSRaceScoreboardPill(
-                        lane: lane, store: lane.sessionId.flatMap { model.existingStore($0) }, isSelected: selectedLaneId == lane.id,
+                        lane: lane, store: lane.sessionId.flatMap { model.existingStore($0) },
+                        isSelected: selectedLaneId == lane.id, compact: lanes.count >= 3,
                         onSelect: {
                             guard selectedLaneId != lane.id else { return }
                             withAnimation(.spring(duration: 0.30, bounce: 0.20)) { selectedLaneId = lane.id }
@@ -84,7 +93,7 @@ struct IOSRaceArenaView: View {
 // MARK: - Scoreboard Pill (Always Mounted -> Reliable Settlement Observer)
 
 private struct IOSRaceScoreboardPill: View {
-    let lane: IOSRaceLane; let store: ChatStore?; let isSelected: Bool
+    let lane: IOSRaceLane; let store: ChatStore?; let isSelected: Bool; let compact: Bool
     let onSelect: () -> Void; let onFinish: (Bool) -> Void; let onFail: (String) -> Void
     private var tint: Color { Theme.agentTint(for: lane.agentId) }
     private var isLive: Bool { lane.isLaunching || (store?.running ?? lane.isRunningState) }
@@ -95,10 +104,11 @@ private struct IOSRaceScoreboardPill: View {
         let bar: Color = lane.errorMessage != nil ? Theme.danger : (lane.finishRank == 1 ? Theme.success : (isLive ? tint : tint.opacity(0.45)))
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
-                    AgentIcon(agent: lane.agentId, size: 14)
-                    Text(verbatim: lane.label).font(.caption.weight(.semibold))
-                        .foregroundStyle(isSelected ? Theme.textPrimary : Theme.textSecondary).lineLimit(1)
+                HStack(spacing: 4) {
+                    AgentIcon(agent: lane.agentId, size: 13)
+                    Text(verbatim: compact ? lane.shortLabel : lane.label).font(.caption.weight(.semibold))
+                        .foregroundStyle(isSelected ? Theme.textPrimary : Theme.textSecondary)
+                        .lineLimit(1).minimumScaleFactor(0.82)
                     Spacer(minLength: 2)
                     statusBadge
                 }
@@ -269,6 +279,8 @@ private struct IOSRaceLaneCard: View {
 private struct IOSRaceLaneTranscript: View {
     let store: ChatStore; let tint: Color; let isLive: Bool; let isSelected: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pinnedToBottom = true
+    @State private var userScrolling = false
 
     private var answers: [MessageItem] { store.entries.compactMap { if case .message(let m) = $0, m.role == .agent, m.hasVisibleContent { return m }; return nil } }
     private var thought: MessageItem? { store.entries.reversed().compactMap { if case .message(let m) = $0, m.role == .thought, m.hasVisibleContent { return m }; return nil }.first }
@@ -316,12 +328,27 @@ private struct IOSRaceLaneTranscript: View {
                     Color.clear.frame(height: 1).id("race-bottom")
                 }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             }
+            .onScrollPhaseChange { _, phase in
+                userScrolling = (phase == .interacting || phase == .decelerating)
+            }
+            .onScrollGeometryChange(for: Bool.self) { g in
+                let remaining = g.contentSize.height - (g.contentOffset.y + g.containerSize.height)
+                return remaining <= 44
+            } action: { _, nearBottom in
+                if nearBottom {
+                    pinnedToBottom = true
+                } else if userScrolling {
+                    pinnedToBottom = false
+                }
+            }
             .onChange(of: store.structureVersion) { _, _ in
-                guard isLive, isSelected else { return }
+                guard isLive, isSelected, pinnedToBottom else { return }
                 if reduceMotion { proxy.scrollTo("race-bottom", anchor: .bottom) }
                 else { withAnimation(Motion.quick) { proxy.scrollTo("race-bottom", anchor: .bottom) } }
             }
-            .onChange(of: answers.last?.text.count ?? 0) { _, _ in if isLive, isSelected { proxy.scrollTo("race-bottom", anchor: .bottom) } }
+            .onChange(of: answers.last?.text.count ?? 0) { _, _ in
+                if isLive, isSelected, pinnedToBottom { proxy.scrollTo("race-bottom", anchor: .bottom) }
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

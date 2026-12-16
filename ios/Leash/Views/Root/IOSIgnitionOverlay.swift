@@ -19,6 +19,7 @@ struct IOSIgnitionOverlay: View {
 
     let agents: [AgentInfo]
     var replayMode: Bool = false
+    var freezeAtPeak: Bool = false
     let onFinish: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -65,7 +66,9 @@ struct IOSIgnitionOverlay: View {
         .onAppear { startIfNeeded() }
         .onDisappear { sequenceTask?.cancel(); sequenceTask = nil }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Leash Orbit Online"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text("Leash Orbit"))
+        .accessibilityHint(Text("Tap anywhere to skip"))
     }
 
     // MARK: - Backdrop & Ambient Glow
@@ -145,9 +148,11 @@ struct IOSIgnitionOverlay: View {
                 orbitEmblem.scaleEffect(emblemScale).opacity(emblemOpacity)
 
                 HStack(spacing: 6) {
-                    Circle().fill(Theme.success).frame(width: 5, height: 5)
-                        .shadow(color: dark ? Theme.success.opacity(0.75) : .clear, radius: dark ? 4 : 0)
-                    Text(verbatim: "ORBIT ONLINE")
+                    let anyReady = activeNodes.contains(where: \.isReady)
+                    let dotTint = anyReady ? Theme.success : Theme.accent
+                    Circle().fill(dotTint).frame(width: 5, height: 5)
+                        .shadow(color: dark ? dotTint.opacity(0.75) : .clear, radius: dark ? 4 : 0)
+                    Text(verbatim: anyReady ? "ORBIT ONLINE" : "ORBIT SYNC")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .tracking(2.6)
                         .foregroundStyle(dark ? Color.white.opacity(0.78) : Theme.textSecondary)
@@ -203,8 +208,10 @@ struct IOSIgnitionOverlay: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: node.callsign)
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced)).tracking(1.1)
-                    .foregroundStyle(dark ? Color.white.opacity(0.88) : Theme.textPrimary).lineLimit(1)
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced)).tracking(1.0)
+                    .foregroundStyle(dark ? Color.white.opacity(0.88) : Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 HStack(spacing: 3.5) {
                     Circle().fill(dotColor).frame(width: 4, height: 4)
                         .shadow(color: dark ? dotColor.opacity(0.75) : .clear, radius: dark ? 3 : 0)
@@ -229,6 +236,11 @@ struct IOSIgnitionOverlay: View {
         started = true
         let frozenNodes = Self.resolveNodes(from: agents)
         snapshotNodes = frozenNodes
+        if freezeAtPeak {
+            ringScale = 1.0; ringTrim = 1.0; ringOpacity = 1.0; glowOpacity = 0.92
+            emblemScale = 1.0; emblemOpacity = 1.0; statusVisible = true; ignitedCount = frozenNodes.count
+            return
+        }
         LeashSoundEngine.shared.play(.ignition, force: replayMode)
 
         if reduceMotion {
@@ -323,7 +335,7 @@ struct IOSIgnitionOverlay: View {
 
     private static func resolveNodes(from agents: [AgentInfo]) -> [OrbitAvionicsNode] {
         guard !agents.isEmpty else {
-            return canonicalOrder.map { OrbitAvionicsNode(id: $0, callsign: callsign(for: $0, fallback: $0), isReady: true) }
+            return canonicalOrder.map { OrbitAvionicsNode(id: $0, callsign: callsign(for: $0, fallback: $0), isReady: false) }
         }
         let sorted = agents.sorted { lhs, rhs in
             let li = canonicalOrder.firstIndex(of: lhs.id) ?? canonicalOrder.count

@@ -17,6 +17,8 @@ struct RootView: View {
     @State private var showIgnition = false
     @State private var ignitionReplay = false
     @State private var ignitionHasRun = false
+    @State private var pendingReplayIgnition = false
+    @State private var bootGateWasShown = false
     /// Whether the last bridge kept Team threads: until this launch's bridge says (ready), the layout starts as it was
     /// instead of starting as one stack and switching to tabs a moment later.
     @AppStorage("teamTabs") private var lastTeamTabs = false
@@ -70,14 +72,16 @@ struct RootView: View {
         }
         .animation(Motion.layout, value: showBootGate)
         .onChange(of: tab) { _, _ in Haptics.selection() }
-        .sheet(isPresented: $showSettings) {
+        .sheet(isPresented: $showSettings, onDismiss: {
+            if pendingReplayIgnition {
+                pendingReplayIgnition = false
+                ignitionReplay = true
+                showIgnition = true
+            }
+        }) {
             SettingsView(onReplayIgnition: {
+                pendingReplayIgnition = true
                 showSettings = false
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(260))
-                    ignitionReplay = true
-                    showIgnition = true
-                }
             })
         }
         .sheet(isPresented: $showNew) {
@@ -109,6 +113,8 @@ struct RootView: View {
                 gateDismissed = true
             } else if case .connected = model.tailnet.status {
                 gateDismissed = true
+            } else {
+                bootGateWasShown = true
             }
             triggerColdBootIgnitionIfNeeded()
         }
@@ -116,9 +122,9 @@ struct RootView: View {
             consumeOpenRequest(request)
         }
         .onChange(of: showBootGate) { _, gating in
+            if gating { bootGateWasShown = true }
             if !gating {
                 consumeOpenRequest(model.openRequest)
-                triggerColdBootIgnitionIfNeeded()
             }
         }
         .onChange(of: model.tailnet.enabled) { _, on in
@@ -194,6 +200,7 @@ struct RootView: View {
 
     private func consumeOpenRequest(_ request: OpenRequest?) {
         guard !showBootGate, let request else { return }
+        ignitionHasRun = true
         model.openRequest = nil
         // a Team notification (leash://thread); without Team on screen there is nowhere to show it
         if let tid = request.threadId {
@@ -208,6 +215,7 @@ struct RootView: View {
     private func route(to id: String) {
         showSettings = false
         showNew = false
+        showParallelRace = false
         tab = .chats
         guard model.visibleSessionId != id else { return }
         if path.isEmpty {
@@ -220,7 +228,8 @@ struct RootView: View {
     /// A thread from a Team notification, a conversation's Team strip or a new thread made from a conversation:
     /// the Team tab with that thread over the board.
     private func triggerColdBootIgnitionIfNeeded() {
-        guard !ignitionHasRun, !showBootGate, model.isConfigured else { return }
+        guard !ignitionHasRun, !showBootGate, !bootGateWasShown, model.isConfigured else { return }
+        guard model.openRequest == nil else { ignitionHasRun = true; return }
         guard !model.bypassTailnetForTesting else { return }
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         ignitionHasRun = true
@@ -232,6 +241,7 @@ struct RootView: View {
     private func routeToThread(_ id: String) {
         showSettings = false
         showNew = false
+        showParallelRace = false
         tab = .team
         if teamPath.isEmpty {
             teamPath.append(TeamThreadRoute(id: id))

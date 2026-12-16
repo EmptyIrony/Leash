@@ -33,7 +33,8 @@ struct IOSLiveTelemetryPill: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .frame(minHeight: 30)
+                .padding(.vertical, 4)
+                .frame(minHeight: 34)
                 .frame(maxWidth: .infinity)
                 .contentShape(Capsule())
             }
@@ -97,14 +98,14 @@ struct IOSLiveTelemetryPill: View {
                 Text(verbatim: LiveTelemetryFormat.outputCount(snap.outputTokens, estimated: snap.outputIsEstimated))
                     .foregroundStyle(Theme.textSecondary)
                     .contentTransition(.numericText())
-                    .fixedSize()
+                    .lineLimit(1)
             }
 
             if let hit = snap.cacheHitRate {
                 dot
                 Text("Cache \(Int((hit * 100).rounded()))%")
                     .foregroundStyle(hit >= 0.5 ? Theme.success : Theme.textSecondary)
-                    .fixedSize()
+                    .lineLimit(1)
             }
 
             Spacer(minLength: 4)
@@ -115,6 +116,7 @@ struct IOSLiveTelemetryPill: View {
         }
         .font(.caption2.monospacedDigit())
         .lineLimit(1)
+        .minimumScaleFactor(0.84)
     }
 
     private func settledContent(_ s: TurnStats) -> some View {
@@ -134,14 +136,14 @@ struct IOSLiveTelemetryPill: View {
                 if s.tokensPerSecond != nil { dot }
                 Text("Cache \(Int((hit * 100).rounded()))%")
                     .foregroundStyle(hit >= 0.5 ? Theme.success : Theme.textSecondary)
-                    .fixedSize()
+                    .lineLimit(1)
             }
 
             if let out = s.outputTokens, out > 0 {
                 if s.tokensPerSecond != nil || hit != nil { dot }
                 Text(verbatim: "↓\(compactNumber(out))")
                     .foregroundStyle(Theme.textTertiary)
-                    .fixedSize()
+                    .lineLimit(1)
             }
 
             Spacer(minLength: 4)
@@ -149,13 +151,14 @@ struct IOSLiveTelemetryPill: View {
             if let cost = s.costUsd, cost > 0 {
                 Text(verbatim: UsageFormat.usd(cost))
                     .foregroundStyle(Theme.textSecondary)
-                    .fixedSize()
+                    .lineLimit(1)
             }
 
             chevron
         }
         .font(.caption2.monospacedDigit())
         .lineLimit(1)
+        .minimumScaleFactor(0.84)
     }
 
     private var dot: some View {
@@ -208,7 +211,8 @@ struct IOSSettledTelemetryChip: View {
                 .font(.footnote.monospacedDigit())
                 .lineLimit(1)
                 .padding(.horizontal, 11)
-                .frame(height: 32)
+                .padding(.vertical, 6)
+                .frame(minHeight: 32)
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)

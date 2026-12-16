@@ -93,7 +93,7 @@ extension IOSChatDock {
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                if !isShell && !isBtw {
+                if !isShell && !isBtw && (!(store.running && hasDraft) || iosVoiceCapturing) {
                     IOSVoiceButton(
                         ownerID: voiceOwner,
                         draft: draftBinding,
@@ -111,7 +111,7 @@ extension IOSChatDock {
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .frame(minHeight: 48)
-        .overlay {
+        .overlay(alignment: .top) {
             LivingHorizonBar(
                 store: store,
                 hasPendingAttention: trayVisible,
@@ -119,8 +119,9 @@ extension IOSChatDock {
                 settleTick: settleTick,
                 height: 2.0
             )
-            .frame(maxHeight: .infinity, alignment: .top)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.composer, style: .continuous))
+            .clipShape(Capsule())
+            .padding(.horizontal, Theme.Radius.composer * 0.72)
+            .padding(.top, 0.5)
         }
         .onAppear { observedSessionId = store.sessionId }
         .onChange(of: store.sessionId) { _, next in observedSessionId = next }
@@ -294,7 +295,7 @@ extension IOSChatDock {
     }
 
     var actionButton: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             if store.running && hasDraft {
                 secondaryStop.transition(Motion.trailingPop)
             }
@@ -307,12 +308,11 @@ extension IOSChatDock {
     var secondaryStop: some View {
         Button(action: stopTurn) {
             Image(systemName: "stop.fill").font(.caption).foregroundStyle(Theme.textSecondary)
-                .frame(width: 28, height: 28).overlay(Circle().stroke(Theme.hairline, lineWidth: 1.5))
-                .padding(8)
-                .contentShape(Rectangle())
+                .frame(width: 34, height: 34)
+                .overlay(Circle().stroke(Theme.hairline, lineWidth: 1.5))
+                .contentShape(Circle())
         }
         .buttonStyle(.pressable)
-        .padding(-8)
         .accessibilityLabel("Stop")
     }
 
@@ -320,18 +320,26 @@ extension IOSChatDock {
         let glyph = actionGlyph
         let menuLive = store.running && model.steers(store.agent) && hasDraft && !isShell && !isBtw
         return ZStack {
-            primaryButton(glyph)
+            primaryButton(glyph, isActive: !menuLive)
                 .animation(nil) { $0.opacity(!menuLive ? 1 : 0) }
                 .allowsHitTesting(!menuLive)
                 .accessibilityHidden(menuLive)
-            steerMenu(glyph)
+            steerMenu(glyph, isActive: menuLive)
                 .animation(nil) { $0.opacity(menuLive ? 1 : 0) }
                 .allowsHitTesting(menuLive)
                 .accessibilityHidden(!menuLive)
         }
+        .onChange(of: sendTick) { _, _ in
+            guard !Platform.reduceMotion else { return }
+            launchBounce = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(140))
+                launchBounce = false
+            }
+        }
     }
 
-    func primaryButton(_ glyph: ActionGlyph) -> some View {
+    func primaryButton(_ glyph: ActionGlyph, isActive: Bool) -> some View {
         Button {
             if glyph == .stop { stopTurn() } else { send() }
         } label: {
@@ -340,10 +348,10 @@ extension IOSChatDock {
         .buttonStyle(.pressable)
         .disabled(glyph.isDisabled)
         .accessibilityLabel(glyph == .stop ? Text("Stop") : (isShell ? Text("Run") : (isBtw ? Text("Ask") : Text("Send"))))
-        .accessibilityIdentifier("chat-action-button")
+        .accessibilityIdentifier(isActive ? "chat-action-button" : "chat-action-button-inactive")
     }
 
-    func steerMenu(_ glyph: ActionGlyph) -> some View {
+    func steerMenu(_ glyph: ActionGlyph, isActive: Bool) -> some View {
         Menu {
             Button(action: sendNext) { Label("Send Next", systemImage: "forward.end.fill") }
         } label: {
@@ -356,7 +364,7 @@ extension IOSChatDock {
         .disabled(glyph.isDisabled)
         .accessibilityLabel(Text("Send"))
         .accessibilityAction(named: Text("Send Next"), sendNext)
-        .accessibilityIdentifier("chat-action-button")
+        .accessibilityIdentifier(isActive ? "chat-action-button" : "chat-action-steer-inactive")
     }
 
     func primaryGlyph(_ glyph: ActionGlyph) -> some View {
@@ -376,14 +384,6 @@ extension IOSChatDock {
             .scaleEffect(launchBounce ? 1.15 : (glyph.isDisabled ? 0.92 : 1))
             .animation(Motion.quick, value: glyph)
             .animation(.spring(response: 0.28, dampingFraction: 0.52), value: launchBounce)
-            .onChange(of: sendTick) { _, _ in
-                guard !Platform.reduceMotion else { return }
-                launchBounce = true
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(140))
-                    launchBounce = false
-                }
-            }
     }
 }
 #endif

@@ -179,9 +179,10 @@ struct IOSSecondOpinionSheet: View {
     @State private var customNote = ""
     @State private var launching = false
     @State private var errorMessage: String?
+    @State private var cachedExchange: IOSSecondOpinion.Exchange?
+    @State private var launchTask: Task<Void, Never>?
 
     private var peers: [AgentInfo] { IOSSecondOpinion.peerAgents(for: store, in: model) }
-    private var exchange: IOSSecondOpinion.Exchange? { IOSSecondOpinion.extractLatestExchange(from: store) }
     private var activeAgent: AgentInfo? { peers.first { $0.id == selectedAgentId } ?? peers.first }
     private var activeTint: Color { Theme.agentTint(for: activeAgent?.id ?? "agy") }
 
@@ -195,7 +196,7 @@ struct IOSSecondOpinionSheet: View {
                         peerPickerSection
                         focusPickerSection
                         customNoteSection
-                        if let exchange { exchangePreviewCard(exchange) }
+                        if let cachedExchange { exchangePreviewCard(cachedExchange) }
                         if let errorMessage {
                             banner(errorMessage, icon: "exclamationmark.triangle.fill", tint: Theme.danger).transition(Motion.reveal)
                         }
@@ -216,15 +217,19 @@ struct IOSSecondOpinionSheet: View {
             .inlineNavigationTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .onAppear { if selectedAgentId.isEmpty { selectedAgentId = peers.first?.id ?? "" } }
+        .onAppear {
+            if selectedAgentId.isEmpty { selectedAgentId = peers.first?.id ?? "" }
+            if cachedExchange == nil { cachedExchange = IOSSecondOpinion.extractLatestExchange(from: store) }
+        }
+        .onDisappear { launchTask?.cancel(); launchTask = nil }
     }
 
     private var peerPickerSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Reviewer").sectionLabelStyle()
-            HStack(spacing: 10) {
+            VStack(spacing: 8) {
                 ForEach(peers) { peer in
                     let isSelected = activeAgent?.id == peer.id
                     let tint = Theme.agentTint(for: peer.id)
@@ -233,19 +238,19 @@ struct IOSSecondOpinionSheet: View {
                         Haptics.selection()
                         withAnimation(.spring(duration: 0.26, bounce: 0.28)) { selectedAgentId = peer.id }
                     } label: {
-                        HStack(spacing: 8) {
-                            AgentIcon(agent: peer.id, size: 17)
+                        HStack(spacing: 10) {
+                            AgentIcon(agent: peer.id, size: 18)
                             Text(verbatim: peer.label).font(.subheadline.weight(isSelected ? .semibold : .medium))
                                 .foregroundStyle(isSelected ? Theme.textPrimary : Theme.textSecondary).lineLimit(1)
-                            Spacer(minLength: 4)
+                            Spacer(minLength: 6)
                             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 15, weight: .semibold)).foregroundStyle(isSelected ? tint : Theme.textTertiary.opacity(0.45))
+                                .font(.system(size: 16, weight: .semibold)).foregroundStyle(isSelected ? tint : Theme.textTertiary.opacity(0.45))
                         }
-                        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 46)
+                        .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46)
                         .background(isSelected ? tint.opacity(0.16) : Theme.bgRaised, in: shape)
                         .overlay { shape.strokeBorder(isSelected ? tint.opacity(0.62) : Theme.hairline, lineWidth: isSelected ? 1.5 : 1) }
-                        .scaleEffect(isSelected ? 1.0 : 0.985).contentShape(shape)
-                    }.buttonStyle(.pressable)
+                        .contentShape(shape)
+                    }.buttonStyle(.pressable(scale: 0.985))
                 }
             }
         }
@@ -264,7 +269,7 @@ struct IOSSecondOpinionSheet: View {
                                 .foregroundStyle(isSelected ? activeTint : Theme.textSecondary).frame(width: 24)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: option.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.textPrimary)
-                                Text(verbatim: option.subtitle).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                                Text(verbatim: option.subtitle).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(2)
                             }
                             Spacer(minLength: 6)
                             if isSelected { Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(activeTint) }
@@ -311,7 +316,7 @@ struct IOSSecondOpinionSheet: View {
     }
 
     private func launchBar(for peer: AgentInfo) -> some View {
-        let disabled = launching || exchange == nil
+        let disabled = launching || cachedExchange == nil
         let tint = Theme.agentTint(for: peer.id)
         return VStack(spacing: 0) {
             Divider().overlay(Theme.hairline)
@@ -321,11 +326,11 @@ struct IOSSecondOpinionSheet: View {
                     else { Image(systemName: "arrow.triangle.branch").font(.subheadline.weight(.semibold)) }
                     Text(String(localized: "Ask \(peer.label) to Review")).font(.subheadline.weight(.semibold))
                 }
-                .foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 48)
-                .background(tint.opacity(disabled ? 0.42 : 1.0), in: Capsule())
-                .glassEffect(.regular.tint(tint.opacity(0.32)), in: .capsule).contentShape(Capsule())
+                .frame(maxWidth: .infinity, minHeight: 46)
             }
-            .buttonStyle(.pressable(scale: 0.98)).disabled(disabled)
+            .buttonStyle(.glassProminent)
+            .tint(tint)
+            .disabled(disabled)
             .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 14)
         }.background(.ultraThinMaterial)
     }
@@ -341,22 +346,26 @@ struct IOSSecondOpinionSheet: View {
     }
 
     private func launchReview(for peer: AgentInfo) {
-        guard !launching, let exchange = IOSSecondOpinion.extractLatestExchange(from: store) else { return }
+        guard !launching, let exchange = cachedExchange ?? IOSSecondOpinion.extractLatestExchange(from: store) else { return }
         launching = true; errorMessage = nil
         let resolved = IOSSecondOpinion.resolveWorkspace(from: store, for: peer.id, in: model)
         let prompt = IOSSecondOpinion.buildReviewPrompt(
             exchange: exchange, fromAgentLabel: model.agentLabel(store.agent),
             focus: focus, customNote: customNote, unmountedWorkspaceNote: resolved.unmountedNote
         )
-        Task { @MainActor in
+        launchTask?.cancel()
+        launchTask = Task { @MainActor in
             do {
                 let newId = try await model.newSession(cwd: resolved.cwd, agent: peer.id)
                 let reviewStore = model.store(for: newId)
+                guard !Task.isCancelled else { model.detach(reviewStore); return }
                 if !reviewStore.attached { await model.attach(reviewStore) }
+                guard !Task.isCancelled else { model.detach(reviewStore); return }
                 model.send(reviewStore, text: prompt, images: [], sound: nil)
                 Haptics.impact(.medium)
                 launching = false; dismiss(); onOpenSession(newId)
             } catch {
+                guard !Task.isCancelled else { return }
                 launching = false; errorMessage = error.localizedDescription; Haptics.error()
             }
         }

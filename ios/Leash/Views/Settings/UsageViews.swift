@@ -31,7 +31,7 @@ struct UsageBarChart: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if let b = activeBucket {
                     Text(verbatim: b.label)
                         .font(.caption.weight(.semibold).monospacedDigit())
@@ -46,19 +46,39 @@ struct UsageBarChart: View {
                     Text("Equivalent USD by period")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(Theme.textSecondary)
-                }
-                Spacer(minLength: 4)
-                if let peak = buckets.map(\.costUsd).max(), peak > 0 {
-                    Text("Peak \(UsageFormat.usd(peak))")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(Theme.textTertiary)
+                    Spacer(minLength: 4)
+                    if let peak = buckets.map(\.costUsd).max(), peak > 0 {
+                        Text("Peak \(UsageFormat.usd(peak))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(Theme.textTertiary)
+                    }
                 }
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.82)
 
-            HStack(alignment: .bottom, spacing: buckets.count > 20 ? 2 : 5) {
-                ForEach(buckets) { b in
-                    barColumn(b)
+            GeometryReader { geo in
+                HStack(alignment: .bottom, spacing: buckets.count > 20 ? 2 : 5) {
+                    ForEach(buckets) { b in
+                        barColumn(b)
+                    }
                 }
+                .contentShape(Rectangle())
+                #if os(iOS)
+                .gesture(
+                    LongPressGesture(minimumDuration: 0.12)
+                        .sequenced(before: DragGesture(minimumDistance: 0))
+                        .onChanged { value in
+                            guard case .second(true, let drag?) = value, !buckets.isEmpty, geo.size.width > 1 else { return }
+                            let idx = min(max(Int((drag.location.x / geo.size.width) * CGFloat(buckets.count)), 0), buckets.count - 1)
+                            let id = buckets[idx].id
+                            if selectedId != id {
+                                selectedId = id
+                                Haptics.selection()
+                            }
+                        }
+                )
+                #endif
             }
             .frame(height: barHeight)
 
@@ -115,15 +135,18 @@ struct UsageBarChart: View {
 
     @ViewBuilder private var xAxisLabels: some View {
         if !buckets.isEmpty {
-            let strideStep = max(1, Int(ceil(Double(buckets.count) / 6.0)))
-            HStack(spacing: 0) {
-                ForEach(Array(buckets.enumerated()), id: \.element.id) { idx, b in
-                    let show = idx == 0 || idx == buckets.count - 1 || idx % strideStep == 0
-                    Text(verbatim: show ? b.label : "")
+            let strideStep = max(1, Int(ceil(Double(buckets.count) / 5.0)))
+            let ticks: [UsageBucket] = buckets.enumerated().compactMap { idx, b in
+                (idx == 0 || idx == buckets.count - 1 || idx % strideStep == 0) ? b : nil
+            }
+            HStack(spacing: 4) {
+                ForEach(Array(ticks.enumerated()), id: \.element.id) { idx, b in
+                    if idx > 0 { Spacer(minLength: 4) }
+                    Text(verbatim: b.label)
                         .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(selectedId == b.id ? Theme.textPrimary : Theme.textTertiary)
                         .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: idx == 0 ? .leading : (idx == buckets.count - 1 ? .trailing : .center))
+                        .fixedSize()
                 }
             }
         }
@@ -137,11 +160,13 @@ struct IOSUsageContentView: View {
     @Binding var period: UsagePeriod
     @State private var selectedAgent: String?
     @State private var report: UsageReport?
+    @State private var reportAgent: String?
     @State private var loading = false
     @State private var showReceipt = false
 
     private var activeReport: UsageReport? {
-        selectedAgent == nil ? (report ?? model.usageReports[period]) : report
+        if let r = report, r.period == period, reportAgent == selectedAgent { return r }
+        return selectedAgent == nil ? model.usageReports[period] : nil
     }
 
     private var agentOrder: [String] {
@@ -194,22 +219,21 @@ struct IOSUsageContentView: View {
         .task {
             await model.refreshQuotaIfStale(olderThan: 120)
         }
-        .task(id: "\(period.rawValue)|\(selectedAgent ?? "")|\(model.usageVersion)") {
-            await load()
-        }
-        .onChange(of: model.quotas) { _, _ in
-            Task { await load() }
+        .task(id: "\(period.rawValue)|\(selectedAgent ?? "")|\(model.usageVersion)|\(model.quotas.count)") {
+            await load(targetPeriod: period, targetAgent: selectedAgent)
         }
         .sheet(isPresented: $showReceipt) {
             IOSDailyReceiptSheet(initialPeriod: period == .today ? .today : .days7)
         }
     }
 
-    private func load() async {
+    private func load(targetPeriod: UsagePeriod, targetAgent: String?) async {
         loading = true
-        defer { loading = false }
-        if let fetched = await model.refreshUsage(period: period, agent: selectedAgent) {
+        defer { if period == targetPeriod && selectedAgent == targetAgent { loading = false } }
+        if let fetched = await model.refreshUsage(period: targetPeriod, agent: targetAgent),
+           !Task.isCancelled, period == targetPeriod, selectedAgent == targetAgent {
             report = fetched
+            reportAgent = targetAgent
         }
     }
 
@@ -246,16 +270,21 @@ struct IOSUsageContentView: View {
     private func summaryCard(_ r: UsageReport) -> some View {
         let t = r.totals
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: UsageFormat.usd(t.costUsd))
-                    .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(Theme.textPrimary)
-                if let d = UsageFormat.delta(current: t.costUsd, previous: r.previous?.costUsd) {
-                    Text(verbatim: "\(d.text) \(r.period.comparisonCaption)")
-                        .font(.caption.weight(.medium).monospacedDigit())
-                        .foregroundStyle(d.increased ? Theme.attention : Theme.success)
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: UsageFormat.usd(t.costUsd))
+                        .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    if let d = UsageFormat.delta(current: t.costUsd, previous: r.previous?.costUsd) {
+                        Text(verbatim: "\(d.text) \(r.period.comparisonCaption)")
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(d.increased ? Theme.attention : Theme.success)
+                            .lineLimit(1)
+                    }
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: 8)
                 Button {
                     Haptics.selection()
                     showReceipt = true
@@ -267,10 +296,11 @@ struct IOSUsageContentView: View {
                             .font(.caption.weight(.semibold))
                     }
                     .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
                     .background(Theme.accent.opacity(0.14), in: Capsule())
                     .overlay(Capsule().stroke(Theme.accent.opacity(0.32), lineWidth: 0.8))
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.pressable)
             }
@@ -312,8 +342,8 @@ struct IOSUsageContentView: View {
 
     private func metricCell(label: LocalizedStringKey, value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.caption2).foregroundStyle(Theme.textTertiary)
-            Text(verbatim: value).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.textPrimary)
+            Text(label).font(.caption2).foregroundStyle(Theme.textTertiary).lineLimit(1).minimumScaleFactor(0.8)
+            Text(verbatim: value).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.textPrimary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

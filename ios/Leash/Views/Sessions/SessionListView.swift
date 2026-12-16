@@ -171,12 +171,16 @@ struct SessionListView: View {
             // the Mac filters from the sidebar's toolbar (agentFilterMenu): agent names don't fit as segments there
             if multiAgent {
                 Section {
-                    Picker("Agent", selection: $filter) {
-                        Text("All").tag("all")
-                        ForEach(model.agents) { a in Text(verbatim: a.label).tag(a.id) }
+                    if model.agents.count >= 3 {
+                        iosAgentFilterChips
+                    } else {
+                        Picker("Agent", selection: $filter) {
+                            Text("All").tag("all")
+                            ForEach(model.agents) { a in Text(verbatim: a.label).tag(a.id) }
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: filter) { _, _ in Haptics.selection() }
                     }
-                    .pickerStyle(.segmented)
-                    .onChange(of: filter) { _, _ in Haptics.selection() }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
@@ -267,7 +271,7 @@ struct SessionListView: View {
             loadExpansion()
             UserDefaults.standard.removeObject(forKey: "collapsedFolders")
         }
-        .onChange(of: model.sessions.first?.id) { loadExpansion() }
+        .onChange(of: grouped.first?.id) { loadExpansion() }
         .onChange(of: expanded) { _, ids in if expansionLoaded && !model.bypassTailnetForTesting { expandedRaw = ids.sorted().joined(separator: "\n") } }
         #if os(iOS)
         // the Mac's sidebar keeps the system's own glass: the space background is the detail column's
@@ -314,17 +318,6 @@ struct SessionListView: View {
                 Button { showSettings = true } label: { ConnectionDot() }
             }
             if model.isConnected {
-                if multiAgent && model.agentReady {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            Haptics.selection()
-                            showRace = true
-                        } label: {
-                            Image(systemName: "flag.checkered")
-                        }
-                        .accessibilityLabel("Parallel Race")
-                    }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showQuota = true } label: { QuotaRings(pool: model.tightestPool, known: !model.quotas.isEmpty) }
                 }
@@ -333,15 +326,13 @@ struct SessionListView: View {
             if inTabBar {
                 // the floating tab bar owns the bottom edge: compose sits with the other actions on top
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showNew = true } label: { Label("New Conversation", systemImage: "square.and.pencil") }
-                        .disabled(!model.agentReady)
+                    iosComposeControl
                 }
             } else {
                 DefaultToolbarItem(kind: .search, placement: .bottomBar)
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
-                    Button { showNew = true } label: { Image(systemName: "square.and.pencil") }
-                        .disabled(!model.agentReady)
+                    iosComposeControl
                 }
             }
         }

@@ -19,10 +19,21 @@ struct IOSParallelRaceSheet: View {
     @State private var lanes: [IOSRaceLane] = []
     @State private var selectedLaneId = ""
     @State private var nextRank = 1
+    @State private var launchTask: Task<Void, Never>?
+    @State private var adoptedSessionId: String?
+    @State private var showCloseConfirm = false
     @FocusState private var promptFocused: Bool
 
     init(initialWorkspace: String? = nil, onAdopt: @escaping (String) -> Void) {
         self.initialWorkspace = initialWorkspace; self.onAdopt = onAdopt
+    }
+
+    init(snapshotPrompt: String, snapshotWorkspace: String = "~/workspace/Leash", snapshotLanes: [IOSRaceLane]) {
+        self.initialWorkspace = snapshotWorkspace; self.onAdopt = { _ in }
+        _isRacing = State(initialValue: true); _prompt = State(initialValue: snapshotPrompt)
+        _workspace = State(initialValue: snapshotWorkspace); _lanes = State(initialValue: snapshotLanes)
+        _selectedAgents = State(initialValue: snapshotLanes.map(\.agentId))
+        _selectedLaneId = State(initialValue: snapshotLanes.first?.id ?? "")
     }
 
     private var availableAgents: [AgentInfo] {
@@ -82,7 +93,11 @@ struct IOSParallelRaceSheet: View {
             .navigationTitle(isRacing ? "Parallel Race" : "New Race")
             .inlineNavigationTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(isRacing ? "Close" : "Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(isRacing ? "Close" : "Cancel") {
+                        if isRacing && anyRunning { showCloseConfirm = true } else { dismiss() }
+                    }
+                }
                 if isRacing && anyRunning {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { Haptics.impact(.medium); stopAll() } label: {
@@ -91,7 +106,16 @@ struct IOSParallelRaceSheet: View {
                     }
                 }
             }
+            .confirmationDialog("Race still in progress", isPresented: $showCloseConfirm, titleVisibility: .visible) {
+                Button("Stop All & Close", role: .destructive) { stopAll(); dismiss() }
+                Button("Keep Running in Background") { dismiss() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Active agents are still streaming responses.")
+            }
         }
+        .interactiveDismissDisabled(isRacing && anyRunning)
+        .onDisappear { cleanupNonAdoptedLanes() }
         .onAppear {
             guard !isRacing, selectedAgents.isEmpty else { return }
             selectedAgents = Array(readyAgents.prefix(3).map(\.id))
@@ -191,11 +215,17 @@ struct IOSParallelRaceSheet: View {
                     Text("Start Race").font(.subheadline.weight(.semibold))
                     if selectedAgents.count >= 2 {
                         Text(verbatim: "· \(selectedAgents.count) Brains").font(.caption.weight(.bold))
-                            .padding(.horizontal, 7).padding(.vertical, 2).background(.white.opacity(0.18), in: Capsule())
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background((canStartRace ? Color.white.opacity(0.18) : Theme.hairline), in: Capsule())
                     }
                 }
-                .foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 50)
-                .background(launchGradient.opacity(canStartRace ? 1 : 0.36), in: Capsule()).contentShape(Capsule())
+                .foregroundStyle(canStartRace ? .white : Theme.textSecondary)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background {
+                    if canStartRace { Capsule().fill(launchGradient) }
+                    else { Capsule().fill(Theme.bgRaised).overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 1)) }
+                }
+                .contentShape(Capsule())
             }
             .buttonStyle(.pressable(scale: 0.98)).disabled(!canStartRace)
             .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 14)
@@ -214,7 +244,8 @@ struct IOSParallelRaceSheet: View {
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background((anyRunning ? Theme.running : Theme.success).opacity(0.13), in: Capsule())
                     .contentTransition(.numericText())
-                Text(verbatim: "\(workspaceTitle) · \(prompt.trimmingCharacters(in: .whitespacesAndNewlines))")
+                let compactPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+                Text(verbatim: "\(workspaceTitle) · \(compactPrompt)")
                     .font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(1)
                 Spacer(minLength: 4)
             }
@@ -248,7 +279,8 @@ struct IOSParallelRaceSheet: View {
         withAnimation(Motion.layout) { isRacing = true }
 
         let targetWorkspace = workspace
-        Task { @MainActor in
+        launchTask?.cancel()
+        launchTask = Task { @MainActor in
             await withTaskGroup(of: Void.self) { group in
                 for agentId in activeAgents {
                     group.addTask { @MainActor in await launchLane(agentId: agentId, workspace: targetWorkspace, promptText: trimmed) }
@@ -258,18 +290,24 @@ struct IOSParallelRaceSheet: View {
     }
 
     @MainActor private func launchLane(agentId: String, workspace: String, promptText: String) async {
+        guard !Task.isCancelled else { return }
         switch resolveWorkspace(workspace, for: agentId) {
         case .failed(let message): markLaneFailed(agentId, message: message)
         case .mapped(let cwd):
             do {
                 let sid = try await model.newSession(cwd: cwd, agent: agentId)
                 let store = model.store(for: sid)
+                guard !Task.isCancelled else { model.detach(store); return }
                 if !store.attached { await model.attach(store) }
+                guard !Task.isCancelled else { model.detach(store); return }
                 if let idx = lanes.firstIndex(where: { $0.id == agentId }) {
                     lanes[idx].sessionId = sid; lanes[idx].status = .running; lanes[idx].startedAt = Date()
                 }
                 model.send(store, text: promptText, images: [], sound: nil)
-            } catch { markLaneFailed(agentId, message: error.localizedDescription) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                markLaneFailed(agentId, message: error.localizedDescription)
+            }
         }
     }
 
@@ -295,7 +333,17 @@ struct IOSParallelRaceSheet: View {
     }
 
     private func adoptSession(_ sessionId: String) {
-        Haptics.success(); dismiss(); onAdopt(sessionId)
+        adoptedSessionId = sessionId
+        Haptics.success(); onAdopt(sessionId)
+    }
+
+    private func cleanupNonAdoptedLanes() {
+        launchTask?.cancel()
+        launchTask = nil
+        for lane in lanes {
+            guard let sid = lane.sessionId, sid != adoptedSessionId, let store = model.existingStore(sid) else { continue }
+            model.detach(store)
+        }
     }
 
     private func normalizeWorkspace(_ raw: String, agent: String) -> String {

@@ -10,7 +10,6 @@ struct SettingsView: View {
     @State private var port = ""
     @State private var token = ""
     @State private var scanning = false
-    @State private var showDailyReceipt = false
     @State private var pasteError: String?
     @AppStorage("haptics") private var haptics = true
     @AppStorage(LeashSoundEngine.enabledDefaultsKey) private var soundEffects = true
@@ -28,12 +27,13 @@ struct SettingsView: View {
                                 Text("Scan pairing QR code")
                             }
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(Color.white)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, 6)
                         }
                         .buttonStyle(.glassProminent)
-                        .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                        .tint(Theme.accent)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     }
                     Button { pasteLink() } label: { Label("Paste pairing link", systemImage: "doc.on.clipboard") }
                     if let pasteError { Text(pasteError).font(.caption).foregroundStyle(.red) }
@@ -93,14 +93,8 @@ struct SettingsView: View {
                             Label("Replay Boot Ignition", systemImage: "sparkles")
                         }
                     }
-                    Button {
-                        Haptics.selection()
-                        showDailyReceipt = true
-                    } label: {
-                        Label("Orbit Debrief Card", systemImage: "rectangle.portrait.and.arrow.forward")
-                    }
                 } header: { Text("Feel & Ritual") } footer: {
-                    Text("Tactile haptics, Orbit chimes, cold-boot avionics ignition, and holographic daily debrief cards. Respects system mute and Reduce Motion.")
+                    Text("Tactile haptics, milestone chimes (approvals & completed turns), and cold-boot avionics ignition. Respects system mute and Reduce Motion.")
                 }
 
                 Section {
@@ -148,22 +142,59 @@ struct SettingsView: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear { host = model.host; port = String(model.port); token = model.token }
-            .sheet(isPresented: $showDailyReceipt) {
-                IOSDailyReceiptSheet(initialPeriod: .today)
-            }
             .sheet(isPresented: $scanning) {
-                QRScanner { code in
-                    scanning = false
-                    if let url = URL(string: code), model.pair(with: url) {
-                        host = model.host; port = String(model.port); token = model.token
-                        Haptics.success()
-                    } else { pasteError = String(localized: "That QR code is not a Leash pairing code"); Haptics.error() }
+                ZStack {
+                    if DataScannerViewController.isAvailable {
+                        QRScanner { code in
+                            scanning = false
+                            if let url = URL(string: code), model.pair(with: url) {
+                                host = model.host; port = String(model.port); token = model.token
+                                Haptics.success()
+                            } else { pasteError = String(localized: "That QR code is not a Leash pairing code"); Haptics.error() }
+                        }
+                        .ignoresSafeArea()
+                    } else {
+                        ContentUnavailableView {
+                            Label("Camera Access Needed", systemImage: "camera.fill")
+                        } description: {
+                            Text("Allow camera access in Settings to scan your bridge pairing QR code.")
+                        } actions: {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                Button("Open Settings") { Platform.open(url) }
+                                    .buttonStyle(.borderedProminent)
+                            }
+                        }
+                    }
                 }
-                .ignoresSafeArea()
+                .overlay(alignment: .topTrailing) {
+                    Button {
+                        Haptics.selection()
+                        scanning = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(.glass)
+                    .padding(16)
+                    .accessibilityLabel("Close")
+                }
+                .overlay(alignment: .bottom) {
+                    if DataScannerViewController.isAvailable {
+                        Text("Point camera at the leash-bridge pair QR code")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(.bottom, 28)
+                    }
+                }
             }
         }
     }
