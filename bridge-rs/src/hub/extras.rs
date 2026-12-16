@@ -300,8 +300,34 @@ impl Hub {
         let max_s = if params.get("maxBytes").is_null() { (512 * 1024).to_string() } else { params.get("maxBytes").to_js_string() };
         let cwd = self.cwd_for(params.get("sessionId"));
         if params.get("mode").as_str() == Some("base64") {
-            let max0 = if params.get("maxBytes").is_null() { "0".to_string() } else { max_s };
-            return self.run_helper(&["read".into(), p, max0, "base64".into(), cwd], 120000, Some(&self.helper_or_local()), None);
+            if self.helper.is_some() {
+                let max0 = if params.get("maxBytes").is_null() { "0".to_string() } else { max_s };
+                return self.run_helper(&["read".into(), p, max0, "base64".into(), cwd], 120000, None, None);
+            }
+            const MAX_DOWNLOAD: u64 = 32 * 1024 * 1024;
+            let abs = self.safe_path(&p, &cwd)?;
+            let meta = std::fs::metadata(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
+            if !meta.is_file() { return Err(RpcError::new(-32006, "not a file")); }
+            let cap = match params.get("maxBytes").as_f64() {
+                Some(n) if n.is_finite() && n > 0.0 => (n as u64).min(MAX_DOWNLOAD),
+                _ => MAX_DOWNLOAD,
+            };
+            if meta.len() > cap {
+                return Err(RpcError::with_data(
+                    -32007,
+                    format!("file too large ({:.1} MB; limit {} MB)", meta.len() as f64 / 1048576.0, ((cap as f64 / 1048576.0).round() as u64).max(1)),
+                    obj! { "size" => meta.len(), "limit" => cap },
+                ));
+            }
+            let buf = std::fs::read(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
+            let binary = buf[..buf.len().min(8000)].contains(&0);
+            return Ok(obj! {
+                "path" => abs.as_str(),
+                "size" => buf.len(),
+                "mimeType" => mime_for(&abs),
+                "binary" => binary,
+                "data" => crypto::base64(&buf),
+            });
         }
         if self.helper.is_some() { return self.run_helper(&["read".into(), p, max_s, "text".into(), cwd], 60000, None, None); }
         let abs = self.safe_path(&p, &cwd)?;
