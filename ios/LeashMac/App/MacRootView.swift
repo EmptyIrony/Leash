@@ -7,6 +7,8 @@ struct MacRootView: View {
     @Environment(MacNavigation.self) private var navigation
     @State private var path = NavigationPath()
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
+    @State private var showIgnition = false
+    private static var didPlayColdIgnition = false
 
     var body: some View {
         @Bindable var navigation = navigation
@@ -47,6 +49,22 @@ struct MacRootView: View {
         .sheet(isPresented: $navigation.showQuota) {
             QuotaSheet()
         }
+        .sheet(isPresented: $navigation.showDailyReceipt) {
+            MacDailyReceiptSheet()
+        }
+        .sheet(isPresented: $navigation.showParallelRace) {
+            MacParallelRaceSheet(
+                initialPrompt: navigation.parallelRacePrompt,
+                initialWorkspace: navigation.parallelRaceWorkspace,
+                onAdopt: { sessionId in
+                    navigation.showParallelRace = false
+                    navigation.select(sessionId)
+                },
+                onDismiss: {
+                    navigation.showParallelRace = false
+                }
+            )
+        }
         .overlay {
             ZStack {
                 if navigation.showQuickSwitcher {
@@ -63,6 +81,30 @@ struct MacRootView: View {
         .overlay {
             MacToastOverlay()
                 .zIndex(60)
+        }
+        .overlay {
+            if showIgnition {
+                MacIgnitionOverlay(agents: model.agents) {
+                    showIgnition = false
+                }
+                .id(navigation.ignitionReplayTick)
+                .zIndex(80)
+            }
+        }
+        .onAppear {
+            MacAmbientPillController.shared.bind(model: model) { sid in
+                navigation.select(sid)
+            }
+            let isTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            if !isTest, !Self.didPlayColdIgnition {
+                Self.didPlayColdIgnition = true
+                if MacIgnitionOverlay.isEnabled {
+                    showIgnition = true
+                }
+            }
+        }
+        .onChange(of: navigation.ignitionReplayTick) { _, _ in
+            showIgnition = true
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { sz in
             if abs(navigation.windowSize.width - sz.width) >= 1 || abs(navigation.windowSize.height - sz.height) >= 1 {

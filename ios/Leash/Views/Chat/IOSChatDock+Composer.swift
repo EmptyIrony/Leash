@@ -111,6 +111,25 @@ extension IOSChatDock {
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .frame(minHeight: 48)
+        .overlay {
+            LivingHorizonBar(
+                store: store,
+                hasPendingAttention: trayVisible,
+                launchTick: sendTick,
+                settleTick: settleTick,
+                height: 2.0
+            )
+            .frame(maxHeight: .infinity, alignment: .top)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.composer, style: .continuous))
+        }
+        .onAppear { observedSessionId = store.sessionId }
+        .onChange(of: store.sessionId) { _, next in observedSessionId = next }
+        .onChange(of: store.running) { wasRunning, isRunning in
+            guard observedSessionId == store.sessionId else { return }
+            if wasRunning && !isRunning && store.lastStopReason != "cancelled" {
+                settleTick += 1
+            }
+        }
         .glassEffect(.regular.tint(slabTint), in: .rect(cornerRadius: Theme.Radius.composer))
         .glassEffectID("slab", in: glassNS)
         .opacity(composerEnabled ? 1 : 0.5)

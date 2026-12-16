@@ -4,6 +4,7 @@ import SwiftUI
 /// completely decoupled from the compact Quota utility sheet.
 struct MacUsageWorkspaceView: View {
     @Environment(AppModel.self) private var model
+    @Environment(MacNavigation.self) private var navigation
     @State private var period: UsagePeriod = .days7
     @State private var selectedAgent: String?
     @State private var report: UsageReport?
@@ -80,6 +81,14 @@ struct MacUsageWorkspaceView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(width: 280)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    navigation.showDailyReceipt = true
+                } label: {
+                    Label("Debrief Card", systemImage: "rectangle.portrait.and.arrow.forward")
+                }
+                .help(Text("Open Holographic Daily Debrief Card (⌘⇧D)"))
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {

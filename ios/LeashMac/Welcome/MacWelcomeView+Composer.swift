@@ -135,6 +135,16 @@ extension MacWelcomeView {
                         Button { showPhotoPicker = true } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
                     }
                     Button { showFileImporter = true } label: { Label("Choose Files", systemImage: "folder") }
+                    if model.agents.filter(\.isReady).count >= 2 {
+                        Divider()
+                        Button {
+                            navigation.parallelRacePrompt = draft
+                            navigation.parallelRaceWorkspace = selectedCanonicalWorkspace
+                            navigation.showParallelRace = true
+                        } label: {
+                            Label("Parallel Multi-Agent Race…", systemImage: "flag.2.crossed")
+                        }
+                    }
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 14, weight: .semibold))

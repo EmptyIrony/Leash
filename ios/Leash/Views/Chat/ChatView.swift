@@ -54,6 +54,9 @@ struct ChatView: View {
     @State var confirmMode: String?
     @State var sendTick = 0
     @State var stopTick = 0
+    @State var settleTick = 0
+    @State var observedSessionId = ""
+    @State var showSecondOpinion = false
     @State var showQuota = false
     @State var showModelEffort = false
     @State var chipOverflow = ChipOverflow()

@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var scanning = false
     @State private var pasteError: String?
     @AppStorage("haptics") private var haptics = true
+    @AppStorage(LeashSoundEngine.enabledDefaultsKey) private var soundEffects = true
     @AppStorage("showThreadSessionsInChats") private var showThreadSessions = false
 
     var body: some View {
@@ -73,8 +74,9 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Haptics", isOn: $haptics)
+                    Toggle("Sound Effects", isOn: $soundEffects)
                 } header: { Text("Feedback") } footer: {
-                    Text("Subtle taps for sending, stopping, approvals and finished tasks. Also follows Settings › Sounds & Haptics.")
+                    Text("Subtle taps and chimes for sending, approvals, and finished tasks. Respects system mute and Settings › Sounds & Haptics.")
                 }
 
                 Section {

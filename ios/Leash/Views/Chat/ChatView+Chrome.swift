@@ -244,6 +244,8 @@ extension ChatView {
         showQuota = false
         showModelEffort = false
         showFiles = false
+        showSecondOpinion = false
+        observedSessionId = store.sessionId
         chipOverflow = ChipOverflow()
         startingNew = false
         newError = nil

@@ -13,6 +13,10 @@ struct MacLiveTelemetryPill: View {
 
     @State private var showDetails = false
     @State private var hovering = false
+    @State private var settlePulse = false
+    @State private var observedSessionId = ""
+    @State private var settlePulseTask: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var aura: Color { AgentAura.color(for: store.agent) }
     private var latest: TurnStats? { store.latestTurnStats }
@@ -28,8 +32,10 @@ struct MacLiveTelemetryPill: View {
                         TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
                             liveLabel(store.liveTelemetrySnapshot(at: ctx.date))
                         }
+                        .transition(Motion.swap)
                     } else if let s = latest {
                         settledLabel(s)
+                            .transition(Motion.swap)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -40,7 +46,41 @@ struct MacLiveTelemetryPill: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.tint(pillTint).interactive(), in: .capsule)
+            .overlay {
+                if settlePulse {
+                    Capsule()
+                        .strokeBorder(Theme.success.opacity(0.62), lineWidth: 1.2)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .scaleEffect(settlePulse && !reduceMotion ? 1.032 : 1.0)
             .animation(Motion.quick, value: store.running)
+            .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.38, bounce: 0.26), value: settlePulse)
+            .onAppear { observedSessionId = store.sessionId }
+            .onChange(of: store.sessionId) { _, next in
+                observedSessionId = next
+                settlePulseTask?.cancel()
+                settlePulseTask = nil
+                settlePulse = false
+                showDetails = false
+            }
+            .onChange(of: store.running) { wasRunning, isRunning in
+                guard observedSessionId == store.sessionId else { return }
+                guard wasRunning && !isRunning && store.lastStopReason != "cancelled" else { return }
+                settlePulseTask?.cancel()
+                settlePulse = true
+                settlePulseTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(560))
+                    guard !Task.isCancelled else { return }
+                    settlePulse = false
+                }
+            }
+            .onDisappear {
+                settlePulseTask?.cancel()
+                settlePulseTask = nil
+                settlePulse = false
+            }
             .popover(isPresented: $showDetails, arrowEdge: .top) {
                 TelemetryPopoverView(
                     store: store,
@@ -53,6 +93,9 @@ struct MacLiveTelemetryPill: View {
     }
 
     private var pillTint: Color {
+        if settlePulse {
+            return Theme.success.opacity(0.10)
+        }
         if store.running {
             return aura.opacity(hovering || showDetails ? 0.14 : 0.08)
         }

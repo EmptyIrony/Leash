@@ -128,6 +128,11 @@ struct MacWelcomeView: View {
         .onChange(of: model.agents.map(\.id)) { _, _ in
             initializeSelectionIfNeeded()
         }
+        .onChange(of: selectedAgent) { old, new in
+            if selectionInitialized && old != new {
+                LeashSoundEngine.shared.play(.swap)
+            }
+        }
         .onChange(of: navigation.voiceToggleTick) { _, _ in
             guard navigation.selection == nil, model.isConfigured else { return }
             composerFocused = true
@@ -199,6 +204,7 @@ struct MacWelcomeView: View {
                             .help(Text("授权日历与位置后，标语会结合你的日程与所在城市随机生成"))
                         }
                         Button {
+                            LeashSoundEngine.shared.play(.swap)
                             withAnimation(Motion.quick) { slogans.roll(model: model, forceNew: true) }
                         } label: {
                             Image(systemName: "dice")

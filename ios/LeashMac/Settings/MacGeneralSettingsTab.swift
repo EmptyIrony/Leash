@@ -5,6 +5,10 @@ import UserNotifications
 
 struct MacGeneralSettingsTab: View {
     @AppStorage("showThreadSessionsInSidebar") private var showThreadSessions = false
+    @AppStorage(LeashSoundEngine.enabledDefaultsKey) private var soundEffectsEnabled = true
+    @AppStorage(MacIgnitionOverlay.enabledDefaultsKey) private var ignitionEnabled = true
+    @AppStorage(MacAmbientPillController.enabledDefaultsKey) private var ambientPillEnabled = true
+    @AppStorage(MacAmbientPillController.alwaysShowDefaultsKey) private var ambientPillAlwaysShow = false
     @State private var notifications: UNNotificationSettings?
     @State private var geminiKeyDraft = ""
     @State private var geminiVocabDraft = ""
@@ -212,6 +216,42 @@ struct MacGeneralSettingsTab: View {
             }
 
             GeminiTranslationSettingsSection()
+
+            Section {
+                HStack {
+                    Toggle("Sound Effects", isOn: $soundEffectsEnabled)
+                    Spacer()
+                    Button("Preview") {
+                        LeashSoundEngine.shared.play(.complete, force: true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                Toggle("Launch Ignition Sequence", isOn: $ignitionEnabled)
+
+                Toggle("Ambient Floating Pill", isOn: Binding(
+                    get: { ambientPillEnabled },
+                    set: {
+                        ambientPillEnabled = $0
+                        MacAmbientPillController.shared.isEnabled = $0
+                    }
+                ))
+
+                if ambientPillEnabled {
+                    Toggle("Always Keep Pill Visible (⌘⇧P)", isOn: Binding(
+                        get: { ambientPillAlwaysShow },
+                        set: {
+                            ambientPillAlwaysShow = $0
+                            MacAmbientPillController.shared.alwaysShow = $0
+                        }
+                    ))
+                }
+            } header: {
+                Text("Feel & Ritual")
+            } footer: {
+                Text("Unified frosted-glass chimes, a brief Orbit launch sequence, and a non-activating floating pill with 1-click approvals while working in other apps.")
+            }
 
             Section("Sidebar") {
                 Toggle("Show Active Team Thread Sessions in Project Folders", isOn: $showThreadSessions)

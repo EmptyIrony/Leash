@@ -197,6 +197,58 @@ struct MacQuickSwitcher: View {
                 navigation.openUsage()
             },
             ActionItem(
+                id: "daily-receipt",
+                title: String(localized: "Daily Debrief Card"),
+                subtitle: String(localized: "Holographic Orbit receipt of today's tokens & value saved"),
+                symbol: "rectangle.portrait.and.arrow.forward",
+                tint: Theme.success,
+                shortcut: "⌘⇧D",
+                keywords: "receipt debrief card trophy summary share daily 战报 收据"
+            ) {
+                navigation.showDailyReceipt = true
+            },
+            ActionItem(
+                id: "parallel-race",
+                title: String(localized: "Parallel Multi-Agent Race…"),
+                subtitle: String(localized: "Send one prompt to multiple agents side-by-side and adopt the winner"),
+                symbol: "flag.2.crossed",
+                tint: AgentAura.color(for: "codex"),
+                shortcut: "⌘⇧E",
+                keywords: "race arena compare parallel split multi agent 赛跑 对比"
+            ) {
+                navigation.parallelRacePrompt = ""
+                navigation.showParallelRace = true
+            },
+            ActionItem(
+                id: "ambient-pill",
+                title: MacAmbientPillController.shared.alwaysShow
+                    ? String(localized: "Set Ambient Pill to Auto")
+                    : String(localized: "Pin Ambient Floating Pill"),
+                subtitle: String(localized: "Top-center floating status pill with 1-click approvals"),
+                symbol: "capsule.portrait.tophalf.filled",
+                tint: Theme.running,
+                shortcut: "⌘⇧P",
+                keywords: "pill notch floating ambient capsule hud 胶囊 悬浮"
+            ) {
+                let pinned = MacAmbientPillController.shared.togglePinned()
+                LeashSoundEngine.shared.play(.swap)
+                MacToastCenter.shared.show(
+                    pinned ? String(localized: "Ambient pill pinned") : String(localized: "Ambient pill set to auto"),
+                    systemImage: pinned ? "pin.fill" : "sparkles"
+                )
+            },
+            ActionItem(
+                id: "replay-ignition",
+                title: String(localized: "Replay Launch Ignition"),
+                subtitle: String(localized: "Preview the Orbit avionics startup sequence"),
+                symbol: "sparkles",
+                tint: Theme.accent,
+                shortcut: nil,
+                keywords: "ignition boot startup animation ritual 开机 动画"
+            ) {
+                navigation.ignitionReplayTick += 1
+            },
+            ActionItem(
                 id: "schedules",
                 title: String(localized: "Open Schedules"),
                 subtitle: String(localized: "Manage recurring automated agent runs"),

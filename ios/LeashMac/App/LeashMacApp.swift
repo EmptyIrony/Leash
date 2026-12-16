@@ -72,6 +72,14 @@ final class MacNavigation {
     var showQuickSwitcher = false
     /// Global Quota & Capacity sheet (⌘⇧Q).
     var showQuota = false
+    /// Holographic Daily Debrief Receipt sheet (⌘⇧D).
+    var showDailyReceipt = false
+    /// Multi-Brain Parallel Race sheet (⌘⇧E).
+    var showParallelRace = false
+    var parallelRacePrompt = ""
+    var parallelRaceWorkspace = "~"
+    /// Incremented to replay the cold-boot Orbit Ignition sequence.
+    var ignitionReplayTick = 0
     /// Native macOS Workspace Inspector / Split Deck (⌘⌥I): closed by default for maximum reading space.
     var showInspector = false
     var inspectorTab: MacInspectorTab = .changes
@@ -235,6 +243,12 @@ struct LeashCommands: Commands {
                 navigation.showNew = true
             }
             .keyboardShortcut("n")
+            Button("Parallel Multi-Agent Race…") {
+                openWindow(id: "main")
+                navigation.parallelRacePrompt = ""
+                navigation.showParallelRace = true
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
             Button("New Thread…") { openTeam(.thread) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Button("New Schedule…") { openTeam(.schedule) }
@@ -294,6 +308,20 @@ struct LeashCommands: Commands {
                 navigation.openUsage()
             }
             .keyboardShortcut("y", modifiers: [.command, .shift])
+            Button("Daily Debrief Card") {
+                openWindow(id: "main")
+                navigation.showDailyReceipt = true
+            }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+            Button("Pin Ambient Floating Pill") {
+                let pinned = MacAmbientPillController.shared.togglePinned()
+                LeashSoundEngine.shared.play(.swap)
+                MacToastCenter.shared.show(
+                    pinned ? String(localized: "Ambient pill pinned") : String(localized: "Ambient pill set to auto"),
+                    systemImage: pinned ? "pin.fill" : "sparkles"
+                )
+            }
+            .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Refresh") {
                 Task {
                     await model.refreshSessions()
@@ -364,6 +392,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         let model = AppModel.shared
         model.refreshActivity()
         model.startPresenceClock()
+        LeashSoundEngine.shared.warmUp()
         trackDockBadge()
         trackOpenRequests()
         MacLinkMenu.install()

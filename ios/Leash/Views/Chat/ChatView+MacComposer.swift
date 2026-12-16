@@ -95,6 +95,25 @@ extension ChatView {
             macComposerField
             macComposerBar
         }
+        .overlay {
+            LivingHorizonBar(
+                store: store,
+                hasPendingAttention: trayVisible,
+                launchTick: sendTick,
+                settleTick: settleTick,
+                height: 2.25
+            )
+            .frame(maxHeight: .infinity, alignment: .top)
+            .clipShape(macComposerShape)
+        }
+        .onAppear { observedSessionId = store.sessionId }
+        .onChange(of: store.sessionId) { _, next in observedSessionId = next }
+        .onChange(of: store.running) { wasRunning, isRunning in
+            guard observedSessionId == store.sessionId else { return }
+            if wasRunning && !isRunning && store.lastStopReason != "cancelled" {
+                settleTick += 1
+            }
+        }
         .glassEffect(.regular.tint(isDropTargeted ? Theme.accent.opacity(0.16) : macComposerTint), in: .rect(cornerRadius: Theme.Radius.composer))
         .glassEffectID("slab", in: glassNS)
         .overlay {
@@ -105,6 +124,7 @@ extension ChatView {
             } else if composerFocused {
                 macComposerShape
                     .strokeBorder(macComposerFocusGradient, lineWidth: 1.4)
+                    .opacity((store.running || trayVisible) ? 0.42 : 1.0)
                     .allowsHitTesting(false)
             }
         }

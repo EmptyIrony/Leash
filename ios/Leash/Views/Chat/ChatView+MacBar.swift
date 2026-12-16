@@ -111,6 +111,7 @@ extension ChatView {
                     Divider()
                     Button { draft = "/btw " + draft; composerFocused = true } label: { Label("Ask a side question", systemImage: "bubble.left.and.bubble.right") }
                 }
+                MacSecondOpinionMenu(store: store, embedded: embedded, onCustomize: { showSecondOpinion = true })
             } label: {
                 macBarIcon("plus", tint: Theme.textSecondary)
             }
@@ -118,6 +119,9 @@ extension ChatView {
             .customLabelMenu()
             .disabled(!composerEnabled)
             .accessibilityLabel("Add")
+            .popover(isPresented: $showSecondOpinion, arrowEdge: .top) {
+                MacSecondOpinionPopover(store: store, onDismiss: { showSecondOpinion = false })
+            }
         }
     }
 
