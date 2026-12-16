@@ -57,10 +57,7 @@ struct IOSTeamHomeView: View {
         let b = team.board
         content(b)
             .safeAreaBar(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    if boardReady { segmentPicker }
-                    IOSOrbitLivePill(onOpenSession: openSession)
-                }
+                if boardReady { segmentPicker }
             }
             .overlay(alignment: .bottom) { undoPill }
             .navigationTitle("Team")

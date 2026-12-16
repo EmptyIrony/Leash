@@ -24,7 +24,6 @@ struct SessionListView: View {
     /// conversations of open Team threads live in Team unless Settings › Team says otherwise.
     @Binding var showRace: Bool
     var inTabBar = false
-    var onOpenSession: (String) -> Void = { _ in }
     @AppStorage("showThreadSessionsInChats") var showThreadSessions = false
     #endif
     @State var search = ""
@@ -66,10 +65,8 @@ struct SessionListView: View {
     }
 
     var needsYou: [SessionSummary] { filtered.filter { $0.pendingCount > 0 } }
-    #if os(macOS)
     /// Sessions currently running a turn (not blocked on an approval), promoted above the project folders.
     var activeSessions: [SessionSummary] { filtered.filter { $0.pendingCount == 0 && $0.running } }
-    #endif
 
     #if os(macOS)
     /// The one "General" folder: every agent's home directory.
@@ -99,7 +96,7 @@ struct SessionListView: View {
             map[k, default: []].append(s)
         }
         #else
-        for s in list where s.pendingCount == 0 {
+        for s in list where s.pendingCount == 0 && !s.running {
             let k = s.agent + "|" + s.cwd
             if map[k] == nil { order.append(k) }
             map[k, default: []].append(s)
@@ -167,6 +164,7 @@ struct SessionListView: View {
             // Single pass over sessions per render (previously filtered & grouped once per folder header: O(F × S)).
             let all = filtered
             let needs = all.filter { $0.pendingCount > 0 }
+            let active = all.filter { $0.pendingCount == 0 && $0.running }
             let folders = groups(of: all)
             let folderIDs = Set(folders.map(\.id))
 
@@ -186,11 +184,33 @@ struct SessionListView: View {
             statusCard
             if !needs.isEmpty {
                 Section {
-                    ForEach(needs) { s in row(s) }
+                    ForEach(needs) { s in row(s, showFolder: true) }
                 } header: {
-                    Label("Needs you", systemImage: "hand.raised.fill")
-                        .font(.subheadline.weight(.semibold)).textCase(nil)
-                        .foregroundStyle(Theme.attention)
+                    HStack(spacing: 6) {
+                        Label("Needs you", systemImage: "hand.raised.fill")
+                            .font(.subheadline.weight(.semibold)).textCase(nil)
+                            .foregroundStyle(Theme.attention)
+                        Spacer(minLength: 6)
+                        Text(needs.count, format: .number)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                }
+            }
+            if !active.isEmpty {
+                Section {
+                    ForEach(active) { s in row(s, showFolder: true) }
+                } header: {
+                    HStack(spacing: 6) {
+                        Circle().fill(Theme.running).frame(width: 7, height: 7)
+                        Text("Working")
+                            .font(.subheadline.weight(.semibold)).textCase(nil)
+                            .foregroundStyle(Theme.running)
+                        Spacer(minLength: 6)
+                        Text(active.count, format: .number)
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(Theme.textTertiary)
+                    }
                 }
             }
             ForEach(folders) { group in
@@ -231,14 +251,12 @@ struct SessionListView: View {
         showSettings: Binding<Bool>,
         showNew: Binding<Bool>,
         showRace: Binding<Bool> = .constant(false),
-        inTabBar: Bool = false,
-        onOpenSession: @escaping (String) -> Void = { _ in }
+        inTabBar: Bool = false
     ) {
         self._showSettings = showSettings
         self._showNew = showNew
         self._showRace = showRace
         self.inTabBar = inTabBar
-        self.onOpenSession = onOpenSession
     }
     #endif
 
@@ -290,9 +308,6 @@ struct SessionListView: View {
             }
         }
         #else
-        .safeAreaBar(edge: .top, spacing: 0) {
-            IOSOrbitLivePill(onOpenSession: onOpenSession)
-        }
         .modifier(ChatsSearch(text: $search, inTabBar: inTabBar))
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -381,10 +396,15 @@ struct SessionListView: View {
         }
     }
 
-    func row(_ s: SessionSummary) -> some View {
+    func row(_ s: SessionSummary, showFolder: Bool = false) -> some View {
         let unread = model.isUnread(s)
+        let folder: String? = {
+            guard showFolder else { return nil }
+            let t = model.folderTitle(s.cwd, agent: s.agent)
+            return t.isGeneral ? nil : t.title
+        }()
         return NavigationLink(value: s.id) {
-            SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread)
+            SessionRow(session: s, showAgent: showsAllAgents, draft: model.drafts[s.id], unread: unread, folderLabel: folder)
                 .equatable()
         }
         .accessibilityIdentifier("session-row-\(s.id)")

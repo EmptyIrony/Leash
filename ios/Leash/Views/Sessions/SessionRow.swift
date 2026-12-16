@@ -95,9 +95,9 @@ struct SessionRow: View, Equatable {
     #if os(macOS)
     /// The Mac's sidebar row is selected: the title takes a heavier weight on the calm selection tint.
     var selected = false
+    #endif
     /// Project folder name shown when the row is promoted above its folder ("Needs you", "Working").
     var folderLabel: String? = nil
-    #endif
     /// The row sits on the accent fill of a selected sidebar row (the Mac): ink turns white, as the system's rows do.
     @Environment(\.backgroundProminence) private var prominence
 
@@ -106,7 +106,8 @@ struct SessionRow: View, Equatable {
         return lhs.session == rhs.session && lhs.showAgent == rhs.showAgent && lhs.draft == rhs.draft
             && lhs.unread == rhs.unread && lhs.selected == rhs.selected && lhs.folderLabel == rhs.folderLabel
         #else
-        return lhs.session == rhs.session && lhs.showAgent == rhs.showAgent && lhs.draft == rhs.draft && lhs.unread == rhs.unread
+        return lhs.session == rhs.session && lhs.showAgent == rhs.showAgent && lhs.draft == rhs.draft
+            && lhs.unread == rhs.unread && lhs.folderLabel == rhs.folderLabel
         #endif
     }
     private var onAccent: Bool { prominence == .increased }
@@ -187,6 +188,15 @@ struct SessionRow: View, Equatable {
                     #endif
                     HStack(spacing: 5) {
                         if showAgent { AgentIcon(agent: session.agent, size: 11) }
+                        if let folderLabel {
+                            Text(verbatim: folderLabel)
+                                .foregroundStyle(quietInk)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            if session.thread != nil || draft != nil || session.updatedAt != nil {
+                                Text(verbatim: "·").foregroundStyle(quietInk)
+                            }
+                        }
                         if let thread = session.thread { threadLine(thread) }
                         if let draft { draftLine(draft) }
                         if let d = session.updatedAt {

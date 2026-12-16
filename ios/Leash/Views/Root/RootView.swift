@@ -139,8 +139,7 @@ struct RootView: View {
                 showSettings: $showSettings,
                 showNew: $showNew,
                 showRace: $showParallelRace,
-                inTabBar: inTabBar,
-                onOpenSession: { id in route(to: id) }
+                inTabBar: inTabBar
             )
                 .navigationDestination(for: String.self) { id in
                     ChatView(store: model.store(for: id), openSession: { next in
