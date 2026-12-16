@@ -1,7 +1,12 @@
 package dev.leash.personal.core
 
+import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 
@@ -45,6 +50,16 @@ class FetchedFile(val path: String, val data: ByteArray, val mimeType: String?, 
     val name: String get() = lastPathComponent(path)
 }
 
+/** Progress of a streamed file download from the agent's host. */
+data class FileDownloadProgress(val receivedBytes: Long, val totalBytes: Long) {
+    val fraction: Float get() = if (totalBytes > 0L) (receivedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
+}
+
+/** A file streamed directly to disk via `bridge/readFileChunk` (no 32 MB ceiling). */
+class DownloadedFile(val path: String, val file: File, val size: Long, val mimeType: String?, val binary: Boolean) {
+    val name: String get() = lastPathComponent(path)
+}
+
 /** The start of a text file, for files too large to download whole. */
 data class TextPreview(val text: String?, val truncated: Boolean, val binary: Boolean)
 
@@ -83,6 +98,81 @@ suspend fun AppModel.fetchFile(path: String, agent: String, sessionId: String?, 
     val b64 = r["data"].string ?: throw BridgeError(-3, "The bridge sent no file data", issue = Issue.NoFileData)
     val data = withContext(Dispatchers.Default) { java.util.Base64.getMimeDecoder().decode(b64) }
     return FetchedFile(r["path"].string ?: path, data, r["mimeType"].string, r["binary"].bool ?: true)
+}
+
+/**
+ * Streams any file from the agent's host straight to a file on disk using `bridge/readFileChunk`.
+ * Falls back to one-shot [fetchFile] when connected to an older bridge that returns -32601.
+ */
+suspend fun AppModel.downloadFile(
+    path: String,
+    agent: String,
+    sessionId: String?,
+    createTarget: (String) -> File,
+    chunkBytes: Int = 1024 * 1024,
+    onProgress: (FileDownloadProgress) -> Unit = {},
+): DownloadedFile {
+    var target: File? = null
+    var out: FileOutputStream? = null
+    var resolvedPath = path
+    var totalSize = 0L
+    var mimeType: String? = null
+    var binary = true
+    var offset = 0L
+    try {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val p = linkedMapOf<String, Any?>(
+                "path" to path,
+                "agent" to agent,
+                "offset" to offset,
+                "length" to chunkBytes,
+            )
+            if (sessionId != null) p["sessionId"] = sessionId
+            val r = try {
+                link.call("bridge/readFileChunk", j(p), 120_000)
+            } catch (e: BridgeError) {
+                if (offset == 0L && e.code == -32601) {
+                    val f = fetchFile(path, agent, sessionId)
+                    val dest = withContext(Dispatchers.IO) { createTarget(f.name).also { it.writeBytes(f.data) } }
+                    val sz = f.data.size.toLong()
+                    onProgress(FileDownloadProgress(sz, sz))
+                    return DownloadedFile(f.path, dest, sz, f.mimeType, f.binary)
+                }
+                throw e
+            }
+            val b64 = r["data"].string ?: throw BridgeError(-3, "The bridge sent no file data", issue = Issue.NoFileData)
+            val chunk = withContext(Dispatchers.Default) { java.util.Base64.getMimeDecoder().decode(b64) }
+            if (offset == 0L) {
+                resolvedPath = r["path"].string ?: path
+                totalSize = r["size"].long ?: chunk.size.toLong()
+                mimeType = r["mimeType"].string
+                binary = r["binary"].bool ?: true
+                val fileName = lastPathComponent(resolvedPath).ifEmpty { "file" }
+                val dest = withContext(Dispatchers.IO) { createTarget(fileName) }
+                target = dest
+                out = withContext(Dispatchers.IO) { FileOutputStream(dest) }
+            }
+            if (chunk.isNotEmpty()) {
+                val stream = out!!
+                withContext(Dispatchers.IO) { stream.write(chunk) }
+                offset += chunk.size.toLong()
+            }
+            val reportedTotal = maxOf(totalSize, offset)
+            onProgress(FileDownloadProgress(offset, reportedTotal))
+            val eof = r["eof"].bool ?: (offset >= totalSize || chunk.isEmpty())
+            if (eof || chunk.isEmpty() || offset >= totalSize) break
+        }
+        withContext(Dispatchers.IO) { out?.flush(); out?.close() }
+        out = null
+        val file = target ?: throw BridgeError(-3, "The bridge sent no file data", issue = Issue.NoFileData)
+        return DownloadedFile(resolvedPath, file, maxOf(totalSize, offset), mimeType, binary)
+    } catch (e: Throwable) {
+        runCatching { out?.close() }
+        runCatching { target?.parentFile?.deleteRecursively() }
+        if (e is CancellationException) throw e
+        throw e
+    }
 }
 
 /** The start of a text file (the bridge's first 512 KB). */

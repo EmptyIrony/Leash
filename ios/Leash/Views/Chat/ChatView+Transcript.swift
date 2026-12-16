@@ -4,6 +4,9 @@ extension ChatView {
     // MARK: transcript
     func transcriptRows() -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
+        if store.hasMoreHistory || store.loadingMoreHistory {
+            rows.append(.historyLoader)
+        }
         var firstVisible = true
         for item in store.displayItems() {
             // tag-only messages (a slash-command caveat, …) render nothing; skip them so the last row is always visible
@@ -77,6 +80,32 @@ extension ChatView {
 
     @ViewBuilder func transcriptRow(_ row: TranscriptRow) -> some View {
         switch row {
+        case .historyLoader:
+            HStack(spacing: 8) {
+                Spacer()
+                if store.loadingMoreHistory {
+                    ActivitySpinner(size: 14)
+                    Text("Loading earlier messages…")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                } else {
+                    Button {
+                        Task { await model.loadMoreHistory(store) }
+                    } label: {
+                        Label("Load earlier messages", systemImage: "arrow.up.circle")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 8)
+            .onAppear {
+                if !pinned && store.hasMoreHistory && !store.loadingMoreHistory {
+                    Task { await model.loadMoreHistory(store) }
+                }
+            }
         case .item(let item, let isFirst):
             displayRow(item, isFirst: isFirst)
         case .stop(let stop):

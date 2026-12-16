@@ -2,7 +2,6 @@
 import SwiftUI
 import UIKit
 
-
 @MainActor
 final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableViewDelegate {
     var environment = EnvironmentValues()
@@ -13,6 +12,8 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
     var currentLayoutVersion: Int = 0
     var lastContentVersion: Int?
     var activeRowIDs: Set<AnyHashable> = []
+    var loaderRowID: AnyHashable?
+    var onNearTop: (() -> Void)?
 
     /// Shared across navigation pushes/pops so reopening a recent conversation restores heights and scroll in <1ms.
     struct ConversationSnapshot {
@@ -77,7 +78,6 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
     var followLastStamp: CFTimeInterval = 0
     /// Critically damped spring stiffness (rad/s): settles cleanly in ~0.22s with zero overshoot at 120Hz.
     static let followOmega: CGFloat = 20
-
 
     // MARK: - Lifecycle
 
@@ -220,6 +220,8 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
 
     func update(ids next: [AnyHashable], content rows: @escaping (Int) -> AnyView, contentVersion: Int = 0) {
         let old = ids
+        let nextSet = Set(next)
+        let anchor = (loaded && positioned && !pinned && !old.isEmpty && !next.isEmpty) ? captureAnchor(old: old, nextSet: nextSet) : nil
         ids = next
         content = rows
         indexOf = Dictionary(next.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { _, latest in latest })
@@ -277,7 +279,6 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
             return
         }
 
-        let nextSet = Set(next)
         for id in heights.keys where !nextSet.contains(id) { heights.removeValue(forKey: id) }
         for id in estimated.keys where !nextSet.contains(id) { estimated.removeValue(forKey: id) }
         for id in refined.keys where !nextSet.contains(id) { refined.removeValue(forKey: id) }
@@ -327,15 +328,12 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
             if !removed.isEmpty { table.deleteRows(at: removed, with: .none) }
             if !inserted.isEmpty { table.insertRows(at: inserted, with: .none) }
             table.endUpdates()
+            if positioned && !pinned { restoreAnchor(anchor) }
         }
         if contentChanged { refreshVisible() }
 
         guard positioned else { return }
-        if pinned {
-            followChange()
-        } else {
-            clampScrollIfPastEnd()
-        }
+        if pinned { followChange() }
     }
 
     func refreshVisible() {

@@ -1,5 +1,6 @@
 //! Recording what happens in a session: the log, what phones get of it, its pictures.
 
+use super::snapshot::{self, CompactedEv, Ev};
 use super::state::*;
 use super::util::subagent_of;
 use super::{Hub, Locked};
@@ -80,10 +81,27 @@ fn log_entry(s: &mut Session, seq: u64, update: Value) -> LogEntry {
     LogEntry { seq, update, phone, refs }
 }
 
-/// Cut the log to `max`; a picture goes with the last event that held it.
+const MAX_ARCHIVE_EVENTS: usize = 50_000;
+const ARCHIVE_DROP_BATCH: usize = 1_000;
+
+/// Cut the live log to `max` (evicted entries are compacted into `s.archive` for paged history);
+/// a picture goes with the last live event that held it.
 fn trim(s: &mut Session, max: usize) {
     while s.events.len() > max {
         let e = s.events.pop_front().unwrap();
+        snapshot::append_compacted(
+            &mut s.archive,
+            &mut s.archive_tools,
+            CompactedEv { first_seq: e.seq, ev: Ev { seq: e.seq, update: (*e.phone).clone() } },
+        );
+        if s.archive.len() > MAX_ARCHIVE_EVENTS {
+            let drop_n = ARCHIVE_DROP_BATCH.min(s.archive.len());
+            s.archive.drain(..drop_n);
+            s.archive_tools.retain(|_, idx| {
+                if *idx < drop_n { false } else { *idx -= drop_n; true }
+            });
+            s.archive_trimmed = true;
+        }
         for r in e.refs {
             if let Some(m) = s.media.get_mut(&r) { m.uses -= 1; if m.uses == 0 { s.media.remove(&r); } }
         }

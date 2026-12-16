@@ -24,6 +24,8 @@ extension ChatView {
         hasher.combine(store.structureVersion)
         hasher.combine(store.running)
         hasher.combine(store.loading)
+        hasher.combine(store.hasMoreHistory)
+        hasher.combine(store.loadingMoreHistory)
         hasher.combine(store.lastStopReason)
         hasher.combine(store.loadError)
         hasher.combine(store.lockedBy)
@@ -50,6 +52,11 @@ extension ChatView {
                 contentVersion: contentVer,
                 conversation: AnyHashable(store.sessionId),
                 activeRowIDs: activeRowIDs,
+                loaderRowID: AnyHashable(TranscriptRow.ID.historyLoader),
+                onNearTop: {
+                    guard store.hasMoreHistory && !store.loadingMoreHistory else { return }
+                    Task { await model.loadMoreHistory(store) }
+                },
                 insets: EdgeInsets(top: geo.safeAreaInsets.top + 8, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0)
             )
             .ignoresSafeArea(.container, edges: .vertical)
@@ -89,6 +96,8 @@ extension ChatView {
         hasher.combine(store.structureVersion)
         hasher.combine(store.running)
         hasher.combine(store.loading)
+        hasher.combine(store.hasMoreHistory)
+        hasher.combine(store.loadingMoreHistory)
         hasher.combine(store.lastStopReason)
         hasher.combine(store.loadError)
         hasher.combine(store.lockedBy)
@@ -114,6 +123,11 @@ extension ChatView {
                 contentVersion: contentVer,
                 conversation: AnyHashable(store.sessionId),
                 activeRowIDs: activeRowIDs,
+                loaderRowID: AnyHashable(TranscriptRow.ID.historyLoader),
+                onNearTop: {
+                    guard store.hasMoreHistory && !store.loadingMoreHistory else { return }
+                    Task { await model.loadMoreHistory(store) }
+                },
                 // 16 pt top padding under title bar, and 16 pt under the last row (10 of it is the row's own)
                 insets: EdgeInsets(top: geo.safeAreaInsets.top + 16, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0)
             )

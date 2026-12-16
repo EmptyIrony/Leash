@@ -33,6 +33,12 @@ final class ChatStore {
     var turnStartedAt: Date?
     var attached = false
     var loading = false
+    /// Older compacted history segments remain on the bridge above the currently loaded entries.
+    var hasMoreHistory = false
+    /// A `bridge/history` page request is currently in flight.
+    var loadingMoreHistory = false
+    /// Monotonic cursor (`first_seq`) for fetching the next older page via `bridge/history`.
+    @ObservationIgnored var oldestHistoryCursor: Int?
     /// What went wrong with what is in the composer: a send refused before any turn started (the draft is back),
     /// a file that couldn't be attached or uploaded, a change the agent refused. Shown in the composer until
     /// dismissed or the next send; a turn that fails once running is a transcript notice instead.
@@ -131,6 +137,57 @@ final class ChatStore {
     @ObservationIgnored var liveTelemetry = LiveTurnTelemetry()
 
     init(sessionId: String) { self.sessionId = sessionId }
+
+    /// Prepends an older page of events (from `bridge/history`) ahead of the current transcript while
+    /// keeping existing entry identities intact so scroll anchoring stays locked to the reader's row.
+    func prependHistory(events: [JSON]) {
+        guard !events.isEmpty else { return }
+        let temp = ChatStore(sessionId: sessionId)
+        temp.agent = agent
+        temp.configOptions = configOptions
+        for e in events { temp.apply(e["update"] ?? .null) }
+        guard !temp.entries.isEmpty else { return }
+
+        var toInsert: [ChatEntry] = []
+        toInsert.reserveCapacity(temp.entries.count)
+        for entry in temp.entries {
+            switch entry {
+            case .tool(let t):
+                if toolIndex[t.toolCallId] != nil { continue }
+                toolIndex[t.toolCallId] = t
+                toInsert.append(entry)
+            case .subagent(let older):
+                if let existing = subIndex[older.sessionId] {
+                    if existing.title == nil { existing.title = older.title }
+                    if existing.agentType == nil { existing.agentType = older.agentType }
+                    if existing.model == nil { existing.model = older.model }
+                    if !older.entries.isEmpty {
+                        let merged = older.entries.filter { e in
+                            if case .tool(let t) = e { return existing.toolIndex[t.toolCallId] == nil }
+                            if case .subagent(let s) = e { return subIndex[s.sessionId] == nil }
+                            return true
+                        }
+                        for (tid, t) in older.toolIndex where existing.toolIndex[tid] == nil {
+                            existing.toolIndex[tid] = t
+                        }
+                        existing.entries.insert(contentsOf: merged, at: 0)
+                    }
+                    continue
+                }
+                subIndex[older.sessionId] = older
+                toInsert.append(entry)
+            default:
+                toInsert.append(entry)
+            }
+        }
+        for (cid, s) in temp.subIndex where subIndex[cid] == nil {
+            subIndex[cid] = s
+        }
+        guard !toInsert.isEmpty else { return }
+        entries.insert(contentsOf: toInsert, at: 0)
+        cachedDisplayItems = nil
+        structureVersion += 1
+    }
 
     /// Fold the flat transcript into: user message → activity group → final answer → stats.
     /// Memoized on structural state so high-frequency text streaming & typing never re-fold the full history.

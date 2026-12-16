@@ -19,10 +19,15 @@ object FileCache {
 
     private fun root(context: Context) = File(context.cacheDir, DIR)
 
+    /** Allocates a fresh path named [name] under the cache directory for streaming downloads. */
+    fun createTarget(context: Context, name: String): File {
+        val dir = File(root(context), UUID.randomUUID().toString()).apply { mkdirs() }
+        return File(dir, FileKinds.safeName(name))
+    }
+
     /** A copy of [data] named [name] (the same name, so "Save" and Share keep it). */
     fun write(context: Context, name: String, data: ByteArray): File {
-        val dir = File(root(context), UUID.randomUUID().toString()).apply { mkdirs() }
-        val f = File(dir, FileKinds.safeName(name))
+        val f = createTarget(context, name)
         f.writeBytes(data)
         return f
     }

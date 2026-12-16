@@ -323,11 +323,13 @@ extension MacTranscriptCoordinator {
         setOrigin(followY)
     }
 
-    /// The first row at the top of the visible area and how far its top sits from there.
+    /// The first non-loader row at the top of the visible area and how far its top sits from there.
     func captureAnchor() -> (id: AnyHashable, offset: CGFloat)? {
         guard let table = tableView, let scroll = scrollView, !ids.isEmpty else { return nil }
         let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
-        let r = table.row(at: NSPoint(x: 1, y: max(top, 0)))
+        var r = table.row(at: NSPoint(x: 1, y: max(top, 0)))
+        if r < 0 { r = 0 }
+        while r < ids.count && ids[r] == loaderRowID { r += 1 }
         guard r >= 0, r < ids.count else { return nil }
         return (ids[r], table.rect(ofRow: r).minY - top)
     }
@@ -357,11 +359,21 @@ extension MacTranscriptCoordinator {
     func userDidScroll() {
         lastUserScroll = Date()
         setPinned(distanceToEnd <= Self.repinDistance)
+        checkNearTop()
     }
 
     @objc func liveScrolled(_ note: Notification) {
         lastUserScroll = Date()
         setPinned(distanceToEnd <= Self.repinDistance)
+        checkNearTop()
+    }
+
+    func checkNearTop() {
+        guard positioned, !pinned, !ids.isEmpty, let scroll = scrollView else { return }
+        let topDistance = scroll.contentView.bounds.minY + scroll.contentInsets.top
+        if topDistance <= 300 {
+            onNearTop?()
+        }
     }
 
     @objc func boundsChanged(_ note: Notification) {

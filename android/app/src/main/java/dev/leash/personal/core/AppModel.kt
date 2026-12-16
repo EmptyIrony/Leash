@@ -742,13 +742,19 @@ class AppModel(
         val wasRunning = st.running
         val prevEpoch = st.epoch
         try {
-            val params = linkedMapOf<String, Any?>("sessionId" to st.sessionId, "sinceSeq" to st.lastSeq, "agent" to st.agent)
+            val params = linkedMapOf<String, Any?>("sessionId" to st.sessionId, "sinceSeq" to st.lastSeq, "agent" to st.agent, "paged" to true)
             st.epoch?.let { params["epoch"] = it }
             st.cwd?.let { params["cwd"] = it }
             val r = link.call("bridge/attach", j(params), 120_000)
             val events = r["events"].array ?: emptyList()
-            if (r["reset"].bool == true) st.reset(events)
-            else for (e in events) st.ingest(e["seq"].int ?: 0, e["update"] ?: JsonNull)   // catch-up: not live
+            if (r["reset"].bool == true) {
+                st.reset(events)
+                st.hasMoreHistory = r["hasMore"].bool ?: false
+                st.oldestHistoryCursor = r["oldestCursor"].long
+                st.loadingMoreHistory = false
+            } else {
+                for (e in events) st.ingest(e["seq"].int ?: 0, e["update"] ?: JsonNull)   // catch-up: not live
+            }
             st.epoch = r["epoch"].string
             st.lastSeq = r["lastSeq"].int ?: st.lastSeq
             st.cwd = r["cwd"].string ?: st.cwd
@@ -786,6 +792,40 @@ class AppModel(
             val lock = st.lockedBy
             set { copy(sessions = sessions.map { if (it.id == sid && it.lockedBy != lock) it.copy(lockedBy = lock) else it }) }
             if (st.reattachNeeded) { st.reattachNeeded = false; scope.launch { attach(st) } }
+        }
+    }
+
+    /** Loads the next older compacted history segment above the current transcript via `bridge/history`. */
+    suspend fun loadMoreHistory(st: ChatStore): Boolean {
+        val cursor = st.oldestHistoryCursor ?: return false
+        if (!st.attached || !st.hasMoreHistory || st.loadingMoreHistory) return false
+        val epochAtStart = st.epoch
+        st.loadingMoreHistory = true
+        return try {
+            val params = linkedMapOf<String, Any?>(
+                "sessionId" to st.sessionId,
+                "agent" to st.agent,
+                "before" to cursor,
+            )
+            epochAtStart?.let { params["epoch"] = it }
+            val r = link.call("bridge/history", j(params), 60_000)
+            if (st.epoch != epochAtStart) return false
+            val events = r["events"].array ?: emptyList()
+            val added = st.prependHistory(events)
+            st.hasMoreHistory = r["hasMore"].bool ?: false
+            st.oldestHistoryCursor = r["oldestCursor"].long
+            added > 0
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: BridgeError) {
+            if (e.code == -32024 && st.epoch == epochAtStart) {
+                attach(st)
+            }
+            false
+        } catch (_: Exception) {
+            false
+        } finally {
+            st.loadingMoreHistory = false
         }
     }
 

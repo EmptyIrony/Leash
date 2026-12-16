@@ -115,7 +115,8 @@ struct FileRef: Hashable, Identifiable {
         return "doc"
     }
 
-    static func sizeText(_ n: Int) -> String { Int64(n).formatted(.byteCount(style: .file)) }
+    static func sizeText(_ n: Int) -> String { sizeText(Int64(n)) }
+    static func sizeText(_ n: Int64) -> String { n.formatted(.byteCount(style: .file)) }
 }
 
 // MARK: - Paste into the composer (Mac)
@@ -279,6 +280,23 @@ struct FetchedFile {
     }
 }
 
+/// Progress of a streamed file download from the agent's host.
+struct FileDownloadProgress: Equatable {
+    let receivedBytes: Int64
+    let totalBytes: Int64
+    var fraction: Double { totalBytes > 0 ? min(1, max(0, Double(receivedBytes) / Double(totalBytes))) : 0 }
+}
+
+/// A file streamed directly to disk via `bridge/readFileChunk` (no 32 MB ceiling).
+struct DownloadedFile {
+    let path: String
+    let url: URL
+    let size: Int64
+    let mimeType: String?
+    let binary: Bool
+    var name: String { (path as NSString).lastPathComponent }
+}
+
 extension AppModel {
     /// Phone → host attachments (the bridge accepts frames up to 48 MiB; base64 adds a third).
     nonisolated static let maxUpload = 25 * 1024 * 1024
@@ -367,6 +385,83 @@ extension AppModel {
             throw BridgeError(code: -3, message: String(localized: "The bridge sent no file data"))
         }
         return FetchedFile(path: r["path"]?.string ?? path, data: data, mimeType: r["mimeType"]?.string, binary: r["binary"]?.bool ?? true)
+    }
+
+    /// Streams any file from the agent's host straight to a temporary file on disk using `bridge/readFileChunk`.
+    /// Falls back to one-shot `fetchFile` if connected to an older bridge that returns -32601.
+    func downloadFile(
+        _ path: String,
+        agent: String,
+        sessionId: String?,
+        chunkBytes: Int = 1024 * 1024,
+        onProgress: @escaping @MainActor (FileDownloadProgress) -> Void = { _ in }
+    ) async throws -> DownloadedFile {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appending(path: "leash-files/\(UUID().uuidString)", directoryHint: .isDirectory)
+        var handle: FileHandle?
+        var fileURL: URL?
+        var resolvedPath = path
+        var totalSize: Int64 = 0
+        var mimeType: String?
+        var binary = true
+        var offset: Int64 = 0
+
+        do {
+            while true {
+                try Task.checkCancellation()
+                var p: [String: JSON] = [
+                    "path": .string(path),
+                    "agent": .string(agent),
+                    "offset": .number(Double(offset)),
+                    "length": JSON(chunkBytes),
+                ]
+                if let sessionId { p["sessionId"] = .string(sessionId) }
+                let r: JSON
+                do {
+                    r = try await link.call("bridge/readFileChunk", .object(p), timeout: 120)
+                } catch let e as BridgeError where offset == 0 && e.code == -32601 {
+                    let f = try await fetchFile(path, agent: agent, sessionId: sessionId)
+                    let url = try f.temporaryURL()
+                    let sz = Int64(f.data.count)
+                    onProgress(FileDownloadProgress(receivedBytes: sz, totalBytes: sz))
+                    return DownloadedFile(path: f.path, url: url, size: sz, mimeType: f.mimeType, binary: f.binary)
+                }
+                guard let b64 = r["data"]?.string, let chunk = Data(base64Encoded: b64) else {
+                    throw BridgeError(code: -3, message: String(localized: "The bridge sent no file data"))
+                }
+                if offset == 0 {
+                    resolvedPath = r["path"]?.string ?? path
+                    totalSize = Int64(r["size"]?.double ?? Double(chunk.count))
+                    mimeType = r["mimeType"]?.string
+                    binary = r["binary"]?.bool ?? true
+                    let fileName = (resolvedPath as NSString).lastPathComponent
+                    let safeName = fileName.isEmpty ? "file" : fileName
+                    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                    let target = dir.appending(path: safeName, directoryHint: .notDirectory)
+                    fm.createFile(atPath: target.path, contents: nil)
+                    handle = try FileHandle(forWritingTo: target)
+                    fileURL = target
+                }
+                if !chunk.isEmpty {
+                    try handle?.write(contentsOf: chunk)
+                    offset += Int64(chunk.count)
+                }
+                let reportedTotal = max(totalSize, offset)
+                onProgress(FileDownloadProgress(receivedBytes: offset, totalBytes: reportedTotal))
+                let eof = r["eof"]?.bool ?? (offset >= totalSize || chunk.isEmpty)
+                if eof || chunk.isEmpty || offset >= totalSize { break }
+            }
+            try handle?.close()
+            handle = nil
+            guard let url = fileURL else {
+                throw BridgeError(code: -3, message: String(localized: "The bridge sent no file data"))
+            }
+            return DownloadedFile(path: resolvedPath, url: url, size: max(totalSize, offset), mimeType: mimeType, binary: binary)
+        } catch {
+            try? handle?.close()
+            try? fm.removeItem(at: dir)
+            throw error
+        }
     }
 
     /// The start of a text file (for files too large to download whole).

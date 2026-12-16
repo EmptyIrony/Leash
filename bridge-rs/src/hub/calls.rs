@@ -18,6 +18,7 @@ impl Hub {
         match method {
             "bridge/info" => Ok(self.info()),
             "bridge/attach" => self.attach(client, &params),
+            "bridge/history" => self.history(&params),
             "bridge/detach" => {
                 let mut st = self.lock();
                 if let Some(c) = client { c.subs.lock().unwrap().remove(&sid); }
@@ -30,6 +31,7 @@ impl Hub {
             "bridge/media" => self.media(&params),
             "bridge/browse" => self.browse(params.get("path")),
             "bridge/readFile" => self.read_file(&params),
+            "bridge/readFileChunk" => self.read_file_chunk(&params),
             "bridge/upload" => self.upload(&params),
             "bridge/restartAgent" => self.restart_agent(),
             "bridge/shell" => self.shell(client, &params),

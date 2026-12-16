@@ -45,6 +45,9 @@ object FileKinds {
      * enough and valid UTF-8, checked by the caller) shows with line numbers; the rest hands over to other apps.
      * SVG and HTML are text here (no native renderer, and a page is code until opened in a browser).
      */
+    fun viewerKind(name: String, mime: String?, binary: Boolean, size: Long): ViewerKind =
+        viewerKind(name, mime, binary, size.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+
     fun viewerKind(name: String, mime: String?, binary: Boolean, size: Int): ViewerKind {
         val e = extension(name)
         return when {

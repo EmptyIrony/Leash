@@ -7,12 +7,27 @@ use std::collections::{HashMap, HashSet};
 
 /// The phone's pings wait behind a frame while it downloads: an attach result stays under this.
 pub const SNAPSHOT_BUDGET: usize = 2 * 1024 * 1024;
+/// Default byte budget for one paged history segment (`bridge/attach` with `paged: true` and `bridge/history`).
+pub const HISTORY_PAGE_BUDGET: usize = 512 * 1024;
+pub const HISTORY_PAGE_MIN: usize = 64 * 1024;
+pub const HISTORY_PAGE_MAX: usize = 2 * 1024 * 1024;
 const LONG_TEXT: usize = 16 * 1024;
 const SHORT_TEXT: usize = 300;
 const MAX_SAFE_INTEGER: u64 = 9007199254740991;
 
 #[derive(Clone, Debug)]
 pub struct Ev { pub seq: u64, pub update: Value }
+
+/// A compacted event carrying the strictly increasing `first_seq` of the earliest raw event that created it.
+/// Used as a stable cursor for backward history paging even when tool_call_update folds raise `ev.seq`.
+#[derive(Clone, Debug)]
+pub struct CompactedEv { pub first_seq: u64, pub ev: Ev }
+
+pub struct HistoryPage {
+    pub events: Vec<Ev>,
+    pub has_more: bool,
+    pub oldest_cursor: Option<u64>,
+}
 
 impl Ev {
     pub fn to_value(&self) -> Value { obj! { "seq" => self.seq, "update" => self.update.clone() } }
@@ -32,6 +47,101 @@ pub fn truncation_marker(seq: u64) -> Ev {
 
 pub fn is_truncation_marker(e: Option<&Ev>) -> bool {
     e.is_some_and(|e| { let l = e.update.get("_meta").get("leash"); l.get("historyTruncated").truthy() && !l.get("subagent").truthy() })
+}
+
+/// Append one event into a compacted timeline, preserving each compacted item's birth `first_seq`.
+pub fn append_compacted(out: &mut Vec<CompactedEv>, tool_index: &mut HashMap<String, usize>, item: CompactedEv) {
+    let CompactedEv { first_seq, ev: Ev { seq, update } } = item;
+    let k = update.get("sessionUpdate").as_str().unwrap_or("").to_string();
+    if CHUNK_KINDS.contains(&k.as_str()) && update.get("content").get("type").as_str() == Some("text") {
+        if let Some(prev) = out.last_mut() {
+            let pu = &prev.ev.update;
+            if pu.get("sessionUpdate").as_str() == Some(&k) && pu.get("content").get("type").as_str() == Some("text")
+                && pu.get("messageId") == update.get("messageId") && subagent_of(pu) == subagent_of(&update) {
+                let text = format!("{}{}", pu.get("content").get("text").to_js_string(), update.get("content").get("text").to_js_string());
+                let mut content = pu.get("content").clone();
+                content.set("text", text);
+                prev.ev.update.set("content", content);
+                prev.ev.seq = seq;
+                return;
+            }
+        }
+        out.push(CompactedEv { first_seq, ev: Ev { seq, update } });
+        return;
+    }
+    let tid = update.get("toolCallId").to_json();
+    if k == "tool_call_update" {
+        if let Some(&i) = tool_index.get(&tid) {
+            let target = &mut out[i].ev;
+            if let Some(m) = update.as_object() {
+                for (key, v) in m.iter() {
+                    if key == "sessionUpdate" || v.is_null() { continue; }
+                    target.update.set(key.clone(), v.clone());
+                }
+            }
+            target.seq = target.seq.max(seq);
+            return;
+        }
+    }
+    if k == "tool_call" { tool_index.insert(tid, out.len()); }
+    out.push(CompactedEv { first_seq, ev: Ev { seq, update } });
+}
+
+/// Compact a sequence of indexed events while keeping strictly monotonic `first_seq` cursors.
+pub fn compact_events_indexed(events: Vec<CompactedEv>) -> Vec<CompactedEv> {
+    let mut out = Vec::with_capacity(events.len());
+    let mut tool_index = HashMap::new();
+    for item in events { append_compacted(&mut out, &mut tool_index, item); }
+    out
+}
+
+fn is_turn_start(u: &Value) -> bool {
+    u.get("sessionUpdate").as_str() == Some("user_message_chunk") && !subagent_of(u).truthy()
+}
+
+/// Slice one backward page of compacted events strictly older than `before` (or from the newest end when None).
+/// Always returns at least one event when any exist before `before`, prefers cutting at a top-level user turn boundary,
+/// and never sheds tool outputs or drops history behind a truncation wall while older pages remain.
+pub fn slice_history_page(items: &[CompactedEv], before: Option<u64>, budget: usize, archive_trimmed: bool) -> HistoryPage {
+    let end = match before {
+        Some(cursor) => items.partition_point(|x| x.first_seq < cursor),
+        None => items.len(),
+    };
+    if end == 0 {
+        return HistoryPage { events: Vec::new(), has_more: false, oldest_cursor: None };
+    }
+    let mut start = end - 1;
+    let mut used = 1 + items[start].ev.size();
+    while start > 0 {
+        let next_sz = items[start - 1].ev.size();
+        if used + next_sz > budget { break; }
+        used += next_sz;
+        start -= 1;
+    }
+    if start > 0 {
+        let mut snap = None;
+        let mut dropped_bytes = 0usize;
+        for idx in start..end {
+            if idx > start && is_turn_start(&items[idx].ev.update) {
+                let kept_count = end - idx;
+                let kept_bytes = used.saturating_sub(dropped_bytes);
+                if kept_count >= 4 || kept_bytes * 4 >= budget {
+                    snap = Some(idx);
+                }
+                break;
+            }
+            dropped_bytes += items[idx].ev.size();
+        }
+        if let Some(idx) = snap { start = idx; }
+    }
+    let has_more = start > 0;
+    let oldest_cursor = if has_more { Some(items[start].first_seq) } else { None };
+    let mut events: Vec<Ev> = items[start..end].iter().map(|x| x.ev.clone()).collect();
+    if !has_more && archive_trimmed {
+        let seq = items[start].first_seq.saturating_sub(1);
+        events.insert(0, truncation_marker(seq));
+    }
+    HistoryPage { events, has_more, oldest_cursor }
 }
 
 /// Merge chunk runs and fold tool_call_update into their tool_call so a fresh client gets a small snapshot.

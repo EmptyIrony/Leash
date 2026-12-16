@@ -136,6 +136,9 @@ extension AppModel {
             if isReset {
                 bufferedChunks.removeValue(forKey: s.sessionId)
                 s.reset(events: events)
+                s.hasMoreHistory = r["hasMore"]?.bool ?? false
+                s.oldestHistoryCursor = r["oldestCursor"]?.int
+                s.loadingMoreHistory = false
             } else {
                 for e in events { s.ingest(seq: e["seq"]?.int ?? 0, update: e["update"] ?? .null) }   // catch-up: not live
                 flushBufferedChunks(for: s.sessionId)
@@ -165,7 +168,7 @@ extension AppModel {
         let prevEpoch = s.epoch
         do {
             flushBufferedChunks(for: s.sessionId)
-            var params: [String: JSON] = ["sessionId": .string(s.sessionId), "sinceSeq": JSON(s.lastSeq), "agent": .string(s.agent)]
+            var params: [String: JSON] = ["sessionId": .string(s.sessionId), "sinceSeq": JSON(s.lastSeq), "agent": .string(s.agent), "paged": .bool(true)]
             if let e = s.epoch { params["epoch"] = .string(e) }
             if let c = s.cwd { params["cwd"] = .string(c) }
             let r = try await link.call("bridge/attach", .object(params), timeout: 120)
@@ -209,6 +212,38 @@ extension AppModel {
         }
         if let i = sessions.firstIndex(where: { $0.id == s.sessionId }), sessions[i].lockedBy != s.lockedBy {
             withAnimation(Motion.layout) { sessions[i].lockedBy = s.lockedBy }
+        }
+    }
+
+    /// Loads the next older compacted history segment above the current transcript via `bridge/history`.
+    func loadMoreHistory(_ s: ChatStore) async {
+        guard s.attached, s.hasMoreHistory, !s.loadingMoreHistory, let cursor = s.oldestHistoryCursor else { return }
+        let epochAtStart = s.epoch
+        s.loadingMoreHistory = true
+        defer { s.loadingMoreHistory = false }
+        var params: [String: JSON] = [
+            "sessionId": .string(s.sessionId),
+            "agent": .string(s.agent),
+            "before": JSON(cursor),
+        ]
+        if let e = epochAtStart { params["epoch"] = .string(e) }
+        do {
+            let r = try await link.call("bridge/history", .object(params), timeout: 60)
+            guard s.epoch == epochAtStart else { return }
+            let events = r["events"]?.array ?? []
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                s.prependHistory(events: events)
+                s.hasMoreHistory = r["hasMore"]?.bool ?? false
+                s.oldestHistoryCursor = r["oldestCursor"]?.int
+            }
+        } catch let e as BridgeError where e.code == -32024 {
+            if s.epoch == epochAtStart {
+                await attach(s)
+            }
+        } catch {
+            // Keep hasMoreHistory intact so scrolling up again or tapping retries cleanly.
         }
     }
 

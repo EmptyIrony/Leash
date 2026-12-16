@@ -1,5 +1,6 @@
 //! What a hub keeps: its sessions with their logs, subagents, permission requests waiting on a phone.
 
+use super::snapshot::CompactedEv;
 use crate::acp::{AcpProcess, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
@@ -66,6 +67,10 @@ pub struct Session {
     pub cwd: Option<String>,
     pub epoch: String,
     pub events: VecDeque<LogEntry>,
+    /// Compacted older events evicted from `events` when it passed `max_events`, served to paged history callers.
+    pub archive: Vec<CompactedEv>,
+    pub archive_tools: HashMap<String, usize>,
+    pub archive_trimmed: bool,
     pub media: HashMap<String, MediaItem>,
     pub seq: u64,
     pub trimmed: bool,
@@ -110,7 +115,9 @@ pub struct Session {
 impl Session {
     pub fn new(session_id: &str, cwd: Option<String>) -> Self {
         Session {
-            session_id: session_id.to_string(), cwd, epoch: rt_epoch(), events: VecDeque::new(), media: HashMap::new(), seq: 0,
+            session_id: session_id.to_string(), cwd, epoch: rt_epoch(), events: VecDeque::new(),
+            archive: Vec::new(), archive_tools: HashMap::new(), archive_trimmed: false,
+            media: HashMap::new(), seq: 0,
             trimmed: false, loaded: false, loading: None, running: false, last_stop_reason: None, config_options: Value::Null,
             modes: Value::Null, chosen_mode: None, title: Value::Null, updated_at: Value::Null, unlisted: None,
             synth_user_text: String::new(), auto_approve: false, queue: Vec::new(), steer_after_pending: false, hold_queue: false, accum_usage: None,
@@ -123,6 +130,9 @@ impl Session {
     pub fn reset_for_reload(&mut self) {
         self.epoch = rt_epoch();
         self.events.clear();
+        self.archive.clear();
+        self.archive_tools.clear();
+        self.archive_trimmed = false;
         self.media.clear();
         self.seq = 0;
         self.trimmed = false;

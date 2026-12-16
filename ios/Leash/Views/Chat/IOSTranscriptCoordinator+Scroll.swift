@@ -245,6 +245,7 @@ extension IOSTranscriptCoordinator {
         } else if !pinned && atEnd && follower == nil {
             setPinned(true)
         }
+        checkNearTop(scrollView)
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -252,6 +253,7 @@ extension IOSTranscriptCoordinator {
             userInteracting = false
             lastUserScroll = Date()
             setPinned(scrollView.contentOffset.y >= endY - Self.repinDistance)
+            checkNearTop(scrollView)
             if !estimated.isEmpty { scheduleRefine(after: 0.08) }
         }
     }
@@ -260,6 +262,7 @@ extension IOSTranscriptCoordinator {
         userInteracting = false
         lastUserScroll = Date()
         setPinned(scrollView.contentOffset.y >= endY - Self.repinDistance)
+        checkNearTop(scrollView)
         if !estimated.isEmpty { scheduleRefine(after: 0.08) }
     }
 
@@ -271,6 +274,37 @@ extension IOSTranscriptCoordinator {
 
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
         setPinned(scrollView.contentOffset.y >= endY - Self.repinDistance)
+        checkNearTop(scrollView)
+    }
+
+    func checkNearTop(_ scrollView: UIScrollView) {
+        guard positioned, !pinned, !ids.isEmpty else { return }
+        let topDistance = scrollView.contentOffset.y + scrollView.contentInset.top
+        if topDistance <= 350 {
+            onNearTop?()
+        }
+    }
+
+    /// Captures the first visible non-loader row and its offset from the viewport top so prepending older history stays locked in place.
+    func captureAnchor(old: [AnyHashable], nextSet: Set<AnyHashable>) -> (id: AnyHashable, offset: CGFloat)? {
+        guard let table = tableView, let visible = table.indexPathsForVisibleRows?.sorted() else { return nil }
+        let top = table.contentOffset.y + table.contentInset.top
+        for ip in visible where ip.row < old.count {
+            let id = old[ip.row]
+            if id == loaderRowID || !nextSet.contains(id) { continue }
+            return (id, table.rectForRow(at: ip).minY - top)
+        }
+        return nil
+    }
+
+    func restoreAnchor(_ anchor: (id: AnyHashable, offset: CGFloat)?) {
+        guard let table = tableView else { return }
+        guard let anchor, let row = indexOf[anchor.id] else {
+            clampScrollIfPastEnd()
+            return
+        }
+        let targetY = table.rectForRow(at: IndexPath(row: row, section: 0)).minY - anchor.offset - table.contentInset.top
+        setOffsetY(clampedY(targetY))
     }
 
     func setPinned(_ value: Bool) {

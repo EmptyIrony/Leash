@@ -31,6 +31,10 @@ struct MacTranscriptList: NSViewRepresentable {
     var conversation: AnyHashable? = nil
     /// Rows (such as the live turn's ActivityRow header) that should still refresh on pure end-appends.
     var activeRowIDs: Set<AnyHashable> = []
+    /// Top history loader row excluded from scroll-position anchoring so prepending older pages never jumps to row 0.
+    var loaderRowID: AnyHashable? = nil
+    /// Called when the user scrolls near the top of the transcript so older history pages can load lazily.
+    var onNearTop: (() -> Void)? = nil
     /// Room under the title bar and above the composer bar: rows scroll beneath both.
     var insets: EdgeInsets
 
@@ -50,6 +54,8 @@ struct MacTranscriptList: NSViewRepresentable {
         c.environment = context.environment
         c.currentLayoutVersion = layoutVersion
         c.activeRowIDs = activeRowIDs
+        c.loaderRowID = loaderRowID
+        c.onNearTop = onNearTop
         c.show(conversation: conversation)
         // the rows before the insets: a changed inset scrolls the table, which builds the cells coming on screen
         c.update(ids: ids, content: content, contentVersion: contentVersion)

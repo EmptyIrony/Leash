@@ -139,12 +139,14 @@ struct ChatView: View {
     /// (jumping to a trailing sibling or `.bottom` edge on a `LazyVStack` with variable-height rows can strand the
     /// viewport on an inflated height estimate with no rows realized).
     enum TranscriptRow: Identifiable {
+        case historyLoader
         case item(DisplayItem, isFirst: Bool)
         case stop(String)
         case reloadError(String)
         case locked(String)
 
         enum ID: Hashable {
+            case historyLoader
             case item(UUID)
             case stop
             case reloadError
@@ -153,6 +155,7 @@ struct ChatView: View {
 
         var id: ID {
             switch self {
+            case .historyLoader: return .historyLoader
             case .item(let item, _): return .item(item.id)
             case .stop: return .stop
             case .reloadError: return .reloadError

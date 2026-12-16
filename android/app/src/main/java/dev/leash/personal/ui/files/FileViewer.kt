@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -55,12 +56,14 @@ import dev.leash.personal.text.problemText
 import dev.leash.personal.text.res
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.BridgeError
+import dev.leash.personal.core.FileDownloadProgress
 import dev.leash.personal.core.FileLimits
-import dev.leash.personal.core.fetchFile
+import dev.leash.personal.core.downloadFile
 import dev.leash.personal.core.readTextPreview
 import dev.leash.personal.core.splitLineSuffix
 import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.chat.decodeImage
+import dev.leash.personal.ui.chat.decodeImageFile
 import dev.leash.personal.ui.components.LeashFullScreen
 import dev.leash.personal.ui.components.LocalAppModel
 import dev.leash.personal.ui.components.LocalTranscript
@@ -104,8 +107,15 @@ internal sealed interface Loaded {
 
 internal fun textLines(raw: String): List<String> = raw.split('\n').map { if (it.length > MAX_LINE_CHARS) it.take(MAX_LINE_CHARS) + "…" else it }
 
-/** Fetches and classifies the file ([ViewTarget.Path]); a Text file the bridge can only preview comes back with [Loaded.Text.previewOnly]. */
-internal suspend fun loadTarget(context: Context, model: AppModel, target: ViewTarget, agent: String, sessionId: String?): Loaded = when (target) {
+/** Streams and classifies the file ([ViewTarget.Path]); falls back to text preview only on older bridges that reject >32 MB. */
+internal suspend fun loadTarget(
+    context: Context,
+    model: AppModel,
+    target: ViewTarget,
+    agent: String,
+    sessionId: String?,
+    onProgress: (FileDownloadProgress) -> Unit = {},
+): Loaded = when (target) {
     is ViewTarget.Bytes -> withContext(Dispatchers.Default) {
         val bmp = decodeImage(target.data, 4096)
         if (bmp != null) Loaded.Image(bmp, null, target.name, target.data)
@@ -114,20 +124,25 @@ internal suspend fun loadTarget(context: Context, model: AppModel, target: ViewT
     is ViewTarget.Path -> {
         val (path, line) = splitLineSuffix(target.path)
         try {
-            val f = model.fetchFile(path, agent, sessionId)
+            val f = model.downloadFile(
+                path = path,
+                agent = agent,
+                sessionId = sessionId,
+                createTarget = { name -> FileCache.createTarget(context, name) },
+                onProgress = onProgress,
+            )
             withContext(Dispatchers.Default) {
-                val file = FileCache.write(context, f.name, f.data)
                 val mime = FileKinds.mimeFor(f.name, f.mimeType)
-                when (FileKinds.viewerKind(f.name, f.mimeType, f.binary, f.data.size)) {
-                    ViewerKind.Image -> decodeImage(f.data, 4096)?.let { Loaded.Image(it, file, f.name, null) } ?: Loaded.Other(file, f.data.size.toLong(), mime)
-                    ViewerKind.Pdf -> Loaded.Pdf(file)
-                    ViewerKind.Text -> FileKinds.decodeUtf8(f.data)?.let { Loaded.Text(textLines(it), it, file, false, line) } ?: Loaded.Other(file, f.data.size.toLong(), mime)
-                    ViewerKind.Other -> Loaded.Other(file, f.data.size.toLong(), mime)
+                when (FileKinds.viewerKind(f.name, f.mimeType, f.binary, f.size)) {
+                    ViewerKind.Image -> decodeImageFile(f.file, 4096)?.let { Loaded.Image(it, f.file, f.name, null) } ?: Loaded.Other(f.file, f.size, mime)
+                    ViewerKind.Pdf -> Loaded.Pdf(f.file)
+                    ViewerKind.Text -> FileKinds.decodeUtf8(f.file.readBytes())?.let { Loaded.Text(textLines(it), it, f.file, false, line) } ?: Loaded.Other(f.file, f.size, mime)
+                    ViewerKind.Other -> Loaded.Other(f.file, f.size, mime)
                 }
             }
         } catch (e: BridgeError) {
             if (e.code != FileLimits.FILE_TOO_LARGE) throw e
-            // can't hand over the whole file; a text file still shows its start
+            // fallback when connected to an older bridge without chunked downloads
             val r = runCatching { model.readTextPreview(path, agent, sessionId) }.getOrNull()
             if (r?.text != null && !r.binary) Loaded.Text(textLines(r.text), r.text, null, true, line) else Loaded.TooLarge(e.message)
         }
@@ -168,12 +183,13 @@ fun FileViewerPage(target: ViewTarget, model: AppModel, agent: String, sessionId
     var attempt by remember { mutableIntStateOf(0) }
     var loaded by remember(target) { mutableStateOf<Loaded?>(null) }
     var error by remember(target) { mutableStateOf<Problem?>(null) }
+    var progress by remember(target) { mutableStateOf<FileDownloadProgress?>(null) }
     var wrap by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     LaunchedEffect(target, attempt) {
-        loaded = null; error = null
-        try { loaded = loadTarget(context, model, target, agent, sessionId) }
+        loaded = null; error = null; progress = null
+        try { loaded = loadTarget(context, model, target, agent, sessionId) { progress = it } }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.toProblem() }
     }
@@ -235,7 +251,34 @@ fun FileViewerPage(target: ViewTarget, model: AppModel, agent: String, sessionId
                 LeashIcons.failed, stringResource(R.string.file_cant_open), Modifier.fillMaxSize().padding(top = top + 80.dp),
                 message = error?.let { res().problemText(it) }, actionLabel = stringResource(R.string.try_again), onAction = { attempt++ },
             )
-            l == null -> LoadingState(stringResource(R.string.file_loading), Modifier.fillMaxWidth().padding(top = top + 96.dp), delayMs = 150)
+            l == null -> {
+                val p = progress
+                if (p != null && p.totalBytes > 0L) {
+                    val c = Leash.colors
+                    val pct = (p.fraction * 100f).toInt()
+                    Column(
+                        Modifier.fillMaxSize().padding(top = top + 96.dp, start = 32.dp, end = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(FileKinds.glyph(title).icon(), null, Modifier.size(40.dp), tint = c.textSecondary)
+                        Text(title, style = Leash.type.headline, color = c.textPrimary, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                        LinearProgressIndicator(
+                            progress = { p.fraction },
+                            modifier = Modifier.width(240.dp),
+                            color = c.accent,
+                            trackColor = c.hairline,
+                        )
+                        Text(
+                            "${FileLimits.sizeText(p.receivedBytes)} / ${FileLimits.sizeText(p.totalBytes)} · $pct%",
+                            style = Leash.type.caption,
+                            color = c.textSecondary,
+                        )
+                    }
+                } else {
+                    LoadingState(stringResource(R.string.file_loading), Modifier.fillMaxWidth().padding(top = top + 96.dp), delayMs = 150)
+                }
+            }
             l is Loaded.TooLarge -> EmptyState(
                 LeashIcons.file, stringResource(R.string.file_too_large), Modifier.fillMaxSize().padding(top = top + 80.dp),
                 message = l.message,

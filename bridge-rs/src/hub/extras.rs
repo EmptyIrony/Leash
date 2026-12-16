@@ -10,7 +10,7 @@ use crate::json::Value;
 use crate::platform::{self, Platform};
 use crate::rt;
 use crate::text::{js_slice, js_trim};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 
 fn str_arg(v: &Value) -> String { if v.is_null() { String::new() } else { v.to_js_string() } }
 
@@ -317,5 +317,103 @@ impl Hub {
         let binary = buf[..buf.len().min(8000)].contains(&0);
         Ok(obj! { "path" => abs.as_str(), "size" => size, "truncated" => size > n as u64, "binary" => binary,
             "text" => if binary { Value::Null } else { Value::from(String::from_utf8_lossy(&buf).into_owned()) } })
+    }
+
+    /// Stream a file of any size to the phone in bounded base64 chunks (no 32 MB cap).
+    pub fn read_file_chunk(&self, params: &Value) -> RpcResult {
+        const DEFAULT_CHUNK: usize = 1024 * 1024;
+        const MAX_CHUNK: usize = 4 * 1024 * 1024;
+        let p = str_arg(params.get("path"));
+        if p.is_empty() { return Err(RpcError::new(-32602, "path required")); }
+        let offset = if !params.has("offset") || params.get("offset").is_null() {
+            0u64
+        } else {
+            match params.get("offset").as_f64() {
+                Some(n) if n >= 0.0 && n.fract() == 0.0 && n <= u64::MAX as f64 => n as u64,
+                _ => return Err(RpcError::new(-32602, "offset must be a non-negative integer")),
+            }
+        };
+        let length = if !params.has("length") || params.get("length").is_null() {
+            DEFAULT_CHUNK
+        } else {
+            match params.get("length").as_f64() {
+                Some(n) if n.is_finite() && n >= 1.0 => (n as usize).clamp(1, MAX_CHUNK),
+                _ => return Err(RpcError::new(-32602, "length must be a positive integer")),
+            }
+        };
+        let cwd = self.cwd_for(params.get("sessionId"));
+        if self.helper.is_some() {
+            return self.run_helper(
+                &["read-chunk".into(), p, offset.to_string(), length.to_string(), cwd],
+                120000,
+                None,
+                None,
+            );
+        }
+        let abs = self.safe_path(&p, &cwd)?;
+        let meta = std::fs::metadata(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
+        if !meta.is_file() { return Err(RpcError::new(-32006, "not a file")); }
+        let size = meta.len();
+        if offset > size { return Err(RpcError::new(-32602, "offset out of range")); }
+        let to_read = (size - offset).min(length as u64) as usize;
+        let mut buf = vec![0u8; to_read];
+        let mut got = 0usize;
+        if to_read > 0 {
+            let mut f = std::fs::File::open(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
+            if offset > 0 {
+                f.seek(SeekFrom::Start(offset)).map_err(|e| RpcError::internal(e.to_string()))?;
+            }
+            while got < to_read {
+                match f.read(&mut buf[got..]) {
+                    Ok(0) => break,
+                    Ok(k) => got += k,
+                    Err(e) => return Err(RpcError::internal(e.to_string())),
+                }
+            }
+            buf.truncate(got);
+        }
+        let binary = offset == 0 && buf[..buf.len().min(8000)].contains(&0);
+        let eof = offset.saturating_add(got as u64) >= size || got == 0;
+        Ok(obj! {
+            "path" => abs.as_str(),
+            "size" => size,
+            "offset" => offset,
+            "bytes" => got,
+            "eof" => eof,
+            "mimeType" => mime_for(&abs),
+            "binary" => binary,
+            "data" => crypto::base64(&buf),
+        })
+    }
+}
+
+fn mime_for(path: &str) -> &'static str {
+    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "ico" => "image/x-icon",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "json" => "application/json",
+        "md" => "text/markdown",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
     }
 }

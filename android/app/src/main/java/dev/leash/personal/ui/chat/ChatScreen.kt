@@ -3,6 +3,7 @@ package dev.leash.personal.ui.chat
 import android.content.ClipData
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -155,6 +157,9 @@ fun ChatScreen(
     val trayVisible = pending.isNotEmpty()
     val blocked = permissions.isNotEmpty()
     val loading = store.loading
+    val hasMoreHistory = store.hasMoreHistory
+    val loadingMoreHistory = store.loadingMoreHistory
+    val showHistoryLoader = !loading && (hasMoreHistory || loadingMoreHistory)
     val res = res()
     val loadError = store.loadError?.let(res::problemText)
     val lockedBy = store.lockedBy
@@ -182,11 +187,50 @@ fun ChatScreen(
     // following it would scroll the header away. Opening something ends the following (the jump button brings it back).
     val expandedCount = store.expandedGroups.size + store.expandedSteps.size
     var seenExpanded by remember { mutableIntStateOf(expandedCount) }
-    LaunchedEffect(version, items.size, pinned, viewport) {
+    var pendingHistoryAnchor by remember { mutableStateOf<Pair<Any, Int>?>(null) }
+    val headerCount = if (showHistoryLoader) 1 else 0
+
+    fun requestOlderHistory() {
+        if (!store.hasMoreHistory || store.loadingMoreHistory) return
+        val anchorInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key is java.util.UUID }
+        if (anchorInfo != null) {
+            pendingHistoryAnchor = anchorInfo.key to anchorInfo.offset
+        }
+        scope.launch {
+            val loaded = model.loadMoreHistory(store)
+            if (!loaded) pendingHistoryAnchor = null
+        }
+    }
+
+    LaunchedEffect(listState, hasMoreHistory, loadingMoreHistory, pinned) {
+        if (!hasMoreHistory || loadingMoreHistory || pinned) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { idx ->
+            if (!pinned && idx <= 2 && store.hasMoreHistory && !store.loadingMoreHistory) {
+                requestOlderHistory()
+            }
+        }
+    }
+
+    LaunchedEffect(version, items.size, pinned, viewport, showHistoryLoader) {
+        val anchor = pendingHistoryAnchor
+        if (anchor != null) {
+            pendingHistoryAnchor = null
+            val itemIdx = items.indexOfFirst { it.id == anchor.first }
+            if (itemIdx >= 0) {
+                val targetIndex = headerCount + itemIdx
+                if (anchor.second <= 0) {
+                    listState.scrollToItem(targetIndex, -anchor.second)
+                } else {
+                    listState.scrollToItem(targetIndex, 0)
+                    listState.scrollBy(-anchor.second.toFloat())
+                }
+            }
+            return@LaunchedEffect
+        }
         val opened = expandedCount > seenExpanded
         seenExpanded = expandedCount
         if (opened) pinned = false
-        else if (pinned && items.isNotEmpty()) listState.scrollToItem(items.lastIndex, scrollOffset = 1_000_000)
+        else if (pinned && items.isNotEmpty()) listState.scrollToItem(headerCount + items.lastIndex, scrollOffset = 1_000_000)
     }
 
     // an image or widget that finished loading makes its row taller: the following chat keeps the bottom in view
@@ -195,7 +239,7 @@ fun ChatScreen(
     LaunchedEffect(growTick) {
         if (growTick > 0 && pinned && items.isNotEmpty()) {
             androidx.compose.runtime.withFrameNanos { }
-            listState.scrollToItem(items.lastIndex, scrollOffset = 1_000_000)
+            listState.scrollToItem(headerCount + items.lastIndex, scrollOffset = 1_000_000)
         }
     }
 
@@ -399,7 +443,7 @@ fun ChatScreen(
     var dockPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val dockHeight = with(density) { dockPx.toDp() }
-    LaunchedEffect(dockPx) { if (pinned && items.isNotEmpty()) listState.scrollToItem(items.lastIndex, scrollOffset = 1_000_000) }
+    LaunchedEffect(dockPx) { if (pinned && items.isNotEmpty()) listState.scrollToItem(headerCount + items.lastIndex, scrollOffset = 1_000_000) }
     val c = Leash.colors
     val reduced = LocalReduceMotion.current
     val others = state.pending.values.filter { it.sessionId != sessionId }.sortedBy { it.key }.mapNotNull { it.sessionId }.distinct()
@@ -415,6 +459,26 @@ fun ChatScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topBarSpace() + if (others.isNotEmpty()) 52.dp else 0.dp, bottom = dockHeight + 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (showHistoryLoader) item("history-loader") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (loadingMoreHistory) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = c.textSecondary)
+                                Spacer(Modifier.width(8.dp))
+                                Text(stringResource(R.string.loading_earlier_messages), style = Leash.type.caption, color = c.textSecondary)
+                            } else {
+                                LeashButton(
+                                    stringResource(R.string.load_earlier_messages),
+                                    ::requestOlderHistory,
+                                    style = ButtonStyle.Plain,
+                                    size = ButtonSize.Small,
+                                )
+                            }
+                        }
+                    }
                     if (loading) item("loading") {
                         LoadingState(stringResource(R.string.loading_conversation), Modifier.fillMaxWidth().padding(top = 96.dp), delayMs = 0)
                     } else if (loadError != null && empty) item("load-error") {

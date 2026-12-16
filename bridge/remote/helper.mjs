@@ -168,6 +168,43 @@ async function read(p, maxBytes = 512 * 1024, mode = 'text', cwd = '') {
   } finally { await fh.close(); }
 }
 
+const DEFAULT_READ_CHUNK = 1024 * 1024;
+const MAX_READ_CHUNK = 4 * 1024 * 1024;
+
+async function readChunk(p, offsetArg = 0, lengthArg = DEFAULT_READ_CHUNK, cwd = '') {
+  const abs = safe(p, cwd);
+  const st = await fs.stat(abs);
+  if (!st.isFile()) throw Object.assign(new Error('not a file'), { code: -32006 });
+  const offset = Number(offsetArg);
+  if (!Number.isInteger(offset) || offset < 0) throw Object.assign(new Error('offset must be a non-negative integer'), { code: -32602 });
+  if (offset > st.size) throw Object.assign(new Error('offset out of range'), { code: -32602 });
+  const reqLen = Number(lengthArg);
+  const length = Number.isFinite(reqLen) && reqLen > 0 ? Math.min(Math.floor(reqLen), MAX_READ_CHUNK) : DEFAULT_READ_CHUNK;
+  const toRead = Math.min(length, st.size - offset);
+  const fh = await fs.open(abs, 'r');
+  try {
+    const buf = Buffer.alloc(toRead);
+    let got = 0;
+    while (got < toRead) {
+      const { bytesRead } = await fh.read(buf, got, toRead - got, offset + got);
+      if (bytesRead <= 0) break;
+      got += bytesRead;
+    }
+    const slice = buf.subarray(0, got);
+    const binary = offset === 0 ? slice.subarray(0, 8000).includes(0) : false;
+    return {
+      path: abs,
+      size: st.size,
+      offset,
+      bytes: got,
+      eof: offset + got >= st.size || got === 0,
+      mimeType: mimeFor(abs),
+      binary,
+      data: slice.toString('base64'),
+    };
+  } finally { await fh.close(); }
+}
+
 function claudeBin() {
   if (process.env.CLAUDE_CODE_EXECUTABLE) return process.env.CLAUDE_CODE_EXECUTABLE;
   return findCommand('claude') ?? 'claude';
@@ -448,6 +485,7 @@ async function btw() {
 try {
   if (cmd === 'browse') out(await browse(arg));
   else if (cmd === 'read') out(await read(arg, arg2, argv[3], argv[4]));
+  else if (cmd === 'read-chunk') out(await readChunk(arg, arg2, argv[3], argv[4]));
   else if (cmd === 'upload') out(await upload(arg, arg2, argv[3]));
   else if (cmd === 'prune-uploads') out(await pruneUploads());
   else if (cmd === 'quota') out(await quota());

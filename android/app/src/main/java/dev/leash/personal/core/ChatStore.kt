@@ -46,6 +46,12 @@ class ChatStore(val sessionId: String) {
     var turnStartedAtMs: Long? by tracked(null)
     var attached by tracked(false)
     var loading by tracked(false)
+    /** Older compacted history segments remain on the bridge above the currently loaded entries. */
+    var hasMoreHistory by tracked(false)
+    /** A `bridge/history` page request is currently in flight. */
+    var loadingMoreHistory by tracked(false)
+    /** Monotonic cursor (`first_seq`) for fetching the next older page via `bridge/history`. */
+    var oldestHistoryCursor: Long? = null
     /**
      * What went wrong with what is in the composer: a send refused before any turn started (the draft is back), a file that
      * couldn't be attached or uploaded, a change the agent refused. Shown until dismissed or the next send; a turn that
@@ -144,6 +150,65 @@ class ChatStore(val sessionId: String) {
         pendingEcho = null
         adoptedEcho = null; echoImagesToSkip = 0
         touch()
+    }
+
+    /**
+     * Prepends an older page of events (from `bridge/history`) ahead of the current transcript while keeping
+     * existing entry identities intact so scroll anchoring stays locked to the reader's row.
+     */
+    fun prependHistory(events: List<JsonElement>): Int {
+        if (events.isEmpty()) return 0
+        val temp = ChatStore(sessionId).also { it.agent = agent }
+        for (e in events) temp.apply(e["update"] ?: kotlinx.serialization.json.JsonNull)
+        if (temp.entries.isEmpty()) return 0
+
+        val toInsert = mutableListOf<ChatEntry>()
+        for (entry in temp.entries) {
+            when (entry) {
+                is ChatEntry.Tool -> {
+                    if (entry.item.toolCallId in toolIndex) continue
+                    toolIndex[entry.item.toolCallId] = entry.item
+                    toInsert += entry
+                }
+                is ChatEntry.Subagent -> {
+                    val older = entry.item
+                    val existing = subIndex[older.sessionId]
+                    if (existing != null) {
+                        if (existing.title == null) existing.title = older.title
+                        if (existing.agentType == null) existing.agentType = older.agentType
+                        if (existing.model == null) existing.model = older.model
+                        if (older.entries.isNotEmpty()) {
+                            val merged = older.entries.filter { e ->
+                                when (e) {
+                                    is ChatEntry.Tool -> e.item.toolCallId !in toolIndex
+                                    is ChatEntry.Subagent -> e.item.sessionId !in subIndex
+                                    else -> true
+                                }
+                            }
+                            for (e in merged) {
+                                if (e is ChatEntry.Tool) toolIndex[e.item.toolCallId] = e.item
+                                if (e is ChatEntry.Subagent) subIndex[e.item.sessionId] = e.item
+                            }
+                            existing.entries.addAll(0, merged)
+                        }
+                        continue
+                    }
+                    subIndex[older.sessionId] = older
+                    toInsert += entry
+                }
+                else -> toInsert += entry
+            }
+        }
+        for ((cid, s) in temp.subIndex) {
+            if (cid !in subIndex) subIndex[cid] = s
+        }
+        for ((tid, t) in temp.toolIndex) {
+            if (tid !in toolIndex) toolIndex[tid] = t
+        }
+        if (toInsert.isEmpty()) return 0
+        entries.addAll(0, toInsert)
+        touch()
+        return toInsert.size
     }
 
     /** [live]: just arrived over the socket (not a reattach catch-up). Updates at or below the last seen sequence are dropped. */

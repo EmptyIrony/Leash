@@ -1,6 +1,9 @@
 //! session/new, load and list, and a phone attaching to a conversation.
 
-use super::snapshot::{compact_events, fit_snapshot, is_truncation_marker, Ev, FitOpts, SNAPSHOT_BUDGET};
+use super::snapshot::{
+    compact_events, compact_events_indexed, fit_snapshot, is_truncation_marker, slice_history_page,
+    CompactedEv, Ev, FitOpts, HISTORY_PAGE_BUDGET, HISTORY_PAGE_MAX, HISTORY_PAGE_MIN, SNAPSHOT_BUDGET,
+};
 use super::state::*;
 use super::util::spread;
 use super::{busy, subagents_running, Core, Hub};
@@ -418,6 +421,8 @@ impl Hub {
             s.ext_baseline = lk.as_ref().map(|l| if l.get("ownWrites").truthy() { (rt::now_ms() + 3000) as f64 } else { l.get("now").as_f64().unwrap_or(0.0) });
             if lk.as_ref().is_some_and(|l| !l.get("ownWrites").truthy() && l.get("now").is_null()) { s.ext_baseline = None; }
         }
+        let paged = params.get("paged").truthy();
+        let page_budget = parse_page_budget(params.get("pageBytes"));
         let first_seq = s.events.front().map(|e| e.seq).unwrap_or(s.seq + 1);
         // only the phone's forms leave the bridge
         let for_phone = |it: &mut dyn Iterator<Item = &LogEntry>| -> Vec<Ev> { it.map(|e| Ev { seq: e.seq, update: (*e.phone).clone() }).collect() };
@@ -429,14 +434,23 @@ impl Hub {
             if !is_truncation_marker(missed.first()) { events = Some(missed); }
         }
         let reset = events.is_none();
+        let mut has_more: Option<bool> = None;
+        let mut oldest_cursor: Option<u64> = None;
         let events = match events {
             Some(e) => e,
+            None if paged => {
+                let compacted = full_compacted(s);
+                let page = slice_history_page(&compacted, None, page_budget, s.archive_trimmed);
+                has_more = Some(page.has_more);
+                oldest_cursor = page.oldest_cursor;
+                page.events
+            }
             None => fit_snapshot(compact_events(for_phone(&mut s.events.iter())), SNAPSHOT_BUDGET, FitOpts { trimmed: s.trimmed, ..Default::default() }),
         };
         if let Some(c) = client { s.subscribe(c); }
         s.last_active = rt::now_ms();
         let s = st.sessions.get(&sid).unwrap();
-        let out = obj! {
+        let mut out = obj! {
             "sessionId" => sid.as_str(), "cwd" => s.cwd.clone(), "epoch" => s.epoch.as_str(), "lastSeq" => s.seq, "reset" => reset,
             "events" => Value::Array(events.iter().map(Ev::to_value).collect()),
             "running" => s.running, "subagents" => subagents, "lastStopReason" => s.last_stop_reason.clone(),
@@ -449,11 +463,61 @@ impl Hub {
             "pending" => pending,
             "_dbg" => obj! { "hubIn" => dbg_in, "lock" => dbg_lock - dbg_in, "load" => dbg_load - dbg_lock, "events" => events.len(), "hubOut" => rt::now_ms() },
         };
+        if let Some(more) = has_more {
+            out.set("hasMore", more);
+            out.set("oldestCursor", oldest_cursor);
+        }
         drop(st);
         // what turns up is handled as the sweep does: released and, if busy elsewhere, session_locked to the phones
         if sweep { let h = self.clone(); rt::spawn("sweep", move || { let _ = h.sweep_locks(); }); }
         Ok(out)
     }
+
+    /// Fetch one older page of compacted conversation history strictly before `before` (the previous `oldestCursor`).
+    pub fn history(&self, params: &Value) -> RpcResult {
+        let sid = params.get("sessionId").as_str().filter(|s| !s.is_empty()).ok_or_else(|| RpcError::new(-32602, "sessionId required"))?;
+        let before = match params.get("before").as_f64() {
+            Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= u64::MAX as f64 => n as u64,
+            _ => return Err(RpcError::new(-32602, "before must be a positive integer")),
+        };
+        let budget = parse_page_budget(params.get("maxBytes"));
+        let req_epoch = params.get("epoch").as_str().unwrap_or("");
+        let st = self.lock();
+        let Some(s) = st.sessions.get(sid) else {
+            return Err(RpcError::new(-32004, "unknown session"));
+        };
+        if !s.loaded {
+            return Err(RpcError::with_data(-32024, "session not loaded; re-attach first", obj! { "reset" => true }));
+        }
+        if !req_epoch.is_empty() && req_epoch != s.epoch {
+            return Err(RpcError::with_data(-32024, "session epoch changed; re-attach first", obj! { "reset" => true }));
+        }
+        let compacted = full_compacted(s);
+        let page = slice_history_page(&compacted, Some(before), budget, s.archive_trimmed);
+        Ok(obj! {
+            "sessionId" => sid,
+            "epoch" => s.epoch.as_str(),
+            "events" => Value::Array(page.events.iter().map(Ev::to_value).collect()),
+            "hasMore" => page.has_more,
+            "oldestCursor" => page.oldest_cursor,
+        })
+    }
+}
+
+fn parse_page_budget(v: &Value) -> usize {
+    match v.as_f64() {
+        Some(n) if n.is_finite() && n > 0.0 => (n as usize).clamp(HISTORY_PAGE_MIN, HISTORY_PAGE_MAX),
+        _ => HISTORY_PAGE_BUDGET,
+    }
+}
+
+fn full_compacted(s: &Session) -> Vec<CompactedEv> {
+    let mut combined = Vec::with_capacity(s.archive.len() + s.events.len());
+    combined.extend(s.archive.iter().cloned());
+    for e in &s.events {
+        combined.push(CompactedEv { first_seq: e.seq, ev: Ev { seq: e.seq, update: (*e.phone).clone() } });
+    }
+    compact_events_indexed(combined)
 }
 
 /// String(v ?? '')

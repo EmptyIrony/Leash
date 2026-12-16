@@ -11,6 +11,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     var currentLayoutVersion: Int = 0
     var lastContentVersion: Int?
     var activeRowIDs: Set<AnyHashable> = []
+    var loaderRowID: AnyHashable?
+    var onNearTop: (() -> Void)?
 
     /// Cached per-conversation layout & scroll snapshot so switching back to a recently viewed conversation is < 1ms
     /// with zero re-measurement and exact scroll position restoration.

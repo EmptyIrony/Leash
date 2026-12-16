@@ -143,6 +143,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
             "bridge/browse" -> jsonObj("path" to (params["path"].string ?: DemoScript.HOME), "parent" to DemoScript.HOME.takeIf { params["path"].string != null },
                 "isGit" to true, "dirs" to listOf("workspace", "Documents"), "files" to listOf("notes.md"))
             "bridge/readFile" -> readFile(params)
+            "bridge/readFileChunk" -> readFileChunk(params)
             "bridge/upload" -> upload(params)
             "bridge/shell" -> shell(s ?: throw BridgeError(-32004, "unknown session"), params)
             "bridge/btw" -> btw(params)
@@ -206,6 +207,27 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         val n = minOf(entry.bytes.size, 512 * 1024)
         return jsonObj("path" to abs, "size" to entry.bytes.size, "truncated" to (DemoFiles.tooLargeForDownload(path) || entry.bytes.size > n), "binary" to entry.binary,
             "text" to (if (entry.binary) null else String(entry.bytes, 0, n, Charsets.UTF_8)))
+    }
+
+    private fun readFileChunk(params: JsonElement): JsonElement {
+        val path = params["path"].string ?: throw BridgeError(-32602, "path required")
+        val entry = DemoFiles.find(path) ?: throw BridgeError(-32006, "ENOENT: no such file or directory, open '" + path + "'")
+        val abs = DemoFiles.absolute(path)
+        val offset = params["offset"].int ?: 0
+        val length = (params["length"].int ?: (1024 * 1024)).coerceIn(1, 4 * 1024 * 1024)
+        if (offset < 0 || offset > entry.bytes.size) throw BridgeError(-32602, "offset out of range")
+        val end = minOf(entry.bytes.size, offset + length)
+        val slice = entry.bytes.copyOfRange(offset, end)
+        return jsonObj(
+            "path" to abs,
+            "size" to entry.bytes.size,
+            "offset" to offset,
+            "bytes" to slice.size,
+            "eof" to (end >= entry.bytes.size || slice.isEmpty()),
+            "mimeType" to entry.mime,
+            "binary" to (offset == 0 && entry.binary),
+            "data" to java.util.Base64.getEncoder().encodeToString(slice),
+        )
     }
 
     /** The phone's file lands under the host's uploads folder, and can be read back from there. */

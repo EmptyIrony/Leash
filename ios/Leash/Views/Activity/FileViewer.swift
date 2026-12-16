@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// A file on the agent's host: text with line numbers, anything else in QuickLook (images, PDF, Office, media…).
-/// The whole file is fetched (up to 32 MB) so Share → Save to Files / AirDrop hands over the real thing.
+/// Streamed in chunks with a progress bar so files of any size can be previewed and shared.
 struct FileViewer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -21,6 +21,7 @@ struct FileViewer: View {
     @State private var tooLarge: String?
     @State private var isDirectory = false
     @State private var wrap = false
+    @State private var downloadProgress: FileDownloadProgress?
 
     /// "path/to/file.swift:42" -> ("path/to/file.swift", 42)
     private var parsed: (path: String, line: Int?) {
@@ -115,6 +116,23 @@ struct FileViewer: View {
                     }
                 } else if let error {
                     ContentUnavailableView("Can't open file", systemImage: "doc.questionmark", description: Text(error))
+                } else if let p = downloadProgress, p.totalBytes > 0 {
+                    VStack(spacing: 12) {
+                        Image(systemName: FileRef.symbol(for: name))
+                            .font(.system(size: 32, weight: .regular))
+                            .foregroundStyle(.secondary)
+                        Text(name)
+                            .font(.headline)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                        ProgressView(value: p.fraction)
+                            .progressViewStyle(.linear)
+                            .frame(maxWidth: 260)
+                        Text("\(FileRef.sizeText(p.receivedBytes)) / \(FileRef.sizeText(p.totalBytes)) · \(Int((p.fraction * 100).rounded()))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(24)
                 } else {
                     ProgressView()
                 }
@@ -165,19 +183,25 @@ struct FileViewer: View {
     }
 
     private func load() async {
+        downloadProgress = nil
         do {
-            let f = try await model.fetchFile(parsed.path, agent: agent, sessionId: sessionId)
-            let url = try f.temporaryURL()
-            fileURL = url
-            if !f.binary, f.data.count <= 2 * 1024 * 1024, !Self.prefersPreview(f.name), let s = String(data: f.data, encoding: .utf8) {
+            let f = try await model.downloadFile(parsed.path, agent: agent, sessionId: sessionId) { progress in
+                downloadProgress = progress
+            }
+            fileURL = f.url
+            if !f.binary, f.size <= 2 * 1024 * 1024, !Self.prefersPreview(f.name),
+               let data = try? Data(contentsOf: f.url),
+               let s = String(data: data, encoding: .utf8) {
                 content = .text(s)
             } else {
-                content = .preview(url)
+                content = .preview(f.url)
             }
+        } catch is CancellationError {
+            return
         } catch let e as BridgeError where e.code == -32006 {
             isDirectory = true
         } catch let e as BridgeError where e.code == AppModel.fileTooLarge {
-            // can't hand over the whole file; a text file still shows its start
+            // fallback when connected to an older bridge without chunked downloads
             if let r = try? await model.readTextPreview(parsed.path, agent: agent, sessionId: sessionId), !r.binary, let t = r.text {
                 content = .text(t)
                 note = String(localized: "Showing the first 512 KB · too large to download")
