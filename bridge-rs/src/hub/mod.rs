@@ -484,3 +484,5 @@ pub(crate) fn busy(st: &State, s: &Session) -> bool { s.running || subagents_run
 pub(crate) fn busy_id(st: &State, sid: &str) -> bool { st.sessions.get(sid).is_some_and(|s| busy(st, s)) }
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transport_tests;

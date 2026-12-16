@@ -371,6 +371,14 @@ async function prompt(m, p, r) {
       if (text.includes('stubborn')) await sleep(300);   // ignores cancel and ends normally
       if (text.includes('slow')) { for (let i = 0; i < 40 && !cancelled.has(sid); i++) await sleep(25); if (cancelled.has(sid)) return r({ stopReason: 'cancelled' }); }
       for (const s of steered.get(sid).splice(0)) update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ' steered: ' + s } });
+      // "bigreply <n>": one message and one tool output of n characters, each in a single update (one stdout line)
+      const big = text.match(/bigreply (\d+)/);
+      if (big) {
+        const n = Number(big[1]);
+        const body = '0123456789abcdef'.repeat(Math.ceil(n / 16)).slice(0, n);
+        update(sid, { sessionUpdate: 'agent_message_chunk', messageId: 'big', content: { type: 'text', text: body } });
+        update(sid, { sessionUpdate: 'tool_call', toolCallId: 'big1', title: 'Big output', kind: 'execute', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: body } }] });
+      }
       // what reached the agent of each picture in the prompt
       const mockImages = p.prompt?.filter(b => b.type === 'image').map(b => crypto.createHash('sha256').update(b.data ?? '').digest('hex'));
       update(sid, { sessionUpdate: 'session_info_update', title: 'Chat: ' + text.slice(0, 20), _meta: { mockPrompt: text, ...(mockImages?.length ? { mockImages } : {}), ...(mockMcp ? { mockMcp } : {}), ...(mockExt ? { mockExt } : {}) } });

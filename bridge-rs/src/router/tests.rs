@@ -45,6 +45,21 @@ fn router(hubs: &[Hub], sync_ms: u64, soon_ms: u64) -> Router {
 fn has_session(h: &Hub, sid: &str) -> bool { h.lock().sessions.has(sid) }
 
 #[test]
+fn limit_the_merged_session_list_is_one_page() {
+    // pins: the router merges every agent's list into one answer, newest first, and never pages (nextCursor null).
+    // See hub/transport_tests.rs for the other transport limits.
+    let (agy, claude) = (hub("agy", &[], None), hub("claude", &[], None));
+    let r = router(&[agy.clone(), claude.clone()], 0, 0);
+    for _ in 0..3 { r.call(None, "session/new", obj! { "agent" => "claude", "cwd" => "/tmp" }).unwrap(); }
+    let list = r.call(None, "session/list", Value::object()).unwrap();
+    assert!(list.has("nextCursor") && list.get("nextCursor").is_null());
+    let at: Vec<String> = list.get("sessions").items().iter().map(|s| s.get("updatedAt").to_js_string()).collect();
+    assert!(at.len() >= 5, "old-1 from each agent and the three new ones: {:?}", at);
+    assert!(at.windows(2).all(|w| w[0] >= w[1]), "newest first: {:?}", at);
+    r.stop();
+}
+
+#[test]
 fn ready_lists_agents_the_merged_list_is_tagged_and_calls_follow_their_session() {
     let (agy, claude) = (hub("agy", &[], None), hub("claude", &[], None));
     let r = router(&[agy.clone(), claude.clone()], 0, 0);

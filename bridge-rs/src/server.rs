@@ -323,7 +323,9 @@ mod tests {
         let mut b = [0u8; 1];
         while !head.ends_with(b"\r\n\r\n") { s.read_exact(&mut b).unwrap(); head.push(b[0]); }
         assert!(String::from_utf8_lossy(&head).starts_with("HTTP/1.1 101"), "{}", String::from_utf8_lossy(&head));
-        WebSocket::from_raw_socket(s, Role::Client, None)
+        // a phone takes frames up to 64 MB (URLSessionWebSocketTask's maximumMessageSize); tungstenite's own default is 16
+        let cfg = WebSocketConfig::default().max_message_size(Some(64 << 20)).max_frame_size(Some(64 << 20));
+        WebSocket::from_raw_socket(s, Role::Client, Some(cfg))
     }
     fn send(s: &mut Phone, v: Value) { s.send(Message::text(v.to_json())).unwrap(); }
     fn recv(s: &mut Phone) -> Value {
@@ -406,6 +408,67 @@ mod tests {
             }
         };
         assert_eq!(code, Some(1009));
+        srv.close();
+        hub.stop();
+    }
+
+    /// contract: a message of many megabytes crosses the socket whole in either direction, the updates around it
+    /// stay in order, and a message split into WebSocket fragments is one message.
+    /// limits pinned (see hub/transport_tests.rs for the rest): an inbound frame is read whole up to MAX_PAYLOAD
+    /// (48 MB; past it 1009, in phone_over_websocket), and an outbound frame past 8 MB is only logged, never split.
+    #[test]
+    fn big_frames_both_ways() {
+        let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+        let node = if crate::platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".to_string() } else { "node".into() };
+        let hub = Hub::new(HubOptions { agent_command: node, agent_args: vec![format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"))],
+            log: Arc::new(|_| {}), home: tmp.clone(), locks: Locks::Off, idle_close_ms: 0, ..Default::default() });
+        hub.start_agent();
+        let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+        let l = logs.clone();
+        let srv = Server::new(Arc::new(hub.clone()), "sekrit", Arc::new(move |s| l.lock().unwrap().push(s)));
+        let port = srv.listen("127.0.0.1", 0).unwrap();
+        let mut s = open(port, "sekrit");
+        assert_eq!(recv(&mut s).get("op").as_str(), Some("ready"));
+        send(&mut s, obj! { "op" => "call", "id" => 1, "method" => "session/new", "params" => obj! { "cwd" => tmp.as_str() } });
+        let sid = recv_until(&mut s, |m| m.get("id").as_f64() == Some(1.0)).get("result").get("sessionId").to_js_string();
+
+        // out: one 9 MB message in one frame, between the turn's other updates
+        let n = 9 * 1024 * 1024;
+        send(&mut s, obj! { "op" => "call", "id" => 2, "method" => "session/prompt", "params" => obj! { "sessionId" => sid.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => format!("bigreply {}", n) }] } });
+        let mut seqs = Vec::new();
+        let mut big = None;
+        let mut done = false;
+        while !(done && big.is_some()) {
+            let m = recv(&mut s);
+            if m.get("op").as_str() == Some("update") {
+                seqs.push(m.get("seq").as_u64().unwrap());
+                if m.get("update").get("messageId").as_str() == Some("big") { big = Some(m.get("update").get("content").get("text").to_js_string()); }
+            }
+            if m.get("op").as_str() == Some("result") && m.get("id").as_f64() == Some(2.0) { done = true; }
+        }
+        let want: String = "0123456789abcdef".repeat(n / 16 + 1)[..n].to_string();
+        assert!(big.as_deref() == Some(want.as_str()), "the big message arrived cut");
+        assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>(), "updates in order, none lost around the big one");
+        assert!(logs.lock().unwrap().iter().any(|l| l.contains("MB frame (update)")), "a frame past 8 MB is logged");
+
+        // in and out again: a 12 MB ping comes back whole as its pong (a frame this size is how bridge/upload carries a file)
+        let t = "p".repeat(12 * 1024 * 1024);
+        send(&mut s, obj! { "op" => "ping", "t" => t.as_str() });
+        let pong = recv_until(&mut s, |m| m.get("op").as_str() == Some("pong"));
+        assert!(pong.get("t").as_str() == Some(t.as_str()), "the 12 MB pong came back cut");
+
+        // a message in three fragments (text, continuation, final continuation; masked with a zero key)
+        let msg = br#"{"op":"ping","t":42}"#;
+        let mut raw = Vec::new();
+        for (i, part) in [&msg[..5], &msg[5..12], &msg[12..]].iter().enumerate() {
+            raw.push(match i { 0 => 0x01, 2 => 0x80, _ => 0x00 });
+            raw.push(0x80 | part.len() as u8);
+            raw.extend([0, 0, 0, 0]);
+            raw.extend(*part);
+        }
+        s.flush().unwrap();
+        s.get_mut().write_all(&raw).unwrap();
+        assert_eq!(recv_until(&mut s, |m| m.get("op").as_str() == Some("pong")), obj! { "op" => "pong", "t" => 42 });
         srv.close();
         hub.stop();
     }
