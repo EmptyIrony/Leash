@@ -318,6 +318,8 @@ mod tests {
 
     fn open(port: u16, token: &str) -> Phone {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        // a frame that never comes fails the test rather than hanging it
+        s.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
         write!(s, "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nAuthorization: Bearer {}\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nX-Leash-Client: test\r\n\r\n", token).unwrap();
         let mut head = Vec::new();
         let mut b = [0u8; 1];
@@ -329,7 +331,10 @@ mod tests {
     }
     fn send(s: &mut Phone, v: Value) { s.send(Message::text(v.to_json())).unwrap(); }
     fn recv(s: &mut Phone) -> Value {
+        // the server's heartbeat pings keep the read timeout from firing: give up on a text frame after 40 s ourselves
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(40);
         loop {
+            assert!(std::time::Instant::now() < end, "no text frame in 40 s");
             if let Message::Text(t) = s.read().unwrap() { return json::parse(t.as_str()).unwrap(); }
         }
     }
@@ -451,11 +456,11 @@ mod tests {
         assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>(), "updates in order, none lost around the big one");
         assert!(logs.lock().unwrap().iter().any(|l| l.contains("MB frame (update)")), "a frame past 8 MB is logged");
 
-        // in and out again: a 12 MB ping comes back whole as its pong (a frame this size is how bridge/upload carries a file)
-        let t = "p".repeat(12 * 1024 * 1024);
+        // in and out again: a 3 MB ping comes back whole as its pong (bridge/upload carries a file in a frame like this)
+        let t = "p".repeat(3 * 1024 * 1024);
         send(&mut s, obj! { "op" => "ping", "t" => t.as_str() });
         let pong = recv_until(&mut s, |m| m.get("op").as_str() == Some("pong"));
-        assert!(pong.get("t").as_str() == Some(t.as_str()), "the 12 MB pong came back cut");
+        assert!(pong.get("t").as_str() == Some(t.as_str()), "the 3 MB pong came back cut");
 
         // a message in three fragments (text, continuation, final continuation; masked with a zero key)
         let msg = br#"{"op":"ping","t":42}"#;

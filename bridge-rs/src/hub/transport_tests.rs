@@ -8,10 +8,16 @@
 //!   stay green through a redesign; if one has to change, the phones (ios/, android/) change with it.
 //! - limit_*: today's caps, pinned so a change to them is a choice and not an accident. A redesign is expected to
 //!   rewrite these (each says what it pins). The caps: the 2 MB attach budget (SNAPSHOT_BUDGET) and how it sheds
-//!   (tool output cut to 16 KB, then 300 chars, then the oldest events dropped behind an "Earlier history not shown"
-//!   notice), one message larger than the budget going out whole anyway, a catch-up that does not fit turning into a
-//!   reset, the 10000-event log (max_events), 128 K-char bridge/media slices, the 25 MB one-call upload, readFile's
-//!   512 KB default and 4 MB cap, browse's 500 files, max_listed, and session/list never paging (nextCursor null).
+//!   (tool output cut to 16 K chars, then tool calls cut to 300 chars, then the oldest events dropped behind an
+//!   "Earlier history not shown" notice), one message larger than the budget going out whole anyway, a catch-up that
+//!   does not fit turning into a reset (and one that fits only once tool output is cut carrying the cut output), the
+//!   10000-event log (max_events), bridge/media's offset API with 128 K-char slices, the 25 MB one-call upload,
+//!   readFile's 512 KB default and 4 MB cap, browse's 500 files, max_listed, and session/list never paging.
+//!
+//! Not covered here: how subagent updates are shed (only the hub_fit_snapshot golden fixture in snapshot.rs), and the
+//! caps in bridge/remote/helper.mjs, which runs for remote agents and for base64 reads and uploads: readFile base64
+//! refused past 32 MB (MAX_DOWNLOAD), its own 512 KB / 4 MB text caps, bridge/shell output cut to 30000 chars per
+//! stream (SHELL_MAX_CHARS), stored uploads pruned past 256 MB in total or by age.
 //!
 //! The WebSocket side (48 MB inbound frames, 1009 past that, big outbound frames) is in server.rs (big_frames_both_ways,
 //! phone_over_websocket); the router's merged session list in router/tests.rs (limit_the_merged_session_list_is_one_page).
@@ -308,6 +314,28 @@ fn contract_a_cursor_the_bridge_cannot_honour_gets_a_full_snapshot() {
 }
 
 #[test]
+fn contract_after_a_reload_an_old_cursor_gets_a_reset_in_a_new_epoch() {
+    let _serial = serial();
+    let h = hub();
+    let p = Phone::new(1);
+    let sid = new_session(&h, &p);
+    assert_eq!(h.handle_call(None, "session/prompt", obj! { "sessionId" => sid.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "hi" }] }).unwrap().get("stopReason").as_str(), Some("end_turn"));
+    let before = attach(&h, None, &sid, None);
+    let (epoch, last) = (before.get("epoch").clone(), before.get("lastSeq").as_f64().unwrap());
+    assert!(last > 3.0);
+    // the conversation is closed here and opened again: the agent replays it, the bridge numbers it afresh
+    h.release_session(&sid);
+    let a = h.handle_call(Some(&p.client), "bridge/attach", obj! { "sessionId" => sid.as_str(), "epoch" => epoch.clone(), "sinceSeq" => last }).unwrap();
+    assert!(a.get("reset").truthy());
+    assert_ne!(a.get("epoch"), &epoch);
+    let s = seqs(a.get("events"));
+    assert_eq!(s.first().copied(), Some(1), "numbered from 1 again");
+    assert_eq!(s.last().copied(), a.get("lastSeq").as_u64());
+    assert!(render(a.get("events").items()).iter().any(|l| l.contains("Sure, editing the file.")), "the replay is in it");
+    h.stop();
+}
+
+#[test]
 fn contract_pictures_go_by_reference_and_come_back_byte_for_byte() {
     let _serial = serial();
     let h = bare(10000);
@@ -328,6 +356,19 @@ fn contract_pictures_go_by_reference_and_come_back_byte_for_byte() {
     assert_eq!(a.get("events").idx(0).get("update").get("content"), &block);
     let (got, _) = fetch_media(&h, &sid, &r);
     assert!(got == data, "reassembled {} chars, sent {}", got.len(), data.len());
+    h.stop();
+}
+
+#[test]
+fn limit_media_is_fetched_by_character_offset_with_these_errors() {
+    // pins: bridge/media's shape ({ref, mimeType, offset, total, data}) and its errors. A chunked transport may replace it.
+    let _serial = serial();
+    let h = bare(10000);
+    let p = Phone::new(1);
+    let sid = session(&h, &p);
+    let data = png_b64(16, 16, 4096);
+    rec(&h, &sid, image(&data));
+    let r = p.updates(&sid)[0].get("update").get("content").get("ref").to_js_string();
     // a slice from the middle is that part of it
     let m = h.handle_call(None, "bridge/media", obj! { "sessionId" => sid.as_str(), "ref" => r.as_str(), "offset" => 1000 }).unwrap();
     assert!(data[1000..].starts_with(m.get("data").str_or_empty()));
@@ -500,6 +541,54 @@ fn limit_an_attach_cuts_tool_output_to_16k_characters_but_live_updates_have_it_w
         assert_eq!(kept, "a".repeat(16383), "the emoji at the cut is left out whole");
         assert_eq!(note, "… [100 KB more not sent to the phone]");
     }
+    h.stop();
+}
+
+#[test]
+fn limit_an_attach_then_cuts_tool_calls_to_300_characters_oldest_first() {
+    // pins: SHORT_TEXT, the second step of shedding: a tool call's input and output cut to 300 chars, a big diff
+    // replaced by a line naming its file (kept in locations), oldest first and only as far as needed.
+    let _serial = serial();
+    let h = bare(10000);
+    let p = Phone::new(1);
+    let sid = session(&h, &p);
+    let out = "o".repeat(15 * 1024);
+    rec(&h, &sid, obj! { "sessionUpdate" => "tool_call", "toolCallId" => "d", "title" => "Edit a.rs", "kind" => "edit", "status" => "completed",
+        "content" => vec![obj! { "type" => "diff", "path" => "/w/a.rs", "oldText" => "x".repeat(2000), "newText" => "y".repeat(2000) }] });
+    for i in 0..200 { rec(&h, &sid, tool(&format!("t{}", i), &out)); }
+    let a = attach(&h, None, &sid, None);
+    let events = a.get("events").items();
+    assert!(a.get("events").json_len() <= SNAPSHOT_BUDGET);
+    assert_eq!(events.len(), 201, "nothing dropped");
+    assert!(!is_marker(&events[0]));
+    let d = events[0].get("update");
+    assert_eq!(d.get("content").idx(0).get("content").get("text").as_str(), Some("[changes to /w/a.rs not sent to the phone (4 KB)]"));
+    assert_eq!(d.get("locations").idx(0).get("path").as_str(), Some("/w/a.rs"));
+    let texts: Vec<String> = events[1..].iter().map(|e| e.at(&["update", "content"]).idx(0).get("content").get("text").to_js_string()).collect();
+    let cut = texts.iter().take_while(|t| **t != out).count();
+    assert!(cut > 0 && cut < 200, "{} cut", cut);
+    assert!(texts[cut..].iter().all(|t| *t == out), "the cut ones come first");
+    assert_eq!(texts[0], format!("{}\n… [15 KB more not sent to the phone]", "o".repeat(300)));
+    h.stop();
+}
+
+#[test]
+fn limit_a_catch_up_that_fits_once_tool_output_is_cut_carries_the_cut_output() {
+    // pins: a catch-up sheds nothing but still cuts tool output to 16 K chars, so the phone gets less than a live
+    // update had (without a reset or any sign beyond the note in the text).
+    let _serial = serial();
+    let h = bare(10000);
+    let p = Phone::new(1);
+    let sid = session(&h, &p);
+    rec(&h, &sid, say("a", "before"));
+    let a = attach(&h, None, &sid, None);
+    let out = "c".repeat(100 * 1024);
+    for i in 0..30 { rec(&h, &sid, tool(&format!("t{}", i), &out)); }
+    let r = attach(&h, None, &sid, Some((a.get("epoch"), 1.0)));
+    assert!(!r.get("reset").truthy());
+    assert_eq!(seqs(r.get("events")), (2..=31).collect::<Vec<u64>>());
+    let first = r.get("events").idx(0).at(&["update", "content"]).idx(0).get("content").get("text").to_js_string();
+    assert!(first.starts_with(&"c".repeat(16384)) && first.ends_with("more not sent to the phone]"));
     h.stop();
 }
 
