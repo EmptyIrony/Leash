@@ -176,7 +176,7 @@ struct IOSDailyReceiptSheet: View {
         HStack(spacing: 12) {
             Button(action: copyImage) {
                 Label(
-                    copiedFeedback ? "Copied" : "Copy Image",
+                    copiedFeedback ? LocalizedStringKey("Copied") : LocalizedStringKey("Copy Image"),
                     systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
                 )
                 .font(.subheadline.weight(.semibold))

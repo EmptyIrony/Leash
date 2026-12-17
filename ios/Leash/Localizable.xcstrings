@@ -74,6 +74,16 @@
         }
       }
     },
+    "%@ TOKENS": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Token"
+          }
+        }
+      }
+    },
     "%@ avg · %lld turns": {
       "localizations": {
         "zh-Hans": {
@@ -327,6 +337,12 @@
             "state": "new",
             "value": "%1$@ quota %2$lld percent left"
           }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 额度剩余 %2$lld%%"
+          }
         }
       }
     },
@@ -463,12 +479,42 @@
         }
       }
     },
+    "%@ · %lld turns": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$lld 轮"
+          }
+        }
+      }
+    },
     "%@ · %lld/%lld agents ready": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ · %2$lld/%3$lld 个 agent 就绪"
+          }
+        }
+      }
+    },
+    "%@ · 24H": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 24 小时"
+          }
+        }
+      }
+    },
+    "%@ · 24H WINDOW": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 24 小时窗口"
           }
         }
       }
@@ -524,6 +570,26 @@
         }
       }
     },
+    "%@ – %@ · 7D": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ – %2$@ · 近 7 天"
+          }
+        }
+      }
+    },
+    "%@ – %@ · 7D ROLLING": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ – %2$@ · 滚动 7 天"
+          }
+        }
+      }
+    },
     "%@ → %@ · %@": {
       "localizations": {
         "zh-Hans": {
@@ -534,7 +600,27 @@
         }
       }
     },
+    "%@, %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@，%2$@"
+          }
+        }
+      }
+    },
     "%lld": {},
+    "%lld ACTIVE": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个活跃"
+          }
+        }
+      }
+    },
     "%lld active · Drag a card onto any node to hand over": {
       "localizations": {
         "zh-Hans": {
@@ -824,6 +910,16 @@
         }
       }
     },
+    "%lld turns in orbit — steady burn, zero turbulence.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轨道稳定推进 %lld 轮，全程零颠簸。"
+          }
+        }
+      }
+    },
     "%lld turns · avg %@": {
       "localizations": {
         "zh-Hans": {
@@ -855,12 +951,32 @@
         }
       }
     },
+    "%lld%% SHARE": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "占比 %lld%%"
+          }
+        }
+      }
+    },
     "%lld%% left": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "剩余 %lld%%"
+          }
+        }
+      }
+    },
+    "%lld-agent orbital relay locked across %lld turns.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 位 Agent 协同接力，共完成 %2$lld 轮对话。"
           }
         }
       }
@@ -1017,6 +1133,16 @@
         }
       }
     },
+    "24H LOG": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 小时记录"
+          }
+        }
+      }
+    },
     "2x Retina PNG export": {
       "localizations": {
         "zh-Hans": {
@@ -1087,6 +1213,16 @@
         }
       }
     },
+    "7D LOG": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 天记录"
+          }
+        }
+      }
+    },
     "8787": {},
     "A conversation you start here shows on the Lock Screen, in the Dynamic Island and on Apple Watch while the agent works. With Update in Background on, Leash keeps running until the turn ends (it plays silence, which uses some battery); otherwise it updates only while Leash is open and says when it may be out of date. The watch app reaches the bridge through this iPhone.": {
       "extractionState": "stale",
@@ -1115,6 +1251,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示在名字下方的建议，并非硬性规则。"
+          }
+        }
+      }
+    },
+    "AGENT ENERGY MIX": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AGENT 消耗占比"
           }
         }
       }
@@ -1755,12 +1901,12 @@
         }
       }
     },
-    "Auto refines from recorded spend once ≥5%% of the window is used.": {
+    "Auto refines from recorded spend once ≥5% of the window is used.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前窗口消耗满 5%% 后，将根据实际账单自动校准估值。"
+            "value": "当前窗口消耗满 5% 后，将根据实际账单自动校准估值。"
           }
         }
       }
@@ -1802,6 +1948,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "等待批准交接给 %@"
+          }
+        }
+      }
+    },
+    "Awaiting orbital telemetry": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待遥测数据"
           }
         }
       }
@@ -2057,6 +2213,16 @@
         }
       }
     },
+    "CACHE SAVED": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缓存命中"
+          }
+        }
+      }
+    },
     "Cache %lld%%": {
       "localizations": {
         "zh-Hans": {
@@ -2234,6 +2400,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "这个对话里 Claude Code 会直接执行所有命令和编辑，不再先问你。"
+          }
+        }
+      }
+    },
+    "Clean burn — %@ tokens served hot from cache.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高效推进，%@ token 直接命中热缓存。"
           }
         }
       }
@@ -2580,6 +2756,16 @@
         }
       }
     },
+    "Copy Image": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制图片"
+          }
+        }
+      }
+    },
     "Copy Path": {
       "localizations": {
         "zh-Hans": {
@@ -2756,6 +2942,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "每日战绩卡片"
+          }
+        }
+      }
+    },
+    "Debrief": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "战绩"
           }
         }
       }
@@ -2998,6 +3194,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "耗时"
+          }
+        }
+      }
+    },
+    "ESTIMATED API VALUE": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等效 API 费用"
           }
         }
       }
@@ -3983,6 +4189,16 @@
         }
       }
     },
+    "Heavy-lift orbit — %@ in API firepower logged.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高能轨道任务，已消耗 %@ 等效算力。"
+          }
+        }
+      }
+    },
     "Held by %@": {
       "localizations": {
         "zh-Hans": {
@@ -3999,6 +4215,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "高"
+          }
+        }
+      }
+    },
+    "Hold & drag card to inspect holographic sheen": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住并拖动卡片预览全息光影"
           }
         }
       }
@@ -4051,6 +4277,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "agent 连续自己转交几次之后，下一次要你批准"
+          }
+        }
+      }
+    },
+    "IN / OUT": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入 / 输出"
+          }
+        }
+      }
+    },
+    "INPUT / OUTPUT": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入 / 输出"
           }
         }
       }
@@ -4304,6 +4550,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 Agent 运行期间通过系统连续后台任务保持连接，并在灵动岛与实时活动中展示进度。"
+          }
+        }
+      }
+    },
+    "LEASH // ORBIT DEBRIEF": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LEASH // 轨道战绩"
+          }
+        }
+      }
+    },
+    "LEASH.APP · 24H LOG": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LEASH.APP · 24 小时记录"
+          }
+        }
+      }
+    },
+    "LEASH.APP · 7D LOG": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LEASH.APP · 7 天记录"
           }
         }
       }
@@ -4647,6 +4923,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "低"
+          }
+        }
+      }
+    },
+    "MVP AGENT": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主力 AGENT"
           }
         }
       }
@@ -5457,6 +5743,16 @@
         }
       }
     },
+    "ORBIT TELEMETRY · LEASH": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轨道遥测 · LEASH"
+          }
+        }
+      }
+    },
     "Off": {
       "localizations": {
         "zh-Hans": {
@@ -5788,6 +6084,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "轨道战绩卡片"
+          }
+        }
+      }
+    },
+    "Orbit quiet — engines idling on standby.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轨道安静，引擎待命中。"
           }
         }
       }
@@ -6185,6 +6491,16 @@
         }
       }
     },
+    "Prompt cache singing at %lld%% — barely touched cold silicon.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示词缓存命中率高达 %lld%%，几乎零冷启动。"
+          }
+        }
+      }
+    },
     "Put the thread back on the board": {
       "localizations": {
         "zh-Hans": {
@@ -6246,7 +6562,16 @@
         }
       }
     },
-    "Quota unknown": {},
+    "Quota unknown": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度未知"
+          }
+        }
+      }
+    },
     "Racers (Up to 3)": {
       "localizations": {
         "zh-Hans": {
@@ -6935,6 +7260,16 @@
         }
       }
     },
+    "STANDBY": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待命"
+          }
+        }
+      }
+    },
     "Sample": {
       "localizations": {
         "zh-Hans": {
@@ -7273,6 +7608,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "分享"
+          }
+        }
+      }
+    },
+    "Share PNG": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享 PNG"
           }
         }
       }
@@ -7983,6 +8328,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在同步遥测数据…"
+          }
+        }
+      }
+    },
+    "TOP MODEL": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主力模型"
+          }
+        }
+      }
+    },
+    "TURNS": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话轮次"
           }
         }
       }
@@ -8766,6 +9131,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "使用模型自己的默认档位。"
+          }
+        }
+      }
+    },
+    "VERIFIED TELEMETRY": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已校验遥测"
           }
         }
       }

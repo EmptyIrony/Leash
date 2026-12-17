@@ -50,7 +50,7 @@ struct MacDailyReceiptSheet: View {
                 }
             } actions: {
                 Button(action: copyCard) {
-                    Label(copiedFeedback ? "Copied" : "Copy Card", systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
+                    Label(copiedFeedback ? LocalizedStringKey("Copied") : LocalizedStringKey("Copy Card"), systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(copiedFeedback ? Theme.success : Theme.textPrimary)
                         .padding(.horizontal, 12).frame(height: 30)

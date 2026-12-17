@@ -88,7 +88,7 @@ struct IOSDailyReceiptCard: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 7) {
                 Circle().fill(mvpAccent).frame(width: 6.5, height: 6.5).shadow(color: mvpAccent.opacity(0.9), radius: 4)
-                Text(verbatim: "LEASH // ORBIT DEBRIEF").font(.system(size: 10, weight: .bold, design: .monospaced)).tracking(1.3).foregroundStyle(Self.inkPrimary).lineLimit(1).minimumScaleFactor(0.85)
+                Text("LEASH // ORBIT DEBRIEF").font(.system(size: 10, weight: .bold, design: .monospaced)).tracking(1.3).foregroundStyle(Self.inkPrimary).lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 6)
                 badge(IOSReceiptFormatting.missionCode(date: refDate, period: period), tint: .white, text: Self.inkSecondary, fill: 0.065, stroke: 0.12)
             }
@@ -121,20 +121,20 @@ struct IOSDailyReceiptCard: View {
                 .foregroundStyle(LinearGradient(colors: [.white, Color(white: 0.80)], startPoint: .top, endPoint: .bottom))
                 .lineLimit(1).minimumScaleFactor(0.72).contentTransition(.numericText())
             HStack(spacing: 8) {
-                Text(verbatim: "\(compactNumber(totals?.totalTokens ?? 0)) TOKENS")
+                Text("\(compactNumber(totals?.totalTokens ?? 0)) TOKENS")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced).monospacedDigit()).foregroundStyle(Self.inkSecondary)
                 if let hit = totals?.cacheHitRate {
                     let high = hit >= 0.50, tint = high ? Self.emerald : Color.white
                     HStack(spacing: 4) {
                         Image(systemName: "bolt.fill").font(.system(size: 8.5, weight: .bold))
-                        Text(verbatim: "Cache \(Int((hit * 100).rounded()))%").font(.system(size: 10, weight: .semibold, design: .monospaced).monospacedDigit())
+                        Text("Cache \(Int((hit * 100).rounded()))%").font(.system(size: 10, weight: .semibold, design: .monospaced).monospacedDigit())
                     }
                     .foregroundStyle(high ? Self.emerald : Self.inkSecondary)
                     .padding(.horizontal, 8).padding(.vertical, 2.5)
                     .background(tint.opacity(high ? 0.14 : 0.08), in: Capsule())
                     .overlay { Capsule().strokeBorder(tint.opacity(high ? 0.36 : 0.13), lineWidth: 0.75) }
                 } else {
-                    badge("STANDBY", tint: .white, text: Self.inkMuted, fill: 0.06, stroke: 0.10)
+                    badge(String(localized: "STANDBY"), tint: .white, text: Self.inkMuted, fill: 0.06, stroke: 0.10)
                 }
             }
         }
@@ -152,7 +152,7 @@ struct IOSDailyReceiptCard: View {
                 }
                 Spacer(minLength: 6)
                 VStack(alignment: .trailing, spacing: 3) {
-                    badge("\(mvpSharePct)% SHARE", tint: mvpAccent, text: mvpAccent, fill: 0.16, stroke: 0.34)
+                    badge(String(localized: "\(mvpSharePct)% SHARE"), tint: mvpAccent, text: mvpAccent, fill: 0.16, stroke: 0.34)
                     Text(verbatim: "\(compactNumber(mvp.totalTokens)) tok")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced).monospacedDigit()).foregroundStyle(Self.inkSecondary)
                 }
@@ -163,7 +163,7 @@ struct IOSDailyReceiptCard: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     microLabel("MVP AGENT")
-                    Text(verbatim: "Awaiting orbital telemetry").font(.system(size: 13, weight: .medium)).foregroundStyle(Self.inkSecondary)
+                    Text("Awaiting orbital telemetry").font(.system(size: 13, weight: .medium)).foregroundStyle(Self.inkSecondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -178,7 +178,7 @@ struct IOSDailyReceiptCard: View {
         return VStack(alignment: .leading, spacing: 7) {
             HStack {
                 microLabel("AGENT ENERGY MIX"); Spacer()
-                Text(verbatim: "\(activeAgents.count) ACTIVE").font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundStyle(Color.white.opacity(0.36))
+                Text("\(activeAgents.count) ACTIVE").font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundStyle(Color.white.opacity(0.36))
             }
             energyBar(rows: rows)
             if !rows.isEmpty {
@@ -239,7 +239,7 @@ struct IOSDailyReceiptCard: View {
         .overlay { shape.strokeBorder(Color.white.opacity(0.09), lineWidth: 0.85) }
     }
 
-    private func telemetryCell(label: String, value: String, tint: Color, truncateMiddle: Bool = false) -> some View {
+    private func telemetryCell(label: LocalizedStringKey, value: String, tint: Color, truncateMiddle: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2.5) {
             microLabel(label, size: 8.5)
             Text(verbatim: value)
@@ -260,17 +260,17 @@ struct IOSDailyReceiptCard: View {
     private var debriefFooter: some View {
         let bars: [CGFloat] = [1.5, 0.8, 2.2, 1.0, 1.6, 0.8, 2.0, 1.0]
         return HStack(spacing: 8) {
-            Text(verbatim: "ORBIT TELEMETRY · LEASH").font(.system(size: 8.5, weight: .semibold, design: .monospaced)).tracking(1.1).foregroundStyle(Color.white.opacity(0.36))
+            Text("ORBIT TELEMETRY · LEASH").font(.system(size: 8.5, weight: .semibold, design: .monospaced)).tracking(1.1).foregroundStyle(Color.white.opacity(0.36))
             Spacer(minLength: 6)
-            Text(verbatim: period == .days7 ? "7D LOG" : "24H LOG").font(.system(size: 8.5, weight: .medium, design: .monospaced)).tracking(0.9).foregroundStyle(Color.white.opacity(0.34))
+            Text(period == .days7 ? LocalizedStringKey("7D LOG") : LocalizedStringKey("24H LOG")).font(.system(size: 8.5, weight: .medium, design: .monospaced)).tracking(0.9).foregroundStyle(Color.white.opacity(0.34))
             HStack(spacing: 1.5) {
                 ForEach(Array(bars.enumerated()), id: \.offset) { _, w in Rectangle().fill(Color.white.opacity(0.28)).frame(width: w, height: 10) }
             }
         }
     }
 
-    private func microLabel(_ text: String, size: CGFloat = 9, color: Color = inkMuted) -> some View {
-        Text(verbatim: text).font(.system(size: size, weight: .semibold, design: .monospaced)).tracking(1.2).foregroundStyle(color)
+    private func microLabel(_ text: LocalizedStringKey, size: CGFloat = 9, color: Color = inkMuted) -> some View {
+        Text(text).font(.system(size: size, weight: .semibold, design: .monospaced)).tracking(1.2).foregroundStyle(color)
     }
 
     private func badge(_ text: String, tint: Color, text fg: Color, fill: Double, stroke: Double) -> some View {
@@ -343,17 +343,19 @@ private struct IOSReceiptAgentOrb: View {
 }
 
 enum IOSReceiptFormatting {
-    private static let missionFmt = make("yyMMdd"), fileFmt = make("yyyy-MM-dd"), shortDayFmt = make("MMM dd"), fullDayFmt = make("MMM dd, yyyy")
+    private static let missionFmt = make("yyMMdd"), fileFmt = make("yyyy-MM-dd")
     private static func make(_ pattern: String) -> DateFormatter {
         let fmt = DateFormatter(); fmt.locale = Locale(identifier: "en_US_POSIX"); fmt.dateFormat = pattern; return fmt
     }
     static func fileStamp(_ date: Date) -> String { fileFmt.string(from: date) }
     static func missionCode(date: Date, period: UsagePeriod) -> String { "ORB-\(missionFmt.string(from: date))·\(period == .days7 ? "7D" : "D1")" }
     static func dateWindowLabel(date: Date, period: UsagePeriod) -> String {
+        let endStr = date.formatted(.dateTime.year().month(.abbreviated).day()).uppercased()
         if period == .days7, let start = Calendar.current.date(byAdding: .day, value: -6, to: date) {
-            return "\(shortDayFmt.string(from: start).uppercased()) – \(fullDayFmt.string(from: date).uppercased()) · 7D"
+            let startStr = start.formatted(.dateTime.month(.abbreviated).day()).uppercased()
+            return String(localized: "\(startStr) – \(endStr) · 7D")
         }
-        return "\(fullDayFmt.string(from: date).uppercased()) · 24H"
+        return String(localized: "\(endStr) · 24H")
     }
 }
 #endif

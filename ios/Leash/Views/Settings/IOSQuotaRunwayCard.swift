@@ -53,7 +53,7 @@ struct IOSQuotaRunwayCard: View {
                     .foregroundStyle(Theme.textPrimary)
                 Spacer(minLength: 4)
                 if summary.hasFiveHour {
-                    Text(verbatim: "5H ≈ \(ForecastFormat.capUsd(summary.fiveHourRemainingUsd))")
+                    Text(verbatim: "\(String(localized: "5H")) ≈ \(ForecastFormat.capUsd(summary.fiveHourRemainingUsd))")
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(Theme.textSecondary)
                 }
