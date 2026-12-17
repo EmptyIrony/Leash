@@ -44,6 +44,10 @@ extension AppModel {
         if sessions.isEmpty { sessions = next } else if next != sessions { withAnimation(Motion.layout) { sessions = next } }
         #endif
         sessionsError = nil
+        // the chat on screen was opened before the list knew its turn had ended (back from the background, a launch):
+        // it was read all the same. A hand-made unread mark stays.
+        if chatInView, openRequest == nil, let sid = visibleSessionId,
+           let row = sessions.first(where: { $0.id == sid }), !row.markedUnread, isUnread(row) { markSeen(sid) }
     }
 
     private static let iso: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()

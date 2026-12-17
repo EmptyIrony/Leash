@@ -689,6 +689,11 @@ class AppModel(
         next = next.map { if (it.id in s.running) it.copy(running = true) else it }
         next = withPendingCounts(next)
         set { copy(sessions = next, sessionsError = null) }
+        // the chat on screen was opened before the list knew its turn had ended (back from the background, a launch): it
+        // was read all the same. A hand-made unread mark stays.
+        val sid = visibleSessionId
+        val row = next.firstOrNull { it.id == sid }
+        if (sceneActive && s.openRequest == null && row != null && !row.markedUnread && isUnread(row)) markSeen(row.id)
     }
 
     /** Keeps [text] as the conversation's draft; blank text removes it. */

@@ -114,7 +114,11 @@ export const scenarios = [
     name: 'read marks',
     steps: [
       ['new session', c => newSession(c)],
-      ['prompt', c => prompt(c, 'hi')],
+      ['prompt', async c => {
+        await prompt(c, 'hi');
+        // the turn's end comes with the bridge's clock, the one bridge/read stamps
+        await c.p.until(m => m.op === 'turn' && m.sessionId === c.vars.sid && m.running === false && m.turnEndedAt > 0);
+      }],
       ['read', async c => {
         const r = await c.call('bridge/read', { sessionId: c.vars.sid });
         if (!(r.result?.seenAt > 0) || r.result.markedUnread !== false) throw new Error('bad read: ' + JSON.stringify(r));

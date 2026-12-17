@@ -393,6 +393,24 @@ class AppModelTest {
         assertTrue(r.settings.value.drafts.isEmpty())
     }
 
+    @Test fun aChatOpenedBeforeTheListKnewItsTurnEndedIsReadOnceTheListArrives() = runTest {
+        val r = Rig(this, InMemorySettingsStore(Settings(host = "h", token = "t")))
+        r.link.on("session/list") { jsonObj("sessions" to listOf(session("a", extra = mapOf("turnEndedAt" to 100_000L, "seenAt" to 200_000L)))) }
+        connect(r)
+        r.model.visibleSessionId = "a"
+        r.model.sceneChanged(true); runCurrent()
+        assertTrue(r.link.callsOf("bridge/read").isEmpty())   // nothing unread yet, as far as this device knows
+        val newer = mapOf("turnEndedAt" to 300_000L, "seenAt" to 200_000L)
+        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("a", extra = newer)), "errors" to jsonObj())); runCurrent()
+        assertEquals(1, r.link.callsOf("bridge/read").size)
+        assertFalse(r.model.isUnread(r.state.sessions.single()))
+        // marked unread by hand on another device: the next push leaves it so
+        val marked = mapOf("turnEndedAt" to 300_000L, "seenAt" to 300_000L, "markedUnread" to true)
+        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("a", extra = marked)), "errors" to jsonObj())); runCurrent()
+        assertEquals(1, r.link.callsOf("bridge/read").size)
+        assertTrue(r.model.isUnread(r.state.sessions.single()))
+    }
+
     // MARK: attach
 
     private fun attachResult(events: List<JsonElement> = emptyList(), reset: Boolean = true, running: Boolean = false, extra: Map<String, Any?> = emptyMap()) = jsonObj(
