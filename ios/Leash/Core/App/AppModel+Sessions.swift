@@ -58,6 +58,8 @@ extension AppModel {
                               lockedBy: j["_leash"]?["lockedBy"]?.string,
                               lastStopReason: j["_leash"]?["stopReason"]?.string,
                               turnEndedAt: j["_leash"]?["turnEndedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) },
+                              seenAt: j["_leash"]?["seenAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) },
+                              markedUnread: j["_leash"]?["markedUnread"]?.bool == true,
                               threadId: j["_leash"]?["thread"]?["id"]?.string,
                               thread: j["_leash"]?["thread"]?["title"]?.string)
     }
@@ -89,22 +91,42 @@ extension AppModel {
         if drafts[sessionId] != next { drafts[sessionId] = next }
     }
 
-    /// A turn the bridge ran here ended after the conversation was last on screen, or it was marked unread.
+    /// A turn the bridge ran here ended after the conversation was last read on any device, or it was marked unread.
+    /// Both times are the bridge's clock.
     func isUnread(_ s: SessionSummary) -> Bool {
-        if markedUnread.contains(s.id) { return true }
-        guard !s.running, let end = s.turnEndedAt, end > unreadSince else { return false }
-        // the Mac's clock stamps the end, the phone's the visit: a few seconds of slack
-        return end.timeIntervalSince(lastSeen[s.id] ?? .distantPast) > 3
+        if s.markedUnread { return true }
+        guard !s.running, let end = s.turnEndedAt else { return false }
+        return end > (s.seenAt ?? .distantPast)
     }
 
-    /// The conversation is on screen (or the user marked it read).
+    /// The conversation is on screen (or the user marked it read): read on every device. Shown at once here; the
+    /// bridge stamps the time and tells the others ({op: "read"}).
     func markSeen(_ sessionId: String) {
-        lastSeen[sessionId] = Date()
-        if markedUnread.contains(sessionId) { markedUnread.remove(sessionId) }
+        guard let i = sessions.firstIndex(where: { $0.id == sessionId }), isUnread(sessions[i]) else { return }
+        var row = sessions[i]
+        row.markedUnread = false
+        if let end = row.turnEndedAt { row.seenAt = max(row.seenAt ?? end, end) }
+        sessions[i] = row
+        sendRead(sessionId, unread: false)
     }
 
     func setUnread(_ sessionId: String, _ unread: Bool) {
-        if unread { markedUnread.insert(sessionId) } else { markSeen(sessionId) }
+        guard unread else { markSeen(sessionId); return }
+        if let i = sessions.firstIndex(where: { $0.id == sessionId }) { sessions[i].markedUnread = true }
+        sendRead(sessionId, unread: true)
+    }
+
+    private func sendRead(_ sessionId: String, unread: Bool) {
+        Task { _ = try? await link.call("bridge/read", ["sessionId": .string(sessionId), "unread": .bool(unread)], timeout: 10) }
+    }
+
+    /// Another device (or this one, echoed) read a conversation or marked it unread.
+    func applyRead(_ m: JSON) {
+        guard let sid = m["sessionId"]?.string, let i = sessions.firstIndex(where: { $0.id == sid }) else { return }
+        var row = sessions[i]
+        row.seenAt = m["seenAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
+        row.markedUnread = m["markedUnread"]?.bool == true
+        if row != sessions[i] { withAnimation(Motion.quick) { sessions[i] = row } }
     }
 
     /// The store for a conversation only if one exists (no side effects).
@@ -251,7 +273,7 @@ extension AppModel {
     func watch(_ s: ChatStore) {
         watchers[s.sessionId, default: 0] += 1
         visibleSessionId = s.sessionId
-        if sceneActive { markSeen(s.sessionId) }   // otherwise when the app comes forward (scenePhaseChanged)
+        if chatInView { markSeen(s.sessionId) }   // otherwise when the app comes forward (scenePhaseChanged)
     }
 
     /// The last view of `s` going away detaches it. A push from the chat to a subagent (or back) disappears one view
@@ -260,7 +282,7 @@ extension AppModel {
         let n = max(0, (watchers[s.sessionId] ?? 1) - 1)
         watchers[s.sessionId] = n
         guard n == 0 else { return }
-        if sceneActive { markSeen(s.sessionId) }   // a turn that ended while it was open was seen
+        if chatInView { markSeen(s.sessionId) }   // a turn that ended while it was open was seen
         Task {
             try? await Task.sleep(for: .milliseconds(600))
             guard (watchers[s.sessionId] ?? 0) == 0 else { return }

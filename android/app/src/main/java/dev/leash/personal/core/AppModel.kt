@@ -50,6 +50,12 @@ data class SessionSummary(
     /** how the bridge's last turn here ended, and when */
     val lastStopReason: String? = null,
     val turnEndedAtMs: Long? = null,
+    /**
+     * When it was last read on any device (the bridge's clock, as [turnEndedAtMs]), and whether it was marked unread by
+     * hand: the bridge keeps both (bridge/read), so the unread dot is the same on every Leash.
+     */
+    val seenAtMs: Long? = null,
+    val markedUnread: Boolean = false,
 ) {
     /** Null for a conversation with no title yet (the UI says "Conversation" and a piece of its id, see [shortId]). */
     val displayTitle: String? get() = title?.takeIf { it.isNotEmpty() }
@@ -135,8 +141,6 @@ data class AppState(
     /** a conversation the root screen should show (consumed there) */
     val openRequest: OpenRequest? = null,
     val drafts: Map<String, String> = emptyMap(),
-    val lastSeen: Map<String, Long> = emptyMap(),
-    val markedUnread: Set<String> = emptySet(),
     val turboConfirmed: Boolean = false,
     val bypassConfirmed: Boolean = false,
     /** keep the connection alive in the background (foreground service with an ongoing notification) while a turn works */
@@ -222,7 +226,6 @@ class AppModel(
         private set
     /** when each running turn began, also for conversations without a store */
     private val turnStarts = mutableMapOf<String, Long>()
-    private var unreadSinceMs = Clock.now()
     /** moves with every list asked for or pushed: only the newest one is applied */
     private var listVersion = 0
     /** How long a removed queued message can be put back; longer with TalkBack on (reaching Undo takes more than a glance). */
@@ -241,16 +244,14 @@ class AppModel(
             // Wait for TailnetController's persisted config before reconfigure() inspects it, otherwise
             // DataStore+Keystore decryption finishing after settings.load() leaves link.route null.
             tailnet?.awaitLoaded()
-            unreadSinceMs = st.unreadSinceMs ?: Clock.now()
             val demo = st.useDemo && demoLink != null
             val configured = demo || (st.host.isNotEmpty() && st.token.isNotEmpty())
             val needsGate = tailnet != null && tailnet.enabled && configured && !demo &&
                 tailnet.state.value.status !is TailnetStatus.Connected
             set { copy(settingsLoaded = true, host = st.host, port = st.port, token = st.token, bridgeName = st.bridgeName, useDemo = demo,
-                drafts = st.drafts, lastSeen = st.lastSeen, markedUnread = st.markedUnread,
+                drafts = st.drafts,
                 turboConfirmed = st.turboConfirmed, bypassConfirmed = st.bypassConfirmed, keepAlive = st.keepAlive, notificationsAsked = st.notificationsAsked,
                 tailnetGateDismissed = !needsGate) }
-            if (st.unreadSinceMs == null) persist()
             select(s.useDemo)
             if (s.isConfigured) reconfigure() else tailnet?.warmUp()
         }
@@ -268,7 +269,7 @@ class AppModel(
         scope.launch {
             persistLock.withLock {
                 val x = s
-                settings.save(Settings(x.host, x.port, x.token, x.bridgeName, x.useDemo, x.drafts, x.lastSeen, x.markedUnread, unreadSinceMs, x.turboConfirmed, x.bypassConfirmed, x.keepAlive, x.notificationsAsked))
+                settings.save(Settings(x.host, x.port, x.token, x.bridgeName, x.useDemo, x.drafts, x.turboConfirmed, x.bypassConfirmed, x.keepAlive, x.notificationsAsked))
             }
         }
     }
@@ -556,6 +557,8 @@ class AppModel(
                 QuotaInfo.parse(m["quota"])?.let { q -> set { copy(quotas = quotas + (id to q), quotaErrors = quotaErrors - id) } }
             }
             "session_created" -> scope.launch { refreshSessions() }
+            // a conversation read or marked unread on any device (bridge/read)
+            "read" -> applyRead(m)
             // the bridge sends its whole list when it changed (a conversation started on the computer, say)
             "sessions" -> {
                 listVersion++   // an answer still on its way is older than this
@@ -590,7 +593,7 @@ class AppModel(
                 if (row.id != sid) row else {
                     var r = row.copy(running = isBusy)
                     // as session/list would say it: the unread dot appears without waiting for the next refresh
-                    if (wasBusy && !isBusy) r = r.copy(turnEndedAtMs = Clock.now(), lastStopReason = m["stopReason"].string)
+                    if (wasBusy && !isBusy) r = r.copy(turnEndedAtMs = m["turnEndedAt"].long ?: Clock.now(), lastStopReason = m["stopReason"].string)
                     r
                 }
             })
@@ -697,24 +700,50 @@ class AppModel(
         }
     }
 
-    /** A turn the bridge ran here ended after the conversation was last on screen, or it was marked unread. */
+    /**
+     * A turn the bridge ran here ended after the conversation was last read on any device, or it was marked unread. Both
+     * times are the bridge's clock.
+     */
     fun isUnread(row: SessionSummary): Boolean {
-        if (row.id in s.markedUnread) return true
+        if (row.markedUnread) return true
         val end = row.turnEndedAtMs
-        if (row.running || end == null || end <= unreadSinceMs) return false
-        // the bridge's clock stamps the end, the phone's the visit: a few seconds of slack
-        return end - (s.lastSeen[row.id] ?: Long.MIN_VALUE / 2) > 3_000
+        if (row.running || end == null) return false
+        return end > (row.seenAtMs ?: Long.MIN_VALUE)
     }
 
-    /** The conversation is on screen (or the user marked it read). */
+    /**
+     * The conversation is on screen (or the user marked it read): read on every device. Shown at once here; the bridge
+     * stamps the time and tells the others ({op: "read"}).
+     */
     fun markSeen(sessionId: String) {
-        set { copy(lastSeen = lastSeen + (sessionId to Clock.now()), markedUnread = markedUnread - sessionId) }
         hooks.conversationSeen(sessionId)
-        persist()
+        val row = s.sessions.firstOrNull { it.id == sessionId } ?: return
+        if (!isUnread(row)) return
+        set {
+            copy(sessions = sessions.map { r ->
+                if (r.id != sessionId) r
+                else r.copy(markedUnread = false, seenAtMs = r.turnEndedAtMs?.let { maxOf(it, r.seenAtMs ?: it) } ?: r.seenAtMs)
+            })
+        }
+        sendRead(sessionId, false)
     }
 
     fun setUnread(sessionId: String, unread: Boolean) {
-        if (unread) { set { copy(markedUnread = markedUnread + sessionId) }; persist() } else markSeen(sessionId)
+        if (!unread) return markSeen(sessionId)
+        set { copy(sessions = sessions.map { if (it.id == sessionId) it.copy(markedUnread = true) else it }) }
+        sendRead(sessionId, true)
+    }
+
+    private fun sendRead(sessionId: String, unread: Boolean) {
+        scope.launch { runCatching { link.call("bridge/read", jsonObj("sessionId" to sessionId, "unread" to unread), 10_000) } }
+    }
+
+    /** Another device (or this one, echoed) read a conversation or marked it unread. */
+    private fun applyRead(m: JsonElement) {
+        val sid = m["sessionId"].string ?: return
+        val seen = m["seenAt"].long
+        val marked = m["markedUnread"].bool == true
+        set { copy(sessions = sessions.map { if (it.id == sid) it.copy(seenAtMs = seen, markedUnread = marked) else it }) }
     }
 
     /** The store for a conversation only if one exists (no side effects). */
@@ -1342,6 +1371,8 @@ class AppModel(
                 lockedBy = l["lockedBy"].string,
                 lastStopReason = l["stopReason"].string,
                 turnEndedAtMs = l["turnEndedAt"].long,
+                seenAtMs = l["seenAt"].long,
+                markedUnread = l["markedUnread"].bool == true,
             )
         }
     }

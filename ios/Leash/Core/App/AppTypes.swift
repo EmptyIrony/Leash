@@ -34,6 +34,10 @@ struct SessionSummary: Identifiable, Hashable {
     /// how the bridge's last turn here ended, and when (newer bridges; the Live Activity fills in a turn it missed)
     var lastStopReason: String? = nil
     var turnEndedAt: Date? = nil
+    /// When it was last read on any device (the bridge's clock, as turnEndedAt), and whether it was marked unread by
+    /// hand: the bridge keeps both (bridge/read), so the unread dot is the same on the phone and the Mac.
+    var seenAt: Date? = nil
+    var markedUnread: Bool = false
     /// The Team thread it belongs to (its id and title), when it is one agent's conversation in a thread.
     var threadId: String? = nil
     var thread: String? = nil

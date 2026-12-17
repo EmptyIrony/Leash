@@ -48,6 +48,7 @@ extension AppModel {
         let prev = lastScenePhase
         lastScenePhase = phase
         sceneActive = phase == .active
+        chatInView = sceneActive
         link.visible = phase != .background
         switch phase {
         case .active:

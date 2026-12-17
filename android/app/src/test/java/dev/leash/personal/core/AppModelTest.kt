@@ -98,8 +98,6 @@ class AppModelTest {
         assertEquals("bridge.ts.net", r.state.host)
         assertEquals(listOf(Triple("bridge.ts.net", 8787, "tok")), r.link.configured)
         assertEquals(1, r.link.connects)
-        // a first launch stamps the unread baseline
-        assertNotNull(r.settings.value.unreadSinceMs)
     }
 
     @Test fun startUnpairedDoesNotConnectAndSaysSo() = runTest {
@@ -190,7 +188,7 @@ class AppModelTest {
         assertEquals(listOf("agy", "claude"), s.agents.map { it.id })
         assertEquals("Antigravity CLI", s.agents[0].name)
         assertTrue(s.agents[0].imageInput && s.agents[0].turbo)
-        assertTrue(s.steers("claude") && s.asksSideQuestions("claude") && s.hasCliList("claude"))
+        assertTrue(s.steers("claude") && s.asksSideQuestions("claude"))
         assertEquals(0.4, s.quotas["agy"]!!.pools[0].buckets[0].fraction!!, 0.0)
         assertTrue(s.agentReady)
         assertEquals(listOf("b", "a", "c"), s.sessions.map { it.id })   // newest first
@@ -362,20 +360,33 @@ class AppModelTest {
         assertTrue(r.state.isReady("agy"))
     }
 
-    @Test fun unreadFollowsTurnEndsAndVisits() = runTest {
-        val r = Rig(this, InMemorySettingsStore(Settings(host = "h", token = "t", unreadSinceMs = 500_000)))
-        r.link.on("session/list") { jsonObj("sessions" to listOf(session("a", extra = mapOf("turnEndedAt" to 900_000L)), session("b", extra = mapOf("turnEndedAt" to 100_000L)))) }
+    @Test fun unreadFollowsTheBridgesReadMarksOnEveryDevice() = runTest {
+        val r = Rig(this, InMemorySettingsStore(Settings(host = "h", token = "t")))
+        r.link.on("session/list") { jsonObj("sessions" to listOf(
+            session("a", extra = mapOf("turnEndedAt" to 900_000L, "seenAt" to 800_000L)),
+            session("b", extra = mapOf("turnEndedAt" to 100_000L, "seenAt" to 200_000L)))) }
         connect(r)
-        val a = r.state.sessions.first { it.id == "a" }
-        val b = r.state.sessions.first { it.id == "b" }
-        assertTrue(r.model.isUnread(a))
-        assertFalse(r.model.isUnread(b))   // ended before the first launch
-        r.model.markSeen("a")
-        assertFalse(r.model.isUnread(a))
-        r.model.setUnread("b", true)
-        assertTrue(r.model.isUnread(b))
-        runCurrent()
-        assertEquals(setOf("b"), r.settings.value.markedUnread)
+        fun row(id: String) = r.state.sessions.first { it.id == id }
+        assertTrue(r.model.isUnread(row("a")))
+        assertFalse(r.model.isUnread(row("b")))   // read (on some device) after its turn ended
+        r.model.markSeen("a"); runCurrent()
+        assertFalse(r.model.isUnread(row("a")))
+        assertEquals(listOf("a" to false), r.link.callsOf("bridge/read").map { it["sessionId"].string to it["unread"].bool })
+        r.model.markSeen("a"); runCurrent()
+        assertEquals(1, r.link.callsOf("bridge/read").size)   // already read: nothing to tell the others
+        r.model.setUnread("b", true); runCurrent()
+        assertTrue(r.model.isUnread(row("b")))
+        assertEquals("b" to true, r.link.callsOf("bridge/read").last().let { it["sessionId"].string to it["unread"].bool })
+        // what another device did reaches this one
+        r.link.emit(jsonObj("op" to "read", "sessionId" to "b", "seenAt" to 950_000L, "markedUnread" to false))
+        assertFalse(r.model.isUnread(row("b")))
+        r.link.emit(jsonObj("op" to "read", "sessionId" to "a", "seenAt" to 950_000L, "markedUnread" to true))
+        assertTrue(r.model.isUnread(row("a")))
+        // a turn's end is stamped with the bridge's clock, the one read marks use
+        r.link.emit(jsonObj("op" to "turn", "sessionId" to "b", "running" to true))
+        r.link.emit(jsonObj("op" to "turn", "sessionId" to "b", "running" to false, "stopReason" to "end_turn", "turnEndedAt" to 990_000L))
+        assertEquals(990_000L, row("b").turnEndedAtMs)
+        assertTrue(r.model.isUnread(row("b")))
         r.model.setDraft("hello", "a"); runCurrent()
         assertEquals("hello", r.settings.value.drafts["a"])
         r.model.setDraft("  ", "a"); runCurrent()

@@ -111,6 +111,25 @@ export const scenarios = [
     ],
   },
   {
+    name: 'read marks',
+    steps: [
+      ['new session', c => newSession(c)],
+      ['prompt', c => prompt(c, 'hi')],
+      ['read', async c => {
+        const r = await c.call('bridge/read', { sessionId: c.vars.sid });
+        if (!(r.result?.seenAt > 0) || r.result.markedUnread !== false) throw new Error('bad read: ' + JSON.stringify(r));
+        await c.p.until(m => m.op === 'read' && m.sessionId === c.vars.sid);
+      }],
+      ['mark unread', c => c.call('bridge/read', { sessionId: c.vars.sid, unread: true })],
+      ['list', async c => {
+        const r = await c.call('session/list', {});
+        const l = r.result?.sessions?.find(s => s.sessionId === c.vars.sid)?._leash;
+        if (!(l?.seenAt > 0) || l.markedUnread !== true || !(l.turnEndedAt > 0)) throw new Error('list lacks the read marks: ' + JSON.stringify(l));
+      }],
+      ['no session', c => c.call('bridge/read', {})],
+    ],
+  },
+  {
     name: 'load old session',
     steps: [
       ['list', c => c.call('session/list', { cwd: '/tmp/proj' })],

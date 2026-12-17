@@ -9,6 +9,7 @@ use crate::rt::{self, TimerId};
 use crate::server::Front;
 use crate::team::{Team, TeamOptions, NOTE_TIMEOUT_MS};
 use crate::usage::UsageStore;
+use reads::Reads;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -23,6 +24,8 @@ pub struct RouterOptions {
     pub hubs: Vec<Hub>,
     pub log: LogFn,
     pub team_file: Option<String>,
+    /// where who-read-what is kept (reads.rs); None: only in memory
+    pub read_file: Option<String>,
     pub usage: Option<UsageStore>,
     pub note_timeout_ms: u64,
     pub session_sync_ms: u64,
@@ -31,7 +34,7 @@ pub struct RouterOptions {
 
 impl RouterOptions {
     pub fn new(hubs: Vec<Hub>) -> Self {
-        RouterOptions { hubs, log: Arc::new(|_| {}), team_file: None, usage: None, note_timeout_ms: NOTE_TIMEOUT_MS, session_sync_ms: SESSION_SYNC_MS, session_sync_soon_ms: SESSION_SYNC_SOON_MS }
+        RouterOptions { hubs, log: Arc::new(|_| {}), team_file: None, read_file: None, usage: None, note_timeout_ms: NOTE_TIMEOUT_MS, session_sync_ms: SESSION_SYNC_MS, session_sync_soon_ms: SESSION_SYNC_SOON_MS }
     }
 }
 
@@ -55,6 +58,8 @@ pub struct RouterCore {
     pub log: LogFn,
     pub team: Team,
     pub usage: UsageStore,
+    /// read state shared by every client (unread dots)
+    pub reads: Reads,
     soon_ms: u64,
     sync: Mutex<Sync>,
     timers: Mutex<Vec<TimerId>>,
@@ -76,7 +81,7 @@ impl Router {
         let usage = o.usage.or_else(|| o.hubs.iter().find_map(|h| h.usage.clone())).unwrap_or_else(UsageStore::memory);
         let r = Router(Arc::new(RouterCore {
             hubs: o.hubs.iter().map(|h| (h.id.clone(), h.clone())).collect(), order: o.hubs.iter().map(|h| h.id.clone()).collect(),
-            clients, owner: Mutex::new(HashMap::new()), log: o.log, team, usage, soon_ms: o.session_sync_soon_ms, sync: Mutex::new(Sync::default()),
+            clients, owner: Mutex::new(HashMap::new()), log: o.log, team, usage, reads: Reads::new(o.read_file), soon_ms: o.session_sync_soon_ms, sync: Mutex::new(Sync::default()),
             timers: Mutex::new(Vec::new()),
         }));
         // the session list, pushed ({op: 'sessions'}) when it changed: every session_sync_ms, and soon after something here
@@ -199,6 +204,15 @@ impl Router {
             return Ok(res);
         }
         if method.starts_with("team/") { return self.team.handle(method, &params); }
+        // a conversation read (on screen, or marked read) or marked unread on one device: the others follow at once
+        if method == "bridge/read" {
+            let sid = params.get("sessionId").str_or_empty();
+            if sid.is_empty() { return Err(RpcError::new(-32602, "sessionId required")); }
+            let r = self.reads.set(sid, params.get("unread").truthy());
+            let msg = Reads::op(sid, r);
+            self.broadcast(&msg);
+            return Ok(msg);
+        }
         let agent = params.get("agent").clone();
         let mut rest = if params.is_object() { params.clone() } else { Value::object() };
         rest.remove("agent");
@@ -218,7 +232,7 @@ impl Router {
         if method == "session/list" {
             for s in r.get("sessions").items() { owner.insert(s.get("sessionId").to_js_string(), hub.id.clone()); }
             drop(owner);
-            if let Some(list) = r.get_mut("sessions") { self.team.mark(list); }
+            if let Some(list) = r.get_mut("sessions") { self.team.mark(list); self.reads.mark(list); }
             return Ok(r);
         }
         if (method == "bridge/attach" || method == "session/load") && rest.get("sessionId").truthy() { owner.insert(rest.get("sessionId").to_js_string(), hub.id.clone()); }
@@ -259,6 +273,7 @@ impl Router {
         sessions.sort_by(|a, b| at(b).cmp(&at(a)));
         let mut list = Value::Array(sessions);
         self.team.mark(&mut list);
+        self.reads.mark(&mut list);
         obj! { "sessions" => list, "nextCursor" => Value::Null, "_leash" => obj! { "errors" => errors } }
     }
 
@@ -312,6 +327,8 @@ impl Front for Router {
         m
     }
 }
+
+pub mod reads;
 
 #[cfg(test)]
 mod tests;

@@ -120,10 +120,13 @@ extension AppModel {
                 var row = sessions[i]
                 row.running = isBusy
                 // as session/list would say it: the unread dot appears without waiting for the next refresh
-                if wasBusy && !isBusy { row.turnEndedAt = Date(); row.lastStopReason = m["stopReason"]?.string }
+                if wasBusy && !isBusy {
+                    row.turnEndedAt = m["turnEndedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
+                    row.lastStopReason = m["stopReason"]?.string
+                }
                 if row != sessions[i] { withAnimation(Motion.layout) { sessions[i] = row } }
             }
-            if wasBusy && !isBusy && sceneActive && visibleSessionId == sid { markSeen(sid) }
+            if wasBusy && !isBusy && chatInView && visibleSessionId == sid { markSeen(sid) }
         case "session_info":
             guard let sid = m["sessionId"]?.string else { return }
             if let i = sessions.firstIndex(where: { $0.id == sid }), let t = m["title"]?.string, sessions[i].title != t {
@@ -131,6 +134,8 @@ extension AppModel {
             }
             if let s = stores[sid], let t = m["title"]?.string { s.title = t }
             if running.contains(sid) { syncKeepRunning() }
+        case "read":
+            applyRead(m)
         case "desk":
             deskAttended = m["attended"]?.bool == true
         case "team":

@@ -39,6 +39,8 @@ impl Hub {
             "op" => "turn", "sessionId" => sid, "running" => s.running, "subagents" => subagents,
             "stopReason" => if busy { Value::Null } else { s.last_stop_reason.clone().into() },
             "startedAt" => if busy && s.turn_start > 0 { Value::from(s.turn_start) } else { Value::Null },
+            // the bridge's clock, as session/list's turnEndedAt and the read marks (bridge/read) are
+            "turnEndedAt" => if busy { Value::Null } else { s.turn_ended_at.into() },
         };
         if let Some(m) = extra.as_object() { msg.obj_mut().extend(m); }
         let v = s.view();

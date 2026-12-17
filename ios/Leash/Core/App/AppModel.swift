@@ -26,12 +26,6 @@ final class AppModel {
     /// What was typed but not sent in each conversation, by session id, kept across launches (ChatView saves it when
     /// the chat goes away or the app leaves the foreground); the list shows it under the title.
     var drafts: [String: String] = [:] { didSet { if persistSettings { UserDefaults.standard.set(drafts, forKey: "drafts") } } }
-    /// When each conversation was last on screen, and the ones marked unread by hand (both persisted): a turn that
-    /// ended after the visit gets the list's unread dot.
-    var lastSeen: [String: Date] = [:] { didSet { if persistSettings { UserDefaults.standard.set(lastSeen, forKey: "lastSeen") } } }
-    var markedUnread: Set<String> = [] { didSet { if persistSettings { UserDefaults.standard.set(Array(markedUnread), forKey: "markedUnread") } } }
-    /// Turns that ended before the first launch with unread dots don't count (no old conversation starts out unread).
-    @ObservationIgnored var unreadSince = Date()
 
     // live state
     var connection: BridgeConnection.State = .idle
@@ -77,6 +71,9 @@ final class AppModel {
     var openRequest: OpenRequest?
     /// the app's scene is in the foreground (false while launched in the background for a notification action)
     @ObservationIgnored var sceneActive = false
+    /// The chat on screen counts as read (on every device, bridge/read): the app is in front and, on a Mac, someone
+    /// is at it (a locked Mac with Leash in front must not clear the phone's unread dots).
+    @ObservationIgnored var chatInView = false
     /// previous scene phase, used to detect `.active -> .inactive` transitions when leaving foreground
     @ObservationIgnored var lastScenePhase: ScenePhase?
     /// A Mac someone is at (unlocked) runs Leash and takes the alerts; the bridge says so (`desk` in ready, {op: "desk"}).
@@ -184,10 +181,7 @@ final class AppModel {
             token = Keychain.get("token") ?? ""
             macName = d.string(forKey: "macName") ?? ""
             drafts = d.dictionary(forKey: "drafts") as? [String: String] ?? [:]
-            lastSeen = d.dictionary(forKey: "lastSeen") as? [String: Date] ?? [:]
-            markedUnread = Set(d.stringArray(forKey: "markedUnread") ?? [])
             phoneUseSessions = Set(d.stringArray(forKey: "phoneUseSessions") ?? [])
-            if let since = d.object(forKey: "unreadSince") as? Date { unreadSince = since } else { d.set(unreadSince, forKey: "unreadSince") }
         }
         link.onState = { [weak self] s in
             guard let self else { return }

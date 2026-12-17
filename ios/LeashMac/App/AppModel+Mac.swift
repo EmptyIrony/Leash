@@ -14,16 +14,18 @@ extension AppModel {
         // someone is at it (unlocked); locked with Leash in front, it must not keep the phone quiet.
         let away = DeskPresence.shared.reasonAway
         let present = away == nil
+        let couldSee = chatInView
+        chatInView = active && present
         link.visible = active && present
         // Someone is at this Mac and it can show alerts (or the chat is in front): the phone's own Leash holds back.
         link.desk = present && (active || notifier.canAlert)
         link.deskWhy = away ?? (active || notifier.canAlert ? nil : "notifications off")
+        // back to the chat a turn finished in (the app forward again, or someone back at the Mac): that counts as
+        // opening it (a notification click that brought the app forward to another conversation hasn't shown this one)
+        if chatInView, !couldSee, let sid = visibleSessionId, openRequest == nil { markSeen(sid) }
         guard active, !wasActive else { return }
         foreground()
         notifier.refresh()
-        // back to the chat a turn finished in: that counts as opening it (a notification click that brought the app
-        // forward to another conversation hasn't shown this one)
-        if let sid = visibleSessionId, openRequest == nil { markSeen(sid) }
     }
 
     /// Nothing tells an app that its last window closed, and a lock may go unannounced: look every few seconds too.

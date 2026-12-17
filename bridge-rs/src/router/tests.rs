@@ -170,3 +170,38 @@ fn the_desk_is_told_when_a_mac_comes_and_goes() {
     assert_eq!(phone.wait_op("desk", |m| m.get("attended") == &Value::Bool(false)).get("op").as_str(), Some("desk"));
     r.stop();
 }
+
+#[test]
+fn reading_a_conversation_on_one_device_reads_it_on_the_others() {
+    let file = std::env::temp_dir().join(format!("leash-reads-{}.json", crate::crypto::random_hex(6))).to_string_lossy().into_owned();
+    let hubs = [hub("agy", &[], None)];
+    for h in &hubs { h.start_agent(); }
+    let r = Router::new(RouterOptions { session_sync_ms: 0, session_sync_soon_ms: 0, read_file: Some(file.clone()), ..RouterOptions::new(hubs.to_vec()) }).unwrap();
+    let (phone, mac) = (Phone::new(1), Phone::new(2));
+    r.add_client(&phone.client);
+    r.add_client(&mac.client);
+    let sid = r.call(None, "session/list", Value::object()).unwrap().get("sessions").items()[0].get("sessionId").to_js_string();
+    let row = |r: &Router| r.call(None, "session/list", Value::object()).unwrap().get("sessions").items().iter().find(|s| s.get("sessionId").as_str() == Some(sid.as_str())).unwrap().get("_leash").clone();
+    assert!(row(&r).get("seenAt").is_null(), "never read");
+    assert_eq!(row(&r).get("markedUnread"), &Value::Bool(false));
+
+    let before = rt::now_ms();
+    r.call(Some(&phone.client), "bridge/read", obj! { "sessionId" => sid.as_str(), "agent" => "agy" }).unwrap();
+    let got = mac.wait_op("read", |m| m.get("sessionId").as_str() == Some(sid.as_str()));
+    assert!(got.get("seenAt").as_u64().unwrap() >= before, "stamped with the bridge's clock");
+    assert_eq!(got.get("markedUnread"), &Value::Bool(false));
+    assert_eq!(row(&r).get("seenAt"), got.get("seenAt"), "the list carries it to a client that connects later");
+
+    r.call(Some(&mac.client), "bridge/read", obj! { "sessionId" => sid.as_str(), "unread" => true }).unwrap();
+    phone.wait_op("read", |m| m.get("markedUnread") == &Value::Bool(true));
+    assert_eq!(row(&r).get("markedUnread"), &Value::Bool(true));
+    assert_eq!(row(&r).get("seenAt"), got.get("seenAt"), "marking unread keeps when it was read");
+    assert!(r.call(None, "bridge/read", Value::object()).is_err(), "needs a sessionId");
+    r.stop();
+
+    // kept across a restart
+    let again = reads::Reads::new(Some(file.clone()));
+    assert!(again.get(&sid).unread);
+    assert_eq!(Value::from(again.get(&sid).seen_at), *got.get("seenAt"));
+    let _ = std::fs::remove_file(&file);
+}

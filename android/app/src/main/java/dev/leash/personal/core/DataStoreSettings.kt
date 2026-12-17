@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -22,9 +21,6 @@ class DataStoreSettings(private val context: Context) : SettingsStore {
         val bridgeName = stringPreferencesKey("bridgeName")
         val useDemo = booleanPreferencesKey("useDemo")
         val drafts = stringPreferencesKey("drafts")
-        val lastSeen = stringPreferencesKey("lastSeen")
-        val markedUnread = stringPreferencesKey("markedUnread")
-        val unreadSince = longPreferencesKey("unreadSince")
         val turboConfirmed = booleanPreferencesKey("turboConfirmed")
         val bypassConfirmed = booleanPreferencesKey("bypassConfirmed")
         val keepAlive = booleanPreferencesKey("keepAlive")
@@ -40,9 +36,6 @@ class DataStoreSettings(private val context: Context) : SettingsStore {
             bridgeName = p[K.bridgeName] ?: "",
             useDemo = p[K.useDemo] ?: false,
             drafts = decode(p[K.drafts]).obj?.mapNotNull { (k, v) -> v.string?.let { k to it } }?.toMap() ?: emptyMap(),
-            lastSeen = decode(p[K.lastSeen]).obj?.mapNotNull { (k, v) -> v.long?.let { k to it } }?.toMap() ?: emptyMap(),
-            markedUnread = decode(p[K.markedUnread]).array?.mapNotNull { it.string }?.toSet() ?: emptySet(),
-            unreadSinceMs = p[K.unreadSince],
             turboConfirmed = p[K.turboConfirmed] ?: false,
             bypassConfirmed = p[K.bypassConfirmed] ?: false,
             keepAlive = p[K.keepAlive] ?: true,
@@ -58,9 +51,6 @@ class DataStoreSettings(private val context: Context) : SettingsStore {
             p[K.bridgeName] = settings.bridgeName
             p[K.useDemo] = settings.useDemo
             p[K.drafts] = j(settings.drafts).encoded()
-            p[K.lastSeen] = j(settings.lastSeen).encoded()
-            p[K.markedUnread] = j(settings.markedUnread.toList()).encoded()
-            settings.unreadSinceMs?.let { p[K.unreadSince] = it }
             p[K.turboConfirmed] = settings.turboConfirmed
             p[K.bypassConfirmed] = settings.bypassConfirmed
             p[K.keepAlive] = settings.keepAlive

@@ -213,7 +213,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     let shared = Shared { phone: crate::phone::PhoneUse::factory(jev.clone(), Some(fetch.clone())), d, cfg: cfg.clone(), log_once, host: host.clone(), fetch: fetch.clone(), usage: usage.clone() };
     let hubs: Vec<Hub> = plan.agents.iter().map(|p| make_hub(p, &shared)).collect();
 
-    let router = match Router::new(RouterOptions { log: log_fn(), team_file: Some(platform::join(Platform::current(), &[&dir, "team.json"])), usage: Some(usage), ..RouterOptions::new(hubs.clone()) }) {
+    let router = match Router::new(RouterOptions { log: log_fn(), team_file: Some(platform::join(Platform::current(), &[&dir, "team.json"])), read_file: Some(platform::join(Platform::current(), &[&dir, "reads.json"])), usage: Some(usage), ..RouterOptions::new(hubs.clone()) }) {
         Ok(r) => r, Err(e) => { err(e); return 1; }
     };
     team_ext.set_team(&router.team);
