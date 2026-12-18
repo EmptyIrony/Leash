@@ -37,7 +37,7 @@ use crate::acp::{RpcError, RpcResult};
 use crate::client::{ClientRef, Clients};
 use crate::json::Value;
 use crate::platform::{self, Env};
-use crate::protocol::{self, QuotaInfo, QuotaPush};
+use crate::protocol::{self, AgentProblem, AgentProblemKind, AgentState, AgentSummary, BridgeHost, BridgeInfo, QuotaInfo, QuotaPush, UndoMode};
 use crate::rt::{self, Cancel, TimerId};
 use state::*;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -160,7 +160,8 @@ pub struct HubOptions {
     pub turbo: Option<bool>,
     pub btw: Option<bool>,
     pub cleanup_fork: Option<CleanupForkFn>,
-    pub unavailable: Option<String>,
+    /// Not installed: what would fix it (AgentProblem.install).
+    pub unavailable: Option<Vec<crate::protocol::AgentInstall>>,
     pub recheck: Option<RecheckFn>,
     pub state_dir: Option<String>,
     pub extensions: Option<Arc<dyn ExtensionsApi>>,
@@ -300,7 +301,6 @@ impl Core {
     }
 
     pub fn quota(&self) -> Option<Arc<AgentQuota>> { self.quota.lock().unwrap().clone() }
-    fn quota_latest(&self) -> Value { self.quota().and_then(|q| q.latest()).map(|q| protocol::to_value(&q)).unwrap_or(Value::Null) }
 
     pub fn phone_use(st: &State) -> bool { st.agent_info.at(&["agentCapabilities", "mcpCapabilities", "acp"]).truthy() }
     pub fn protocol_steers(st: &State) -> bool { st.agent_info.at(&["_meta", "steering", "supported"]).truthy() && !st.steering_broken }
@@ -329,11 +329,11 @@ impl Core {
         None
     }
     /// Undo mode supported by this agent ("rewind" for native in-place rewind, "fork" for per-turn fork, None otherwise).
-    pub fn undo_capability(st: &State) -> Option<&'static str> {
+    pub fn undo_capability(st: &State) -> Option<UndoMode> {
         if Self::rewind_method(st).is_some() {
-            Some("rewind")
+            Some(UndoMode::Rewind)
         } else if Self::can_fork_btw(st) {
-            Some("fork")
+            Some(UndoMode::Fork)
         } else {
             None
         }
@@ -442,7 +442,7 @@ impl Hub {
                 subagent_status: o.subagent_status, synth_subagent_grace_ms: o.synth_subagent_grace_ms,
                 extensions: o.extensions.filter(|e| e.size() > 0), phone, usage: o.usage, update_agent: o.update_agent, quota: Mutex::new(None), clients, log_fn,
                 st: Mutex::new(State {
-                    agent: None, agent_gen: 0, agent_state: "down", agent_info: Value::Null, agent_error: Value::Null, agent_command: o.agent_command,
+                    agent: None, agent_gen: 0, agent_state: "down", agent_info: Value::Null, agent_error: None, agent_command: o.agent_command,
                     agent_args: o.agent_args, agent_env: o.agent_env, unavailable: o.unavailable, restart_delay: 1000, restart_timer: None,
                     stopping: false, steering_broken: false, native_subagents: false, stderr_tail: VecDeque::new(), sessions: OMap::default(),
                     pending: OMap::default(), next_key: 1, known_cwds: OMap::default(), children: OMap::default(),
@@ -500,9 +500,7 @@ impl Hub {
     /// Standalone use (tests / single agent): own client registry + 'ready'. With a Router, use attach_client.
     pub fn add_client(&self, c: &ClientRef) {
         self.clients.add(c);
-        let mut ready = obj! { "op" => "ready" };
-        if let Some(m) = self.info().as_object() { ready.obj_mut().extend(m); }
-        c.send(ready);
+        c.send(ready_msg(&self.info(), self.pending_msgs()));
     }
 
     pub fn attach_client(&self, c: &ClientRef) { self.clients.add(c); }
@@ -519,30 +517,38 @@ impl Hub {
     pub fn agent_state(&self) -> &'static str { self.lock().agent_state }
     pub fn is_unavailable(&self) -> bool { self.lock().unavailable.is_some() }
 
-    pub fn agent_summary(&self) -> Value {
-        let st = self.lock();
-        let mut out = obj! {
-            "id" => self.id.as_str(), "label" => self.label.as_str(), "state" => st.agent_state, "error" => st.agent_error.clone(),
-            "info" => st.agent_info.clone(), "home" => self.home.as_str(), "steering" => self.steers(&st), "turbo" => self.turbo,
-            "btw" => self.side_questions(&st), "phoneUse" => Core::phone_use(&st), "undo" => Core::undo_capability(&st),
-            "fork" => Core::can_fork_btw(&st), "canUpdate" => self.update_agent.is_some(),
-            "update" => st.agent_update.as_ref().map(AgentUpdateState::to_value).unwrap_or(Value::Null),
-            "quota" => self.quota_latest(),
-        };
-        if let Some(orch) = st.orchestrator { out.set("orchestrator", orch); }
-        out
+    pub fn agent_summary(&self) -> AgentSummary { let st = self.lock(); self.summary_of(&st) }
+
+    /// What the apps know of this agent (`ready`'s agents, bridge/agents, the `agent` push).
+    pub(crate) fn summary_of(&self, st: &State) -> AgentSummary {
+        let info = st.agent_info.get("agentInfo");
+        let name = [info.get("title"), info.get("name")].into_iter().find_map(|v| v.as_str().filter(|s| !s.is_empty()).map(String::from));
+        AgentSummary {
+            id: self.id.clone(), label: self.label.clone(), state: wire_state(st.agent_state), error: st.agent_error.clone(),
+            name, image_input: Core::caps(st).at(&["promptCapabilities", "image"]).truthy(), home: self.home.clone(),
+            steering: self.steers(st), turbo: self.turbo, btw: self.side_questions(st), phone_use: Core::phone_use(st),
+            undo: Core::undo_capability(st), fork: Core::can_fork_btw(st), can_update: self.update_agent.is_some(),
+            update: st.agent_update.clone(), quota: self.quota().and_then(|q| q.latest()), orchestrator: st.orchestrator,
+        }
     }
 
-    pub fn info(&self) -> Value {
-        let st = self.lock();
-        let running: Vec<Value> = st.sessions.values().filter(|s| busy(&st, s)).map(|s| Value::from(s.session_id.as_str())).collect();
-        obj! {
-            "bridge" => obj! { "version" => BRIDGE_VERSION, "protocol" => BRIDGE_PROTOCOL, "hostname" => platform::hostname(), "home" => self.home.as_str(), "platform" => platform::Platform::node_name() },
-            "agent" => obj! { "state" => st.agent_state, "error" => st.agent_error.clone(), "info" => st.agent_info.clone() },
-            "pending" => Value::Array(st.pending.values().map(|p| self.pending_msg(p)).collect()),
-            "running" => running,
-            "quota" => self.quota_latest(),
+    /// Where this bridge runs; a Router says what else it offers.
+    pub fn bridge_host(&self) -> BridgeHost {
+        BridgeHost {
+            version: BRIDGE_VERSION.into(), protocol_version: BRIDGE_PROTOCOL.into(), hostname: platform::hostname(), home: self.home.clone(),
+            platform: platform::Platform::node_name().into(), multi_agent: false, team: false, usage: false,
         }
+    }
+
+    /// Conversations with a turn in flight, or subagents still working.
+    pub fn running_ids(&self) -> Vec<String> {
+        let st = self.lock();
+        st.sessions.values().filter(|s| busy(&st, s)).map(|s| s.session_id.clone()).collect()
+    }
+
+    /// Standalone use (tests / one agent, no Router): just this agent, no Team.
+    pub fn info(&self) -> BridgeInfo {
+        BridgeInfo { bridge: self.bridge_host(), agents: vec![self.agent_summary()], running: self.running_ids(), team: None, desk: false }
     }
 
     /// The phone's form of a waiting permission / elicitation request.
@@ -566,7 +572,7 @@ impl Hub {
 
     pub fn stderr_tail(&self) -> Vec<String> { self.lock().stderr_tail.iter().cloned().collect() }
 
-    pub fn agent_error(&self) -> Value { self.lock().agent_error.clone() }
+    pub fn agent_error(&self) -> Option<AgentProblem> { self.lock().agent_error.clone() }
     /// A prompt is in flight in one of its conversations (the Team board's "working").
     pub fn any_running(&self) -> bool { self.lock().sessions.values().any(|s| s.running) }
     /// The client no longer keeps the conversation open (the Team's stand-in client: idle closing must close it).
@@ -574,6 +580,33 @@ impl Hub {
         if let Some(s) = self.lock().sessions.get_mut(sid) { s.unsubscribe(c); }
         c.subs.lock().unwrap().remove(sid);
     }
+}
+
+/// The hub's agent state on the wire.
+pub(crate) fn wire_state(s: &str) -> AgentState {
+    match s { "ready" => AgentState::Ready, "starting" => AgentState::Starting, _ => AgentState::Down }
+}
+
+/// An agent problem in the bridge's own log and RPC errors (the apps word it themselves).
+pub fn problem_text(p: &AgentProblem) -> String {
+    let what = match p.kind {
+        AgentProblemKind::NotInstalled => "not installed".to_string(),
+        AgentProblemKind::StartFailed => "did not start".to_string(),
+        AgentProblemKind::Exited => format!(
+            "exited (code {}{})",
+            p.code.map(|c| c.to_string()).unwrap_or_else(|| "null".into()),
+            p.signal.as_ref().map(|s| format!(", {}", s)).unwrap_or_default()
+        ),
+    };
+    let install = p.install.as_deref().filter(|i| !i.is_empty()).map(|i| crate::agents::install_hint(i, None));
+    match p.detail.as_ref().or(install.as_ref()) { Some(d) => format!("{}: {}", what, d), None => what }
+}
+
+/// The `ready` push: the bridge's info plus the requests still waiting (`request` pushes, read by hand on the apps).
+pub fn ready_msg(info: &BridgeInfo, pending: Vec<Value>) -> Value {
+    let mut m = protocol::push("ready", info);
+    m.set("pending", Value::Array(pending));
+    m
 }
 
 /// Subagents of `s` still working. Only ones heard live count: a load's replay can end on a stale "running".

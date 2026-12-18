@@ -1,0 +1,9 @@
+{
+  "agentId": "codex",
+  "update": {
+    "state": "failed",
+    "failure": "commandFailed",
+    "detail": "npm ERR! code EACCES",
+    "at": 1797299500000
+  }
+}

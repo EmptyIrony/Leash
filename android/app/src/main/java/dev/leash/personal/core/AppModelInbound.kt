@@ -1,10 +1,26 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.AgentFlagsPush
+import dev.leash.personal.core.protocol.AgentPush
+import dev.leash.personal.core.protocol.AgentState
+import dev.leash.personal.core.protocol.AgentSummary
+import dev.leash.personal.core.protocol.AgentUpdatePush
 import dev.leash.personal.core.protocol.BoardSnapshot
+import dev.leash.personal.core.protocol.BridgeInfo
+import dev.leash.personal.core.protocol.DeskPush
+import dev.leash.personal.core.protocol.NoticedParams
 import dev.leash.personal.core.protocol.ProtocolError
-import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPush
+import dev.leash.personal.core.protocol.SessionCreatedPush
+import dev.leash.personal.core.protocol.SessionFlagsPush
+import dev.leash.personal.core.protocol.SessionInfoPush
+import dev.leash.personal.core.protocol.SessionList
+import dev.leash.personal.core.protocol.SessionLockedPush
+import dev.leash.personal.core.protocol.SessionRead
+import dev.leash.personal.core.protocol.SessionRewoundPush
+import dev.leash.personal.core.protocol.SessionUnlockedPush
 import dev.leash.personal.core.protocol.decodeProtocol
+import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
@@ -13,37 +29,29 @@ import kotlinx.serialization.json.JsonNull
 internal fun AppModel.handleMessage(m: JsonElement) {
     when (m["op"].string) {
         "ready" -> {
-            applyAgent(m["agent"])
-            val agents = (m["agents"].array ?: emptyList()).mapNotNull(::agentInfo)
+            val info = decodeOrReport<BridgeInfo>(m, "ready") ?: run {
+                set { copy(agents = emptyList(), agentState = "unknown") }
+                return
+            }
+            val agents = info.agents.map(AgentInfo::of)
+            applyAgent(info.agents.firstOrNull { it.id == "agy" } ?: info.agents.firstOrNull())
             var quotas = s.quotas
             var quotaErrors = s.quotaErrors
-            fun readQuota(id: String, j: JsonElement?) {
-                try {
-                    decodeProtocol<QuotaInfo>(j, "quota")?.let { quotas = quotas + (id to it) }
-                } catch (e: ProtocolError) {
-                    quotaErrors = quotaErrors + (id to e.toProblem())
-                }
-            }
-            for (a in m["agents"].array ?: emptyList()) readQuota(a["id"].string ?: continue, a["quota"])
-            if (agents.isEmpty()) readQuota("agy", m["quota"])
-            val running = (m["running"].array ?: emptyList()).mapNotNull { it.string }.toSet()
+            for (a in info.agents) a.quota?.let { quotas = quotas + (a.id to it); quotaErrors = quotaErrors - a.id }
+            val running = info.running.toSet()
             val pend = LinkedHashMap<String, PendingRequest>()
             for (p in m["pending"].array ?: emptyList()) parsePending(p)?.let { pend[it.key] = it }
-            val bridge = m["bridge"]
-            val usageCap = bridge["usage"].bool ?: s.usageSupported
-            val teamCap = bridge["team"].bool == true
-            val desk = m["desk"].bool ?: false
-            val (board, boardError) = readTeamBoard(m["team"])
+            val teamCap = info.bridge.team
             set {
                 copy(
-                    bridgeHome = bridge["home"].string,
-                    bridgeHostname = bridge["hostname"].string,
-                    bridgePlatform = bridge["platform"].string,
-                    usageSupported = usageCap,
+                    bridgeHome = info.bridge.home,
+                    bridgeHostname = info.bridge.hostname,
+                    bridgePlatform = info.bridge.platform,
+                    usageSupported = info.bridge.usage,
                     teamSupported = teamCap,
-                    teamBoard = board,
-                    teamBoardError = boardError,
-                    deskAttended = desk,
+                    teamBoard = info.team,
+                    teamBoardError = null,
+                    deskAttended = info.desk,
                     agents = agents,
                     quotas = quotas,
                     quotaErrors = quotaErrors,
@@ -65,32 +73,16 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             }
         }
         "agent" -> {
-            val id = m["agentId"].string
-            if (id != null) {
-                set {
-                    copy(agents = agents.map { a ->
-                        if (a.id != id) a else {
-                            val info = m["info"]
-                            a.copy(
-                                state = m["state"].string ?: a.state,
-                                error = m["error"].string,
-                                name = if (info != null && !info.isJsonNull) (info["agentInfo"]["title"].string ?: info["agentInfo"]["name"].string) else a.name,
-                                imageInput = if (info != null && !info.isJsonNull) (info["agentCapabilities"]["promptCapabilities"]["image"].bool ?: false) else a.imageInput,
-                                steering = m["steering"].bool ?: false,
-                                turbo = m["turbo"].bool ?: false,
-                                btw = m["btw"].bool ?: false,
-                                orchestrator = m["orchestrator"].bool ?: a.orchestrator,
-                                undo = m["undo"].string,
-                                fork = m["fork"].bool ?: false,
-                                canUpdate = m["canUpdate"].bool ?: a.canUpdate,
-                                update = if (m.obj?.containsKey("update") == true) AgentUpdateStatus.parse(m["update"]) else a.update,
-                            )
-                        }
-                    })
-                }
+            val push = decodeOrReport<AgentPush>(m, "agent push") ?: return
+            val a = push.agent
+            set {
+                copy(
+                    agents = if (agents.any { it.id == a.id }) agents.map { if (it.id == a.id) AgentInfo.of(a) else it } else agents + AgentInfo.of(a),
+                    quotas = a.quota?.let { quotas + (a.id to it) } ?: quotas,
+                )
             }
-            if (id == null || id == "agy") applyAgent(m)
-            if (s.agentState == "ready" || m["state"].string == "ready") {
+            if (a.id == "agy" || s.agents.size == 1) applyAgent(a)
+            if (s.agentState == "ready" || a.state == AgentState.Ready) {
                 scope.launch { refreshSessions() }
                 for (st in stores.values.toList()) {
                     if ((st.attached || st.pendingAttach) && s.isReady(st.agent)) scope.launch { attach(st) }
@@ -133,8 +125,9 @@ internal fun AppModel.handleMessage(m: JsonElement) {
         }
         "turn" -> handleTurn(m)
         "session_info" -> {
-            val sid = m["sessionId"].string ?: return
-            val t = m["title"].string
+            val push = decodeOrReport<SessionInfoPush>(m, "session_info push") ?: return
+            val sid = push.sessionId
+            val t = push.title
             if (t != null) {
                 set { copy(sessions = sessions.map { if (it.id == sid && it.title != t) it.copy(title = t) else it }) }
                 stores[sid]?.title = t
@@ -142,29 +135,27 @@ internal fun AppModel.handleMessage(m: JsonElement) {
         }
         "queue" -> m["sessionId"].string?.let { sid -> stores[sid]?.queued = QueuedMessage.list(m["items"]) }
         "shell" -> m["sessionId"].string?.let { sid -> stores[sid]?.shellRunning = m["running"].bool == true }
-        "session_flags" -> m["sessionId"].string?.let { sid -> stores[sid]?.autoApprove = m["autoApprove"].bool ?: false }
+        "session_flags" -> {
+            val push = decodeOrReport<SessionFlagsPush>(m, "session_flags push") ?: return
+            stores[push.sessionId]?.autoApprove = push.autoApprove
+        }
         "agent_flags" -> {
-            val id = m["agentId"].string
-            val orch = m["orchestrator"].bool
-            if (id != null && orch != null) {
-                set { copy(agents = agents.map { if (it.id == id) it.copy(orchestrator = orch) else it }) }
-            }
+            val push = decodeOrReport<AgentFlagsPush>(m, "agent_flags push") ?: return
+            set { copy(agents = agents.map { if (it.id == push.agentId) it.copy(orchestrator = push.orchestrator) else it }) }
         }
         "agent_update" -> {
-            val id = m["agentId"].string
-            if (id != null) {
-                val upd = AgentUpdateStatus.parse(m["update"])
-                set { copy(agents = agents.map { if (it.id == id) it.copy(update = upd) else it }) }
-            }
+            val push = decodeOrReport<AgentUpdatePush>(m, "agent_update push") ?: return
+            set { copy(agents = agents.map { if (it.id == push.agentId) it.copy(update = push.update) else it }) }
         }
         "session_locked" -> {
-            val sid = m["sessionId"].string ?: return
-            val by = m["lockedBy"].string ?: "other"
+            val push = decodeOrReport<SessionLockedPush>(m, "session_locked push") ?: return
+            val sid = push.sessionId
+            val by = push.lockedBy
             stores[sid]?.let { if (!it.running) { it.lockedBy = by; it.attached = false; it.pendingAttach = false } }
             set { copy(sessions = sessions.map { if (it.id == sid && it.lockedBy != by) it.copy(lockedBy = by) else it }) }
         }
         "session_unlocked" -> {
-            val sid = m["sessionId"].string ?: return
+            val sid = decodeOrReport<SessionUnlockedPush>(m, "session_unlocked push")?.sessionId ?: return
             set { copy(sessions = sessions.map { if (it.id == sid && it.lockedBy != null) it.copy(lockedBy = null) else it }) }
             val st = stores[sid]
             if (st != null && st.lockedBy != null) {
@@ -182,23 +173,24 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             }
         }
         "usage_changed" -> set { copy(usageSupported = true, usageVersion = usageVersion + 1) }
-        "desk" -> set { copy(deskAttended = m["attended"].bool ?: m["desk"].bool ?: false) }
+        "desk" -> decodeOrReport<DeskPush>(m, "desk push")?.let { push -> set { copy(deskAttended = push.attended) } }
         "team" -> {
             val before = threadSessionIds(s.teamBoard)
             applyTeamBoard(m["board"])
             if (threadSessionIds(s.teamBoard) != before) scope.launch { refreshSessions() }
         }
         "session_rewound" -> {
-            val sid = m["sessionId"].string ?: return
+            val sid = decodeOrReport<SessionRewoundPush>(m, "session_rewound push")?.sessionId ?: return
             val st = stores[sid] ?: return
             flushBufferedChunks(sid)
             scope.launch { attach(st) }
         }
-        "session_created" -> scope.launch { refreshSessions() }
-        "read" -> applyRead(m)
+        "session_created" -> if (decodeOrReport<SessionCreatedPush>(m, "session_created push") != null) scope.launch { refreshSessions() }
+        "read" -> decodeOrReport<SessionRead>(m, "read push")?.let(::applyRead)
         "sessions" -> {
+            val list = decodeOrReport<SessionList>(m, "sessions push") ?: return
             listVersion++
-            applySessions((m["sessions"].array ?: emptyList()).mapNotNull(AppModel::summary), m["errors"].obj?.keys.orEmpty())
+            applySessions(list.sessions.map(SessionSummary::of), list.failed.toSet())
         }
         else -> {}
     }
@@ -239,30 +231,21 @@ private fun AppModel.handleTurn(m: JsonElement) {
     if (wasBusy && !isBusy && sceneActive && visibleSessionId == sid) markSeen(sid)
 }
 
-private fun agentInfo(a: JsonElement): AgentInfo? {
-    val id = a["id"].string ?: return null
-    val info = a["info"]
-    return AgentInfo(
-        id, a["label"].string ?: id, a["state"].string ?: "down", a["error"].string, a["home"].string,
-        info["agentInfo"]["title"].string ?: info["agentInfo"]["name"].string,
-        info["agentCapabilities"]["promptCapabilities"]["image"].bool ?: false,
-        a["steering"].bool ?: false, a["turbo"].bool ?: false, a["btw"].bool ?: false,
-        a["orchestrator"].bool, a["undo"].string, a["fork"].bool ?: false,
-        a["canUpdate"].bool ?: false, AgentUpdateStatus.parse(a["update"]),
-    )
+/** The single-agent fields (Antigravity's, or the only agent's) that older screens read. */
+private fun AppModel.applyAgent(a: AgentSummary?) {
+    if (a == null) return
+    set { copy(agentState = a.state.string, agentError = a.error, agentName = a.name ?: agentName, imageInput = a.imageInput) }
 }
 
-private fun AppModel.applyAgent(a: JsonElement?) {
-    if (a == null) return
-    val info = a["info"]
-    set {
-        copy(
-            agentState = a["state"].string ?: agentState,
-            agentError = a["error"].string,
-            agentName = if (info != null && !info.isJsonNull) (info["agentInfo"]["title"].string ?: info["agentInfo"]["name"].string) else agentName,
-            imageInput = if (info != null && !info.isJsonNull) (info["agentCapabilities"]["promptCapabilities"]["image"].bool ?: false) else imageInput,
-        )
-    }
+/**
+ * A bridge-owned message as its protocol type. One that does not match is not read with defaults: it is dropped and the
+ * session list says why (the bridge and the app are out of step).
+ */
+internal inline fun <reified T> AppModel.decodeOrReport(m: JsonElement, what: String): T? = try {
+    decodeProtocol<T>(m, what)
+} catch (e: ProtocolError) {
+    set { copy(sessionsError = e.toProblem()) }
+    null
 }
 
 internal fun parsePending(p: JsonElement): PendingRequest? {
@@ -305,7 +288,7 @@ internal fun AppModel.withPendingCounts(list: List<SessionSummary>): List<Sessio
 private fun AppModel.turnEndedOffScreen(sid: String, agent: String?, stopReason: String?, began: Long?) {
     val a = agent ?: stores[sid]?.agent ?: s.sessions.firstOrNull { it.id == sid }?.agent ?: "agy"
     if (!hooks.alertTurnEnd(sid, a, s.agentLabel(a), s.conversationTitle(sid) ?: stores[sid]?.title, stopReason, began)) return
-    scope.launch { runCatching { link.call("bridge/noticed", jsonObj("agent" to a, "sessionId" to sid, "turnEnd" to true), 10_000) } }
+    scope.launch { runCatching { link.call("bridge/noticed", NoticedParams(agent = a, sessionId = sid, turnEnd = true).toProtocolJson(), 10_000) } }
 }
 
 private const val CHUNK_FLUSH_DELAY_MS = 16L

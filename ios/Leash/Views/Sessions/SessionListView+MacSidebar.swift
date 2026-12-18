@@ -306,7 +306,7 @@ extension SessionListView {
                         if a.state == "starting" { ActivitySpinner(size: 14) } else { AgentIcon(agent: a.id, size: 16) }
                         VStack(alignment: .leading, spacing: 2) {
                             if a.state == "starting" { Text("Starting \(a.label)…") } else { Text("\(a.label) is not running") }
-                            if let e = a.error { Text(verbatim: e).font(Theme.MacFont.sidebarMeta).foregroundStyle(Theme.textSecondary).lineLimit(3) }
+                            if let e = a.error { Text(verbatim: e.text).font(Theme.MacFont.sidebarMeta).foregroundStyle(Theme.textSecondary).lineLimit(3) }
                         }
                         .font(.system(size: 12.5))
                         Spacer(minLength: 4)

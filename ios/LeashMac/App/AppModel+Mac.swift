@@ -62,7 +62,7 @@ extension AppModel {
         let turbo = mode == "turbo" && hasTurbo(s.agent)
         if turbo != s.autoApprove {
             s.autoApprove = turbo
-            _ = try? await link.call("bridge/setAutoApprove", ["sessionId": .string(s.sessionId), "enabled": .bool(turbo), "agent": .string(s.agent)])
+            _ = try? await link.call("bridge/setAutoApprove", JSON(encoding: AutoApproveParams(sessionId: s.sessionId, enabled: turbo, agent: s.agent)))
         }
         let target = turbo ? "auto" : mode
         if let opt = s.modeOption {

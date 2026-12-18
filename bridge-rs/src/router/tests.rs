@@ -33,7 +33,8 @@ fn hub(id: &str, env: &[(&str, &str)], unavailable: Option<&str>) -> Hub {
         id: id.into(), label: id.into(), agent_command: if unavailable.is_some() { "x".into() } else { node() },
         agent_args: if unavailable.is_some() { vec![] } else { vec![mock()] }, agent_env, log: Arc::new(|_| {}),
         home: std::env::temp_dir().to_string_lossy().into_owned(), locks: Locks::Off, idle_close_ms: 0,
-        unavailable: unavailable.map(String::from), ..Default::default()
+        unavailable: unavailable.map(|c| vec![crate::protocol::AgentInstall { missing: crate::protocol::MissingPiece::Command, run: None, command: Some(c.into()), config_path: Some("config.json".into()) }]),
+        ..Default::default()
     })
 }
 
@@ -46,13 +47,13 @@ fn has_session(h: &Hub, sid: &str) -> bool { h.lock().sessions.has(sid) }
 
 #[test]
 fn limit_the_merged_session_list_is_one_page() {
-    // pins: the router merges every agent's list into one answer, newest first, and never pages (nextCursor null).
-    // See hub/transport_tests.rs for the other transport limits.
+    // pins: the router merges every agent's list into one answer (protocol::SessionList), newest first, and never pages
+    // (no nextCursor). See hub/transport_tests.rs for the other transport limits.
     let (agy, claude) = (hub("agy", &[], None), hub("claude", &[], None));
     let r = router(&[agy.clone(), claude.clone()], 0, 0);
     for _ in 0..3 { r.call(None, "session/new", obj! { "agent" => "claude", "cwd" => "/tmp" }).unwrap(); }
     let list = r.call(None, "session/list", Value::object()).unwrap();
-    assert!(list.has("nextCursor") && list.get("nextCursor").is_null());
+    assert!(!list.has("nextCursor"));
     let at: Vec<String> = list.get("sessions").items().iter().map(|s| s.get("updatedAt").to_js_string()).collect();
     assert!(at.len() >= 5, "old-1 from each agent and the three new ones: {:?}", at);
     assert!(at.windows(2).all(|w| w[0] >= w[1]), "newest first: {:?}", at);
@@ -71,7 +72,7 @@ fn ready_lists_agents_the_merged_list_is_tagged_and_calls_follow_their_session()
     assert_eq!(ready.get("bridge").get("multiAgent"), &Value::Bool(true));
 
     let list = r.handle_call(&p.client, "session/list", Value::object()).unwrap();
-    let mut agents: Vec<String> = list.get("sessions").items().iter().map(|s| s.at(&["_leash", "agent"]).to_js_string()).collect();
+    let mut agents: Vec<String> = list.get("sessions").items().iter().map(|s| s.get("agent").to_js_string()).collect();
     agents.sort();
     assert_eq!(agents, ["agy", "claude"], "old-1 from each mock agent");
 
@@ -114,20 +115,22 @@ fn the_hub_that_owns_a_session_wins_over_a_wrong_guess() {
 
 #[test]
 fn the_default_agent_is_the_first_that_can_run_and_a_missing_one_shows_as_down() {
-    let missing = hub("agy", &[], Some("agy not found"));
+    let missing = hub("agy", &[], Some("agy-cli"));
     let ok = hub("claude", &[], None);
     let r = router(&[missing.clone(), ok.clone()], 0, 0);
     assert_eq!(r.default_id(), "claude");
     let info = r.info();
-    let states: Vec<(String, String)> = info.get("agents").items().iter().map(|a| (a.get("id").to_js_string(), a.get("state").to_js_string())).collect();
-    assert_eq!(states, [("agy".to_string(), "down".to_string()), ("claude".to_string(), "ready".to_string())]);
-    assert_eq!(info.get("agents").items()[0].get("error").as_str(), Some("agy not found"));
-    assert_eq!(info.get("agent").get("state").as_str(), Some("ready"));
+    let states: Vec<(String, crate::protocol::AgentState)> = info.agents.iter().map(|a| (a.id.clone(), a.state)).collect();
+    assert_eq!(states, [("agy".to_string(), crate::protocol::AgentState::Down), ("claude".to_string(), crate::protocol::AgentState::Ready)]);
+    let e = info.agents[0].error.clone().unwrap();
+    assert_eq!(e.kind, crate::protocol::AgentProblemKind::NotInstalled);
+    let fix = e.install.unwrap();
+    assert_eq!((fix[0].missing, fix[0].command.as_deref()), (crate::protocol::MissingPiece::Command, Some("agy-cli")));
     let sid = r.call(None, "session/new", obj! { "cwd" => std::env::temp_dir().to_string_lossy().as_ref() }).unwrap().get("sessionId").to_js_string();
     assert_eq!(r.owner.lock().unwrap().get(&sid).map(String::as_str), Some("claude"));
-    // the merged list still answers, and says why one agent is missing
+    // the merged list still answers, and says which agent is missing
     let list = r.call(None, "session/list", Value::object()).unwrap();
-    assert_eq!(list.at(&["_leash", "errors", "agy"]).as_str(), Some("down: agy not found"));
+    assert_eq!(list.get("failed"), &arr!["agy"]);
     r.stop();
     let alone = Router::new(RouterOptions::new(vec![hub("agy", &[], Some("gone"))])).unwrap();
     assert_eq!(alone.default_id(), "agy", "nothing available: still answers");
@@ -146,7 +149,7 @@ fn connected_clients_get_the_session_list_when_it_changes() {
 
     let sid = r.handle_call(&p.client, "session/new", obj! { "cwd" => "/tmp/proj" }).unwrap().get("sessionId").to_js_string();
     let created = p.wait_op("sessions", |m| m.get("sessions").items().iter().any(|s| s.get("sessionId").as_str() == Some(sid.as_str())));
-    assert_eq!(created.get("errors"), &Value::object());
+    assert_eq!(created.get("failed"), &arr![]);
 
     // changed without anything happening in the bridge (started on the computer): the next tick has it
     h.lock().sessions.get_mut(&sid).unwrap().title = Value::from("Renamed");
@@ -181,8 +184,8 @@ fn reading_a_conversation_on_one_device_reads_it_on_the_others() {
     r.add_client(&phone.client);
     r.add_client(&mac.client);
     let sid = r.call(None, "session/list", Value::object()).unwrap().get("sessions").items()[0].get("sessionId").to_js_string();
-    let row = |r: &Router| r.call(None, "session/list", Value::object()).unwrap().get("sessions").items().iter().find(|s| s.get("sessionId").as_str() == Some(sid.as_str())).unwrap().get("_leash").clone();
-    assert!(row(&r).get("seenAt").is_null(), "never read");
+    let row = |r: &Router| r.call(None, "session/list", Value::object()).unwrap().get("sessions").items().iter().find(|s| s.get("sessionId").as_str() == Some(sid.as_str())).unwrap().clone();
+    assert!(row(&r).get("seenAt").is_null(), "never read (absent)");
     assert_eq!(row(&r).get("markedUnread"), &Value::Bool(false));
 
     let before = rt::now_ms();

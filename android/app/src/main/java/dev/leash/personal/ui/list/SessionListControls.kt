@@ -51,6 +51,7 @@ import dev.leash.personal.core.AppState
 import dev.leash.personal.core.Haptic
 import dev.leash.personal.core.LinkState
 import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.text.agentProblemText
 import dev.leash.personal.text.linkText
 import dev.leash.personal.text.problemText
 import dev.leash.personal.text.res
@@ -202,7 +203,7 @@ internal fun StatusCard(state: AppState, model: AppModel, onSettings: () -> Unit
                                 if (a.state == "starting") stringResource(R.string.agent_starting, a.label) else stringResource(R.string.agent_not_running, a.label),
                                 style = Leash.type.body, color = c.textPrimary,
                             )
-                            a.error?.let { Text(it, style = Leash.type.footnote, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                            a.error?.let { Text(res().agentProblemText(it), style = Leash.type.footnote, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                         }
                         if (a.state == "down") LeashButton(stringResource(R.string.restart), { model.restartAgent(a.id) }, style = ButtonStyle.Tinted, size = ButtonSize.Small)
                     }

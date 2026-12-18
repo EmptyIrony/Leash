@@ -155,12 +155,12 @@ final class UsageReportTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(stats.costUsd), 0.0145, accuracy: 1e-6)
     }
 
-    func testAppModelHandlesUsageChangedAndReadyFlag() {
+    func testAppModelHandlesUsageChangedAndReadyFlag() throws {
         let model = AppModel(persisting: false)
         XCTAssertFalse(model.usageSupported)
         XCTAssertEqual(model.usageVersion, 0)
 
-        model.handle(["op": "ready", "bridge": ["usage": true]])
+        model.handle(try BridgeFrames.ready(usage: true))
         XCTAssertTrue(model.usageSupported)
 
         model.handle(["op": "usage_changed"])

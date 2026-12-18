@@ -231,38 +231,18 @@ pub struct Pending {
 
 pub struct LocksCache { pub at: u64, pub value: Value }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct AgentUpdateState {
-    pub state: &'static str,
-    pub message: Option<String>,
-    pub version: Option<String>,
-    pub previous_version: Option<String>,
-    pub at: u64,
-}
-
-impl AgentUpdateState {
-    pub fn to_value(&self) -> Value {
-        obj! {
-            "state" => self.state,
-            "message" => self.message.clone().map(Value::from).unwrap_or(Value::Null),
-            "version" => self.version.clone().map(Value::from).unwrap_or(Value::Null),
-            "previousVersion" => self.previous_version.clone().map(Value::from).unwrap_or(Value::Null),
-            "at" => self.at as f64,
-        }
-    }
-}
-
 pub struct State {
     pub agent: Option<AcpProcess>,
     /// which start of the agent `agent` is (exit events of an older one are ignored)
     pub agent_gen: u64,
     pub agent_state: &'static str,
     pub agent_info: Value,
-    pub agent_error: Value,
+    /// why the agent is down (the apps word it)
+    pub agent_error: Option<crate::protocol::AgentProblem>,
     pub agent_command: String,
     pub agent_args: Vec<String>,
     pub agent_env: crate::platform::Env,
-    pub unavailable: Option<String>,
+    pub unavailable: Option<Vec<crate::protocol::AgentInstall>>,
     pub restart_delay: u64,
     pub restart_timer: Option<TimerId>,
     pub stopping: bool,
@@ -299,5 +279,5 @@ pub struct State {
     /// Learned UTF-8 bytes per output token by model, persisted under state_dir (see usage::bytes_per_token).
     pub bytes_per_token: crate::usage::BytesPerToken,
     /// Live state of native harness self-update (`bridge/updateAgent`).
-    pub agent_update: Option<AgentUpdateState>,
+    pub agent_update: Option<crate::protocol::AgentUpdate>,
 }

@@ -1,31 +1,18 @@
 import Foundation
 
-struct AgentUpdateStatus: Hashable {
-    var state: String
-    var message: String?
-    var version: String?
-    var previousVersion: String?
-    var at: Date?
-
-    var isInProgress: Bool { state == "updating" || state == "restarting" }
-
-    static func parse(_ j: JSON?) -> AgentUpdateStatus? {
-        guard let j, !j.isNull, let state = j["state"]?.string, !state.isEmpty else { return nil }
-        return AgentUpdateStatus(
-            state: state,
-            message: j["message"]?.string,
-            version: j["version"]?.string,
-            previousVersion: j["previousVersion"]?.string,
-            at: j["at"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
-        )
-    }
+extension AgentUpdate {
+    var isInProgress: Bool { state == .updating || state == .restarting }
+    /// When it got to `state` (the bridge's clock).
+    var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
 
 struct AgentInfo: Identifiable, Hashable {
     let id: String
     var label: String
+    /// `down`, `starting`, `ready` (AgentState's raw value)
     var state: String
-    var error: String?
+    /// Why it is down; the screens word it (AgentProblem.text).
+    var error: AgentProblem? = nil
     var home: String?
     var name: String?
     var imageInput: Bool
@@ -39,17 +26,74 @@ struct AgentInfo: Identifiable, Hashable {
     var phoneUse = false
     /// Global Orchestrator toggle (Antigravity only; nil on agents without Orchestrator).
     var orchestrator: Bool? = nil
-    /// Undo mode supported by this agent ("rewind" for in-place rewind, "fork" for per-turn branch, nil if unsupported).
-    var undo: String? = nil
+    /// How this agent undoes a turn (in place, or a branch); nil if it cannot.
+    var undo: UndoMode? = nil
     /// Whether the agent supports ACP `session/fork` for branching a conversation.
     var fork = false
     /// Whether the bridge supports native CLI self-update (`bridge/updateAgent`) for this harness.
     var canUpdate = false
     /// Latest update lifecycle state reported by the bridge.
-    var update: AgentUpdateStatus? = nil
+    var update: AgentUpdate? = nil
     var canUndo: Bool { undo != nil }
     var isReady: Bool { state == "ready" }
     var isUpdating: Bool { update?.isInProgress == true }
+}
+
+extension AgentInfo {
+    /// The bridge's AgentSummary (ready, bridge/agents, the `agent` push) as the screens keep it.
+    init(_ a: AgentSummary) {
+        self.init(id: a.id, label: a.label, state: a.state.rawValue, error: a.error, home: a.home, name: a.name, imageInput: a.imageInput,
+                  steering: a.steering, turbo: a.turbo, btw: a.btw, phoneUse: a.phoneUse, orchestrator: a.orchestrator, undo: a.undo,
+                  fork: a.fork, canUpdate: a.canUpdate, update: a.update)
+    }
+}
+
+extension AgentProblem {
+    /// Why an agent is down, in words, then its own text (stderr lines, the bridge's setup hint) as it is.
+    var text: String {
+        let head: String
+        switch kind {
+        case .notInstalled: head = String(localized: "Not installed on the computer")
+        case .startFailed: head = String(localized: "Could not start")
+        case .exited:
+            if let signal { head = String(localized: "Stopped by \(signal)") }
+            else if let code { head = String(localized: "Exited with code \(Int(code))") }
+            else { head = String(localized: "Exited") }
+        }
+        let lines = [head] + (install ?? []).map(\.text) + [detail].compactMap { $0 }.filter { !$0.isEmpty }
+        return lines.joined(separator: "\n")
+    }
+}
+
+extension AgentInstall {
+    /// One way to get a missing agent going; `run` (a shell command) is shown as it is.
+    var text: String {
+        switch missing {
+        case .agyCli:
+            return String(localized: "Install the Antigravity CLI and open a new terminal so PATH is refreshed, or set \"command\" to its full path.")
+        case .jsRuntime:
+            return String(localized: "This adapter runs on Bun, which this bridge build lacks: install Bun (https://bun.sh) or set LEASH_BUN.")
+        case .claudeAdapter:
+            return String(localized: "Claude Code adapter not found. Install it on the computer (needs the claude CLI, logged in): \(run ?? "")")
+        case .codexAdapter:
+            return String(localized: "Codex adapter not found. Install it on the computer (uses your Codex sign-in; without one, run codex login): \(run ?? "")")
+        case .command:
+            return String(localized: "Command \"\(command ?? "")\" not found: fix \"command\" in \(configPath ?? "")")
+        }
+    }
+}
+
+extension AgentUpdate {
+    /// Why a native update failed (its `detail`, the CLI's own words, goes under it).
+    var failureText: String {
+        switch failure {
+        case .cliNotFound: return String(localized: "Update failed: the CLI is not on the computer")
+        case .timedOut: return String(localized: "Update failed: it took too long")
+        case .restartFailed: return String(localized: "Updated, but it did not start again")
+        case .restartTimedOut: return String(localized: "Updated, but restarting took too long")
+        case .commandFailed, .error, nil: return String(localized: "Update failed")
+        }
+    }
 }
 
 struct SessionSummary: Identifiable, Hashable {
@@ -78,6 +122,22 @@ struct SessionSummary: Identifiable, Hashable {
         return String(localized: "Conversation \(String(id.prefix(8)))")
     }
     var folderName: String { (cwd as NSString).lastPathComponent }
+}
+
+extension SessionSummary {
+    private static let iso: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
+    private static let isoNoFrac = ISO8601DateFormatter()
+
+    private static func date(_ ms: Double?) -> Date? { ms.map { Date(timeIntervalSince1970: $0 / 1000) } }
+
+    /// A listed conversation (the `sessions` push, session/list) as the screens keep it.
+    init(_ e: SessionEntry) {
+        self.init(id: e.sessionId, agent: e.agent, cwd: e.cwd ?? "", title: e.title,
+                  updatedAt: e.updatedAt.flatMap { Self.iso.date(from: $0) ?? Self.isoNoFrac.date(from: $0) },
+                  running: e.running || e.subagents > 0, pendingCount: e.pending, lockedBy: e.lockedBy, lastStopReason: e.stopReason,
+                  turnEndedAt: Self.date(e.turnEndedAt), seenAt: Self.date(e.seenAt), markedUnread: e.markedUnread,
+                  threadId: e.thread?.id, thread: e.thread?.title)
+    }
 }
 
 /// The subagent a request came from (the bridge files it under the root conversation).

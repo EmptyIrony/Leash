@@ -1,8 +1,22 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.AgentState
+import dev.leash.personal.core.protocol.AgentSummary
+import dev.leash.personal.core.protocol.AgentUpdate
+import dev.leash.personal.core.protocol.AgentUpdatePush
+import dev.leash.personal.core.protocol.AgentUpdateResult
+import dev.leash.personal.core.protocol.AgentUpdateStage
+import dev.leash.personal.core.protocol.AutoApproveResult
+import dev.leash.personal.core.protocol.BridgeHost
+import dev.leash.personal.core.protocol.BridgeInfo
+import dev.leash.personal.core.protocol.OkResult
 import dev.leash.personal.core.protocol.QuotaBucket
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPool
+import dev.leash.personal.core.protocol.SessionCreatedPush
+import dev.leash.personal.core.protocol.SessionEntry
+import dev.leash.personal.core.protocol.SessionList
+import dev.leash.personal.core.protocol.decodeProtocol
 import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -11,6 +25,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 
 /**
  * A fake bridge behind the BridgeLink interface (debug builds): answers the calls the app makes from scripted
@@ -101,19 +118,27 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         state = LinkState.Idle
     }
 
-    private fun ready() = jsonObj(
-        "op" to "ready", "bridge" to jsonObj("version" to "demo", "protocol" to 1, "hostname" to "demo-bridge", "home" to DemoScript.HOME, "multiAgent" to true),
-        "agent" to jsonObj("state" to "ready"),
-        "agents" to listOf(
-            jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "home" to DemoScript.HOME, "turbo" to true, "steering" to true, "btw" to false, "canUpdate" to true,
-                "info" to jsonObj("agentInfo" to jsonObj("title" to "Antigravity (demo)"), "agentCapabilities" to jsonObj("promptCapabilities" to jsonObj("image" to true))),
-                "quota" to quota()),
-            jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "home" to DemoScript.HOME, "steering" to true, "btw" to true, "turbo" to false, "canUpdate" to true,
-                "info" to jsonObj("agentInfo" to jsonObj("title" to "Claude Code (demo)"), "agentCapabilities" to jsonObj("promptCapabilities" to jsonObj("image" to true))),
-                "quota" to DemoScript.claudeQuota())),
-        "pending" to pending.values.toList(),
-        "running" to sessions.values.filter { it.running }.map { it.id },
+    private fun agent(id: String, label: String, name: String, turbo: Boolean, btw: Boolean, quota: JsonElement) = AgentSummary(
+        id = id, label = label, state = AgentState.Ready, name = name, imageInput = true, home = DemoScript.HOME, steering = true, turbo = turbo,
+        btw = btw, phoneUse = false, fork = false, canUpdate = true, quota = decodeProtocol<QuotaInfo>(quota, "demo quota"),
     )
+
+    private fun ready(): JsonElement {
+        val info = BridgeInfo(
+            bridge = BridgeHost(version = "demo", protocolVersion = 1, hostname = "demo-bridge", home = DemoScript.HOME, platform = "darwin", multiAgent = true, team = false, usage = false),
+            agents = listOf(
+                agent("agy", "Antigravity", "Antigravity (demo)", turbo = true, btw = false, quota = quota()),
+                agent("claude", "Claude Code", "Claude Code (demo)", turbo = false, btw = true, quota = DemoScript.claudeQuota()),
+            ),
+            running = sessions.values.filter { it.running }.map { it.id },
+            desk = false,
+        )
+        return push("ready", info.toProtocolJson(), "pending" to pending.values.toList())
+    }
+
+    /** A push as the bridge sends it: `{op, ...the struct's fields}`. */
+    private fun push(op: String, body: JsonElement, vararg extra: Pair<String, Any?>): JsonElement =
+        JsonObject(mapOf<String, JsonElement>("op" to JsonPrimitive(op)) + body.jsonObject + jsonObj(*extra))
 
     private fun quota() = QuotaInfo(planTier = "demo", fetchedAt = Clock.now(), pools = listOf(
         QuotaPool(id = "gemini", label = "Gemini", countsInSummary = true, buckets = listOf(
@@ -128,10 +153,10 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         val s = params["sessionId"].string?.let { sessions[it] }
         return when (method) {
             "initialize" -> jsonObj("protocolVersion" to 1, "agentInfo" to jsonObj("name" to "demo", "version" to "0"), "agentCapabilities" to jsonObj("loadSession" to true))
-            "session/list" -> jsonObj("sessions" to sessions.values.map { listed(it) })
+            "session/list" -> SessionList(sessions.values.map { listed(it) }, failed = emptyList()).toProtocolJson()
             "bridge/attach" -> attach(s ?: throw BridgeError(-32004, "unknown session"), params)
             "bridge/media" -> media.media(params)
-            "bridge/detach" -> { s?.subscribed = false; jsonObj("ok" to true) }
+            "bridge/detach" -> { s?.subscribed = false; OkResult(true).toProtocolJson() }
             "session/new" -> newSession(params)
             "session/prompt" -> prompt(s ?: throw BridgeError(-32004, "attach to the session before prompting"), params)
             "session/cancel" -> { s?.let { cancel(it) }; jsonObj("ok" to true) }
@@ -141,20 +166,21 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
                 jsonObj("configOptions" to DemoScript.configOptions(s?.model ?: "sonnet", s?.effort ?: "medium"))
             }
             "session/set_mode" -> { s?.mode = params["modeId"].string ?: "default"; jsonObj() }
-            "bridge/setAutoApprove" -> jsonObj("ok" to true, "autoApprove" to (params["enabled"].bool == true))
+            "bridge/setAutoApprove" -> AutoApproveResult(params["enabled"].bool == true).toProtocolJson()
             "bridge/unqueue" -> unqueue(s ?: throw BridgeError(-32004, "unknown session"), params["id"].string)
             "bridge/requeue" -> requeue(s ?: throw BridgeError(-32004, "unknown session"), params)
             "bridge/quota" -> jsonObj("quota" to (if (params["agent"].string == "claude") DemoScript.claudeQuota() else quota()))
-            "bridge/noticed", "bridge/restartAgent" -> jsonObj("ok" to true)
+            "bridge/noticed", "bridge/restartAgent" -> OkResult(true).toProtocolJson()
             "bridge/updateAgent" -> {
                 val id = params["agent"].string ?: "agy"
-                val updating = jsonObj("state" to "updating", "at" to System.currentTimeMillis())
-                emit(jsonObj("op" to "agent_update", "agentId" to id, "update" to updating))
+                val updating = AgentUpdate(state = AgentUpdateStage.Updating, at = System.currentTimeMillis())
+                emit(push("agent_update", AgentUpdatePush(id, updating).toProtocolJson()))
                 scope.launch {
                     delay(800)
-                    emit(jsonObj("op" to "agent_update", "agentId" to id, "update" to jsonObj("state" to "up_to_date", "version" to "demo", "at" to System.currentTimeMillis())))
+                    val done = AgentUpdate(state = AgentUpdateStage.UpToDate, version = "demo", at = System.currentTimeMillis())
+                    emit(push("agent_update", AgentUpdatePush(id, done).toProtocolJson()))
                 }
-                jsonObj("ok" to true, "update" to updating)
+                AgentUpdateResult(updating, alreadyUpdating = false).toProtocolJson()
             }
             "bridge/browse" -> jsonObj("path" to (params["path"].string ?: DemoScript.HOME), "parent" to DemoScript.HOME.takeIf { params["path"].string != null },
                 "isGit" to true, "dirs" to listOf("workspace", "Documents"), "files" to listOf("notes.md"))
@@ -185,10 +211,11 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         return true
     }
 
-    private fun listed(s: Sess) = jsonObj("sessionId" to s.id, "cwd" to DemoScript.PROJECT, "title" to s.title, "updatedAt" to s.updatedAt,
-        "_leash" to jsonObj("agent" to s.agent, "running" to s.running, "subagents" to 0, "loaded" to s.subscribed, "lockedBy" to s.lockedBy,
-            "pending" to pending.values.count { it["sessionId"].string == s.id }, "stopReason" to (if (s.running) null else "end_turn"),
-            "turnEndedAt" to (if (s.running) null else Clock.now() - 3_600_000)))
+    private fun listed(s: Sess) = SessionEntry(
+        sessionId = s.id, agent = s.agent, cwd = DemoScript.PROJECT, title = s.title, updatedAt = s.updatedAt, running = s.running, subagents = 0,
+        loaded = s.subscribed, pending = pending.values.count { it["sessionId"].string == s.id }.toLong(), lockedBy = s.lockedBy,
+        stopReason = if (s.running) null else "end_turn", turnEndedAt = if (s.running) null else Clock.now() - 3_600_000, markedUnread = false,
+    )
 
     private fun attach(s: Sess, params: JsonElement): JsonElement {
         s.lockedBy?.let { throw BridgeError(BridgeError.LOCKED_ELSEWHERE, "this conversation is open in another client", it) }
@@ -206,7 +233,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         val id = "demo-new-" + nextSession++
         val agent = params["agent"].string ?: "agy"
         sessions[id] = Sess(id, agent, null, "2026-11-26T03:00:00Z").also { it.subscribed = true }
-        emit(jsonObj("op" to "session_created", "sessionId" to id, "cwd" to params["cwd"].string))
+        emit(push("session_created", SessionCreatedPush(agentId = agent, sessionId = id, cwd = params["cwd"].string).toProtocolJson()))
         return jsonObj("sessionId" to id, "epoch" to DemoScript.EPOCH, "lastSeq" to 0, "configOptions" to DemoScript.configOptions(), "modes" to DemoScript.modes())
     }
 

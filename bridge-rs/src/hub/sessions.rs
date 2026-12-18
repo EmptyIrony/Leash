@@ -10,6 +10,7 @@ use super::{busy, subagents_running, Core, Hub};
 use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
+use crate::protocol::{self, SessionCreatedPush};
 use crate::rt::{self, Deferred};
 use std::collections::HashSet;
 
@@ -132,7 +133,7 @@ impl Hub {
                 }
             });
         }
-        self.broadcast(obj! { "op" => "session_created", "sessionId" => sid.as_str(), "cwd" => cwd.as_str() });
+        self.broadcast(protocol::push("session_created", &SessionCreatedPush { agent_id: self.id.clone(), session_id: sid.clone(), cwd: Some(cwd.clone()) }));
         let _ = view;
         let st = self.lock();
         let s = st.sessions.get(&sid).unwrap();

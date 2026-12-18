@@ -6,6 +6,257 @@ package dev.leash.personal.core.protocol
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
 
+/// The `agent_flags` push: its Orchestrator setting changed (`bridge/setOrchestrator`).
+@Serializable
+data class AgentFlagsPush (
+    val agentId: String,
+    val orchestrator: Boolean
+)
+
+/// What an agent that is not installed lacks.
+@Serializable
+enum class MissingPiece(val string: String) {
+    /// The Antigravity CLI (`agy`): install it and open a new terminal so PATH is refreshed, or set `command` to its
+    /// full path.
+    @SerialName("agyCli")
+    AgyCli("agyCli"),
+    /// Bun, which runs the Claude Code and Codex adapters: this bridge build carries none (install it, or set LEASH_BUN).
+    @SerialName("jsRuntime")
+    JsRuntime("jsRuntime"),
+    /// The Claude Code ACP adapter (`run` installs it; it needs the claude CLI, logged in).
+    @SerialName("claudeAdapter")
+    ClaudeAdapter("claudeAdapter"),
+    /// The Codex ACP adapter (`run` installs it; it uses the Codex sign-in in ~/.codex, else `codex login`).
+    @SerialName("codexAdapter")
+    CodexAdapter("codexAdapter"),
+    /// The configured `command` (fix it in `configPath`).
+    @SerialName("command")
+    Command("command"),
+}
+
+/// One way to get a missing agent going (`AgentProblem.install`). The bridge finds it on its next start.
+@Serializable
+data class AgentInstall (
+    val missing: MissingPiece,
+    /// The shell command that installs it, run as it is.
+    val run: String? = null,
+    /// `command`: the command that was not found.
+    val command: String? = null,
+    /// `command`: the bridge's config file.
+    val configPath: String? = null
+)
+
+/// `bridge/restartAgent` and `bridge/updateAgent` params: the agent (the bridge's default one when absent).
+@Serializable
+data class AgentParams (
+    val agent: String? = null
+)
+
+@Serializable
+enum class AgentProblemKind(val string: String) {
+    /// Its command (or adapter) is not on the computer; `install`: what would fix it.
+    @SerialName("notInstalled")
+    NotInstalled("notInstalled"),
+    /// It started but did not initialize; `detail`: its error and last stderr lines.
+    @SerialName("startFailed")
+    StartFailed("startFailed"),
+    /// It exited (`code`, `signal`); `detail`: its last stderr lines. The bridge starts it again.
+    @SerialName("exited")
+    Exited("exited"),
+}
+
+/// Why an agent is down.
+@Serializable
+data class AgentProblem (
+    val kind: AgentProblemKind,
+    val code: Int? = null,
+    /// `SIGKILL` style.
+    val signal: String? = null,
+    /// The agent's or the system's own words, shown as they are.
+    val detail: String? = null,
+    /// `notInstalled`: the ways to get it going, the first one first.
+    val install: List<AgentInstall>? = null
+)
+
+@Serializable
+enum class AgentState(val string: String) {
+    @SerialName("down")
+    Down("down"),
+    @SerialName("starting")
+    Starting("starting"),
+    @SerialName("ready")
+    Ready("ready"),
+}
+
+/// How a conversation's last turn can be undone.
+@Serializable
+enum class UndoMode(val string: String) {
+    /// In place (ACP rewind).
+    @SerialName("rewind")
+    Rewind("rewind"),
+    /// A new conversation branched before the turn.
+    @SerialName("fork")
+    Fork("fork"),
+}
+
+@Serializable
+enum class AgentUpdateStage(val string: String) {
+    @SerialName("updating")
+    Updating("updating"),
+    /// Installed; the agent starts again.
+    @SerialName("restarting")
+    Restarting("restarting"),
+    @SerialName("updated")
+    Updated("updated"),
+    @SerialName("up_to_date")
+    UpToDate("up_to_date"),
+    @SerialName("failed")
+    Failed("failed"),
+}
+
+/// Why a native update failed.
+@Serializable
+enum class AgentUpdateFailure(val string: String) {
+    /// The agent's CLI is not on the computer.
+    @SerialName("cliNotFound")
+    CliNotFound("cliNotFound"),
+    /// The update command ran too long and was stopped.
+    @SerialName("timedOut")
+    TimedOut("timedOut"),
+    /// The update command failed; `detail`: its last output lines.
+    @SerialName("commandFailed")
+    CommandFailed("commandFailed"),
+    /// It could not be run or asked; `detail`: the system's error.
+    @SerialName("error")
+    Error("error"),
+    /// Updated, but the agent did not start again; `detail`: why, as `AgentProblem.detail`.
+    @SerialName("restartFailed")
+    RestartFailed("restartFailed"),
+    /// Updated, but the agent was not ready again in time.
+    @SerialName("restartTimedOut")
+    RestartTimedOut("restartTimedOut"),
+}
+
+/// A native harness self-update (`bridge/updateAgent`), as it goes.
+@Serializable
+data class AgentUpdate (
+    val state: AgentUpdateStage,
+    /// Set when `state` is `failed`.
+    val failure: AgentUpdateFailure? = null,
+    /// The CLI's own last output lines (or the error under `failure`), shown as they are.
+    val detail: String? = null,
+    val version: String? = null,
+    val previousVersion: String? = null,
+    /// When it got to `state`.
+    val at: Long
+)
+
+@Serializable
+data class QuotaBucket (
+    val id: String,
+    /// `5h`, `weekly`, `daily`, `monthly`, or whatever else the agent reports (`other` when it says nothing).
+    val window: String,
+    /// What is left, 0...1.
+    val remainingFraction: Double? = null,
+    val resetMs: Long? = null,
+    /// The bridge-priced reference USD capacity; on forecast windows (5h, weekly, daily, monthly) only.
+    val baselineCapUsd: Double? = null
+)
+
+@Serializable
+data class QuotaPool (
+    val id: String,
+    val label: String,
+    /// Set on a model-scoped pool (Claude's `Fable`).
+    val model: String? = null,
+    val buckets: List<QuotaBucket>,
+    /// False for a model-scoped pool already inside the agent's general pool (left out of summaries).
+    val countsInSummary: Boolean
+)
+
+@Serializable
+data class QuotaInfo (
+    val planTier: String? = null,
+    val pools: List<QuotaPool>,
+    val fetchedAt: Long
+)
+
+/// An agent the bridge runs, and what it can do.
+@Serializable
+data class AgentSummary (
+    val id: String,
+    val label: String,
+    val state: AgentState,
+    /// Why it is down (absent while it runs).
+    val error: AgentProblem? = null,
+    /// What the agent calls itself (ACP `agentInfo` title or name), once it has started.
+    val name: String? = null,
+    /// Takes images in a prompt.
+    val imageInput: Boolean,
+    /// The home folder on its computer.
+    val home: String,
+    /// Takes a message mid-turn at a step boundary ("Send next").
+    val steering: Boolean,
+    /// Antigravity's Turbo: the bridge approves every permission prompt.
+    val turbo: Boolean,
+    /// /btw side questions.
+    val btw: Boolean,
+    /// Takes the phone MCP server (Phone Use).
+    val phoneUse: Boolean,
+    val undo: UndoMode? = null,
+    /// Takes ACP `session/fork`.
+    val fork: Boolean,
+    /// `bridge/updateAgent` works for it.
+    val canUpdate: Boolean,
+    /// The last native update, if one ran since the bridge started.
+    val update: AgentUpdate? = null,
+    val quota: QuotaInfo? = null,
+    /// Antigravity's global Orchestrator setting; absent on agents without one.
+    val orchestrator: Boolean? = null
+)
+
+/// The `agent` push: an agent started, stopped or changed what it can do.
+@Serializable
+data class AgentPush (
+    val agentId: String,
+    val agent: AgentSummary
+)
+
+/// The `agent_update` push.
+@Serializable
+data class AgentUpdatePush (
+    val agentId: String,
+    val update: AgentUpdate
+)
+
+/// The `bridge/updateAgent` result: the update as it starts (or the one already going: `alreadyUpdating`); the
+/// `agent_update` pushes follow it.
+@Serializable
+data class AgentUpdateResult (
+    val update: AgentUpdate,
+    val alreadyUpdating: Boolean
+)
+
+/// The `bridge/agents` result.
+@Serializable
+data class AgentsResult (
+    val agents: List<AgentSummary>
+)
+
+/// `bridge/setAutoApprove` params (Turbo for one conversation).
+@Serializable
+data class AutoApproveParams (
+    val sessionId: String,
+    val enabled: Boolean,
+    val agent: String? = null
+)
+
+/// The `bridge/setAutoApprove` result.
+@Serializable
+data class AutoApproveResult (
+    val autoApprove: Boolean
+)
+
 /// Why a hand-over an agent asked for waits for the user.
 @Serializable
 enum class ApprovalReason(val string: String) {
@@ -264,34 +515,79 @@ data class BoardSnapshot (
     val updatedAt: Long
 )
 
+/// Where the bridge runs and what it offers.
 @Serializable
-data class QuotaBucket (
-    val id: String,
-    /// `5h`, `weekly`, `daily`, `monthly`, or whatever else the agent reports (`other` when it says nothing).
-    val window: String,
-    /// What is left, 0...1.
-    val remainingFraction: Double? = null,
-    val resetMs: Long? = null,
-    /// The bridge-priced reference USD capacity; on forecast windows (5h, weekly, daily, monthly) only.
-    val baselineCapUsd: Double? = null
+data class BridgeHost (
+    val version: String,
+    /// The wire protocol's version (`protocol` is a Swift keyword).
+    val protocolVersion: Long,
+    val hostname: String,
+    /// The bridge user's home folder.
+    val home: String,
+    /// `darwin`, `linux`, `win32`.
+    val platform: String,
+    /// It routes to several agents (`agent` in params picks one).
+    val multiAgent: Boolean,
+    /// The Team board (`team/*`).
+    val team: Boolean,
+    /// Usage reports (`bridge/usage`).
+    val usage: Boolean
 )
 
+/// The `ready` push (sent on connect, plus `pending`: the `request` pushes still waiting) and the `bridge/info` result.
 @Serializable
-data class QuotaPool (
-    val id: String,
-    val label: String,
-    /// Set on a model-scoped pool (Claude's `Fable`).
-    val model: String? = null,
-    val buckets: List<QuotaBucket>,
-    /// False for a model-scoped pool already inside the agent's general pool (left out of summaries).
-    val countsInSummary: Boolean
+data class BridgeInfo (
+    val bridge: BridgeHost,
+    val agents: List<AgentSummary>,
+    /// Conversations with a turn in flight (or subagents still working).
+    val running: List<String>,
+    /// The Team board; absent on a bridge without one.
+    val team: BoardSnapshot? = null,
+    /// A Mac with someone at it is connected: it alerts, the phones hold back.
+    val desk: Boolean
 )
 
+/// The `desk` push: whether a Mac with someone at it is connected (`ready`'s `desk`) changed.
 @Serializable
-data class QuotaInfo (
-    val planTier: String? = null,
-    val pools: List<QuotaPool>,
-    val fetchedAt: Long
+data class DeskPush (
+    val attended: Boolean
+)
+
+/// `bridge/detach` params: stop sending this client the conversation's updates.
+@Serializable
+data class DetachParams (
+    val sessionId: String,
+    val agent: String? = null
+)
+
+/// `bridge/noticed` params: this device alerted the user itself, so Bark need not push it too. Either a request
+/// (`key`, which names its agent) or a conversation's finished turn (`sessionId` with `turnEnd`, and its `agent`).
+@Serializable
+data class NoticedParams (
+    val key: String? = null,
+    val agent: String? = null,
+    val sessionId: String? = null,
+    val turnEnd: Boolean? = null
+)
+
+/// The result of a call that only does something (`bridge/restartAgent`, `bridge/detach`, `bridge/noticed`): `ok` false
+/// when there was nothing to do (`bridge/noticed` for a request or conversation the bridge no longer has).
+@Serializable
+data class OkResult (
+    val ok: Boolean
+)
+
+/// `bridge/setOrchestrator` params.
+@Serializable
+data class OrchestratorParams (
+    val agent: String? = null,
+    val enabled: Boolean
+)
+
+/// The `bridge/setOrchestrator` result.
+@Serializable
+data class OrchestratorResult (
+    val orchestrator: Boolean
 )
 
 /// The `quota` push: an agent has a new reading.
@@ -352,6 +648,121 @@ data class QuotaWindowTelemetry (
     val customCapUsd: Double? = null,
     /// Ledger windows only: the first turn inside the window.
     val firstTurnMs: Long? = null
+)
+
+/// `bridge/read` params: read now, or (`unread`) marked unread by hand.
+@Serializable
+data class ReadParams (
+    val sessionId: String,
+    val unread: Boolean? = null
+)
+
+/// The `session_created` push: a conversation started here (or branched off by undo).
+@Serializable
+data class SessionCreatedPush (
+    val agentId: String,
+    val sessionId: String,
+    val cwd: String? = null
+)
+
+/// The Team thread a conversation belongs to.
+@Serializable
+data class SessionThreadRef (
+    val id: String,
+    val title: String,
+    /// The thread is done.
+    val done: Boolean,
+    /// An earlier conversation of the thread's agent (it went on in a fresh one).
+    val earlier: Boolean
+)
+
+/// One conversation in the list.
+@Serializable
+data class SessionEntry (
+    val sessionId: String,
+    /// The agent it belongs to.
+    val agent: String,
+    val cwd: String? = null,
+    val title: String? = null,
+    /// The agent's ISO 8601 time of its last change.
+    val updatedAt: String? = null,
+    /// A prompt is in flight.
+    val running: Boolean,
+    /// Subagents it started still working.
+    val subagents: Long,
+    /// Loaded in the agent here.
+    val loaded: Boolean,
+    /// Requests waiting for the user.
+    val pending: Long,
+    /// Open in another client right now (`cli`, `claude-desktop`, …, `other`): it cannot be opened here.
+    val lockedBy: String? = null,
+    /// How the bridge's last turn in it ended (an ACP stop reason, or `agent_exited`), and when (bridge ms); absent
+    /// while it is busy.
+    val stopReason: String? = null,
+    val turnEndedAt: Long? = null,
+    /// When it was last read on any device (bridge ms), and whether it was marked unread by hand.
+    val seenAt: Long? = null,
+    val markedUnread: Boolean,
+    val thread: SessionThreadRef? = null
+)
+
+/// The `session_flags` push: Turbo (`bridge/setAutoApprove`) changed for a conversation.
+@Serializable
+data class SessionFlagsPush (
+    val agentId: String,
+    val sessionId: String,
+    val autoApprove: Boolean
+)
+
+/// The `session_info` push: the agent retitled a conversation.
+@Serializable
+data class SessionInfoPush (
+    val agentId: String,
+    val sessionId: String,
+    val title: String? = null,
+    val updatedAt: String? = null
+)
+
+/// Every agent's conversations, newest first: the `sessions` push (when the list changed) and the `session/list`
+/// result without an `agent`. Agents in `failed` could not be asked this time (down, or too slow): keep their rows.
+@Serializable
+data class SessionList (
+    val sessions: List<SessionEntry>,
+    val failed: List<String>
+)
+
+/// The `session_locked` push: opened in another client on the computer; the bridge let go of its copy.
+@Serializable
+data class SessionLockedPush (
+    val agentId: String,
+    val sessionId: String,
+    /// As `SessionEntry.lockedBy`.
+    val lockedBy: String
+)
+
+/// A conversation's read state: the `read` push (it changed on some device) and the `bridge/read` result.
+@Serializable
+data class SessionRead (
+    val sessionId: String,
+    /// Bridge ms; absent: never read.
+    val seenAt: Long? = null,
+    val markedUnread: Boolean
+)
+
+/// The `session_rewound` push: undo cut the transcript back (attach again).
+@Serializable
+data class SessionRewoundPush (
+    val agentId: String,
+    val sessionId: String,
+    val epoch: String,
+    val lastSeq: Long
+)
+
+/// The `session_unlocked` push: closed there again.
+@Serializable
+data class SessionUnlockedPush (
+    val agentId: String,
+    val sessionId: String
 )
 
 /// `team/approve`: lets a waiting hand-over go ahead, to the agent it named or to `to`.

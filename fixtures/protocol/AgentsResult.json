@@ -1,0 +1,59 @@
+{
+  "agents": [
+    {
+      "id": "agy",
+      "label": "Antigravity",
+      "state": "down",
+      "error": {
+        "kind": "exited",
+        "code": 1,
+        "signal": "SIGKILL",
+        "detail": "panic: out of memory | exit"
+      },
+      "imageInput": false,
+      "home": "/Users/me",
+      "steering": true,
+      "turbo": true,
+      "btw": false,
+      "phoneUse": true,
+      "undo": "fork",
+      "fork": false,
+      "canUpdate": true,
+      "update": {
+        "state": "failed",
+        "failure": "restartFailed",
+        "detail": "agy: command not found",
+        "previousVersion": "1.6.0",
+        "at": 1797298000000
+      },
+      "orchestrator": true
+    },
+    {
+      "id": "codex",
+      "label": "Codex",
+      "state": "down",
+      "error": {
+        "kind": "notInstalled",
+        "install": [
+          {
+            "missing": "codexAdapter",
+            "run": "npm install --prefix \"/Users/me/.leash/codex-acp\" @agentclientprotocol/codex-acp"
+          },
+          {
+            "missing": "command",
+            "command": "codex-acp",
+            "configPath": "/Users/me/.leash/config.json"
+          }
+        ]
+      },
+      "imageInput": false,
+      "home": "/Users/me",
+      "steering": false,
+      "turbo": false,
+      "btw": false,
+      "phoneUse": false,
+      "fork": false,
+      "canUpdate": false
+    }
+  ]
+}

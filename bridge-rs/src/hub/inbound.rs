@@ -7,6 +7,7 @@ use super::{Hub, HubEvent, Locked};
 use crate::acp::{RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::{Map, Value};
+use crate::protocol::{self, SessionInfoPush};
 use crate::rt::{self, Cancel};
 
 pub const TEAM_SERVER: &str = "team";
@@ -79,8 +80,11 @@ impl Hub {
                 let s = st.sessions.get_mut(&sid).unwrap();
                 if u.has("title") { s.title = u.get("title").clone(); }
                 if u.get("updatedAt").truthy() { s.updated_at = u.get("updatedAt").clone(); }
-                let msg = obj! { "op" => "session_info", "sessionId" => sid.as_str(), "title" => s.title.clone(), "updatedAt" => s.updated_at.clone() };
-                self.broadcast(msg);
+                let msg = SessionInfoPush {
+                    agent_id: self.id.clone(), session_id: sid.clone(),
+                    title: s.title.as_str().map(String::from), updated_at: s.updated_at.as_str().map(String::from),
+                };
+                self.broadcast(protocol::push("session_info", &msg));
             }
             "user_message_chunk" => {
                 // We already echoed the user's prompt ourselves; drop the agent's live echo of it.

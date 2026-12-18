@@ -314,7 +314,7 @@ extension MacSidebarView {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(a.state == "starting" ? "Starting \(a.label)…" : "\(a.label) offline")
                                 .font(.system(size: 12, weight: .medium))
-                            if let e = a.error { Text(verbatim: e).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(2) }
+                            if let e = a.error { Text(verbatim: e.text).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(2) }
                         }
                         Spacer(minLength: 4)
                         if a.state == "down" {

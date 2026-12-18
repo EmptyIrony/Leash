@@ -1,5 +1,21 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.AgentProblem
+import dev.leash.personal.core.protocol.AgentProblemKind
+import dev.leash.personal.core.protocol.AgentPush
+import dev.leash.personal.core.protocol.AgentState
+import dev.leash.personal.core.protocol.AgentSummary
+import dev.leash.personal.core.protocol.AgentUpdate
+import dev.leash.personal.core.protocol.AgentUpdateResult
+import dev.leash.personal.core.protocol.AgentUpdateStage
+import dev.leash.personal.core.protocol.BridgeHost
+import dev.leash.personal.core.protocol.BridgeInfo
+import dev.leash.personal.core.protocol.OrchestratorResult
+import dev.leash.personal.core.protocol.QuotaBucket
+import dev.leash.personal.core.protocol.QuotaInfo
+import dev.leash.personal.core.protocol.QuotaPool
+import dev.leash.personal.core.protocol.SessionEntry
+import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -8,6 +24,9 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,7 +75,7 @@ class AppModelTest {
         val model = AppModel(scope.backgroundScope, settings, link, demo?.let { d -> { d } }, hooks)
         val state get() = model.state.value
         init {
-            link.on("session/list") { jsonObj("sessions" to emptyList<Any>()) }
+            link.on("session/list") { jsonObj("sessions" to emptyList<JsonElement>(), "failed" to emptyList<String>()) }
             link.on("bridge/quota") { jsonObj("quota" to null) }
         }
     }
@@ -64,14 +83,34 @@ class AppModelTest {
     @Before fun pinClock() { Clock.now = { 1_000_000L } }
     @After fun unpinClock() { Clock.now = { System.currentTimeMillis() } }
 
-    private fun readyFrame(pending: List<JsonElement> = emptyList(), running: List<String> = emptyList()) = jsonObj(
-        "op" to "ready", "bridge" to jsonObj("home" to "/Users/me", "version" to "1"), "agent" to jsonObj("state" to "ready"),
-        "agents" to listOf(
-            jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "home" to "/Users/me", "turbo" to true,
-                "info" to jsonObj("agentInfo" to jsonObj("title" to "Antigravity CLI"), "agentCapabilities" to jsonObj("promptCapabilities" to jsonObj("image" to true))),
-                "quota" to jsonObj("pools" to listOf(jsonObj("id" to "gemini", "label" to "Gemini", "buckets" to listOf(jsonObj("id" to "b", "window" to "5h", "remainingFraction" to 0.4)), "countsInSummary" to true)), "fetchedAt" to 1_000_000L)),
-            jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "steering" to true, "btw" to true, "home" to "/home/me")),
-        "pending" to pending, "running" to running,
+    /** A push as the bridge sends it: `{op, ...the protocol struct's fields}` (plus hand-read extras such as `ready`'s pending). */
+    private fun push(op: String, body: JsonElement, vararg extra: Pair<String, Any?>): JsonElement =
+        JsonObject(mapOf<String, JsonElement>("op" to JsonPrimitive(op)) + body.jsonObject + jsonObj(*extra))
+
+    private fun agent(
+        id: String, label: String, home: String = "/Users/me", state: AgentState = AgentState.Ready, turbo: Boolean = false, steering: Boolean = false,
+        btw: Boolean = false, name: String? = null, imageInput: Boolean = false, quota: QuotaInfo? = null, orchestrator: Boolean? = null,
+        canUpdate: Boolean = false, error: AgentProblem? = null,
+    ) = AgentSummary(
+        id = id, label = label, state = state, error = error, name = name, imageInput = imageInput, home = home, steering = steering, turbo = turbo,
+        btw = btw, phoneUse = false, fork = false, canUpdate = canUpdate, quota = quota, orchestrator = orchestrator,
+    )
+
+    private val defaultAgents = listOf(
+        agent("agy", "Antigravity", turbo = true, name = "Antigravity CLI", imageInput = true, quota = QuotaInfo(
+            pools = listOf(QuotaPool(id = "gemini", label = "Gemini", buckets = listOf(QuotaBucket(id = "b", window = "5h", remainingFraction = 0.4)), countsInSummary = true)),
+            fetchedAt = 1_000_000L,
+        )),
+        agent("claude", "Claude Code", home = "/home/me", steering = true, btw = true),
+    )
+
+    private fun readyFrame(pending: List<JsonElement> = emptyList(), running: List<String> = emptyList(), agents: List<AgentSummary> = defaultAgents) = push(
+        "ready",
+        BridgeInfo(
+            bridge = BridgeHost(version = "1", protocolVersion = 1, hostname = "studio", home = "/Users/me", platform = "darwin", multiAgent = true, team = false, usage = false),
+            agents = agents, running = running, desk = false,
+        ).toProtocolJson(),
+        "pending" to pending,
     )
 
     private fun permission(key: String, sid: String, subagent: JsonElement? = null) = jsonObj(
@@ -85,9 +124,15 @@ class AppModelTest {
         r.link.emit(ready); runCurrent()
     }
 
-    private fun session(id: String, agent: String = "claude", title: String? = "T $id", updatedAt: String = "2026-11-23T01:00:00Z", extra: Map<String, Any?> = emptyMap()) =
-        jsonObj("sessionId" to id, "cwd" to "/Users/me/proj", "title" to title, "updatedAt" to updatedAt,
-            "_leash" to jsonObj("agent" to agent, "running" to false, "subagents" to 0, "pending" to 0, "lockedBy" to null, "stopReason" to null, "turnEndedAt" to null, *extra.toList().toTypedArray()))
+    private fun session(
+        id: String, agent: String = "claude", title: String? = "T $id", updatedAt: String = "2026-11-23T01:00:00Z",
+        turnEndedAt: Long? = null, seenAt: Long? = null, markedUnread: Boolean = false,
+    ) = SessionEntry(
+        sessionId = id, agent = agent, cwd = "/Users/me/proj", title = title, updatedAt = updatedAt, running = false, subagents = 0, loaded = false,
+        pending = 0, turnEndedAt = turnEndedAt, seenAt = seenAt, markedUnread = markedUnread,
+    ).toProtocolJson()
+
+    private fun sessionList(vararg sessions: JsonElement, failed: List<String> = emptyList()) = jsonObj("sessions" to sessions.toList(), "failed" to failed)
 
     // MARK: settings, links, lifecycle
 
@@ -125,7 +170,7 @@ class AppModelTest {
 
     @Test fun pairingAnotherBridgeDropsTheOldLiveState() = runTest {
         val r = Rig(this)
-        r.link.on("session/list") { jsonObj("sessions" to listOf(session("a"))) }
+        r.link.on("session/list") { sessionList(session("a")) }
         connect(r, readyFrame(pending = listOf(permission("claude:1", "a")), running = listOf("a")))
         r.model.store("a")
         assertEquals(1, r.state.sessions.size)
@@ -157,7 +202,7 @@ class AppModelTest {
 
     @Test fun demoSwitchSwapsTheLinkAndResetsLiveState() = runTest {
         val demo = FakeLink()
-        demo.on("session/list") { jsonObj("sessions" to emptyList<Any>()) }
+        demo.on("session/list") { sessionList() }
         val r = Rig(this, demo = demo)
         connect(r, readyFrame(running = listOf("x")))
         assertEquals(setOf("x"), r.state.running)
@@ -181,7 +226,7 @@ class AppModelTest {
 
     @Test fun readyBuildsAgentsQuotaPendingAndRunningThenRefreshes() = runTest {
         val r = Rig(this)
-        r.link.on("session/list") { jsonObj("sessions" to listOf(session("a", updatedAt = "2026-11-22T00:00:00Z"), session("b", agent = "agy", updatedAt = "2026-11-23T00:00:00Z", title = null), session("c", updatedAt = "2026-11-21T00:00:00Z"))) }
+        r.link.on("session/list") { sessionList(session("a", updatedAt = "2026-11-22T00:00:00Z"), session("b", agent = "agy", updatedAt = "2026-11-23T00:00:00Z", title = null), session("c", updatedAt = "2026-11-21T00:00:00Z")) }
         connect(r, readyFrame(pending = listOf(permission("claude:1", "a")), running = listOf("c")))
         val s = r.state
         assertEquals("/Users/me", s.bridgeHome)
@@ -202,21 +247,21 @@ class AppModelTest {
         assertEquals(listOf("/Users/me/proj"), s.recentFolders("claude"))
     }
 
-    @Test fun listSessionsFollowsCursorPages() = runTest {
+    @Test fun aListThatDoesNotMatchTheProtocolIsReportedNotReadWithDefaults() = runTest {
         val r = Rig(this)
-        r.link.on("session/list") { p -> if (p["cursor"].string == null) jsonObj("sessions" to listOf(session("a")), "nextCursor" to "c2") else jsonObj("sessions" to listOf(session("b", updatedAt = "2026-11-24T00:00:00Z"))) }
+        r.link.on("session/list") { jsonObj("sessions" to listOf(jsonObj("sessionId" to "a")), "failed" to emptyList<String>()) }
         connect(r)
-        assertEquals(listOf("b", "a"), r.state.sessions.map { it.id })
-        assertEquals(listOf(null, "c2"), r.link.callsOf("session/list").map { it["cursor"].string })
+        assertEquals(Issue.ProtocolMismatch, r.state.sessionsError?.issue)
+        assertTrue(r.state.sessions.isEmpty())
     }
 
     @Test fun aPushedListReplacesTheRowsButKeepsThoseOfAnAgentThatFailed() = runTest {
         val r = Rig(this)
-        r.link.on("session/list") { jsonObj("sessions" to listOf(session("a"), session("g", agent = "agy"))) }
+        r.link.on("session/list") { sessionList(session("a"), session("g", agent = "agy")) }
         connect(r)
-        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("b")), "errors" to jsonObj("agy" to "down"))); runCurrent()
+        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("b")), "failed" to listOf("agy"))); runCurrent()
         assertEquals(setOf("b", "g"), r.state.sessions.map { it.id }.toSet())
-        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("b")), "errors" to jsonObj())); runCurrent()
+        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("b")), "failed" to emptyList<String>())); runCurrent()
         assertEquals(listOf("b"), r.state.sessions.map { it.id })
     }
 
@@ -230,7 +275,7 @@ class AppModelTest {
 
     @Test fun requestsAreTrackedCountedAndResolved() = runTest {
         val r = Rig(this)
-        r.link.on("session/list") { jsonObj("sessions" to listOf(session("a"))) }
+        r.link.on("session/list") { sessionList(session("a")) }
         connect(r)
         r.model.sceneChanged(true); runCurrent()
         r.link.emit(permission("claude:7", "a", jsonObj("sessionId" to "child", "title" to "Explore", "description" to "Explore")))
@@ -284,7 +329,7 @@ class AppModelTest {
 
     @Test fun turnFramesMoveRunningStateAndTheListRow() = runTest {
         val r = Rig(this)
-        r.link.on("session/list") { jsonObj("sessions" to listOf(session("a"))) }
+        r.link.on("session/list") { sessionList(session("a")) }
         connect(r)
         val st = r.model.store("a")
         r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to true, "subagents" to 0, "startedAt" to 5000, "bytesPerToken" to 3.25))
@@ -325,7 +370,7 @@ class AppModelTest {
 
     @Test fun queueShellFlagsTitleAndLockFramesReachTheStoreAndList() = runTest {
         val r = Rig(this)
-        r.link.on("session/list") { jsonObj("sessions" to listOf(session("a"))) }
+        r.link.on("session/list") { sessionList(session("a")) }
         connect(r)
         val st = r.model.store("a")
         st.attached = true
@@ -333,19 +378,19 @@ class AppModelTest {
         assertEquals(listOf(QueuedMessage("claude:q1", "next", 0)), st.queued)
         r.link.emit(jsonObj("op" to "shell", "sessionId" to "a", "running" to true))
         assertTrue(st.shellRunning)
-        r.link.emit(jsonObj("op" to "session_flags", "sessionId" to "a", "autoApprove" to true))
+        r.link.emit(jsonObj("op" to "session_flags", "agentId" to "claude", "sessionId" to "a", "autoApprove" to true))
         assertTrue(st.autoApprove)
-        r.link.emit(jsonObj("op" to "session_info", "sessionId" to "a", "title" to "Renamed"))
+        r.link.emit(jsonObj("op" to "session_info", "agentId" to "claude", "sessionId" to "a", "title" to "Renamed"))
         assertEquals("Renamed", st.title)
         assertEquals("Renamed", r.state.sessions[0].title)
-        r.link.emit(jsonObj("op" to "session_locked", "sessionId" to "a", "lockedBy" to "cli"))
+        r.link.emit(jsonObj("op" to "session_locked", "agentId" to "claude", "sessionId" to "a", "lockedBy" to "cli"))
         assertEquals("cli", st.lockedBy)
         assertFalse(st.attached)
         assertEquals("cli", r.state.sessions[0].lockedBy)
         // unlocked while on screen: reloads
         r.link.on("bridge/attach") { jsonObj("epoch" to "e1", "lastSeq" to 0, "reset" to true, "events" to emptyList<Any>()) }
         r.model.visibleSessionId = "a"
-        r.link.emit(jsonObj("op" to "session_unlocked", "sessionId" to "a")); runCurrent()
+        r.link.emit(jsonObj("op" to "session_unlocked", "agentId" to "claude", "sessionId" to "a")); runCurrent()
         assertNull(st.lockedBy)
         assertNull(r.state.sessions[0].lockedBy)
         assertEquals(1, r.link.callsOf("bridge/attach").size)
@@ -361,18 +406,23 @@ class AppModelTest {
         r.link.emit(jsonObj("op" to "quota", "agentId" to "claude", "quota" to jsonObj("pools" to listOf(jsonObj("id" to "3p")))))
         assertEquals("3p", r.state.tightestPool!!.id)
         assertTrue(r.state.quotaErrors["claude"] != null)
-        r.link.emit(jsonObj("op" to "agent", "agentId" to "claude", "state" to "down", "error" to "ssh failed"))
+        val down = agent("claude", "Claude Code", state = AgentState.Down, error = AgentProblem(AgentProblemKind.StartFailed, detail = "ssh failed"))
+        r.link.emit(push("agent", AgentPush("claude", down).toProtocolJson()))
         assertEquals("down", r.state.agent("claude")!!.state)
-        assertEquals("ssh failed", r.state.agent("claude")!!.error)
+        assertEquals(AgentProblemKind.StartFailed, r.state.agent("claude")!!.error?.kind)
+        assertEquals("ssh failed", r.state.agent("claude")!!.error?.detail)
+        // one that does not match its type is not read with defaults
+        r.link.emit(jsonObj("op" to "agent", "agentId" to "agy", "agent" to jsonObj("id" to "agy", "state" to "down")))
+        assertEquals(Issue.ProtocolMismatch, r.state.sessionsError?.issue)
         assertFalse(r.state.isReady("claude"))
         assertTrue(r.state.isReady("agy"))
     }
 
     @Test fun unreadFollowsTheBridgesReadMarksOnEveryDevice() = runTest {
         val r = Rig(this, InMemorySettingsStore(Settings(host = "h", token = "t")))
-        r.link.on("session/list") { jsonObj("sessions" to listOf(
-            session("a", extra = mapOf("turnEndedAt" to 900_000L, "seenAt" to 800_000L)),
-            session("b", extra = mapOf("turnEndedAt" to 100_000L, "seenAt" to 200_000L)))) }
+        r.link.on("session/list") { sessionList(
+            session("a", turnEndedAt = 900_000L, seenAt = 800_000L),
+            session("b", turnEndedAt = 100_000L, seenAt = 200_000L)) }
         connect(r)
         fun row(id: String) = r.state.sessions.first { it.id == id }
         assertTrue(r.model.isUnread(row("a")))
@@ -403,18 +453,18 @@ class AppModelTest {
 
     @Test fun aChatOpenedBeforeTheListKnewItsTurnEndedIsReadOnceTheListArrives() = runTest {
         val r = Rig(this, InMemorySettingsStore(Settings(host = "h", token = "t")))
-        r.link.on("session/list") { jsonObj("sessions" to listOf(session("a", extra = mapOf("turnEndedAt" to 100_000L, "seenAt" to 200_000L)))) }
+        r.link.on("session/list") { sessionList(session("a", turnEndedAt = 100_000L, seenAt = 200_000L)) }
         connect(r)
         r.model.visibleSessionId = "a"
         r.model.sceneChanged(true); runCurrent()
         assertTrue(r.link.callsOf("bridge/read").isEmpty())   // nothing unread yet, as far as this device knows
-        val newer = mapOf("turnEndedAt" to 300_000L, "seenAt" to 200_000L)
-        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("a", extra = newer)), "errors" to jsonObj())); runCurrent()
+        val newer = session("a", turnEndedAt = 300_000L, seenAt = 200_000L)
+        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(newer), "failed" to emptyList<String>())); runCurrent()
         assertEquals(1, r.link.callsOf("bridge/read").size)
         assertFalse(r.model.isUnread(r.state.sessions.single()))
         // marked unread by hand on another device: the next push leaves it so
-        val marked = mapOf("turnEndedAt" to 300_000L, "seenAt" to 300_000L, "markedUnread" to true)
-        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("a", extra = marked)), "errors" to jsonObj())); runCurrent()
+        val marked = session("a", turnEndedAt = 300_000L, seenAt = 300_000L, markedUnread = true)
+        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(marked), "failed" to emptyList<String>())); runCurrent()
         assertEquals(1, r.link.callsOf("bridge/read").size)
         assertTrue(r.model.isUnread(r.state.sessions.single()))
     }
@@ -493,7 +543,7 @@ class AppModelTest {
 
     @Test fun anAttachLockedElsewhereRecordsTheHolder() = runTest {
         val r = Rig(this)
-        r.link.on("session/list") { jsonObj("sessions" to listOf(session("a"))) }
+        r.link.on("session/list") { sessionList(session("a")) }
         r.link.on("bridge/attach") { throw BridgeError(BridgeError.LOCKED_ELSEWHERE, "open elsewhere", "claude-desktop") }
         connect(r)
         val st = r.model.store("a")
@@ -1059,18 +1109,10 @@ class AppModelTest {
 
     @Test fun orchestratorToggleUpdatesStateAndSyncsViaAgentFlags() = runTest {
         val r = Rig(this)
-        r.link.on("bridge/setOrchestrator") { p -> jsonObj("ok" to true, "orchestrator" to (p["enabled"].bool ?: true)) }
+        r.link.on("bridge/setOrchestrator") { p -> OrchestratorResult(p["enabled"].bool ?: true).toProtocolJson() }
         r.model.start(); runCurrent()
         r.link.set(LinkState.Connected)
-        r.link.emit(jsonObj(
-            "op" to "ready",
-            "bridge" to jsonObj("version" to "1", "protocol" to 1, "home" to "/Users/me"),
-            "agent" to jsonObj("state" to "ready"),
-            "agents" to listOf(
-                jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "turbo" to true, "orchestrator" to true),
-                jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready"),
-            ),
-        ))
+        r.link.emit(readyFrame(agents = listOf(agent("agy", "Antigravity", turbo = true, orchestrator = true), agent("claude", "Claude Code"))))
         runCurrent()
         assertTrue(r.state.supportsOrchestrator("agy"))
         assertTrue(r.state.orchestratorEnabled("agy"))
@@ -1091,26 +1133,18 @@ class AppModelTest {
     @Test fun updateAgentTransitionsThroughRpcAndBroadcasts() = runTest {
         val r = Rig(this)
         r.link.on("bridge/updateAgent") { _ ->
-            jsonObj("ok" to true, "update" to jsonObj("state" to "updating", "at" to 1000L))
+            AgentUpdateResult(AgentUpdate(state = AgentUpdateStage.Updating, at = 1000L), alreadyUpdating = false).toProtocolJson()
         }
         r.model.start(); runCurrent()
         r.link.set(LinkState.Connected)
-        r.link.emit(jsonObj(
-            "op" to "ready",
-            "bridge" to jsonObj("version" to "1", "protocol" to 1, "home" to "/Users/me"),
-            "agent" to jsonObj("state" to "ready"),
-            "agents" to listOf(
-                jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "canUpdate" to true),
-                jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "canUpdate" to false),
-            ),
-        ))
+        r.link.emit(readyFrame(agents = listOf(agent("agy", "Antigravity", canUpdate = true), agent("claude", "Claude Code"))))
         runCurrent()
         assertTrue(r.state.agent("agy")!!.canUpdate)
         assertFalse(r.state.agent("claude")!!.canUpdate)
 
         r.model.updateAgent("agy")
         assertTrue(r.state.agent("agy")!!.isUpdating)
-        assertEquals("updating", r.state.agent("agy")!!.update?.state)
+        assertEquals(AgentUpdateStage.Updating, r.state.agent("agy")!!.update?.state)
         runCurrent()
         val call = r.link.callsOf("bridge/updateAgent").single()
         assertEquals("agy", call["agent"].string)
@@ -1122,7 +1156,7 @@ class AppModelTest {
         ))
         runCurrent()
         assertFalse(r.state.agent("agy")!!.isUpdating)
-        assertEquals("updated", r.state.agent("agy")!!.update?.state)
+        assertEquals(AgentUpdateStage.Updated, r.state.agent("agy")!!.update?.state)
         assertEquals("1.6.1", r.state.agent("agy")!!.update?.version)
     }
 }

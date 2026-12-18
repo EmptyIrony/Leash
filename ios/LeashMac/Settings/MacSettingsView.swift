@@ -49,7 +49,7 @@ private struct MacAgentsSettingsTab: View {
                 if model.agents.isEmpty {
                     LabeledContent("Agent", value: model.agentState)
                     if let e = model.agentError {
-                        Text(verbatim: e).font(.caption).foregroundStyle(Theme.danger)
+                        Text(verbatim: e.text).font(.caption).foregroundStyle(Theme.danger)
                     }
                 } else {
                     ForEach(model.agents) { a in
@@ -78,7 +78,7 @@ private struct MacAgentsSettingsTab: View {
                                         if a.isUpdating {
                                             HStack(spacing: 5) {
                                                 ProgressView().controlSize(.mini)
-                                                Text(a.update?.state == "restarting" ? "Restarting…" : "Updating…")
+                                                Text(a.update?.state == .restarting ? "Restarting…" : "Updating…")
                                             }
                                         } else {
                                             Text("Update")
@@ -92,7 +92,7 @@ private struct MacAgentsSettingsTab: View {
                                     .disabled(!model.isConnected || a.isUpdating)
                             }
                             if let e = a.error {
-                                Text(verbatim: e)
+                                Text(verbatim: e.text)
                                     .font(.caption)
                                     .foregroundStyle(Theme.danger)
                                     .lineLimit(3)
@@ -121,23 +121,23 @@ private struct MacAgentsSettingsTab: View {
     }
 
     @ViewBuilder
-    private func macAgentUpdateStatusRow(_ u: AgentUpdateStatus) -> some View {
+    private func macAgentUpdateStatusRow(_ u: AgentUpdate) -> some View {
         switch u.state {
-        case "updating":
+        case .updating:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
                 Text("Updating…")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
-        case "restarting":
+        case .restarting:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
                 Text("Restarting after update…")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
-        case "updated":
+        case .updated:
             HStack(spacing: 5) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption)
@@ -152,7 +152,7 @@ private struct MacAgentsSettingsTab: View {
                         .foregroundStyle(Theme.success)
                 }
             }
-        case "up_to_date":
+        case .upToDate:
             HStack(spacing: 5) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption)
@@ -167,25 +167,23 @@ private struct MacAgentsSettingsTab: View {
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
-        case "failed":
+        case .failed:
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(Theme.danger)
-                    Text("Update failed")
+                    Text(verbatim: u.failureText)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(Theme.danger)
                 }
-                if let msg = u.message, !msg.isEmpty {
+                if let msg = u.detail, !msg.isEmpty {
                     Text(verbatim: msg)
                         .font(.caption2)
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(3)
                 }
             }
-        default:
-            EmptyView()
         }
     }
 }

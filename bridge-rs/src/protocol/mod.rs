@@ -19,16 +19,21 @@
 //!     every fixture and must write back the same JSON. Then use the field in the bridge and the apps.
 //!
 //! The bridge itself still speaks `crate::json::Value`: build the struct, then `to_value` (field order kept). State the
-//! bridge keeps as JSON (team.json's threads) is turned into these types where it goes out (team/view.rs), so a field the
-//! apps get is added there too.
+//! bridge keeps as JSON (team.json's threads, the agents' session lists with the hub's `_leash` marks) is turned into
+//! these types where it goes out (team/view.rs, router/list.rs), so a field the apps get is added there too. A field is
+//! never named after a Swift keyword (`protocol`, `extension`, …): the generated Swift would not compile.
 
+pub mod agents;
 pub mod quota;
+pub mod sessions;
 pub mod team;
 pub mod usage;
 #[cfg(test)]
 mod fixtures;
 
+pub use agents::*;
 pub use quota::*;
+pub use sessions::*;
 pub use team::*;
 pub use usage::*;
 

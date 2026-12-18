@@ -364,7 +364,7 @@ mod tests {
         let mut s = open(port, "sekrit");
         let ready = recv(&mut s);
         assert_eq!(ready.get("op").as_str(), Some("ready"));
-        assert_eq!(ready.get("agent").get("state").as_str(), Some("ready"));
+        assert_eq!(ready.get("agents").idx(0).get("state").as_str(), Some("ready"));
         send(&mut s, obj! { "op" => "ping", "t" => 7 });
         assert_eq!(recv(&mut s), obj! { "op" => "pong", "t" => 7 });
         send(&mut s, obj! { "op" => "call", "id" => 1, "method" => "session/new", "params" => obj! { "cwd" => tmp.as_str() } });

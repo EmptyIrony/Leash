@@ -33,12 +33,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.R
+import dev.leash.personal.text.agentProblemText
+import dev.leash.personal.text.agentUpdateFailureText
 import dev.leash.personal.text.linkText
 import dev.leash.personal.text.res
-import dev.leash.personal.core.AgentUpdateStatus
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.LinkState
 import dev.leash.personal.core.parsePairingLink
+import dev.leash.personal.core.protocol.AgentUpdate
+import dev.leash.personal.core.protocol.AgentUpdateStage
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.components.ScrollScreen
 import dev.leash.personal.ui.components.SectionGap
@@ -171,7 +174,7 @@ fun SettingsScreen(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(a.label, style = Leash.type.body, color = c.textPrimary)
                             a.name?.let { Text(it, style = Leash.type.footnote, color = c.textSecondary) }
-                            a.error?.let { Text(it, style = Leash.type.footnote, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                            a.error?.let { Text(res().agentProblemText(it), style = Leash.type.footnote, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                             a.update?.let { AgentUpdateStatusNote(it) }
                         }
                         Text(a.state, style = Leash.type.subheadline, color = if (a.isReady) c.success else c.attention)
@@ -191,14 +194,14 @@ fun SettingsScreen(
                 }
                 if (state.agents.isEmpty() && state.isConnected) {
                     ValueRow(stringResource(R.string.agent_none), value = state.agentState)
-                    state.agentError?.let { NoteRow(it, c.textSecondary) }
+                    state.agentError?.let { NoteRow(res().agentProblemText(it), c.textSecondary) }
                 }
                 ValueRow(stringResource(R.string.reconnect), labelColor = c.accent, onClick = { model.reconfigure() }, last = state.agents.isEmpty())
                 state.agents.forEachIndexed { i, a ->
                     if (a.canUpdate) {
                         val updateLabel = when (a.update?.state) {
-                            "updating" -> stringResource(R.string.updating_agent, a.label)
-                            "restarting" -> stringResource(R.string.restarting_agent, a.label)
+                            AgentUpdateStage.Updating -> stringResource(R.string.updating_agent, a.label)
+                            AgentUpdateStage.Restarting -> stringResource(R.string.restarting_agent, a.label)
                             else -> stringResource(R.string.update_agent, a.label)
                         }
                         val canTapUpdate = state.isConnected && !a.isUpdating
@@ -270,21 +273,21 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun AgentUpdateStatusNote(u: AgentUpdateStatus) {
+private fun AgentUpdateStatusNote(u: AgentUpdate) {
     val c = Leash.colors
     when (u.state) {
-        "updating", "restarting" -> Row(
+        AgentUpdateStage.Updating, AgentUpdateStage.Restarting -> Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.6.dp, color = c.textSecondary)
             Text(
-                stringResource(if (u.state == "restarting") R.string.agent_update_restarting else R.string.agent_update_updating),
+                stringResource(if (u.state == AgentUpdateStage.Restarting) R.string.agent_update_restarting else R.string.agent_update_updating),
                 style = Leash.type.footnote,
                 color = c.textSecondary,
             )
         }
-        "updated" -> Row(
+        AgentUpdateStage.Updated -> Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
@@ -296,7 +299,7 @@ private fun AgentUpdateStatusNote(u: AgentUpdateStatus) {
                 color = c.success,
             )
         }
-        "up_to_date" -> Row(
+        AgentUpdateStage.UpToDate -> Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
@@ -308,17 +311,17 @@ private fun AgentUpdateStatusNote(u: AgentUpdateStatus) {
                 color = c.textSecondary,
             )
         }
-        "failed" -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        AgentUpdateStage.Failed -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(LeashIcons.warning, contentDescription = null, modifier = Modifier.size(13.dp), tint = c.danger)
-                Text(stringResource(R.string.agent_update_failed), style = Leash.type.footnote, color = c.danger)
+                Text(res().agentUpdateFailureText(u.failure), style = Leash.type.footnote, color = c.danger)
             }
-            if (!u.message.isNullOrEmpty()) {
+            if (!u.detail.isNullOrEmpty()) {
                 Text(
-                    u.message,
+                    u.detail,
                     style = Leash.type.caption,
                     color = c.textSecondary,
                     maxLines = 3,

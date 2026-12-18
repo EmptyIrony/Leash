@@ -149,7 +149,7 @@ fn a_conversation_with_phone_use_lists_swipts_tools_and_runs_js_through_leash() 
     let (phone, mac) = (Phone::new(1, &sw), Phone::new(2, &sw));
     h.attach_client(&phone.client);
     h.attach_client(&mac.client);
-    assert_eq!(h.agent_summary().get("phoneUse"), &Value::Bool(true));
+    assert!(h.agent_summary().phone_use);
     phone.relaying(true);
 
     let ns = h.handle_call(Some(&phone.client), "session/new", obj! { "cwd" => dir.as_str(), "phoneUse" => true }).unwrap();
@@ -245,7 +245,7 @@ fn a_phone_that_cannot_be_used_is_a_tool_result_and_phone_use_is_remembered() {
 fn an_agent_without_mcp_over_acp_is_refused_phone_use() {
     let dir = home();
     let h = setup(&dir, false);
-    assert_eq!(h.agent_summary().get("phoneUse"), &Value::Bool(false));
+    assert!(!h.agent_summary().phone_use);
     let e = h.handle_call(None, "session/new", obj! { "cwd" => dir.as_str(), "phoneUse" => true }).unwrap_err();
     assert!(e.code == -32601 && e.message.contains("no MCP over ACP"));
     assert_eq!(h.handle_call(None, "session/new", obj! { "cwd" => dir.as_str() }).unwrap().get("phoneUse"), &Value::Bool(false));

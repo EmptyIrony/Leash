@@ -17,6 +17,11 @@ import dev.leash.personal.core.Problem
 import dev.leash.personal.core.QuotaFormat
 import dev.leash.personal.core.SubagentLine
 import dev.leash.personal.core.SummaryKind
+import dev.leash.personal.core.protocol.AgentInstall
+import dev.leash.personal.core.protocol.AgentProblem
+import dev.leash.personal.core.protocol.AgentProblemKind
+import dev.leash.personal.core.protocol.AgentUpdateFailure
+import dev.leash.personal.core.protocol.MissingPiece
 import dev.leash.personal.core.toProblem
 import java.util.Locale
 
@@ -34,6 +39,43 @@ fun res(): Resources {
 
 /** The locale text is formatted in: the app's own language (per-app language on Android 13+), else the system's. */
 val Resources.locale: Locale get() = configuration.locales[0]
+
+// MARK: agents
+
+/** Why an agent is down, in words, then its own text (stderr lines, the bridge's setup hint) as it is. */
+fun Resources.agentProblemText(p: AgentProblem): String {
+    val head = when (p.kind) {
+        AgentProblemKind.NotInstalled -> getString(R.string.agent_problem_not_installed)
+        AgentProblemKind.StartFailed -> getString(R.string.agent_problem_start_failed)
+        AgentProblemKind.Exited -> when {
+            p.signal != null -> getString(R.string.agent_problem_exited_signal, p.signal)
+            p.code != null -> getString(R.string.agent_problem_exited_code, p.code)
+            else -> getString(R.string.agent_problem_exited)
+        }
+    }
+    val lines = listOf(head) + p.install.orEmpty().map { agentInstallText(it) } + listOfNotNull(p.detail?.takeIf { it.isNotEmpty() })
+    return lines.joinToString("\n")
+}
+
+/** One way to get a missing agent going; `run` (a shell command) is shown as it is. */
+fun Resources.agentInstallText(i: AgentInstall): String = when (i.missing) {
+    MissingPiece.AgyCli -> getString(R.string.agent_install_agy_cli)
+    MissingPiece.JsRuntime -> getString(R.string.agent_install_js_runtime)
+    MissingPiece.ClaudeAdapter -> getString(R.string.agent_install_claude_adapter, i.run.orEmpty())
+    MissingPiece.CodexAdapter -> getString(R.string.agent_install_codex_adapter, i.run.orEmpty())
+    MissingPiece.Command -> getString(R.string.agent_install_command, i.command.orEmpty(), i.configPath.orEmpty())
+}
+
+/** Why a native update failed (its `detail`, the CLI's own words, goes under it). */
+fun Resources.agentUpdateFailureText(f: AgentUpdateFailure?): String = getString(
+    when (f) {
+        AgentUpdateFailure.CliNotFound -> R.string.agent_update_failed_cli_not_found
+        AgentUpdateFailure.TimedOut -> R.string.agent_update_failed_timed_out
+        AgentUpdateFailure.RestartFailed -> R.string.agent_update_failed_restart
+        AgentUpdateFailure.RestartTimedOut -> R.string.agent_update_failed_restart_timed_out
+        AgentUpdateFailure.CommandFailed, AgentUpdateFailure.Error, null -> R.string.agent_update_failed
+    },
+)
 
 // MARK: durations
 

@@ -57,8 +57,8 @@ fn every_quota_exit_carries_bridge_baselines() {
     let r = h.handle_call(Some(&p.client), "bridge/quota", obj! { "force" => true }).unwrap();
     check(r.get("quota"));
     check(p.wait_op("quota", |_| true).get("quota"));
-    check(h.agent_summary().get("quota"));
-    check(h.info().get("quota"));
+    check(&protocol::to_value(&h.agent_summary()).get("quota").clone());
+    check(&protocol::to_value(&h.info().agents[0]).get("quota").clone());
 }
 
 fn text_prompt(sid: &str, text: &str) -> Value { obj! { "sessionId" => sid, "prompt" => vec![obj! { "type" => "text", "text" => text }] } }
@@ -234,7 +234,7 @@ fn turbo_list_modes_and_reload() {
 fn btw_over_a_session_fork_answers_mid_turn_refuses_requests_cleans_up_and_hides_the_fork() {
     // agy with no helper and no fork: no side questions
     let plain = hub(&[]);
-    assert!(!plain.agent_summary().get("btw").truthy());
+    assert!(!plain.agent_summary().btw);
     assert!(plain.btw(&obj! { "sessionId" => "s", "question" => "q" }).unwrap_err().message.contains("side questions"));
     plain.stop();
 
@@ -250,7 +250,7 @@ fn btw_over_a_session_fork_answers_mid_turn_refuses_requests_cleans_up_and_hides
     h.start_agent();
     let p = Phone::new(1);
     h.add_client(&p.client);
-    assert!(h.agent_summary().get("btw").truthy());
+    assert!(h.agent_summary().btw);
     let cwd = platform::join(platform::Platform::current(), &[&home, "proj"]);
     let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => cwd.as_str() }).unwrap().get("sessionId").to_js_string();
     h.handle_call(None, "session/set_config_option", obj! { "sessionId" => sid.as_str(), "configId" => "model", "value" => "gemini-4-carbon" }).unwrap();
@@ -299,7 +299,7 @@ fn btw_over_a_session_fork_answers_mid_turn_refuses_requests_cleans_up_and_hides
         log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0, ..Default::default()
     });
     off.start_agent();
-    assert!(!off.agent_summary().get("btw").truthy());
+    assert!(!off.agent_summary().btw);
     assert!(off.btw(&obj! { "sessionId" => "s1", "question" => "hi" }).unwrap_err().message.contains("side questions"));
     off.stop();
 
@@ -345,7 +345,7 @@ fn orchestrator_toggle_switches_active_and_new_sessions_and_restores_effort() {
     h.start_agent();
     let p = Phone::new(1);
     h.add_client(&p.client);
-    assert_eq!(h.agent_summary().get("orchestrator").as_bool(), Some(true));
+    assert_eq!(h.agent_summary().orchestrator, Some(true));
 
     // 1. Default ON: new session keeps orchestrator model (no thought_level)
     let r1 = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => home.as_str() }).unwrap();
@@ -380,7 +380,7 @@ fn orchestrator_toggle_switches_active_and_new_sessions_and_restores_effort() {
 
     // Non-orchestrator hub rejects bridge/setOrchestrator
     let plain = hub(&[]);
-    assert!(plain.agent_summary().get("orchestrator").is_null());
+    assert!(plain.agent_summary().orchestrator.is_none());
     assert_eq!(plain.handle_call(None, "bridge/setOrchestrator", obj! { "enabled" => false }).unwrap_err().code, -32601);
     plain.stop();
 }
@@ -390,7 +390,7 @@ fn agy_step_boundary_steer_and_pending_deferral() {
     let h = hub(&[("MOCK_AGY_STEER", "1")]);
     let p = Phone::new(1);
     h.add_client(&p.client);
-    assert_eq!(h.agent_summary().get("steering").as_bool(), Some(true));
+    assert_eq!(h.agent_summary().steering, true);
     let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
     let h2 = h.clone();
     let s2 = sid.clone();
@@ -442,7 +442,7 @@ fn protocol_steer_queues_on_plain_send_and_injects_on_steer() {
     let h = hub(&[("MOCK_STEERING", "1")]);
     let p = Phone::new(1);
     h.add_client(&p.client);
-    assert_eq!(h.agent_summary().get("steering").as_bool(), Some(true));
+    assert_eq!(h.agent_summary().steering, true);
     let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
     let h2 = h.clone();
     let s2 = sid.clone();
@@ -1015,7 +1015,7 @@ fn undo_native_rewind_with_git_checkpoint_reverts_files_and_truncates_history() 
         ..Default::default()
     });
     h.start_agent();
-    assert_eq!(h.agent_summary().get("undo").as_str(), Some("rewind"));
+    assert_eq!(h.agent_summary().undo, Some(protocol::UndoMode::Rewind));
 
     let p = Phone::new(1);
     h.add_client(&p.client);
@@ -1087,7 +1087,7 @@ fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
         ..Default::default()
     });
     h.start_agent();
-    assert_eq!(h.agent_summary().get("undo").as_str(), Some("fork"));
+    assert_eq!(h.agent_summary().undo, Some(protocol::UndoMode::Fork));
 
     let p = Phone::new(1);
     h.add_client(&p.client);
@@ -1162,7 +1162,7 @@ fn fork_session_supports_whole_conversation_and_mid_turn_agent_message() {
         ..Default::default()
     });
     h.start_agent();
-    assert!(h.agent_summary().get("fork").truthy());
+    assert!(h.agent_summary().fork);
 
     let p = Phone::new(1);
     h.add_client(&p.client);

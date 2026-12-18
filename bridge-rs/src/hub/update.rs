@@ -2,11 +2,12 @@
 //! State lives on the Hub and is broadcast via `{op: "agent_update"}` so every connected client sees the
 //! live progress (updating -> restarting -> updated / up_to_date / failed) even across reconnects.
 
-use super::state::{AgentUpdateState, State};
+use super::state::State;
 use super::Hub;
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
 use crate::platform::{self, Env, Platform};
+use crate::protocol::{self, AgentUpdate, AgentUpdateFailure, AgentUpdatePush, AgentUpdateResult, AgentUpdateStage};
 use crate::rt::{self, Deferred};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -24,23 +25,46 @@ pub struct AgentUpdateOutcome {
     pub previous_version: Option<String>,
     pub version: Option<String>,
     pub already_latest: bool,
+    /// the CLI's last output lines
     pub message: Option<String>,
 }
 
+/// Why a native update command failed (a kind the apps word; `detail` is the CLI's or the system's own text).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentUpdateError {
+    pub failure: AgentUpdateFailure,
+    pub detail: Option<String>,
+}
+
+impl AgentUpdateError {
+    pub fn new(failure: AgentUpdateFailure, detail: Option<String>) -> Self { AgentUpdateError { failure, detail } }
+}
+
+/// Anything else that went wrong (the helper could not be asked, the hub is gone): `error` with its text.
+impl From<String> for AgentUpdateError {
+    fn from(detail: String) -> Self { AgentUpdateError::new(AgentUpdateFailure::Error, Some(detail)) }
+}
+impl From<&str> for AgentUpdateError {
+    fn from(detail: &str) -> Self { AgentUpdateError::from(detail.to_string()) }
+}
+
 /// Runs a harness's native update command on a background thread.
-pub type UpdateAgentFn = Arc<dyn Fn() -> Result<AgentUpdateOutcome, String> + Send + Sync>;
+pub type UpdateAgentFn = Arc<dyn Fn() -> Result<AgentUpdateOutcome, AgentUpdateError> + Send + Sync>;
+
+fn update(state: AgentUpdateStage, failure: Option<AgentUpdateFailure>, detail: Option<String>, version: Option<String>, previous_version: Option<String>) -> AgentUpdate {
+    AgentUpdate { state, failure, detail, version, previous_version, at: rt::now_ms() }
+}
 
 impl Hub {
-    pub(crate) fn set_agent_update(&self, st: &mut State, update: AgentUpdateState) {
-        let val = update.to_value();
-        st.agent_update = Some(update);
-        self.broadcast(obj! { "op" => "agent_update", "update" => val });
+    pub(crate) fn set_agent_update(&self, st: &mut State, update: AgentUpdate) {
+        st.agent_update = Some(update.clone());
+        self.broadcast(protocol::push("agent_update", &AgentUpdatePush { agent_id: self.id.clone(), update }));
     }
 
-    /// Called when the agent finishes starting (`ready`) or fails during a post-update restart.
-    pub(crate) fn finish_update_restart(&self, st: &mut State, ok: bool, detail: Option<String>) {
+    /// Called when the agent finishes starting (`ready`) or fails during a post-update restart (`failure`, with why).
+    pub(crate) fn finish_update_restart(&self, st: &mut State, ok: bool, failure: Option<(AgentUpdateFailure, Option<String>)>) {
         let Some(cur) = st.agent_update.as_ref() else { return };
-        if cur.state != "restarting" {
+        if cur.state != AgentUpdateStage::Restarting {
             return;
         }
         let prev = cur.previous_version.clone();
@@ -51,21 +75,10 @@ impl Hub {
                 .and_then(extract_version)
         });
         let next = if ok {
-            AgentUpdateState {
-                state: "updated",
-                message: cur.message.clone(),
-                version: ver,
-                previous_version: prev,
-                at: rt::now_ms(),
-            }
+            update(AgentUpdateStage::Updated, None, cur.detail.clone(), ver, prev)
         } else {
-            AgentUpdateState {
-                state: "failed",
-                message: detail.or_else(|| Some("agent failed to restart after update".into())),
-                version: ver,
-                previous_version: prev,
-                at: rt::now_ms(),
-            }
+            let (failure, detail) = failure.unwrap_or((AgentUpdateFailure::RestartFailed, None));
+            update(AgentUpdateStage::Failed, Some(failure), detail, ver, prev)
         };
         self.set_agent_update(st, next);
     }
@@ -74,14 +87,14 @@ impl Hub {
         let Some(updater) = self.update_agent.clone() else {
             return Err(RpcError::new(-32601, format!("{} does not support native update", self.label)));
         };
-        let update_val = {
+        let started = {
             let mut st = self.lock();
             if st.stopping {
                 return Err(RpcError::new(-32001, "bridge is stopping"));
             }
             if let Some(cur) = st.agent_update.as_ref() {
-                if cur.state == "updating" || cur.state == "restarting" {
-                    return Ok(obj! { "ok" => true, "alreadyUpdating" => true, "update" => cur.to_value() });
+                if cur.state == AgentUpdateStage::Updating || cur.state == AgentUpdateStage::Restarting {
+                    return Ok(protocol::to_value(&AgentUpdateResult { update: cur.clone(), already_updating: true }));
                 }
             }
             if st.sessions.values().any(|s| super::busy(&st, s)) {
@@ -90,16 +103,9 @@ impl Hub {
                     format!("{} has an active conversation; wait for it to finish before updating", self.label),
                 ));
             }
-            let started = AgentUpdateState {
-                state: "updating",
-                message: None,
-                version: None,
-                previous_version: None,
-                at: rt::now_ms(),
-            };
-            let val = started.to_value();
-            self.set_agent_update(&mut st, started);
-            val
+            let started = update(AgentUpdateStage::Updating, None, None, None, None);
+            self.set_agent_update(&mut st, started.clone());
+            started
         };
 
         let hub = self.clone();
@@ -113,51 +119,25 @@ impl Hub {
                 }
                 match res {
                     Err(e) => {
-                        hub.log(format!("native update failed: {}", e));
-                        hub.set_agent_update(
-                            &mut st,
-                            AgentUpdateState {
-                                state: "failed",
-                                message: Some(e),
-                                version: None,
-                                previous_version: None,
-                                at: rt::now_ms(),
-                            },
-                        );
+                        hub.log(format!("native update failed: {:?} {}", e.failure, e.detail.as_deref().unwrap_or("")));
+                        hub.set_agent_update(&mut st, update(AgentUpdateStage::Failed, Some(e.failure), e.detail, None, None));
                         return;
                     }
                     Ok(out) if out.already_latest => {
                         let ver = out.version.or(out.previous_version);
                         hub.log(format!("native update: already up to date ({})", ver.as_deref().unwrap_or("unknown")));
-                        hub.set_agent_update(
-                            &mut st,
-                            AgentUpdateState {
-                                state: "up_to_date",
-                                message: out.message,
-                                version: ver,
-                                previous_version: None,
-                                at: rt::now_ms(),
-                            },
-                        );
+                        hub.set_agent_update(&mut st, update(AgentUpdateStage::UpToDate, None, out.message, ver, None));
                         return;
                     }
                     Ok(out) => {
-                        let at = rt::now_ms();
                         hub.log(format!(
                             "native update installed ({} -> {}); restarting agent",
                             out.previous_version.as_deref().unwrap_or("?"),
                             out.version.as_deref().unwrap_or("?"),
                         ));
-                        hub.set_agent_update(
-                            &mut st,
-                            AgentUpdateState {
-                                state: "restarting",
-                                message: out.message,
-                                version: out.version,
-                                previous_version: out.previous_version,
-                                at,
-                            },
-                        );
+                        let restarting = update(AgentUpdateStage::Restarting, None, out.message, out.version, out.previous_version);
+                        let at = restarting.at;
+                        hub.set_agent_update(&mut st, restarting);
                         at
                     }
                 }
@@ -167,18 +147,18 @@ impl Hub {
             let _ = rt::set_timeout(RESTART_WATCHDOG_MS, move || {
                 let Some(h) = Hub::from_weak(&w) else { return };
                 let mut st = h.lock();
-                if st.agent_update.as_ref().is_some_and(|u| u.state == "restarting" && u.at == restart_at) {
-                    h.finish_update_restart(&mut st, false, Some("timed out waiting for agent to restart".into()));
+                if st.agent_update.as_ref().is_some_and(|u| u.state == AgentUpdateStage::Restarting && u.at == restart_at) {
+                    h.finish_update_restart(&mut st, false, Some((AgentUpdateFailure::RestartTimedOut, None)));
                 }
             });
 
             if let Err(e) = hub.restart_agent() {
                 let mut st = hub.lock();
-                hub.finish_update_restart(&mut st, false, Some(e.message));
+                hub.finish_update_restart(&mut st, false, Some((AgentUpdateFailure::RestartFailed, Some(e.message))));
             }
         });
 
-        Ok(obj! { "ok" => true, "update" => update_val })
+        Ok(protocol::to_value(&AgentUpdateResult { update: started, already_updating: false }))
     }
 }
 
@@ -187,14 +167,12 @@ pub fn run_local_cli_update(
     resolve_bin: &(dyn Fn() -> Option<String> + Send + Sync),
     env: &Env,
     platform: Platform,
-    label: &str,
-) -> Result<AgentUpdateOutcome, String> {
-    let bin = resolve_bin().ok_or_else(|| format!("{} CLI not found on this machine", label))?;
+) -> Result<AgentUpdateOutcome, AgentUpdateError> {
+    let bin = resolve_bin().ok_or_else(|| AgentUpdateError::new(AgentUpdateFailure::CliNotFound, None))?;
     let previous_version = probe_cli_version(&bin, env, platform);
     let (ok, combined) = run_command_captured(&bin, &["update".to_string()], env, platform, UPDATE_TIMEOUT_MS)?;
     if !ok {
-        let msg = summarize_output(&combined).unwrap_or_else(|| format!("{} update failed", label));
-        return Err(msg);
+        return Err(AgentUpdateError::new(AgentUpdateFailure::CommandFailed, summarize_output(&combined)));
     }
     let version = probe_cli_version(&bin, env, platform);
     let already_latest = is_already_latest(&previous_version, &version, &combined);
@@ -225,23 +203,23 @@ fn run_command_captured(
     env: &Env,
     platform: Platform,
     timeout_ms: u64,
-) -> Result<(bool, String), String> {
-    let spec = platform::spawn_spec(command, args, platform, env).map_err(|e| format!("failed to prepare command: {}", e))?;
+) -> Result<(bool, String), AgentUpdateError> {
+    let spec = platform::spawn_spec(command, args, platform, env).map_err(|e| format!("{}: {}", command, e))?;
     let mut cmd = platform::command_for(&spec);
     cmd.env_clear()
         .envs(env.iter())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = cmd.spawn().map_err(|e| format!("failed to run {}: {}", command, e))?;
+    let child = cmd.spawn().map_err(|e| format!("{}: {}", command, e))?;
     let pid = child.id();
     let out: Deferred<Result<std::process::Output, String>> =
         rt::background("cli-update", move || child.wait_with_output().map_err(|e| e.to_string()));
     let Some(res) = out.wait_timeout(timeout_ms) else {
         platform::kill_pid_tree(pid, false);
-        return Err("update timed out".into());
+        return Err(AgentUpdateError::new(AgentUpdateFailure::TimedOut, None));
     };
-    let output = res.map_err(|e| format!("failed waiting for {}: {}", command, e))?;
+    let output = res.map_err(|e| format!("{}: {}", command, e))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let mut combined = String::new();
@@ -441,7 +419,7 @@ mod tests {
         let client = Client::new(1, Box::new(move |v| g.lock().unwrap().push(v)), Map::new());
         h.add_client(&client);
 
-        assert!(h.agent_summary().get("canUpdate").truthy());
+        assert!(h.agent_summary().can_update);
         let r1 = h.handle_call(Some(&client), "bridge/updateAgent", Value::object()).unwrap();
         assert_eq!(r1.at(&["update", "state"]).as_str(), Some("updating"));
         // Second call while updating is deduplicated.
@@ -454,7 +432,7 @@ mod tests {
         assert_eq!(done.at(&["update", "previousVersion"]).as_str(), Some("1.6.0"));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(h.agent_state(), "ready");
-        assert_eq!(h.agent_summary().at(&["update", "state"]).as_str(), Some("updated"));
+        assert_eq!(h.agent_summary().update.map(|u| u.state), Some(AgentUpdateStage::Updated));
         h.stop();
     }
 
@@ -483,7 +461,7 @@ mod tests {
 
     #[test]
     fn update_agent_failure_reports_error_without_restart() {
-        let h = make_hub(Some(Arc::new(|| Err("network unreachable".into()))));
+        let h = make_hub(Some(Arc::new(|| Err(AgentUpdateError::new(AgentUpdateFailure::CommandFailed, Some("network unreachable".into()))))));
         let gen_before = h.lock().agent_gen;
         let got = Arc::new(Mutex::new(Vec::new()));
         let g = got.clone();
@@ -492,7 +470,9 @@ mod tests {
 
         h.handle_call(Some(&client), "bridge/updateAgent", Value::object()).unwrap();
         let failed = wait_update_state(&got, "failed");
-        assert_eq!(failed.at(&["update", "message"]).as_str(), Some("network unreachable"));
+        assert_eq!(failed.at(&["update", "failure"]).as_str(), Some("commandFailed"));
+        assert_eq!(failed.at(&["update", "detail"]).as_str(), Some("network unreachable"));
+        assert_eq!(failed.get("agentId").as_str(), Some("agy"));
         assert_eq!(h.lock().agent_gen, gen_before);
         h.stop();
     }
@@ -500,7 +480,7 @@ mod tests {
     #[test]
     fn update_agent_unsupported_returns_error() {
         let h = make_hub(None);
-        assert!(!h.agent_summary().get("canUpdate").truthy());
+        assert!(!h.agent_summary().can_update);
         let err = h.handle_call(None, "bridge/updateAgent", Value::object()).unwrap_err();
         assert_eq!(err.code, -32601);
         h.stop();

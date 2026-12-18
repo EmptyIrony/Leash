@@ -313,7 +313,8 @@ extension AppModel {
         let turbo = mode == "turbo" && hasTurbo(s.agent)
         if turbo != s.autoApprove {
             s.autoApprove = turbo
-            Task { _ = try? await link.call("bridge/setAutoApprove", ["sessionId": .string(s.sessionId), "enabled": .bool(turbo), "agent": .string(s.agent)]) }
+            let p = AutoApproveParams(sessionId: s.sessionId, enabled: turbo, agent: s.agent)
+            Task { _ = try? await link.call("bridge/setAutoApprove", JSON(encoding: p)) }
         }
         let target = turbo ? "auto" : mode
         if let opt = s.modeOption {
@@ -336,10 +337,9 @@ extension AppModel {
         if let i = agents.firstIndex(where: { $0.id == agentId }) { agents[i].orchestrator = enabled }
         Task {
             do {
-                let r = try await link.call("bridge/setOrchestrator", ["enabled": .bool(enabled), "agent": .string(agentId)])
-                if let actual = r["orchestrator"]?.bool, let i = agents.firstIndex(where: { $0.id == agentId }) {
-                    agents[i].orchestrator = actual
-                }
+                let r = try await link.call("bridge/setOrchestrator", JSON(encoding: OrchestratorParams(agent: agentId, enabled: enabled)))
+                let actual = try r.decoded(as: OrchestratorResult.self, what: "bridge/setOrchestrator result").orchestrator
+                if let i = agents.firstIndex(where: { $0.id == agentId }) { agents[i].orchestrator = actual }
             } catch {
                 if let prev, let i = agents.firstIndex(where: { $0.id == agentId }) { agents[i].orchestrator = prev }
             }
@@ -382,28 +382,22 @@ extension AppModel {
     }
 
     func restartAgent(_ id: String = "agy") {
-        Task { _ = try? await link.call("bridge/restartAgent", ["agent": .string(id)]) }
+        Task { _ = try? await link.call("bridge/restartAgent", JSON(encoding: AgentParams(agent: id))) }
     }
 
     func updateAgent(_ id: String = "agy") {
         guard let i = agents.firstIndex(where: { $0.id == id }), !agents[i].isUpdating else { return }
-        agents[i].update = AgentUpdateStatus(state: "updating", message: nil, version: nil, previousVersion: nil, at: Date())
+        let now = { Date().timeIntervalSince1970 * 1000 }
+        agents[i].update = AgentUpdate(state: .updating, failure: nil, detail: nil, version: nil, previousVersion: nil, at: now())
         Task {
             do {
-                let r = try await link.call("bridge/updateAgent", ["agent": .string(id)])
-                if let u = AgentUpdateStatus.parse(r["update"]),
-                   let idx = agents.firstIndex(where: { $0.id == id }) {
-                    agents[idx].update = u
-                }
+                let r = try await link.call("bridge/updateAgent", JSON(encoding: AgentParams(agent: id)))
+                let u = try r.decoded(as: AgentUpdateResult.self, what: "bridge/updateAgent result").update
+                if let idx = agents.firstIndex(where: { $0.id == id }) { agents[idx].update = u }
             } catch {
                 if let idx = agents.firstIndex(where: { $0.id == id }) {
-                    agents[idx].update = AgentUpdateStatus(
-                        state: "failed",
-                        message: error.localizedDescription,
-                        version: nil,
-                        previousVersion: nil,
-                        at: Date()
-                    )
+                    agents[idx].update = AgentUpdate(state: .failed, failure: .error, detail: error.localizedDescription,
+                                                     version: nil, previousVersion: nil, at: now())
                 }
             }
         }

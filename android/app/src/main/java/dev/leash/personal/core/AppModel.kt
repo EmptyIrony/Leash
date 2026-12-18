@@ -1,8 +1,19 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.AgentParams
+import dev.leash.personal.core.protocol.AgentUpdate
+import dev.leash.personal.core.protocol.AgentUpdateFailure
+import dev.leash.personal.core.protocol.AgentUpdateResult
+import dev.leash.personal.core.protocol.AgentUpdateStage
+import dev.leash.personal.core.protocol.DetachParams
+import dev.leash.personal.core.protocol.NoticedParams
+import dev.leash.personal.core.protocol.ReadParams
 import dev.leash.personal.core.protocol.UsagePeriod
 import dev.leash.personal.core.protocol.UsageReport
+import dev.leash.personal.core.protocol.decodeProtocol
+import dev.leash.personal.core.protocol.toProtocolJson
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -295,22 +306,22 @@ class AppModel(
     suspend fun commitQuotaBudget(key: String, adjustment: QuotaBudgetAdjustment) = commitQuotaBudgetImpl(key, adjustment)
     suspend fun browse(path: String?, agent: String = "agy"): BrowseResult = browseImpl(path, agent)
     suspend fun readFile(path: String, agent: String = "agy"): Triple<String?, Boolean, Boolean> = readFileImpl(path, agent)
-    fun restartAgent(id: String = "agy") { scope.launch { runCatching { link.call("bridge/restartAgent", jsonObj("agent" to id)) } } }
+    fun restartAgent(id: String = "agy") { scope.launch { runCatching { link.call("bridge/restartAgent", AgentParams(id).toProtocolJson()) } } }
 
     fun updateAgent(id: String = "agy") {
         val current = s.agent(id) ?: return
         if (current.isUpdating) return
-        val optimistic = AgentUpdateStatus(state = "updating", atMs = Clock.now())
+        val optimistic = AgentUpdate(state = AgentUpdateStage.Updating, at = Clock.now())
         set { copy(agents = agents.map { if (it.id == id) it.copy(update = optimistic) else it }) }
         scope.launch {
-            runCatching { link.call("bridge/updateAgent", jsonObj("agent" to id)) }
+            runCatching { decodeProtocol<AgentUpdateResult>(link.call("bridge/updateAgent", AgentParams(id).toProtocolJson()), "bridge/updateAgent result") }
                 .onSuccess { res ->
-                    AgentUpdateStatus.parse(res["update"])?.let { upd ->
-                        set { copy(agents = agents.map { if (it.id == id) it.copy(update = upd) else it }) }
-                    }
+                    res?.let { r -> set { copy(agents = agents.map { if (it.id == id) it.copy(update = r.update) else it }) } }
                 }
                 .onFailure { err ->
-                    val failed = AgentUpdateStatus(state = "failed", message = err.message ?: "Update failed", atMs = Clock.now())
+                    if (err is CancellationException) throw err
+                    // the call itself failed (not the update): its error, as the bridge or the link says it
+                    val failed = AgentUpdate(state = AgentUpdateStage.Failed, failure = AgentUpdateFailure.Error, detail = err.toProblem().message, at = Clock.now())
                     set { copy(agents = agents.map { if (it.id == id) it.copy(update = failed) else it }) }
                 }
         }
@@ -355,7 +366,7 @@ class AppModel(
     }
 
     private fun sendRead(sessionId: String, unread: Boolean) {
-        scope.launch { runCatching { link.call("bridge/read", jsonObj("sessionId" to sessionId, "unread" to unread), 10_000) } }
+        scope.launch { runCatching { link.call("bridge/read", ReadParams(sessionId, unread).toProtocolJson(), 10_000) } }
     }
 
     fun existingStore(id: String): ChatStore? = stores[id]
@@ -408,7 +419,7 @@ class AppModel(
     fun detach(st: ChatStore) {
         st.attached = false
         st.pendingAttach = false
-        scope.launch { runCatching { link.call("bridge/detach", jsonObj("sessionId" to st.sessionId, "agent" to st.agent)) } }
+        scope.launch { runCatching { link.call("bridge/detach", DetachParams(st.sessionId, st.agent).toProtocolJson()) } }
     }
 
     suspend fun newSession(cwd: String, agent: String = "agy"): String = newSessionImpl(cwd, agent)
@@ -441,29 +452,11 @@ class AppModel(
     suspend fun answer(key: String, optionId: String?): RemoteOutcome = answerImpl(key, optionId)
     fun noticed(key: String) {
         val p = s.pending[key] ?: return
-        val params = linkedMapOf<String, Any?>("key" to key, "agent" to p.agentId)
-        p.sessionId?.let { params["sessionId"] = it }
-        scope.launch { runCatching { link.call("bridge/noticed", j(params), 10_000) } }
+        val params = NoticedParams(key = key, agent = p.agentId, sessionId = p.sessionId)
+        scope.launch { runCatching { link.call("bridge/noticed", params.toProtocolJson(), 10_000) } }
     }
 
     companion object {
         fun approvesAll(id: String) = id == "turbo" || id == "bypassPermissions"
-
-        fun summary(j: JsonElement): SessionSummary? {
-            val id = j["sessionId"].string ?: return null
-            val l = j["_leash"]
-            return SessionSummary(
-                id = id, agent = l["agent"].string ?: "agy", cwd = j["cwd"].string ?: "", title = j["title"].string,
-                updatedAtMs = parseIsoMillis(j["updatedAt"].string),
-                running = l["running"].bool == true || (l["subagents"].int ?: 0) > 0,
-                pendingCount = l["pending"].int ?: 0,
-                lockedBy = l["lockedBy"].string,
-                lastStopReason = l["stopReason"].string,
-                turnEndedAtMs = l["turnEndedAt"].long,
-                seenAtMs = l["seenAt"].long,
-                markedUnread = l["markedUnread"].bool == true,
-                thread = l["thread"].string?.takeIf { it.isNotEmpty() },
-            )
-        }
     }
 }

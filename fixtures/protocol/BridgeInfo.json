@@ -1,0 +1,141 @@
+{
+  "bridge": {
+    "version": "0.9.3",
+    "protocolVersion": 1,
+    "hostname": "studio.local",
+    "home": "/Users/me",
+    "platform": "darwin",
+    "multiAgent": true,
+    "team": true,
+    "usage": true
+  },
+  "agents": [
+    {
+      "id": "claude",
+      "label": "Claude Code",
+      "state": "ready",
+      "name": "Claude Code",
+      "imageInput": true,
+      "home": "/Users/me",
+      "steering": true,
+      "turbo": false,
+      "btw": true,
+      "phoneUse": false,
+      "undo": "rewind",
+      "fork": true,
+      "canUpdate": true,
+      "update": {
+        "state": "updated",
+        "detail": "Successfully updated from 2.1.283 to 2.1.290",
+        "version": "2.1.290",
+        "previousVersion": "2.1.283",
+        "at": 1797299000000
+      },
+      "quota": {
+        "planTier": "Max",
+        "pools": [
+          {
+            "id": "claude",
+            "label": "Claude",
+            "buckets": [
+              {
+                "id": "session",
+                "window": "5h",
+                "remainingFraction": 0.38,
+                "resetMs": 1797307200000,
+                "baselineCapUsd": 40
+              },
+              {
+                "id": "weekly_all",
+                "window": "weekly",
+                "remainingFraction": 0.11,
+                "resetMs": 1797562800000,
+                "baselineCapUsd": 300
+              },
+              {
+                "id": "extra",
+                "window": "other"
+              }
+            ],
+            "countsInSummary": true
+          },
+          {
+            "id": "claude-fable",
+            "label": "Claude · Fable",
+            "model": "Fable",
+            "buckets": [
+              {
+                "id": "weekly:Fable",
+                "window": "weekly",
+                "remainingFraction": 0.64,
+                "resetMs": 1797562800000,
+                "baselineCapUsd": 300
+              }
+            ],
+            "countsInSummary": false
+          }
+        ],
+        "fetchedAt": 1797300000000
+      }
+    },
+    {
+      "id": "agy",
+      "label": "Antigravity",
+      "state": "down",
+      "error": {
+        "kind": "exited",
+        "code": 1,
+        "signal": "SIGKILL",
+        "detail": "panic: out of memory | exit"
+      },
+      "imageInput": false,
+      "home": "/Users/me",
+      "steering": true,
+      "turbo": true,
+      "btw": false,
+      "phoneUse": true,
+      "undo": "fork",
+      "fork": false,
+      "canUpdate": true,
+      "update": {
+        "state": "failed",
+        "failure": "restartFailed",
+        "detail": "agy: command not found",
+        "previousVersion": "1.6.0",
+        "at": 1797298000000
+      },
+      "orchestrator": true
+    }
+  ],
+  "running": [
+    "s-claude-1"
+  ],
+  "team": {
+    "members": [
+      {
+        "id": "claude",
+        "label": "Claude Code",
+        "ready": true,
+        "remote": false,
+        "home": "/Users/me",
+        "working": true
+      },
+      {
+        "id": "codex",
+        "label": "Codex",
+        "ready": false,
+        "remote": true,
+        "home": "/home/me",
+        "working": false
+      }
+    ],
+    "threads": [],
+    "done": [],
+    "doneToday": 0,
+    "schedules": [],
+    "autoLimit": 6,
+    "standing": {},
+    "updatedAt": 1797300000000
+  },
+  "desk": true
+}

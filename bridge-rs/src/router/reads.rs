@@ -3,6 +3,7 @@
 //! stamps a turn's end (`turnEndedAt`), so a client compares them without any skew between devices.
 
 use crate::json::{self, Map, Value};
+use crate::protocol::SessionRead;
 use crate::rt;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -51,9 +52,9 @@ impl Reads {
         out
     }
 
-    /// The message every client gets when a conversation's read state changes.
-    pub fn op(sid: &str, r: ReadMark) -> Value {
-        obj! { "op" => "read", "sessionId" => sid, "seenAt" => seen_value(r), "markedUnread" => r.unread }
+    /// A conversation's read state as the apps get it (the `read` push, the `bridge/read` result).
+    pub fn wire(sid: &str, r: ReadMark) -> SessionRead {
+        SessionRead { session_id: sid.to_string(), seen_at: (r.seen_at > 0).then_some(r.seen_at), marked_unread: r.unread }
     }
 
     /// Adds `_leash.seenAt` and `_leash.markedUnread` to each listed session.

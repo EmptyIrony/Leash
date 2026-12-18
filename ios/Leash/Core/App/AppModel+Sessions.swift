@@ -10,21 +10,10 @@ extension AppModel {
         listVersion += 1
         let version = listVersion
         do {
-            var all: [SessionSummary] = []
-            var failed = Set<String>()
-            var cursor: String? = nil
-            var pages = 0
-            repeat {
-                var params: [String: JSON] = [:]
-                if let cursor { params["cursor"] = .string(cursor) }
-                let r = try await link.call("session/list", .object(params))
-                all += (r["sessions"]?.array ?? []).compactMap(AppModel.summary)
-                failed.formUnion((r["_leash"]?["errors"]?.object ?? [:]).keys)
-                cursor = r["nextCursor"]?.string
-                pages += 1
-            } while cursor != nil && pages < 10
+            // the bridge merges every agent's list into one answer (it never pages)
+            let list = try await link.call("session/list", .object([:])).decoded(as: SessionList.self, what: "session list")
             // a newer one was asked for or pushed meanwhile: this answer would take its rows away again
-            if version == listVersion { applySessions(all, failed: failed) }
+            if version == listVersion { applySessions(list.sessions.map { SessionSummary($0) }, failed: Set(list.failed)) }
         } catch {
             if version == listVersion { sessionsError = error.localizedDescription }
         }
@@ -48,24 +37,6 @@ extension AppModel {
         // it was read all the same. A hand-made unread mark stays.
         if chatInView, openRequest == nil, let sid = visibleSessionId,
            let row = sessions.first(where: { $0.id == sid }), !row.markedUnread, isUnread(row) { markSeen(sid) }
-    }
-
-    private static let iso: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
-    private static let isoNoFrac = ISO8601DateFormatter()
-
-    static func summary(_ j: JSON) -> SessionSummary? {
-        guard let id = j["sessionId"]?.string else { return nil }
-        let d = j["updatedAt"]?.string.flatMap { iso.date(from: $0) ?? isoNoFrac.date(from: $0) }
-        return SessionSummary(id: id, agent: j["_leash"]?["agent"]?.string ?? "agy", cwd: j["cwd"]?.string ?? "", title: j["title"]?.string, updatedAt: d,
-                              running: j["_leash"]?["running"]?.bool == true || (j["_leash"]?["subagents"]?.int ?? 0) > 0,
-                              pendingCount: j["_leash"]?["pending"]?.int ?? 0,
-                              lockedBy: j["_leash"]?["lockedBy"]?.string,
-                              lastStopReason: j["_leash"]?["stopReason"]?.string,
-                              turnEndedAt: j["_leash"]?["turnEndedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) },
-                              seenAt: j["_leash"]?["seenAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) },
-                              markedUnread: j["_leash"]?["markedUnread"]?.bool == true,
-                              threadId: j["_leash"]?["thread"]?["id"]?.string,
-                              thread: j["_leash"]?["thread"]?["title"]?.string)
     }
 
     /// Every conversation in a Team thread ("agent session").
@@ -135,15 +106,15 @@ extension AppModel {
     }
 
     private func sendRead(_ sessionId: String, unread: Bool) {
-        Task { _ = try? await link.call("bridge/read", ["sessionId": .string(sessionId), "unread": .bool(unread)], timeout: 10) }
+        Task { _ = try? await link.call("bridge/read", JSON(encoding: ReadParams(sessionId: sessionId, unread: unread)), timeout: 10) }
     }
 
     /// Another device (or this one, echoed) read a conversation or marked it unread.
-    func applyRead(_ m: JSON) {
-        guard let sid = m["sessionId"]?.string, let i = sessions.firstIndex(where: { $0.id == sid }) else { return }
+    func applyRead(_ r: SessionRead) {
+        guard let i = sessions.firstIndex(where: { $0.id == r.sessionId }) else { return }
         var row = sessions[i]
-        row.seenAt = m["seenAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
-        row.markedUnread = m["markedUnread"]?.bool == true
+        row.seenAt = r.seenAt.map { Date(timeIntervalSince1970: $0 / 1000) }
+        row.markedUnread = r.markedUnread
         if row != sessions[i] { withAnimation(Motion.quick) { sessions[i] = row } }
     }
 
@@ -314,7 +285,8 @@ extension AppModel {
         // keep the store cached (cheap) but stop live updates for sessions we left
         s.attached = false
         s.pendingAttach = false
-        Task { _ = try? await link.call("bridge/detach", ["sessionId": .string(s.sessionId), "agent": .string(s.agent)]) }
+        let p = DetachParams(sessionId: s.sessionId, agent: s.agent)
+        Task { _ = try? await link.call("bridge/detach", JSON(encoding: p)) }
     }
 
     /// `phoneUse`: the agent of this conversation can operate this iPhone (PhoneUse.swift); decided here, for good.

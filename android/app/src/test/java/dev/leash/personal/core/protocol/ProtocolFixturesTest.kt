@@ -1,6 +1,9 @@
 package dev.leash.personal.core.protocol
 
+import dev.leash.personal.core.AgentInfo
 import dev.leash.personal.core.Issue
+import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.core.parseIsoMillis
 import dev.leash.personal.core.toProblem
 import java.io.File
 import kotlinx.serialization.KSerializer
@@ -45,6 +48,30 @@ class ProtocolFixturesTest {
         "TeamSettingsParams" to serializer<TeamSettingsParams>(),
         "TeamScheduleParams" to serializer<TeamScheduleParams>(),
         "TeamScheduleIdParams" to serializer<TeamScheduleIdParams>(),
+        "AgentFlagsPush" to serializer<AgentFlagsPush>(),
+        "AgentParams" to serializer<AgentParams>(),
+        "AgentPush" to serializer<AgentPush>(),
+        "AgentsResult" to serializer<AgentsResult>(),
+        "AgentUpdatePush" to serializer<AgentUpdatePush>(),
+        "AgentUpdateResult" to serializer<AgentUpdateResult>(),
+        "AutoApproveParams" to serializer<AutoApproveParams>(),
+        "AutoApproveResult" to serializer<AutoApproveResult>(),
+        "BridgeInfo" to serializer<BridgeInfo>(),
+        "DeskPush" to serializer<DeskPush>(),
+        "DetachParams" to serializer<DetachParams>(),
+        "NoticedParams" to serializer<NoticedParams>(),
+        "OkResult" to serializer<OkResult>(),
+        "OrchestratorParams" to serializer<OrchestratorParams>(),
+        "OrchestratorResult" to serializer<OrchestratorResult>(),
+        "ReadParams" to serializer<ReadParams>(),
+        "SessionCreatedPush" to serializer<SessionCreatedPush>(),
+        "SessionFlagsPush" to serializer<SessionFlagsPush>(),
+        "SessionInfoPush" to serializer<SessionInfoPush>(),
+        "SessionList" to serializer<SessionList>(),
+        "SessionLockedPush" to serializer<SessionLockedPush>(),
+        "SessionRead" to serializer<SessionRead>(),
+        "SessionRewoundPush" to serializer<SessionRewoundPush>(),
+        "SessionUnlockedPush" to serializer<SessionUnlockedPush>(),
     )
 
     @Test
@@ -86,6 +113,35 @@ class ProtocolFixturesTest {
         val e = runCatching { decodeProtocol<BoardSnapshot>(ProtocolJson.parseToJsonElement("""{"members":[]}"""), "team board") }.exceptionOrNull()
         assertTrue(e is ProtocolError)
         assertEquals(Issue.ProtocolMismatch, e!!.toProblem().issue)
+    }
+
+    /** The shared samples as the screens keep them: kinds and numbers in, nothing read with defaults. */
+    @Test
+    fun theHelloAndListSamplesBecomeTheScreensModels() {
+        val info = fixture<BridgeInfo>("BridgeInfo")
+        val agents = info.agents.map(AgentInfo::of)
+        assertEquals(listOf("claude", "agy"), agents.map { it.id })
+        assertTrue(agents[0].isReady && agents[0].canUndo && agents[0].imageInput)
+        assertEquals("Claude Code", agents[0].name)
+        assertEquals(AgentUpdateStage.Updated, agents[0].update?.state)
+        assertEquals("down", agents[1].state)
+        assertEquals(AgentProblemKind.Exited, agents[1].error?.kind)
+        assertEquals(1, agents[1].error?.code)
+        assertEquals(AgentUpdateFailure.RestartFailed, agents[1].update?.failure)
+        assertEquals(true, agents[1].orchestrator)
+        assertEquals(1L, info.bridge.protocolVersion)
+
+        val list = fixture<SessionList>("SessionList")
+        assertEquals(listOf("codex"), list.failed)
+        val rows = list.sessions.map(SessionSummary::of)
+        assertEquals("Fix the save migration", rows[0].thread)
+        assertEquals(1, rows[0].pendingCount)
+        assertEquals(1797299000000L, rows[0].turnEndedAtMs)
+        assertEquals(parseIsoMillis("2026-12-15T09:30:00.000Z"), rows[0].updatedAtMs)
+        assertTrue(rows[1].running)   // subagents still working
+        assertEquals("", rows[1].cwd)
+        assertEquals("claude-desktop", rows[1].lockedBy)
+        assertTrue(rows[1].markedUnread)
     }
 
     @Test

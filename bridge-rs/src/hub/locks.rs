@@ -6,6 +6,7 @@ use super::util::describe_holder;
 use super::{busy, busy_id, Core, Hub};
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
+use crate::protocol::{self, SessionLockedPush, SessionUnlockedPush};
 use crate::rt::{self, Deferred};
 use std::collections::HashMap;
 
@@ -97,7 +98,7 @@ impl Hub {
             for sid in st.locked_notified.keys() {
                 if held_by.contains_key(&sid) { continue; }
                 st.locked_notified.remove(&sid);
-                self.broadcast(obj! { "op" => "session_unlocked", "sessionId" => sid.as_str() });
+                self.broadcast(protocol::push("session_unlocked", &SessionUnlockedPush { agent_id: self.id.clone(), session_id: sid.clone() }));
             }
         }
         let mut released = Vec::new();
@@ -109,7 +110,7 @@ impl Hub {
             if let Some(h) = h {
                 let by = if h.get("entrypoint").truthy() { h.get("entrypoint").to_js_string() } else { "other".into() };
                 self.lock().locked_notified.insert(sid.clone(), by.clone());
-                self.broadcast(obj! { "op" => "session_locked", "sessionId" => sid.as_str(), "lockedBy" => by });
+                self.broadcast(protocol::push("session_locked", &SessionLockedPush { agent_id: self.id.clone(), session_id: sid.clone(), locked_by: by }));
             }
             released.push(sid);
         }

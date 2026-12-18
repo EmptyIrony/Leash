@@ -5,6 +5,7 @@
 use crate::config::{local_claude_entry, local_codex_entry, CLAUDE_ADAPTER_PKG, CODEX_ADAPTER_PKG};
 use crate::json::{self, Value};
 use crate::platform::{self, Env, Platform};
+use crate::protocol::{AgentInstall, MissingPiece};
 use crate::runtime::Bun;
 use std::sync::Arc;
 
@@ -124,26 +125,54 @@ pub fn materialize(entry: &Value, d: &Deps) -> Value {
     }
 }
 
-const AGY_HINT: &str = "agy not found: install the Antigravity CLI and open a new terminal so PATH is refreshed, or set \"command\" to its full path";
-const BUN_HINT: &str = "no JavaScript runtime: this adapter runs on Bun, which release builds carry; this build has none, so install Bun (https://bun.sh) or set LEASH_BUN";
-
-pub fn install_hint(entry: &Value, d: &Deps) -> String {
+/// What a missing agent needs, as data: the apps word it (protocol::MissingPiece); `install_text` is the CLI's and
+/// the log's English.
+pub fn install_need(entry: &Value, d: &Deps) -> AgentInstall {
+    let need = |missing, run: Option<String>| AgentInstall { missing, run, command: None, config_path: None };
     let kind = entry.get("kind").str_or_empty();
-    if (kind == "claude-local" || kind == "codex-local") && d.bun.is_none() && materialize(entry, d).get("adapter").get("kind").str_or_empty() == "js" { return BUN_HINT.into(); }
+    if (kind == "claude-local" || kind == "codex-local") && d.bun.is_none() && materialize(entry, d).get("adapter").get("kind").str_or_empty() == "js" { return need(MissingPiece::JsRuntime, None); }
     if kind == "claude-local" {
-        return format!("Claude Code adapter not found: npm install --prefix \"{}\" {} (needs the claude CLI, logged in); the bridge finds it on its next start", d.join(&[&d.home, ".leash", "claude-acp"]), CLAUDE_ADAPTER_PKG);
+        return need(MissingPiece::ClaudeAdapter, Some(format!("npm install --prefix \"{}\" {}", d.join(&[&d.home, ".leash", "claude-acp"]), CLAUDE_ADAPTER_PKG)));
     }
     if kind == "codex-local" {
-        return format!("Codex adapter not found: npm install --prefix \"{}\" {} (uses your Codex sign-in in ~/.codex: if there is none, run codex login, or the bundled node_modules/.bin/codex login in that folder); the bridge finds it on its next start", d.join(&[&d.home, ".leash", "codex-acp"]), CODEX_ADAPTER_PKG);
+        return need(MissingPiece::CodexAdapter, Some(format!("npm install --prefix \"{}\" {}", d.join(&[&d.home, ".leash", "codex-acp"]), CODEX_ADAPTER_PKG)));
     }
     let command = entry.get("command").to_js_string();
     let base = command.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
-    if entry.get("id").str_or_empty() == "agy" || base == "agy" || base.starts_with("agy.") { return AGY_HINT.into(); }
-    format!("command \"{}\" not found: fix \"command\" of agent \"{}\" in {}", command, entry.get("id").to_js_string(), d.config_path)
+    if entry.get("id").str_or_empty() == "agy" || base == "agy" || base.starts_with("agy.") { return need(MissingPiece::AgyCli, None); }
+    AgentInstall { missing: MissingPiece::Command, run: None, command: Some(command), config_path: Some(d.config_path.clone()) }
+}
+
+/// `install_need` in English, for `leash doctor`, the CLI and the log (`agent`: whose `command`, when known).
+pub fn install_text(i: &AgentInstall, agent: Option<&str>) -> String {
+    let run = i.run.as_deref().unwrap_or_default();
+    match i.missing {
+        MissingPiece::AgyCli => "agy not found: install the Antigravity CLI and open a new terminal so PATH is refreshed, or set \"command\" to its full path".into(),
+        MissingPiece::JsRuntime => "no JavaScript runtime: this adapter runs on Bun, which release builds carry; this build has none, so install Bun (https://bun.sh) or set LEASH_BUN".into(),
+        MissingPiece::ClaudeAdapter => format!("Claude Code adapter not found: {} (needs the claude CLI, logged in); the bridge finds it on its next start", run),
+        MissingPiece::CodexAdapter => format!("Codex adapter not found: {} (uses your Codex sign-in in ~/.codex: if there is none, run codex login, or the bundled node_modules/.bin/codex login in that folder); the bridge finds it on its next start", run),
+        MissingPiece::Command => format!(
+            "command \"{}\" not found: fix \"command\"{} in {}",
+            i.command.as_deref().unwrap_or_default(),
+            agent.map(|a| format!(" of agent \"{}\"", a)).unwrap_or_default(),
+            i.config_path.as_deref().unwrap_or_default()
+        ),
+    }
+}
+
+/// Every way in `install`, in English (the first, then "or" the others).
+pub fn install_hint(install: &[AgentInstall], agent: Option<&str>) -> String {
+    let mut parts = install.iter().map(|i| install_text(i, agent));
+    let first = parts.next().unwrap_or_default();
+    parts.fold(first, |s, p| format!("{} (or set up Claude Code: {})", s, p))
 }
 
 #[derive(Clone, Debug)]
-pub struct Planned { pub id: String, pub label: String, pub entry: Value, pub def: Value, pub command: Option<String>, pub ok: bool, pub hint: Option<String>, pub source: &'static str }
+pub struct Planned {
+    pub id: String, pub label: String, pub entry: Value, pub def: Value, pub command: Option<String>, pub ok: bool,
+    /// Not ok: what would fix it (sent to the apps), and that in English (`install_hint`: doctor, the CLI, the log).
+    pub install: Vec<AgentInstall>, pub hint: Option<String>, pub source: &'static str,
+}
 pub struct Plan { pub explicit: bool, pub agents: Vec<Planned>, pub absent: Vec<Planned> }
 
 fn probe(entry: &Value, source: &'static str, d: &Deps) -> Planned {
@@ -153,7 +182,9 @@ fn probe(entry: &Value, source: &'static str, d: &Deps) -> Planned {
     let command = def.get("command").as_str().filter(|c| !c.is_empty()).and_then(|c| if builtin(c) { Some(c.to_string()) } else { (d.find)(c) });
     let id = def.get("id").to_js_string();
     let label = def.get("label").as_str().map(String::from).unwrap_or_else(|| id.clone());
-    Planned { id, label, entry: entry.clone(), ok: command.is_some(), hint: if command.is_some() { None } else { Some(install_hint(entry, d)) }, def, command, source }
+    let install = if command.is_some() { vec![] } else { vec![install_need(entry, d)] };
+    let hint = (!install.is_empty()).then(|| install_hint(&install, Some(&id)));
+    Planned { id, label, entry: entry.clone(), ok: command.is_some(), install, hint, def, command, source }
 }
 
 /// What the bridge starts. Agents in config: all of them, in order (a missing command is reported, never dropped). No agents
@@ -176,7 +207,8 @@ pub fn plan_agents(cfg: &Value, d: &Deps) -> Result<Plan, String> {
     if !ok.is_empty() { return Ok(Plan { explicit, agents: ok, absent }); }
     let mut agy = found[0].clone();
     agy.source = "default";
-    agy.hint = Some(format!("{} (or set up Claude Code: {})", agy.hint.unwrap_or_default(), found[1].hint.clone().unwrap_or_default()));
+    agy.install.extend(found[1].install.iter().cloned());
+    agy.hint = Some(install_hint(&agy.install, Some(&agy.id)));
     Ok(Plan { explicit, agents: vec![agy], absent: vec![] })
 }
 

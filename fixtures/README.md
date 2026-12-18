@@ -21,7 +21,12 @@ cd bridge-rs && LEASH_REGEN_FIXTURES=1 cargo test protocol::
 ```
 
 A new type gets its sample in `bridge-rs/src/protocol/fixtures.rs` and an entry in both clients' tests. `BoardSnapshot.json` (the
-Team board) is also what the clients' board mapping tests start from (`TeamModelTest`, `ProtocolFixturesTests`).
+Team board) is also what the clients' board mapping tests start from (`TeamModelTest`, `ProtocolFixturesTests`), and
+`BridgeInfo.json` (the `ready` hello) and `SessionList.json` (session/list, the `sessions` push) what their agent and
+conversation-list mapping tests start from (`ProtocolFixturesTest`, `ProtocolFixturesTests`).
+
+The chat streams' `session` (below) is the hub's own list item (the agent's fields plus `_leash`); the bridge sends it to
+the clients flattened, as `SessionEntry` (bridge-rs `router/list.rs`; the fake bridge does the same).
 
 ## `chat/`
 

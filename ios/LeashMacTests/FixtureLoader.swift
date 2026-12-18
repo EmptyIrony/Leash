@@ -28,6 +28,32 @@ enum TestFixtures {
     }
 }
 
+/// Bridge messages built from the generated protocol types, as the bridge sends them.
+enum BridgeFrames {
+    static func agent(_ id: String, label: String? = nil, state: AgentState = .ready, error: AgentProblem? = nil,
+                      canUpdate: Bool = false, update: AgentUpdate? = nil) -> AgentSummary {
+        AgentSummary(id: id, label: label ?? id, state: state, error: error, name: nil, imageInput: false, home: "/tmp",
+                     steering: false, turbo: false, btw: false, phoneUse: false, undo: nil, fork: false, canUpdate: canUpdate,
+                     update: update, quota: nil, orchestrator: nil)
+    }
+
+    /// The hello (protocol::BridgeInfo, plus the requests still waiting).
+    static func ready(agents: [AgentSummary] = [], running: [String] = [], usage: Bool = false) throws -> JSON {
+        let host = BridgeHost(version: "1", protocolVersion: 1, hostname: "mac", home: "/tmp", platform: "darwin",
+                              multiAgent: true, team: false, usage: usage)
+        var frame = try push("ready", BridgeInfo(bridge: host, agents: agents, running: running, team: nil, desk: false))
+        if case .object(var o) = frame { o["pending"] = .array([]); frame = .object(o) }
+        return frame
+    }
+
+    /// `{op, ...fields}`, as protocol::push builds it.
+    static func push<T: Encodable>(_ op: String, _ value: T) throws -> JSON {
+        guard case .object(var o) = try JSON(encoding: value) else { throw CocoaError(.coderInvalidValue) }
+        o["op"] = .string(op)
+        return .object(o)
+    }
+}
+
 extension XCTestCase {
     /// Marks a known-bug counterexample test as an expected failure (strict: true, so it fails if the bug
     /// stops reproducing unexpectedly), unless `LEASH_FAIL_ON_KNOWN_BUGS=1` is set to make known bugs fail red.

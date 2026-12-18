@@ -578,7 +578,7 @@ final class ConversationInvariantsTests: XCTestCase {
 
     /// BUG #9 regression:
     /// Reconnecting (`ready`) clears stale `running = true` on detached cached stores not in `ready.running`.
-    func testBug9_ReconnectReadyLeavesDetachedStoreRunningStale() {
+    func testBug9_ReconnectReadyLeavesDetachedStoreRunningStale() throws {
         let model = AppModel(persisting: false)
         let store = model.store(for: "bug9-stale")
         store.running = true
@@ -586,13 +586,7 @@ final class ConversationInvariantsTests: XCTestCase {
         model.running.insert("bug9-stale")
 
         // Bridge reconnects and reports no running turns.
-        model.handle([
-            "op": "ready",
-            "agent": ["state": "ready"],
-            "agents": [],
-            "pending": [],
-            "running": [],
-        ])
+        model.handle(try BridgeFrames.ready())
 
         XCTAssertFalse(model.running.contains("bug9-stale"))
         XCTAssertFalse(model.store(for: "bug9-stale").running, "Cached store.running must sync with ready.running")

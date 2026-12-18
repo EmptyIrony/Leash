@@ -107,7 +107,7 @@ struct SettingsView: View {
                                 Text(verbatim: a.state).foregroundStyle(a.isReady ? Theme.success : Theme.attention)
                             }
                             if let n = a.name { Text(verbatim: n).font(.caption).foregroundStyle(Theme.textTertiary) }
-                            if let e = a.error { Text(verbatim: e).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(3) }
+                            if let e = a.error { Text(verbatim: e.text).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(3) }
                             if let u = a.update {
                                 agentUpdateStatusRow(u)
                             }
@@ -131,7 +131,7 @@ struct SettingsView: View {
                     }
                     if model.agents.isEmpty {
                         LabeledContent("Agent", value: model.agentState)
-                        if let e = model.agentError { Text(e).font(.caption).foregroundStyle(.secondary) }
+                        if let e = model.agentError { Text(verbatim: e.text).font(.caption).foregroundStyle(.secondary) }
                     }
                     if case .waiting(let w) = model.connection { Text(w).font(.caption).foregroundStyle(.secondary) }
                     if case .failed(let f) = model.connection { Text(f).font(.caption).foregroundStyle(.red) }
@@ -216,9 +216,9 @@ struct SettingsView: View {
 
     private func updateButtonTitle(for a: AgentInfo) -> String {
         switch a.update?.state {
-        case "updating":
+        case .updating:
             return String(localized: "Updating \(a.label)…")
-        case "restarting":
+        case .restarting:
             return String(localized: "Restarting \(a.label)…")
         default:
             return String(localized: "Update \(a.label)")
@@ -226,23 +226,23 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func agentUpdateStatusRow(_ u: AgentUpdateStatus) -> some View {
+    private func agentUpdateStatusRow(_ u: AgentUpdate) -> some View {
         switch u.state {
-        case "updating":
+        case .updating:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
                 Text("Updating…")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
-        case "restarting":
+        case .restarting:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
                 Text("Restarting after update…")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
-        case "updated":
+        case .updated:
             HStack(spacing: 5) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption)
@@ -257,7 +257,7 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.success)
                 }
             }
-        case "up_to_date":
+        case .upToDate:
             HStack(spacing: 5) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption)
@@ -272,25 +272,23 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
-        case "failed":
+        case .failed:
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(Theme.danger)
-                    Text("Update failed")
+                    Text(verbatim: u.failureText)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(Theme.danger)
                 }
-                if let msg = u.message, !msg.isEmpty {
+                if let msg = u.detail, !msg.isEmpty {
                     Text(verbatim: msg)
                         .font(.caption2)
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(3)
                 }
             }
-        default:
-            EmptyView()
         }
     }
 

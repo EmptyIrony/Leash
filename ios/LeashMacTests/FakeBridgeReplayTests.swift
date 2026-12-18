@@ -208,54 +208,44 @@ final class FakeBridgeReplayTests: XCTestCase {
         )
     }
 
-    func testAgentUpdateStatusParsesAndSyncsAcrossEvents() {
+    func testAgentUpdatesAreReadAndFollowedAcrossEvents() throws {
         let model = AppModel(persisting: false)
-        model.handle(.object([
-            "op": .string("ready"),
-            "bridge": .object(["version": .string("1"), "protocol": .number(1)]),
-            "agent": .object(["state": .string("ready")]),
-            "agents": .array([
-                .object([
-                    "id": .string("agy"),
-                    "label": .string("Antigravity"),
-                    "state": .string("ready"),
-                    "canUpdate": .bool(true),
-                ]),
-                .object([
-                    "id": .string("claude"),
-                    "label": .string("Claude Code"),
-                    "state": .string("ready"),
-                    "canUpdate": .bool(false),
-                ]),
-            ]),
+        model.handle(try BridgeFrames.ready(agents: [
+            BridgeFrames.agent("agy", label: "Antigravity", canUpdate: true),
+            BridgeFrames.agent("claude", label: "Claude Code"),
         ]))
         XCTAssertEqual(model.agent("agy")?.canUpdate, true)
         XCTAssertEqual(model.agent("claude")?.canUpdate, false)
         XCTAssertNil(model.agent("agy")?.update)
 
-        model.handle(.object([
-            "op": .string("agent_update"),
-            "agentId": .string("agy"),
-            "update": .object([
-                "state": .string("updating"),
-                "at": .number(1_700_000_000_000),
-            ]),
-        ]))
+        let updating = AgentUpdate(state: .updating, failure: nil, detail: nil, version: nil, previousVersion: nil, at: 1_700_000_000_000)
+        model.handle(try BridgeFrames.push("agent_update", AgentUpdatePush(agentId: "agy", update: updating)))
         XCTAssertEqual(model.agent("agy")?.isUpdating, true)
-        XCTAssertEqual(model.agent("agy")?.update?.state, "updating")
+        XCTAssertEqual(model.agent("agy")?.update?.state, .updating)
 
-        model.handle(.object([
-            "op": .string("agent_update"),
-            "agentId": .string("agy"),
-            "update": .object([
-                "state": .string("updated"),
-                "version": .string("1.6.1"),
-                "previousVersion": .string("1.6.0"),
-                "at": .number(1_700_000_005_000),
-            ]),
-        ]))
+        let updated = AgentUpdate(state: .updated, failure: nil, detail: nil, version: "1.6.1", previousVersion: "1.6.0", at: 1_700_000_005_000)
+        model.handle(try BridgeFrames.push("agent_update", AgentUpdatePush(agentId: "agy", update: updated)))
         XCTAssertEqual(model.agent("agy")?.isUpdating, false)
-        XCTAssertEqual(model.agent("agy")?.update?.state, "updated")
+        XCTAssertEqual(model.agent("agy")?.update?.state, .updated)
         XCTAssertEqual(model.agent("agy")?.update?.version, "1.6.1")
+
+        let failed = AgentUpdate(state: .failed, failure: .cliNotFound, detail: nil, version: nil, previousVersion: nil, at: 1_700_000_009_000)
+        XCTAssertEqual(failed.failureText, String(localized: "Update failed: the CLI is not on the computer"))
     }
+
+    /// A push that does not match its type is dropped, not read with defaults, and the list says why.
+    func testAMalformedAgentPushIsReportedNotGuessed() throws {
+        let model = AppModel(persisting: false)
+        model.handle(try BridgeFrames.ready(agents: [BridgeFrames.agent("agy")]))
+        model.handle(["op": "agent", "agentId": "agy", "state": "down"])
+        XCTAssertEqual(model.agent("agy")?.state, "ready")
+        XCTAssertNotNil(model.sessionsError)
+
+        let exited = AgentProblem(kind: .exited, code: 1, signal: nil, detail: "boom", install: nil)
+        model.handle(try BridgeFrames.push("agent", AgentPush(agentId: "agy", agent: BridgeFrames.agent("agy", state: .down, error: exited))))
+        XCTAssertEqual(model.agent("agy")?.state, "down")
+        XCTAssertEqual(model.agentError, exited)
+        XCTAssertEqual(exited.text, String(localized: "Exited with code \(1)") + "\nboom")
+    }
+
 }

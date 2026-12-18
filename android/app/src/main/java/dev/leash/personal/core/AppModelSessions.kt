@@ -1,5 +1,9 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.ProtocolError
+import dev.leash.personal.core.protocol.SessionList
+import dev.leash.personal.core.protocol.SessionRead
+import dev.leash.personal.core.protocol.decodeProtocol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
@@ -11,19 +15,10 @@ internal suspend fun AppModel.refreshSessionsImpl() {
     set { copy(sessionsLoading = true) }
     val version = ++listVersion
     try {
-        val all = mutableListOf<SessionSummary>()
-        val failed = mutableSetOf<String>()
-        var cursor: String? = null
-        var pages = 0
-        do {
-            val params = if (cursor != null) jsonObj("cursor" to cursor) else JsonObject(emptyMap())
-            val r = link.call("session/list", params)
-            all += (r["sessions"].array ?: emptyList()).mapNotNull(AppModel::summary)
-            failed += r["_leash"]["errors"].obj?.keys.orEmpty()
-            cursor = r["nextCursor"].string
-            pages++
-        } while (cursor != null && pages < 10)
-        if (version == listVersion) applySessions(all, failed)
+        // every agent's list, merged by the bridge (no paging)
+        val list = decodeProtocol<SessionList>(link.call("session/list", JsonObject(emptyMap())), "session/list result")
+            ?: throw ProtocolError("session/list result", IllegalArgumentException("no result"))
+        if (version == listVersion) applySessions(list.sessions.map(SessionSummary::of), list.failed.toSet())
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -52,11 +47,9 @@ internal fun AppModel.applySessions(all: List<SessionSummary>, failed: Set<Strin
     if (sceneActive && s.openRequest == null && row != null && !row.markedUnread && isUnread(row)) markSeen(row.id)
 }
 
-internal fun AppModel.applyRead(m: JsonElement) {
-    val sid = m["sessionId"].string ?: return
-    val seen = m["seenAt"].long
-    val marked = m["markedUnread"].bool == true
-    set { copy(sessions = sessions.map { if (it.id == sid) it.copy(seenAtMs = seen, markedUnread = marked) else it }) }
+/** Another device (or this one, echoed) read a conversation or marked it unread. */
+internal fun AppModel.applyRead(r: SessionRead) {
+    set { copy(sessions = sessions.map { if (it.id == r.sessionId) it.copy(seenAtMs = r.seenAt, markedUnread = r.markedUnread) else it }) }
 }
 
 internal suspend fun AppModel.undoPreviewImpl(st: ChatStore, seq: Int?, messageId: String?, userIndex: Int?): UndoPreview {

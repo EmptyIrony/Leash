@@ -430,7 +430,7 @@ struct SessionListView: View {
                         if a.state == "starting" { ActivitySpinner() } else { AgentIcon(agent: a.id, size: 18) }
                         VStack(alignment: .leading, spacing: 4) {
                             if a.state == "starting" { Text("Starting \(a.label)…") } else { Text("\(a.label) is not running") }
-                            if let e = a.error { Text(verbatim: e).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(3) }
+                            if let e = a.error { Text(verbatim: e.text).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(3) }
                         }
                         Spacer()
                         if a.state == "down" { Button("Restart") { model.restartAgent(a.id) }.buttonStyle(.bordered).controlSize(.small) }

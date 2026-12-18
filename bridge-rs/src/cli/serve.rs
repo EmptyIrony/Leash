@@ -140,13 +140,11 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             let env = agent_env.clone();
             let plat = d.platform();
             let find = d.find.clone();
-            let label = p.label.clone();
             Some(Arc::new(move || {
                 crate::hub::update::run_local_cli_update(
                     &|| (find)(&cmd).or_else(|| (!cmd.is_empty()).then(|| cmd.clone())),
                     &env,
                     plat,
-                    &label,
                 )
             }))
         } else if is_remote {
@@ -163,9 +161,11 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
                 let cell = hub_cell.clone();
                 Arc::new(move || {
                     let h = cell.lock().unwrap().as_ref().and_then(|w| w.upgrade()).ok_or_else(|| "stopped".to_string())?;
-                    let res = h
-                        .run_helper(&["update".to_string(), hname.to_string()], 300_000, None, None)
-                        .map_err(|e| e.message)?;
+                    // helper.mjs fails with -32040 when the CLI's update itself failed (its output as the message)
+                    let res = h.run_helper(&["update".to_string(), hname.to_string()], 300_000, None, None).map_err(|e| {
+                        let failure = if e.code == -32040 { crate::protocol::AgentUpdateFailure::CommandFailed } else { crate::protocol::AgentUpdateFailure::Error };
+                        crate::hub::update::AgentUpdateError::new(failure, Some(e.message))
+                    })?;
                     Ok(crate::hub::update::parse_helper_update_result(&res))
                 }) as crate::hub::UpdateAgentFn
             })
@@ -174,7 +174,6 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             let plat = d.platform();
             let find = d.find.clone();
             let claude_cli = a.get("claudeCli").as_str().map(String::from);
-            let label = p.label.clone();
             Some(Arc::new(move || {
                 crate::hub::update::run_local_cli_update(
                     &|| {
@@ -186,7 +185,6 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
                     },
                     &env,
                     plat,
-                    &label,
                 )
             }))
         } else if kind == "codex-local" || id_lower == "codex" {
@@ -194,7 +192,6 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             let plat = d.platform();
             let find = d.find.clone();
             let bundled = platform::join(plat, &[&d.home, ".leash", "codex-acp", "node_modules", ".bin", "codex"]);
-            let label = p.label.clone();
             Some(Arc::new(move || {
                 crate::hub::update::run_local_cli_update(
                     &|| {
@@ -206,7 +203,6 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
                     },
                     &env,
                     plat,
-                    &label,
                 )
             }))
         } else {
@@ -222,7 +218,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
         list_per_cwd: a.get("listPerCwd").as_bool().unwrap_or(helper.is_some()),
         idle_close_ms: (a.get("idleCloseMin").as_f64().unwrap_or(20.0) * 60000.0) as u64, locks, subagent_status,
         turbo: a.get("turbo").as_bool(), btw: a.get("btw").as_bool(), cleanup_fork,
-        unavailable: if p.ok { None } else { p.hint.clone() },
+        unavailable: if p.ok { None } else { Some(p.install.clone()) },
         // "Restart" in the app looks again (the CLI may have been installed meanwhile)
         recheck: Some(Arc::new(move || {
             let m = materialize(&entry, &d2);

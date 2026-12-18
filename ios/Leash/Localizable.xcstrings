@@ -10453,6 +10453,146 @@
           }
         }
       }
+    },
+    "Not installed on the computer": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑上没有安装"
+          }
+        }
+      }
+    },
+    "Could not start": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启动"
+          }
+        }
+      }
+    },
+    "Exited": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已退出"
+          }
+        }
+      }
+    },
+    "Exited with code %lld": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已退出（代码 %lld）"
+          }
+        }
+      }
+    },
+    "Stopped by %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被 %@ 终止"
+          }
+        }
+      }
+    },
+    "Update failed: the CLI is not on the computer": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新失败：电脑上找不到 CLI"
+          }
+        }
+      }
+    },
+    "Update failed: it took too long": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新失败：耗时过长"
+          }
+        }
+      }
+    },
+    "Updated, but it did not start again": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已更新，但没能重新启动"
+          }
+        }
+      }
+    },
+    "Updated, but restarting took too long": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已更新，但重启耗时过长"
+          }
+        }
+      }
+    },
+    "Install the Antigravity CLI and open a new terminal so PATH is refreshed, or set \"command\" to its full path.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装 Antigravity CLI 并打开一个新终端以刷新 PATH，或把 \"command\" 设为它的完整路径。"
+          }
+        }
+      }
+    },
+    "This adapter runs on Bun, which this bridge build lacks: install Bun (https://bun.sh) or set LEASH_BUN.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 adapter 要用 Bun 运行，而这个 bridge 版本没有自带：请安装 Bun（https://bun.sh）或设置 LEASH_BUN。"
+          }
+        }
+      }
+    },
+    "Claude Code adapter not found. Install it on the computer (needs the claude CLI, logged in): %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到 Claude Code adapter。请在电脑上安装（需要已登录的 claude CLI）：%@"
+          }
+        }
+      }
+    },
+    "Codex adapter not found. Install it on the computer (uses your Codex sign-in; without one, run codex login): %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到 Codex adapter。请在电脑上安装（使用你的 Codex 登录；没有的话先运行 codex login）：%@"
+          }
+        }
+      }
+    },
+    "Command \"%@\" not found: fix \"command\" in %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到命令 \"%1$@\"：请在 %2$@ 中修改 \"command\""
+          }
+        }
+      }
     }
   },
   "version": "1.0"

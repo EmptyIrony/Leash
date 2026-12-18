@@ -6,6 +6,7 @@ use crate::acp::{self, AcpEvent, AcpProcess, AcpSpawn, EventSink, RpcError, RpcR
 use crate::crypto;
 use crate::json::Value;
 use crate::platform::Env;
+use crate::protocol::{self, AgentProblem, AgentProblemKind, AgentPush, AgentUpdateFailure, OkResult};
 use crate::rt::{self, Deferred};
 use crate::text::{js_tail, js_trim};
 use std::io::{Read, Write};
@@ -20,9 +21,9 @@ impl Hub {
             if st.stopping { return; }
             if let Some(t) = st.restart_timer.take() { rt::clear_timer(t); }
             if let Some(u) = st.unavailable.clone() {
-                st.agent_error = Value::from(u.as_str());
+                st.agent_error = Some(AgentProblem { kind: AgentProblemKind::NotInstalled, code: None, signal: None, detail: None, install: Some(u) });
                 self.set_agent_state(&mut st, "down");
-                self.finish_update_restart(&mut st, false, Some(u));
+                self.finish_update_restart(&mut st, false, Some((AgentUpdateFailure::RestartFailed, None)));
                 return;
             }
             self.set_agent_state(&mut st, "starting");
@@ -65,7 +66,7 @@ impl Hub {
                 let ai = if info.get("agentInfo").is_null() { Value::object() } else { info.get("agentInfo").clone() };
                 st.agent_info = info;
                 st.steering_broken = false;
-                st.agent_error = Value::Null;
+                st.agent_error = None;
                 st.restart_delay = 1000;
                 self.set_agent_state(&mut st, "ready");
                 self.finish_update_restart(&mut st, true, None);
@@ -73,8 +74,8 @@ impl Hub {
             }
             Err(e) => {
                 let err = format!("{}{}", e.message, tail_text(&st, " | "));
-                st.agent_error = Value::from(err.as_str());
-                self.finish_update_restart(&mut st, false, Some(err.clone()));
+                st.agent_error = Some(AgentProblem { kind: AgentProblemKind::StartFailed, code: None, signal: None, detail: Some(err.clone()), install: None });
+                self.finish_update_restart(&mut st, false, Some((AgentUpdateFailure::RestartFailed, Some(err.clone()))));
                 self.log(format!("agent initialize failed: {}", err));
                 drop(st);
                 agent.stop();
@@ -84,15 +85,7 @@ impl Hub {
 
     pub(crate) fn set_agent_state(&self, st: &mut State, state: &'static str) {
         st.agent_state = state;
-        let mut msg = obj! {
-            "op" => "agent", "state" => state, "error" => st.agent_error.clone(), "info" => st.agent_info.clone(), "label" => self.label.as_str(),
-            "home" => self.home.as_str(), "steering" => self.steers(st), "turbo" => self.turbo, "btw" => self.side_questions(st),
-            "phoneUse" => Core::phone_use(st), "undo" => Core::undo_capability(st), "fork" => Core::can_fork_btw(st),
-            "canUpdate" => self.update_agent.is_some(),
-            "update" => st.agent_update.as_ref().map(AgentUpdateState::to_value).unwrap_or(Value::Null),
-        };
-        if let Some(orch) = st.orchestrator { msg.set("orchestrator", orch); }
-        self.broadcast(msg);
+        self.broadcast(protocol::push("agent", &AgentPush { agent_id: self.id.clone(), agent: self.summary_of(st) }));
     }
 
     fn on_agent_event(&self, generation: u64, e: AcpEvent) {
@@ -117,9 +110,9 @@ impl Hub {
         let code_s = code.map(|c| c.to_string()).unwrap_or_else(|| "null".into());
         let sig = signal.map(acp::signal_name);
         self.log(format!("agent exited code={} signal={}{}", code_s, sig.clone().unwrap_or_else(|| "null".into()), err.as_ref().map(|e| format!(" err={}", e)).unwrap_or_default()));
-        if !st.agent_error.truthy() {
-            let t = tail_text(&st, ": ");
-            st.agent_error = Value::from(format!("agent exited (code {}{}){}", code_s, sig.map(|s| format!(", {}", s)).unwrap_or_default(), t));
+        if st.agent_error.is_none() {
+            let tail = tail_text(&st, "");
+            st.agent_error = Some(AgentProblem { kind: AgentProblemKind::Exited, code, signal: sig, detail: (!tail.is_empty()).then_some(tail), install: None });
         }
         st.agent = None;
         // nobody is left to read what its MCP calls return: end the scripts they started on the phone
@@ -161,16 +154,15 @@ impl Hub {
             if st.unavailable.is_some() {
                 let found = self.recheck.as_ref().and_then(|f| f());
                 let Some(found) = found else {
-                    let msg = st.unavailable.clone();
                     self.set_agent_state(&mut st, "down");
-                    self.finish_update_restart(&mut st, false, msg);
-                    return Ok(obj! { "ok" => true });
+                    self.finish_update_restart(&mut st, false, Some((AgentUpdateFailure::RestartFailed, None)));
+                    return Ok(protocol::to_value(&OkResult { ok: true }));
                 };
                 st.agent_command = found.get("command").to_js_string();
                 if let Some(a) = found.get("args").as_array() { st.agent_args = a.iter().map(|x| x.to_js_string()).collect(); }
                 if let Some(e) = found.get("env").as_object() { st.agent_env = e.iter().map(|(k, v)| (k.clone(), v.to_js_string())).collect::<Env>(); }
                 st.unavailable = None;
-                st.agent_error = Value::Null;
+                st.agent_error = None;
                 self.log(format!("agent found: {}", st.agent_command));
             }
             st.agent.clone()
@@ -179,7 +171,7 @@ impl Hub {
             Some(a) => a.stop(),
             None => { let h = self.clone(); rt::spawn("agent-start", move || h.start_agent()); }
         }
-        Ok(obj! { "ok" => true })
+        Ok(protocol::to_value(&OkResult { ok: true }))
     }
 
     pub fn stop(&self) {
@@ -211,7 +203,7 @@ impl Hub {
         match &st.agent {
             Some(a) if st.agent_state == "ready" => Ok(a.clone()),
             _ => {
-                let err = if st.agent_error.truthy() { format!(": {}", st.agent_error.to_js_string()) } else { String::new() };
+                let err = st.agent_error.as_ref().map(|e| format!(": {}", super::problem_text(e))).unwrap_or_default();
                 Err(RpcError::new(-32001, format!("agent not ready ({}){}", st.agent_state, err)))
             }
         }

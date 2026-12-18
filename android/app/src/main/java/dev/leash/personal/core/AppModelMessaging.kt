@@ -1,5 +1,10 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.AutoApproveParams
+import dev.leash.personal.core.protocol.OrchestratorParams
+import dev.leash.personal.core.protocol.OrchestratorResult
+import dev.leash.personal.core.protocol.decodeProtocol
+import dev.leash.personal.core.protocol.toProtocolJson
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -299,7 +304,7 @@ internal fun AppModel.chooseImpl(mode: String, st: ChatStore) {
     val turbo = mode == "turbo" && s.hasTurbo(st.agent)
     if (turbo != st.autoApprove) {
         st.autoApprove = turbo
-        scope.launch { runCatching { link.call("bridge/setAutoApprove", jsonObj("sessionId" to st.sessionId, "enabled" to turbo, "agent" to st.agent)) } }
+        scope.launch { runCatching { link.call("bridge/setAutoApprove", AutoApproveParams(st.sessionId, turbo, st.agent).toProtocolJson()) } }
     }
     val target = if (turbo) "auto" else mode
     val opt = st.modeOption
@@ -329,10 +334,9 @@ internal fun AppModel.setOrchestratorImpl(enabled: Boolean, agent: String) {
     set { copy(agents = agents.map { if (it.id == agent) it.copy(orchestrator = enabled) else it }) }
     scope.launch {
         try {
-            val r = link.call("bridge/setOrchestrator", jsonObj("enabled" to enabled, "agent" to agent))
-            val actual = r["orchestrator"].bool
-            if (actual != null) {
-                set { copy(agents = agents.map { if (it.id == agent) it.copy(orchestrator = actual) else it }) }
+            val r = decodeProtocol<OrchestratorResult>(link.call("bridge/setOrchestrator", OrchestratorParams(agent, enabled).toProtocolJson()), "bridge/setOrchestrator result")
+            if (r != null) {
+                set { copy(agents = agents.map { if (it.id == agent) it.copy(orchestrator = r.orchestrator) else it }) }
             }
         } catch (e: CancellationException) {
             throw e

@@ -127,7 +127,7 @@ export const scenarios = [
       ['mark unread', c => c.call('bridge/read', { sessionId: c.vars.sid, unread: true })],
       ['list', async c => {
         const r = await c.call('session/list', {});
-        const l = r.result?.sessions?.find(s => s.sessionId === c.vars.sid)?._leash;
+        const l = r.result?.sessions?.find(s => s.sessionId === c.vars.sid);
         if (!(l?.seenAt > 0) || l.markedUnread !== true || !(l.turnEndedAt > 0)) throw new Error('list lacks the read marks: ' + JSON.stringify(l));
       }],
       ['no session', c => c.call('bridge/read', {})],

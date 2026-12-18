@@ -184,6 +184,60 @@ fn board() -> BoardSnapshot {
     }
 }
 
+fn claude_agent() -> AgentSummary {
+    AgentSummary {
+        id: "claude".into(), label: "Claude Code".into(), state: AgentState::Ready, error: None, name: Some("Claude Code".into()), image_input: true,
+        home: "/Users/me".into(), steering: true, turbo: false, btw: true, phone_use: false, undo: Some(UndoMode::Rewind), fork: true, can_update: true,
+        update: Some(AgentUpdate {
+            state: AgentUpdateStage::Updated, failure: None, detail: Some("Successfully updated from 2.1.283 to 2.1.290".into()),
+            version: Some("2.1.290".into()), previous_version: Some("2.1.283".into()), at: 1797299000000,
+        }),
+        quota: Some(quota_info()), orchestrator: None,
+    }
+}
+
+fn agy_agent() -> AgentSummary {
+    AgentSummary {
+        id: "agy".into(), label: "Antigravity".into(), state: AgentState::Down,
+        error: Some(AgentProblem { kind: AgentProblemKind::Exited, code: Some(1), signal: Some("SIGKILL".into()), detail: Some("panic: out of memory | exit".into()), install: None }),
+        name: None, image_input: false, home: "/Users/me".into(), steering: true, turbo: true, btw: false, phone_use: true, undo: Some(UndoMode::Fork),
+        fork: false, can_update: true,
+        update: Some(AgentUpdate {
+            state: AgentUpdateStage::Failed, failure: Some(AgentUpdateFailure::RestartFailed), detail: Some("agy: command not found".into()),
+            version: None, previous_version: Some("1.6.0".into()), at: 1797298000000,
+        }),
+        quota: None, orchestrator: Some(true),
+    }
+}
+
+/// Codex with its adapter missing (and, the bridge's fallback, a second way: a configured command).
+fn codex_agent() -> AgentSummary {
+    AgentSummary {
+        id: "codex".into(), label: "Codex".into(), state: AgentState::Down,
+        error: Some(AgentProblem {
+            kind: AgentProblemKind::NotInstalled, code: None, signal: None, detail: None,
+            install: Some(vec![
+                AgentInstall {
+                    missing: MissingPiece::CodexAdapter, run: Some("npm install --prefix \"/Users/me/.leash/codex-acp\" @agentclientprotocol/codex-acp".into()),
+                    command: None, config_path: None,
+                },
+                AgentInstall { missing: MissingPiece::Command, run: None, command: Some("codex-acp".into()), config_path: Some("/Users/me/.leash/config.json".into()) },
+            ]),
+        }),
+        name: None, image_input: false, home: "/Users/me".into(), steering: false, turbo: false, btw: false, phone_use: false, undo: None,
+        fork: false, can_update: false, update: None, quota: None, orchestrator: None,
+    }
+}
+
+fn session_entry() -> SessionEntry {
+    SessionEntry {
+        session_id: "s-claude-1".into(), agent: "claude".into(), cwd: Some("/Users/me/game".into()), title: Some("Fix the save migration".into()),
+        updated_at: Some("2026-12-15T09:30:00.000Z".into()), running: false, subagents: 0, loaded: true, pending: 1, locked_by: None,
+        stop_reason: Some("end_turn".into()), turn_ended_at: Some(1797299000000), seen_at: Some(1797298000000), marked_unread: false,
+        thread: Some(SessionThreadRef { id: "a1b2c3".into(), title: "Fix the save migration".into(), done: false, earlier: false }),
+    }
+}
+
 pub fn samples() -> Vec<(&'static str, Value)> {
     vec![
         sample("UsageReport", usage_report()),
@@ -217,6 +271,61 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             days: Some(vec![0, 1, 2, 3, 4, 5, 6]), cwd: Some("/Users/me/game".into()), title: Some("".into()), enabled: Some(true),
         }),
         sample("TeamScheduleIdParams", TeamScheduleIdParams { id: "sch1".into() }),
+        sample("BridgeInfo", BridgeInfo {
+            bridge: BridgeHost {
+                version: "0.9.3".into(), protocol_version: 1, hostname: "studio.local".into(), home: "/Users/me".into(), platform: "darwin".into(),
+                multi_agent: true, team: true, usage: true,
+            },
+            agents: vec![claude_agent(), agy_agent()],
+            running: vec!["s-claude-1".into()],
+            team: Some(BoardSnapshot { threads: vec![], done: vec![], done_today: 0, schedules: vec![], standing: BTreeMap::new(), ..board() }),
+            desk: true,
+        }),
+        sample("AgentsResult", AgentsResult { agents: vec![agy_agent(), codex_agent()] }),
+        sample("AgentPush", AgentPush {
+            agent_id: "codex".into(),
+            agent: AgentSummary {
+                id: "codex".into(), label: "Codex".into(), state: AgentState::Starting, error: None, name: None, image_input: false, home: "/home/me".into(),
+                steering: false, turbo: false, btw: false, phone_use: false, undo: None, fork: false, can_update: false, update: None, quota: None, orchestrator: None,
+            },
+        }),
+        sample("AgentFlagsPush", AgentFlagsPush { agent_id: "agy".into(), orchestrator: false }),
+        sample("AgentUpdatePush", AgentUpdatePush {
+            agent_id: "codex".into(),
+            update: AgentUpdate { state: AgentUpdateStage::Failed, failure: Some(AgentUpdateFailure::CommandFailed), detail: Some("npm ERR! code EACCES".into()), version: None, previous_version: None, at: 1797299500000 },
+        }),
+        sample("AgentUpdateResult", AgentUpdateResult {
+            update: AgentUpdate { state: AgentUpdateStage::Updating, failure: None, detail: None, version: None, previous_version: None, at: 1797299400000 },
+            already_updating: false,
+        }),
+        sample("AgentParams", AgentParams { agent: Some("claude".into()) }),
+        sample("OrchestratorParams", OrchestratorParams { agent: Some("agy".into()), enabled: true }),
+        sample("OrchestratorResult", OrchestratorResult { orchestrator: true }),
+        sample("OkResult", OkResult { ok: false }),
+        sample("DeskPush", DeskPush { attended: true }),
+        sample("SessionList", SessionList {
+            sessions: vec![
+                session_entry(),
+                SessionEntry {
+                    session_id: "s-agy-9".into(), agent: "agy".into(), cwd: None, title: None, updated_at: None, running: true, subagents: 2, loaded: false, pending: 0,
+                    locked_by: Some("claude-desktop".into()), stop_reason: None, turn_ended_at: None, seen_at: None, marked_unread: true,
+                    thread: Some(SessionThreadRef { id: "d4e5f6".into(), title: "Ship 1.2".into(), done: true, earlier: true }),
+                },
+            ],
+            failed: vec!["codex".into()],
+        }),
+        sample("SessionCreatedPush", SessionCreatedPush { agent_id: "claude".into(), session_id: "s-claude-2".into(), cwd: Some("/Users/me/game".into()) }),
+        sample("SessionInfoPush", SessionInfoPush { agent_id: "claude".into(), session_id: "s-claude-1".into(), title: Some("Fix old saves".into()), updated_at: None }),
+        sample("SessionFlagsPush", SessionFlagsPush { agent_id: "agy".into(), session_id: "s-agy-9".into(), auto_approve: true }),
+        sample("SessionLockedPush", SessionLockedPush { agent_id: "claude".into(), session_id: "s-claude-1".into(), locked_by: "cli".into() }),
+        sample("SessionUnlockedPush", SessionUnlockedPush { agent_id: "claude".into(), session_id: "s-claude-1".into() }),
+        sample("SessionRewoundPush", SessionRewoundPush { agent_id: "claude".into(), session_id: "s-claude-1".into(), epoch: "e-7f3a".into(), last_seq: 42 }),
+        sample("SessionRead", SessionRead { session_id: "s-claude-1".into(), seen_at: Some(1797299600000), marked_unread: false }),
+        sample("ReadParams", ReadParams { session_id: "s-claude-1".into(), unread: Some(true) }),
+        sample("DetachParams", DetachParams { session_id: "s-claude-1".into(), agent: Some("claude".into()) }),
+        sample("AutoApproveParams", AutoApproveParams { session_id: "s-agy-9".into(), enabled: true, agent: Some("agy".into()) }),
+        sample("AutoApproveResult", AutoApproveResult { auto_approve: true }),
+        sample("NoticedParams", NoticedParams { key: None, agent: Some("claude".into()), session_id: Some("s-claude-1".into()), turn_end: Some(true) }),
     ]
 }
 
@@ -261,4 +370,7 @@ fn params_are_read_strictly() {
     assert!(from_value::<TeamSettingsParams>(&json::parse(r#"{"autoLimit":2.5}"#).unwrap()).is_err(), "a whole number");
     assert!(from_value::<TeamSettingsParams>(&json::parse(r#"{"standing":{"agy":7}}"#).unwrap()).is_err(), "standing instructions are text");
     assert!(from_value::<TeamHandOverParams>(&json::parse(r#"{"threadId":"t"}"#).unwrap()).is_err(), "to is required");
+    assert!(from_value::<AutoApproveParams>(&json::parse(r#"{"sessionId":"s"}"#).unwrap()).is_err(), "enabled is required");
+    assert!(from_value::<ReadParams>(&json::parse(r#"{"unread":true}"#).unwrap()).is_err(), "sessionId is required");
+    assert!(from_value::<AgentUpdate>(&json::parse(r#"{"state":"done","at":1}"#).unwrap()).is_err(), "unknown stage");
 }

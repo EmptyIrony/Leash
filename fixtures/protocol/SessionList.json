@@ -1,0 +1,44 @@
+{
+  "sessions": [
+    {
+      "sessionId": "s-claude-1",
+      "agent": "claude",
+      "cwd": "/Users/me/game",
+      "title": "Fix the save migration",
+      "updatedAt": "2026-12-15T09:30:00.000Z",
+      "running": false,
+      "subagents": 0,
+      "loaded": true,
+      "pending": 1,
+      "stopReason": "end_turn",
+      "turnEndedAt": 1797299000000,
+      "seenAt": 1797298000000,
+      "markedUnread": false,
+      "thread": {
+        "id": "a1b2c3",
+        "title": "Fix the save migration",
+        "done": false,
+        "earlier": false
+      }
+    },
+    {
+      "sessionId": "s-agy-9",
+      "agent": "agy",
+      "running": true,
+      "subagents": 2,
+      "loaded": false,
+      "pending": 0,
+      "lockedBy": "claude-desktop",
+      "markedUnread": true,
+      "thread": {
+        "id": "d4e5f6",
+        "title": "Ship 1.2",
+        "done": true,
+        "earlier": true
+      }
+    }
+  ],
+  "failed": [
+    "codex"
+  ]
+}

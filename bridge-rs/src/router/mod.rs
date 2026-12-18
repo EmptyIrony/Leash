@@ -5,6 +5,7 @@ use crate::acp::{RpcError, RpcResult};
 use crate::client::{ClientRef, Clients};
 use crate::hub::{Hub, HubEvent, LogFn};
 use crate::json::{Map, Value};
+use crate::protocol::{self, AgentsResult, BridgeHost, BridgeInfo, DeskPush, ReadParams, SessionList};
 use crate::rt::{self, TimerId};
 use crate::server::Front;
 use crate::team::{Team, TeamOptions, NOTE_TIMEOUT_MS};
@@ -127,42 +128,37 @@ impl Router {
             s.syncing = true;
             s.version
         };
-        let r = self.list_all(None, &Value::object(), SESSION_SYNC_TIMEOUT_MS);
+        let list = self.list_all(None, &Value::object(), SESSION_SYNC_TIMEOUT_MS);
         let mut s = self.sync.lock().unwrap();
         s.syncing = false;
         // a turn or a new conversation while we were asking: this one would undo it on screen
         if version != s.version { drop(s); self.sync_soon(); return; }
-        let errors = r.at(&["_leash", "errors"]).clone();
-        let json = arr![r.get("sessions").clone(), errors.clone()].to_json();
+        let msg = protocol::push("sessions", &list);
+        let json = msg.to_json();
         if s.synced.as_deref() == Some(json.as_str()) { return; }
         s.synced = Some(json);
         drop(s);
-        self.broadcast(&obj! { "op" => "sessions", "sessions" => r.get("sessions").clone(), "errors" => errors });
+        self.broadcast(&msg);
     }
 
     /// New conversations without an agent go to the first agent that can run here (a missing one is skipped).
     pub fn default_id(&self) -> &str { self.order.iter().find(|id| !self.hubs[*id].is_unavailable()).unwrap_or(&self.order[0]) }
     fn default_hub(&self) -> &Hub { &self.hubs[self.default_id()] }
 
-    pub fn info(&self) -> Value {
+    pub fn info(&self) -> BridgeInfo {
         let hubs: Vec<&Hub> = self.order.iter().map(|id| &self.hubs[id]).collect();
-        let first = self.default_hub().info();
-        let mut bridge = first.get("bridge").clone();
-        bridge.set("multiAgent", true);
-        bridge.set("team", true);
-        bridge.set("usage", true);
-        obj! {
-            "bridge" => bridge,
-            "agent" => first.get("agent").clone(),   // legacy single-agent field
-            "agents" => hubs.iter().map(|h| h.agent_summary()).collect::<Vec<_>>(),
-            "pending" => hubs.iter().flat_map(|h| h.pending_msgs()).collect::<Vec<_>>(),
+        BridgeInfo {
+            bridge: BridgeHost { multi_agent: true, team: true, usage: true, ..self.default_hub().bridge_host() },
+            agents: hubs.iter().map(|h| h.agent_summary()).collect(),
             // a turn waiting on its subagents counts
-            "running" => hubs.iter().flat_map(|h| h.info().get("running").items().to_vec()).collect::<Vec<_>>(),
-            "quota" => first.get("quota").clone(),
-            "team" => self.team.board(),
-            "desk" => self.desk_attended(),
+            running: hubs.iter().flat_map(|h| h.running_ids()).collect(),
+            team: Some(self.team.board_wire()),
+            desk: self.desk_attended(),
         }
     }
+
+    /// The requests still waiting, every agent's (`ready`'s `pending`).
+    fn pending_msgs(&self) -> Vec<Value> { self.order.iter().flat_map(|id| self.hubs[id].pending_msgs()).collect() }
 
     pub fn hub_for(&self, params: &Value) -> RpcResult<Hub> {
         // the hub that already knows a session wins over a client's guess
@@ -178,8 +174,8 @@ impl Router {
     }
 
     pub fn call(&self, client: Option<&ClientRef>, method: &str, params: Value) -> RpcResult {
-        if method == "bridge/info" { return Ok(self.info()); }
-        if method == "bridge/agents" { return Ok(obj! { "agents" => self.order.iter().map(|id| self.hubs[id].agent_summary()).collect::<Vec<_>>() }); }
+        if method == "bridge/info" { return Ok(protocol::to_value(&self.info())); }
+        if method == "bridge/agents" { return Ok(protocol::to_value(&AgentsResult { agents: self.order.iter().map(|id| self.hubs[id].agent_summary()).collect() })); }
         if method == "bridge/usage" {
             let p: crate::protocol::UsageQueryParams = crate::protocol::from_value(&params).map_err(|e| RpcError::new(-32602, e))?;
             let agents: Vec<crate::usage::AgentQuotaInput> = self
@@ -206,17 +202,16 @@ impl Router {
         if method.starts_with("team/") { return self.team.handle(method, &params); }
         // a conversation read (on screen, or marked read) or marked unread on one device: the others follow at once
         if method == "bridge/read" {
-            let sid = params.get("sessionId").str_or_empty();
-            if sid.is_empty() { return Err(RpcError::new(-32602, "sessionId required")); }
-            let r = self.reads.set(sid, params.get("unread").truthy());
-            let msg = Reads::op(sid, r);
-            self.broadcast(&msg);
-            return Ok(msg);
+            let p: ReadParams = protocol::from_value(&params).map_err(|e| RpcError::new(-32602, e))?;
+            if p.session_id.is_empty() { return Err(RpcError::new(-32602, "sessionId required")); }
+            let read = Reads::wire(&p.session_id, self.reads.set(&p.session_id, p.unread == Some(true)));
+            self.broadcast(&protocol::push("read", &read));
+            return Ok(protocol::to_value(&read));
         }
         let agent = params.get("agent").clone();
         let mut rest = if params.is_object() { params.clone() } else { Value::object() };
         rest.remove("agent");
-        if method == "session/list" && !agent.truthy() { return Ok(self.list_all(client, &rest, 0)); }
+        if method == "session/list" && !agent.truthy() { return Ok(protocol::to_value(&self.list_all(client, &rest, 0))); }
         // request keys carry their hub ("claude:r3"), like replies
         if method == "bridge/noticed" {
             let key = if rest.get("key").is_null() { String::new() } else { rest.get("key").to_js_string() };
@@ -242,18 +237,17 @@ impl Router {
 
     /// Merged session list across agents (newest first); an agent that is down just reports an error. timeout_ms: an
     /// agent that has not answered by then is left out (0: however long it takes).
-    pub fn list_all(&self, client: Option<&ClientRef>, params: &Value, timeout_ms: u64) -> Value {
+    pub fn list_all(&self, client: Option<&ClientRef>, params: &Value, timeout_ms: u64) -> SessionList {
         let asks: Vec<(String, Result<rt::Deferred<RpcResult>, String>)> = self.order.iter().map(|id| {
             let h = self.hubs[id].clone();
             if h.agent_state() != "ready" {
-                let e = h.agent_error();
-                return (id.clone(), Err(format!("{}{}", h.agent_state(), if e.truthy() { format!(": {}", e.to_js_string()) } else { String::new() })));
+                return (id.clone(), Err(h.agent_state().to_string()));
             }
             let (c, p) = (client.cloned(), params.clone());
             (id.clone(), Ok(rt::background("list", move || h.handle_call(c.as_ref(), "session/list", p))))
         }).collect();
         let mut sessions: Vec<Value> = Vec::new();
-        let mut errors = Map::new();
+        let mut failed: Vec<String> = Vec::new();
         for (id, ask) in asks {
             let r = match ask {
                 Err(e) => Err(e),
@@ -263,7 +257,7 @@ impl Router {
                 }
             };
             match r {
-                Err(e) => { errors.insert(id, e); }
+                Err(e) => { (self.log)(format!("session/list: {} left out ({})", id, e)); failed.push(id); }
                 Ok(r) => {
                     let mut owner = self.owner.lock().unwrap();
                     for s in r.get("sessions").items() { owner.insert(s.get("sessionId").to_js_string(), id.clone()); sessions.push(s.clone()); }
@@ -275,7 +269,12 @@ impl Router {
         let mut list = Value::Array(sessions);
         self.team.mark(&mut list);
         self.reads.mark(&mut list);
-        obj! { "sessions" => list, "nextCursor" => Value::Null, "_leash" => obj! { "errors" => errors } }
+        let sessions = list.items().iter().filter_map(|s| {
+            let e = list::session_entry(s);
+            if e.is_none() { (self.log)(format!("session/list: an item without a sessionId left out: {}", s.to_json())); }
+            e
+        }).collect();
+        SessionList { sessions, failed }
     }
 
     pub fn stop(&self) {
@@ -290,9 +289,7 @@ impl Front for Router {
     fn add_client(&self, c: &ClientRef) {
         self.clients.add(c);
         for id in &self.order { self.hubs[id].attach_client(c); }
-        let mut ready = obj! { "op" => "ready" };
-        if let Some(m) = self.info().as_object() { ready.obj_mut().extend(m); }
-        c.send(ready);
+        c.send(crate::hub::ready_msg(&self.info(), self.pending_msgs()));
     }
 
     fn remove_client(&self, c: &ClientRef) {
@@ -318,7 +315,7 @@ impl Front for Router {
             if now == s.last_desk { return; }
             s.last_desk = now;
         }
-        self.broadcast(&obj! { "op" => "desk", "attended" => now });
+        self.broadcast(&protocol::push("desk", &DeskPush { attended: now }));
     }
 
     fn health(&self) -> Map {
@@ -329,6 +326,7 @@ impl Front for Router {
     }
 }
 
+pub mod list;
 pub mod reads;
 
 #[cfg(test)]

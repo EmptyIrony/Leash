@@ -30,7 +30,7 @@ final class AppModel {
     // live state
     var connection: BridgeConnection.State = .idle
     var agentState: String = "unknown"
-    var agentError: String?
+    var agentError: AgentProblem?
     var agentName: String?
     var bridgeHome: String?
     var bridgeHostname: String?
@@ -98,7 +98,6 @@ final class AppModel {
     let link = BridgeConnection()
     /// Built-in Tailscale (Settings): the bridge connection goes through the node it runs in-process.
     let tailnet = TailnetController()
-    @ObservationIgnored var nextCursor: String?
     /// moves with every list asked for or pushed: only the newest one is applied
     @ObservationIgnored var listVersion = 0
     /// Coalesced rapid streaming text chunks per session so high-throughput token bursts apply once per frame.

@@ -216,7 +216,8 @@ extension AppModel {
         let agent = agent ?? existingStore(sid)?.agent ?? sessions.first(where: { $0.id == sid })?.agent ?? "agy"
         guard alertsHere, notifier.turnEnded(sessionId: sid, agent: agent, label: agentLabel(agent), conversation: conversationTitle(sid),
                                  stopReason: stopReason, began: began) else { return }
-        Task { _ = try? await link.call("bridge/noticed", ["agent": .string(agent), "sessionId": .string(sid), "turnEnd": .bool(true)], timeout: 10) }
+        let p = NoticedParams(key: nil, agent: agent, sessionId: sid, turnEnd: true)
+        Task { _ = try? await link.call("bridge/noticed", JSON(encoding: p), timeout: 10) }
     }
 
     /// Allow / Deny on a notification (the app may have been started in the background for it).
@@ -235,8 +236,7 @@ extension AppModel {
     /// Tell the bridge we alerted about this request ourselves, so Bark doesn't push it too (newer bridges).
     func noticed(key: String) {
         guard let p = pending[key] else { return }
-        var params: [String: JSON] = ["key": .string(key), "agent": .string(p.agentId)]
-        if let sid = p.sessionId { params["sessionId"] = .string(sid) }
-        Task { _ = try? await link.call("bridge/noticed", .object(params), timeout: 10) }
+        let params = NoticedParams(key: key, agent: p.agentId, sessionId: p.sessionId, turnEnd: nil)
+        Task { _ = try? await link.call("bridge/noticed", JSON(encoding: params), timeout: 10) }
     }
 }

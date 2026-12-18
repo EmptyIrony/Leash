@@ -301,7 +301,8 @@ impl Team {
     // ------------------------------------------------------------------ board
 
     /// Everything a client draws the board from (`ready`'s `team`, `team/board`).
-    pub fn board(&self) -> Value { let st = self.lock(); protocol::to_value(&self.board_of(&st)) }
+    pub fn board(&self) -> Value { protocol::to_value(&self.board_wire()) }
+    pub fn board_wire(&self) -> BoardSnapshot { let st = self.lock(); self.board_of(&st) }
 
     fn board_of(&self, st: &TeamState) -> BoardSnapshot {
         let day = crate::localtime::day_start(rt::now_ms());
@@ -366,7 +367,7 @@ impl Team {
         let Some(h) = self.hubs.get(id) else { return Err(RpcError::new(-32010, format!("unknown agent {}", id))) };
         if h.agent_state() != "ready" {
             let e = h.agent_error();
-            return Err(RpcError::new(-32041, format!("{} is not running{}", h.label, if e.truthy() { format!(": {}", e.to_js_string()) } else { String::new() })));
+            return Err(RpcError::new(-32041, format!("{} is not running{}", h.label, e.map(|e| format!(": {}", crate::hub::problem_text(&e))).unwrap_or_default())));
         }
         Ok(h.clone())
     }

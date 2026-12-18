@@ -9,6 +9,7 @@ use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
 use crate::platform;
+use crate::protocol::{self, SessionCreatedPush, SessionRewoundPush};
 use crate::rt;
 use crate::text::js_trim;
 use std::collections::{HashMap, HashSet};
@@ -561,12 +562,7 @@ impl Hub {
                 list.retain(|c| c.turn_index < target.index);
             }
             let snap = serialize_checkpoints(&st.checkpoints);
-            self.broadcast(obj! {
-                "op" => "session_rewound",
-                "sessionId" => sid,
-                "epoch" => epoch.as_str(),
-                "lastSeq" => last_seq,
-            });
+            self.broadcast(protocol::push("session_rewound", &SessionRewoundPush { agent_id: self.id.clone(), session_id: sid.to_string(), epoch: epoch.clone(), last_seq }));
             (epoch, last_seq, snap)
         };
 
@@ -861,7 +857,7 @@ impl Hub {
         };
 
         self.sync_session_options(agent, &new_sid, &parent_config_options, &parent_modes);
-        self.broadcast(obj! { "op" => "session_created", "sessionId" => new_sid.as_str(), "cwd" => cwd });
+        self.broadcast(protocol::push("session_created", &SessionCreatedPush { agent_id: self.id.clone(), session_id: new_sid.clone(), cwd: Some(cwd.to_string()) }));
 
         let h = self.clone();
         rt::spawn("save-checkpoints", move || h.persist_checkpoints_snapshot(cp_snapshot));

@@ -3,6 +3,316 @@
 
 import Foundation
 
+/// The `agent_flags` push: its Orchestrator setting changed (`bridge/setOrchestrator`).
+struct AgentFlagsPush: Codable, Hashable, Sendable {
+    let agentId: String
+    let orchestrator: Bool
+
+    init(agentId: String, orchestrator: Bool) {
+        self.agentId = agentId
+        self.orchestrator = orchestrator
+    }
+}
+
+/// What an agent that is not installed lacks.
+enum MissingPiece: String, Codable, Hashable, Sendable {
+    /// The Antigravity CLI (`agy`): install it and open a new terminal so PATH is refreshed, or set `command` to its
+    /// full path.
+    case agyCli
+    /// Bun, which runs the Claude Code and Codex adapters: this bridge build carries none (install it, or set LEASH_BUN).
+    case jsRuntime
+    /// The Claude Code ACP adapter (`run` installs it; it needs the claude CLI, logged in).
+    case claudeAdapter
+    /// The Codex ACP adapter (`run` installs it; it uses the Codex sign-in in ~/.codex, else `codex login`).
+    case codexAdapter
+    /// The configured `command` (fix it in `configPath`).
+    case command
+}
+
+/// One way to get a missing agent going (`AgentProblem.install`). The bridge finds it on its next start.
+struct AgentInstall: Codable, Hashable, Sendable {
+    let missing: MissingPiece
+    /// The shell command that installs it, run as it is.
+    let run: String?
+    /// `command`: the command that was not found.
+    let command: String?
+    /// `command`: the bridge's config file.
+    let configPath: String?
+
+    init(missing: MissingPiece, run: String?, command: String?, configPath: String?) {
+        self.missing = missing
+        self.run = run
+        self.command = command
+        self.configPath = configPath
+    }
+}
+
+/// `bridge/restartAgent` and `bridge/updateAgent` params: the agent (the bridge's default one when absent).
+struct AgentParams: Codable, Hashable, Sendable {
+    let agent: String?
+
+    init(agent: String?) {
+        self.agent = agent
+    }
+}
+
+enum AgentProblemKind: String, Codable, Hashable, Sendable {
+    /// Its command (or adapter) is not on the computer; `install`: what would fix it.
+    case notInstalled
+    /// It started but did not initialize; `detail`: its error and last stderr lines.
+    case startFailed
+    /// It exited (`code`, `signal`); `detail`: its last stderr lines. The bridge starts it again.
+    case exited
+}
+
+/// Why an agent is down.
+struct AgentProblem: Codable, Hashable, Sendable {
+    let kind: AgentProblemKind
+    let code: Int32?
+    /// `SIGKILL` style.
+    let signal: String?
+    /// The agent's or the system's own words, shown as they are.
+    let detail: String?
+    /// `notInstalled`: the ways to get it going, the first one first.
+    let install: [AgentInstall]?
+
+    init(kind: AgentProblemKind, code: Int32?, signal: String?, detail: String?, install: [AgentInstall]?) {
+        self.kind = kind
+        self.code = code
+        self.signal = signal
+        self.detail = detail
+        self.install = install
+    }
+}
+
+enum AgentState: String, Codable, Hashable, Sendable {
+    case down
+    case starting
+    case ready
+}
+
+/// How a conversation's last turn can be undone.
+enum UndoMode: String, Codable, Hashable, Sendable {
+    /// In place (ACP rewind).
+    case rewind
+    /// A new conversation branched before the turn.
+    case fork
+}
+
+enum AgentUpdateStage: String, Codable, Hashable, Sendable {
+    case updating
+    /// Installed; the agent starts again.
+    case restarting
+    case updated
+    case upToDate = "up_to_date"
+    case failed
+}
+
+/// Why a native update failed.
+enum AgentUpdateFailure: String, Codable, Hashable, Sendable {
+    /// The agent's CLI is not on the computer.
+    case cliNotFound
+    /// The update command ran too long and was stopped.
+    case timedOut
+    /// The update command failed; `detail`: its last output lines.
+    case commandFailed
+    /// It could not be run or asked; `detail`: the system's error.
+    case error
+    /// Updated, but the agent did not start again; `detail`: why, as `AgentProblem.detail`.
+    case restartFailed
+    /// Updated, but the agent was not ready again in time.
+    case restartTimedOut
+}
+
+/// A native harness self-update (`bridge/updateAgent`), as it goes.
+struct AgentUpdate: Codable, Hashable, Sendable {
+    let state: AgentUpdateStage
+    /// Set when `state` is `failed`.
+    let failure: AgentUpdateFailure?
+    /// The CLI's own last output lines (or the error under `failure`), shown as they are.
+    let detail: String?
+    let version: String?
+    let previousVersion: String?
+    /// When it got to `state`.
+    let at: Double
+
+    init(state: AgentUpdateStage, failure: AgentUpdateFailure?, detail: String?, version: String?, previousVersion: String?, at: Double) {
+        self.state = state
+        self.failure = failure
+        self.detail = detail
+        self.version = version
+        self.previousVersion = previousVersion
+        self.at = at
+    }
+}
+
+struct QuotaBucket: Codable, Hashable, Sendable {
+    let id: String
+    /// `5h`, `weekly`, `daily`, `monthly`, or whatever else the agent reports (`other` when it says nothing).
+    let window: String
+    /// What is left, 0...1.
+    let remainingFraction: Double?
+    let resetMs: Double?
+    /// The bridge-priced reference USD capacity; on forecast windows (5h, weekly, daily, monthly) only.
+    let baselineCapUsd: Double?
+
+    init(id: String, window: String, remainingFraction: Double?, resetMs: Double?, baselineCapUsd: Double?) {
+        self.id = id
+        self.window = window
+        self.remainingFraction = remainingFraction
+        self.resetMs = resetMs
+        self.baselineCapUsd = baselineCapUsd
+    }
+}
+
+struct QuotaPool: Codable, Hashable, Sendable {
+    let id: String
+    let label: String
+    /// Set on a model-scoped pool (Claude's `Fable`).
+    let model: String?
+    let buckets: [QuotaBucket]
+    /// False for a model-scoped pool already inside the agent's general pool (left out of summaries).
+    let countsInSummary: Bool
+
+    init(id: String, label: String, model: String?, buckets: [QuotaBucket], countsInSummary: Bool) {
+        self.id = id
+        self.label = label
+        self.model = model
+        self.buckets = buckets
+        self.countsInSummary = countsInSummary
+    }
+}
+
+struct QuotaInfo: Codable, Hashable, Sendable {
+    let planTier: String?
+    let pools: [QuotaPool]
+    let fetchedAt: Double
+
+    init(planTier: String?, pools: [QuotaPool], fetchedAt: Double) {
+        self.planTier = planTier
+        self.pools = pools
+        self.fetchedAt = fetchedAt
+    }
+}
+
+/// An agent the bridge runs, and what it can do.
+struct AgentSummary: Codable, Hashable, Sendable {
+    let id: String
+    let label: String
+    let state: AgentState
+    /// Why it is down (absent while it runs).
+    let error: AgentProblem?
+    /// What the agent calls itself (ACP `agentInfo` title or name), once it has started.
+    let name: String?
+    /// Takes images in a prompt.
+    let imageInput: Bool
+    /// The home folder on its computer.
+    let home: String
+    /// Takes a message mid-turn at a step boundary ("Send next").
+    let steering: Bool
+    /// Antigravity's Turbo: the bridge approves every permission prompt.
+    let turbo: Bool
+    /// /btw side questions.
+    let btw: Bool
+    /// Takes the phone MCP server (Phone Use).
+    let phoneUse: Bool
+    let undo: UndoMode?
+    /// Takes ACP `session/fork`.
+    let fork: Bool
+    /// `bridge/updateAgent` works for it.
+    let canUpdate: Bool
+    /// The last native update, if one ran since the bridge started.
+    let update: AgentUpdate?
+    let quota: QuotaInfo?
+    /// Antigravity's global Orchestrator setting; absent on agents without one.
+    let orchestrator: Bool?
+
+    init(id: String, label: String, state: AgentState, error: AgentProblem?, name: String?, imageInput: Bool, home: String, steering: Bool, turbo: Bool, btw: Bool, phoneUse: Bool, undo: UndoMode?, fork: Bool, canUpdate: Bool, update: AgentUpdate?, quota: QuotaInfo?, orchestrator: Bool?) {
+        self.id = id
+        self.label = label
+        self.state = state
+        self.error = error
+        self.name = name
+        self.imageInput = imageInput
+        self.home = home
+        self.steering = steering
+        self.turbo = turbo
+        self.btw = btw
+        self.phoneUse = phoneUse
+        self.undo = undo
+        self.fork = fork
+        self.canUpdate = canUpdate
+        self.update = update
+        self.quota = quota
+        self.orchestrator = orchestrator
+    }
+}
+
+/// The `agent` push: an agent started, stopped or changed what it can do.
+struct AgentPush: Codable, Hashable, Sendable {
+    let agentId: String
+    let agent: AgentSummary
+
+    init(agentId: String, agent: AgentSummary) {
+        self.agentId = agentId
+        self.agent = agent
+    }
+}
+
+/// The `agent_update` push.
+struct AgentUpdatePush: Codable, Hashable, Sendable {
+    let agentId: String
+    let update: AgentUpdate
+
+    init(agentId: String, update: AgentUpdate) {
+        self.agentId = agentId
+        self.update = update
+    }
+}
+
+/// The `bridge/updateAgent` result: the update as it starts (or the one already going: `alreadyUpdating`); the
+/// `agent_update` pushes follow it.
+struct AgentUpdateResult: Codable, Hashable, Sendable {
+    let update: AgentUpdate
+    let alreadyUpdating: Bool
+
+    init(update: AgentUpdate, alreadyUpdating: Bool) {
+        self.update = update
+        self.alreadyUpdating = alreadyUpdating
+    }
+}
+
+/// The `bridge/agents` result.
+struct AgentsResult: Codable, Hashable, Sendable {
+    let agents: [AgentSummary]
+
+    init(agents: [AgentSummary]) {
+        self.agents = agents
+    }
+}
+
+/// `bridge/setAutoApprove` params (Turbo for one conversation).
+struct AutoApproveParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let enabled: Bool
+    let agent: String?
+
+    init(sessionId: String, enabled: Bool, agent: String?) {
+        self.sessionId = sessionId
+        self.enabled = enabled
+        self.agent = agent
+    }
+}
+
+/// The `bridge/setAutoApprove` result.
+struct AutoApproveResult: Codable, Hashable, Sendable {
+    let autoApprove: Bool
+
+    init(autoApprove: Bool) {
+        self.autoApprove = autoApprove
+    }
+}
+
 /// Why a hand-over an agent asked for waits for the user.
 enum ApprovalReason: String, Codable, Hashable, Sendable {
     /// autoLimit automatic hand-overs in a row (the thread's `auto`).
@@ -363,52 +673,118 @@ struct BoardSnapshot: Codable, Hashable, Sendable {
     }
 }
 
-struct QuotaBucket: Codable, Hashable, Sendable {
-    let id: String
-    /// `5h`, `weekly`, `daily`, `monthly`, or whatever else the agent reports (`other` when it says nothing).
-    let window: String
-    /// What is left, 0...1.
-    let remainingFraction: Double?
-    let resetMs: Double?
-    /// The bridge-priced reference USD capacity; on forecast windows (5h, weekly, daily, monthly) only.
-    let baselineCapUsd: Double?
+/// Where the bridge runs and what it offers.
+struct BridgeHost: Codable, Hashable, Sendable {
+    let version: String
+    /// The wire protocol's version (`protocol` is a Swift keyword).
+    let protocolVersion: Int
+    let hostname: String
+    /// The bridge user's home folder.
+    let home: String
+    /// `darwin`, `linux`, `win32`.
+    let platform: String
+    /// It routes to several agents (`agent` in params picks one).
+    let multiAgent: Bool
+    /// The Team board (`team/*`).
+    let team: Bool
+    /// Usage reports (`bridge/usage`).
+    let usage: Bool
 
-    init(id: String, window: String, remainingFraction: Double?, resetMs: Double?, baselineCapUsd: Double?) {
-        self.id = id
-        self.window = window
-        self.remainingFraction = remainingFraction
-        self.resetMs = resetMs
-        self.baselineCapUsd = baselineCapUsd
+    init(version: String, protocolVersion: Int, hostname: String, home: String, platform: String, multiAgent: Bool, team: Bool, usage: Bool) {
+        self.version = version
+        self.protocolVersion = protocolVersion
+        self.hostname = hostname
+        self.home = home
+        self.platform = platform
+        self.multiAgent = multiAgent
+        self.team = team
+        self.usage = usage
     }
 }
 
-struct QuotaPool: Codable, Hashable, Sendable {
-    let id: String
-    let label: String
-    /// Set on a model-scoped pool (Claude's `Fable`).
-    let model: String?
-    let buckets: [QuotaBucket]
-    /// False for a model-scoped pool already inside the agent's general pool (left out of summaries).
-    let countsInSummary: Bool
+/// The `ready` push (sent on connect, plus `pending`: the `request` pushes still waiting) and the `bridge/info` result.
+struct BridgeInfo: Codable, Hashable, Sendable {
+    let bridge: BridgeHost
+    let agents: [AgentSummary]
+    /// Conversations with a turn in flight (or subagents still working).
+    let running: [String]
+    /// The Team board; absent on a bridge without one.
+    let team: BoardSnapshot?
+    /// A Mac with someone at it is connected: it alerts, the phones hold back.
+    let desk: Bool
 
-    init(id: String, label: String, model: String?, buckets: [QuotaBucket], countsInSummary: Bool) {
-        self.id = id
-        self.label = label
-        self.model = model
-        self.buckets = buckets
-        self.countsInSummary = countsInSummary
+    init(bridge: BridgeHost, agents: [AgentSummary], running: [String], team: BoardSnapshot?, desk: Bool) {
+        self.bridge = bridge
+        self.agents = agents
+        self.running = running
+        self.team = team
+        self.desk = desk
     }
 }
 
-struct QuotaInfo: Codable, Hashable, Sendable {
-    let planTier: String?
-    let pools: [QuotaPool]
-    let fetchedAt: Double
+/// The `desk` push: whether a Mac with someone at it is connected (`ready`'s `desk`) changed.
+struct DeskPush: Codable, Hashable, Sendable {
+    let attended: Bool
 
-    init(planTier: String?, pools: [QuotaPool], fetchedAt: Double) {
-        self.planTier = planTier
-        self.pools = pools
-        self.fetchedAt = fetchedAt
+    init(attended: Bool) {
+        self.attended = attended
+    }
+}
+
+/// `bridge/detach` params: stop sending this client the conversation's updates.
+struct DetachParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let agent: String?
+
+    init(sessionId: String, agent: String?) {
+        self.sessionId = sessionId
+        self.agent = agent
+    }
+}
+
+/// `bridge/noticed` params: this device alerted the user itself, so Bark need not push it too. Either a request
+/// (`key`, which names its agent) or a conversation's finished turn (`sessionId` with `turnEnd`, and its `agent`).
+struct NoticedParams: Codable, Hashable, Sendable {
+    let key: String?
+    let agent: String?
+    let sessionId: String?
+    let turnEnd: Bool?
+
+    init(key: String?, agent: String?, sessionId: String?, turnEnd: Bool?) {
+        self.key = key
+        self.agent = agent
+        self.sessionId = sessionId
+        self.turnEnd = turnEnd
+    }
+}
+
+/// The result of a call that only does something (`bridge/restartAgent`, `bridge/detach`, `bridge/noticed`): `ok` false
+/// when there was nothing to do (`bridge/noticed` for a request or conversation the bridge no longer has).
+struct OkResult: Codable, Hashable, Sendable {
+    let ok: Bool
+
+    init(ok: Bool) {
+        self.ok = ok
+    }
+}
+
+/// `bridge/setOrchestrator` params.
+struct OrchestratorParams: Codable, Hashable, Sendable {
+    let agent: String?
+    let enabled: Bool
+
+    init(agent: String?, enabled: Bool) {
+        self.agent = agent
+        self.enabled = enabled
+    }
+}
+
+/// The `bridge/setOrchestrator` result.
+struct OrchestratorResult: Codable, Hashable, Sendable {
+    let orchestrator: Bool
+
+    init(orchestrator: Bool) {
+        self.orchestrator = orchestrator
     }
 }
 
@@ -500,6 +876,188 @@ struct QuotaWindowTelemetry: Codable, Hashable, Sendable {
         self.observedSamples = observedSamples
         self.customCapUsd = customCapUsd
         self.firstTurnMs = firstTurnMs
+    }
+}
+
+/// `bridge/read` params: read now, or (`unread`) marked unread by hand.
+struct ReadParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let unread: Bool?
+
+    init(sessionId: String, unread: Bool?) {
+        self.sessionId = sessionId
+        self.unread = unread
+    }
+}
+
+/// The `session_created` push: a conversation started here (or branched off by undo).
+struct SessionCreatedPush: Codable, Hashable, Sendable {
+    let agentId: String
+    let sessionId: String
+    let cwd: String?
+
+    init(agentId: String, sessionId: String, cwd: String?) {
+        self.agentId = agentId
+        self.sessionId = sessionId
+        self.cwd = cwd
+    }
+}
+
+/// The Team thread a conversation belongs to.
+struct SessionThreadRef: Codable, Hashable, Sendable {
+    let id: String
+    let title: String
+    /// The thread is done.
+    let done: Bool
+    /// An earlier conversation of the thread's agent (it went on in a fresh one).
+    let earlier: Bool
+
+    init(id: String, title: String, done: Bool, earlier: Bool) {
+        self.id = id
+        self.title = title
+        self.done = done
+        self.earlier = earlier
+    }
+}
+
+/// One conversation in the list.
+struct SessionEntry: Codable, Hashable, Sendable {
+    let sessionId: String
+    /// The agent it belongs to.
+    let agent: String
+    let cwd: String?
+    let title: String?
+    /// The agent's ISO 8601 time of its last change.
+    let updatedAt: String?
+    /// A prompt is in flight.
+    let running: Bool
+    /// Subagents it started still working.
+    let subagents: Int
+    /// Loaded in the agent here.
+    let loaded: Bool
+    /// Requests waiting for the user.
+    let pending: Int
+    /// Open in another client right now (`cli`, `claude-desktop`, …, `other`): it cannot be opened here.
+    let lockedBy: String?
+    /// How the bridge's last turn in it ended (an ACP stop reason, or `agent_exited`), and when (bridge ms); absent
+    /// while it is busy.
+    let stopReason: String?
+    let turnEndedAt: Double?
+    /// When it was last read on any device (bridge ms), and whether it was marked unread by hand.
+    let seenAt: Double?
+    let markedUnread: Bool
+    let thread: SessionThreadRef?
+
+    init(sessionId: String, agent: String, cwd: String?, title: String?, updatedAt: String?, running: Bool, subagents: Int, loaded: Bool, pending: Int, lockedBy: String?, stopReason: String?, turnEndedAt: Double?, seenAt: Double?, markedUnread: Bool, thread: SessionThreadRef?) {
+        self.sessionId = sessionId
+        self.agent = agent
+        self.cwd = cwd
+        self.title = title
+        self.updatedAt = updatedAt
+        self.running = running
+        self.subagents = subagents
+        self.loaded = loaded
+        self.pending = pending
+        self.lockedBy = lockedBy
+        self.stopReason = stopReason
+        self.turnEndedAt = turnEndedAt
+        self.seenAt = seenAt
+        self.markedUnread = markedUnread
+        self.thread = thread
+    }
+}
+
+/// The `session_flags` push: Turbo (`bridge/setAutoApprove`) changed for a conversation.
+struct SessionFlagsPush: Codable, Hashable, Sendable {
+    let agentId: String
+    let sessionId: String
+    let autoApprove: Bool
+
+    init(agentId: String, sessionId: String, autoApprove: Bool) {
+        self.agentId = agentId
+        self.sessionId = sessionId
+        self.autoApprove = autoApprove
+    }
+}
+
+/// The `session_info` push: the agent retitled a conversation.
+struct SessionInfoPush: Codable, Hashable, Sendable {
+    let agentId: String
+    let sessionId: String
+    let title: String?
+    let updatedAt: String?
+
+    init(agentId: String, sessionId: String, title: String?, updatedAt: String?) {
+        self.agentId = agentId
+        self.sessionId = sessionId
+        self.title = title
+        self.updatedAt = updatedAt
+    }
+}
+
+/// Every agent's conversations, newest first: the `sessions` push (when the list changed) and the `session/list`
+/// result without an `agent`. Agents in `failed` could not be asked this time (down, or too slow): keep their rows.
+struct SessionList: Codable, Hashable, Sendable {
+    let sessions: [SessionEntry]
+    let failed: [String]
+
+    init(sessions: [SessionEntry], failed: [String]) {
+        self.sessions = sessions
+        self.failed = failed
+    }
+}
+
+/// The `session_locked` push: opened in another client on the computer; the bridge let go of its copy.
+struct SessionLockedPush: Codable, Hashable, Sendable {
+    let agentId: String
+    let sessionId: String
+    /// As `SessionEntry.lockedBy`.
+    let lockedBy: String
+
+    init(agentId: String, sessionId: String, lockedBy: String) {
+        self.agentId = agentId
+        self.sessionId = sessionId
+        self.lockedBy = lockedBy
+    }
+}
+
+/// A conversation's read state: the `read` push (it changed on some device) and the `bridge/read` result.
+struct SessionRead: Codable, Hashable, Sendable {
+    let sessionId: String
+    /// Bridge ms; absent: never read.
+    let seenAt: Double?
+    let markedUnread: Bool
+
+    init(sessionId: String, seenAt: Double?, markedUnread: Bool) {
+        self.sessionId = sessionId
+        self.seenAt = seenAt
+        self.markedUnread = markedUnread
+    }
+}
+
+/// The `session_rewound` push: undo cut the transcript back (attach again).
+struct SessionRewoundPush: Codable, Hashable, Sendable {
+    let agentId: String
+    let sessionId: String
+    let epoch: String
+    let lastSeq: Int
+
+    init(agentId: String, sessionId: String, epoch: String, lastSeq: Int) {
+        self.agentId = agentId
+        self.sessionId = sessionId
+        self.epoch = epoch
+        self.lastSeq = lastSeq
+    }
+}
+
+/// The `session_unlocked` push: closed there again.
+struct SessionUnlockedPush: Codable, Hashable, Sendable {
+    let agentId: String
+    let sessionId: String
+
+    init(agentId: String, sessionId: String) {
+        self.agentId = agentId
+        self.sessionId = sessionId
     }
 }
 

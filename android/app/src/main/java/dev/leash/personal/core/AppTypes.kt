@@ -1,42 +1,29 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.AgentProblem
+import dev.leash.personal.core.protocol.AgentSummary
+import dev.leash.personal.core.protocol.AgentUpdate
+import dev.leash.personal.core.protocol.AgentUpdateStage
 import dev.leash.personal.core.protocol.BoardSnapshot
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPool
+import dev.leash.personal.core.protocol.SessionEntry
+import dev.leash.personal.core.protocol.UndoMode
 import dev.leash.personal.core.protocol.UsagePeriod
 import dev.leash.personal.core.protocol.UsageReport
 import java.util.UUID
 import kotlinx.serialization.json.JsonElement
 
-data class AgentUpdateStatus(
-    val state: String,
-    val message: String? = null,
-    val version: String? = null,
-    val previousVersion: String? = null,
-    val atMs: Long? = null,
-) {
-    val isInProgress: Boolean get() = state == "updating" || state == "restarting"
-
-    companion object {
-        fun parse(j: JsonElement?): AgentUpdateStatus? {
-            if (j == null || j.isJsonNull) return null
-            val st = j["state"].string?.takeIf { it.isNotEmpty() } ?: return null
-            return AgentUpdateStatus(
-                state = st,
-                message = j["message"].string,
-                version = j["version"].string,
-                previousVersion = j["previousVersion"].string,
-                atMs = j["at"].long,
-            )
-        }
-    }
-}
+/** A native update still going (the bridge is updating the CLI or starting the agent again). */
+val AgentUpdate.isInProgress: Boolean get() = state == AgentUpdateStage.Updating || state == AgentUpdateStage.Restarting
 
 data class AgentInfo(
     val id: String,
     val label: String,
+    /** `down`, `starting`, `ready` ([AgentState.string]) */
     val state: String,
-    val error: String? = null,
+    /** Why it is down; the UI words it (AgentProblemText). */
+    val error: AgentProblem? = null,
     val home: String? = null,
     val name: String? = null,
     val imageInput: Boolean = false,
@@ -48,18 +35,27 @@ data class AgentInfo(
     val btw: Boolean = false,
     /** Global Orchestrator toggle (Antigravity only; null on agents without Orchestrator). */
     val orchestrator: Boolean? = null,
-    /** Undo mode supported by this agent ("rewind" for in-place rewind, "fork" for per-turn branch, null if unsupported). */
-    val undo: String? = null,
+    /** How this agent undoes a turn (in place, or a branch); null if it cannot. */
+    val undo: UndoMode? = null,
     /** Whether the agent supports ACP `session/fork` for branching a conversation. */
     val fork: Boolean = false,
     /** Whether the bridge supports native CLI self-update (`bridge/updateAgent`) for this harness. */
     val canUpdate: Boolean = false,
     /** Latest native update lifecycle status reported by the bridge. */
-    val update: AgentUpdateStatus? = null,
+    val update: AgentUpdate? = null,
 ) {
     val canUndo: Boolean get() = undo != null
     val isReady: Boolean get() = state == "ready"
     val isUpdating: Boolean get() = update?.isInProgress == true
+
+    companion object {
+        /** The bridge's [AgentSummary] (ready, bridge/agents, the `agent` push) as the screens keep it. */
+        fun of(a: AgentSummary) = AgentInfo(
+            id = a.id, label = a.label, state = a.state.string, error = a.error, home = a.home, name = a.name, imageInput = a.imageInput,
+            steering = a.steering, turbo = a.turbo, btw = a.btw, orchestrator = a.orchestrator, undo = a.undo, fork = a.fork,
+            canUpdate = a.canUpdate, update = a.update,
+        )
+    }
 }
 
 data class SessionSummary(
@@ -81,9 +77,18 @@ data class SessionSummary(
      */
     val seenAtMs: Long? = null,
     val markedUnread: Boolean = false,
-    /** Team thread title when this conversation is one agent's part of a thread (`_leash.thread`). */
+    /** Team thread title when this conversation is one agent's part of a thread. */
     val thread: String? = null,
 ) {
+    companion object {
+        /** A listed conversation (the `sessions` push, session/list) as the screens keep it. */
+        fun of(e: SessionEntry) = SessionSummary(
+            id = e.sessionId, agent = e.agent, cwd = e.cwd ?: "", title = e.title, updatedAtMs = parseIsoMillis(e.updatedAt),
+            running = e.running || e.subagents > 0, pendingCount = e.pending.toInt(), lockedBy = e.lockedBy, lastStopReason = e.stopReason,
+            turnEndedAtMs = e.turnEndedAt, seenAtMs = e.seenAt, markedUnread = e.markedUnread, thread = e.thread?.title?.takeIf { it.isNotEmpty() },
+        )
+    }
+
     /** Null for a conversation with no title yet (the UI says "Conversation" and a piece of its id, see [shortId]). */
     val displayTitle: String? get() = title?.takeIf { it.isNotEmpty() }
     val shortId: String get() = id.take(8)
@@ -153,7 +158,7 @@ data class AppState(
     val useDemo: Boolean = false,
     val connection: LinkState = LinkState.Idle,
     val agentState: String = "unknown",
-    val agentError: String? = null,
+    val agentError: AgentProblem? = null,
     val agentName: String? = null,
     val bridgeHome: String? = null,
     val bridgeHostname: String? = null,

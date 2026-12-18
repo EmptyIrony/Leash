@@ -5,7 +5,14 @@ use super::Hub;
 use crate::acp::{RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
+use crate::protocol::{self, AgentFlagsPush, AutoApproveParams, AutoApproveResult, DetachParams, NoticedParams, OkResult, OrchestratorParams, OrchestratorResult, SessionFlagsPush};
 use crate::rt;
+use serde::de::DeserializeOwned;
+
+/// A call's params as their protocol type, strictly (-32602 when they do not match).
+pub(crate) fn params_of<T: DeserializeOwned>(params: &Value) -> Result<T, RpcError> {
+    protocol::from_value(params).map_err(|e| RpcError::new(-32602, e))
+}
 
 fn synthetic() -> Value { obj! { "leash" => obj! { "synthetic" => true } } }
 
@@ -16,17 +23,18 @@ impl Hub {
         let params = if params.is_null() { Value::object() } else { params };
         let sid = params.get("sessionId").as_str().unwrap_or("").to_string();
         match method {
-            "bridge/info" => Ok(self.info()),
+            "bridge/info" => Ok(protocol::to_value(&self.info())),
             "bridge/attach" => self.attach(client, &params),
             "bridge/history" => self.history(&params),
             "bridge/detach" => {
+                let p: DetachParams = params_of(&params)?;
                 let mut st = self.lock();
-                if let Some(c) = client { c.subs.lock().unwrap().remove(&sid); }
-                if let Some(s) = st.sessions.get_mut(&sid) {
+                if let Some(c) = client { c.subs.lock().unwrap().remove(&p.session_id); }
+                if let Some(s) = st.sessions.get_mut(&p.session_id) {
                     if let Some(c) = client { s.unsubscribe(c); }
                     s.last_active = rt::now_ms();
                 }
-                Ok(obj! { "ok" => true })
+                Ok(protocol::to_value(&OkResult { ok: true }))
             }
             "bridge/media" => self.media(&params),
             "bridge/browse" => self.browse(params.get("path")),
@@ -44,17 +52,18 @@ impl Hub {
             "bridge/agentLog" => Ok(obj! { "lines" => self.stderr_tail() }),
             "bridge/noticed" => {
                 // a phone alerted about this itself (its own notification or a Live Activity alert): Bark need not push it too
+                let p: NoticedParams = params_of(&params)?;
                 let mut st = self.lock();
-                if params.get("turnEnd").truthy() {
-                    let s = st.sessions.get_mut(&sid);
+                if p.turn_end == Some(true) {
+                    let s = st.sessions.get_mut(p.session_id.as_deref().unwrap_or(""));
                     let ok = s.is_some();
                     if let Some(s) = s { s.end_noticed_at = Some(rt::now_ms()); }
-                    return Ok(obj! { "ok" => ok });
+                    return Ok(protocol::to_value(&OkResult { ok }));
                 }
-                let p = st.pending.get_mut(params.get("key").str_or_empty());
-                let ok = p.is_some();
-                if let Some(p) = p { p.noticed_at = Some(rt::now_ms()); }
-                Ok(obj! { "ok" => ok })
+                let pending = st.pending.get_mut(p.key.as_deref().unwrap_or(""));
+                let ok = pending.is_some();
+                if let Some(pending) = pending { pending.noticed_at = Some(rt::now_ms()); }
+                Ok(protocol::to_value(&OkResult { ok }))
             }
             "bridge/quota" => {
                 use crate::protocol::QuotaResult;
@@ -67,8 +76,8 @@ impl Hub {
                 };
                 Ok(crate::protocol::to_value(&r))
             }
-            "bridge/setAutoApprove" => self.set_auto_approve(&sid, params.get("enabled").truthy()),
-            "bridge/setOrchestrator" => self.set_orchestrator(params.get("enabled").truthy()),
+            "bridge/setAutoApprove" => { let p: AutoApproveParams = params_of(&params)?; self.set_auto_approve(&p.session_id, p.enabled) }
+            "bridge/setOrchestrator" => { let p: OrchestratorParams = params_of(&params)?; self.set_orchestrator(p.enabled) }
             "session/load" => { let mut p = spread(&Value::object(), &params); p.set("sinceSeq", 0); self.attach(client, &p) }
             "session/new" => self.new_session(client, params),
             "session/list" => self.list_sessions(params),
@@ -91,7 +100,7 @@ impl Hub {
         if !st.sessions.has(sid) { return Err(RpcError::new(-32004, "unknown session")); }
         if !self.turbo && enabled { return Err(RpcError::new(-32601, format!("{} has no Turbo; use its own permission modes", self.label))); }
         st.sessions.get_mut(sid).unwrap().auto_approve = enabled;
-        self.broadcast(obj! { "op" => "session_flags", "sessionId" => sid, "autoApprove" => enabled });
+        self.broadcast(protocol::push("session_flags", &SessionFlagsPush { agent_id: self.id.clone(), session_id: sid.into(), auto_approve: enabled }));
         // approve anything already waiting
         if enabled {
             let waiting: Vec<(String, Value)> = st.pending.values()
@@ -106,7 +115,7 @@ impl Hub {
                 }
             }
         }
-        Ok(obj! { "ok" => true, "autoApprove" => enabled })
+        Ok(protocol::to_value(&AutoApproveResult { auto_approve: enabled }))
     }
 
     fn set_orchestrator(&self, enabled: bool) -> RpcResult {
@@ -116,7 +125,7 @@ impl Hub {
             st.orchestrator = Some(enabled);
         }
         if let Some(cb) = &self.on_orchestrator_change { cb(enabled); }
-        self.broadcast(obj! { "op" => "agent_flags", "orchestrator" => enabled });
+        self.broadcast(protocol::push("agent_flags", &AgentFlagsPush { agent_id: self.id.clone(), orchestrator: enabled }));
         if !enabled {
             let (agent, sids) = {
                 let st = self.lock();
@@ -130,7 +139,7 @@ impl Hub {
                 for sid in sids { self.apply_orchestrator_policy(&agent, &sid, true, true); }
             }
         }
-        Ok(obj! { "ok" => true, "orchestrator" => enabled })
+        Ok(protocol::to_value(&OrchestratorResult { orchestrator: enabled }))
     }
 
     fn set_config_option(&self, method: &str, params: Value) -> RpcResult {

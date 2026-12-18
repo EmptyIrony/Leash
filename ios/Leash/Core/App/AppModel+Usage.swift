@@ -23,15 +23,6 @@ extension AppModel {
         }
     }
 
-    /// An agent's quota in `ready` (absent or null without a reading); a malformed one shows as that agent's quota error.
-    func applyQuota(_ j: JSON?, agent id: String) {
-        do {
-            if let q = try j.decodedIfPresent(as: QuotaInfo.self, what: "quota") { quotas[id] = q }
-        } catch {
-            quotaErrors[id] = error.localizedDescription
-        }
-    }
-
     /// Instant local preview while dragging the quota USD calibration slider (zero-latency UI feedback).
     func previewQuotaBudget(key: String, adjustment: QuotaBudgetAdjustment) {
         quotaBudgetDrafts[key] = adjustment

@@ -1,0 +1,16 @@
+{
+  "agentId": "codex",
+  "agent": {
+    "id": "codex",
+    "label": "Codex",
+    "state": "starting",
+    "imageInput": false,
+    "home": "/home/me",
+    "steering": false,
+    "turbo": false,
+    "btw": false,
+    "phoneUse": false,
+    "fork": false,
+    "canUpdate": false
+  }
+}

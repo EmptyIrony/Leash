@@ -28,6 +28,30 @@ final class ProtocolFixturesTests: XCTestCase {
         "TeamSettingsParams": roundTrip(TeamSettingsParams.self),
         "TeamScheduleParams": roundTrip(TeamScheduleParams.self),
         "TeamScheduleIdParams": roundTrip(TeamScheduleIdParams.self),
+        "AgentFlagsPush": roundTrip(AgentFlagsPush.self),
+        "AgentParams": roundTrip(AgentParams.self),
+        "AgentPush": roundTrip(AgentPush.self),
+        "AgentUpdatePush": roundTrip(AgentUpdatePush.self),
+        "AgentUpdateResult": roundTrip(AgentUpdateResult.self),
+        "AgentsResult": roundTrip(AgentsResult.self),
+        "AutoApproveParams": roundTrip(AutoApproveParams.self),
+        "AutoApproveResult": roundTrip(AutoApproveResult.self),
+        "BridgeInfo": roundTrip(BridgeInfo.self),
+        "DeskPush": roundTrip(DeskPush.self),
+        "DetachParams": roundTrip(DetachParams.self),
+        "NoticedParams": roundTrip(NoticedParams.self),
+        "OkResult": roundTrip(OkResult.self),
+        "OrchestratorParams": roundTrip(OrchestratorParams.self),
+        "OrchestratorResult": roundTrip(OrchestratorResult.self),
+        "ReadParams": roundTrip(ReadParams.self),
+        "SessionCreatedPush": roundTrip(SessionCreatedPush.self),
+        "SessionFlagsPush": roundTrip(SessionFlagsPush.self),
+        "SessionInfoPush": roundTrip(SessionInfoPush.self),
+        "SessionList": roundTrip(SessionList.self),
+        "SessionLockedPush": roundTrip(SessionLockedPush.self),
+        "SessionRead": roundTrip(SessionRead.self),
+        "SessionRewoundPush": roundTrip(SessionRewoundPush.self),
+        "SessionUnlockedPush": roundTrip(SessionUnlockedPush.self),
     ]
 
     private static func roundTrip<T: Codable>(_ type: T.Type) -> (Data) throws -> Data {
@@ -86,6 +110,37 @@ final class ProtocolFixturesTests: XCTestCase {
         XCTAssertEqual(b.schedules.first?.repeatRule, .weekdays)
         XCTAssertEqual(b.schedules.first?.hour, 8)
         XCTAssertNil(b.schedules.last?.days)
+    }
+
+    /// The hello and list samples as the screens get them.
+    func testTheHelloAndListSamplesBecomeTheScreensModels() throws {
+        let info = try TestFixtures.protocolSample(BridgeInfo.self)
+        let agents = info.agents.map { AgentInfo($0) }
+        XCTAssertEqual(agents.map(\.id), info.agents.map(\.id))
+        for (a, s) in zip(agents, info.agents) {
+            XCTAssertEqual(a.state, s.state.rawValue)
+            XCTAssertEqual(a.undo, s.undo)
+            XCTAssertEqual(a.update, s.update)
+            XCTAssertEqual(a.error, s.error)
+        }
+
+        // a missing agent says what to run, the bridge's command shown as it is
+        let codex = try XCTUnwrap(TestFixtures.protocolSample(AgentsResult.self).agents.first { $0.id == "codex" }?.error)
+        let run = try XCTUnwrap(codex.install?.first?.run)
+        XCTAssertTrue(codex.text.contains(run))
+        XCTAssertEqual(codex.text.components(separatedBy: "\n").count, 3, "the heading, then each way")
+
+        let list = try TestFixtures.protocolSample(SessionList.self)
+        let rows = list.sessions.map { SessionSummary($0) }
+        XCTAssertEqual(rows.map(\.id), list.sessions.map(\.sessionId))
+        for (row, e) in zip(rows, list.sessions) {
+            XCTAssertEqual(row.agent, e.agent)
+            XCTAssertEqual(row.running, e.running || e.subagents > 0)
+            XCTAssertEqual(row.pendingCount, e.pending)
+            XCTAssertEqual(row.thread, e.thread?.title)
+            XCTAssertEqual(row.updatedAt == nil, e.updatedAt == nil, "updatedAt is ISO 8601")
+            XCTAssertEqual(row.turnEndedAt?.timeIntervalSince1970 ?? -1, e.turnEndedAt.map { $0 / 1000 } ?? -1, accuracy: 0.001)
+        }
     }
 
     func testAbsentOptionalsAreLeftOut() throws {

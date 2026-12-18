@@ -10,22 +10,27 @@ extension AppModel {
         #endif
         switch m["op"]?.string {
         case "ready":
-            applyAgent(m["agent"])
-            bridgeHome = m["bridge"]?["home"]?.string
-            bridgeHostname = m["bridge"]?["hostname"]?.string
-            bridgePlatform = m["bridge"]?["platform"]?.string
-            agents = (m["agents"]?.array ?? []).compactMap(AppModel.agentInfo)
-            for a in m["agents"]?.array ?? [] { if let id = a["id"]?.string { applyQuota(a["quota"], agent: id) } }
-            if agents.isEmpty { applyQuota(m["quota"], agent: "agy") }
+            guard let info = decodeOrReport(m, as: BridgeInfo.self, what: "ready") else {
+                agents = []
+                agentState = "unknown"
+                return
+            }
+            applyAgent(info.agents.first(where: { $0.id == "agy" }) ?? info.agents.first)
+            bridgeHome = info.bridge.home
+            bridgeHostname = info.bridge.hostname
+            bridgePlatform = info.bridge.platform
+            agents = info.agents.map { AgentInfo($0) }
+            for a in info.agents { if let q = a.quota { quotas[a.id] = q; quotaErrors[a.id] = nil } }
             pending = [:]
             for p in m["pending"]?.array ?? [] { addPending(p, notify: false) }
-            running = Set((m["running"]?.array ?? []).compactMap { $0.string })
+            running = Set(info.running)
             turnStarts = turnStarts.filter { running.contains($0.key) }
             for (sid, s) in stores where !s.attached && !running.contains(sid) { s.running = false }
-            teamSupported = m["bridge"]?["team"]?.bool == true
-            usageSupported = m["bridge"]?["usage"]?.bool == true
-            applyTeamBoard(m["team"])
-            deskAttended = m["desk"]?.bool == true
+            teamSupported = info.bridge.team
+            usageSupported = info.bridge.usage
+            teamBoardError = nil
+            if info.team != teamBoard { withAnimation(Motion.layout) { teamBoard = info.team } }
+            deskAttended = info.desk
             // after deskAttended: whether this device alerts depends on it
             TeamAlerts.shared.update()
             #if os(iOS)
@@ -40,25 +45,11 @@ extension AppModel {
             Task { await refreshQuota() }
             for s in stores.values where s.attached || s.pendingAttach { Task { await attach(s) } }
         case "agent":
-            if let id = m["agentId"]?.string, let i = agents.firstIndex(where: { $0.id == id }) {
-                agents[i].state = m["state"]?.string ?? agents[i].state
-                agents[i].error = m["error"]?.string
-                if let info = m["info"], !info.isNull {
-                    agents[i].name = info["agentInfo"]?["title"]?.string ?? info["agentInfo"]?["name"]?.string
-                    agents[i].imageInput = info["agentCapabilities"]?["promptCapabilities"]?["image"]?.bool ?? false
-                }
-                agents[i].steering = m["steering"]?.bool ?? false
-                agents[i].turbo = m["turbo"]?.bool ?? false
-                agents[i].btw = m["btw"]?.bool ?? false
-                agents[i].phoneUse = m["phoneUse"]?.bool ?? false
-                agents[i].undo = m["undo"]?.string
-                agents[i].fork = m["fork"]?.bool ?? false
-                if let canUpdate = m["canUpdate"]?.bool { agents[i].canUpdate = canUpdate }
-                if m["update"] != nil { agents[i].update = AgentUpdateStatus.parse(m["update"]) }
-                if let orch = m["orchestrator"]?.bool { agents[i].orchestrator = orch }
-            }
-            if m["agentId"]?.string == nil || m["agentId"]?.string == "agy" { applyAgent(m) }
-            if agentState == "ready" || m["state"]?.string == "ready" {
+            guard let a = decodeOrReport(m, as: AgentPush.self, what: "agent push")?.agent else { return }
+            if let i = agents.firstIndex(where: { $0.id == a.id }) { agents[i] = AgentInfo(a) } else { agents.append(AgentInfo(a)) }
+            if let q = a.quota { quotas[a.id] = q; quotaErrors[a.id] = nil }
+            if a.id == "agy" || agents.count == 1 { applyAgent(a) }
+            if agentState == "ready" || a.state == .ready {
                 Task { await refreshSessions() }
                 for s in stores.values where (s.attached || s.pendingAttach) && isReady(s.agent) { Task { await attach(s) } }
             }
@@ -126,16 +117,17 @@ extension AppModel {
             }
             if wasBusy && !isBusy && chatInView && visibleSessionId == sid { markSeen(sid) }
         case "session_info":
-            guard let sid = m["sessionId"]?.string else { return }
-            if let i = sessions.firstIndex(where: { $0.id == sid }), let t = m["title"]?.string, sessions[i].title != t {
+            guard let push = decodeOrReport(m, as: SessionInfoPush.self, what: "session_info push") else { return }
+            let sid = push.sessionId
+            if let i = sessions.firstIndex(where: { $0.id == sid }), let t = push.title, sessions[i].title != t {
                 withAnimation(Motion.layout) { sessions[i].title = t }
             }
-            if let s = stores[sid], let t = m["title"]?.string { s.title = t }
+            if let s = stores[sid], let t = push.title { s.title = t }
             if running.contains(sid) { syncKeepRunning() }
         case "read":
-            applyRead(m)
+            if let r = decodeOrReport(m, as: SessionRead.self, what: "read push") { applyRead(r) }
         case "desk":
-            deskAttended = m["attended"]?.bool == true
+            if let push = decodeOrReport(m, as: DeskPush.self, what: "desk push") { deskAttended = push.attended }
         case "team":
             let before = AppModel.threadSessions(teamBoard)
             applyTeamBoard(m["board"])
@@ -147,26 +139,26 @@ extension AppModel {
         case "shell":
             if let sid = m["sessionId"]?.string, let s = stores[sid] { s.shellRunning = m["running"]?.bool == true }
         case "session_flags":
-            if let sid = m["sessionId"]?.string, let s = stores[sid] { s.autoApprove = m["autoApprove"]?.bool ?? false }
+            guard let push = decodeOrReport(m, as: SessionFlagsPush.self, what: "session_flags push") else { return }
+            if let s = stores[push.sessionId] { s.autoApprove = push.autoApprove }
         case "agent_flags":
-            if let id = m["agentId"]?.string, let i = agents.firstIndex(where: { $0.id == id }), let orch = m["orchestrator"]?.bool {
-                agents[i].orchestrator = orch
-            }
+            guard let push = decodeOrReport(m, as: AgentFlagsPush.self, what: "agent_flags push") else { return }
+            if let i = agents.firstIndex(where: { $0.id == push.agentId }) { agents[i].orchestrator = push.orchestrator }
         case "agent_update":
-            if let id = m["agentId"]?.string, let i = agents.firstIndex(where: { $0.id == id }) {
-                agents[i].update = AgentUpdateStatus.parse(m["update"])
-            }
+            guard let push = decodeOrReport(m, as: AgentUpdatePush.self, what: "agent_update push") else { return }
+            if let i = agents.firstIndex(where: { $0.id == push.agentId }) { agents[i].update = push.update }
         case "session_locked":
             // opened in Claude Code on the computer: the bridge dropped its copy; Retry reloads once it is closed there
-            guard let sid = m["sessionId"]?.string else { return }
-            let by = m["lockedBy"]?.string ?? "other"
+            guard let push = decodeOrReport(m, as: SessionLockedPush.self, what: "session_locked push") else { return }
+            let sid = push.sessionId
+            let by = push.lockedBy
             if let s = stores[sid], !s.running { s.lockedBy = by; s.attached = false; s.pendingAttach = false }
             if let i = sessions.firstIndex(where: { $0.id == sid }), sessions[i].lockedBy != by {
                 withAnimation(Motion.layout) { sessions[i].lockedBy = by }
             }
         case "session_unlocked":
             // closed / finished on the computer: reload the transcript if this conversation is on screen
-            guard let sid = m["sessionId"]?.string else { return }
+            guard let sid = decodeOrReport(m, as: SessionUnlockedPush.self, what: "session_unlocked push")?.sessionId else { return }
             if let i = sessions.firstIndex(where: { $0.id == sid }), sessions[i].lockedBy != nil {
                 withAnimation(Motion.layout) { sessions[i].lockedBy = nil }
             }
@@ -185,46 +177,37 @@ extension AppModel {
         case "usage_changed":
             usageVersion += 1
         case "session_rewound":
-            guard let sid = m["sessionId"]?.string, let store = stores[sid] else { return }
+            guard let sid = decodeOrReport(m, as: SessionRewoundPush.self, what: "session_rewound push")?.sessionId,
+                  let store = stores[sid] else { return }
             flushBufferedChunks(for: sid)
             Task { await attach(store) }
         case "session_created":
-            Task { await refreshSessions() }
+            if decodeOrReport(m, as: SessionCreatedPush.self, what: "session_created push") != nil { Task { await refreshSessions() } }
         case "sessions":
             // the bridge sends its whole list when it changed (a conversation started on the computer, say)
+            guard let list = decodeOrReport(m, as: SessionList.self, what: "sessions push") else { return }
             listVersion += 1   // an answer still on its way is older than this
-            applySessions((m["sessions"]?.array ?? []).compactMap(AppModel.summary),
-                          failed: Set((m["errors"]?.object ?? [:]).keys))
+            applySessions(list.sessions.map { SessionSummary($0) }, failed: Set(list.failed))
         default:
             break
         }
     }
 
-    static func agentInfo(_ a: JSON) -> AgentInfo? {
-        guard let id = a["id"]?.string else { return nil }
-        let info = a["info"]
-        return AgentInfo(id: id, label: a["label"]?.string ?? id, state: a["state"]?.string ?? "down", error: a["error"]?.string,
-                         home: a["home"]?.string,
-                         name: info?["agentInfo"]?["title"]?.string ?? info?["agentInfo"]?["name"]?.string,
-                         imageInput: info?["agentCapabilities"]?["promptCapabilities"]?["image"]?.bool ?? false,
-                         steering: a["steering"]?.bool ?? false,
-                         turbo: a["turbo"]?.bool ?? false,
-                         btw: a["btw"]?.bool ?? false,
-                         phoneUse: a["phoneUse"]?.bool ?? false,
-                         orchestrator: a["orchestrator"]?.bool,
-                         undo: a["undo"]?.string,
-                         fork: a["fork"]?.bool ?? false,
-                         canUpdate: a["canUpdate"]?.bool ?? false,
-                         update: AgentUpdateStatus.parse(a["update"]))
+    /// The single-agent fields (Antigravity's, or the only agent's) that older screens read.
+    func applyAgent(_ a: AgentSummary?) {
+        guard let a else { return }
+        agentState = a.state.rawValue
+        agentError = a.error
+        agentName = a.name ?? agentName
+        imageInput = a.imageInput
     }
 
-    func applyAgent(_ a: JSON?) {
-        guard let a else { return }
-        agentState = a["state"]?.string ?? agentState
-        agentError = a["error"]?.string
-        if let info = a["info"], !info.isNull {
-            agentName = info["agentInfo"]?["title"]?.string ?? info["agentInfo"]?["name"]?.string
-            imageInput = info["agentCapabilities"]?["promptCapabilities"]?["image"]?.bool ?? false
+    /// A bridge-owned message as its protocol type. One that does not match is not read with defaults: it is dropped
+    /// and the session list says why (the bridge and the app are out of step).
+    func decodeOrReport<T: Decodable>(_ m: JSON, as type: T.Type, what: String) -> T? {
+        do { return try m.decoded(as: type, what: what) } catch {
+            sessionsError = error.localizedDescription
+            return nil
         }
     }
 

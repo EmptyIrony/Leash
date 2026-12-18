@@ -171,45 +171,46 @@ function createSessionState() {
   };
 }
 
+// An agent as the bridge lists it (bridge-rs protocol::AgentSummary).
+function agentSummary(id, label, name, { turbo }) {
+  return {
+    id, label, state: 'ready', name, imageInput: true, home: '/tmp/leash-smoke',
+    steering: true, turbo, btw: true, phoneUse: false, fork: false, canUpdate: false,
+  };
+}
+
+// The hello (protocol::BridgeInfo, plus the requests still waiting).
 function readyPayload() {
   return {
     op: 'ready',
-    bridge: { version: '0.1.0', protocol: 1, home: '/tmp/leash-smoke', multiAgent: true, team: false },
-    agent: {
-      state: 'ready',
-      info: { agentInfo: { name: 'fake-agy', title: 'Antigravity' }, agentCapabilities: { promptCapabilities: { image: true } } },
+    bridge: {
+      version: '0.1.0', protocolVersion: 1, hostname: 'leash-smoke', home: '/tmp/leash-smoke', platform: 'darwin',
+      multiAgent: true, team: false, usage: false,
     },
     agents: [
-      {
-        id: 'agy',
-        label: 'Antigravity',
-        state: 'ready',
-        home: '/tmp/leash-smoke',
-        info: { agentInfo: { name: 'fake-agy', title: 'Antigravity' }, agentCapabilities: { promptCapabilities: { image: true } } },
-        steering: true,
-        turbo: true,
-        btw: true,
-        phoneUse: false,
-      },
-      {
-        id: 'claude',
-        label: 'Claude Code',
-        state: 'ready',
-        home: '/tmp/leash-smoke',
-        info: { agentInfo: { name: 'fake-claude', title: 'Claude Code' }, agentCapabilities: { promptCapabilities: { image: true } } },
-        steering: true,
-        turbo: false,
-        btw: true,
-        phoneUse: false,
-      },
+      agentSummary('agy', 'Antigravity', 'Antigravity', { turbo: true }),
+      agentSummary('claude', 'Claude Code', 'Claude Code', { turbo: false }),
     ],
     pending: [],
     running: ['live-thought-crash', 'midturn-error'],
-    team: null,
     desk: false,
   };
 }
 
+// A recorded conversation (fixtures/chat: the hub's item, the agent's fields and `_leash`) as session/list sends it
+// (protocol::SessionEntry).
+function sessionEntry(s) {
+  const l = s._leash ?? {};
+  const entry = {
+    sessionId: s.sessionId, agent: l.agent ?? 'agy', cwd: s.cwd, title: s.title, updatedAt: s.updatedAt,
+    running: l.running === true, subagents: l.subagents ?? 0, loaded: l.loaded === true, pending: l.pending ?? 0,
+    lockedBy: l.lockedBy, stopReason: l.stopReason, turnEndedAt: l.turnEndedAt, seenAt: l.seenAt,
+    markedUnread: l.markedUnread === true,
+  };
+  return Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== undefined && v !== null));
+}
+
+// protocol::SessionList
 function sessionListPayload() {
   return {
     sessions: [
@@ -225,7 +226,8 @@ function sessionListPayload() {
         updatedAt: '2026-12-13T11:10:00.000Z',
         _leash: { agent: 'agy', running: true, subagents: 0, loaded: true, pending: 0 },
       },
-    ],
+    ].map(sessionEntry),
+    failed: [],
   };
 }
 
