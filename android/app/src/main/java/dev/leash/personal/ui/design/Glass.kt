@@ -177,15 +177,15 @@ private fun Shape.lensShape(): RoundedCornerShape? = when (this) {
  */
 private val LeashOptics = GlassOptics.regular.copy(
     depth = OpticalSizeValue.Fixed(1f),
-    blurRadius = OpticalSizeValue.Responsive(OpticalSizePoint(64.dp, 1.dp), OpticalSizePoint(160.dp, 14.dp)),
+    blurRadius = OpticalSizeValue.Responsive(OpticalSizePoint(48.dp, 5.dp), OpticalSizePoint(160.dp, 16.dp)),
     refractionStrength = 0.7f,
     refractionDisplacement = 6.dp,
     refractionProfile = RefractionProfile.Edge(20.dp),
 )
 
-/** The composer's: it grows with its text but stays see-through, with just enough more blur to keep typed lines apart. */
+/** The composer's: stays glossy and refracting at the rim while frosting underlying text enough to keep placeholder & typed text crisp. */
 private val ClearOptics = LeashOptics.copy(
-    blurRadius = OpticalSizeValue.Responsive(OpticalSizePoint(64.dp, 1.dp), OpticalSizePoint(160.dp, 3.5.dp)),
+    blurRadius = OpticalSizeValue.Responsive(OpticalSizePoint(48.dp, 7.dp), OpticalSizePoint(160.dp, 12.dp)),
 )
 
 /**

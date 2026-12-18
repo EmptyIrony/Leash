@@ -81,7 +81,7 @@ fun ToastOverlay(modifier: Modifier = Modifier) {
                 Row(
                     Modifier
                         .shadow(12.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.14f), spotColor = Color.Black.copy(alpha = 0.14f))
-                        .glass(CircleShape, blur = false)
+                        .glass(CircleShape, blur = true, frosted = true)
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -1,5 +1,6 @@
 package dev.leash.personal.core
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -20,6 +21,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             for (p in m["pending"].array ?: emptyList()) parsePending(p)?.let { pend[it.key] = it }
             val bridge = m["bridge"]
             val usageCap = bridge["usage"].bool ?: s.usageSupported
+            val teamCap = bridge["team"].bool == true
             val desk = m["desk"].bool ?: false
             set {
                 copy(
@@ -27,6 +29,8 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                     bridgeHostname = bridge["hostname"].string,
                     bridgePlatform = bridge["platform"].string,
                     usageSupported = usageCap,
+                    teamSupported = teamCap,
+                    teamBoard = m["team"] ?: teamBoard,
                     deskAttended = desk,
                     agents = agents,
                     quotas = quotas,
@@ -34,6 +38,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                     running = running,
                 )
             }
+            if (agents.isNotEmpty() && teamCap != s.teamTabs) setTeamTabs(teamCap)
             for ((sid, st) in stores) {
                 if (!st.attached && sid !in running) st.running = false
             }
@@ -82,6 +87,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             val st = stores[sid] ?: return
             val ep = m["epoch"].string
             if (ep != null && st.epoch != null && ep != st.epoch) {
+                flushBufferedChunks(sid)
                 scope.launch { attach(st) }
                 return
             }
@@ -91,7 +97,19 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                 st.bufferedUpdates += seq to upd
                 return
             }
-            st.ingest(seq, upd, live = true)
+            val kind = upd["sessionUpdate"].string
+            if (kind == "agent_message_chunk" || kind == "agent_thought_chunk") {
+                if (chunkFlushJob?.isActive != true && bufferedChunks.isEmpty()) {
+                    st.ingest(seq, upd, live = true)
+                    scheduleChunkFlush()
+                } else {
+                    bufferedChunks.getOrPut(sid) { mutableListOf() }.add(seq to upd)
+                    scheduleChunkFlush()
+                }
+            } else {
+                flushBufferedChunks(sid)
+                st.ingest(seq, upd, live = true)
+            }
         }
         "request" -> addPending(m, notify = true)
         "resolved" -> {
@@ -138,9 +156,16 @@ internal fun AppModel.handleMessage(m: JsonElement) {
         }
         "usage_changed" -> set { copy(usageSupported = true, usageVersion = usageVersion + 1) }
         "desk" -> set { copy(deskAttended = m["attended"].bool ?: m["desk"].bool ?: false) }
+        "team" -> {
+            val before = threadSessionIds(s.teamBoard)
+            val nextBoard = m["board"]
+            set { copy(teamSupported = true, teamBoard = nextBoard) }
+            if (threadSessionIds(nextBoard) != before) scope.launch { refreshSessions() }
+        }
         "session_rewound" -> {
             val sid = m["sessionId"].string ?: return
             val st = stores[sid] ?: return
+            flushBufferedChunks(sid)
             scope.launch { attach(st) }
         }
         "session_created" -> scope.launch { refreshSessions() }
@@ -155,6 +180,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
 
 private fun AppModel.handleTurn(m: JsonElement) {
     val sid = m["sessionId"].string ?: return
+    flushBufferedChunks(sid)
     val isRunning = m["running"].bool == true
     val isBusy = isRunning || (m["subagents"].int ?: 0) > 0
     val wasBusy = sid in s.running
@@ -252,4 +278,48 @@ private fun AppModel.turnEndedOffScreen(sid: String, agent: String?, stopReason:
     val a = agent ?: stores[sid]?.agent ?: s.sessions.firstOrNull { it.id == sid }?.agent ?: "agy"
     if (!hooks.alertTurnEnd(sid, a, s.agentLabel(a), s.conversationTitle(sid) ?: stores[sid]?.title, stopReason, began)) return
     scope.launch { runCatching { link.call("bridge/noticed", jsonObj("agent" to a, "sessionId" to sid, "turnEnd" to true), 10_000) } }
+}
+
+private const val CHUNK_FLUSH_DELAY_MS = 16L
+
+private fun AppModel.scheduleChunkFlush() {
+    if (chunkFlushJob?.isActive == true) return
+    chunkFlushJob = scope.launch {
+        delay(CHUNK_FLUSH_DELAY_MS)
+        flushAllBufferedChunks()
+    }
+}
+
+internal fun AppModel.flushBufferedChunks(sid: String) {
+    val batch = bufferedChunks.remove(sid) ?: return
+    if (batch.isEmpty()) return
+    val st = stores[sid] ?: return
+    st.ingestBatch(batch, live = true)
+}
+
+internal fun AppModel.flushAllBufferedChunks() {
+    chunkFlushJob = null
+    if (bufferedChunks.isEmpty()) return
+    val snapshot = bufferedChunks.toMap()
+    bufferedChunks.clear()
+    for ((sid, batch) in snapshot) {
+        if (batch.isEmpty()) continue
+        val st = stores[sid] ?: continue
+        if (st.attaching) {
+            bufferedChunks.getOrPut(sid) { mutableListOf() }.addAll(0, batch)
+        } else {
+            st.ingestBatch(batch, live = true)
+        }
+    }
+}
+
+private fun threadSessionIds(board: JsonElement?): Set<String> {
+    val threads = board["threads"].array ?: return emptySet()
+    val out = HashSet<String>()
+    for (t in threads) {
+        for (p in t["participants"].array ?: emptyList()) {
+            p["sessionId"].string?.takeIf { it.isNotEmpty() }?.let { out += it }
+        }
+    }
+    return out
 }

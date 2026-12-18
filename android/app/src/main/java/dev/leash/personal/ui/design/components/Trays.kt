@@ -253,14 +253,19 @@ fun ComposerSlab(
     leadingMenu: (@Composable () -> Unit)? = null,
     topBar: (@Composable () -> Unit)? = null,
     above: (@Composable ColumnScope.() -> Unit)? = null,
+    fieldOverride: (@Composable (androidx.compose.ui.text.TextStyle) -> Unit)? = null,
     action: @Composable RowScope.() -> Unit,
 ) {
     SlabFrame(modifier, mode, enabled, blur, leadingLabel, onLeading, showLeading, leadingMenu, topBar, above, action) { style, cursor, keyboard ->
-        BasicTextField(
-            value = value, onValueChange = onValueChange, enabled = enabled, textStyle = style, cursorBrush = cursor, maxLines = 8,
-            keyboardOptions = keyboard, modifier = fieldModifier.fillMaxWidth(),
-            decorationBox = { inner -> SlabPlaceholder(value.text.isEmpty(), placeholder, style, inner) },
-        )
+        if (fieldOverride != null) {
+            fieldOverride(style)
+        } else {
+            BasicTextField(
+                value = value, onValueChange = onValueChange, enabled = enabled, textStyle = style, cursorBrush = cursor, maxLines = 8,
+                keyboardOptions = keyboard, modifier = fieldModifier.fillMaxWidth(),
+                decorationBox = { inner -> SlabPlaceholder(value.text.isEmpty(), placeholder, style, inner) },
+            )
+        }
     }
 }
 

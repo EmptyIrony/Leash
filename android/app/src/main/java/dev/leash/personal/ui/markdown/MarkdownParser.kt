@@ -49,7 +49,7 @@ object MarkdownParser {
         }
     }
 
-    fun parse(text: String): List<Block> {
+    fun parse(text: String, streaming: Boolean = false): List<Block> {
         val blocks = mutableListOf<Block>()
         val para = mutableListOf<String>()
         var code: MutableList<String>? = null
@@ -61,6 +61,14 @@ object MarkdownParser {
             val line = lines[i]
             i++
             val trimmed = line.trim()
+            // While streaming, hold back a trailing unfinished GFM table header/separator line so it doesn't flash raw pipes.
+            if (streaming && code == null && trimmed.startsWith("|")) {
+                val atLastLine = i == lines.size
+                val secondToLastPartialSep = i == lines.size - 1 && lines[i].trim().let { next ->
+                    next.isNotEmpty() && next.all { it == '|' || it == '-' || it == ':' || it == ' ' } && !isTableSeparator(next)
+                }
+                if (atLastLine || secondToLastPartialSep) break
+            }
             // GFM table: header row + separator row, then body rows starting with "|"
             if (code == null && trimmed.startsWith("|") && i < lines.size && isTableSeparator(lines[i])) {
                 flush()
@@ -76,7 +84,12 @@ object MarkdownParser {
                 }
                 i++
                 val rows = mutableListOf<List<String>>()
-                while (i < lines.size && lines[i].trim().startsWith("|")) { rows += tableCells(lines[i]); i++ }
+                while (i < lines.size && lines[i].trim().startsWith("|")) {
+                    val isTrailingRow = streaming && i == lines.lastIndex && !lines[i].trim().endsWith("|")
+                    if (isTrailingRow) { i++; break }
+                    rows += tableCells(lines[i])
+                    i++
+                }
                 blocks += Block.Table(header, rows, align)
                 continue
             }
@@ -122,9 +135,84 @@ object MarkdownParser {
             }
             para += line
         }
-        code?.let { blocks += Block.Code(it.joinToString("\n"), lang) }   // unterminated while streaming
+        code?.let {
+            // While streaming, wait until at least one non-empty line is present before materializing the code card.
+            if (!streaming || it.any { line -> line.isNotBlank() }) {
+                blocks += Block.Code(it.joinToString("\n"), lang)
+            }
+        }
         flush()
         return MarkdownImages.addMentions(blocks)
+    }
+
+    /**
+     * Finds the last safe `\n\n` block boundary outside any fenced code block so streaming responses only re-parse
+     * the active tail instead of the entire document on every chunk (mirrors iOS `MarkdownView.StreamingCache`).
+     */
+    fun lastSafeSplitIndex(text: String): Int {
+        var inFence = false
+        var lastSplit = 0
+        var i = 0
+        var lineStart = true
+        while (i < text.length) {
+            if (lineStart) {
+                var j = i
+                while (j < text.length && text[j] == ' ') j++
+                if (j + 2 < text.length && text[j] == '`' && text[j + 1] == '`' && text[j + 2] == '`') {
+                    inFence = !inFence
+                }
+            }
+            if (text[i] == '\n') {
+                if (!inFence && i + 1 < text.length && text[i + 1] == '\n') {
+                    // Only split if not directly before a table continuation or list continuation
+                    val after = i + 2
+                    if (after < text.length && text[after] != '|') {
+                        lastSplit = after
+                    }
+                }
+                lineStart = true
+            } else {
+                lineStart = false
+            }
+            i++
+        }
+        return lastSplit
+    }
+}
+
+/** Incremental block-prefix cache for streaming Markdown documents. */
+class StreamingMarkdownCache {
+    private var prefixLen = 0
+    private var prefixText = ""
+    private var prefixBlocks: List<Block> = emptyList()
+    private var lastText = ""
+    private var lastLive = false
+    private var lastBlocks: List<Block> = emptyList()
+
+    fun parse(text: String, live: Boolean): List<Block> {
+        if (text == lastText && live == lastLive) return lastBlocks
+        if (!live) {
+            val full = MarkdownParser.parse(text, streaming = false)
+            prefixLen = 0; prefixText = ""; prefixBlocks = emptyList()
+            lastText = text; lastLive = false; lastBlocks = full
+            return full
+        }
+        if (prefixLen > 0 && (text.length < prefixLen || !text.startsWith(prefixText))) {
+            prefixLen = 0; prefixText = ""; prefixBlocks = emptyList()
+        }
+        val split = MarkdownParser.lastSafeSplitIndex(text)
+        if (split > prefixLen) {
+            val newPrefix = text.substring(0, split)
+            val delta = newPrefix.substring(prefixLen)
+            prefixBlocks = prefixBlocks + MarkdownParser.parse(delta, streaming = false)
+            prefixText = newPrefix
+            prefixLen = split
+        }
+        val tail = text.substring(prefixLen)
+        val tailBlocks = if (tail.isEmpty()) emptyList() else MarkdownParser.parse(tail, streaming = true)
+        val combined = if (prefixBlocks.isEmpty()) tailBlocks else prefixBlocks + tailBlocks
+        lastText = text; lastLive = true; lastBlocks = combined
+        return combined
     }
 }
 

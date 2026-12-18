@@ -3,7 +3,11 @@ package dev.leash.personal.ui.chat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -104,8 +108,8 @@ fun LiveTelemetryPill(
         LaunchedEffect(settleTick) {
             if (settleTick > 0 && !reduced) {
                 settling = true
-                settleScale.snapTo(1.04f)
-                settleScale.animateTo(1f, tween(420))
+                settleScale.snapTo(1.045f)
+                settleScale.animateTo(1f, dev.leash.personal.ui.design.MotionCurve.JellyPop.spec(false))
                 delay(200L)
                 settling = false
             }
@@ -116,7 +120,11 @@ fun LiveTelemetryPill(
             animationSpec = Motion.quick(),
             label = "settleBorder",
         )
-        val glassTint = if (settling) c.success.copy(alpha = 0.14f) else Color.Unspecified
+        val glassTint = when {
+            settling -> c.success.copy(alpha = 0.14f)
+            running -> c.agentTint(store.agent).copy(alpha = 0.08f)
+            else -> Color.Unspecified
+        }
 
         Row(
             Modifier
@@ -124,7 +132,7 @@ fun LiveTelemetryPill(
                 .scale(settleScale.value)
                 .pressable(scale = PressScale.Compact, onClick = onTap)
                 .heightIn(min = 34.dp)
-                .glass(LeashShapes.capsule, tint = glassTint, blur = false, interactive = true)
+                .glass(LeashShapes.capsule, tint = glassTint, blur = true, interactive = true)
                 .then(if (settling) Modifier.border(1.2.dp, borderTint, LeashShapes.capsule) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -165,9 +173,15 @@ private fun androidx.compose.foundation.layout.RowScope.LivePillContent(store: C
         LiveTelemetryPhase.Thinking -> c.thoughtInk
     }
 
-    // Breathing concentric phase dot
-    Box(Modifier.size(10.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(dotColor.copy(alpha = 0.24f)))
+    // Breathing concentric phase dot (mirrors iOS IOSLiveTelemetryPill)
+    val reduced = LocalReduceMotion.current
+    val ringScale = if (!reduced) {
+        val inf = rememberInfiniteTransition(label = "phasePulse")
+        val s by inf.animateFloat(0.85f, 1.35f, infiniteRepeatable(tween(950), RepeatMode.Reverse), label = "phaseRingScale")
+        s
+    } else 1f
+    Box(Modifier.size(12.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(10.dp).scale(ringScale).clip(CircleShape).background(dotColor.copy(alpha = 0.24f)))
         Box(Modifier.size(5.dp).clip(CircleShape).background(dotColor))
     }
 

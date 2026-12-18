@@ -88,7 +88,14 @@ private fun modeIcon(v: String): ImageVector = when (v) {
     else -> LeashIcons.modeAsk
 }
 
-private fun shortModel(n: String) = n.replace("Gemini 4 ", "").replace("Claude ", "").replace("Gemini ", "")
+private fun shortModel(n: String): String {
+    var s = n.replace("Gemini 4 ", "").replace("Claude ", "").replace("Gemini ", "").trim()
+    if (s.endsWith(")")) {
+        val open = s.lastIndexOf('(')
+        if (open > 0) s = s.substring(0, open).trim()
+    }
+    return s
+}
 
 /**
  * The selectors under the composer (mirrors iOS `IOSChatDock+ActionsAndChips`):

@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -78,26 +79,43 @@ fun SessionListScreen(
     onNew: () -> Unit,
     onSettings: () -> Unit,
     onParallelRace: (() -> Unit)? = null,
+    inTabBar: Boolean = false,
+    activeTeamSessionIds: Set<String> = emptySet(),
+    onSearchOpenChange: (Boolean) -> Unit = {},
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val c = Leash.colors
     val scope = rememberCoroutineScope()
+    val haptics = dev.leash.personal.ui.design.rememberHaptics()
     var search by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
-    var agentFilter by rememberSaveable { mutableStateOf("all") }
-    var expandedRaw by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(searchOpen) { onSearchOpenChange(searchOpen) }
+    DisposableEffect(Unit) { onDispose { onSearchOpenChange(false) } }
+    val agentFilter = state.agentFilter
+    val expandedRaw = state.expandedFolders
 
     val multiAgent = state.agents.size > 1
-    val filtered = remember(state.sessions, agentFilter, multiAgent, search) { SessionGrouping.filter(state.sessions, agentFilter, multiAgent, search) }
+    val searching = search.isNotBlank()
+    val baseSessions = remember(state.sessions, inTabBar, searching, state.showThreadSessions, activeTeamSessionIds) {
+        if (!inTabBar || searching || state.showThreadSessions) {
+            state.sessions
+        } else {
+            state.sessions.filter { s ->
+                s.pendingCount > 0 || (s.id !in activeTeamSessionIds && s.thread == null)
+            }
+        }
+    }
+    val filtered = remember(baseSessions, agentFilter, multiAgent, search) { SessionGrouping.filter(baseSessions, agentFilter, multiAgent, search) }
     val needsYou = remember(filtered) { SessionGrouping.needsYou(filtered) }
     val working = remember(filtered, state.running) { SessionGrouping.working(filtered, state.running) }
     val groups = remember(filtered, state.running) { SessionGrouping.groups(filtered, state.running) }
-    val searching = search.isNotBlank()
-    LaunchedEffect(groups.firstOrNull()?.id) {
-        if (expandedRaw == null && groups.isNotEmpty()) expandedRaw = SessionGrouping.initialExpansion(groups).joinToString("\n")
+    LaunchedEffect(state.settingsLoaded, groups.firstOrNull()?.id) {
+        if (state.settingsLoaded && expandedRaw == null && groups.isNotEmpty()) {
+            model.setExpandedFolders(SessionGrouping.initialExpansion(groups).joinToString("\n"))
+        }
     }
     val expanded = remember(expandedRaw) { expandedRaw?.split('\n')?.filter { it.isNotEmpty() }?.toSet() ?: emptySet() }
-    fun setExpanded(ids: Set<String>) { expandedRaw = ids.sorted().joinToString("\n") }
+    fun setExpanded(ids: Set<String>) { model.setExpandedFolders(ids.sorted().joinToString("\n")) }
     val showAgent = multiAgent && agentFilter == "all"
 
     val list = rememberLazyListState()
@@ -122,11 +140,11 @@ fun SessionListScreen(
                     }
                     if (multiAgent) item("agent-filter") {
                         if (state.agents.size >= 3) {
-                            AgentFilterChips(state.agents, agentFilter, { agentFilter = it }, Modifier.padding(top = 14.dp))
+                            AgentFilterChips(state.agents, agentFilter, { model.setAgentFilter(it) }, Modifier.padding(top = 14.dp))
                         } else {
                             val options = listOf("all" to stringResource(R.string.all)) + state.agents.map { it.id to it.label }
                             SegmentedControl(
-                                options.map { it.second }, options.indexOfFirst { it.first == agentFilter }.coerceAtLeast(0), { agentFilter = options[it].first },
+                                options.map { it.second }, options.indexOfFirst { it.first == agentFilter }.coerceAtLeast(0), { model.setAgentFilter(options[it].first) },
                                 Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp).fillMaxWidth(),
                             )
                         }
@@ -162,7 +180,12 @@ fun SessionListScreen(
                         item("h:" + g.id) {
                             FolderHeader(
                                 g, state, model, showAgent, open, searching,
-                                onToggle = { if (!searching) setExpanded(if (g.id in expanded) expanded - g.id else expanded + g.id) },
+                                onToggle = {
+                                    if (!searching) {
+                                        haptics.touch(dev.leash.personal.core.Haptic.Selection)
+                                        setExpanded(if (g.id in expanded) expanded - g.id else expanded + g.id)
+                                    }
+                                },
                                 onCollapseAll = { setExpanded(expanded - ids) }, onExpandAll = { setExpanded(expanded + ids) },
                             )
                         }
@@ -192,6 +215,8 @@ fun SessionListScreen(
             }
         }
         var quotaOpen by rememberSaveable { mutableStateOf(false) }
+        var topComposeMenu by remember { mutableStateOf(false) }
+        val canRace = multiAgent && state.isConnected && onParallelRace != null
         TopBar(
             title = stringResource(R.string.app_name_title),
             titleVisible = titleGone,
@@ -200,6 +225,22 @@ fun SessionListScreen(
                 if (state.isConfigured) {
                     val pool = state.tightestPool
                     GlassCircleSlot(quotaRingsDescription(pool), { quotaOpen = true }) { QuotaRings(pool, known = state.quotas.isNotEmpty()) }
+                    if (inTabBar) {
+                        Box {
+                            GlassCircleButton(
+                                LeashIcons.squareAndPencil,
+                                stringResource(R.string.new_conversation),
+                                { if (state.agentReady) onNew() },
+                                tint = if (state.agentReady) c.accentControl else c.textTertiary,
+                                enabled = state.agentReady,
+                                onLongClick = if (canRace && state.agentReady) ({ topComposeMenu = true }) else null,
+                            )
+                            LeashMenu(topComposeMenu, { topComposeMenu = false }) {
+                                LeashMenuItem(stringResource(R.string.new_conversation), { topComposeMenu = false; onNew() }, icon = LeashIcons.squareAndPencil)
+                                LeashMenuItem(stringResource(R.string.parallel_race), { topComposeMenu = false; onParallelRace?.invoke() }, icon = LeashIcons.raceFlag)
+                            }
+                        }
+                    }
                 }
             },
             navigation = {
@@ -211,34 +252,39 @@ fun SessionListScreen(
             },
         )
         if (quotaOpen) QuotaSheet(model) { quotaOpen = false }
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottom + 80.dp).softBottomEdge(blur = false))
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottom + 80.dp).softBottomEdge(blur = true))
         val reduced = LocalReduceMotion.current
         AnimatedVisibility(
             visible = !searchOpen && state.isConfigured, modifier = Modifier.align(Alignment.BottomCenter),
             enter = Motion.popEnter(reduced), exit = Motion.popExit(reduced),
         ) {
             var composeMenu by remember { mutableStateOf(false) }
-            val canRace = multiAgent && state.isConnected && onParallelRace != null
-            BottomActions(
-                start = if (state.sessions.isNotEmpty()) ({ GlassCircleButton(LeashIcons.search, stringResource(R.string.search), { searchOpen = true }, size = 52.dp) }) else null,
-                end = {
-                    Box {
-                        GlassCircleButton(
-                            LeashIcons.squareAndPencil,
-                            stringResource(R.string.new_conversation),
-                            { if (state.agentReady) onNew() },
-                            size = 52.dp,
-                            tint = if (state.agentReady) c.accentControl else c.textTertiary,
-                            enabled = state.agentReady,
-                            onLongClick = if (canRace && state.agentReady) ({ composeMenu = true }) else null,
-                        )
-                        LeashMenu(composeMenu, { composeMenu = false }) {
-                            LeashMenuItem(stringResource(R.string.new_conversation), { composeMenu = false; onNew() }, icon = LeashIcons.squareAndPencil)
-                            LeashMenuItem(stringResource(R.string.parallel_race), { composeMenu = false; onParallelRace?.invoke() }, icon = LeashIcons.raceFlag)
+            if (inTabBar) {
+                BottomActions(
+                    end = if (state.sessions.isNotEmpty()) ({ GlassCircleButton(LeashIcons.search, stringResource(R.string.search), { searchOpen = true }, size = 52.dp) }) else null,
+                )
+            } else {
+                BottomActions(
+                    start = if (state.sessions.isNotEmpty()) ({ GlassCircleButton(LeashIcons.search, stringResource(R.string.search), { searchOpen = true }, size = 52.dp) }) else null,
+                    end = {
+                        Box {
+                            GlassCircleButton(
+                                LeashIcons.squareAndPencil,
+                                stringResource(R.string.new_conversation),
+                                { if (state.agentReady) onNew() },
+                                size = 52.dp,
+                                tint = if (state.agentReady) c.accentControl else c.textTertiary,
+                                enabled = state.agentReady,
+                                onLongClick = if (canRace && state.agentReady) ({ composeMenu = true }) else null,
+                            )
+                            LeashMenu(composeMenu, { composeMenu = false }) {
+                                LeashMenuItem(stringResource(R.string.new_conversation), { composeMenu = false; onNew() }, icon = LeashIcons.squareAndPencil)
+                                LeashMenuItem(stringResource(R.string.parallel_race), { composeMenu = false; onParallelRace?.invoke() }, icon = LeashIcons.raceFlag)
+                            }
                         }
-                    }
-                },
-            )
+                    },
+                )
+            }
         }
         AnimatedVisibility(
             visible = searchOpen, modifier = Modifier.align(Alignment.BottomCenter),

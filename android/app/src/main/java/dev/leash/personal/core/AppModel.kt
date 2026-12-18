@@ -53,6 +53,8 @@ class AppModel(
     internal var quotaRefreshedAtMs: Long? = null
     val maxSideQuestions = 3
     private val watchers = mutableMapOf<String, Int>()
+    internal val bufferedChunks = mutableMapOf<String, MutableList<Pair<Int, JsonElement>>>()
+    internal var chunkFlushJob: kotlinx.coroutines.Job? = null
 
     // MARK: lifecycle and settings
 
@@ -73,6 +75,11 @@ class AppModel(
                     hapticsEnabled = st.hapticsEnabled, ignitionEnabled = st.ignitionEnabled,
                     translateThoughts = st.translateThoughts,
                     translateTargetLang = st.translateTargetLang, lastNewAgent = st.lastNewAgent,
+                    agentFilter = st.agentFilter, expandedFolders = st.expandedFolders,
+                    teamTabs = st.teamTabs, showThreadSessions = st.showThreadSessions,
+                    teamSampleBoard = st.teamSampleBoard, teamCustomRoles = st.teamCustomRoles,
+                    voiceApiKey = st.voiceApiKey, voiceMode = st.voiceMode,
+                    voiceLocale = st.voiceLocale, voiceCustomVocabulary = st.voiceCustomVocabulary,
                     tailnetGateDismissed = !needsGate,
                 )
             }
@@ -83,6 +90,7 @@ class AppModel(
     }
 
     private fun resetLive() {
+        chunkFlushJob?.cancel(); chunkFlushJob = null; bufferedChunks.clear()
         stores.clear(); turnStarts.clear(); watchers.clear(); quotaRefreshedAtMs = null
         hooks.reset()
         set {
@@ -91,6 +99,7 @@ class AppModel(
                 deskAttended = false, imageInput = false, sessions = emptyList(), sessionsLoading = false, sessionsError = null,
                 pending = emptyMap(), running = emptySet(), lastAttention = null, agents = emptyList(), quotas = emptyMap(), quotaErrors = emptyMap(),
                 usageSupported = false, usageReports = emptyMap(), usageLoading = false, usageError = null, quotaBudgetDrafts = emptyMap(),
+                teamSupported = false, teamBoard = null,
                 openRequest = null,
             )
         }
@@ -108,6 +117,11 @@ class AppModel(
                         hapticsEnabled = x.hapticsEnabled, ignitionEnabled = x.ignitionEnabled,
                         translateThoughts = x.translateThoughts,
                         translateTargetLang = x.translateTargetLang, lastNewAgent = x.lastNewAgent,
+                        agentFilter = x.agentFilter, expandedFolders = x.expandedFolders,
+                        teamTabs = x.teamTabs, showThreadSessions = x.showThreadSessions,
+                        teamSampleBoard = x.teamSampleBoard, teamCustomRoles = x.teamCustomRoles,
+                        voiceApiKey = x.voiceApiKey, voiceMode = x.voiceMode,
+                        voiceLocale = x.voiceLocale, voiceCustomVocabulary = x.voiceCustomVocabulary,
                     ),
                 )
             }
@@ -184,8 +198,9 @@ class AppModel(
             is LeashLink.Session -> {
                 val st = store(l.id)
                 if (l.agent != null && s.sessions.none { it.id == l.id }) st.agent = l.agent
-                set { copy(openRequest = OpenRequest(l.id)) }
+                set { copy(openRequest = OpenRequest(sessionId = l.id)) }
             }
+            is LeashLink.Thread -> set { copy(openRequest = OpenRequest(threadId = l.id)) }
             LeashLink.Open -> {}
         }
     }
@@ -225,6 +240,23 @@ class AppModel(
         ThoughtTranslator.shared.setTargetLanguage(resolved)
     }
     fun setLastNewAgent(agentId: String) { if (agentId != s.lastNewAgent) { set { copy(lastNewAgent = agentId) }; persist() } }
+    fun setAgentFilter(filter: String) { if (filter != s.agentFilter) { set { copy(agentFilter = filter) }; persist() } }
+    fun setExpandedFolders(raw: String?) { if (raw != s.expandedFolders) { set { copy(expandedFolders = raw) }; persist() } }
+    fun setTeamTabs(on: Boolean) { if (on != s.teamTabs) { set { copy(teamTabs = on) }; persist() } }
+    fun setShowThreadSessions(on: Boolean) { if (on != s.showThreadSessions) { set { copy(showThreadSessions = on) }; persist() } }
+    fun setTeamSampleBoard(on: Boolean) { if (on != s.teamSampleBoard) { set { copy(teamSampleBoard = on) }; persist() } }
+    fun setTeamCustomRole(agentId: String, role: String) {
+        val trimmed = role.trim()
+        val next = if (trimmed.isEmpty()) s.teamCustomRoles - agentId else s.teamCustomRoles + (agentId to trimmed)
+        if (next != s.teamCustomRoles) { set { copy(teamCustomRoles = next) }; persist() }
+    }
+    fun setVoiceApiKey(key: String) { if (key != s.voiceApiKey) { set { copy(voiceApiKey = key) }; persist() } }
+    fun setVoiceMode(mode: String) { if (mode != s.voiceMode) { set { copy(voiceMode = mode) }; persist() } }
+    fun setVoiceLocale(locale: String) { if (locale != s.voiceLocale) { set { copy(voiceLocale = locale) }; persist() } }
+    fun setVoiceCustomVocabulary(raw: String) { if (raw != s.voiceCustomVocabulary) { set { copy(voiceCustomVocabulary = raw) }; persist() } }
+
+    suspend fun teamCall(method: String, params: Map<String, Any?> = emptyMap()): JsonElement =
+        link.call(method, j(params), 30_000)
 
     fun networkChanged() { if (s.isConfigured && link.state != LinkState.Idle) link.reconnect() }
 
@@ -407,6 +439,7 @@ class AppModel(
                 turnEndedAtMs = l["turnEndedAt"].long,
                 seenAtMs = l["seenAt"].long,
                 markedUnread = l["markedUnread"].bool == true,
+                thread = l["thread"].string?.takeIf { it.isNotEmpty() },
             )
         }
     }

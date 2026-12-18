@@ -7,7 +7,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,14 +33,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import dev.leash.personal.ui.design.ContinuousShape
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.R
@@ -204,6 +211,15 @@ fun DailyReceiptSheet(
                         Modifier
                             .widthIn(max = 390.dp)
                             .fillMaxWidth()
+                            .dropShadow(
+                                ContinuousShape(24.dp),
+                                Shadow(
+                                    radius = if (tilting) 28.dp else 18.dp,
+                                    color = Color.Black,
+                                    offset = DpOffset((-rotY * 1.1f).dp, (10f + rotX * 0.9f).dp),
+                                    alpha = if (c.dark) 0.55f else 0.24f,
+                                ),
+                            )
                             .graphicsLayer {
                                 rotationX = rotX
                                 rotationY = rotY
@@ -211,24 +227,41 @@ fun DailyReceiptSheet(
                             }
                             .pointerInput(reduced) {
                                 if (reduced) return@pointerInput
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { offset ->
-                                        tilting = true
-                                        pointerX = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                        pointerY = (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                        haptics.touch(Haptic.Selection)
-                                    },
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        pointerX = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                        pointerY = (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                    },
-                                    onDragEnd = {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val startTime = System.currentTimeMillis()
+                                    var engaged = false
+                                    var activeId = down.id
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == activeId } ?: event.changes.firstOrNull() ?: break
+                                        if (!change.pressed) break
+                                        activeId = change.id
+                                        val elapsed = System.currentTimeMillis() - startTime
+                                        val moved = change.positionChange()
+                                        if (!engaged) {
+                                            if (elapsed >= 100L) {
+                                                engaged = true
+                                                tilting = true
+                                                pointerX = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                                pointerY = (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                                haptics.touch(Haptic.Selection)
+                                            } else if (kotlin.math.abs(moved.y) > 12f && kotlin.math.abs(moved.y) > kotlin.math.abs(moved.x) * 1.5f) {
+                                                // Let vertical scrolling win immediately if user flicks vertically before 100ms
+                                                break
+                                            }
+                                        }
+                                        if (engaged) {
+                                            change.consume()
+                                            pointerX = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                            pointerY = (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                        }
+                                    }
+                                    if (engaged) {
                                         tilting = false
                                         haptics.touch(Haptic.Soft)
-                                    },
-                                    onDragCancel = { tilting = false },
-                                )
+                                    }
+                                }
                             }
                             .drawWithContent {
                                 cardLayer.record { this@drawWithContent.drawContent() }

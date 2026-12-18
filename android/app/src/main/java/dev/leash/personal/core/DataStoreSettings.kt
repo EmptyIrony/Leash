@@ -30,6 +30,16 @@ class DataStoreSettings(private val context: Context) : SettingsStore {
         val translateThoughts = booleanPreferencesKey("translateThoughts")
         val translateTargetLang = stringPreferencesKey("translateTargetLang")
         val lastNewAgent = stringPreferencesKey("lastNewAgent")
+        val agentFilter = stringPreferencesKey("agentFilter")
+        val expandedFolders = stringPreferencesKey("expandedFolders")
+        val teamTabs = booleanPreferencesKey("teamTabs")
+        val showThreadSessions = booleanPreferencesKey("showThreadSessions")
+        val teamSampleBoard = booleanPreferencesKey("teamSampleBoard")
+        val teamCustomRoles = stringPreferencesKey("teamCustomRoles")
+        val voiceApiKey = stringPreferencesKey("voiceApiKey")
+        val voiceMode = stringPreferencesKey("voiceMode")
+        val voiceLocale = stringPreferencesKey("voiceLocale")
+        val voiceCustomVocabulary = stringPreferencesKey("voiceCustomVocabulary")
     }
 
     override suspend fun load(): Settings {
@@ -50,6 +60,16 @@ class DataStoreSettings(private val context: Context) : SettingsStore {
             translateThoughts = p[K.translateThoughts] ?: false,
             translateTargetLang = p[K.translateTargetLang] ?: "",
             lastNewAgent = p[K.lastNewAgent] ?: "agy",
+            agentFilter = p[K.agentFilter] ?: "all",
+            expandedFolders = p[K.expandedFolders],
+            teamTabs = p[K.teamTabs] ?: false,
+            showThreadSessions = p[K.showThreadSessions] ?: false,
+            teamSampleBoard = p[K.teamSampleBoard] ?: false,
+            teamCustomRoles = decode(p[K.teamCustomRoles]).obj?.mapNotNull { (k, v) -> v.string?.let { k to it } }?.toMap() ?: emptyMap(),
+            voiceApiKey = p[K.voiceApiKey] ?: "",
+            voiceMode = p[K.voiceMode] ?: "smart",
+            voiceLocale = p[K.voiceLocale] ?: "auto",
+            voiceCustomVocabulary = p[K.voiceCustomVocabulary] ?: "",
         )
     }
 
@@ -70,6 +90,17 @@ class DataStoreSettings(private val context: Context) : SettingsStore {
             p[K.translateThoughts] = settings.translateThoughts
             p[K.translateTargetLang] = settings.translateTargetLang
             p[K.lastNewAgent] = settings.lastNewAgent
+            p[K.agentFilter] = settings.agentFilter
+            val exp = settings.expandedFolders
+            if (exp == null) p.remove(K.expandedFolders) else p[K.expandedFolders] = exp
+            p[K.teamTabs] = settings.teamTabs
+            p[K.showThreadSessions] = settings.showThreadSessions
+            p[K.teamSampleBoard] = settings.teamSampleBoard
+            p[K.teamCustomRoles] = j(settings.teamCustomRoles).encoded()
+            p[K.voiceApiKey] = settings.voiceApiKey
+            p[K.voiceMode] = settings.voiceMode
+            p[K.voiceLocale] = settings.voiceLocale
+            p[K.voiceCustomVocabulary] = settings.voiceCustomVocabulary
         }
     }
 

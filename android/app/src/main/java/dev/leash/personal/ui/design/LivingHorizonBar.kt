@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -48,6 +49,13 @@ fun LivingHorizonBar(
     val c = Leash.colors
     val reduced = LocalReduceMotion.current
     val aura = c.agentTint(agentId)
+    val secondaryAura = when (agentId) {
+        "claude" -> Color(0xFFF2AB73)
+        "codex" -> Color(0xFF6BE0C7)
+        else -> Color(0xFFB070FC)
+    }
+    val currentPhase by rememberUpdatedState(phase)
+    val currentTps by rememberUpdatedState(tokensPerSecond)
 
     val launchProgress = remember { Animatable(1f) }
     LaunchedEffect(launchTick) {
@@ -67,8 +75,11 @@ fun LivingHorizonBar(
 
     var clockPhase by remember { mutableFloatStateOf(0f) }
     var heartbeatPhase by remember { mutableFloatStateOf(0f) }
+    var thinkingMix by remember { mutableFloatStateOf(if (phase == LiveTelemetryPhase.Thinking) 1f else 0f) }
+    var toolsMix by remember { mutableFloatStateOf(if (phase == LiveTelemetryPhase.Tools) 1f else 0f) }
+    var streamingMix by remember { mutableFloatStateOf(if (phase == LiveTelemetryPhase.Streaming) 1f else 0f) }
 
-    LaunchedEffect(running, hasPendingAttention, reduced, phase, tokensPerSecond) {
+    LaunchedEffect(running, hasPendingAttention, reduced) {
         if ((!running && !hasPendingAttention) || reduced) return@LaunchedEffect
         var prevMs = -1L
         while (true) {
@@ -77,11 +88,16 @@ fun LivingHorizonBar(
                 val dt = ((ms - prevMs) / 1000.0).coerceIn(0.0, 0.1)
                 prevMs = ms
                 if (running) {
-                    val speedCps = when (phase) {
+                    val p = currentPhase
+                    val blend = (dt * 5.0).toFloat().coerceIn(0f, 1f)
+                    thinkingMix += ((if (p == LiveTelemetryPhase.Thinking) 1f else 0f) - thinkingMix) * blend
+                    toolsMix += ((if (p == LiveTelemetryPhase.Tools) 1f else 0f) - toolsMix) * blend
+                    streamingMix += ((if (p == LiveTelemetryPhase.Streaming) 1f else 0f) - streamingMix) * blend
+                    val speedCps = when (p) {
                         LiveTelemetryPhase.Thinking -> 0.28
                         LiveTelemetryPhase.Tools -> 0.42
                         LiveTelemetryPhase.Streaming -> {
-                            val clamped = tokensPerSecond.coerceIn(0.0, 88.0) / 88.0
+                            val clamped = currentTps.coerceIn(0.0, 88.0) / 88.0
                             0.34 + clamped * 0.86
                         }
                     }
@@ -99,9 +115,17 @@ fun LivingHorizonBar(
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
-        // 1. Quiet base hairline
-        val idleAlpha = if (c.dark) 0.10f else 0.08f
-        drawRect(aura.copy(alpha = idleAlpha))
+        // 1. Quiet tapered base hairline
+        val idleAlpha = if (c.dark) 0.14f else 0.10f
+        drawRect(
+            brush = Brush.horizontalGradient(
+                0f to Color.Transparent,
+                0.18f to aura.copy(alpha = idleAlpha),
+                0.5f to secondaryAura.copy(alpha = idleAlpha * 0.85f),
+                0.82f to aura.copy(alpha = idleAlpha),
+                1f to Color.Transparent,
+            ),
+        )
 
         // 2. Attention double-heartbeat
         if (hasPendingAttention) {
@@ -124,75 +148,82 @@ fun LivingHorizonBar(
             )
         } else if (running) {
             if (reduced) {
-                val tint = if (phase == LiveTelemetryPhase.Thinking) c.thoughtInk else aura
+                val tint = if (currentPhase == LiveTelemetryPhase.Thinking) c.thoughtInk else aura
                 drawRect(tint.copy(alpha = 0.55f))
             } else {
-                when (phase) {
-                    LiveTelemetryPhase.Thinking -> {
-                        val breath = (0.5f + 0.5f * cos(2f * PI.toFloat() * clockPhase)).coerceIn(0f, 1f)
-                        val span = w * (0.48f + 0.24f * breath)
-                        val start = (w - span) / 2f
+                if (thinkingMix > 0.01f) {
+                    val breath = (0.5f + 0.5f * cos(2f * PI.toFloat() * clockPhase)).coerceIn(0f, 1f)
+                    val span = w * (0.48f + 0.24f * breath)
+                    val start = (w - span) / 2f
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Transparent,
+                            0.5f to c.thoughtInk.copy(alpha = (0.45f + 0.40f * breath) * thinkingMix),
+                            1f to Color.Transparent,
+                            startX = start,
+                            endX = start + span,
+                        ),
+                        topLeft = Offset(start, 0f),
+                        size = Size(span, h),
+                    )
+                }
+                if (toolsMix > 0.01f) {
+                    val bandW = w * 0.34f
+                    val x1 = -bandW + (w + bandW * 2f) * clockPhase
+                    val x2 = -bandW + (w + bandW * 2f) * ((clockPhase + 0.5f) % 1f)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Transparent,
+                            0.5f to aura.copy(alpha = 0.85f * toolsMix),
+                            1f to Color.Transparent,
+                            startX = x1,
+                            endX = x1 + bandW,
+                        ),
+                        topLeft = Offset(x1, 0f),
+                        size = Size(bandW, h),
+                    )
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Transparent,
+                            0.5f to secondaryAura.copy(alpha = 0.80f * toolsMix),
+                            1f to Color.Transparent,
+                            startX = x2,
+                            endX = x2 + bandW,
+                        ),
+                        topLeft = Offset(x2, 0f),
+                        size = Size(bandW, h),
+                    )
+                }
+                if (streamingMix > 0.01f) {
+                    val bandW = w * 0.42f
+                    val x = -bandW + (w + bandW * 2f) * clockPhase
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Transparent,
+                            0.30f to aura.copy(alpha = 0.68f * streamingMix),
+                            0.52f to c.running.copy(alpha = 0.96f * streamingMix),
+                            0.76f to secondaryAura.copy(alpha = 0.62f * streamingMix),
+                            1f to Color.Transparent,
+                            startX = x,
+                            endX = x + bandW,
+                        ),
+                        topLeft = Offset(x, 0f),
+                        size = Size(bandW, h),
+                    )
+                    if (currentTps >= 45.0) {
+                        val gx = -bandW * 0.6f + (w + bandW * 1.2f) * ((clockPhase * 1.5f + 0.35f) % 1f)
+                        val gw = bandW * 0.55f
                         drawRect(
                             brush = Brush.horizontalGradient(
                                 0f to Color.Transparent,
-                                0.5f to c.thoughtInk.copy(alpha = 0.45f + 0.40f * breath),
+                                0.5f to Color.White.copy(alpha = (if (c.dark) 0.82f else 0.55f) * streamingMix),
                                 1f to Color.Transparent,
-                                startX = start,
-                                endX = start + span,
+                                startX = gx,
+                                endX = gx + gw,
                             ),
-                            topLeft = Offset(start, 0f),
-                            size = Size(span, h),
+                            topLeft = Offset(gx, 0f),
+                            size = Size(gw, h),
                         )
-                    }
-                    LiveTelemetryPhase.Tools -> {
-                        val bandW = w * 0.34f
-                        val x1 = -bandW + (w + bandW * 2f) * clockPhase
-                        val x2 = -bandW + (w + bandW * 2f) * ((clockPhase + 0.5f) % 1f)
-                        for (x in listOf(x1, x2)) {
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0f to Color.Transparent,
-                                    0.5f to aura.copy(alpha = 0.85f),
-                                    1f to Color.Transparent,
-                                    startX = x,
-                                    endX = x + bandW,
-                                ),
-                                topLeft = Offset(x, 0f),
-                                size = Size(bandW, h),
-                            )
-                        }
-                    }
-                    LiveTelemetryPhase.Streaming -> {
-                        val bandW = w * 0.42f
-                        val x = -bandW + (w + bandW * 2f) * clockPhase
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                0f to Color.Transparent,
-                                0.35f to aura.copy(alpha = 0.65f),
-                                0.55f to c.running.copy(alpha = 0.96f),
-                                0.78f to aura.copy(alpha = 0.50f),
-                                1f to Color.Transparent,
-                                startX = x,
-                                endX = x + bandW,
-                            ),
-                            topLeft = Offset(x, 0f),
-                            size = Size(bandW, h),
-                        )
-                        if (tokensPerSecond >= 45.0) {
-                            val gx = -bandW * 0.6f + (w + bandW * 1.2f) * ((clockPhase * 1.5f + 0.35f) % 1f)
-                            val gw = bandW * 0.55f
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0f to Color.Transparent,
-                                    0.5f to Color.White.copy(alpha = if (c.dark) 0.82f else 0.55f),
-                                    1f to Color.Transparent,
-                                    startX = gx,
-                                    endX = gx + gw,
-                                ),
-                                topLeft = Offset(gx, 0f),
-                                size = Size(gw, h),
-                            )
-                        }
                     }
                 }
             }

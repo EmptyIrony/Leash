@@ -25,6 +25,19 @@ data class Settings(
     val translateTargetLang: String = "",
     /** Last selected agent in New Conversation. */
     val lastNewAgent: String = "agy",
+    /** Persisted Chats list filter ("all" or agent id) and open folder ids (newline-separated). */
+    val agentFilter: String = "all",
+    val expandedFolders: String? = null,
+    /** Team preferences (matching iOS RootView/SettingsView/TeamModel). */
+    val teamTabs: Boolean = false,
+    val showThreadSessions: Boolean = false,
+    val teamSampleBoard: Boolean = false,
+    val teamCustomRoles: Map<String, String> = emptyMap(),
+    /** Real-time Gemini Live voice input preferences (API key kept in private app storage). */
+    val voiceApiKey: String = "",
+    val voiceMode: String = "smart",
+    val voiceLocale: String = "auto",
+    val voiceCustomVocabulary: String = "",
 )
 
 interface SettingsStore {

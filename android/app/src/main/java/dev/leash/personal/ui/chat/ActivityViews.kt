@@ -103,7 +103,7 @@ fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpen
 
     if (isPureThinking) {
         Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            RoseWaitView(label = stringResource(R.string.thinking_plain))
+            RoseWaitView(label = stringResource(R.string.thinking_plain), startedAtMs = store.turnStartedAtMs)
         }
         return
     }
@@ -154,8 +154,22 @@ fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpen
                 if (group.live) store.toggleLiveHeaderChecklist(group.id) else store.toggleDoneChecklist(group.id)
             },
         )
-        if (showChecklist && checklist.isNotEmpty()) ChecklistView(checklist, Modifier.padding(start = 26.dp))
-        if (expanded) StepList(StepRowModel.build(group.steps), store, onOpenSubagent, Modifier.padding(start = 8.dp), translateThoughts = store.isGeminiTurn(group))
+        val reduced = dev.leash.personal.ui.design.LocalReduceMotion.current
+        val sixDpPx = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.roundToPx() }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showChecklist && checklist.isNotEmpty(),
+            enter = Motion.revealEnter(reduced, sixDpPx),
+            exit = Motion.revealExit(reduced),
+        ) {
+            ChecklistView(checklist, Modifier.padding(start = 26.dp))
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = expanded,
+            enter = Motion.revealEnter(reduced, sixDpPx),
+            exit = Motion.revealExit(reduced),
+        ) {
+            StepList(StepRowModel.build(group.steps), store, onOpenSubagent, Modifier.padding(start = 8.dp), translateThoughts = store.isGeminiTurn(group))
+        }
     }
 }
 
@@ -200,7 +214,15 @@ fun SegmentRow(segment: StepSegment, store: ChatStore, blocked: Boolean, onOpenS
             )
             if (rows.isNotEmpty()) Icon(LeashIcons.chevronDown, null, Modifier.size(14.dp).rotate(rot), tint = c.textTertiary)
         }
-        if (open) StepList(rows, store, onOpenSubagent, Modifier.padding(start = 8.dp), translateThoughts = store.isGemini)
+        val reduced = dev.leash.personal.ui.design.LocalReduceMotion.current
+        val sixDpPx = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.roundToPx() }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = open,
+            enter = Motion.revealEnter(reduced, sixDpPx),
+            exit = Motion.revealExit(reduced),
+        ) {
+            StepList(rows, store, onOpenSubagent, Modifier.padding(start = 8.dp), translateThoughts = store.isGemini)
+        }
     }
 }
 

@@ -270,8 +270,16 @@ fun StepRow(
                 else if (running) Spinner(size = 11.dp)
             }
         }
-        if (open && detail != null) {
-            Column(Modifier.padding(start = 24.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = detail)
+        val reduced = dev.leash.personal.ui.design.LocalReduceMotion.current
+        val sixDpPx = with(LocalDensity.current) { 6.dp.roundToPx() }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = open && detail != null,
+            enter = Motion.revealEnter(reduced, sixDpPx),
+            exit = Motion.revealExit(reduced),
+        ) {
+            if (detail != null) {
+                Column(Modifier.padding(start = 24.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = detail)
+            }
         }
     }
 }

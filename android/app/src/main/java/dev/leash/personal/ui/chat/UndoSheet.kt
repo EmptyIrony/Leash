@@ -1,5 +1,6 @@
 package dev.leash.personal.ui.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -86,7 +87,11 @@ fun UndoSheet(
     var executing by remember(target) { mutableStateOf(false) }
     var errorMessage by remember(target) { mutableStateOf<String?>(null) }
 
+    val haptics = dev.leash.personal.ui.design.rememberHaptics()
+    BackHandler(enabled = executing) {}
+
     LaunchedEffect(target) {
+        haptics.touch(dev.leash.personal.core.Haptic.Selection)
         loading = true
         errorMessage = null
         try {

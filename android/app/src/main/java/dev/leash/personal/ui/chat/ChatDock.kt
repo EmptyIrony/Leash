@@ -7,12 +7,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.core.AgentCommand
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.AppState
@@ -26,11 +29,16 @@ import dev.leash.personal.core.RemovedQueued
 import dev.leash.personal.core.SideQuestion
 import dev.leash.personal.core.SubagentItem
 import dev.leash.personal.core.liveTelemetrySnapshot
+import dev.leash.personal.core.voice.AndroidVoiceInput
+import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LivingHorizonBar
 import dev.leash.personal.ui.design.LocalReduceMotion
 import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.design.components.DockFade
 import dev.leash.personal.ui.design.components.dockInsets
+import dev.leash.personal.ui.voice.VoiceButton
+import dev.leash.personal.ui.voice.VoiceInPlaceField
+import dev.leash.personal.ui.voice.VoiceStatusBar
 
 /**
  * Floating bottom dock hosting the exact iOS tray stack:
@@ -79,12 +87,22 @@ internal fun ChatDock(
     onLeaveMode: () -> Unit,
     onOpenSubagent: (root: String, child: String) -> Unit,
     onOpenTelemetry: () -> Unit,
+    onVoiceStartCapture: () -> Unit = {},
+    onVoiceError: (String) -> Unit = {},
+    onVoiceMissingApiKey: () -> Unit = {},
     onHeightChanged: (Int) -> Unit,
     buzz: (Haptic) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val reduced = LocalReduceMotion.current
+    val context = LocalContext.current
+    val voiceSnap by AndroidVoiceInput.shared.state.collectAsStateWithLifecycle()
+    val voiceOwner = "chat.$sessionId"
+    val voiceActive = voiceSnap.isRecording(voiceOwner)
+    val voiceCapturing = voiceSnap.isActivelyCapturing(voiceOwner)
+    val agentTint = Leash.colors.agentTint(agent)
     val hasAttachments = images.isNotEmpty() || files.isNotEmpty()
+    val hasDraft = ComposerLogic.hasDraft(draft.text, hasAttachments)
     val horizonSnap = if (running) store.liveTelemetrySnapshot() else null
 
     Box(modifier.fillMaxWidth().onSizeChanged { onHeightChanged(it.height) }) {
@@ -94,36 +112,66 @@ internal fun ChatDock(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RequestStack(model, pending, showsAgent = { true }, onOpenSubagent = onOpenSubagent)
-                if (subagents.isNotEmpty()) {
-                    SubagentsTray(subagents, collapsed = trayVisible) { child -> onOpenSubagent(sessionId, child) }
+                AnimatedVisibility(
+                    visible = pending.isNotEmpty(),
+                    enter = Motion.materializeEnter(reduced),
+                    exit = Motion.materializeExit(reduced),
+                ) {
+                    RequestStack(model, pending, showsAgent = { true }, onOpenSubagent = onOpenSubagent)
                 }
-                sideQuestions.firstOrNull()?.let { sq ->
-                    SideQuestionTray(
-                        sq, 1, sideQuestions.size, collapsed = trayVisible,
-                        close = { model.closeSideQuestion(store, sq.id); buzz(Haptic.Selection) },
-                    )
+                AnimatedVisibility(
+                    visible = subagents.isNotEmpty(),
+                    enter = Motion.materializeEnter(reduced),
+                    exit = Motion.materializeExit(reduced),
+                ) {
+                    if (subagents.isNotEmpty()) {
+                        SubagentsTray(subagents, collapsed = trayVisible) { child -> onOpenSubagent(sessionId, child) }
+                    }
                 }
-                if (queued.isNotEmpty() || removedQueued != null) {
-                    QueueTray(
-                        items = queued,
-                        rows = queueRows(queued, removedQueued),
-                        running = running,
-                        canSteer = state.steers(agent),
-                        collapsed = trayVisible,
-                        enabled = composerEnabled,
-                        edit = { q -> model.unqueue(store, q); focusRequester.requestFocus(); buzz(Haptic.Selection) },
-                        delete = { q -> model.removeQueued(store, q); buzz(Haptic.Selection) },
-                        sendNow = onSendQueued,
-                        undo = { model.undoRemoveQueued(store); buzz(Haptic.Selection) },
-                    )
+                AnimatedVisibility(
+                    visible = sideQuestions.isNotEmpty(),
+                    enter = Motion.materializeEnter(reduced),
+                    exit = Motion.materializeExit(reduced),
+                ) {
+                    sideQuestions.firstOrNull()?.let { sq ->
+                        SideQuestionTray(
+                            sq, 1, sideQuestions.size, collapsed = trayVisible,
+                            close = { model.closeSideQuestion(store, sq.id); buzz(Haptic.Selection) },
+                        )
+                    }
                 }
-                if (commands.isNotEmpty()) {
-                    CommandPalette(commands, compact = trayVisible || queued.isNotEmpty() || sideQuestions.isNotEmpty()) { cmd ->
-                        val t = "/" + cmd.name + " "
-                        onDraftChange(TextFieldValue(t, TextRange(t.length)))
-                        focusRequester.requestFocus()
-                        buzz(Haptic.Selection)
+                AnimatedVisibility(
+                    visible = queued.isNotEmpty() || removedQueued != null,
+                    enter = Motion.materializeEnter(reduced),
+                    exit = Motion.materializeExit(reduced),
+                ) {
+                    if (queued.isNotEmpty() || removedQueued != null) {
+                        QueueTray(
+                            items = queued,
+                            rows = queueRows(queued, removedQueued),
+                            running = running,
+                            canSteer = state.steers(agent),
+                            collapsed = trayVisible,
+                            enabled = composerEnabled,
+                            edit = { q -> model.unqueue(store, q); focusRequester.requestFocus(); buzz(Haptic.Selection) },
+                            delete = { q -> model.removeQueued(store, q); buzz(Haptic.Selection) },
+                            sendNow = onSendQueued,
+                            undo = { model.undoRemoveQueued(store); buzz(Haptic.Selection) },
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = commands.isNotEmpty(),
+                    enter = Motion.materializeEnter(reduced),
+                    exit = Motion.materializeExit(reduced),
+                ) {
+                    if (commands.isNotEmpty()) {
+                        CommandPalette(commands, compact = trayVisible || queued.isNotEmpty() || sideQuestions.isNotEmpty()) { cmd ->
+                            val t = "/" + cmd.name + " "
+                            onDraftChange(TextFieldValue(t, TextRange(t.length)))
+                            focusRequester.requestFocus()
+                            buzz(Haptic.Selection)
+                        }
                     }
                 }
                 LiveTelemetryPill(
@@ -158,6 +206,42 @@ internal fun ChatDock(
                     onDismissError = onDismissError,
                     onLeaveMode = onLeaveMode,
                     launchTick = launchTick,
+                    voiceStatus = if (voiceCapturing) ({
+                        VoiceStatusBar(
+                            model = model,
+                            ownerId = voiceOwner,
+                            tint = agentTint,
+                            onCycleLocale = {
+                                AndroidVoiceInput.shared.cycleLocale(
+                                    model = model,
+                                    context = context,
+                                    currentDraft = draft.text,
+                                    onDraftUpdate = { onDraftChange(TextFieldValue(it, TextRange(it.length))) },
+                                    onError = onVoiceError,
+                                )
+                            },
+                        )
+                    }) else null,
+                    voiceFieldOverlay = if (voiceActive) ({ style ->
+                        VoiceInPlaceField(
+                            ownerId = voiceOwner,
+                            textStyle = style,
+                            tint = agentTint,
+                            onTapToEdit = { focusRequester.requestFocus() },
+                        )
+                    }) else null,
+                    voiceAction = if (kind == DraftKind.Message && (!(running && hasDraft) || voiceCapturing)) ({
+                        VoiceButton(
+                            model = model,
+                            ownerId = voiceOwner,
+                            currentDraft = draft.text,
+                            enabled = composerEnabled,
+                            onDraftUpdate = { onDraftChange(TextFieldValue(it, TextRange(it.length))) },
+                            onStartCapture = onVoiceStartCapture,
+                            onError = onVoiceError,
+                            onMissingApiKey = onVoiceMissingApiKey,
+                        )
+                    }) else null,
                     topBar = {
                         LivingHorizonBar(
                             agentId = agent,

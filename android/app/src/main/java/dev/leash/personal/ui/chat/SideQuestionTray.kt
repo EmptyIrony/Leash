@@ -104,7 +104,7 @@ fun SideQuestionTray(item: SideQuestion, index: Int, total: Int, collapsed: Bool
                                 drawRect(Brush.verticalGradient(0.72f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                             } else Modifier),
                     ) {
-                        Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).onSizeChanged { naturalPx = it.height }) { MarkdownView(item.answer, open) }
+                        Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).onSizeChanged { naturalPx = it.height }) { MarkdownView(item.answer, open, animateEntrance = true) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val copiedLabel = stringResource(R.string.copied)

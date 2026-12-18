@@ -40,6 +40,13 @@ internal fun AppModel.applySessions(all: List<SessionSummary>, failed: Set<Strin
     next = next.map { if (it.id in s.running) it.copy(running = true) else it }
     next = withPendingCounts(next)
     set { copy(sessions = next, sessionsError = null) }
+    for (r in next) {
+        stores[r.id]?.let { st ->
+            if (!st.attached && st.agent != r.agent) st.agent = r.agent
+            if (st.cwd == null && r.cwd.isNotEmpty()) st.cwd = r.cwd
+            if (st.title == null && r.title != null) st.title = r.title
+        }
+    }
     val sid = visibleSessionId
     val row = next.firstOrNull { it.id == sid }
     if (sceneActive && s.openRequest == null && row != null && !row.markedUnread && isUnread(row)) markSeen(row.id)
@@ -142,6 +149,7 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
         val events = r["events"].array ?: emptyList()
         val isReset = r["reset"].bool == true
         if (isReset) {
+            bufferedChunks.remove(st.sessionId)
             st.reset(events)
             st.hasMoreHistory = r["hasMore"].bool ?: false
             st.oldestHistoryCursor = r["oldestCursor"].long

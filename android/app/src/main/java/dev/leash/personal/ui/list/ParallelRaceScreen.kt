@@ -1,6 +1,13 @@
 package dev.leash.personal.ui.list
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -30,9 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,7 +57,9 @@ import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
+import dev.leash.personal.ui.design.LocalReduceMotion
 import dev.leash.personal.ui.design.Motion
+import dev.leash.personal.ui.design.MotionCurve
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.SpaceBackground
 import dev.leash.personal.ui.design.medium
@@ -89,6 +101,8 @@ fun ParallelRaceScreen(
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val c = Leash.colors
+    val context = LocalContext.current
+    val reduced = LocalReduceMotion.current
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
 
@@ -98,7 +112,12 @@ fun ParallelRaceScreen(
     }
     val recentFolders = remember(state.sessions, state.agents) {
         val seen = linkedSetOf<String>()
-        for (s in state.sessions) if (s.cwd.isNotEmpty()) seen += s.cwd
+        for (s in state.sessions) {
+            if (s.cwd.isNotEmpty()) {
+                val short = state.shortPath(s.cwd, s.agent).trim()
+                if (short.isNotEmpty() && short != "~") seen += short
+            }
+        }
         seen.take(12)
     }
     var workspace by remember { mutableStateOf<String?>(null) } // null = Home (~)
@@ -109,26 +128,36 @@ fun ParallelRaceScreen(
     var confirmClose by remember { mutableStateOf(false) }
     var adoptedSessionId by remember { mutableStateOf<String?>(null) }
 
-    // Detach non-adopted lanes when leaving the arena
+    // Detach non-adopted lanes directly when leaving the arena (never mutate watchers / visibleSessionId)
     DisposableEffect(Unit) {
         onDispose {
             for (lane in lanes) {
                 val st = lane.store ?: continue
                 if (st.sessionId != adoptedSessionId) {
-                    model.unwatch(st)
+                    model.detach(st)
                 }
             }
         }
     }
 
-    fun resolveLaneCwd(agentId: String): String {
-        val home = state.home(agentId) ?: state.bridgeHome ?: "/"
-        val chosen = workspace ?: return home
-        val bridgeHome = state.bridgeHome
-        if (!bridgeHome.isNullOrEmpty() && chosen.startsWith(bridgeHome)) {
-            return home.trimEnd('/') + chosen.substring(bridgeHome.length)
+    fun resolveLaneCwd(agentId: String): Pair<String?, String?> {
+        val targetHome = (state.home(agentId) ?: state.bridgeHome)?.trim()?.trimEnd('/')
+        val isContainer = targetHome == "/config"
+        val shortPath = workspace?.trim()?.takeIf { it.isNotEmpty() && it != "~" }
+            ?: return (targetHome ?: "~") to null
+        if (shortPath.startsWith("~/")) {
+            val rel = shortPath.removePrefix("~/")
+            if (isContainer) {
+                val mounted = rel == "workspace" || rel.startsWith("workspace/") || rel == "Downloads" || rel.startsWith("Downloads/")
+                if (!mounted) return null to context.getString(R.string.race_folder_not_mounted, shortPath, state.agentLabel(agentId))
+            }
+            return (if (!targetHome.isNullOrEmpty()) "$targetHome/$rel" else shortPath) to null
         }
-        return chosen
+        return if (isContainer) {
+            null to context.getString(R.string.race_folder_not_mounted, shortPath, state.agentLabel(agentId))
+        } else {
+            shortPath to null
+        }
     }
 
     fun startRace() {
@@ -143,14 +172,18 @@ fun ParallelRaceScreen(
 
         lanes.forEach { lane ->
             scope.launch {
+                val (cwd, err) = resolveLaneCwd(lane.agentId)
+                if (cwd == null) {
+                    lane.error = err ?: "Folder not available"
+                    return@launch
+                }
                 try {
-                    val cwd = resolveLaneCwd(lane.agentId)
                     val sid = model.newSession(cwd, lane.agentId)
                     val st = model.store(sid)
+                    if (!st.attached) model.attach(st)
                     lane.sessionId = sid
                     lane.store = st
                     lane.startedAtMs = Clock.now()
-                    model.watch(st)
                     model.send(st, text)
                 } catch (e: Exception) {
                     lane.error = e.message ?: "Failed to start"
@@ -165,9 +198,26 @@ fun ParallelRaceScreen(
     }
 
     val anyActive = racing && lanes.any { l -> l.error == null && l.finishedAtMs == null && (l.store == null || l.store?.running == true) }
+    BackHandler(enabled = anyActive) { confirmClose = true }
+
+    val leadAgentId = readyAgents.firstOrNull { it.id in selectedIds && it.isReady }?.id ?: readyAgents.firstOrNull()?.id ?: "agy"
+    val leadTint = c.agentTint(leadAgentId)
 
     Box(Modifier.fillMaxSize()) {
         SpaceBackground()
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    drawRect(
+                        Brush.radialGradient(
+                            colors = listOf(leadTint.copy(alpha = if (c.dark) 0.14f else 0.08f), Color.Transparent),
+                            center = Offset(size.width * 0.5f, 0f),
+                            radius = size.width * 0.95f,
+                        ),
+                    )
+                },
+        )
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             // Top bar
             Row(
@@ -200,57 +250,68 @@ fun ParallelRaceScreen(
                 }
             }
 
-            if (!racing) {
-                RaceSetupContent(
-                    agents = readyAgents,
-                    selectedIds = selectedIds,
-                    onToggleAgent = { id ->
-                        haptics.touch(Haptic.Selection)
-                        selectedIds = if (id in selectedIds) selectedIds - id else (selectedIds + id).take(3).toSet()
-                    },
-                    onSelectAll = {
-                        haptics.touch(Haptic.Selection)
-                        selectedIds = readyAgents.filter { it.isReady }.map { it.id }.take(3).toSet()
-                    },
-                    workspace = workspace,
-                    shortWorkspace = workspace?.let { state.shortPath(it) } ?: stringResource(R.string.race_home),
-                    recentFolders = recentFolders,
-                    shortPath = { state.shortPath(it) },
-                    onSelectWorkspace = { workspace = it },
-                    prompt = prompt,
-                    onPromptChange = { prompt = it },
-                    onStart = ::startRace,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                RaceArenaContent(
-                    lanes = lanes,
-                    promptSummary = prompt.trim(),
-                    workspaceLabel = workspace?.let { state.shortPath(it) } ?: stringResource(R.string.race_home),
-                    onLaneFinished = { lane ->
-                        if (lane.finishedAtMs == null) {
-                            lane.finishedAtMs = Clock.now()
-                            finishCounter++
-                            lane.rank = finishCounter
-                            if (finishCounter == 1) {
-                                haptics.touch(Haptic.Success)
+            AnimatedContent(
+                targetState = racing,
+                modifier = Modifier.weight(1f),
+                transitionSpec = {
+                    val f = MotionCurve.Layout.spec<Float>(reduced, 0.001f)
+                    if (reduced) fadeIn(f) togetherWith fadeOut(f)
+                    else (scaleIn(f, initialScale = 0.96f) + fadeIn(f)) togetherWith (scaleOut(f, targetScale = 0.96f) + fadeOut(f))
+                },
+                label = "raceStage",
+            ) { isRacing ->
+                if (!isRacing) {
+                    RaceSetupContent(
+                        agents = readyAgents,
+                        selectedIds = selectedIds,
+                        onToggleAgent = { id ->
+                            haptics.touch(Haptic.Selection)
+                            selectedIds = if (id in selectedIds) selectedIds - id else (selectedIds + id).take(3).toSet()
+                        },
+                        onSelectAll = {
+                            haptics.touch(Haptic.Selection)
+                            selectedIds = readyAgents.filter { it.isReady }.map { it.id }.take(3).toSet()
+                        },
+                        workspace = workspace,
+                        shortWorkspace = workspace ?: stringResource(R.string.race_home),
+                        recentFolders = recentFolders,
+                        shortPath = { it },
+                        onSelectWorkspace = { workspace = it },
+                        prompt = prompt,
+                        onPromptChange = { prompt = it },
+                        onStart = ::startRace,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    RaceArenaContent(
+                        lanes = lanes,
+                        promptSummary = prompt.trim(),
+                        workspaceLabel = workspace ?: stringResource(R.string.race_home),
+                        onLaneFinished = { lane ->
+                            if (lane.finishedAtMs == null) {
+                                lane.finishedAtMs = Clock.now()
+                                finishCounter++
+                                lane.rank = finishCounter
+                                if (finishCounter == 1) {
+                                    haptics.touch(Haptic.Success)
+                                }
                             }
-                        }
-                    },
-                    onAdopt = { lane ->
-                        val sid = lane.sessionId ?: return@RaceArenaContent
-                        adoptedSessionId = sid
-                        haptics.touch(Haptic.Medium)
-                        onAdoptChat(sid)
-                    },
-                    modifier = Modifier.weight(1f),
-                )
+                        },
+                        onAdopt = { lane ->
+                            val sid = lane.sessionId ?: return@RaceArenaContent
+                            adoptedSessionId = sid
+                            haptics.touch(Haptic.Medium)
+                            onAdoptChat(sid)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
 
         if (confirmClose) {
             LeashDialog(
-                onDismiss = { confirmClose = false },
+                onDismiss = { confirmClose = false; onClose() },
                 title = stringResource(R.string.race_close_title),
                 message = stringResource(R.string.race_close_message),
                 confirmLabel = stringResource(R.string.race_stop_and_close),
@@ -409,6 +470,17 @@ private fun RaceSetupContent(
                     style = Leash.type.body.semibold(),
                     color = if (canStart) Color.White else c.textTertiary,
                 )
+                if (canStart) {
+                    Text(
+                        stringResource(R.string.race_brains_pill, selectedReady.size),
+                        style = Leash.type.caption.semibold(),
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(LeashShapes.capsule)
+                            .background(Color.White.copy(alpha = 0.22f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
             }
         }
     }

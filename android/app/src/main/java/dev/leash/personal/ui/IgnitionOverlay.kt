@@ -91,11 +91,21 @@ fun IgnitionOverlay(
     val stageAlpha = remember { Animatable(1f) }
     var ignitedCount by remember { mutableIntStateOf(if (reduced) nodes.size else 0) }
     var dismissed by remember { mutableIntStateOf(0) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     fun finishNow() {
         if (dismissed > 0) return
-        dismissed = 1
+        dismissed = 2
         onComplete()
+    }
+
+    fun dismissSmoothly() {
+        if (dismissed > 0) return
+        dismissed = 1
+        scope.launch {
+            stageAlpha.animateTo(0f, tween(180))
+            onComplete()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -151,7 +161,7 @@ fun IgnitionOverlay(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { finishNow() },
+                onClick = { dismissSmoothly() },
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -271,7 +281,10 @@ fun IgnitionOverlay(
                     }
                     Spacer(Modifier.height(12.dp))
                     Row(
-                        Modifier.graphicsLayer { alpha = statusAlpha.value },
+                        Modifier.graphicsLayer {
+                            alpha = statusAlpha.value
+                            translationY = (1f - statusAlpha.value) * 4.dp.toPx()
+                        },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
@@ -318,6 +331,7 @@ fun IgnitionOverlay(
                                 alpha = pillAlpha.value
                                 scaleX = pillScale.value
                                 scaleY = pillScale.value
+                                translationY = (1f - pillAlpha.value) * 7.dp.toPx()
                             }
                             .clip(CircleShape)
                             .background(fill)
@@ -352,7 +366,7 @@ fun IgnitionOverlay(
                                     Modifier
                                         .size(4.dp)
                                         .clip(CircleShape)
-                                        .background(if (node.ready) c.success else tint)
+                                        .background(if (node.ready) tint else c.attention)
                                 )
                                 Text(
                                     text = if (node.ready) "RDY" else "SYNC",

@@ -89,6 +89,7 @@ internal fun ChatTranscriptList(
     items: List<DisplayItem>,
     listState: LazyListState,
     pinned: Boolean,
+    scrollBottomTick: Int = 0,
     onPinnedChange: (Boolean) -> Unit,
     growTick: Int,
     dockPx: Int,
@@ -169,6 +170,12 @@ internal fun ChatTranscriptList(
         else if (pinned && items.isNotEmpty()) listState.scrollToItem(headerCount + items.lastIndex, scrollOffset = 1_000_000)
     }
 
+    LaunchedEffect(scrollBottomTick) {
+        if (scrollBottomTick > 0 && currentItems.isNotEmpty()) {
+            listState.animateScrollToItem(currentHeaderCount + currentItems.lastIndex, scrollOffset = 1_000_000)
+        }
+    }
+
     LaunchedEffect(growTick) {
         if (growTick > 0 && currentPinned && currentItems.isNotEmpty()) {
             withFrameNanos { }
@@ -231,7 +238,18 @@ internal fun ChatTranscriptList(
             val forkAction: (() -> Unit)? = if (canForkBase && !isLiveTail && item is DisplayItem.Answer) {
                 { onForkAnswer(item.item.firstSeq, item.item.messageId) }
             } else null
-            DisplayRow(item, idx == 0, store, blocked, liveTail = isLiveTail, onUndoUser = undoAction, onForkAnswer = forkAction) { child -> onOpenSubagent(sessionId, child) }
+            val isFreshSent = item is DisplayItem.User && store.pendingEcho?.item === item.item
+            Box(Modifier.animateItem(placementSpec = Motion.layout())) {
+                if (isFreshSent) {
+                    val visible = remember(item.id) { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
+                    val risePx = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }
+                    AnimatedVisibility(visible, enter = Motion.sentEnter(LocalReduceMotion.current, risePx)) {
+                        DisplayRow(item, idx == 0, store, blocked, liveTail = isLiveTail, onUndoUser = undoAction, onForkAnswer = forkAction) { child -> onOpenSubagent(sessionId, child) }
+                    }
+                } else {
+                    DisplayRow(item, idx == 0, store, blocked, liveTail = isLiveTail, onUndoUser = undoAction, onForkAnswer = forkAction) { child -> onOpenSubagent(sessionId, child) }
+                }
+            }
         }
         if ((sendingSlow || !state.isConnected) && echoId != null) item("sending") {
             Text(stringResource(R.string.sending), Modifier.fillMaxWidth(), style = Leash.type.caption, color = c.textTertiary, textAlign = TextAlign.End)
@@ -287,6 +305,8 @@ internal fun ChatTopBar(
     onOpenChat: (String) -> Unit,
     buzz: (Haptic) -> Unit,
     modifier: Modifier = Modifier,
+    extraMenuItems: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
+    underBar: (@Composable () -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
@@ -330,10 +350,12 @@ internal fun ChatTopBar(
                                 },
                                 icon = LeashIcons.copy,
                             )
+                            extraMenuItems?.invoke { menu = false }
                         }
                     }
                 },
             )
+            underBar?.invoke()
             AnimatedVisibility(others.isNotEmpty(), enter = Motion.bannerEnter(reduced), exit = Motion.bannerExit(reduced)) {
                 Banner(
                     if (others.size > 1) pluralStringResource(R.plurals.others_need_you, others.size, others.size) else stringResource(R.string.another_needs_approval),

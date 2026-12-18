@@ -613,7 +613,10 @@
     <string name="race_home">Home (~)</string>
     <string name="race_prompt">Prompt</string>
     <string name="race_prompt_placeholder">Enter one prompt to race across all selected agents…</string>
-    <string name="race_start_cta">Start Race · %1$d Brains</string>
+    <string name="race_start_cta">Start Race</string>
+    <string name="race_brains_pill">%1$d Brains</string>
+    <string name="race_folder_not_mounted">Folder %1$s is not mounted inside %2$s.</string>
+    <string name="file_is_directory">This path is a folder</string>
     <string name="race_stop_all">Stop All</string>
     <string name="race_status_racing">Racing…</string>
     <string name="race_status_partial">%1$d of %2$d finished</string>

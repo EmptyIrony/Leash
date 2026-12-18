@@ -108,6 +108,9 @@ fun ComposerSlab(
     onLeaveMode: () -> Unit,
     launchTick: Int = 0,
     topBar: (@Composable () -> Unit)? = null,
+    voiceStatus: (@Composable () -> Unit)? = null,
+    voiceFieldOverlay: (@Composable (androidx.compose.ui.text.TextStyle) -> Unit)? = null,
+    voiceAction: (@Composable () -> Unit)? = null,
 ) {
     val c = Leash.colors
     val reduced = LocalReduceMotion.current
@@ -142,6 +145,7 @@ fun ComposerSlab(
             }
         }),
         topBar = topBar,
+        fieldOverride = voiceFieldOverlay,
         fieldModifier = Modifier
             .focusRequester(focusRequester)
             .onFocusChanged { onFocusChanged(it.isFocused) }
@@ -150,8 +154,9 @@ fun ComposerSlab(
                 if (e.type == KeyEventType.KeyDown && e.key == Key.Enter && (e.isCtrlPressed || e.isMetaPressed)) { onSend(); true } else false
             }
             .semantics { contentDescription = placeholder },
-        above = if (error == null && commandStatus == null && modeStatus == null && attachments == null) null else ({
+        above = if (error == null && voiceStatus == null && commandStatus == null && modeStatus == null && attachments == null) null else ({
             if (error != null) ComposerStatus(error, LeashIcons.failed, c.danger, onDismiss = onDismissError, dismissLabel = dismissLabel, maxLines = 4)
+            voiceStatus?.invoke()
             if (modeStatus != null) ComposerStatus(modeStatus.text, modeStatus.icon, modeStatus.color, busy = modeStatus.busy)
             if (commandStatus != null && modeStatus == null) ComposerStatus(
                 stringResource(R.string.command_status, commandStatus.name, commandStatus.hint.orEmpty()), LeashIcons.command, c.textSecondary,
@@ -159,6 +164,7 @@ fun ComposerSlab(
             attachments?.let { a -> Box(Modifier.padding(start = 4.dp)) { a() } }
         }),
     ) {
+        voiceAction?.invoke()
         AnimatedVisibility(secondaryStop, enter = Motion.trailingPopEnter(reduced), exit = Motion.trailingPopExit(reduced)) {
             SecondaryStopButton(stringResource(R.string.stop), onStop)
         }

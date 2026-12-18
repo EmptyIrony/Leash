@@ -103,6 +103,7 @@ internal sealed interface Loaded {
     class Pdf(val file: File) : Loaded
     class Other(val file: File, val size: Long, val mime: String) : Loaded
     class TooLarge(val message: String) : Loaded
+    class Directory(val path: String) : Loaded
 }
 
 internal fun textLines(raw: String): List<String> = raw.split('\n').map { if (it.length > MAX_LINE_CHARS) it.take(MAX_LINE_CHARS) + "…" else it }
@@ -141,6 +142,9 @@ internal suspend fun loadTarget(
                 }
             }
         } catch (e: BridgeError) {
+            if (e.code == -32006 && (e.message.contains("EISDIR", ignoreCase = true) || e.message.contains("directory", ignoreCase = true))) {
+                return Loaded.Directory(path)
+            }
             if (e.code != FileLimits.FILE_TOO_LARGE) throw e
             // fallback when connected to an older bridge without chunked downloads
             val r = runCatching { model.readTextPreview(path, agent, sessionId) }.getOrNull()
@@ -202,7 +206,7 @@ fun FileViewerPage(target: ViewTarget, model: AppModel, agent: String, sessionId
         is Loaded.Image -> l.file ?: withContext(Dispatchers.IO) { l.data?.let { FileCache.write(context, l.name, it) } }
         is Loaded.Pdf -> l.file
         is Loaded.Other -> l.file
-        is Loaded.TooLarge -> null
+        is Loaded.TooLarge, is Loaded.Directory -> null
     }
     fun mimeOf(l: Loaded) = when (l) {
         is Loaded.Other -> l.mime
@@ -221,7 +225,7 @@ fun FileViewerPage(target: ViewTarget, model: AppModel, agent: String, sessionId
         if (uri != null && f != null) scope.launch { toast = if (withContext(Dispatchers.IO) { FileCache.copyTo(context, f, uri) }) savedText else saveFailedText }
     }
     val l = loaded
-    val hasFile = l != null && l !is Loaded.TooLarge
+    val hasFile = l != null && l !is Loaded.TooLarge && l !is Loaded.Directory
     val isText = l is Loaded.Text
 
     LeashFullScreen(
@@ -285,6 +289,12 @@ fun FileViewerPage(target: ViewTarget, model: AppModel, agent: String, sessionId
                 actionLabel = stringResource(R.string.file_copy_path),
                 onAction = { (target as? ViewTarget.Path)?.let { t -> scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("path", splitLineSuffix(t.path).first))) } } },
             )
+            l is Loaded.Directory -> EmptyState(
+                LeashIcons.folder, stringResource(R.string.file_is_directory), Modifier.fillMaxSize().padding(top = top + 80.dp),
+                message = l.path,
+                actionLabel = stringResource(R.string.file_copy_path),
+                onAction = { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("path", l.path))) } },
+            )
             l is Loaded.Text -> TextLines(l.lines, wrap, l.startLine, top, l.previewOnly)
             l is Loaded.Image -> ZoomableImage(l.bitmap, title, Modifier.padding(top = top - 8.dp).navigationBarsPadding())
             l is Loaded.Pdf -> PdfPages(l.file, top)
@@ -310,15 +320,19 @@ private fun TextLines(lines: List<String>, wrap: Boolean, highlight: Int?, top: 
     LaunchedEffect(highlight, lines) { if (highlight != null && highlight in 1..lines.size) list.scrollToItem((highlight - 1 - 3).coerceAtLeast(0)) }
     val hl = c.selectedFill
     val rows: @Composable (Modifier) -> Unit = { m ->
-        LazyColumn(m, state = list, contentPadding = PaddingValues(top = top, bottom = 24.dp)) {
-            itemsIndexed(lines) { i, line ->
-                Row(Modifier.fillMaxWidth().background(if (highlight == i + 1) hl else androidx.compose.ui.graphics.Color.Transparent).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text((i + 1).toString(), Modifier.width(gutter), style = style, color = c.textTertiary, textAlign = TextAlign.End, softWrap = false)
-                    Text(line.replace("\t", "    ").ifEmpty { " " }, if (wrap) Modifier.weight(1f) else Modifier, style = style, color = c.textPrimary, softWrap = wrap)
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            LazyColumn(m, state = list, contentPadding = PaddingValues(top = top, bottom = 24.dp)) {
+                itemsIndexed(lines) { i, line ->
+                    Row(Modifier.fillMaxWidth().background(if (highlight == i + 1) hl else androidx.compose.ui.graphics.Color.Transparent).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        androidx.compose.foundation.text.selection.DisableSelection {
+                            Text((i + 1).toString(), Modifier.width(gutter), style = style, color = c.textTertiary, textAlign = TextAlign.End, softWrap = false)
+                        }
+                        Text(line.replace("\t", "    ").ifEmpty { " " }, if (wrap) Modifier.weight(1f) else Modifier, style = style, color = c.textPrimary, softWrap = wrap)
+                    }
                 }
-            }
-            if (previewOnly) item("note") {
-                Text(stringResource(R.string.file_too_large_note), Modifier.fillMaxWidth().padding(16.dp), style = Leash.type.caption, color = c.textSecondary, textAlign = TextAlign.Center)
+                if (previewOnly) item("note") {
+                    Text(stringResource(R.string.file_too_large_note), Modifier.fillMaxWidth().padding(16.dp), style = Leash.type.caption, color = c.textSecondary, textAlign = TextAlign.Center)
+                }
             }
         }
     }

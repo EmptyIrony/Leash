@@ -57,6 +57,8 @@ import dev.leash.personal.ui.design.components.SectionHeader
 import dev.leash.personal.ui.design.components.StatusPill
 import dev.leash.personal.ui.design.components.ToggleRow
 import dev.leash.personal.ui.design.components.ValueRow
+import dev.leash.personal.ui.team.TeamSettingsSection
+import dev.leash.personal.ui.voice.VoiceSettingsSection
 import kotlinx.coroutines.launch
 
 internal fun hasCamera(context: Context) = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
@@ -219,6 +221,11 @@ fun SettingsScreen(
         SectionFooter(stringResource(R.string.feel_ritual_footer))
 
         ThoughtTranslationSettingsSection(model)
+
+        VoiceSettingsSection(model)
+
+        SectionGap()
+        TeamSettingsSection(model)
 
         if (model.demoAvailable) {
             SectionGap()

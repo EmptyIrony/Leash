@@ -16,11 +16,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
@@ -47,12 +53,18 @@ fun RoseWaitView(
     labelSize: TextUnit = 13.sp,
     color: Color = Leash.colors.textSecondary,
     graceMs: Long = 300L,
+    startedAtMs: Long? = null,
 ) {
     val reduced = LocalReduceMotion.current
-    var visible by remember(graceMs) { mutableStateOf(graceMs <= 0L) }
-    LaunchedEffect(graceMs) {
-        if (graceMs > 0L) {
-            delay(graceMs)
+    val remainingGrace = remember(graceMs, startedAtMs) {
+        if (graceMs <= 0L) 0L
+        else if (startedAtMs != null) (graceMs - (dev.leash.personal.core.Clock.now() - startedAtMs).coerceAtLeast(0L)).coerceAtLeast(0L)
+        else graceMs
+    }
+    var visible by remember(remainingGrace) { mutableStateOf(remainingGrace <= 0L) }
+    LaunchedEffect(remainingGrace) {
+        if (remainingGrace > 0L) {
+            delay(remainingGrace)
             visible = true
         }
     }
@@ -88,6 +100,7 @@ fun RoseWaitView(
             alpha = revealAlpha
             scaleX = revealScale
             scaleY = revealScale
+            transformOrigin = TransformOrigin(0f, 0.5f)
         },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -139,11 +152,39 @@ fun RoseWaitView(
             }
         }
 
+        val sheenInk = if (Leash.colors.dark) Color.White.copy(alpha = 0.85f) else color.copy(alpha = 0.95f)
         Text(
             text = label,
             style = Leash.type.footnote.medium().copy(fontSize = labelSize),
-            color = color,
-            modifier = Modifier.shimmer(visible && !reduced, phase),
+            color = color.copy(alpha = 0.78f),
+            modifier = if (visible && !reduced) {
+                Modifier
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val w = this.size.width
+                        val h = this.size.height
+                        val pRaw = phase.value
+                        if (w > 0f && h > 0f && pRaw > 0.14f && pRaw < 0.88f) {
+                            val u = ((pRaw - 0.14f) / 0.74f).coerceIn(0f, 1f)
+                            val p = u * u * (3f - 2f * u)
+                            val bandW = maxOf(w * 0.52f, 56.dp.toPx())
+                            val x0 = -bandW + (w + bandW * 2f) * p
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0f to Color.Transparent,
+                                    0.5f to sheenInk,
+                                    1f to Color.Transparent,
+                                    startX = x0,
+                                    endX = x0 + bandW,
+                                ),
+                                topLeft = Offset(x0, 0f),
+                                size = Size(bandW, h),
+                                blendMode = BlendMode.SrcAtop,
+                            )
+                        }
+                    }
+            } else Modifier,
         )
     }
 }

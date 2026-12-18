@@ -47,6 +47,8 @@ data class SessionSummary(
      */
     val seenAtMs: Long? = null,
     val markedUnread: Boolean = false,
+    /** Team thread title when this conversation is one agent's part of a thread (`_leash.thread`). */
+    val thread: String? = null,
 ) {
     /** Null for a conversation with no title yet (the UI says "Conversation" and a piece of its id, see [shortId]). */
     val displayTitle: String? get() = title?.takeIf { it.isNotEmpty() }
@@ -75,8 +77,8 @@ data class PendingRequest(
 
 data class BrowseResult(val path: String, val parent: String?, val isGit: Boolean, val dirs: List<String>, val files: List<String>)
 
-/** A conversation to bring on screen (a notification tap, a leash://session link): the root screen routes to it. */
-data class OpenRequest(val sessionId: String, val id: UUID = UUID.randomUUID())
+/** A conversation or Team thread to bring on screen (a notification tap, a leash:// link): the root screen routes to it. */
+data class OpenRequest(val sessionId: String = "", val threadId: String? = null, val id: UUID = UUID.randomUUID())
 
 enum class Haptic { Light, Medium, Heavy, Soft, Selection, Success, Warning, Error }
 
@@ -154,6 +156,18 @@ data class AppState(
     val translateThoughts: Boolean = false,
     val translateTargetLang: String = "",
     val lastNewAgent: String = "agy",
+    val agentFilter: String = "all",
+    val expandedFolders: String? = null,
+    val teamSupported: Boolean = false,
+    val teamBoard: JsonElement? = null,
+    val teamTabs: Boolean = false,
+    val showThreadSessions: Boolean = false,
+    val teamSampleBoard: Boolean = false,
+    val teamCustomRoles: Map<String, String> = emptyMap(),
+    val voiceApiKey: String = "",
+    val voiceMode: String = "smart",
+    val voiceLocale: String = "auto",
+    val voiceCustomVocabulary: String = "",
     /** cold-start built-in Tailscale loading gate has finished (connected, skipped, or not needed) */
     val tailnetGateDismissed: Boolean = false,
 ) {

@@ -1,5 +1,12 @@
 package dev.leash.personal.ui.chat
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -25,11 +32,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
@@ -118,24 +128,47 @@ internal fun ModelEffortSheet(
             )
         }) else null,
     ) {
-        if (!pickingModel && effortOption != null) {
-            EffortPanel(
-                effortOption = effortOption,
-                modelOption = modelOption,
-                agent = agent,
-                onOpenModelPicker = { pickingModel = true },
-                onSelectEffort = onSelectEffort,
-            )
-        } else if (modelOption != null) {
-            ModelListPanel(
-                option = modelOption,
-                agent = agent,
-                quota = quota,
-                orchestrator = orchestrator,
-                hasEffort = effortOption != null,
-                onToggleOrchestrator = onToggleOrchestrator,
-                onSelect = { v -> onSelectModel(v); dismiss() },
-            )
+        val reduced = dev.leash.personal.ui.design.LocalReduceMotion.current
+        AnimatedContent(
+            targetState = pickingModel,
+            transitionSpec = {
+                val layoutF = dev.leash.personal.ui.design.MotionCurve.Layout.spec<Float>(reduced, 0.001f)
+                val layoutI = dev.leash.personal.ui.design.MotionCurve.Layout.spec<androidx.compose.ui.unit.IntOffset>(reduced, androidx.compose.ui.unit.IntOffset(1, 1))
+                if (reduced) {
+                    fadeIn(layoutF) togetherWith fadeOut(layoutF)
+                } else if (targetState) {
+                    (slideInHorizontally(layoutI) { it / 4 } + fadeIn(layoutF)) togetherWith
+                        (slideOutHorizontally(layoutI) { -it / 6 } + fadeOut(layoutF))
+                } else {
+                    (slideInHorizontally(layoutI) { -it / 4 } + fadeIn(layoutF)) togetherWith
+                        (slideOutHorizontally(layoutI) { it / 6 } + fadeOut(layoutF))
+                }
+            },
+            label = "modelEffortPanel",
+        ) { showModels ->
+            if (!showModels && effortOption != null) {
+                EffortPanel(
+                    effortOption = effortOption,
+                    modelOption = modelOption,
+                    agent = agent,
+                    onOpenModelPicker = { pickingModel = true },
+                    onSelectEffort = onSelectEffort,
+                )
+            } else if (modelOption != null) {
+                ModelListPanel(
+                    option = modelOption,
+                    agent = agent,
+                    quota = quota,
+                    orchestrator = orchestrator,
+                    hasEffort = effortOption != null,
+                    onToggleOrchestrator = onToggleOrchestrator,
+                    onSelect = { v ->
+                        val changed = v != modelOption.current.string
+                        if (changed) onSelectModel(v)
+                        if (effortOption != null && changed) pickingModel = false else dismiss()
+                    },
+                )
+            }
         }
     }
 }
@@ -214,6 +247,9 @@ private fun DetentSlider(count: Int, selectedIndex: Int, onSelect: (Int) -> Unit
     val c = Leash.colors
     val haptics = rememberHaptics()
     val maxIdx = (count - 1).coerceAtLeast(1)
+    val currentIndex by rememberUpdatedState(selectedIndex)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    var dragging by remember { mutableStateOf(false) }
 
     BoxWithConstraints(
         Modifier
@@ -226,22 +262,30 @@ private fun DetentSlider(count: Int, selectedIndex: Int, onSelect: (Int) -> Unit
                 detectTapGestures { offset ->
                     val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                     val next = (frac * maxIdx).roundToInt().coerceIn(0, maxIdx)
-                    if (next != selectedIndex) {
+                    if (next != currentIndex) {
                         haptics.touch(Haptic.Selection)
-                        onSelect(next)
+                        currentOnSelect(next)
                     }
                 }
             }
-            .pointerInput(count, selectedIndex) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                    val next = (frac * maxIdx).roundToInt().coerceIn(0, maxIdx)
-                    if (next != selectedIndex) {
-                        haptics.touch(Haptic.Selection)
-                        onSelect(next)
-                    }
-                }
+            .pointerInput(count) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragging = true },
+                    onDragEnd = {
+                        dragging = false
+                        haptics.touch(Haptic.Light)
+                    },
+                    onDragCancel = { dragging = false },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        val next = (frac * maxIdx).roundToInt().coerceIn(0, maxIdx)
+                        if (next != currentIndex) {
+                            haptics.touch(Haptic.Selection)
+                            currentOnSelect(next)
+                        }
+                    },
+                )
             }
             .padding(4.dp),
         contentAlignment = Alignment.CenterStart,
@@ -250,13 +294,14 @@ private fun DetentSlider(count: Int, selectedIndex: Int, onSelect: (Int) -> Unit
         val travel = (maxWidth - knobSize).coerceAtLeast(0.dp)
         val frac = selectedIndex.toFloat() / maxIdx.toFloat()
         val thumbX by androidx.compose.animation.core.animateDpAsState(travel * frac, Motion.disclose(), label = "detentThumb")
+        val knobScale by animateFloatAsState(if (dragging) 1.08f else 1f, Motion.press(), label = "detentKnobScale")
 
         Box(
             Modifier
                 .fillMaxWidth(((thumbX + knobSize) / maxWidth).coerceIn(0.08f, 1f))
                 .height(26.dp)
                 .clip(LeashShapes.capsule)
-                .background(c.accentControl.copy(alpha = 0.24f)),
+                .background(Brush.horizontalGradient(listOf(c.accentControl.copy(alpha = 0.65f), c.accentControl))),
         )
 
         Row(
@@ -269,7 +314,13 @@ private fun DetentSlider(count: Int, selectedIndex: Int, onSelect: (Int) -> Unit
                     Modifier
                         .size(5.dp)
                         .clip(CircleShape)
-                        .background(if (i <= selectedIndex) c.accentControl.copy(alpha = 0.75f) else c.textTertiary.copy(alpha = 0.45f)),
+                        .background(
+                            when {
+                                i == selectedIndex -> Color.Transparent
+                                i < selectedIndex -> Color.White.copy(alpha = 0.45f)
+                                else -> c.textTertiary.copy(alpha = 0.55f)
+                            },
+                        ),
                 )
             }
         }
@@ -278,6 +329,7 @@ private fun DetentSlider(count: Int, selectedIndex: Int, onSelect: (Int) -> Unit
             Modifier
                 .offset(x = thumbX)
                 .size(knobSize)
+                .scale(knobScale)
                 .dropShadow(CircleShape, androidx.compose.ui.graphics.shadow.Shadow(4.dp, Color.Black, offset = androidx.compose.ui.unit.DpOffset(0.dp, 1.dp), alpha = 0.22f))
                 .clip(CircleShape)
                 .background(Color.White),

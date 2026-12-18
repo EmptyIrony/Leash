@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -159,7 +161,7 @@ internal fun LazyListScope.conversationItems(
 ) {
     itemsIndexed(rows, key = { _, s -> keyPrefix + s.id }) { i, s ->
         val last = i == rows.lastIndex && lastIsEnd
-        ConversationItem(s, state, model, showAgent, onOpen, Modifier.groupItem(first = i == 0, last = last), separator = !last, showFolder = showFolder)
+        ConversationItem(s, state, model, showAgent, onOpen, Modifier.animateItem(placementSpec = dev.leash.personal.ui.design.Motion.layout()).groupItem(first = i == 0, last = last), separator = !last, showFolder = showFolder)
     }
 }
 
@@ -367,6 +369,11 @@ private fun RowScope.ConversationMeta(
         if (s.updatedAtMs != null) Text("·")
     }
     s.updatedAtMs?.let { Text(relativeAge(it), maxLines = 1) }
+    s.thread?.takeIf { it.isNotBlank() }?.let { threadTitle ->
+        Text("·")
+        Icon(Icons.Rounded.Groups, null, Modifier.size(12.dp), tint = Leash.colors.accent)
+        Text(threadTitle, color = Leash.colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
     s.lockedBy?.let { Text("· " + stringResource(R.string.open_in_other, it), maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 

@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -48,6 +49,8 @@ import dev.leash.personal.core.PendingFile
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.toProblem
 import dev.leash.personal.core.upload
+import dev.leash.personal.core.team.TeamController
+import dev.leash.personal.core.voice.AndroidVoiceInput
 import dev.leash.personal.text.errorText
 import dev.leash.personal.text.problemText
 import dev.leash.personal.text.res
@@ -65,6 +68,11 @@ import dev.leash.personal.ui.design.components.LeashSnackbar
 import dev.leash.personal.ui.design.components.ScrollToBottomButton
 import dev.leash.personal.ui.files.ProvideFiles
 import dev.leash.personal.ui.newsession.StartingCapsule
+import dev.leash.personal.ui.team.ChatTeamMenuItem
+import dev.leash.personal.ui.team.ChatTeamStrip
+import dev.leash.personal.ui.team.TeamHandoverMode
+import dev.leash.personal.ui.team.TeamHandoverSheet
+import dev.leash.personal.ui.voice.VoiceSettingsSheet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -79,6 +87,8 @@ fun ChatScreen(
     onOpenSubagent: (root: String, child: String) -> Unit,
     onBrowseFiles: (agent: String, cwd: String) -> Unit,
     onOpenChat: (String) -> Unit,
+    team: TeamController? = null,
+    onOpenTeamThread: ((String) -> Unit)? = null,
 ) {
     val store = remember(sessionId) { model.store(sessionId) }
     val state by model.state.collectAsStateWithLifecycle()
@@ -120,6 +130,7 @@ fun ChatScreen(
 
     val listState = rememberLazyListState()
     var pinned by remember { mutableStateOf(true) }
+    var scrollBottomTick by remember { mutableIntStateOf(0) }
     var growTick by remember { mutableIntStateOf(0) }
     val onGrew = remember<() -> Unit> { { growTick++ } }
 
@@ -128,12 +139,24 @@ fun ChatScreen(
 
     var draft by remember(sessionId) { mutableStateOf(TextFieldValue(state.drafts[sessionId].orEmpty()).let { it.copy(selection = TextRange(it.text.length)) }) }
     val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val voiceOwner = "chat.$sessionId"
     var composerFocused by remember { mutableStateOf(false) }
     val draftText by rememberUpdatedState(draft.text)
-    DisposableEffect(sessionId) { onDispose { model.setDraft(draftText, sessionId) } }
+    DisposableEffect(sessionId) {
+        onDispose {
+            if (AndroidVoiceInput.shared.isRecording(voiceOwner)) AndroidVoiceInput.shared.stop(skipFinalDecode = true)
+            model.setDraft(draftText, sessionId)
+        }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, sessionId) {
-        val observer = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) model.setDraft(draftText, sessionId) }
+        val observer = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP) {
+                if (AndroidVoiceInput.shared.isRecording(voiceOwner)) AndroidVoiceInput.shared.stop(skipFinalDecode = true)
+                model.setDraft(draftText, sessionId)
+            }
+        }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
@@ -213,8 +236,11 @@ fun ChatScreen(
     var settleTick by remember { mutableIntStateOf(0) }
     var telemetrySheet by remember { mutableStateOf(false) }
     var secondOpinionOpen by remember { mutableStateOf(false) }
+    var voiceSettingsOpen by remember { mutableStateOf(false) }
+    var handoverSheet by remember { mutableStateOf<TeamHandoverMode?>(null) }
 
     fun sendDraft(steer: Boolean) {
+        if (AndroidVoiceInput.shared.isRecording(voiceOwner)) AndroidVoiceInput.shared.stop(skipFinalDecode = true)
         if (!canSend || kind != DraftKind.Message) return
         clearComposerError()
         val text = draft.text.trim()
@@ -253,6 +279,7 @@ fun ChatScreen(
     }
 
     fun send() {
+        if (AndroidVoiceInput.shared.isRecording(voiceOwner)) AndroidVoiceInput.shared.stop(skipFinalDecode = true)
         if (!canSend) return
         when (kind) {
             DraftKind.SideQuestion -> {
@@ -349,6 +376,7 @@ fun ChatScreen(
                     ChatTranscriptList(
                         model = model, state = state, store = store, sessionId = sessionId, agent = agent, cwd = cwd,
                         version = version, items = items, listState = listState, pinned = pinned,
+                        scrollBottomTick = scrollBottomTick,
                         onPinnedChange = { pinned = it }, growTick = growTick, dockPx = dockPx, dockHeight = dockHeight,
                         hasOtherAttention = others.isNotEmpty(), blocked = blocked, agentReady = agentReady,
                         composerEnabled = composerEnabled, canUndoBase = canUndoBase, onUndoTarget = { undoTarget = it },
@@ -371,6 +399,19 @@ fun ChatScreen(
                     },
                     onOpenChat = onOpenChat, buzz = buzz,
                     modifier = Modifier.align(Alignment.TopCenter),
+                    extraMenuItems = if (team != null) ({ dismiss ->
+                        ChatTeamMenuItem(
+                            model = model,
+                            team = team,
+                            sessionId = sessionId,
+                            agent = agent,
+                            title = title,
+                            onEscalate = { mode -> dismiss(); handoverSheet = mode },
+                        )
+                    }) else null,
+                    underBar = if (team != null && onOpenTeamThread != null) ({
+                        ChatTeamStrip(model = model, team = team, sessionId = sessionId, onOpenThread = onOpenTeamThread)
+                    }) else null,
                 )
 
                 val canSecondOpinion = SecondOpinion.canReview(state, store)
@@ -401,6 +442,9 @@ fun ChatScreen(
                     onSendQueued = ::sendQueuedNow, onDismissError = { clearComposerError() },
                     onLeaveMode = { val t = ComposerLogic.leaveMode(draft.text, kind); draft = TextFieldValue(t, TextRange(t.length)); buzz(Haptic.Selection) },
                     onOpenSubagent = onOpenSubagent, onOpenTelemetry = { telemetrySheet = true },
+                    onVoiceStartCapture = { focusManager.clearFocus(); clearComposerError() },
+                    onVoiceError = { msg -> ToastCenter.show(msg, icon = LeashIcons.warning, isError = true) },
+                    onVoiceMissingApiKey = { voiceSettingsOpen = true },
                     onHeightChanged = { dockPx = it }, buzz = buzz,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
@@ -409,11 +453,28 @@ fun ChatScreen(
                     !pinned && listState.canScrollForward,
                     Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = dockHeight + 8.dp),
                     enter = Motion.popEnter(reduced), exit = Motion.popExit(reduced),
-                ) { ScrollToBottomButton(stringResource(R.string.scroll_to_bottom), { pinned = true }, running = running) }
+                ) { ScrollToBottomButton(stringResource(R.string.scroll_to_bottom), { pinned = true; scrollBottomTick++; buzz(Haptic.Light) }, running = running) }
                 if (startingNew) StartingCapsule(Modifier.align(Alignment.Center))
                 if (telemetrySheet) TelemetryDetailsSheet(store) { telemetrySheet = false }
                 if (secondOpinionOpen) {
                     SecondOpinionSheet(model, store, onDismiss = { secondOpinionOpen = false }, onCreated = { newId -> secondOpinionOpen = false; onOpenChat(newId) })
+                }
+                if (voiceSettingsOpen) {
+                    VoiceSettingsSheet(model = model, onDismiss = { voiceSettingsOpen = false })
+                }
+                handoverSheet?.let { mode ->
+                    team?.let { t ->
+                        TeamHandoverSheet(
+                            model = model,
+                            team = t,
+                            mode = mode,
+                            onDismiss = { handoverSheet = null },
+                            onDone = { tid ->
+                                handoverSheet = null
+                                onOpenTeamThread?.invoke(tid)
+                            },
+                        )
+                    }
                 }
                 changesShown?.let { ch ->
                     val commitText = stringResource(R.string.commit_message, ch.files.joinToString(", ") { it.relative(cwd) })
@@ -434,8 +495,9 @@ fun ChatScreen(
                                 if (result.mode == "rewind") context.getString(R.string.undo_toast_rewound)
                                 else context.getString(R.string.undo_toast_branched)
                             }
+                            ToastCenter.show(msg, icon = LeashIcons.undo)
                             if (result.newSessionId != null) onOpenChat(result.newSessionId)
-                            else { focusRequester.requestFocus(); scope.launch { snackbar.showSnackbar(msg) } }
+                            else focusRequester.requestFocus()
                         },
                     )
                 }

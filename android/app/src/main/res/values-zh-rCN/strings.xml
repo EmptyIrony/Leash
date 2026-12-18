@@ -591,7 +591,10 @@
     <string name="race_home">主目录 (~)</string>
     <string name="race_prompt">提示词</string>
     <string name="race_prompt_placeholder">输入一段提示词，让选中的多个 Agent 同时作答…</string>
-    <string name="race_start_cta">开始竞速 · %1$d 个大脑</string>
+    <string name="race_start_cta">开始竞速</string>
+    <string name="race_brains_pill">%1$d 个大脑</string>
+    <string name="race_folder_not_mounted">文件夹 %1$s 未挂载到 %2$s 中。</string>
+    <string name="file_is_directory">此路径是一个文件夹</string>
     <string name="race_stop_all">全部停止</string>
     <string name="race_status_racing">竞速进行中…</string>
     <string name="race_status_partial">已完成 %1$d/%2$d</string>

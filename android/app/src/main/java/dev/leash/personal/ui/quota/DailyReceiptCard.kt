@@ -47,6 +47,7 @@ import dev.leash.personal.core.UsageFormat
 import dev.leash.personal.core.UsagePeriod
 import dev.leash.personal.core.UsageReport
 import dev.leash.personal.ui.components.AgentIcon
+import dev.leash.personal.ui.design.ContinuousShape
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
@@ -71,7 +72,7 @@ fun OrbitDebriefCard(
     showSheen: Boolean = true,
 ) {
     val reduced = LocalReduceMotion.current
-    val shape = RoundedCornerShape(24.dp)
+    val shape = ContinuousShape(24.dp)
 
     // Forced dark obsidian collector palette (boosted contrast inks from commit 742fa91)
     val inkPrimary = Color.White.copy(alpha = 0.96f)
@@ -115,11 +116,14 @@ fun OrbitDebriefCard(
             .border(
                 width = 1.2.dp,
                 brush = Brush.linearGradient(
-                    listOf(
-                        mvpAccent.copy(alpha = 0.55f),
-                        Color.White.copy(alpha = 0.24f),
-                        mvpSecondary.copy(alpha = 0.45f),
-                    )
+                    colors = listOf(
+                        mvpAccent.copy(alpha = 0.62f),
+                        Color.White.copy(alpha = 0.34f),
+                        mvpSecondary.copy(alpha = 0.52f),
+                        mvpAccent.copy(alpha = 0.32f),
+                    ),
+                    start = Offset(pointerX * 600f, pointerY * 400f),
+                    end = Offset((1f - pointerX) * 600f, (1f - pointerY) * 800f),
                 ),
                 shape = shape,
             )
@@ -149,18 +153,33 @@ fun OrbitDebriefCard(
                 }
                 y += step
             }
-            // Directional specular sheen
+            // Directional specular sheen + diagonal holographic streak
             if (showSheen) {
                 val sx = size.width * pointerX
                 val sy = size.height * pointerY
                 drawCircle(
                     Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.12f), mvpAccent.copy(alpha = 0.06f), Color.Transparent),
+                        listOf(Color.White.copy(alpha = 0.14f), mvpAccent.copy(alpha = 0.08f), Color.Transparent),
                         Offset(sx, sy),
                         size.width * 0.75f,
                     ),
                     radius = size.width * 0.75f,
                     center = Offset(sx, sy),
+                    blendMode = BlendMode.Plus,
+                )
+                val bandOffset = (pointerX - 0.5f) * size.width * 0.9f
+                drawRect(
+                    brush = Brush.linearGradient(
+                        0.0f to Color.Transparent,
+                        0.38f to Color.Transparent,
+                        0.48f to mvpAccent.copy(alpha = 0.09f),
+                        0.50f to Color.White.copy(alpha = 0.13f),
+                        0.52f to mvpSecondary.copy(alpha = 0.08f),
+                        0.62f to Color.Transparent,
+                        1.0f to Color.Transparent,
+                        start = Offset(bandOffset - size.width * 0.35f, 0f),
+                        end = Offset(bandOffset + size.width * 1.15f, size.height),
+                    ),
                     blendMode = BlendMode.Plus,
                 )
             }
@@ -221,8 +240,12 @@ fun OrbitDebriefCard(
                 }
                 Text(
                     text = UsageFormat.usd(totals?.costUsd ?: 0.0),
-                    style = Leash.type.largeTitle.tabular().copy(fontSize = 38.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold),
-                    color = inkPrimary,
+                    style = Leash.type.largeTitle.tabular().copy(
+                        fontSize = 38.sp,
+                        lineHeight = 42.sp,
+                        fontWeight = FontWeight.Bold,
+                        brush = Brush.verticalGradient(listOf(Color.White, Color(0xFFD6DEFF))),
+                    ),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(

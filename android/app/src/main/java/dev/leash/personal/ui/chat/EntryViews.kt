@@ -58,6 +58,7 @@ import dev.leash.personal.text.res
 import dev.leash.personal.ui.components.ObserveChat
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
+import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.medium
@@ -152,9 +153,17 @@ fun FileChip(ref: FileRef, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val desc = stringResource(R.string.attachment_desc, ref.name)
     val hint = stringResource(R.string.attachment_hint)
+    val copiedPathLabel = stringResource(R.string.copied_path)
+    val haptics = dev.leash.personal.ui.design.rememberHaptics()
     Row(
         modifier.widthIn(max = 260.dp).heightIn(min = 48.dp).clip(LeashShapes.row).background(c.accent.copy(alpha = 0.16f))
-            .pressable(scale = PressScale.Compact, onClickLabel = hint, onLongClick = { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("path", ref.path))) } }) { open(ref.path) }
+            .pressable(scale = PressScale.Compact, onClickLabel = hint, onLongClick = {
+                haptics.touch(dev.leash.personal.core.Haptic.Light)
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("path", ref.path)))
+                    dev.leash.personal.ui.design.ToastCenter.show(copiedPathLabel)
+                }
+            }) { open(ref.path) }
             .semantics { contentDescription = desc }.padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -265,21 +274,29 @@ fun PlanCard(item: PlanItem) {
             count = if (item.entries.isNotEmpty()) item.entries.count { it.status == "completed" }.toString() + "/" + item.entries.size else null,
             open = open, onClick = { open = !open },
         )
-        if (open) {
-            item.entries.forEach { e ->
-                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(
-                        when (e.status) { "completed" -> LeashIcons.doneFilled; "in_progress" -> LeashIcons.radioOn; else -> LeashIcons.radioOff }, null,
-                        Modifier.padding(top = 2.dp).size(16.dp),
-                        tint = when (e.status) { "completed" -> c.success; "in_progress" -> c.accent; else -> c.textTertiary },
-                    )
-                    Text(
-                        e.content, style = Leash.type.callout, color = if (e.status == "completed") c.textSecondary else c.textPrimary,
-                        textDecoration = if (e.status == "completed") TextDecoration.LineThrough else null,
-                    )
+        val reduced = dev.leash.personal.ui.design.LocalReduceMotion.current
+        val sixDpPx = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.roundToPx() }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = open,
+            enter = Motion.revealEnter(reduced, sixDpPx),
+            exit = Motion.revealExit(reduced),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item.entries.forEach { e ->
+                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(
+                            when (e.status) { "completed" -> LeashIcons.doneFilled; "in_progress" -> LeashIcons.radioOn; else -> LeashIcons.radioOff }, null,
+                            Modifier.padding(top = 2.dp).size(16.dp),
+                            tint = when (e.status) { "completed" -> c.success; "in_progress" -> c.accent; else -> c.textTertiary },
+                        )
+                        Text(
+                            e.content, style = Leash.type.callout, color = if (e.status == "completed") c.textSecondary else c.textPrimary,
+                            textDecoration = if (e.status == "completed") TextDecoration.LineThrough else null,
+                        )
+                    }
                 }
+                item.markdown?.let { MarkdownView(it, onOpen) }
             }
-            item.markdown?.let { MarkdownView(it, onOpen) }
         }
     }
 }
@@ -312,12 +329,20 @@ fun StatsLine(stats: TurnStats) {
     }.joinToString(" · ")
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         StatsLineView(summary, onClick = { open = !open })
-        if (open) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            stats.ttftMs?.let { StatRow(stringResource(R.string.stats_first_token), res.durationText(it / 1000.0)) }
-            stats.durationMs?.let { StatRow(stringResource(R.string.stats_duration), res.durationText(it / 1000.0)) }
-            stats.thoughtTokens?.let { StatRow(stringResource(R.string.stats_thinking), stringResource(R.string.tokens_unit, compactNumber(it))) }
-            stats.cachedTokens?.takeIf { it > 0 }?.let { StatRow(stringResource(R.string.stats_cached), stringResource(R.string.tokens_unit, compactNumber(it))) }
-            stats.stopReason?.let { StatRow(stringResource(R.string.stats_stop), it) }
+        val reduced = dev.leash.personal.ui.design.LocalReduceMotion.current
+        val sixDpPx = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.roundToPx() }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = open,
+            enter = Motion.revealEnter(reduced, sixDpPx),
+            exit = Motion.revealExit(reduced),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                stats.ttftMs?.let { StatRow(stringResource(R.string.stats_first_token), res.durationText(it / 1000.0)) }
+                stats.durationMs?.let { StatRow(stringResource(R.string.stats_duration), res.durationText(it / 1000.0)) }
+                stats.thoughtTokens?.let { StatRow(stringResource(R.string.stats_thinking), stringResource(R.string.tokens_unit, compactNumber(it))) }
+                stats.cachedTokens?.takeIf { it > 0 }?.let { StatRow(stringResource(R.string.stats_cached), stringResource(R.string.tokens_unit, compactNumber(it))) }
+                stats.stopReason?.let { StatRow(stringResource(R.string.stats_stop), it) }
+            }
         }
     }
 }
