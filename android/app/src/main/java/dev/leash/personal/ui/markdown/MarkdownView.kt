@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -134,8 +135,15 @@ fun InlineText(text: AnnotatedString, style: TextStyle, color: Color, modifier: 
 
 /** An agent's markdown: headings, lists, quotes, code, tables, rules, images and widgets (ios MarkdownView). */
 @Composable
-fun MarkdownView(text: String, onOpenFile: (String) -> Unit, modifier: Modifier = Modifier, textColor: Color = Leash.colors.textPrimary) {
-    val blocks = remember(text) { MarkdownParser.parse(text) }
+fun MarkdownView(
+    text: String,
+    onOpenFile: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    textColor: Color = Leash.colors.textPrimary,
+    live: Boolean = false,
+) {
+    val sanitized = remember(text, live) { if (live) MarkdownStreamSanitizer.sanitizeDocument(text) else text }
+    val blocks = remember(sanitized) { MarkdownParser.parse(sanitized) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEach { b -> MarkdownBlock(b, onOpenFile, textColor) }
     }
@@ -184,18 +192,27 @@ private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color) 
 fun CodeBlock(code: String, lang: String, modifier: Modifier = Modifier) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
+    val copiedLabel = stringResource(R.string.copied)
     CodeBlockView(
-        code, modifier, language = lang.ifEmpty { stringResource(R.string.code_label) }, copyLabel = stringResource(R.string.copy),
-        onCopy = { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("code", code))) } },
+        code, modifier, language = lang.ifEmpty { stringResource(R.string.code_label) },
+        copyLabel = stringResource(R.string.copy),
+        copiedLabel = copiedLabel,
+        onCopy = {
+            scope.launch {
+                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("code", code)))
+                dev.leash.personal.ui.design.ToastCenter.show(copiedLabel)
+            }
+        },
     )
 }
 
-/** GFM table as a raised card: columns sized to their longest cell, scrolls sideways when it must. */
+/** GFM table as a raised card: expands to fill width when columns fit, scrolls sideways when wide, header tinted. */
 @Composable
 private fun MarkdownTable(t: Block.Table, onOpenFile: (String) -> Unit, color: Color) {
     val c = Leash.colors
     val n = t.header.size
-    val widths = remember(t) {
+    if (n == 0) return
+    val baseWidths = remember(t) {
         (0 until n).map { col ->
             val longest = (listOf(t.header) + t.rows).maxOf { r -> (r.getOrNull(col) ?: "").length }
             (longest * 8 + 28).coerceIn(64, 260).dp
@@ -204,10 +221,17 @@ private fun MarkdownTable(t: Block.Table, onOpenFile: (String) -> Unit, color: C
     val numeric = remember(t) {
         (0 until n).map { col -> t.align.getOrElse(col) { 0 } == 0 && t.rows.isNotEmpty() && t.rows.all { r -> (r.getOrNull(col) ?: "").trim().let { it.isNotEmpty() && it.all { ch -> ch.isDigit() || ch in ".,%+-−kMB " } } } }
     }
-    Box(Modifier.clip(LeashShapes.card).background(c.bgRaised).border(1.dp, c.hairline, LeashShapes.card)) {
+    val headerTint = c.textPrimary.copy(alpha = 0.045f)
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(LeashShapes.card).background(c.bgRaised).border(1.dp, c.hairline, LeashShapes.card)) {
+        val naturalTotal = baseWidths.fold(0.dp) { acc, w -> acc + w }
+        val widths = if (naturalTotal < maxWidth && naturalTotal > 0.dp) {
+            val scale = maxWidth / naturalTotal
+            baseWidths.map { it * scale }
+        } else baseWidths
+        val tableWidth = widths.fold(0.dp) { acc, w -> acc + w }
         Column(Modifier.horizontalScroll(rememberScrollState())) {
             (listOf(t.header) + t.rows).forEachIndexed { ri, row ->
-                Row {
+                Row(Modifier.background(if (ri == 0) headerTint else Color.Transparent)) {
                     for (col in 0 until n) {
                         val a = t.align.getOrElse(col) { 0 }
                         val align = when { a == 1 -> TextAlign.Center; a == 2 || numeric[col] -> TextAlign.End; else -> TextAlign.Start }
@@ -220,7 +244,7 @@ private fun MarkdownTable(t: Block.Table, onOpenFile: (String) -> Unit, color: C
                         )
                     }
                 }
-                if (ri < t.rows.size) Box(Modifier.width(widths.fold(0.dp) { acc, w -> acc + w }).height(with(androidx.compose.ui.platform.LocalDensity.current) { 1f.toDp() }).background(c.hairline))
+                if (ri < t.rows.size) Box(Modifier.width(tableWidth).height(with(androidx.compose.ui.platform.LocalDensity.current) { 1f.toDp() }).background(c.hairline))
             }
         }
     }

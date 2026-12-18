@@ -37,12 +37,13 @@ import dev.leash.personal.ui.design.LeashRadius
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.design.PressScale
+import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.tabular
 
 /**
- * A section header outside a grouped card (DESIGN.md §11): optional glyph + subheadline SemiBold in secondary ink,
+ * A section header outside a grouped card (DESIGN.md §11): optional glyph + subheadline SemiBold,
  * sentence case, with a trailing disclosure chevron (when [expanded] is given) or [trailing] content.
  */
 @Composable
@@ -51,6 +52,8 @@ fun SectionHeader(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     leading: (@Composable () -> Unit)? = null,
+    titleColor: Color = Leash.colors.textSecondary,
+    iconTint: Color = titleColor,
     expanded: Boolean? = null,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -66,8 +69,8 @@ fun SectionHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading?.invoke()
-        if (icon != null) Icon(icon, null, Modifier.size(18.dp), tint = c.textSecondary)
-        Text(title, style = Leash.type.subheadline.semibold(), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (icon != null) Icon(icon, null, Modifier.size(18.dp), tint = iconTint)
+        Text(title, style = Leash.type.subheadline.semibold(), color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         trailing?.invoke()
         if (expanded != null) Icon(LeashIcons.chevronDown, null, Modifier.size(18.dp).rotate(rot), tint = c.textSecondary)
     }
@@ -162,6 +165,7 @@ fun SessionRow(
     modifier: Modifier = Modifier,
     unread: Boolean = false,
     status: RowStatus = RowStatus.None,
+    agentId: String = "agy",
     last: Boolean = false,
     onClick: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
@@ -172,7 +176,7 @@ fun SessionRow(
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             UnreadDot(unread, Modifier.padding(top = 7.dp))
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, style = Leash.type.body, color = c.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(title, style = Leash.type.body.medium(), color = c.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.runtime.CompositionLocalProvider(
                         androidx.compose.material3.LocalTextStyle provides Leash.type.footnote,
@@ -185,7 +189,7 @@ fun SessionRow(
             Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
                 when (s) {
                     RowStatus.NeedsYou -> NeedsYouBadge()
-                    RowStatus.Running -> dev.leash.personal.ui.design.Spinner(size = 16.dp)
+                    RowStatus.Running -> RunningBadge(agentId)
                     RowStatus.Locked -> Icon(LeashIcons.locked, null, Modifier.size(14.dp), tint = c.textTertiary)
                     RowStatus.None -> Icon(LeashIcons.chevronRight, null, Modifier.size(18.dp), tint = c.textTertiary)
                 }

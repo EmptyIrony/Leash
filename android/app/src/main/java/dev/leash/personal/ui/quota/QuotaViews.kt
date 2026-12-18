@@ -48,6 +48,7 @@ import dev.leash.personal.core.Clock
 import dev.leash.personal.core.QuotaBucket
 import dev.leash.personal.core.QuotaFormat
 import dev.leash.personal.core.QuotaPool
+import dev.leash.personal.core.UsagePeriod
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -59,6 +60,7 @@ import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.tabular
 import dev.leash.personal.ui.design.components.RaisedCard
 import dev.leash.personal.ui.design.components.LeashSheet
+import dev.leash.personal.ui.design.components.SegmentedControl
 import kotlinx.coroutines.launch
 
 /** The ink of a quota number or ring: tinted when it is running low, quiet otherwise (ios quotaTint). */
@@ -78,15 +80,15 @@ fun quotaTint(fraction: Double?): Color {
 fun quotaRingTint(fraction: Double?): Color = if (QuotaFormat.isTight(fraction)) quotaTint(fraction) else Leash.colors.accent
 
 /**
- * Two concentric rings, outer = weekly, inner = 5-hour, for the most constrained pool (the list's top-right circle). [known]:
- * quota has been read at all, so an empty pool shows dashed rings rather than a full one.
+ * Two concentric rings, outer = weekly, inner = 5-hour, for the most constrained pool (the list's top-right circle).
+ * Matches iOS `QuotaRings`: quiet textSecondary when healthy, amber/red when tight.
  */
 @Composable
-fun QuotaRings(pool: QuotaPool?, known: Boolean, modifier: Modifier = Modifier, size: Dp = 24.dp) {
-    val tint = quotaRingTint(pool?.minFraction)
+fun QuotaRings(pool: QuotaPool?, known: Boolean, modifier: Modifier = Modifier, size: Dp = 22.dp) {
+    val tint = quotaTint(pool?.minFraction)
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         RingGauge((pool?.weekly?.fraction ?: if (known) pool?.minFraction else null)?.toFloat(), size = size, stroke = 2.5.dp, tint = tint)
-        RingGauge(pool?.fiveHour?.fraction?.toFloat(), size = size - 10.dp, stroke = 2.5.dp, tint = tint)
+        RingGauge(pool?.fiveHour?.fraction?.toFloat(), size = size - 9.dp, stroke = 2.5.dp, tint = tint)
     }
 }
 
@@ -96,8 +98,8 @@ fun quotaRingsDescription(pool: QuotaPool?): String =
     pool?.let { stringResource(R.string.quota_rings_desc, it.label, QuotaFormat.percent(it.minFraction ?: 0.0)) } ?: stringResource(R.string.quota_unknown)
 
 /**
- * Quota of every agent, pool by pool (ios QuotaSheet): a card per pool with a bar per window (5-hour, weekly) and when it
- * resets; refresh asks the bridge for fresh numbers (it reuses data younger than two minutes unless forced).
+ * Unified Quota & Usage sheet mirroring iOS `QuotaSheet`:
+ * Top segmented switcher between Quota (per-agent pools) and Usage (SQLite ledger, Runway forecast, and 3D Debrief card).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,15 +107,28 @@ fun QuotaSheet(model: AppModel, onDismiss: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
+    var tabIndex by remember { mutableStateOf(0) } // 0 = Quota, 1 = Usage
+    var usagePeriod by remember { mutableStateOf(UsagePeriod.Days7) }
+    var debriefPeriod by remember { mutableStateOf<UsagePeriod?>(null) }
     val ids = if (state.agents.isEmpty()) listOf("agy") else state.agents.map { it.id }
     val c = Leash.colors
     val refreshLabel = stringResource(R.string.quota_refresh)
     LeashSheet(
-        onDismiss = onDismiss, title = stringResource(R.string.quota_title), doneLabel = stringResource(R.string.done), onDone = onDismiss,
+        onDismiss = onDismiss,
+        title = stringResource(if (tabIndex == 0) R.string.quota_title else R.string.usage_title),
+        doneLabel = stringResource(R.string.done),
+        onDone = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         leadingAction = {
             Box(
-                Modifier.size(48.dp).pressable(!refreshing, onClickLabel = refreshLabel) { scope.launch { refreshing = true; model.refreshQuota(force = true); refreshing = false } },
+                Modifier.size(48.dp).pressable(!refreshing, onClickLabel = refreshLabel) {
+                    scope.launch {
+                        refreshing = true
+                        if (tabIndex == 0) model.refreshQuota(force = true)
+                        else model.refreshUsage(usagePeriod)
+                        refreshing = false
+                    }
+                },
                 contentAlignment = Alignment.Center,
             ) {
                 if (refreshing) Spinner(size = 18.dp) else Icon(LeashIcons.refresh, refreshLabel, Modifier.size(22.dp), tint = c.accentControl)
@@ -121,11 +136,33 @@ fun QuotaSheet(model: AppModel, onDismiss: () -> Unit) {
         },
     ) {
         Column(
-            Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+            Modifier
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            ids.forEach { id -> AgentQuota(id, ids.size > 1, state.agentLabel(id), state.quotas[id], state.quotaErrors[id]) }
+            SegmentedControl(
+                options = listOf(stringResource(R.string.quota_title), stringResource(R.string.usage_title)),
+                selected = tabIndex,
+                onSelect = { tabIndex = it },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (tabIndex == 0) {
+                ids.forEach { id -> AgentQuota(id, ids.size > 1, state.agentLabel(id), state.quotas[id], state.quotaErrors[id]) }
+            } else {
+                UsageContentView(
+                    model = model,
+                    period = usagePeriod,
+                    onPeriodChange = { usagePeriod = it },
+                    onOpenDebrief = { p -> debriefPeriod = p },
+                )
+            }
         }
+    }
+    debriefPeriod?.let { p ->
+        DailyReceiptSheet(model = model, initialPeriod = p, onDismiss = { debriefPeriod = null })
     }
 }
 

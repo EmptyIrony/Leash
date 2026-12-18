@@ -17,6 +17,14 @@ data class Settings(
     val keepAlive: Boolean = true,
     /** The notification permission was asked for (once, at the first turn). */
     val notificationsAsked: Boolean = false,
+    /** Feel & Ritual preferences synced with iOS Settings. */
+    val hapticsEnabled: Boolean = true,
+    val ignitionEnabled: Boolean = true,
+    /** On-device ML Kit translation for Gemini thoughts (English -> target language). */
+    val translateThoughts: Boolean = false,
+    val translateTargetLang: String = "",
+    /** Last selected agent in New Conversation. */
+    val lastNewAgent: String = "agy",
 )
 
 interface SettingsStore {

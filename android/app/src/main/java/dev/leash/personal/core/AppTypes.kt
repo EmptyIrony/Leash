@@ -1,0 +1,199 @@
+package dev.leash.personal.core
+
+import java.util.UUID
+import kotlinx.serialization.json.JsonElement
+
+data class AgentInfo(
+    val id: String,
+    val label: String,
+    val state: String,
+    val error: String? = null,
+    val home: String? = null,
+    val name: String? = null,
+    val imageInput: Boolean = false,
+    /** Supports mid-turn step-boundary steering ("Send next") without cancelling in-flight tools. */
+    val steering: Boolean = false,
+    /** Antigravity's "Turbo": the bridge approves every permission prompt. Claude Code has its own modes for that. */
+    val turbo: Boolean = false,
+    /** /btw side questions (Claude Code: a throwaway fork on its host). */
+    val btw: Boolean = false,
+    /** Global Orchestrator toggle (Antigravity only; null on agents without Orchestrator). */
+    val orchestrator: Boolean? = null,
+    /** Undo mode supported by this agent ("rewind" for in-place rewind, "fork" for per-turn branch, null if unsupported). */
+    val undo: String? = null,
+    /** Whether the agent supports ACP `session/fork` for branching a conversation. */
+    val fork: Boolean = false,
+) {
+    val canUndo: Boolean get() = undo != null
+    val isReady: Boolean get() = state == "ready"
+}
+
+data class SessionSummary(
+    val id: String,
+    val agent: String = "agy",
+    val cwd: String,
+    val title: String?,
+    val updatedAtMs: Long?,
+    val running: Boolean,
+    val pendingCount: Int,
+    /** open in another client right now ("cli", "claude-desktop", …); such sessions can't be opened here */
+    val lockedBy: String? = null,
+    /** how the bridge's last turn here ended, and when */
+    val lastStopReason: String? = null,
+    val turnEndedAtMs: Long? = null,
+    /**
+     * When it was last read on any device (the bridge's clock, as [turnEndedAtMs]), and whether it was marked unread by
+     * hand: the bridge keeps both (bridge/read), so the unread dot is the same on every Leash.
+     */
+    val seenAtMs: Long? = null,
+    val markedUnread: Boolean = false,
+) {
+    /** Null for a conversation with no title yet (the UI says "Conversation" and a piece of its id, see [shortId]). */
+    val displayTitle: String? get() = title?.takeIf { it.isNotEmpty() }
+    val shortId: String get() = id.take(8)
+    val folderName: String get() = cwd.trimEnd('/').substringAfterLast('/')
+}
+
+/** The subagent a request came from (the bridge files it under the root conversation). */
+data class SubagentRef(val sessionId: String, val title: String?, val agentType: String?) {
+    val label: String get() = listOfNotNull(title, agentType.takeIf { it != title }).joinToString(" · ")
+}
+
+data class PendingRequest(
+    val key: String,
+    val agentId: String = "agy",
+    val method: String,
+    val sessionId: String?,
+    val params: JsonElement,
+    val subagent: SubagentRef? = null,
+    val createdAtMs: Long? = null,
+) {
+    val isPermission: Boolean get() = method == "session/request_permission"
+    /** What the request is about; null when it says nothing (the UI says "Needs your input"). */
+    val toolTitle: String? get() = params["toolCall"]["title"].string ?: params["message"].string
+}
+
+data class BrowseResult(val path: String, val parent: String?, val isGit: Boolean, val dirs: List<String>, val files: List<String>)
+
+/** A conversation to bring on screen (a notification tap, a leash://session link): the root screen routes to it. */
+data class OpenRequest(val sessionId: String, val id: UUID = UUID.randomUUID())
+
+enum class Haptic { Light, Medium, Heavy, Soft, Selection, Success, Warning, Error }
+
+enum class RemoteOutcome { Done, BridgeUnreachable, AlreadyAnswered, Locked, ChangedElsewhere, Failed }
+
+/**
+ * Seams phase 3 fills in (notifications, the foreground service, the ongoing turn notification). Everything defaults to
+ * "nothing happens", which is what the demo and the unit tests want.
+ */
+interface AppHooks {
+    /** A request arrived while Leash is off screen: alert about it; true when it did (the bridge is then told, so Bark stays quiet). */
+    fun alertRequest(request: PendingRequest, agentLabel: String, conversation: String?): Boolean = false
+    fun requestArrived(request: PendingRequest, alerted: Boolean) {}
+    fun requestResolved(key: String) {}
+    /** A turn ended while Leash is off screen; true when it alerted. */
+    fun alertTurnEnd(sessionId: String, agent: String, agentLabel: String, conversation: String?, stopReason: String?, beganMs: Long?): Boolean = false
+    fun turnChanged(sessionId: String, running: Boolean, stopReason: String?, startedAtMs: Long?) {}
+    fun turnStarted(sessionId: String) {}
+    fun turnAborted(sessionId: String) {}
+    fun haptic(kind: Haptic) {}
+    /** After `ready`: these are the requests still waiting (answered ones left no `resolved` frame for this client). */
+    fun requestsReconciled(pendingKeys: Set<String>) {}
+    /** The conversation was seen (on screen, or marked read): its "finished" notification can go. */
+    fun conversationSeen(sessionId: String) {}
+    /** A different bridge (or none): everything shown for the old one goes. */
+    fun reset() {}
+    /** Asked once, at the first turn you start; true when it was dealt with (asked, or not needed). */
+    fun askNotificationPermission(): Boolean = false
+}
+
+/** Everything the screens read. Nested chat state lives in [ChatStore] (one per conversation). */
+data class AppState(
+    val settingsLoaded: Boolean = false,
+    val host: String = "",
+    val port: Int = LeashLink.DEFAULT_PORT,
+    val token: String = "",
+    val bridgeName: String = "",
+    val useDemo: Boolean = false,
+    val connection: LinkState = LinkState.Idle,
+    val agentState: String = "unknown",
+    val agentError: String? = null,
+    val agentName: String? = null,
+    val bridgeHome: String? = null,
+    val bridgeHostname: String? = null,
+    val bridgePlatform: String? = null,
+    /** True when an attended desktop client (Mac) is currently watching the bridge, so phone alerts stay quiet. */
+    val deskAttended: Boolean = false,
+    val imageInput: Boolean = false,
+    val sessions: List<SessionSummary> = emptyList(),
+    val sessionsLoading: Boolean = false,
+    val sessionsError: Problem? = null,
+    val pending: Map<String, PendingRequest> = emptyMap(),
+    val running: Set<String> = emptySet(),
+    val lastAttention: PendingRequest? = null,
+    val agents: List<AgentInfo> = emptyList(),
+    val quotas: Map<String, QuotaInfo> = emptyMap(),
+    val quotaErrors: Map<String, Problem> = emptyMap(),
+    val usageSupported: Boolean = false,
+    val usageReports: Map<UsagePeriod, UsageReport> = emptyMap(),
+    val usageLoading: Boolean = false,
+    val usageError: Problem? = null,
+    val usageVersion: Int = 0,
+    val quotaBudgetDrafts: Map<String, QuotaBudgetAdjustment> = emptyMap(),
+    /** a conversation the root screen should show (consumed there) */
+    val openRequest: OpenRequest? = null,
+    val drafts: Map<String, String> = emptyMap(),
+    val turboConfirmed: Boolean = false,
+    val bypassConfirmed: Boolean = false,
+    /** keep the connection alive in the background (foreground service with an ongoing notification) while a turn works */
+    val keepAlive: Boolean = true,
+    /** the notification permission was asked for (once, at the first turn) */
+    val notificationsAsked: Boolean = false,
+    val hapticsEnabled: Boolean = true,
+    val ignitionEnabled: Boolean = true,
+    val translateThoughts: Boolean = false,
+    val translateTargetLang: String = "",
+    val lastNewAgent: String = "agy",
+    /** cold-start built-in Tailscale loading gate has finished (connected, skipped, or not needed) */
+    val tailnetGateDismissed: Boolean = false,
+) {
+    val isConfigured: Boolean get() = useDemo || (host.isNotEmpty() && token.isNotEmpty())
+    val isConnected: Boolean get() = connection == LinkState.Connected
+    val alertsHere: Boolean get() = !deskAttended
+    /** something still goes on at the bridge (a turn, with its subagents, or a request): what leaving the app stays connected for */
+    val hasWork: Boolean get() = running.isNotEmpty() || pending.isNotEmpty()
+    /** at least one agent can take work */
+    val agentReady: Boolean get() = isConnected && (if (agents.isEmpty()) agentState == "ready" else agents.any { it.isReady })
+    fun agent(id: String): AgentInfo? = agents.firstOrNull { it.id == id }
+    fun isReady(agentId: String): Boolean = isConnected && (agent(agentId)?.isReady ?: (agentId == "agy" && agentState == "ready"))
+    fun steers(agentId: String) = agent(agentId)?.steering ?: false
+    fun hasTurbo(agentId: String) = agent(agentId)?.turbo ?: false
+    fun supportsOrchestrator(agentId: String) = agent(agentId)?.orchestrator != null
+    fun orchestratorEnabled(agentId: String) = agent(agentId)?.orchestrator ?: true
+    fun asksSideQuestions(agentId: String) = agent(agentId)?.btw ?: false
+    fun canUndo(agentId: String) = agent(agentId)?.canUndo ?: false
+    fun canFork(agentId: String) = agent(agentId)?.fork ?: false
+    fun agentLabel(id: String): String = agent(id)?.label ?: when (id) {
+        "claude" -> "Claude Code"
+        "codex" -> "Codex"
+        else -> "Antigravity"
+    }
+    /** legacy single-agent accessors (Antigravity) */
+    val quota: QuotaInfo? get() = quotas["agy"] ?: quotas.values.firstOrNull()
+    val quotaError: Problem? get() = quotaErrors["agy"]
+    /** The tightest quota pool across all agents (for the list's rings). */
+    val tightestPool: QuotaPool? get() = quotas.values.mapNotNull { it.mostConstrained }.minByOrNull { it.minFraction ?: 1.0 }
+    fun pendingFor(sessionId: String): List<PendingRequest> = pending.values.filter { it.sessionId == sessionId }.sortedBy { it.key }
+    fun home(agent: String): String? = agent(agent)?.home ?: bridgeHome
+    fun shortPath(p: String, agent: String = "agy"): String {
+        val h = home(agent)
+        return if (h != null && p.startsWith(h)) "~" + p.substring(h.length) else p
+    }
+    fun recentFolders(agent: String): List<String> {
+        val seen = mutableSetOf<String>()
+        val out = mutableListOf<String>()
+        for (s in sessions) if (s.agent == agent && s.cwd.isNotEmpty() && seen.add(s.cwd)) out += s.cwd
+        return out.take(12)
+    }
+    fun conversationTitle(sid: String?): String? = if (sid == null) null else sessions.firstOrNull { it.id == sid }?.displayTitle
+}

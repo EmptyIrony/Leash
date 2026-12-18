@@ -16,6 +16,7 @@ class AndroidHooks(private val app: LeashApplication) : AppHooks {
 
     /** Core haptics: the agent's own events (needs you, a failure) vibrate as events, the rest are touch feedback (DESIGN.md §9). */
     override fun haptic(kind: Haptic) {
+        if (!app.model.state.value.hapticsEnabled) return
         val v = view ?: return
         when (kind) {
             Haptic.Warning, Haptic.Error -> LeashHaptics.event(v, kind)

@@ -25,9 +25,15 @@ object LeashPalette {
     val textPrimary = PaletteColor(light = 0x0B0D14, dark = 0xF2F3F8)
     val textSecondary = PaletteColor(light = 0x5A6072, dark = 0x9AA0B4)
     val textTertiary = PaletteColor(light = 0x8F95A6, dark = 0x646A7E)
+    /** Warm muted ink for agent thoughts/reasoning, distinct from primary prose. */
+    val thoughtInk = PaletteColor(light = 0x6D583B, dark = 0xBFA98A)
 
     // Theme and functional colours
     val accent = PaletteColor(light = 0x4B50E6, dark = 0x8088FF)
+    /** Agent identity tints shared across filter chips, running badges, charts, and race lanes. */
+    val agentClaude = PaletteColor(light = 0xC85A32, dark = 0xDF7D57)
+    val agentCodex = PaletteColor(light = 0x158062, dark = 0x31BF97)
+    val agentAgy = PaletteColor(light = 0x4B50E6, dark = 0x7594FD)
     /** An agent at work. */
     val running = PaletteColor(light = 0x0A9CB8, dark = 0x4FD8EE)
     /** Waiting for you: approvals, questions. */
@@ -36,7 +42,7 @@ object LeashPalette {
     val danger = PaletteColor(light = 0xD43A3A, dark = 0xFF6B6B)
     val turbo = PaletteColor(light = 0xC0267E, dark = 0xFF5CA8)
     val codeInk = PaletteColor(light = 0x3D41A8, dark = 0xB9BDFF)
-    val codeBg = PaletteColor(light = 0x4B50E6, dark = 0x8088FF, lightAlpha = 0.07f, darkAlpha = 0.12f)
+    val codeBg = PaletteColor(light = 0x4B5080, dark = 0x949AB8, lightAlpha = 0.06f, darkAlpha = 0.10f)
     /** "!" shell mode (composer, command bubbles). */
     val shell = PaletteColor(light = 0x0F7B6C, dark = 0x5EE6C8)
 }

@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.invisibleToUser
@@ -36,6 +38,7 @@ import dev.leash.personal.ui.chat.ChatScreen
 import dev.leash.personal.ui.chat.SubagentScreen
 import dev.leash.personal.ui.files.ProjectFolderScreen
 import dev.leash.personal.ui.list.FolderSessionsScreen
+import dev.leash.personal.ui.list.ParallelRaceScreen
 import dev.leash.personal.ui.list.SessionListScreen
 import dev.leash.personal.ui.newsession.FolderBrowserScreen
 import dev.leash.personal.ui.newsession.NewSessionController
@@ -45,6 +48,7 @@ import dev.leash.personal.ui.settings.SettingsScreen
 import dev.leash.personal.ui.design.LocalReduceMotion
 import dev.leash.personal.ui.design.MotionCurve
 import dev.leash.personal.ui.design.SpaceBackground
+import dev.leash.personal.ui.design.ToastOverlay
 
 private fun NavBackStackEntry.arg(name: String): String = arguments?.getString(name).orEmpty()
 private fun enc(s: String) = Uri.encode(s)
@@ -63,6 +67,20 @@ fun LeashRoot(model: AppModel) {
     val gateActive = ready && model.tailnet != null && !state.tailnetGateDismissed &&
         tailnetState?.enabled == true && state.isConfigured && !state.useDemo
     val showGate = gateActive && !onSettingsFlow
+
+    // Cold-boot Orbit Ignition overlay (runs once when configured & no Tailnet gate or deep-link)
+    var bootGateWasShown by remember { mutableStateOf(false) }
+    LaunchedEffect(showGate) { if (showGate) bootGateWasShown = true }
+    var ignitionChecked by remember { mutableStateOf(false) }
+    var showIgnition by remember { mutableStateOf(false) }
+    LaunchedEffect(ready, showGate, state.isConfigured, state.ignitionEnabled, state.openRequest) {
+        if (!ignitionChecked && ready) {
+            ignitionChecked = true
+            if (state.isConfigured && !showGate && !bootGateWasShown && state.openRequest == null && state.ignitionEnabled) {
+                showIgnition = true
+            }
+        }
+    }
 
     // a notification tap or a leash://session link: show that conversation with the list under it, so Back always leads to the list
     val request = state.openRequest
@@ -112,6 +130,14 @@ fun LeashRoot(model: AppModel) {
                     onOpenFolder = { agent, folder -> nav.navigate("folder/" + enc(agent) + "/" + enc(folder)) },
                     onNew = { nav.navigate("new") },
                     onSettings = { nav.navigate("settings") },
+                    onParallelRace = { nav.navigate("race") },
+                )
+            }
+            composable("race") {
+                ParallelRaceScreen(
+                    model = model,
+                    onClose = { nav.popBackStack() },
+                    onAdoptChat = { id -> nav.openChat(id) },
                 )
             }
             composable("folder/{agent}/{cwd}") { e ->
@@ -144,10 +170,25 @@ fun LeashRoot(model: AppModel) {
                 ProjectFolderScreen(model, agent, e.arg("path"), onBack = { nav.popBackStack() }, onOpenFolder = { nav.navigate("project/" + enc(agent) + "/" + enc(it)) })
             }
             composable("settings") {
-                SettingsScreen(model, onBack = { nav.popBackStack() }, onScan = { nav.navigate("scan") })
+                SettingsScreen(
+                    model,
+                    onBack = { nav.popBackStack() },
+                    onScan = { nav.navigate("scan") },
+                    onReplayIgnition = {
+                        nav.popBackStack()
+                        showIgnition = true
+                    },
+                )
             }
             composable("scan") {
-                ScannerScreen(onResult = { info -> model.pair(info); nav.popBackStack("list", inclusive = false) }, onBack = { nav.popBackStack() })
+                ScannerScreen(
+                    onResult = { info ->
+                        model.hooks.haptic(dev.leash.personal.core.Haptic.Success)
+                        model.pair(info)
+                        nav.popBackStack("list", inclusive = false)
+                    },
+                    onBack = { nav.popBackStack() },
+                )
             }
         }
         AnimatedVisibility(
@@ -163,6 +204,13 @@ fun LeashRoot(model: AppModel) {
                 onConnectedDone = { model.dismissTailnetGate() },
             )
         }
+        if (showIgnition) {
+            IgnitionOverlay(
+                agents = state.agents,
+                onComplete = { showIgnition = false },
+            )
+        }
+        ToastOverlay()
     }
 }
 

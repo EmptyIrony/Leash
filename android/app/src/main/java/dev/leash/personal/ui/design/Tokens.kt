@@ -36,10 +36,14 @@ data class LeashDesignColors(
     val textPrimary: Color,
     val textSecondary: Color,
     val textTertiary: Color,
+    val thoughtInk: Color,
     // meaning
     val accent: Color,
     /** iOS's AccentColor asset: the tint of system-style controls (prominent buttons, switch, toolbar glyphs). */
     val accentControl: Color,
+    val agentClaude: Color,
+    val agentCodex: Color,
+    val agentAgy: Color,
     val running: Color,
     val attention: Color,
     val success: Color,
@@ -103,8 +107,12 @@ data class LeashDesignColors(
                 textPrimary = ink,
                 textSecondary = p.textSecondary.color(dark),
                 textTertiary = if (highContrast) p.textSecondary.color(dark) else p.textTertiary.color(dark),
+                thoughtInk = p.thoughtInk.color(dark),
                 accent = accent,
                 accentControl = if (dark) Color(0xFF8A94FF) else Color(0xFF5E6DFC),
+                agentClaude = p.agentClaude.color(dark),
+                agentCodex = p.agentCodex.color(dark),
+                agentAgy = p.agentAgy.color(dark),
                 running = p.running.color(dark),
                 attention = attention,
                 success = success,
@@ -145,6 +153,14 @@ data class LeashDesignColors(
 
     /** An opaque version of a translucent role over the page (for Material slots that need opaque colours). */
     fun opaque(c: Color): Color = c.compositeOver(bgBase)
+
+    /** Semantic agent identity tint matching iOS `Theme.agentTint(for:)`. */
+    fun agentTint(agentId: String): Color = when (agentId.lowercase()) {
+        "claude" -> agentClaude
+        "codex" -> agentCodex
+        "agy" -> agentAgy
+        else -> accent
+    }
 }
 
 /** The type scale (DESIGN.md §3): iOS Dynamic Type "Large", one step tighter for body sizes, all in sp. */

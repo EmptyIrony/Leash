@@ -63,7 +63,12 @@ internal fun hasCamera(context: Context) = context.packageManager.hasSystemFeatu
 
 /** Pairing (QR, paste, manual), the bridge's status and reconnect (ios SettingsView; the Lock Screen and Watch sections have no Android counterpart yet). */
 @Composable
-fun SettingsScreen(model: AppModel, onBack: () -> Unit, onScan: () -> Unit) {
+fun SettingsScreen(
+    model: AppModel,
+    onBack: () -> Unit,
+    onScan: () -> Unit,
+    onReplayIgnition: (() -> Unit)? = null,
+) {
     val state by model.state.collectAsStateWithLifecycle()
     val c = Leash.colors
     val context = LocalContext.current
@@ -194,6 +199,26 @@ fun SettingsScreen(model: AppModel, onBack: () -> Unit, onScan: () -> Unit) {
         }
 
         NotificationsSection(model, state.keepAlive)
+
+        // Feel & Ritual section mirroring iOS SettingsView
+        SectionGap()
+        SectionHeader(stringResource(R.string.feel_ritual_section))
+        GroupCard {
+            ToggleRow(stringResource(R.string.feel_haptics), state.hapticsEnabled, { model.setHapticsEnabled(it) })
+            ToggleRow(stringResource(R.string.feel_ignition), state.ignitionEnabled, { model.setIgnitionEnabled(it) }, last = onReplayIgnition == null)
+            if (onReplayIgnition != null) {
+                ValueRow(
+                    stringResource(R.string.feel_replay_ignition),
+                    icon = LeashIcons.replay,
+                    labelColor = c.accent,
+                    last = true,
+                    onClick = onReplayIgnition,
+                )
+            }
+        }
+        SectionFooter(stringResource(R.string.feel_ritual_footer))
+
+        ThoughtTranslationSettingsSection(model)
 
         if (model.demoAvailable) {
             SectionGap()

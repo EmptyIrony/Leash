@@ -43,7 +43,14 @@ import kotlinx.coroutines.launch
  * loupe, since text inside a transcript row can't be selected across blocks). [markdown] messages offer their plain text.
  */
 @Composable
-fun MessageMenu(text: String, markdown: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun MessageMenu(
+    text: String,
+    markdown: Boolean,
+    modifier: Modifier = Modifier,
+    onUndo: (() -> Unit)? = null,
+    onFork: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     var offset by remember { mutableStateOf(DpOffset.Zero) }
@@ -63,9 +70,26 @@ fun MessageMenu(text: String, markdown: Boolean, modifier: Modifier = Modifier, 
         },
     ) {
         content()
+        val copiedLabel = stringResource(R.string.copied)
         LeashMenu(menu, { menu = false }, offset = offset) {
-            LeashMenuItem(stringResource(R.string.copy), { menu = false; scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("message", text))) } }, icon = LeashIcons.copy)
+            LeashMenuItem(
+                stringResource(R.string.copy),
+                {
+                    menu = false
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("message", text)))
+                        dev.leash.personal.ui.design.ToastCenter.show(copiedLabel)
+                    }
+                },
+                icon = LeashIcons.copy,
+            )
             LeashMenuItem(stringResource(R.string.select_text), { menu = false; selecting = true }, icon = LeashIcons.selectText)
+            if (onFork != null) {
+                LeashMenuItem(stringResource(R.string.fork_from_here), { menu = false; onFork() }, icon = LeashIcons.subagent)
+            }
+            if (onUndo != null) {
+                LeashMenuItem(stringResource(R.string.undo_to_this_point), { menu = false; onUndo() }, icon = LeashIcons.undo)
+            }
         }
     }
     if (selecting) SelectTextSheet(if (markdown) MarkdownPlain.text(text) else text) { selecting = false }

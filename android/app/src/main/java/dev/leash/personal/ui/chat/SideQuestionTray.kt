@@ -52,7 +52,8 @@ import dev.leash.personal.core.SideQuestion
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.PressScale
-import dev.leash.personal.ui.design.Spinner
+import dev.leash.personal.ui.design.RoseWaitView
+import dev.leash.personal.ui.design.ToastCenter
 import dev.leash.personal.ui.design.components.ButtonSize
 import dev.leash.personal.ui.design.components.ButtonStyle
 import dev.leash.personal.ui.design.components.LeashButton
@@ -106,7 +107,19 @@ fun SideQuestionTray(item: SideQuestion, index: Int, total: Int, collapsed: Bool
                         Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).onSizeChanged { naturalPx = it.height }) { MarkdownView(item.answer, open) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LeashButton(stringResource(R.string.copy), { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("answer", item.answer))) } }, style = ButtonStyle.Tinted, size = ButtonSize.Small, icon = LeashIcons.copy)
+                        val copiedLabel = stringResource(R.string.copied)
+                        LeashButton(
+                            stringResource(R.string.copy),
+                            {
+                                scope.launch {
+                                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("answer", item.answer)))
+                                    ToastCenter.show(copiedLabel)
+                                }
+                            },
+                            style = ButtonStyle.Tinted,
+                            size = ButtonSize.Small,
+                            icon = LeashIcons.copy,
+                        )
                         if (overflows) LeashButton(stringResource(R.string.sq_show_all), { showFull = true }, style = ButtonStyle.Tinted, size = ButtonSize.Small, icon = LeashIcons.fullscreen)
                     }
                 }
@@ -114,9 +127,8 @@ fun SideQuestionTray(item: SideQuestion, index: Int, total: Int, collapsed: Bool
                     Icon(LeashIcons.failed, null, Modifier.size(18.dp), tint = c.danger)
                     Text(res().problemText(item.error), style = Leash.type.callout, color = c.danger)
                 }
-                else -> Row(Modifier.heightIn(min = 32.dp).padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Spinner(size = 16.dp)
-                    Text(stringResource(R.string.sq_answering), style = Leash.type.callout, color = c.textSecondary)
+                else -> Row(Modifier.heightIn(min = 32.dp).padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RoseWaitView(label = stringResource(R.string.thinking_plain), graceMs = 0L)
                 }
             }
         }
@@ -138,7 +150,19 @@ private fun SideAnswerSheet(item: SideQuestion, open: (String) -> Unit, dismiss:
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(item.question, style = Leash.type.headline, color = c.textSecondary)
             MarkdownView(item.answer.orEmpty(), open)
-            LeashButton(stringResource(R.string.copy), { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("answer", item.answer.orEmpty()))) } }, style = ButtonStyle.Tinted, size = ButtonSize.Small, icon = LeashIcons.copy)
+            val copiedLabel = stringResource(R.string.copied)
+            LeashButton(
+                stringResource(R.string.copy),
+                {
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("answer", item.answer.orEmpty())))
+                        ToastCenter.show(copiedLabel)
+                    }
+                },
+                style = ButtonStyle.Tinted,
+                size = ButtonSize.Small,
+                icon = LeashIcons.copy,
+            )
         }
     }
 }

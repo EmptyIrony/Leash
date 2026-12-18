@@ -51,6 +51,26 @@ object LeashHaptics {
         view.performHapticFeedback(toggleConstant(on))
     }
 
+    /** Graded single-pulse impact (e.g., ascending ignition cascade), falling back to a light touch tick. */
+    fun impact(view: View, intensity: Float) {
+        val ctx = view.context
+        val vibrator = vibrator(ctx)
+        if (vibrator != null && vibrator.hasVibrator() && vibrator.hasAmplitudeControl() &&
+            ctx.checkSelfPermission(Manifest.permission.VIBRATE) == PackageManager.PERMISSION_GRANTED
+        ) {
+            val amp = (intensity.coerceIn(0.15f, 1f) * 220f).toInt().coerceIn(24, 255)
+            val effect = VibrationEffect.createOneShot(14L, amp)
+            if (Build.VERSION.SDK_INT >= 33) {
+                vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(effect)
+            }
+            return
+        }
+        touch(view, if (intensity >= 0.75f) Haptic.Medium else Haptic.Light)
+    }
+
     /** Warning: two pulses, strong then soft. */
     private val warningTimings = longArrayOf(0, 20, 110, 30)
     private val warningAmplitudes = intArrayOf(0, 255, 0, 140)
@@ -97,6 +117,7 @@ class HapticsPlayer internal constructor(private val view: View, private val ena
     /** The user just did something. */
     fun touch(h: Haptic) { if (enabled) LeashHaptics.touch(view, h) }
     fun toggle(on: Boolean) { if (enabled) LeashHaptics.toggle(view, on) }
+    fun impact(intensity: Float) { if (enabled) LeashHaptics.impact(view, intensity) }
     /** The agent just did something (needs you, long task finished, async failure). */
     fun event(h: Haptic) { if (enabled) LeashHaptics.event(view, h) }
 }

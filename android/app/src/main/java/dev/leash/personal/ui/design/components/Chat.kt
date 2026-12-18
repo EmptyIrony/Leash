@@ -7,36 +7,26 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -206,7 +196,6 @@ fun ActivityHeader(
                                 s,
                                 style = Leash.type.footnote,
                                 color = c.textSecondary,
-                                // a summary of three clauses is longer than one line in some languages
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -253,20 +242,26 @@ fun StepRow(
 ) {
     val c = Leash.colors
     val style = when (kind) {
-        StepKind.Thought -> Leash.type.footnote.italic().copy(color = c.textSecondary)
+        StepKind.Thought -> Leash.type.footnote.italic().copy(color = c.thoughtInk)
         StepKind.Note -> Leash.type.footnote.copy(color = c.textSecondary)
         StepKind.Command, StepKind.Edit -> Leash.type.mono.copy(color = c.textPrimary)
         StepKind.Other -> Leash.type.footnote.copy(color = c.textPrimary)
     }
+    val multiline = open || kind == StepKind.Thought || kind == StepKind.Note
     Column(modifier.padding(start = 6.dp)) {
         Row(
-            Modifier.fillMaxWidth().pressable(scale = if (open) PressScale.Text else PressScale.Row, onClick = onClick).heightIn(min = 32.dp),
+            Modifier.fillMaxWidth().pressable(scale = if (multiline) PressScale.Text else PressScale.Row, onClick = onClick).heightIn(min = 32.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = if (kind == StepKind.Thought || kind == StepKind.Note) Alignment.Top else Alignment.CenterVertically,
         ) {
-            Icon(icon, null, Modifier.size(16.dp), tint = c.textTertiary)
-            if (annotatedTitle != null) Text(annotatedTitle, style = style, maxLines = if (open) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
-            else Text(title, style = style, maxLines = if (open) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+            Icon(
+                icon,
+                null,
+                Modifier.padding(top = if (kind == StepKind.Thought || kind == StepKind.Note) 2.dp else 0.dp).size(16.dp),
+                tint = if (kind == StepKind.Thought) c.thoughtInk.copy(alpha = 0.72f) else c.textTertiary,
+            )
+            if (annotatedTitle != null) Text(annotatedTitle, style = style, maxLines = if (multiline) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+            else Text(title, style = style, maxLines = if (multiline) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (adds != null) Text("+$adds", style = Leash.type.monoSmall, color = c.success)
                 if (dels != null) Text("−$dels", style = Leash.type.monoSmall, color = c.danger)
@@ -276,7 +271,6 @@ fun StepRow(
             }
         }
         if (open && detail != null) {
-            // 8 dp clear of the row: its touch target is extended to 48 dp and would take taps on the detail's first line
             Column(Modifier.padding(start = 24.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = detail)
         }
     }
@@ -299,88 +293,6 @@ fun StepRail(modifier: Modifier = Modifier, content: @Composable ColumnScope.() 
         verticalArrangement = Arrangement.spacedBy(2.dp),
         content = content,
     )
-}
-
-/** A line in a [DiffBlock]. */
-sealed interface DiffLineModel {
-    data class Same(val text: String) : DiffLineModel
-    data class Add(val text: String) : DiffLineModel
-    data class Del(val text: String) : DiffLineModel
-    data class Gap(val label: String) : DiffLineModel
-}
-
-/**
- * A compact diff: sunken inset box with a hairline; header strip (path, head-truncated, and +a −d), lines in monoSmall
- * on add/del tints with a sign column, gap labels, and an optional plain toggle at the bottom.
- */
-@Composable
-fun DiffBlock(
-    path: String,
-    adds: Int,
-    dels: Int,
-    lines: List<DiffLineModel>,
-    modifier: Modifier = Modifier,
-    toggleLabel: String? = null,
-    onToggle: () -> Unit = {},
-    onPath: () -> Unit = {},
-) {
-    val c = Leash.colors
-    Column(modifier.fillMaxWidth().clip(LeashShapes.inset).background(c.bgSunken).border(1.dp, c.hairline, LeashShapes.inset)) {
-        Row(Modifier.fillMaxWidth().background(c.hairline).padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                path, style = Leash.type.monoSmall.copy(fontSize = Leash.type.caption.fontSize), color = c.textPrimary,
-                maxLines = 1, overflow = TextOverflow.StartEllipsis,
-                modifier = Modifier.weight(1f).pressable(scale = PressScale.Text, onClick = onPath),
-            )
-            Text("+$adds", style = Leash.type.monoSmall.copy(fontSize = Leash.type.caption.fontSize), color = c.success)
-            Text("−$dels", style = Leash.type.monoSmall.copy(fontSize = Leash.type.caption.fontSize), color = c.danger)
-        }
-        // every line as wide as the widest (or the box), so the add/del tints run edge to edge while it scrolls sideways
-        androidx.compose.foundation.layout.BoxWithConstraints {
-          val boxWidth = maxWidth
-          Column(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp).widthIn(min = boxWidth).width(IntrinsicSize.Max)) {
-            lines.forEach { l ->
-                when (l) {
-                    is DiffLineModel.Gap -> Text(l.label, style = Leash.type.caption2, color = c.textTertiary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
-                    else -> {
-                        val (sign, text, bg) = when (l) {
-                            is DiffLineModel.Add -> Triple("+", l.text, c.diffAddBg)
-                            is DiffLineModel.Del -> Triple("−", l.text, c.diffDelBg)
-                            is DiffLineModel.Same -> Triple(" ", l.text, Color.Transparent)
-                            else -> Triple("", "", Color.Transparent)
-                        }
-                        Text(
-                            "$sign $text", style = Leash.type.monoSmall, color = c.textPrimary, softWrap = false,
-                            modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 8.dp, vertical = 1.dp),
-                        )
-                    }
-                }
-            }
-          }
-        }
-        if (toggleLabel != null) {
-            Text(toggleLabel, style = Leash.type.caption, color = c.accent, modifier = Modifier.pressable(scale = PressScale.Text, onClick = onToggle).padding(8.dp))
-        }
-    }
-}
-
-/** A fenced code block: sunken inset box, language + copy header, mono 13 that scrolls sideways and never wraps. */
-@Composable
-fun CodeBlock(code: String, modifier: Modifier = Modifier, language: String? = null, copyLabel: String = "Copy", onCopy: () -> Unit = {}) {
-    val c = Leash.colors
-    Column(modifier.fillMaxWidth().clip(LeashShapes.inset).background(c.bgSunken).border(1.dp, c.hairline, LeashShapes.inset)) {
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(language ?: "code", style = Leash.type.caption2, color = c.textTertiary, modifier = Modifier.weight(1f))
-            Box(
-                Modifier.size(40.dp).pressable(onClickLabel = copyLabel, onClick = onCopy),
-                contentAlignment = Alignment.Center,
-            ) { Icon(LeashIcons.copy, copyLabel, Modifier.size(15.dp), tint = c.textTertiary) }
-        }
-        Text(
-            code, style = Leash.type.mono.copy(lineHeight = Leash.type.mono.lineHeight), color = c.textPrimary, softWrap = false,
-            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
-        )
-    }
 }
 
 /** A raised card (plan, table, quota, notices): raised fill, card radius, 1 dp hairline, 14 dp padding. */

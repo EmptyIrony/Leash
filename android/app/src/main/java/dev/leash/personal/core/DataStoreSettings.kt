@@ -25,6 +25,11 @@ class DataStoreSettings(private val context: Context) : SettingsStore {
         val bypassConfirmed = booleanPreferencesKey("bypassConfirmed")
         val keepAlive = booleanPreferencesKey("keepAlive")
         val notificationsAsked = booleanPreferencesKey("notificationsAsked")
+        val hapticsEnabled = booleanPreferencesKey("hapticsEnabled")
+        val ignitionEnabled = booleanPreferencesKey("ignitionEnabled")
+        val translateThoughts = booleanPreferencesKey("translateThoughts")
+        val translateTargetLang = stringPreferencesKey("translateTargetLang")
+        val lastNewAgent = stringPreferencesKey("lastNewAgent")
     }
 
     override suspend fun load(): Settings {
@@ -40,6 +45,11 @@ class DataStoreSettings(private val context: Context) : SettingsStore {
             bypassConfirmed = p[K.bypassConfirmed] ?: false,
             keepAlive = p[K.keepAlive] ?: true,
             notificationsAsked = p[K.notificationsAsked] ?: false,
+            hapticsEnabled = p[K.hapticsEnabled] ?: true,
+            ignitionEnabled = p[K.ignitionEnabled] ?: true,
+            translateThoughts = p[K.translateThoughts] ?: false,
+            translateTargetLang = p[K.translateTargetLang] ?: "",
+            lastNewAgent = p[K.lastNewAgent] ?: "agy",
         )
     }
 
@@ -55,6 +65,11 @@ class DataStoreSettings(private val context: Context) : SettingsStore {
             p[K.bypassConfirmed] = settings.bypassConfirmed
             p[K.keepAlive] = settings.keepAlive
             p[K.notificationsAsked] = settings.notificationsAsked
+            p[K.hapticsEnabled] = settings.hapticsEnabled
+            p[K.ignitionEnabled] = settings.ignitionEnabled
+            p[K.translateThoughts] = settings.translateThoughts
+            p[K.translateTargetLang] = settings.translateTargetLang
+            p[K.lastNewAgent] = settings.lastNewAgent
         }
     }
 

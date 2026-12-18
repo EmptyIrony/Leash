@@ -56,7 +56,7 @@
     <string name="pair_section">Pair</string>
     <string name="scan_qr">Scan pairing QR code</string>
     <string name="paste_link">Paste pairing link</string>
-    <string name="pair_hint">On the computer running the bridge, run  node ~/workspace/Leash/bridge/src/index.mjs pair</string>
+    <string name="pair_hint">On the computer running the bridge, run  leash-bridge pair</string>
     <string name="clipboard_no_link">The clipboard has no leash://pair link</string>
     <string name="bridge_section">Bridge</string>
     <string name="address">Address</string>
@@ -444,4 +444,200 @@
     <string name="orchestrator_on_desc">Plan &amp; execute mode</string>
     <string name="orchestrator_off_desc">Single model · adjustable effort</string>
     <string name="orchestrator_fixed_effort">Effort is fixed in Orchestrator mode</string>
+    <!-- undo to this point -->
+    <string name="undo_to_this_point">Undo to this point</string>
+    <string name="undo_prompt_restore_label">Message to restore to composer</string>
+    <string name="undo_checking_files">Checking workspace changes…</string>
+    <string name="undo_mode_rewind_title">Rewind conversation in place</string>
+    <string name="undo_mode_new_title">Start a fresh conversation</string>
+    <string name="undo_mode_fork_title">Branch into a new conversation</string>
+    <string name="undo_mode_rewind_desc">Removes this message and %1$d following turn(s) from the conversation, and places the prompt back in your composer.</string>
+    <string name="undo_mode_new_desc">Starts a fresh session with the same workspace and settings, keeping the original conversation intact, and places the prompt in your composer.</string>
+    <string name="undo_mode_fork_desc">Creates a new branched conversation before this message, keeping the original conversation intact, and places the prompt back in your composer.</string>
+    <string name="undo_files_changed_count">%1$d workspace file(s) changed since this point</string>
+    <string name="undo_files_more">…and %1$d more</string>
+    <string name="undo_head_changed_note">Git HEAD changed after this point. Reverting files restores the working tree without rewriting Git commits.</string>
+    <string name="undo_no_file_changes">No workspace file changes since this point.</string>
+    <string name="undo_files_not_git">Workspace is not a Git repository — only conversation history can be undone.</string>
+    <string name="undo_files_missing_tree">File snapshot is no longer available — only conversation history can be undone.</string>
+    <string name="undo_files_no_checkpoint">No file snapshot recorded for this turn — only conversation history can be undone.</string>
+    <string name="undo_conversation_and_files">Undo conversation &amp; revert %1$d file(s)</string>
+    <string name="undo_conversation_only">Undo conversation only</string>
+    <string name="undo_unsupported_busy">Wait for the current turn to finish before undoing.</string>
+    <string name="undo_unsupported_not_found">Could not locate this message in the bridge’s session history.</string>
+    <string name="undo_unsupported_agent">This agent does not support undoing to this message.</string>
+    <string name="undo_toast_rewound_files">Rewound &amp; reverted %1$d file(s)</string>
+    <string name="undo_toast_branched_files">Branched &amp; reverted %1$d file(s)</string>
+    <string name="undo_toast_rewound">Rewound to this point</string>
+    <string name="undo_toast_branched">Branched before message</string>
+    <string name="fork_conversation">Fork conversation</string>
+    <string name="fork_from_here">Fork from here</string>
+    <string name="forked_conversation">Forked conversation</string>
+
+    <!-- iOS parity: common, toasts, live timeline -->
+    <string name="copied">Copied</string>
+    <string name="copied_path">Copied path</string>
+    <string name="thinking_plain">Thinking</string>
+    <string name="failed_count_suffix">%1$d failed</string>
+    <string name="plan_steps_progress">Plan · %1$d/%2$d steps</string>
+    <string name="scan_not_leash_qr">That QR code is not a Leash pairing code</string>
+
+    <!-- Feel & Ritual settings -->
+    <string name="feel_ritual_section">Feel &amp; Ritual</string>
+    <string name="feel_haptics">Haptics</string>
+    <string name="feel_ignition">Launch Ignition Animation</string>
+    <string name="feel_replay_ignition">Replay Boot Ignition</string>
+    <string name="feel_ritual_footer">Tactile haptics and cold-boot avionics ignition. Respects Reduce Motion.</string>
+
+    <!-- Live telemetry HUD & popover -->
+    <string name="telemetry_title">Telemetry</string>
+    <string name="telemetry_this_turn">This Turn</string>
+    <string name="telemetry_last_turn">Last Turn</string>
+    <string name="telemetry_this_session">This Session</string>
+    <string name="telemetry_live_speed">Live Speed</string>
+    <string name="telemetry_peak_speed">Peak Speed</string>
+    <string name="telemetry_speed">Speed</string>
+    <string name="telemetry_ttft">First Token</string>
+    <string name="telemetry_elapsed">Elapsed</string>
+    <string name="telemetry_duration">Duration</string>
+    <string name="telemetry_generation">Generation</string>
+    <string name="telemetry_generated">Generated</string>
+    <string name="telemetry_cache_hit">Cache Hit</string>
+    <string name="telemetry_cache_pct">Cache %1$d%%</string>
+    <string name="telemetry_est_cost">Est. Cost</string>
+    <string name="telemetry_context">Context</string>
+    <string name="telemetry_turns">Turns</string>
+    <string name="telemetry_total_tokens">Total Tokens</string>
+    <string name="telemetry_running_tools">Running tools</string>
+    <string name="telemetry_streaming">Streaming</string>
+
+    <!-- Usage dashboard -->
+    <string name="usage_title">Usage</string>
+    <string name="usage_period_today">Today</string>
+    <string name="usage_period_7d">7D</string>
+    <string name="usage_period_30d">30D</string>
+    <string name="usage_period_month">Month</string>
+    <string name="usage_period_all">All</string>
+    <string name="usage_vs_yesterday">vs yesterday</string>
+    <string name="usage_vs_7d">vs prior 7d</string>
+    <string name="usage_vs_30d">vs prior 30d</string>
+    <string name="usage_vs_window">vs prior window</string>
+    <string name="usage_all_agents">All Agents</string>
+    <string name="usage_loading">Loading usage…</string>
+    <string name="usage_tokens_turns">%1$s tok · %2$d turns</string>
+    <string name="usage_external_cli">incl. %1$s external CLI · %2$d turns</string>
+    <string name="usage_exact_and_est">SDK exact %1$s · Est. %2$s</string>
+    <string name="usage_api_equiv_note">API-equivalent estimate from per-model token rates</string>
+    <string name="usage_input">Input</string>
+    <string name="usage_cache_read">Cache Read</string>
+    <string name="usage_cache_write">Cache Write</string>
+    <string name="usage_output">Output</string>
+    <string name="usage_chart_title">Equivalent USD by period</string>
+    <string name="usage_chart_peak">Peak %1$s</string>
+    <string name="usage_by_agent">By Agent</string>
+    <string name="usage_by_model">By Model</string>
+    <string name="usage_model_sub">↑%1$s · cache %2$s · ↓%3$s · %4$d turns</string>
+    <string name="usage_source_exact">Exact</string>
+    <string name="usage_source_mixed">Mixed</string>
+    <string name="usage_source_unpriced">Unpriced</string>
+    <string name="usage_source_est">Est.</string>
+    <string name="usage_unpriced_notice">Unpriced models (%1$s). Add custom rates in ~/.leash/pricing.json.</string>
+    <string name="usage_empty_title">No usage recorded yet</string>
+    <string name="usage_empty_detail">Token and equivalent API value appear here as your agents complete turns.</string>
+
+    <!-- Quota Value & Runway -->
+    <string name="runway_title">Quota Value &amp; Runway</string>
+    <string name="runway_5h_summary">5H ≈ %1$s</string>
+    <string name="runway_win_5h">5H</string>
+    <string name="runway_win_1w">1W</string>
+    <string name="runway_win_1d">1D</string>
+    <string name="runway_win_1m">1M</string>
+    <string name="runway_ledger_badge">Ledger</string>
+    <string name="runway_cap_custom">Custom</string>
+    <string name="runway_cap_auto">Auto</string>
+    <string name="runway_cap_est">Est.</string>
+    <string name="runway_use_auto">Use Auto</string>
+    <string name="runway_tomorrow">Tomorrow %1$s</string>
+    <string name="runway_exhausted">Exhausted</string>
+    <string name="runway_full_capacity">Full capacity</string>
+    <string name="runway_warming_up">Measuring pace · %1$d%% used</string>
+    <string name="runway_est_empty">Est. empty %1$s (in %2$s)</string>
+    <string name="runway_est_surviving">Est. %1$d%% left at reset (≈ %2$s)</string>
+    <string name="runway_ledger_idle">No spend in rolling window</string>
+    <string name="runway_ledger_spend">%1$s of ≈ %2$s reference budget</string>
+    <string name="runway_rolling_5h">Rolling 5h</string>
+    <string name="runway_rolling_7d">Rolling 7d</string>
+    <string name="runway_resets_in">Resets in %1$s</string>
+    <string name="runway_unit_hour">/h</string>
+    <string name="runway_unit_day">/d</string>
+    <string name="runway_evidence_ledger">Window ledger: %1$s (%2$d turns) · %3$d%% used</string>
+    <string name="runway_implied_cap">Implied 100%% value: ≈ %1$s</string>
+    <string name="runway_no_live_feed">No live quota feed for this agent; runway uses your reference budget.</string>
+    <string name="runway_auto_warmup_note">Auto refines from recorded spend once ≥5%% of the window is used.</string>
+    <string name="dur_d">%1$dd</string>
+    <string name="dur_h">%1$dh</string>
+    <string name="dur_m">%1$dm</string>
+    <string name="dur_s">%1$ds</string>
+
+    <!-- Orbit Debrief card -->
+    <string name="debrief_button">Debrief</string>
+    <string name="debrief_sheet_title">Orbit Debrief</string>
+    <string name="debrief_7_days">7 Days</string>
+    <string name="debrief_syncing">Syncing orbital telemetry…</string>
+    <string name="debrief_est_api_value">ESTIMATED API VALUE</string>
+    <string name="debrief_awaiting">Awaiting orbital telemetry</string>
+    <string name="debrief_tilt_hint">Hold &amp; drag card to inspect holographic sheen</string>
+    <string name="debrief_copy_image">Copy Image</string>
+    <string name="debrief_share_png">Share PNG</string>
+
+    <!-- Second Opinion -->
+    <string name="second_opinion">Second Opinion</string>
+    <string name="second_opinion_subtitle">Ask another agent to independently review %1$s’s latest response.</string>
+    <string name="second_opinion_reviewer">Reviewer</string>
+    <string name="second_opinion_focus">Review Focus</string>
+    <string name="review_focus_full">Full Review</string>
+    <string name="review_focus_bugs">Bugs &amp; Edge Cases</string>
+    <string name="review_focus_design">Design &amp; Simplicity</string>
+    <string name="second_opinion_note_placeholder">Optional note or specific question for the reviewer…</string>
+    <string name="second_opinion_excerpt">Latest response excerpt</string>
+    <string name="second_opinion_ask">Ask %1$s</string>
+
+    <!-- Parallel Race -->
+    <string name="parallel_race">Parallel Race</string>
+    <string name="race_new_title">New Race</string>
+    <string name="race_racers_header">Racers (up to 3)</string>
+    <string name="race_select_all">Select All</string>
+    <string name="race_agent_racing">Racing</string>
+    <string name="race_agent_ready">Ready</string>
+    <string name="race_workspace">Workspace</string>
+    <string name="race_home">Home (~)</string>
+    <string name="race_prompt">Prompt</string>
+    <string name="race_prompt_placeholder">Enter one prompt to race across all selected agents…</string>
+    <string name="race_start_cta">Start Race · %1$d Brains</string>
+    <string name="race_stop_all">Stop All</string>
+    <string name="race_status_racing">Racing…</string>
+    <string name="race_status_partial">%1$d of %2$d finished</string>
+    <string name="race_status_all_done">All %1$d finished</string>
+    <string name="race_tools_count">%1$d tool calls</string>
+    <string name="race_adopt_winner">Adopt Winner</string>
+    <string name="race_adopt_agent">Adopt %1$s</string>
+    <string name="race_close_title">Race Still Running</string>
+    <string name="race_close_message">Agents are still generating answers. Stop all lanes or keep them running in the background?</string>
+    <string name="race_stop_and_close">Stop All &amp; Close</string>
+    <string name="race_keep_running">Keep Running</string>
+
+    <!-- On-Device Thought Translation -->
+    <string name="thought_translation_section">On-Device Thought Translation</string>
+    <string name="thought_translation_toggle">Translate Gemini thoughts</string>
+    <string name="thought_translation_target_lang">Target language</string>
+    <string name="thought_translation_engine">On-device engine</string>
+    <string name="thought_translation_ready">ML Kit offline ready</string>
+    <string name="thought_translation_needs_download">Offline pack required</string>
+    <string name="thought_translation_downloading">Downloading pack…</string>
+    <string name="thought_translation_checking">Checking…</string>
+    <string name="thought_translation_unsupported">Not supported on this device</string>
+    <string name="thought_translation_download_pack">Download English → %1$s pack</string>
+    <string name="thought_translation_downloading_pack">Downloading offline translation pack…</string>
+    <string name="thought_translation_in_progress">Translating…</string>
+    <string name="thought_translation_footer">Translates Gemini’s English reasoning on-device with Google ML Kit. Enabling downloads the offline language pack (English → target language) once, with no external translation service.</string>
 </resources>

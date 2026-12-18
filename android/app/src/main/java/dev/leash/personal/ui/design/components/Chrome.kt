@@ -303,10 +303,32 @@ fun BottomActions(
 private fun Frosted(content: @Composable () -> Unit) =
     androidx.compose.runtime.CompositionLocalProvider(LocalGlassFrosted provides true, content = content)
 
-/** Jump to the newest output: a 36 dp glass circle. It floats alone over the transcript, so it blurs what is under it. */
+/** Jump to the newest output: a 40 dp glass circle with an optional live running dot badge (iOS ChatView+Scroll). */
 @Composable
-fun ScrollToBottomButton(contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier) =
-    GlassCircleButton(LeashIcons.scrollDown, contentDescription, onClick, modifier, size = 36.dp, blur = true)
+fun ScrollToBottomButton(
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    running: Boolean = false,
+) {
+    val c = Leash.colors
+    Box(modifier, contentAlignment = Alignment.Center) {
+        GlassCircleButton(LeashIcons.scrollDown, contentDescription, onClick, size = 40.dp, blur = true)
+        if (running) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 5.dp, end = 5.dp)
+                    .size(9.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(c.bgBase)
+                    .padding(1.5.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(c.running)
+            )
+        }
+    }
+}
 
 /**
  * A bottom sheet in Leash's material: page colour (with an edge in dark mode), 32 dp continuous top corners, a small

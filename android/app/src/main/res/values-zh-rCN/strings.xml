@@ -56,7 +56,7 @@
     <string name="pair_section">配对</string>
     <string name="scan_qr">扫描配对二维码</string>
     <string name="paste_link">粘贴配对链接</string>
-    <string name="pair_hint">在运行 Bridge 的电脑上执行 node ~/workspace/Leash/bridge/src/index.mjs pair</string>
+    <string name="pair_hint">在运行 Bridge 的电脑上执行 leash-bridge pair</string>
     <string name="clipboard_no_link">剪贴板里没有 leash://pair 链接</string>
     <string name="bridge_section">Bridge</string>
     <string name="address">地址</string>
@@ -423,4 +423,199 @@
     <string name="orchestrator_on_desc">规划执行模式</string>
     <string name="orchestrator_off_desc">单模型 · 可调思考深度</string>
     <string name="orchestrator_fixed_effort">Orchestrator 模式下思考深度固定</string>
+    <string name="undo_to_this_point">撤回到此处</string>
+    <string name="undo_prompt_restore_label">将回填到输入框的消息</string>
+    <string name="undo_checking_files">正在检查工作区文件改动…</string>
+    <string name="undo_mode_rewind_title">原地回滚对话</string>
+    <string name="undo_mode_new_title">开启新对话</string>
+    <string name="undo_mode_fork_title">分叉为新对话</string>
+    <string name="undo_mode_rewind_desc">将从此对话中移除本条消息及后续 %1$d 轮对话，并将原消息放回输入框。</string>
+    <string name="undo_mode_new_desc">将使用相同的工作目录与设置开启新对话，保留原对话不受影响，并将原消息放回输入框。</string>
+    <string name="undo_mode_fork_desc">将在此消息之前分叉出一个新的对话，保留原对话不受影响，并将原消息放回输入框。</string>
+    <string name="undo_files_changed_count">此后有 %1$d 个工作区文件发生改动</string>
+    <string name="undo_files_more">…以及另外 %1$d 个文件</string>
+    <string name="undo_head_changed_note">此后的 Git HEAD 已变化。还原文件仅恢复工作区内容，不会改写 Git 提交记录。</string>
+    <string name="undo_no_file_changes">此后工作区文件没有发生改动。</string>
+    <string name="undo_files_not_git">当前工作目录不是 Git 仓库，仅支持撤回对话历史。</string>
+    <string name="undo_files_missing_tree">文件快照已失效，仅支持撤回对话历史。</string>
+    <string name="undo_files_no_checkpoint">该轮未记录文件快照，仅支持撤回对话历史。</string>
+    <string name="undo_conversation_and_files">撤回对话并还原 %1$d 个文件</string>
+    <string name="undo_conversation_only">仅撤回对话</string>
+    <string name="undo_unsupported_busy">请等待当前轮次完成后再撤回。</string>
+    <string name="undo_unsupported_not_found">在桥接会话历史中未找到该消息。</string>
+    <string name="undo_unsupported_agent">当前 Agent 不支持撤回到此消息。</string>
+    <string name="undo_toast_rewound_files">已回滚并还原 %1$d 个文件</string>
+    <string name="undo_toast_branched_files">已分叉并还原 %1$d 个文件</string>
+    <string name="undo_toast_rewound">已回滚到此处</string>
+    <string name="undo_toast_branched">已分叉到该消息之前</string>
+    <string name="fork_conversation">分叉对话</string>
+    <string name="fork_from_here">从此处分叉</string>
+    <string name="forked_conversation">已分叉对话</string>
+
+    <!-- iOS 对齐：通用、提示与实时时间线 -->
+    <string name="copied">已复制</string>
+    <string name="copied_path">已复制路径</string>
+    <string name="thinking_plain">思考中</string>
+    <string name="failed_count_suffix">%1$d 项失败</string>
+    <string name="plan_steps_progress">计划 · %1$d/%2$d 步</string>
+    <string name="scan_not_leash_qr">此二维码不是 Leash 配对码</string>
+
+    <!-- 手感与仪式感设置 -->
+    <string name="feel_ritual_section">手感与仪式感</string>
+    <string name="feel_haptics">触觉反馈</string>
+    <string name="feel_ignition">启动点火动画</string>
+    <string name="feel_replay_ignition">重播启动点火动画</string>
+    <string name="feel_ritual_footer">包含触觉反馈与冷启动航电点火动画，遵循系统减少动态效果设置。</string>
+
+    <!-- 实时遥测 HUD 与详情面板 -->
+    <string name="telemetry_title">实时遥测</string>
+    <string name="telemetry_this_turn">本轮实时</string>
+    <string name="telemetry_last_turn">上一轮</string>
+    <string name="telemetry_this_session">本会话累计</string>
+    <string name="telemetry_live_speed">实时速度</string>
+    <string name="telemetry_peak_speed">峰值速度</string>
+    <string name="telemetry_speed">速度</string>
+    <string name="telemetry_ttft">首字延迟</string>
+    <string name="telemetry_elapsed">已用时</string>
+    <string name="telemetry_duration">总耗时</string>
+    <string name="telemetry_generation">生成耗时</string>
+    <string name="telemetry_generated">已生成</string>
+    <string name="telemetry_cache_hit">缓存命中率</string>
+    <string name="telemetry_cache_pct">缓存 %1$d%%</string>
+    <string name="telemetry_est_cost">估算费用</string>
+    <string name="telemetry_context">上下文</string>
+    <string name="telemetry_turns">轮次</string>
+    <string name="telemetry_total_tokens">总 Token</string>
+    <string name="telemetry_running_tools">执行工具中</string>
+    <string name="telemetry_streaming">输出中</string>
+
+    <!-- 用量仪表盘 -->
+    <string name="usage_title">用量</string>
+    <string name="usage_period_today">今日</string>
+    <string name="usage_period_7d">7 天</string>
+    <string name="usage_period_30d">30 天</string>
+    <string name="usage_period_month">本月</string>
+    <string name="usage_period_all">全部</string>
+    <string name="usage_vs_yesterday">较昨日</string>
+    <string name="usage_vs_7d">较前 7 天</string>
+    <string name="usage_vs_30d">较前 30 天</string>
+    <string name="usage_vs_window">较上一周期</string>
+    <string name="usage_all_agents">全部 Agent</string>
+    <string name="usage_loading">正在加载用量…</string>
+    <string name="usage_tokens_turns">%1$s tok · %2$d 轮</string>
+    <string name="usage_external_cli">含 %1$s 外部 CLI · %2$d 轮</string>
+    <string name="usage_exact_and_est">SDK 实报 %1$s · 估算 %2$s</string>
+    <string name="usage_api_equiv_note">按各模型 API 单价折算的等效费用</string>
+    <string name="usage_input">输入</string>
+    <string name="usage_cache_read">缓存读取</string>
+    <string name="usage_cache_write">缓存写入</string>
+    <string name="usage_output">输出</string>
+    <string name="usage_chart_title">各时段等效费用</string>
+    <string name="usage_chart_peak">峰值 %1$s</string>
+    <string name="usage_by_agent">按 Agent 统计</string>
+    <string name="usage_by_model">按模型统计</string>
+    <string name="usage_model_sub">↑%1$s · 缓存 %2$s · ↓%3$s · %4$d 轮</string>
+    <string name="usage_source_exact">精确</string>
+    <string name="usage_source_mixed">混合</string>
+    <string name="usage_source_unpriced">未定价</string>
+    <string name="usage_source_est">估算</string>
+    <string name="usage_unpriced_notice">以下模型暂无定价（%1$s），可在 ~/.leash/pricing.json 中补充自定义费率。</string>
+    <string name="usage_empty_title">暂无用量记录</string>
+    <string name="usage_empty_detail">当 Agent 完成对话轮次后，Token 与等效 API 估值会显示在这里。</string>
+
+    <!-- 额度估值与续航预测 -->
+    <string name="runway_title">额度估值与续航</string>
+    <string name="runway_5h_summary">5H ≈ %1$s</string>
+    <string name="runway_win_5h">5H</string>
+    <string name="runway_win_1w">1W</string>
+    <string name="runway_win_1d">1D</string>
+    <string name="runway_win_1m">1M</string>
+    <string name="runway_ledger_badge">账本</string>
+    <string name="runway_cap_custom">自定义</string>
+    <string name="runway_cap_auto">自动</string>
+    <string name="runway_cap_est">估算</string>
+    <string name="runway_use_auto">使用自动</string>
+    <string name="runway_tomorrow">明天 %1$s</string>
+    <string name="runway_exhausted">已耗尽</string>
+    <string name="runway_full_capacity">满额可用</string>
+    <string name="runway_warming_up">正在测算速率 · 已用 %1$d%%</string>
+    <string name="runway_est_empty">预计 %1$s 耗尽（约 %2$s 后）</string>
+    <string name="runway_est_surviving">重置时预计剩 %1$d%%（≈ %2$s）</string>
+    <string name="runway_ledger_idle">滚动窗口内暂无消耗</string>
+    <string name="runway_ledger_spend">已用 %1$s / 参考预算 ≈ %2$s</string>
+    <string name="runway_rolling_5h">滚动 5 小时</string>
+    <string name="runway_rolling_7d">滚动 7 天</string>
+    <string name="runway_resets_in">%1$s后重置</string>
+    <string name="runway_unit_hour">/时</string>
+    <string name="runway_unit_day">/天</string>
+    <string name="runway_evidence_ledger">窗口账本：%1$s（%2$d 轮）· 已用 %3$d%%</string>
+    <string name="runway_implied_cap">推算满额估值：≈ %1$s</string>
+    <string name="runway_no_live_feed">该 Agent 无实时额度接口，续航基于参考预算估算。</string>
+    <string name="runway_auto_warmup_note">当窗口消耗达到 ≥5%% 后，自动估值会根据实测支出持续校准。</string>
+    <string name="dur_d">%1$d天</string>
+    <string name="dur_h">%1$d时</string>
+    <string name="dur_m">%1$d分</string>
+    <string name="dur_s">%1$d秒</string>
+
+    <!-- Orbit 战报卡片 -->
+    <string name="debrief_button">战报</string>
+    <string name="debrief_sheet_title">Orbit 战报</string>
+    <string name="debrief_7_days">近 7 天</string>
+    <string name="debrief_syncing">正在同步轨道遥测…</string>
+    <string name="debrief_est_api_value">估算 API 等效价值</string>
+    <string name="debrief_awaiting">等待轨道遥测数据</string>
+    <string name="debrief_tilt_hint">长按并拖动卡片以查看全息光泽</string>
+    <string name="debrief_copy_image">复制图片</string>
+    <string name="debrief_share_png">分享 PNG</string>
+
+    <!-- Second Opinion 交叉评审 -->
+    <string name="second_opinion">交叉评审</string>
+    <string name="second_opinion_subtitle">请另一位 Agent 独立审阅 %1$s 的最新回复。</string>
+    <string name="second_opinion_reviewer">评审 Agent</string>
+    <string name="second_opinion_focus">评审侧重点</string>
+    <string name="review_focus_full">全面评审</string>
+    <string name="review_focus_bugs">Bug 与边界情况</string>
+    <string name="review_focus_design">设计与简洁性</string>
+    <string name="second_opinion_note_placeholder">可选：补充给评审 Agent 的说明或具体问题…</string>
+    <string name="second_opinion_excerpt">最新回复摘要</string>
+    <string name="second_opinion_ask">询问 %1$s</string>
+
+    <!-- 并行竞速 -->
+    <string name="parallel_race">并行竞速</string>
+    <string name="race_new_title">发起竞速</string>
+    <string name="race_racers_header">参赛 Agent（最多 3 个）</string>
+    <string name="race_select_all">全选</string>
+    <string name="race_agent_racing">已参赛</string>
+    <string name="race_agent_ready">就绪</string>
+    <string name="race_workspace">工作目录</string>
+    <string name="race_home">主目录 (~)</string>
+    <string name="race_prompt">提示词</string>
+    <string name="race_prompt_placeholder">输入一段提示词，让选中的多个 Agent 同时作答…</string>
+    <string name="race_start_cta">开始竞速 · %1$d 个大脑</string>
+    <string name="race_stop_all">全部停止</string>
+    <string name="race_status_racing">竞速进行中…</string>
+    <string name="race_status_partial">已完成 %1$d/%2$d</string>
+    <string name="race_status_all_done">全部 %1$d 位已完成</string>
+    <string name="race_tools_count">调用 %1$d 次工具</string>
+    <string name="race_adopt_winner">采纳冠军</string>
+    <string name="race_adopt_agent">采纳 %1$s</string>
+    <string name="race_close_title">竞速仍在进行</string>
+    <string name="race_close_message">仍有 Agent 正在生成回答，要停止全部赛道还是让它们在后台继续？</string>
+    <string name="race_stop_and_close">停止全部并关闭</string>
+    <string name="race_keep_running">后台继续</string>
+
+    <!-- 端侧思考翻译 -->
+    <string name="thought_translation_section">思考过程本地翻译</string>
+    <string name="thought_translation_toggle">翻译 Gemini 思考过程</string>
+    <string name="thought_translation_target_lang">目标语言</string>
+    <string name="thought_translation_engine">本地翻译引擎</string>
+    <string name="thought_translation_ready">ML Kit 本地离线已就绪</string>
+    <string name="thought_translation_needs_download">需下载离线语言包</string>
+    <string name="thought_translation_downloading">正在下载语言包…</string>
+    <string name="thought_translation_checking">检测中…</string>
+    <string name="thought_translation_unsupported">当前设备暂不支持</string>
+    <string name="thought_translation_download_pack">下载 英文 → %1$s 离线语言包</string>
+    <string name="thought_translation_downloading_pack">正在下载本地翻译语言包…</string>
+    <string name="thought_translation_in_progress">正在翻译…</string>
+    <string name="thought_translation_footer">使用 Google ML Kit 在设备端离线翻译 Gemini 的英文思考过程。首次启用将自动下载「英文 → 目标语言」离线语言包，不调用任何外部翻译服务。</string>
 </resources>

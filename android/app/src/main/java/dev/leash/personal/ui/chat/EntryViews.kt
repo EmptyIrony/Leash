@@ -85,7 +85,7 @@ fun hasUserContent(m: MessageItem): Boolean {
 
 /** The user's message: images, attached files, then its text (or "!" shell run, or slash command) as a bubble on the right. */
 @Composable
-fun UserBubble(item: MessageItem, modifier: Modifier = Modifier) {
+fun UserBubble(item: MessageItem, modifier: Modifier = Modifier, onUndo: (() -> Unit)? = null) {
     ObserveChat()
     val (text, linked) = FileRef.extractLinks(item.text)
     val files = item.files + linked.filter { r -> item.files.none { it.path == r.path } }
@@ -97,10 +97,12 @@ fun UserBubble(item: MessageItem, modifier: Modifier = Modifier) {
         }
         segments.forEach { s ->
             when (s) {
-                is UserSegment.Text -> MessageMenu(s.text, markdown = false) { UserBubbleView(s.text) }
+                is UserSegment.Text -> MessageMenu(s.text, markdown = false, onUndo = onUndo) { UserBubbleView(s.text) }
                 is UserSegment.ShellInput -> {
                     val desc = stringResource(R.string.shell_command_desc, s.command)
-                    ShellBubble(s.command, Modifier.semantics { contentDescription = desc })
+                    MessageMenu(s.command, markdown = false) {
+                        ShellBubble(s.command, Modifier.semantics { contentDescription = desc })
+                    }
                 }
                 is UserSegment.ShellOutput -> ShellOutputView(s.stdout, s.stderr, s.exitCode)
                 is UserSegment.Command -> CommandCapsule(s.command)
@@ -188,9 +190,13 @@ fun ShellOutputView(stdout: String, stderr: String, exitCode: Int?) {
             Text(stringResource(R.string.output), style = Leash.type.caption2, color = c.textTertiary)
             if (failed && exitCode != null) Text(stringResource(R.string.exit_code, exitCode), style = Leash.type.caption2.tabular(), color = c.danger)
             Box(Modifier.weight(1f))
+            val copiedLabel = stringResource(R.string.copied)
             Box(
                 Modifier.size(40.dp).pressable(onClickLabel = copyLabel) {
-                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("output", listOf(out, err).filter { it.isNotEmpty() }.joinToString("\n")))) }
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("output", listOf(out, err).filter { it.isNotEmpty() }.joinToString("\n"))))
+                        dev.leash.personal.ui.design.ToastCenter.show(copiedLabel)
+                    }
                 },
                 contentAlignment = Alignment.Center,
             ) { Icon(LeashIcons.copy, copyLabel, Modifier.size(15.dp), tint = c.textTertiary) }
@@ -280,11 +286,11 @@ fun PlanCard(item: PlanItem) {
 
 /** The agent's answer: markdown, then its attached images and files. */
 @Composable
-fun AnswerView(item: MessageItem) {
+fun AnswerView(item: MessageItem, live: Boolean = false, onFork: (() -> Unit)? = null) {
     ObserveChat()
     val open = LocalOpenFile.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        MessageMenu(item.text, markdown = true) { MarkdownView(item.text, open) }
+        MessageMenu(item.text, markdown = true, onFork = if (live) null else onFork) { MarkdownView(item.text, open, live = live) }
         item.images.forEachIndexed { i, image -> MessageImage(image, i + 1, maxWidth = 320.dp) }
         item.files.forEach { FileChip(it) }
     }

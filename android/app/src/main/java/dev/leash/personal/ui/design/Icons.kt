@@ -11,20 +11,32 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.automirrored.rounded.WrapText
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.IosShare
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.RateReview
+import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -179,6 +191,20 @@ object LeashIcons {
     val embed = Icons.Outlined.ViewInAr
     val fullscreen = Icons.Rounded.OpenInFull
     val selectText = Icons.Outlined.TextFields
+
+    // telemetry, usage, race, second opinion, ritual
+    val sparkles = Icons.Outlined.AutoAwesome
+    val raceFlag = Icons.Outlined.Flag
+    val sliders = Icons.Outlined.Tune
+    val cpu = Icons.Outlined.Memory
+    val markRead = Icons.Outlined.MarkEmailRead
+    val markUnread = Icons.Outlined.MarkEmailUnread
+    val unfoldMore = Icons.Rounded.UnfoldMore
+    val trophy = Icons.Outlined.EmojiEvents
+    val secondOpinion = Icons.Outlined.RateReview
+    val agentExited = Icons.Rounded.FlashOff
+    val replay = Icons.Outlined.Replay
+    val undo = Icons.AutoMirrored.Rounded.Undo
 
     /** The glyph for a tool call kind (ios ToolIcon.name). */
     fun forTool(kind: String?): ImageVector = when (kind) {

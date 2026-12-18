@@ -27,8 +27,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.semantics.selected
@@ -244,10 +251,11 @@ fun ComposerSlab(
     leadingLabel: String = "",
     onLeading: () -> Unit = {},
     leadingMenu: (@Composable () -> Unit)? = null,
+    topBar: (@Composable () -> Unit)? = null,
     above: (@Composable ColumnScope.() -> Unit)? = null,
     action: @Composable RowScope.() -> Unit,
 ) {
-    SlabFrame(modifier, mode, enabled, blur, leadingLabel, onLeading, showLeading, leadingMenu, above, action) { style, cursor, keyboard ->
+    SlabFrame(modifier, mode, enabled, blur, leadingLabel, onLeading, showLeading, leadingMenu, topBar, above, action) { style, cursor, keyboard ->
         BasicTextField(
             value = value, onValueChange = onValueChange, enabled = enabled, textStyle = style, cursorBrush = cursor, maxLines = 8,
             keyboardOptions = keyboard, modifier = fieldModifier.fillMaxWidth(),
@@ -274,6 +282,7 @@ private fun SlabFrame(
     onLeading: () -> Unit,
     showLeading: Boolean,
     leadingMenu: (@Composable () -> Unit)?,
+    topBar: (@Composable () -> Unit)? = null,
     above: (@Composable ColumnScope.() -> Unit)?,
     action: @Composable RowScope.() -> Unit,
     field: @Composable (androidx.compose.ui.text.TextStyle, androidx.compose.ui.graphics.Brush, KeyboardOptions) -> Unit,
@@ -290,30 +299,49 @@ private fun SlabFrame(
         capitalization = if (mode == ComposerMode.Shell) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
         autoCorrectEnabled = mode != ComposerMode.Shell,
     )
-    Column(
-        modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.5f).glass(LeashShapes.composer, tint = tint, blur = blur, clear = true)
-            .animateContentSize(Motion.quick()).heightIn(min = 48.dp).padding(start = 6.dp, end = 1.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    Box(
+        modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.5f)
+            .glass(LeashShapes.composer, tint = tint, blur = blur, clear = true)
+            .animateContentSize(Motion.quick())
+            .heightIn(min = 48.dp)
     ) {
-        above?.invoke(this)
-        // bottom-aligned so the buttons stay on the last line: leading box and one-line field are as tall as the 48 dp send
-        // target, which puts all three on one centre line
-        Row(verticalAlignment = Alignment.Bottom) {
-            if (showLeading) {
-                val (icon, ink) = when (mode) {
-                    ComposerMode.Shell -> LeashIcons.terminal to c.shell
-                    ComposerMode.SideQuestion -> LeashIcons.sideQuestion to c.accent
-                    ComposerMode.Normal -> LeashIcons.plus to c.textSecondary
-                }
-                Box(Modifier.size(width = 40.dp, height = 48.dp).pressable(enabled, onClickLabel = leadingLabel, onClick = onLeading), contentAlignment = Alignment.Center) {
-                    Icon(icon, leadingLabel, Modifier.size(22.dp), tint = ink)
-                    leadingMenu?.invoke()
-                }
+        if (topBar != null) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 0.5.dp)
+                    .clip(LeashShapes.capsule)
+            ) {
+                topBar()
             }
-            Box(Modifier.weight(1f).padding(top = 13.dp, bottom = 13.dp, start = if (showLeading) 2.dp else 12.dp)) {
-                field(textStyle, SolidColor(if (mode == ComposerMode.Shell) c.shell else c.accent), keyboard)
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(start = 6.dp, end = 1.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            above?.invoke(this)
+            // bottom-aligned so the buttons stay on the last line: leading box and one-line field are as tall as the 48 dp send
+            // target, which puts all three on one centre line
+            Row(verticalAlignment = Alignment.Bottom) {
+                if (showLeading) {
+                    val (icon, ink) = when (mode) {
+                        ComposerMode.Shell -> LeashIcons.terminal to c.shell
+                        ComposerMode.SideQuestion -> LeashIcons.sideQuestion to c.accent
+                        ComposerMode.Normal -> LeashIcons.plus to c.textSecondary
+                    }
+                    Box(Modifier.size(width = 40.dp, height = 48.dp).pressable(enabled, onClickLabel = leadingLabel, onClick = onLeading), contentAlignment = Alignment.Center) {
+                        Icon(icon, leadingLabel, Modifier.size(22.dp), tint = ink)
+                        leadingMenu?.invoke()
+                    }
+                }
+                Box(Modifier.weight(1f).padding(top = 13.dp, bottom = 13.dp, start = if (showLeading) 2.dp else 12.dp)) {
+                    field(textStyle, SolidColor(if (mode == ComposerMode.Shell) c.shell else c.accent), keyboard)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, content = action)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, content = action)
         }
     }
 }
@@ -333,13 +361,52 @@ fun ComposerStatus(text: String, icon: ImageVector, color: Color, modifier: Modi
 }
 
 /**
- * The chips under the composer, scrolling sideways. Give it the full screen width: [edge] pads the chips inside the
- * scroll, so they scroll on to the screen edge instead of being cut at the dock's inset (IMG_5522).
+ * The chips under the composer, scrolling sideways with soft overflow edge masks (mirrors iOS `ChipOverflow`).
  */
 @Composable
 fun ChipRow(modifier: Modifier = Modifier, edge: androidx.compose.ui.unit.Dp = 12.dp, content: @Composable RowScope.() -> Unit) {
+    val scroll = rememberScrollState()
+    val canBack = scroll.canScrollBackward
+    val canFwd = scroll.canScrollForward
     Row(
-        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = edge),
+        modifier
+            .fillMaxWidth()
+            .then(
+                if (canBack || canFwd) Modifier
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val leadW = 20.dp.toPx()
+                        val trailW = 36.dp.toPx()
+                        if (canBack && size.width > leadW) {
+                            drawRect(
+                                Brush.horizontalGradient(
+                                    0f to Color.Transparent,
+                                    1f to Color.Black,
+                                    startX = 0f,
+                                    endX = leadW,
+                                ),
+                                size = Size(leadW, size.height),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                        if (canFwd && size.width > trailW) {
+                            drawRect(
+                                Brush.horizontalGradient(
+                                    0f to Color.Black,
+                                    1f to Color.Transparent,
+                                    startX = size.width - trailW,
+                                    endX = size.width,
+                                ),
+                                topLeft = Offset(size.width - trailW, 0f),
+                                size = Size(trailW, size.height),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                    } else Modifier
+            )
+            .horizontalScroll(scroll)
+            .padding(horizontal = edge),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,

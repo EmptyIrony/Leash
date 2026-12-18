@@ -152,16 +152,15 @@ class BridgeConnection(
     private inner class Listener(val gen: Int) : FrameTransport.Listener {
         // the socket this listener belongs to is only known after open() returns; compare by generation
         override fun onOpen() {}
-        override fun onText(text: String) { scope.launch { if (gen == generation) receive(text) } }
+        override fun onText(text: String) {
+            // Decode on OkHttp's reader thread so multi-MB attach replays don't stall the main thread.
+            val m = runCatching { parseJson(text) }.getOrNull() ?: return
+            scope.launch { if (gen == generation) handle(m) }
+        }
         override fun onFailure(error: Throwable, httpStatus: Int?) { scope.launch { handleFailure(gen, null, error, httpStatus) } }
         override fun onClosed(reason: String) {
             scope.launch { handleFailure(gen, null, BridgeError(BridgeError.CLOSED, "Connection closed by the bridge" + (if (reason.isBlank()) "" else " ($reason)"), issue = Issue.ClosedByBridge, detail = reason.ifBlank { null }), null) }
         }
-    }
-
-    private fun receive(text: String) {
-        val m = runCatching { parseJson(text) }.getOrNull() ?: return
-        handle(m)
     }
 
     /** A stale generation, or a socket already torn down (a failure and a close can both report), is ignored. */

@@ -112,9 +112,10 @@ class ChatStoreTest {
             jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "t", "title" to "grep", "kind" to "search", "status" to "completed"),
             chunk("agent_message_chunk", "Found it.", "a2"))
         val items = s.displayItems()
-        assertEquals(listOf("User", "Activity", "Answer"), items.map { it::class.simpleName })
-        assertEquals(2, (items[1] as DisplayItem.Activity).group.steps.size)
-        assertEquals("Found it.", (items[2] as DisplayItem.Answer).item.text)
+        assertEquals(listOf("User", "Answer", "Activity", "Answer"), items.map { it::class.simpleName })
+        assertEquals("Let me look.", (items[1] as DisplayItem.Answer).item.text)
+        assertEquals(1, (items[2] as DisplayItem.Activity).group.steps.size)
+        assertEquals("Found it.", (items[3] as DisplayItem.Answer).item.text)
     }
 
     @Test fun aRunningTurnShowsALiveTimeline() {
@@ -123,9 +124,10 @@ class ChatStoreTest {
         s.feed(chunk("user_message_chunk", "go", "u"), chunk("agent_thought_chunk", "hmm"),
             jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "t", "title" to "npm test", "kind" to "execute", "status" to "in_progress", "rawInput" to jsonObj("command" to "npm test")))
         val items = s.displayItems()
-        assertEquals(listOf("User", "Activity", "Segment"), items.map { it::class.simpleName })
+        assertEquals(listOf("User", "Activity", "Thought", "Segment"), items.map { it::class.simpleName })
         assertTrue((items[1] as DisplayItem.Activity).group.live)
-        assertEquals(LiveAction.Running("npm test"), (items[2] as DisplayItem.Segment).segment.liveLine)
+        assertEquals("hmm", (items[2] as DisplayItem.Thought).item.text)
+        assertEquals(LiveAction.Running("npm test"), (items[3] as DisplayItem.Segment).segment.liveLine)
         // expanded: no timeline, just the header
         s.expandedGroups = setOf(items[1].id)
         assertEquals(listOf("User", "Activity"), s.displayItems().map { it::class.simpleName })
@@ -463,5 +465,51 @@ class ChatStoreTest {
         assertEquals(Issue.TimedOut, own.issue)
         assertEquals(Problem("boom"), java.io.IOException("boom").toProblem())
         assertEquals(Problem("bridge says no"), BridgeError(-32603, "bridge says no").toProblem())
+    }
+
+    @Test fun userTurnIndexAndFirstSeqTrackUndoTargetsAndSkipShellEntries() {
+        val s = ChatStore("s1")
+        s.reset(listOf(
+            jsonObj("seq" to 10, "update" to chunk("user_message_chunk", "turn zero", "u0")),
+            jsonObj("seq" to 11, "update" to chunk("agent_message_chunk", "reply zero", "a0")),
+            jsonObj("seq" to 12, "update" to chunk("user_message_chunk", "<bash-input>ls</bash-input>", "sh1")),
+            jsonObj("seq" to 13, "update" to chunk("user_message_chunk", "<bash-stdout>ok</bash-stdout>", "sh2")),
+            jsonObj("seq" to 14, "update" to chunk("user_message_chunk", "turn one", "u1")),
+        ))
+        val users = s.entries.mapNotNull { (it as? ChatEntry.Message)?.item?.takeIf { m -> m.role == MessageItem.Role.User } }
+        assertEquals(4, users.size)
+        assertEquals(10, users[0].firstSeq)
+        assertEquals(14, users[3].firstSeq)
+        assertEquals(0, s.userTurnIndex(users[0]))
+        assertNull(s.userTurnIndex(users[1]))
+        assertNull(s.userTurnIndex(users[2]))
+        assertEquals(1, s.userTurnIndex(users[3]))
+
+        val preview = UndoPreview.parse(jsonObj(
+            "supported" to true,
+            "mode" to "rewind",
+            "promptText" to "turn one",
+            "turnIndex" to 1,
+            "turnsRemoved" to 1,
+            "canRevertFiles" to true,
+            "changedFileCount" to 2,
+            "changedFiles" to listOf("a.kt", "b.kt"),
+            "headChanged" to false,
+        ))
+        assertTrue(preview.supported)
+        assertEquals("rewind", preview.mode)
+        assertEquals(listOf("a.kt", "b.kt"), preview.changedFiles)
+
+        val result = UndoResult.parse(jsonObj(
+            "mode" to "fork",
+            "sessionId" to "s1",
+            "newSessionId" to "s2",
+            "promptText" to "turn one",
+            "filesReverted" to true,
+            "revertedFileCount" to 2,
+        ))
+        assertEquals("s2", result.newSessionId)
+        assertTrue(result.filesReverted)
+        assertEquals(2, result.revertedFileCount)
     }
 }

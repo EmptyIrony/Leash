@@ -23,12 +23,16 @@ object SessionGrouping {
     /** Conversations waiting on an answer, shown first. */
     fun needsYou(filtered: List<SessionSummary>): List<SessionSummary> = filtered.filter { it.pendingCount > 0 }
 
-    /** Sections in order of their newest conversation (the bridge sends newest first); rows waiting on the user are in "Needs you" instead. */
-    fun groups(filtered: List<SessionSummary>): List<FolderGroup> {
+    /** Actively running conversations (not awaiting approval), promoted above project folders matching iOS. */
+    fun working(filtered: List<SessionSummary>, runningIds: Set<String> = emptySet()): List<SessionSummary> =
+        filtered.filter { it.pendingCount == 0 && (it.running || it.id in runningIds) }
+
+    /** Sections in order of their newest conversation (the bridge sends newest first); promoted rows are excluded. */
+    fun groups(filtered: List<SessionSummary>, runningIds: Set<String> = emptySet()): List<FolderGroup> {
         val order = mutableListOf<String>()
         val map = LinkedHashMap<String, MutableList<SessionSummary>>()
         for (s in filtered) {
-            if (s.pendingCount > 0) continue
+            if (s.pendingCount > 0 || s.running || s.id in runningIds) continue
             val k = FolderGroup.id(s.agent, s.cwd)
             if (k !in map) order += k
             map.getOrPut(k) { mutableListOf() } += s

@@ -1,0 +1,255 @@
+package dev.leash.personal.core
+
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+
+internal fun AppModel.handleMessage(m: JsonElement) {
+    when (m["op"].string) {
+        "ready" -> {
+            applyAgent(m["agent"])
+            val agents = (m["agents"].array ?: emptyList()).mapNotNull(::agentInfo)
+            var quotas = s.quotas
+            for (a in m["agents"].array ?: emptyList()) {
+                val id = a["id"].string ?: continue
+                QuotaInfo.parse(a["quota"])?.let { quotas = quotas + (id to it) }
+            }
+            if (agents.isEmpty()) QuotaInfo.parse(m["quota"])?.let { quotas = quotas + ("agy" to it) }
+            val running = (m["running"].array ?: emptyList()).mapNotNull { it.string }.toSet()
+            val pend = LinkedHashMap<String, PendingRequest>()
+            for (p in m["pending"].array ?: emptyList()) parsePending(p)?.let { pend[it.key] = it }
+            val bridge = m["bridge"]
+            val usageCap = bridge["usage"].bool ?: s.usageSupported
+            val desk = m["desk"].bool ?: false
+            set {
+                copy(
+                    bridgeHome = bridge["home"].string,
+                    bridgeHostname = bridge["hostname"].string,
+                    bridgePlatform = bridge["platform"].string,
+                    usageSupported = usageCap,
+                    deskAttended = desk,
+                    agents = agents,
+                    quotas = quotas,
+                    pending = pend,
+                    running = running,
+                )
+            }
+            for ((sid, st) in stores) {
+                if (!st.attached && sid !in running) st.running = false
+            }
+            turnStarts.keys.retainAll(running)
+            hooks.requestsReconciled(pend.keys.toSet())
+            refreshPendingCounts()
+            scope.launch { refreshSessions() }
+            scope.launch { refreshQuota() }
+            for (st in stores.values.toList()) {
+                if ((st.attached || st.pendingAttach) && s.isReady(st.agent)) scope.launch { attach(st) }
+            }
+        }
+        "agent" -> {
+            val id = m["agentId"].string
+            if (id != null) {
+                set {
+                    copy(agents = agents.map { a ->
+                        if (a.id != id) a else {
+                            val info = m["info"]
+                            a.copy(
+                                state = m["state"].string ?: a.state,
+                                error = m["error"].string,
+                                name = if (info != null && !info.isJsonNull) (info["agentInfo"]["title"].string ?: info["agentInfo"]["name"].string) else a.name,
+                                imageInput = if (info != null && !info.isJsonNull) (info["agentCapabilities"]["promptCapabilities"]["image"].bool ?: false) else a.imageInput,
+                                steering = m["steering"].bool ?: false,
+                                turbo = m["turbo"].bool ?: false,
+                                btw = m["btw"].bool ?: false,
+                                orchestrator = m["orchestrator"].bool ?: a.orchestrator,
+                                undo = m["undo"].string,
+                                fork = m["fork"].bool ?: false,
+                            )
+                        }
+                    })
+                }
+            }
+            if (id == null || id == "agy") applyAgent(m)
+            if (s.agentState == "ready" || m["state"].string == "ready") {
+                scope.launch { refreshSessions() }
+                for (st in stores.values.toList()) {
+                    if ((st.attached || st.pendingAttach) && s.isReady(st.agent)) scope.launch { attach(st) }
+                }
+            }
+        }
+        "update" -> {
+            val sid = m["sessionId"].string ?: return
+            val st = stores[sid] ?: return
+            val ep = m["epoch"].string
+            if (ep != null && st.epoch != null && ep != st.epoch) {
+                scope.launch { attach(st) }
+                return
+            }
+            val seq = m["seq"].int ?: 0
+            val upd = m["update"] ?: JsonNull
+            if (st.attaching) {
+                st.bufferedUpdates += seq to upd
+                return
+            }
+            st.ingest(seq, upd, live = true)
+        }
+        "request" -> addPending(m, notify = true)
+        "resolved" -> {
+            m["key"].string?.let { k -> set { copy(pending = pending - k) }; hooks.requestResolved(k) }
+            refreshPendingCounts()
+        }
+        "turn" -> handleTurn(m)
+        "session_info" -> {
+            val sid = m["sessionId"].string ?: return
+            val t = m["title"].string
+            if (t != null) {
+                set { copy(sessions = sessions.map { if (it.id == sid && it.title != t) it.copy(title = t) else it }) }
+                stores[sid]?.title = t
+            }
+        }
+        "queue" -> m["sessionId"].string?.let { sid -> stores[sid]?.queued = QueuedMessage.list(m["items"]) }
+        "shell" -> m["sessionId"].string?.let { sid -> stores[sid]?.shellRunning = m["running"].bool == true }
+        "session_flags" -> m["sessionId"].string?.let { sid -> stores[sid]?.autoApprove = m["autoApprove"].bool ?: false }
+        "agent_flags" -> {
+            val id = m["agentId"].string
+            val orch = m["orchestrator"].bool
+            if (id != null && orch != null) {
+                set { copy(agents = agents.map { if (it.id == id) it.copy(orchestrator = orch) else it }) }
+            }
+        }
+        "session_locked" -> {
+            val sid = m["sessionId"].string ?: return
+            val by = m["lockedBy"].string ?: "other"
+            stores[sid]?.let { if (!it.running) { it.lockedBy = by; it.attached = false; it.pendingAttach = false } }
+            set { copy(sessions = sessions.map { if (it.id == sid && it.lockedBy != by) it.copy(lockedBy = by) else it }) }
+        }
+        "session_unlocked" -> {
+            val sid = m["sessionId"].string ?: return
+            set { copy(sessions = sessions.map { if (it.id == sid && it.lockedBy != null) it.copy(lockedBy = null) else it }) }
+            val st = stores[sid]
+            if (st != null && st.lockedBy != null) {
+                st.lockedBy = null
+                if (visibleSessionId == sid) scope.launch { attach(st) }
+            }
+        }
+        "quota" -> {
+            val id = m["agentId"].string ?: "agy"
+            QuotaInfo.parse(m["quota"])?.let { q -> set { copy(quotas = quotas + (id to q), quotaErrors = quotaErrors - id) } }
+        }
+        "usage_changed" -> set { copy(usageSupported = true, usageVersion = usageVersion + 1) }
+        "desk" -> set { copy(deskAttended = m["attended"].bool ?: m["desk"].bool ?: false) }
+        "session_rewound" -> {
+            val sid = m["sessionId"].string ?: return
+            val st = stores[sid] ?: return
+            scope.launch { attach(st) }
+        }
+        "session_created" -> scope.launch { refreshSessions() }
+        "read" -> applyRead(m)
+        "sessions" -> {
+            listVersion++
+            applySessions((m["sessions"].array ?: emptyList()).mapNotNull(AppModel::summary), m["errors"].obj?.keys.orEmpty())
+        }
+        else -> {}
+    }
+}
+
+private fun AppModel.handleTurn(m: JsonElement) {
+    val sid = m["sessionId"].string ?: return
+    val isRunning = m["running"].bool == true
+    val isBusy = isRunning || (m["subagents"].int ?: 0) > 0
+    val wasBusy = sid in s.running
+    val began = turnStarts[sid] ?: stores[sid]?.turnStartedAtMs
+    set { copy(running = if (isBusy) running + sid else running - sid) }
+    val stopReason = m["stopReason"].string
+    if (wasBusy && !isBusy && !sceneActive && s.alertsHere) {
+        turnEndedOffScreen(sid, m["agentId"].string, stopReason, began)
+    }
+    val startedAt = m["startedAt"].long
+    if (isBusy) turnStarts[sid] = startedAt ?: turnStarts[sid] ?: Clock.now() else turnStarts.remove(sid)
+    hooks.turnChanged(sid, isBusy, stopReason, startedAt)
+    stores[sid]?.let { st ->
+        if (startedAt != null) st.turnStartedAtMs = startedAt
+        else if (isRunning && !st.running) st.turnStartedAtMs = Clock.now()
+        if (isRunning && !st.running) st.lastStopReason = null
+        st.running = isRunning
+        if (!isRunning) st.lastStopReason = stopReason
+    }
+    set {
+        copy(sessions = sessions.map { row ->
+            if (row.id != sid) row else {
+                var r = row.copy(running = isBusy)
+                if (wasBusy && !isBusy) r = r.copy(turnEndedAtMs = m["turnEndedAt"].long ?: Clock.now(), lastStopReason = stopReason)
+                r
+            }
+        })
+    }
+    if (wasBusy && !isBusy && sceneActive && visibleSessionId == sid) markSeen(sid)
+}
+
+private fun agentInfo(a: JsonElement): AgentInfo? {
+    val id = a["id"].string ?: return null
+    val info = a["info"]
+    return AgentInfo(
+        id, a["label"].string ?: id, a["state"].string ?: "down", a["error"].string, a["home"].string,
+        info["agentInfo"]["title"].string ?: info["agentInfo"]["name"].string,
+        info["agentCapabilities"]["promptCapabilities"]["image"].bool ?: false,
+        a["steering"].bool ?: false, a["turbo"].bool ?: false, a["btw"].bool ?: false,
+        a["orchestrator"].bool, a["undo"].string, a["fork"].bool ?: false,
+    )
+}
+
+private fun AppModel.applyAgent(a: JsonElement?) {
+    if (a == null) return
+    val info = a["info"]
+    set {
+        copy(
+            agentState = a["state"].string ?: agentState,
+            agentError = a["error"].string,
+            agentName = if (info != null && !info.isJsonNull) (info["agentInfo"]["title"].string ?: info["agentInfo"]["name"].string) else agentName,
+            imageInput = if (info != null && !info.isJsonNull) (info["agentCapabilities"]["promptCapabilities"]["image"].bool ?: false) else imageInput,
+        )
+    }
+}
+
+internal fun parsePending(p: JsonElement): PendingRequest? {
+    val key = p["key"].string ?: return null
+    val method = p["method"].string ?: return null
+    val sub = p["subagent"]
+    val subId = sub["sessionId"].string
+    return PendingRequest(
+        key = key,
+        agentId = p["agentId"].string ?: key.substringBefore(':'),
+        method = method,
+        sessionId = p["sessionId"].string,
+        params = p["params"] ?: JsonNull,
+        subagent = if (subId != null) SubagentRef(subId, sub["title"].string, sub["description"].string) else null,
+        createdAtMs = p["createdAt"].long,
+    )
+}
+
+internal fun AppModel.addPending(p: JsonElement, notify: Boolean) {
+    val req = parsePending(p) ?: return
+    set { copy(pending = pending + (req.key to req)) }
+    refreshPendingCounts()
+    if (notify) {
+        set { copy(lastAttention = req) }
+        if (req.sessionId != visibleSessionId) hooks.haptic(Haptic.Warning)
+        val alerted = !sceneActive && s.alertsHere && hooks.alertRequest(req, s.agentLabel(req.agentId), s.conversationTitle(req.sessionId))
+        if (alerted) noticed(req.key)
+        hooks.requestArrived(req, alerted)
+    }
+}
+
+internal fun AppModel.refreshPendingCounts() {
+    val next = withPendingCounts(s.sessions)
+    if (next != s.sessions) set { copy(sessions = next) }
+}
+
+internal fun AppModel.withPendingCounts(list: List<SessionSummary>): List<SessionSummary> =
+    list.map { row -> row.copy(pendingCount = s.pending.values.count { it.sessionId == row.id }) }
+
+private fun AppModel.turnEndedOffScreen(sid: String, agent: String?, stopReason: String?, began: Long?) {
+    val a = agent ?: stores[sid]?.agent ?: s.sessions.firstOrNull { it.id == sid }?.agent ?: "agy"
+    if (!hooks.alertTurnEnd(sid, a, s.agentLabel(a), s.conversationTitle(sid) ?: stores[sid]?.title, stopReason, began)) return
+    scope.launch { runCatching { link.call("bridge/noticed", jsonObj("agent" to a, "sessionId" to sid, "turnEnd" to true), 10_000) } }
+}

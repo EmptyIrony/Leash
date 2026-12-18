@@ -1,10 +1,8 @@
 package dev.leash.personal.ui.components
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -20,6 +18,7 @@ import dev.leash.personal.R
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.LinkState
 import dev.leash.personal.ui.design.Leash
+import dev.leash.personal.ui.design.LeashIcons
 
 /** Which family a model belongs to (drives the icon and the picker's grouping). */
 enum class Provider {
@@ -43,7 +42,7 @@ fun ProviderIcon(provider: Provider, size: Dp = 16.dp, modifier: Modifier = Modi
         Provider.Gemini -> Image(painterResource(R.drawable.provider_gemini), null, modifier.size(size))
         Provider.Anthropic -> Image(painterResource(R.drawable.provider_claude), null, modifier.size(size))
         Provider.OpenAI -> Image(painterResource(R.drawable.provider_openai), null, modifier.size(size), colorFilter = ColorFilter.tint(Leash.colors.textPrimary))
-        Provider.Other -> Box(modifier.size(size).background(Leash.colors.textTertiary, CircleShape))
+        Provider.Other -> Icon(LeashIcons.cpu, null, modifier.size(size), tint = Leash.colors.textSecondary)
     }
 }
 

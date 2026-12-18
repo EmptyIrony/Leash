@@ -1,5 +1,6 @@
 package dev.leash.personal.ui.chat
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,18 +10,22 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
@@ -40,6 +45,8 @@ import dev.leash.personal.core.LineDiff
 import dev.leash.personal.core.StepRowModel
 import dev.leash.personal.core.StepSegment
 import dev.leash.personal.core.SubagentItem
+import dev.leash.personal.core.ThoughtTranslator
+import dev.leash.personal.core.ThoughtTranslatorText
 import dev.leash.personal.core.ToolItem
 import dev.leash.personal.text.durationText
 import dev.leash.personal.text.liveText
@@ -54,7 +61,9 @@ import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.OrbitLiveBeacon
+import dev.leash.personal.ui.design.RoseWaitView
 import dev.leash.personal.ui.design.Spinner
+import dev.leash.personal.ui.design.rememberHaptics
 import dev.leash.personal.ui.design.rememberLivePhase
 import dev.leash.personal.ui.design.shimmer
 import dev.leash.personal.ui.design.medium
@@ -76,27 +85,48 @@ private fun ChatStore.toggleStep(id: java.util.UUID) { expandedSteps = if (id in
 fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpenSubagent: (String) -> Unit) {
     ObserveChat()
     val expanded = group.id in store.expandedGroups
-    var showChecklist by rememberSaveable(group.id.toString()) { mutableStateOf(false) }
     val checklist = group.visibleChecklist
     val doneSteps = checklist.count { it.status == "completed" }
     val hasSteps = group.steps.isNotEmpty()
     val isPureThinking = group.live && !blocked && !hasSteps && !group.answerFollows
+    val haptics = rememberHaptics()
+
+    // Fire a gentle tick as completed checklist steps advance
+    var lastDoneSteps by remember(group.id) { androidx.compose.runtime.mutableIntStateOf(doneSteps) }
+    androidx.compose.runtime.LaunchedEffect(doneSteps) {
+        if (doneSteps > lastDoneSteps && group.live) haptics.touch(dev.leash.personal.core.Haptic.Selection)
+        lastDoneSteps = doneSteps
+    }
+
+    // While live with inline checklists, header checklist starts collapsed (tapping header pill peeks it).
+    val showChecklist = if (group.live) store.isLiveHeaderChecklistExpanded(group.id) else store.isDoneChecklistExpanded(group.id)
+
+    if (isPureThinking) {
+        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            RoseWaitView(label = stringResource(R.string.thinking_plain))
+        }
+        return
+    }
+
     val startedAt = store.turnStartedAtMs
     val res = res()
     val liveTimer = if (group.live && startedAt != null) {
         val now by produceState(Clock.now(), startedAt) { while (true) { value = Clock.now(); kotlinx.coroutines.delay(1000) } }
         res.durationText((now - startedAt) / 1000.0)
     } else null
+    val doneTitleIsSummary = !group.live && group.stats?.durationMs == null && !group.summary.isEmpty
     val header = if (group.live) {
         when {
             blocked -> stringResource(R.string.waiting_approval)
-            isPureThinking -> res.liveText(group.liveAction)
             else -> stringResource(R.string.working)
         }
     } else {
         val ms = group.stats?.durationMs
         if (ms != null) {
-            if (group.failedCount > 0) stringResource(R.string.worked_failed, res.durationText(ms / 1000.0), group.failedCount) else stringResource(R.string.worked_for, res.durationText(ms / 1000.0))
+            if (group.failedCount > 0) stringResource(R.string.worked_failed, res.durationText(ms / 1000.0), group.failedCount)
+            else stringResource(R.string.worked_for, res.durationText(ms / 1000.0))
+        } else if (doneTitleIsSummary) {
+            res.summaryText(group.summary)
         } else {
             val n = group.visibleTools.size
             pluralStringResource(R.plurals.steps_count, n, n)
@@ -109,7 +139,7 @@ fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpen
         group.stats?.stopReason == "cancelled" -> ActivityState.Stopped
         else -> ActivityState.Done
     }
-    val subLine = if (group.live || group.summary.isEmpty) null else res.summaryText(group.summary) + " ›"
+    val subLine = if (group.live || doneTitleIsSummary || group.summary.isEmpty) null else res.summaryText(group.summary) + " ›"
     Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ActivityHeader(
             header, state,
@@ -120,10 +150,12 @@ fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpen
             checklist = if (checklist.isNotEmpty()) doneSteps to checklist.size else null,
             checklistLabel = if (checklist.isNotEmpty()) stringResource(R.string.steps_progress, doneSteps, checklist.size) else null,
             onClick = { store.toggleGroup(group.id) },
-            onChecklistClick = { showChecklist = !showChecklist },
+            onChecklistClick = {
+                if (group.live) store.toggleLiveHeaderChecklist(group.id) else store.toggleDoneChecklist(group.id)
+            },
         )
         if (showChecklist && checklist.isNotEmpty()) ChecklistView(checklist, Modifier.padding(start = 26.dp))
-        if (expanded) StepList(StepRowModel.build(group.steps), store, onOpenSubagent, Modifier.padding(start = 8.dp))
+        if (expanded) StepList(StepRowModel.build(group.steps), store, onOpenSubagent, Modifier.padding(start = 8.dp), translateThoughts = store.isGeminiTurn(group))
     }
 }
 
@@ -135,49 +167,70 @@ fun SegmentRow(segment: StepSegment, store: ChatStore, blocked: Boolean, onOpenS
     val open = segment.id in store.expandedGroups
     val rows = StepRowModel.build(segment.steps)
     val active = segment.liveLine != null
+    val failed = segment.failedCount
     val phase = rememberLivePhase(active && !blocked)
     val rot by animateFloatAsState(if (open) 180f else 0f, Motion.disclose(), label = "chevron")
+    val baseLabel = res().let { r -> segment.liveLine?.let(r::liveText) ?: r.summaryText(segment.summary) }
+    val label = if (!active && failed > 0) "$baseLabel · " + stringResource(R.string.failed_count_suffix, failed) else baseLabel
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
-            Modifier.fillMaxWidth().pressable(scale = PressScale.Text) { store.toggleGroup(segment.id) }
-                .padding(start = if (active && !blocked) 0.dp else 26.dp).heightIn(min = 24.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (active && !blocked) 8.dp else 4.dp),
+            Modifier.fillMaxWidth().pressable(scale = PressScale.Text) { store.toggleGroup(segment.id) }.heightIn(min = 24.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (active && !blocked) Box(Modifier.width(18.dp), contentAlignment = Alignment.Center) { OrbitLiveBeacon(phase, size = 4.5.dp) }
+            Box(Modifier.width(18.dp), contentAlignment = Alignment.Center) {
+                when {
+                    active && blocked -> Box(
+                        Modifier.size(5.dp).clip(CircleShape).background(c.attention)
+                    )
+                    active -> OrbitLiveBeacon(phase, size = 4.5.dp)
+                    failed > 0 -> Icon(LeashIcons.failed, null, Modifier.size(13.dp), tint = c.danger)
+                    else -> Icon(LeashIcons.done, null, Modifier.size(13.dp), tint = c.textTertiary)
+                }
+            }
             Text(
-                res().let { r -> segment.liveLine?.let(r::liveText) ?: r.summaryText(segment.summary) }, style = Leash.type.footnote,
-                color = if (blocked) c.attention else if (active) c.textSecondary else c.textTertiary,
-                // the live action is cut in the middle (a command or path); the summary of the run so far wraps
+                label, style = Leash.type.footnote,
+                color = when {
+                    blocked -> c.attention
+                    !active && failed > 0 -> c.danger
+                    active -> c.textSecondary
+                    else -> c.textTertiary
+                },
                 maxLines = if (active) 1 else 2, overflow = if (active) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false).shimmer(active && !blocked, phase, leadingInset = 26.dp),
             )
             if (rows.isNotEmpty()) Icon(LeashIcons.chevronDown, null, Modifier.size(14.dp).rotate(rot), tint = c.textTertiary)
         }
-        if (open) StepList(rows, store, onOpenSubagent, Modifier.padding(start = 8.dp))
+        if (open) StepList(rows, store, onOpenSubagent, Modifier.padding(start = 8.dp), translateThoughts = store.isGemini)
     }
 }
 
 /** Rows of an expanded run on the step rail; a long list shows its first three and last ten steps. */
 @Composable
-fun StepList(rows: List<StepRowModel>, store: ChatStore, onOpenSubagent: (String) -> Unit, modifier: Modifier = Modifier) {
+fun StepList(
+    rows: List<StepRowModel>,
+    store: ChatStore,
+    onOpenSubagent: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    translateThoughts: Boolean = false,
+) {
     var showAll by rememberSaveable { mutableStateOf(false) }
     val collapsed = rows.size > 30 && !showAll
     StepRail(modifier) {
         val head = if (collapsed) rows.take(3) else rows
-        head.forEach { StepRow(it, store, onOpenSubagent) }
+        head.forEach { StepRow(it, store, onOpenSubagent, translateThoughts) }
         if (collapsed) {
             Text(
                 pluralStringResource(R.plurals.show_earlier_steps, rows.size - 13, rows.size - 13),
                 Modifier.pressable(scale = PressScale.Text) { showAll = true }.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
                 style = Leash.type.footnote.medium(), color = Leash.colors.accent,
             )
-            rows.takeLast(10).forEach { StepRow(it, store, onOpenSubagent) }
+            rows.takeLast(10).forEach { StepRow(it, store, onOpenSubagent, translateThoughts) }
         }
     }
 }
 
 @Composable
-fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Unit) {
+fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Unit, translateThoughts: Boolean = false) {
     ObserveChat()
     val kind = row.kind
     if (kind is StepRowModel.Kind.Subagent) { SubagentStepRow(kind.item, onOpenSubagent); return }
@@ -185,6 +238,17 @@ fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Uni
     val open = row.id in store.expandedSteps
     val openFile = LocalOpenFile.current
     val textRow = kind is StepRowModel.Kind.Thought || kind is StepRowModel.Kind.Note
+    val trState by ThoughtTranslator.shared.state.collectAsStateWithLifecycle()
+    val shouldTranslate = translateThoughts && trState.enabled && kind is StepRowModel.Kind.Thought
+    if (kind is StepRowModel.Kind.Thought) {
+        LaunchedEffect(kind.item.id, shouldTranslate, trState.readinessVersion, trState.targetLanguage) {
+            if (shouldTranslate) ThoughtTranslator.shared.translateIfNeeded(kind.item, live = false) { store.touch() }
+        }
+    }
+    val thoughtTranslating = if (kind is StepRowModel.Kind.Thought && shouldTranslate) {
+        val raw = kind.item.text.trim()
+        kind.item.isTranslating || (trState.isDownloading && kind.item.translatedText == null && ThoughtTranslatorText.needsTranslationFromEnglish(raw, trState.targetLanguage))
+    } else false
     val icon: ImageVector = when (kind) {
         is StepRowModel.Kind.Thought -> LeashIcons.think
         is StepRowModel.Kind.Note -> LeashIcons.note
@@ -196,7 +260,10 @@ fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Uni
     var stepKind = StepKind.Other
     var annotated: androidx.compose.ui.text.AnnotatedString? = null
     when (kind) {
-        is StepRowModel.Kind.Thought -> { stepKind = StepKind.Thought; annotated = rememberInline(kind.item.text.trim(), openFile) }
+        is StepRowModel.Kind.Thought -> {
+            stepKind = StepKind.Thought
+            annotated = rememberInline(kind.item.displayedThoughtText(shouldTranslate), openFile, baseColor = c.thoughtInk)
+        }
         is StepRowModel.Kind.Note -> { stepKind = StepKind.Note; annotated = rememberInline(kind.item.text.trim(), openFile) }
         is StepRowModel.Kind.Reads -> title = pluralStringResource(R.plurals.read_files, kind.items.size, kind.items.size)
         is StepRowModel.Kind.Tool -> {
@@ -214,21 +281,34 @@ fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Uni
     val tool = (kind as? StepRowModel.Kind.Tool)?.item
     StepRowView(
         icon, title, stepKind,
-        open = open,
+        open = open || thoughtTranslating,
         adds = tool?.takeIf { it.firstDiff != null }?.diffAdds,
         dels = tool?.takeIf { it.firstDiff != null }?.diffDels,
         autoApproved = tool?.autoApproved == true,
         failed = tool?.status == "failed",
-        running = tool?.status == "in_progress",
+        running = (tool?.status == "in_progress") || thoughtTranslating,
         onClick = { store.toggleStep(row.id) },
         annotatedTitle = annotated,
-        detail = if (textRow) null else ({
-            when (kind) {
-                is StepRowModel.Kind.Reads -> ReadsDetail(kind.items)
-                is StepRowModel.Kind.Tool -> ToolDetail(kind.item)
-                else -> Unit
-            }
-        }),
+        detail = when {
+            thoughtTranslating -> ({
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Spinner(size = 10.dp)
+                    Text(
+                        stringResource(if (trState.isDownloading) R.string.thought_translation_downloading_pack else R.string.thought_translation_in_progress),
+                        style = Leash.type.caption2,
+                        color = c.textTertiary,
+                    )
+                }
+            })
+            textRow -> null
+            else -> ({
+                when (kind) {
+                    is StepRowModel.Kind.Reads -> ReadsDetail(kind.items)
+                    is StepRowModel.Kind.Tool -> ToolDetail(kind.item)
+                    else -> Unit
+                }
+            })
+        },
     )
 }
 
@@ -282,8 +362,8 @@ fun DiffBlock(path: String, old: String?, new: String, maxLines: Int = 12, whole
     val hunks = remember(full) { LineDiff.hunks(full) }
     var all by rememberSaveable(path, new.length) { mutableStateOf(false) }
     var whole by rememberSaveable(path, new.length, "whole") { mutableStateOf(false) }
-    val lines = if (wholeFile && whole) full.take(5_000) else hunks
-    val shown = if (all || (wholeFile && whole)) lines else lines.take(maxLines)
+    val lines = if (whole) full.take(5_000) else hunks
+    val shown = if (all || whole) lines else lines.take(maxLines)
     val (adds, dels) = remember(full) { LineDiff.stats(full) }
     val models = shown.map { l ->
         when (l) {
@@ -293,14 +373,18 @@ fun DiffBlock(path: String, old: String?, new: String, maxLines: Int = 12, whole
             is DiffLine.Gap -> DiffLineModel.Gap("⋯ " + pluralStringResource(R.plurals.unchanged_lines, l.skipped, l.skipped))
         }
     }
+    val canWhole = whole || hunks.size != full.size
     DiffBlockView(
         path.ifEmpty { "—" }, adds, dels, models,
         toggleLabel = when {
-            wholeFile && (whole || hunks.size != full.size) -> stringResource(if (whole) R.string.show_changes_only else R.string.show_whole_file)
+            canWhole && (wholeFile || all || lines.size <= maxLines) -> stringResource(if (whole) R.string.show_changes_only else R.string.show_whole_file)
             lines.size > maxLines && !all -> stringResource(R.string.show_all_diff, lines.size)
             else -> null
         },
-        onToggle = { if (wholeFile && (whole || hunks.size != full.size)) whole = !whole else all = true },
+        onToggle = {
+            if (canWhole && (wholeFile || all || lines.size <= maxLines)) whole = !whole
+            else all = true
+        },
         onPath = { if (path.isNotEmpty()) openFile(path) },
     )
 }

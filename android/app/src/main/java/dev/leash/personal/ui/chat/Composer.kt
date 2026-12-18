@@ -67,12 +67,12 @@ import dev.leash.personal.ui.design.components.ComposerSlab as DesignComposerSla
 fun TrayShell(modifier: Modifier = Modifier, contentPadding: PaddingValues = PaddingValues(14.dp), content: @Composable () -> Unit) =
     DesignTrayShell(modifier, contentPadding) { content() }
 
-/** What the composer's "+" offers; null entries are left out. */
+/** What the composer's "+" offers; null entries are left out (matches iOS: Photos, Files, /btw, Second Opinion). */
 class ComposerAddActions(
     val onPhoto: (() -> Unit)?,
     val onFile: () -> Unit,
     val onSideQuestion: (() -> Unit)?,
-    val onShell: () -> Unit,
+    val onSecondOpinion: (() -> Unit)? = null,
 )
 
 /** The line under the attachments that says what the mode is or why it can't go yet (shell, side question). */
@@ -106,6 +106,8 @@ fun ComposerSlab(
     onSendNext: () -> Unit,
     onDismissError: () -> Unit,
     onLeaveMode: () -> Unit,
+    launchTick: Int = 0,
+    topBar: (@Composable () -> Unit)? = null,
 ) {
     val c = Leash.colors
     val reduced = LocalReduceMotion.current
@@ -128,13 +130,18 @@ fun ComposerSlab(
             LeashMenu(addMenu, { addMenu = false }) {
                 add.onPhoto?.let { LeashMenuItem(stringResource(R.string.photo_library), { addMenu = false; it() }, icon = LeashIcons.photo) }
                 LeashMenuItem(stringResource(R.string.choose_files), { addMenu = false; add.onFile() }, icon = LeashIcons.folder)
-                if (add.onSideQuestion != null) {
+                if (add.onSideQuestion != null || add.onSecondOpinion != null) {
                     LeashMenuDivider()
-                    LeashMenuItem(stringResource(R.string.ask_side_question), { addMenu = false; add.onSideQuestion.invoke() }, icon = LeashIcons.sideQuestion)
+                    add.onSideQuestion?.let {
+                        LeashMenuItem(stringResource(R.string.ask_side_question), { addMenu = false; it() }, icon = LeashIcons.sideQuestion)
+                    }
+                    add.onSecondOpinion?.let {
+                        LeashMenuItem(stringResource(R.string.second_opinion), { addMenu = false; it() }, icon = LeashIcons.secondOpinion)
+                    }
                 }
-                LeashMenuItem(stringResource(R.string.run_shell_command), { addMenu = false; add.onShell() }, icon = LeashIcons.terminal)
             }
         }),
+        topBar = topBar,
         fieldModifier = Modifier
             .focusRequester(focusRequester)
             .onFocusChanged { onFocusChanged(it.isFocused) }
@@ -155,13 +162,13 @@ fun ComposerSlab(
         AnimatedVisibility(secondaryStop, enter = Motion.trailingPopEnter(reduced), exit = Motion.trailingPopExit(reduced)) {
             SecondaryStopButton(stringResource(R.string.stop), onStop)
         }
-        PrimaryAction(glyph, steerable, onSend, onStop, onSendNext)
+        PrimaryAction(glyph, steerable, launchTick, onSend, onStop, onSendNext)
     }
 }
 
 /** One circle that is Stop, Send or (greyed out) nothing; its fill and symbol change in place. */
 @Composable
-private fun PrimaryAction(glyph: ActionGlyph, steerable: Boolean, onSend: () -> Unit, onStop: () -> Unit, onSendNext: () -> Unit) {
+private fun PrimaryAction(glyph: ActionGlyph, steerable: Boolean, launchTick: Int, onSend: () -> Unit, onStop: () -> Unit, onSendNext: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val sendLabel = stringResource(R.string.send)
     val stopLabel = stringResource(R.string.stop)
@@ -175,6 +182,7 @@ private fun PrimaryAction(glyph: ActionGlyph, steerable: Boolean, onSend: () -> 
             when (glyph) { ActionGlyph.Stop -> stopLabel; ActionGlyph.Run, ActionGlyph.RunDisabled -> stringResource(R.string.run); else -> sendLabel },
             onClick = { if (glyph == ActionGlyph.Stop) onStop() else onSend() },
             onLongClick = if (steerable) ({ menu = true }) else null,
+            launchTick = launchTick,
             accessibilityActions = if (steerable) listOf(CustomAccessibilityAction(sendNextLabel) { onSendNext(); true }) else emptyList(),
         )
         LeashMenu(menu, { menu = false }) {
@@ -187,23 +195,28 @@ private fun PrimaryAction(glyph: ActionGlyph, steerable: Boolean, onSend: () -> 
 @Composable
 fun CommandPalette(items: List<AgentCommand>, compact: Boolean, pick: (AgentCommand) -> Unit) {
     val c = Leash.colors
-    val rowHeight = 56.dp
+    val rowHeight = 52.dp
     // a half row at the bottom says the list scrolls; fewer matches shrink it
     val rows = minOf(items.size.toFloat(), if (compact) 2.5f else 4.5f)
     TrayShell(contentPadding = PaddingValues(vertical = 4.dp)) {
         LazyColumn(Modifier.height(rowHeight * rows)) {
-            itemsIndexed(items, key = { _, cmd -> cmd.name }) { _, cmd ->
-                Column(
-                    Modifier.fillMaxWidth().height(rowHeight)
-                        .pressable(scale = PressScale.Row, highlight = true, onClickLabel = stringResource(R.string.command_insert)) { pick(cmd) }
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("/" + cmd.name, style = Leash.type.mono.copy(fontSize = Leash.type.callout.fontSize).semibold(), color = c.textPrimary, maxLines = 1)
-                        if (!cmd.hint.isNullOrEmpty()) Text(cmd.hint, style = Leash.type.callout, color = c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            itemsIndexed(items, key = { _, cmd -> cmd.name }) { idx, cmd ->
+                Column(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.fillMaxWidth().height(rowHeight)
+                            .pressable(scale = PressScale.Row, highlight = true, onClickLabel = stringResource(R.string.command_insert)) { pick(cmd) }
+                            .padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("/" + cmd.name, style = Leash.type.callout.semibold(), color = c.textPrimary, maxLines = 1)
+                            if (!cmd.hint.isNullOrEmpty()) Text(cmd.hint, style = Leash.type.callout, color = c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (cmd.description.isNotEmpty()) Text(cmd.description, style = Leash.type.footnote, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (cmd.description.isNotEmpty()) Text(cmd.description, style = Leash.type.footnote, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (idx < items.lastIndex) {
+                        dev.leash.personal.ui.design.components.Hairline(Modifier.padding(start = 16.dp))
+                    }
                 }
             }
         }

@@ -89,7 +89,11 @@ fun NewSessionScreen(model: AppModel, controller: NewSessionController, onBack: 
     val state by model.state.collectAsStateWithLifecycle()
     val c = Leash.colors
     val agentIds = remember(state.agents) { if (state.agents.isEmpty()) listOf("agy") else state.agents.map { it.id } }
-    LaunchedEffect(agentIds) { if (controller.agent !in agentIds) controller.agent = agentIds.first() }
+    LaunchedEffect(agentIds, state.lastNewAgent) {
+        if (controller.agent !in agentIds) {
+            controller.agent = if (state.lastNewAgent in agentIds) state.lastNewAgent else agentIds.first()
+        }
+    }
     val agent = controller.agent
     LazyScreen(
         stringResource(R.string.new_conversation_title), onBack,
@@ -97,7 +101,13 @@ fun NewSessionScreen(model: AppModel, controller: NewSessionController, onBack: 
     ) {
         if (agentIds.size > 1) item("agents") {
             SegmentedControl(
-                agentIds.map { state.agentLabel(it) }, agentIds.indexOf(agent).coerceAtLeast(0), { controller.agent = agentIds[it] },
+                agentIds.map { state.agentLabel(it) },
+                agentIds.indexOf(agent).coerceAtLeast(0),
+                { idx ->
+                    val chosen = agentIds[idx]
+                    controller.agent = chosen
+                    model.setLastNewAgent(chosen)
+                },
                 Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp).fillMaxWidth(),
             )
         }

@@ -34,9 +34,10 @@ class SessionGroupingTest {
 
     @Test fun bigFoldersShowFiveAndRunningOnes() {
         val items = (1..9).map { s("r$it", "/p", running = it == 8) }
+        assertEquals(listOf("r8"), SessionGrouping.working(items).map { it.id })
         val g = SessionGrouping.groups(items).single()
         val (shown, hidden) = SessionGrouping.visibleItems(g, searching = false)
-        assertEquals(listOf("r1", "r2", "r3", "r4", "r5", "r8"), shown.map { it.id })
+        assertEquals(listOf("r1", "r2", "r3", "r4", "r5"), shown.map { it.id })
         assertEquals(3, hidden)
         assertEquals(0, SessionGrouping.visibleItems(g, searching = true).second)
         val small = SessionGrouping.groups((1..7).map { s("q$it", "/p") }).single()

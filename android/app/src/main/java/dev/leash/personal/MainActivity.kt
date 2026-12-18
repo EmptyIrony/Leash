@@ -9,6 +9,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.LeashLink
 import dev.leash.personal.core.TailnetDebug
@@ -38,7 +40,11 @@ class MainActivity : ComponentActivity() {
         // a link that started the activity; after a recreation it was handled already
         if (savedInstanceState == null) { TailnetDebug.apply(model, app.appScope, intent); handleLink(intent) }
         setContent {
-            LeashDesignTheme(dark = forceDark ?: androidx.compose.foundation.isSystemInDarkTheme()) {
+            val state by model.state.collectAsStateWithLifecycle()
+            LeashDesignTheme(
+                dark = forceDark ?: androidx.compose.foundation.isSystemInDarkTheme(),
+                hapticsEnabled = state.hapticsEnabled,
+            ) {
                 LeashRoot(model)
             }
         }

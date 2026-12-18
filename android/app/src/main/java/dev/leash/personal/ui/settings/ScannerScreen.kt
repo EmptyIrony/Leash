@@ -12,45 +12,55 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import dev.leash.personal.R
+import dev.leash.personal.core.PairingInfo
+import dev.leash.personal.core.parsePairingLink
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashDesignTheme
+import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.components.BackButton
 import dev.leash.personal.ui.design.components.LeashButton
 import dev.leash.personal.ui.design.components.TopBar
-import dev.leash.personal.core.PairingInfo
-import dev.leash.personal.core.parsePairingLink
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.delay
 
 /** Reads the pairing QR code with CameraX and ML Kit's bundled barcode model (no Google Play services involved). */
 @Composable
@@ -60,11 +70,25 @@ fun ScannerScreen(onResult: (PairingInfo) -> Unit, onBack: () -> Unit) {
     var asked by remember { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok; asked = true }
     var failure by remember { mutableStateOf<String?>(null) }
+    var wrongQr by remember { mutableStateOf(false) }
+
+    // Re-check camera permission when returning from system App Settings (fixes stale denied screen)
+    LifecycleResumeEffect(Unit) {
+        granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        onPauseOrDispose { }
+    }
+
+    LaunchedEffect(wrongQr) {
+        if (wrongQr) {
+            delay(2_200L)
+            wrongQr = false
+        }
+    }
 
     // the camera fills the screen in both themes: light status bar icons while it shows, the theme's again after
     val view = androidx.compose.ui.platform.LocalView.current
     val dark = Leash.colors.dark
-    androidx.compose.runtime.DisposableEffect(view, dark) {
+    DisposableEffect(view, dark) {
         val window = (view.context as? android.app.Activity)?.window
         val bars = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
         bars?.isAppearanceLightStatusBars = false
@@ -83,17 +107,59 @@ fun ScannerScreen(onResult: (PairingInfo) -> Unit, onBack: () -> Unit) {
                     else Info(stringResource(R.string.camera_needed), stringResource(R.string.grant_camera)) { launcher.launch(Manifest.permission.CAMERA) }
                 }
                 else -> {
-                    CameraPreview(onResult, onFailure = { failure = it })
-                    Text(
-                        failure ?: stringResource(R.string.scan_hint),
-                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(24.dp), color = Color.White, textAlign = TextAlign.Center, style = Leash.type.subheadline,
+                    CameraPreview(
+                        onResult = onResult,
+                        onNonPairingQr = { wrongQr = true },
+                        onFailure = { failure = it },
                     )
+                    ScannerReticle(Modifier.align(Alignment.Center))
+                    val caption = failure ?: if (wrongQr) stringResource(R.string.scan_not_leash_qr) else stringResource(R.string.scan_hint)
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 28.dp)
+                            .clip(LeashShapes.capsule)
+                            .background(Color.Black.copy(alpha = 0.64f))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), LeashShapes.capsule)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            caption,
+                            color = if (wrongQr || failure != null) Color(0xFFFFB340) else Color.White,
+                            textAlign = TextAlign.Center,
+                            style = Leash.type.subheadline,
+                        )
+                    }
                 }
             }
         }
         LeashDesignTheme(dark = true, systemBars = false) {
             TopBar(title = stringResource(R.string.scan_title), navigation = { BackButton(stringResource(R.string.back), onBack) }, edgeVisible = false)
         }
+    }
+}
+
+@Composable
+private fun ScannerReticle(modifier: Modifier = Modifier) {
+    Canvas(modifier.size(220.dp)) {
+        val len = 28.dp.toPx()
+        val stroke = 3.dp.toPx()
+        val ink = Color.White.copy(alpha = 0.78f)
+        val w = size.width
+        val h = size.height
+        // Top-left
+        drawLine(ink, Offset(0f, 0f), Offset(len, 0f), stroke, StrokeCap.Round)
+        drawLine(ink, Offset(0f, 0f), Offset(0f, len), stroke, StrokeCap.Round)
+        // Top-right
+        drawLine(ink, Offset(w, 0f), Offset(w - len, 0f), stroke, StrokeCap.Round)
+        drawLine(ink, Offset(w, 0f), Offset(w, len), stroke, StrokeCap.Round)
+        // Bottom-left
+        drawLine(ink, Offset(0f, h), Offset(len, h), stroke, StrokeCap.Round)
+        drawLine(ink, Offset(0f, h), Offset(0f, h - len), stroke, StrokeCap.Round)
+        // Bottom-right
+        drawLine(ink, Offset(w, h), Offset(w - len, h), stroke, StrokeCap.Round)
+        drawLine(ink, Offset(w, h), Offset(w, h - len), stroke, StrokeCap.Round)
     }
 }
 
@@ -106,7 +172,11 @@ private fun Info(text: String, action: String?, onAction: (() -> Unit)?) {
 }
 
 @Composable
-private fun CameraPreview(onResult: (PairingInfo) -> Unit, onFailure: (String) -> Unit) {
+private fun CameraPreview(
+    onResult: (PairingInfo) -> Unit,
+    onNonPairingQr: () -> Unit,
+    onFailure: (String) -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val done = remember { AtomicBoolean(false) }
@@ -130,6 +200,7 @@ private fun CameraPreview(onResult: (PairingInfo) -> Unit, onFailure: (String) -
                         .addOnSuccessListener { codes ->
                             val info = codes.firstNotNullOfOrNull { c -> c.rawValue?.let { parsePairingLink(it) } }
                             if (info != null && done.compareAndSet(false, true)) onResult(info)
+                            else if (codes.any { !it.rawValue.isNullOrEmpty() }) onNonPairingQr()
                         }
                         .addOnCompleteListener { proxy.close() }
                 }

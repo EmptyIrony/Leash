@@ -111,15 +111,23 @@ fun SubagentScreen(model: AppModel, rootId: String, childId: String, onBack: () 
                             }
                             is DisplayItem.Activity -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val g = d.group
-                                if (g.live) LiveLine(if (needsAction) stringResource(R.string.waiting_approval) else res().liveText(liveAction ?: g.liveAction), needsAction)
+                                val steps = StepRowModel.build(g.steps)
+                                if (g.live) {
+                                    if (!needsAction && steps.isEmpty()) {
+                                        dev.leash.personal.ui.design.RoseWaitView(label = stringResource(R.string.thinking_plain))
+                                    } else {
+                                        LiveLine(if (needsAction) stringResource(R.string.waiting_approval) else res().liveText(liveAction ?: g.liveAction), needsAction)
+                                    }
+                                }
                                 val checklist = g.checklist
                                 if (checklist.isNotEmpty()) ChecklistView(checklist)
-                                val steps = StepRowModel.build(g.steps)
-                                if (steps.isNotEmpty()) StepList(steps, store, onOpenSubagent)
+                                if (steps.isNotEmpty()) StepList(steps, store, onOpenSubagent, translateThoughts = store.isGeminiSubagent(item))
                             }
-                            is DisplayItem.Answer -> AnswerView(d.item)
+                            is DisplayItem.Thought -> ThoughtRow(d.item, live = item.isRunning && d.id == rows.lastOrNull()?.id, translateToTarget = store.isGeminiSubagent(item), onUpdated = { store.touch() })
+                            is DisplayItem.Answer -> AnswerView(d.item, live = item.isRunning && d.id == rows.lastOrNull()?.id)
                             is DisplayItem.Notice -> NoticeView(d.notice)
                             is DisplayItem.PlanDoc -> PlanCard(d.plan)
+                            is DisplayItem.Checklist -> LiveChecklistRow(d.checklist, store)
                             is DisplayItem.Stats, is DisplayItem.Segment, is DisplayItem.Changes -> {}
                         }
                     }

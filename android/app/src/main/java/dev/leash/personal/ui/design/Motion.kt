@@ -50,7 +50,13 @@ enum class MotionCurve(val spring: SpringParams, val reducedMillis: Int) {
     /** Small state feedback: enabled ↔ disabled, a label or glyph changing. iOS .smooth(0.22). */
     Quick(SpringParams.swiftUI(0.22, 0.0), 150),
     /** Touch-down feedback: in fast, settles without a visible bounce. iOS .snappy(0.18). */
-    Press(SpringParams.swiftUI(0.18, 0.15), 100);
+    Press(SpringParams.swiftUI(0.18, 0.15), 100),
+    /** Expressive jelly pop for unread dot, emblem arrival, and send launch bounce. */
+    JellyPop(SpringParams.swiftUI(0.32, 0.44), 150),
+    /** Gentle bouncy settle for race pills and rank badges. */
+    JellyPill(SpringParams.swiftUI(0.26, 0.30), 150),
+    /** 3D card holographic snap-back spring. */
+    JellyTilt(SpringParams.swiftUI(0.42, 0.32), 180);
 
     fun <T> spec(reduced: Boolean, visibilityThreshold: T? = null): FiniteAnimationSpec<T> =
         if (reduced) tween(reducedMillis, easing = if (this == Press) LinearOutSlowInEasing else FastOutSlowInEasing)
@@ -75,6 +81,12 @@ object Motion {
     fun <T> quick(): FiniteAnimationSpec<T> = MotionCurve.Quick.spec(reduced)
     @Composable @ReadOnlyComposable
     fun <T> press(): FiniteAnimationSpec<T> = MotionCurve.Press.spec(reduced)
+    @Composable @ReadOnlyComposable
+    fun <T> jellyPop(): FiniteAnimationSpec<T> = MotionCurve.JellyPop.spec(reduced)
+    @Composable @ReadOnlyComposable
+    fun <T> jellyPill(): FiniteAnimationSpec<T> = MotionCurve.JellyPill.spec(reduced)
+    @Composable @ReadOnlyComposable
+    fun <T> jellyTilt(): FiniteAnimationSpec<T> = MotionCurve.JellyTilt.spec(reduced)
 
     private fun ints(c: MotionCurve, r: Boolean) = c.spec<IntOffset>(r, IntOffset(1, 1))
     private fun sizes(c: MotionCurve, r: Boolean) = c.spec<IntSize>(r, IntSize(1, 1))

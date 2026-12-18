@@ -19,13 +19,12 @@ class SubagentFoldTest {
 
     @Test fun promptThenOneGroupOfSteps() {
         val rows = foldSubagent(child())
-        assertEquals(2, rows.size)
+        assertEquals(3, rows.size)
         assertEquals("List the Gradle files", (rows[0] as DisplayItem.User).item.text)
-        val g = (rows[1] as DisplayItem.Activity).group
-        // the child's note before its tool call is a step of the group, not an answer
-        assertEquals(2, g.steps.size)
-        assertTrue(g.steps[0] is ChatEntry.Message)
-        assertTrue(g.steps[1] is ChatEntry.Tool)
+        assertEquals("Found 3 build files.", (rows[1] as DisplayItem.Answer).item.text)
+        val g = (rows[2] as DisplayItem.Activity).group
+        assertEquals(1, g.steps.size)
+        assertTrue(g.steps[0] is ChatEntry.Tool)
         assertEquals(false, g.live)
     }
 
