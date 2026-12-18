@@ -569,9 +569,10 @@ fn synthetic_subagents_reconcile_mid_turn_from_status_db() {
     // Poll 3: once grace window passes for fast-finishing B, reconcile settles B while missing C stays running
     {
         let mut st = h.lock();
-        let b_launch = st.children.get(&format!("agy-sub:{sid}:tc-b")).unwrap().launched_at;
+        let b = st.children.get(&format!("agy-sub:{sid}:tc-b")).unwrap();
+        let b_grace_since = b.launched_at.max(b.launch_completed_at);
         let snap: Vec<SubagentStatus> = statuses.lock().unwrap().iter().map(|(id, &busy)| mk_status(id, "", None, None, 0, busy, false)).collect();
-        assert_eq!(h.reconcile_synthetic_subagents(&mut st, &snap, b_launch + 4000), 1);
+        assert_eq!(h.reconcile_synthetic_subagents(&mut st, &snap, b_grace_since + 4000), 1);
         assert_eq!(subagents_running(&st, sid), 1);
     }
 
@@ -807,8 +808,10 @@ fn synthetic_subagents_discover_from_parent_db_without_tool_output() {
     // Poll 3: after grace window passes, fast-finishing cid_3 settles too
     {
         let mut st = h.lock();
+        let c3 = st.children.get(&format!("agy-sub:{sid}:tc-3")).unwrap();
+        let c3_grace_since = c3.launched_at.max(c3.launch_completed_at).max(launched + 80);
         let snap = db_rows.lock().unwrap().clone();
-        assert_eq!(h.reconcile_synthetic_subagents(&mut st, &snap, launched + 5000), 1);
+        assert_eq!(h.reconcile_synthetic_subagents(&mut st, &snap, c3_grace_since + 4000), 1);
         assert_eq!(subagents_running(&st, sid), 0);
     }
 

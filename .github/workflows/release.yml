@@ -301,12 +301,20 @@ jobs:
             "$APP"
           codesign --verify --deep --strict "$APP"
 
+          rm -rf build/dmg-stage
           mkdir -p build/dmg-stage dist
           cp -R "$APP" build/dmg-stage/Leash.app
           ln -s /Applications build/dmg-stage/Applications
+          rm -rf build/macos
+
+          # Explicit -size avoids hdiutil -srcfolder under-sizing APFS images for small app bundles (ENOSPC on /Volumes/Leash).
+          STAGE_KB=$(du -sk build/dmg-stage | awk '{print $1}')
+          DMG_MB=$(( STAGE_KB / 1024 * 2 + 64 ))
           hdiutil create \
             -volname "Leash" \
             -srcfolder build/dmg-stage \
+            -size "${DMG_MB}m" \
+            -fs APFS \
             -ov -format UDZO \
             "dist/Leash-macOS-${{ needs.meta.outputs.tag }}.dmg"
 
