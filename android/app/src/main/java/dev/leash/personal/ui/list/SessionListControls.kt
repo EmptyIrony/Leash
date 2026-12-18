@@ -295,30 +295,34 @@ internal fun ConversationItem(
             false
         },
     )
+    val swipingRight = swipeState.dismissDirection == SwipeToDismissBoxValue.StartToEnd
     Box(modifier) {
         SwipeToDismissBox(
             state = swipeState,
             enableDismissFromStartToEnd = true,
             enableDismissFromEndToStart = false,
             backgroundContent = {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(c.accent)
-                        .padding(horizontal = 20.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Icon(
-                        if (unread) LeashIcons.markRead else LeashIcons.markUnread,
-                        contentDescription = stringResource(if (unread) R.string.mark_read else R.string.mark_unread),
-                        tint = c.onAccent,
-                        modifier = Modifier.size(20.dp),
-                    )
+                if (swipingRight) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(c.accent)
+                            .padding(horizontal = 20.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Icon(
+                            if (unread) LeashIcons.markRead else LeashIcons.markUnread,
+                            contentDescription = stringResource(if (unread) R.string.mark_read else R.string.mark_unread),
+                            tint = c.onAccent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             },
         ) {
             SessionRow(
                 s.displayTitle ?: stringResource(R.string.conversation_untitled, s.shortId),
+                modifier = Modifier.background(c.bgRaised),
                 unread = unread,
                 status = when {
                     s.pendingCount > 0 -> RowStatus.NeedsYou
