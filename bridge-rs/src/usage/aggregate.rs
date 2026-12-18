@@ -2,7 +2,7 @@
 
 use super::extract::TokenBreakdown;
 use super::pricing::{CostSource, PricingTable};
-use super::UsageRecord;
+use super::StoredRecord;
 use crate::json::Value;
 use crate::localtime;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -59,6 +59,9 @@ struct AgentAcc {
     cost_usd: f64,
     reported_cost_usd: f64,
     estimated_cost_usd: f64,
+    external_cost_usd: f64,
+    external_tokens: u64,
+    external_turns: u64,
     tokens: TokenBreakdown,
     turns: u64,
 }
@@ -71,6 +74,7 @@ struct ModelAcc {
     has_reported: bool,
     has_estimated: bool,
     has_unpriced: bool,
+    external_turns: u64,
     tokens: TokenBreakdown,
     turns: u64,
 }
@@ -92,7 +96,7 @@ fn day_label(ms: u64) -> String {
 fn build_buckets(
     period: Period,
     now_ms: u64,
-    records: &[UsageRecord],
+    records: &[StoredRecord],
     agent_filter: Option<&str>,
 ) -> (&'static str, u64, u64, Option<(u64, u64)>, Vec<BucketSpec>) {
     let today_start = localtime::day_start(now_ms);
@@ -248,7 +252,7 @@ pub fn query_window(
 }
 
 pub fn aggregate(
-    records: &[UsageRecord],
+    records: &[StoredRecord],
     pricing: &PricingTable,
     agent_labels: &HashMap<String, String>,
     period: Period,
@@ -263,6 +267,9 @@ pub fn aggregate(
     let mut total_cost = 0.0;
     let mut reported_cost = 0.0;
     let mut estimated_cost = 0.0;
+    let mut external_cost = 0.0;
+    let mut external_tokens: u64 = 0;
+    let mut external_turns: u64 = 0;
     let mut total_turns: u64 = 0;
     let mut unpriced_models: HashSet<String> = HashSet::new();
 
@@ -299,6 +306,11 @@ pub fn aggregate(
         total_turns += 1;
         total_tokens.add_assign(&rec_tokens);
         total_cost += priced.total_cost_usd;
+        if rec.is_external {
+            external_cost += priced.total_cost_usd;
+            external_tokens = external_tokens.saturating_add(rec_tokens.effective_total_tokens());
+            external_turns += 1;
+        }
         match priced.source {
             CostSource::Reported => reported_cost += priced.total_cost_usd,
             CostSource::Estimated => estimated_cost += priced.total_cost_usd,
@@ -317,6 +329,11 @@ pub fn aggregate(
         // Per-agent accumulation
         let ag = by_agent.entry(rec.agent.clone()).or_default();
         ag.cost_usd += priced.total_cost_usd;
+        if rec.is_external {
+            ag.external_cost_usd += priced.total_cost_usd;
+            ag.external_tokens = ag.external_tokens.saturating_add(rec_tokens.effective_total_tokens());
+            ag.external_turns += 1;
+        }
         match priced.source {
             CostSource::Reported => ag.reported_cost_usd += priced.total_cost_usd,
             CostSource::Estimated => ag.estimated_cost_usd += priced.total_cost_usd,
@@ -344,6 +361,9 @@ pub fn aggregate(
             ma.cost_usd += m_cost;
             ma.tokens.add_assign(&m.tokens);
             ma.turns += 1;
+            if rec.is_external {
+                ma.external_turns += 1;
+            }
             match m_src {
                 CostSource::Reported => ma.has_reported = true,
                 CostSource::Estimated => ma.has_estimated = true,
@@ -390,6 +410,9 @@ pub fn aggregate(
                 "costUsd" => round_usd(a.cost_usd),
                 "reportedCostUsd" => round_usd(a.reported_cost_usd),
                 "estimatedCostUsd" => round_usd(a.estimated_cost_usd),
+                "externalCostUsd" => round_usd(a.external_cost_usd),
+                "externalTokens" => a.external_tokens,
+                "externalTurns" => a.external_turns,
                 "turns" => a.turns,
                 "inputTokens" => a.tokens.input_tokens,
                 "cachedReadTokens" => a.tokens.cached_read_tokens,
@@ -421,6 +444,7 @@ pub fn aggregate(
                 "costUsd" => round_usd(m.cost_usd),
                 "costSource" => src,
                 "turns" => m.turns,
+                "externalTurns" => m.external_turns,
                 "inputTokens" => m.tokens.input_tokens,
                 "cachedReadTokens" => m.tokens.cached_read_tokens,
                 "cachedWriteTokens" => m.tokens.cached_write_tokens,
@@ -454,6 +478,9 @@ pub fn aggregate(
             "costUsd" => round_usd(total_cost),
             "reportedCostUsd" => round_usd(reported_cost),
             "estimatedCostUsd" => round_usd(estimated_cost),
+            "externalCostUsd" => round_usd(external_cost),
+            "externalTokens" => external_tokens,
+            "externalTurns" => external_turns,
             "inputTokens" => total_tokens.input_tokens,
             "cachedReadTokens" => total_tokens.cached_read_tokens,
             "cachedWriteTokens" => total_tokens.cached_write_tokens,

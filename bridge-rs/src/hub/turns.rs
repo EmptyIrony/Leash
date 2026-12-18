@@ -293,6 +293,9 @@ impl Hub {
             }
             Err(e) => {
                 s.last_stop_reason = Some("error".into());
+                if s.inflight <= 1 {
+                    self.record_partial_turn_usage(&mut st, sid);
+                }
                 self.record(&mut st, sid, obj! { "sessionUpdate" => "notice", "severity" => "error", "title" => "Prompt failed", "description" => e.message.as_str(), "_meta" => synthetic() });
             }
         }
@@ -379,6 +382,51 @@ impl Hub {
         s.queue.insert(at, item);
         self.broadcast_queue(&st, &sid);
         Ok(obj! { "id" => id, "index" => at })
+    }
+
+    /// Persist mid-turn usage observed before an errored/interrupted turn (e.g. `agy` `turnUsage`
+    /// fallback or Claude SDK cumulative cost delta) so failed long turns do not vanish from the ledger.
+    fn record_partial_turn_usage(&self, st: &mut Locked<'_>, sid: &str) {
+        let Some(store) = &self.usage else { return };
+        let end = rt::now_ms();
+        let (models, cwd, duration_ms, reported_cost_usd, next_session_cost) = {
+            let Some(s) = st.sessions.get_mut(sid) else { return };
+            let mut models = std::mem::take(&mut s.accum_models);
+            if models.is_empty() {
+                let fallback_model = crate::usage::resolve_session_model(&s.config_options, s.last_usage_model.as_deref());
+                models = crate::usage::extract_prompt_usage(&Value::object(), s.turn_usage_fallback.as_ref(), &fallback_model);
+            }
+            let (reported_cost_usd, next_session_cost) =
+                crate::usage::compute_session_cost_delta(s.last_session_cost_usd, s.turn_cost_latest.take());
+            s.last_session_cost_usd = next_session_cost;
+            // If only a wire USD delta arrived (no token breakdown), attach a minimal placeholder model entry so spend is still recorded.
+            if models.is_empty() && reported_cost_usd.is_some_and(|c| c > 0.0) {
+                let fallback_model = crate::usage::resolve_session_model(&s.config_options, s.last_usage_model.as_deref());
+                models.push(crate::usage::ModelUsageEntry {
+                    model: fallback_model,
+                    tokens: crate::usage::TokenBreakdown::default(),
+                });
+            }
+            let duration_ms = (s.turn_start > 0).then(|| end.saturating_sub(s.turn_start));
+            (models, s.cwd.clone(), duration_ms, reported_cost_usd, next_session_cost)
+        };
+        if models.is_empty() {
+            return;
+        }
+        let rec = crate::usage::UsageRecord {
+            ts: end,
+            agent: self.id.clone(),
+            session_id: sid.to_string(),
+            cwd,
+            kind: "turn_partial".into(),
+            models,
+            reported_cost_usd,
+            session_cost_usd: next_session_cost,
+            duration_ms,
+        };
+        if store.record(rec).is_some() {
+            self.broadcast(obj! { "op" => "usage_changed" });
+        }
     }
 
     fn record_turn_stats(&self, st: &mut Locked<'_>, sid: &str, usage: Value) {

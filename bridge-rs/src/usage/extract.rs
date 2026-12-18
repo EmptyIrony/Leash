@@ -21,6 +21,10 @@ pub struct TokenBreakdown {
     pub input_tokens: u64,
     pub cached_read_tokens: u64,
     pub cached_write_tokens: u64,
+    /// Optional 5-minute TTL cache write tokens (Anthropic `cache_creation.ephemeral_5m_input_tokens`).
+    pub cached_write_5m_tokens: u64,
+    /// Optional 1-hour TTL cache write tokens (Anthropic `cache_creation.ephemeral_1h_input_tokens`).
+    pub cached_write_1h_tokens: u64,
     pub output_tokens: u64,
     pub thought_tokens: u64,
     pub total_tokens: u64,
@@ -28,6 +32,9 @@ pub struct TokenBreakdown {
     /// (detected mathematically via `input + cachedRead + cachedWrite + output + thought == total`).
     /// False for agy, Claude Code, and Codex, where thinking/reasoning is included in `outputTokens`.
     pub thought_separate: bool,
+    /// True when this breakdown comes from a single model API call (e.g. a JSONL message entry)
+    /// rather than a multi-step aggregated ACP turn, making >200K long-context tiering safe.
+    pub is_single_call: bool,
 }
 
 impl TokenBreakdown {
@@ -35,9 +42,18 @@ impl TokenBreakdown {
         self.input_tokens == 0
             && self.cached_read_tokens == 0
             && self.cached_write_tokens == 0
+            && self.cached_write_5m_tokens == 0
+            && self.cached_write_1h_tokens == 0
             && self.output_tokens == 0
             && self.thought_tokens == 0
             && self.total_tokens == 0
+    }
+
+    /// Total prompt tokens (uncached input + cached read + cached write) for long-context tier checks.
+    pub fn prompt_tokens(&self) -> u64 {
+        self.input_tokens
+            .saturating_add(self.cached_read_tokens)
+            .saturating_add(self.cached_write_tokens)
     }
 
     /// Output tokens that are billed at the model's output rate (avoids double-counting
@@ -61,13 +77,17 @@ impl TokenBreakdown {
     }
 
     pub fn add_assign(&mut self, other: &TokenBreakdown) {
+        let was_empty = self.is_empty();
         self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
         self.cached_read_tokens = self.cached_read_tokens.saturating_add(other.cached_read_tokens);
         self.cached_write_tokens = self.cached_write_tokens.saturating_add(other.cached_write_tokens);
+        self.cached_write_5m_tokens = self.cached_write_5m_tokens.saturating_add(other.cached_write_5m_tokens);
+        self.cached_write_1h_tokens = self.cached_write_1h_tokens.saturating_add(other.cached_write_1h_tokens);
         self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
         self.thought_tokens = self.thought_tokens.saturating_add(other.thought_tokens);
         self.total_tokens = self.total_tokens.saturating_add(other.total_tokens);
         self.thought_separate = self.thought_separate || other.thought_separate;
+        self.is_single_call = if was_empty { other.is_single_call } else { false };
     }
 
     pub fn to_value(&self) -> Value {
@@ -79,6 +99,12 @@ impl TokenBreakdown {
             "thoughtTokens" => self.thought_tokens,
             "totalTokens" => self.effective_total_tokens(),
         };
+        if self.cached_write_5m_tokens > 0 {
+            o.set("cachedWrite5mTokens", self.cached_write_5m_tokens);
+        }
+        if self.cached_write_1h_tokens > 0 {
+            o.set("cachedWrite1hTokens", self.cached_write_1h_tokens);
+        }
         if self.thought_separate {
             o.set("thoughtSeparate", true);
         }
@@ -88,9 +114,40 @@ impl TokenBreakdown {
     pub fn from_value(v: &Value) -> TokenBreakdown {
         let input = num_u64(v, &["inputTokens", "input_tokens"]);
         let cached_read = num_u64(v, &["cachedReadTokens", "cachedInputTokens", "cacheReadInputTokens", "cache_read_input_tokens"]);
-        let cached_write = num_u64(v, &["cachedWriteTokens", "cacheWriteInputTokens", "cacheCreationInputTokens", "cache_creation_input_tokens"]);
+        let mut cached_write = num_u64(v, &["cachedWriteTokens", "cacheWriteInputTokens", "cacheCreationInputTokens", "cache_creation_input_tokens"]);
+        let cache_creation = v.get("cache_creation");
+        let cached_write_5m = {
+            let top = num_u64(v, &["cachedWrite5mTokens", "cacheWrite5mInputTokens", "ephemeral_5m_input_tokens"]);
+            if top > 0 {
+                top
+            } else if cache_creation.is_object() {
+                num_u64(cache_creation, &["ephemeral_5m_input_tokens"])
+            } else {
+                0
+            }
+        };
+        let cached_write_1h = {
+            let top = num_u64(v, &["cachedWrite1hTokens", "cacheWrite1hInputTokens", "ephemeral_1h_input_tokens"]);
+            if top > 0 {
+                top
+            } else if cache_creation.is_object() {
+                num_u64(cache_creation, &["ephemeral_1h_input_tokens"])
+            } else {
+                0
+            }
+        };
+        let split_sum = cached_write_5m.saturating_add(cached_write_1h);
+        if cached_write == 0 && split_sum > 0 {
+            cached_write = split_sum;
+        }
         let output = num_u64(v, &["outputTokens", "output_tokens"]);
-        let thought = num_u64(v, &["thoughtTokens", "reasoningOutputTokens", "reasoning_output_tokens", "thinkingTokens"]);
+        let mut thought = num_u64(v, &["thoughtTokens", "reasoningOutputTokens", "reasoning_output_tokens", "thinkingTokens"]);
+        if thought == 0 {
+            let out_details = v.get("output_tokens_details");
+            if out_details.is_object() {
+                thought = num_u64(out_details, &["thinking_tokens", "reasoning_tokens"]);
+            }
+        }
         let total = num_u64(v, &["totalTokens", "total_tokens"]);
         let base_sum = input
             .saturating_add(cached_read)
@@ -110,10 +167,13 @@ impl TokenBreakdown {
             input_tokens: input,
             cached_read_tokens: cached_read,
             cached_write_tokens: cached_write,
+            cached_write_5m_tokens: cached_write_5m,
+            cached_write_1h_tokens: cached_write_1h,
             output_tokens: output,
             thought_tokens: thought,
             total_tokens: effective_total,
             thought_separate,
+            is_single_call: v.get("isSingleCall").as_bool().unwrap_or(false),
         }
     }
 }

@@ -18,6 +18,9 @@ final class UsageReportTests: XCTestCase {
             "costUsd": 0.220263,
             "reportedCostUsd": 0.199051,
             "estimatedCostUsd": 0.021212,
+            "externalCostUsd": 0.014514,
+            "externalTokens": 21107,
+            "externalTurns": 1,
             "inputTokens": 10494,
             "cachedReadTokens": 21706,
             "cachedWriteTokens": 24567,
@@ -70,6 +73,9 @@ final class UsageReportTests: XCTestCase {
               "costUsd": 0.199051,
               "reportedCostUsd": 0.199051,
               "estimatedCostUsd": 0.0,
+              "externalCostUsd": 0.05,
+              "externalTokens": 5000,
+              "externalTurns": 1,
               "turns": 1,
               "inputTokens": 1211,
               "cachedReadTokens": 0,
@@ -86,6 +92,7 @@ final class UsageReportTests: XCTestCase {
               "costUsd": 0.198924,
               "costSource": "reported",
               "turns": 1,
+              "externalTurns": 1,
               "inputTokens": 2,
               "cachedReadTokens": 0,
               "cachedWriteTokens": 24567,
@@ -93,7 +100,11 @@ final class UsageReportTests: XCTestCase {
               "thoughtTokens": 0,
               "totalTokens": 24688
             }
-          ]
+          ],
+          "pricing": {
+            "cacheSyncedAt": 1797300000000,
+            "cachedModels": 42
+          }
         }
         """
         let json = try JSONDecoder().decode(JSON.self, from: Data(raw.utf8))
@@ -105,12 +116,19 @@ final class UsageReportTests: XCTestCase {
         XCTAssertEqual(report.totals.costUsd, 0.220263, accuracy: 1e-6)
         XCTAssertEqual(report.totals.reportedCostUsd, 0.199051, accuracy: 1e-6)
         XCTAssertEqual(report.totals.estimatedCostUsd, 0.021212, accuracy: 1e-6)
+        XCTAssertEqual(report.totals.externalCostUsd, 0.014514, accuracy: 1e-6)
+        XCTAssertEqual(report.totals.externalTokens, 21107)
+        XCTAssertEqual(report.totals.externalTurns, 1)
         XCTAssertEqual(report.totals.totalTokens, 56929)
         XCTAssertEqual(report.buckets.count, 2)
         XCTAssertEqual(report.buckets[1].byAgent["claude"] ?? 0, 0.199051, accuracy: 1e-6)
         XCTAssertEqual(report.buckets[1].byAgent["codex"] ?? 0, 0.014514, accuracy: 1e-6)
         XCTAssertEqual(report.byAgent.first?.label, "Claude Code")
+        XCTAssertEqual(report.byAgent.first?.externalTurns, 1)
         XCTAssertEqual(report.byModel.first?.costSource, "reported")
+        XCTAssertEqual(report.byModel.first?.externalTurns, 1)
+        XCTAssertEqual(report.pricing?.cachedModels, 42)
+        XCTAssertNotNil(report.pricing?.cacheSyncedAt)
 
         let hit = try XCTUnwrap(report.totals.cacheHitRate)
         XCTAssertEqual(hit, 21706.0 / (10494.0 + 21706.0 + 24567.0), accuracy: 1e-6)

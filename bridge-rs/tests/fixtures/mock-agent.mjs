@@ -368,6 +368,10 @@ async function prompt(m, p, r) {
         }
         mockExt = { servers: s.mcpServers ?? [], setup: s.setup?.[server] ?? null, call, systemPrompt: s.systemPrompt, meta: s.meta, loads: s.loads ?? 0, loadSystemPrompt: s.loadSystemPrompt ?? null, loadMeta: s.loadMeta ?? null };
       }
+      if (text.includes('fail-with-usage')) {
+        update(sid, { sessionUpdate: 'usage_update', _meta: { antigravity: { turnUsage: { inputTokens: 2400, cachedReadTokens: 800, cachedWriteTokens: 0, outputTokens: 120, thoughtTokens: 40, totalTokens: 3320 } } } });
+        return e(-32099, 'simulated mid-turn failure');
+      }
       if (text.includes('stubborn')) await sleep(300);   // ignores cancel and ends normally
       if (text.includes('slow')) { for (let i = 0; i < 40 && !cancelled.has(sid); i++) await sleep(25); if (cancelled.has(sid)) return r({ stopReason: 'cancelled' }); }
       for (const s of steered.get(sid).splice(0)) update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ' steered: ' + s } });

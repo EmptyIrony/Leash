@@ -316,7 +316,11 @@ struct IOSUsageContentView: View {
                 }
             }
 
-            if t.reportedCostUsd > 0 && t.estimatedCostUsd > 0 {
+            if t.externalCostUsd > 0 {
+                Text("incl. \(UsageFormat.usd(t.externalCostUsd)) external CLI · \(t.externalTurns) turns")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Theme.textTertiary)
+            } else if t.reportedCostUsd > 0 && t.estimatedCostUsd > 0 {
                 Text("SDK exact \(UsageFormat.usd(t.reportedCostUsd)) · Est. \(UsageFormat.usd(t.estimatedCostUsd))")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(Theme.textTertiary)
@@ -376,6 +380,13 @@ struct IOSUsageContentView: View {
                     HStack(spacing: 8) {
                         AgentIcon(agent: a.id, size: 15)
                         Text(verbatim: a.label).font(.subheadline.weight(.medium))
+                        if a.externalTurns > 0 {
+                            Text(verbatim: "CLI")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(Theme.hairline.opacity(0.6), in: Capsule())
+                                .foregroundStyle(Theme.textSecondary)
+                        }
                         Spacer()
                         Text(verbatim: compactNumber(a.totalTokens) + " tok")
                             .font(.caption.monospacedDigit()).foregroundStyle(Theme.textTertiary)

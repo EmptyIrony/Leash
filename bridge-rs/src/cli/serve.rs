@@ -209,11 +209,11 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     let host = ExtensionHost::new(HostOptions { extensions: exts, state_dir: Some(dir.clone()), version: BRIDGE_VERSION.into(), log: log_fn(), relay_command: vec![this_exe(), "mcp-relay".into()] });
     // Phone Use's operate tool: config.json "typesafe": {"key", "model"}, else TYPESAFE_API_KEY
     let jev = crate::jev::jev_settings(&cfg, &platform::process_env());
-    let usage = crate::usage::UsageStore::open(Some(&dir), log_fn());
+    let usage = crate::usage::UsageStore::open_with_jsonl(Some(&dir), crate::usage::JsonlScanConfig::default_local(), log_fn());
     let shared = Shared { phone: crate::phone::PhoneUse::factory(jev.clone(), Some(fetch.clone())), d, cfg: cfg.clone(), log_once, host: host.clone(), fetch: fetch.clone(), usage: usage.clone() };
     let hubs: Vec<Hub> = plan.agents.iter().map(|p| make_hub(p, &shared)).collect();
 
-    let router = match Router::new(RouterOptions { log: log_fn(), team_file: Some(platform::join(Platform::current(), &[&dir, "team.json"])), read_file: Some(platform::join(Platform::current(), &[&dir, "reads.json"])), usage: Some(usage), ..RouterOptions::new(hubs.clone()) }) {
+    let router = match Router::new(RouterOptions { log: log_fn(), team_file: Some(platform::join(Platform::current(), &[&dir, "team.json"])), read_file: Some(platform::join(Platform::current(), &[&dir, "reads.json"])), usage: Some(usage.clone()), ..RouterOptions::new(hubs.clone()) }) {
         Ok(r) => r, Err(e) => { err(e); return 1; }
     };
     team_ext.set_team(&router.team);
@@ -266,6 +266,49 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     };
     sweep_uploads();
     rt::set_interval(6 * 60 * 60 * 1000, sweep_uploads);
+
+    // Background local CLI JSONL ingestion (startup + every 5 min) so external Claude/Codex sessions stay in sync.
+    let sync_jsonl_task = {
+        let (usage, router) = (usage.clone(), router.clone());
+        move || {
+            let (usage, router) = (usage.clone(), router.clone());
+            rt::spawn("usage-jsonl-sync", move || {
+                let s = usage.sync_jsonl();
+                if s.rows_upserted > 0 {
+                    router.broadcast(&obj! { "op" => "usage_changed" });
+                }
+            });
+        }
+    };
+    sync_jsonl_task();
+    rt::set_interval(5 * 60 * 1000, sync_jsonl_task);
+
+    // Background remote LiteLLM pricing cache refresh (startup + every 24 h; respects 24 h TTL & offline fallback).
+    let pricing_url: Option<String> = cfg
+        .get("pricingUrl")
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| std::env::var("LEASH_PRICING_URL").ok().filter(|s| !s.trim().is_empty()));
+    let sync_pricing_task = {
+        let (usage, fetch, router, pricing_url) = (usage.clone(), fetch.clone(), router.clone(), pricing_url);
+        move || {
+            let (usage, fetch, router, pricing_url) = (usage.clone(), fetch.clone(), router.clone(), pricing_url.clone());
+            rt::spawn("usage-pricing-sync", move || {
+                match usage.sync_pricing(&fetch, pricing_url.as_deref(), false) {
+                    Ok(res) if res.synced => {
+                        log(format!("usage: synced {} model prices to cache", res.model_count));
+                        router.broadcast(&obj! { "op" => "usage_changed" });
+                    }
+                    Ok(_) => {}
+                    Err(e) => log(format!("usage: remote pricing sync skipped ({})", e)),
+                }
+            });
+        }
+    };
+    sync_pricing_task();
+    rt::set_interval(24 * 60 * 60 * 1000, sync_pricing_task);
     if std::io::IsTerminal::is_terminal(&std::io::stdout()) { super::pair::print_pairing(&cfg, &shared.d); }
 
     on_signals();

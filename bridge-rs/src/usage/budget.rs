@@ -12,7 +12,7 @@
 
 use super::extract::TokenBreakdown;
 use super::pricing::PricingTable;
-use super::UsageRecord;
+use super::StoredRecord;
 use crate::json::{self, Value};
 use std::collections::HashMap;
 
@@ -349,7 +349,7 @@ struct WindowStats {
 }
 
 fn sum_pool_window(
-    records: &[UsageRecord],
+    records: &[StoredRecord],
     pricing: &PricingTable,
     agent: &str,
     pool_id: &str,
@@ -411,7 +411,7 @@ pub fn required_lookback_ms(agents: &[AgentQuotaInput], now_ms: u64) -> u64 {
 /// Returns `(json_array, observed_state_changed)` so the caller can persist any newly learned EMA.
 pub fn build_quota_windows(
     agents: &[AgentQuotaInput],
-    records: &[UsageRecord],
+    records: &[StoredRecord],
     pricing: &PricingTable,
     state: &mut QuotaBudgetState,
     agent_filter: Option<&str>,

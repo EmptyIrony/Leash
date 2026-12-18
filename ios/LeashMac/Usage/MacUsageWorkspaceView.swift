@@ -309,6 +309,9 @@ struct MacUsageWorkspaceView: View {
     }
 
     private func costSubline(_ t: UsageTotals) -> String {
+        if t.externalCostUsd > 0 {
+            return String(localized: "incl. \(UsageFormat.usd(t.externalCostUsd)) external CLI")
+        }
         if t.reportedCostUsd > 0 && t.estimatedCostUsd > 0 {
             return String(localized: "Exact \(UsageFormat.usd(t.reportedCostUsd)) · Est. \(UsageFormat.usd(t.estimatedCostUsd))")
         }
@@ -350,6 +353,15 @@ struct MacUsageWorkspaceView: View {
                             Text("\(a.turns) turns")
                                 .font(.system(size: 11.5).monospacedDigit())
                                 .foregroundStyle(Theme.textTertiary)
+                            if a.externalTurns > 0 {
+                                Text(verbatim: "CLI \(UsageFormat.usd(a.externalCostUsd))")
+                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(Theme.textSecondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Theme.bgSunken, in: Capsule())
+                                    .overlay { Capsule().strokeBorder(Theme.hairline) }
+                            }
                             Spacer(minLength: 8)
                             Text(verbatim: "\(compactNumber(a.totalTokens)) tok")
                                 .font(.system(size: 12).monospacedDigit())

@@ -36,6 +36,9 @@ struct UsageTotals: Equatable, Hashable {
     let costUsd: Double
     let reportedCostUsd: Double
     let estimatedCostUsd: Double
+    let externalCostUsd: Double
+    let externalTokens: Int
+    let externalTurns: Int
     let inputTokens: Int
     let cachedReadTokens: Int
     let cachedWriteTokens: Int
@@ -49,6 +52,9 @@ struct UsageTotals: Equatable, Hashable {
         costUsd = j?["costUsd"]?.double ?? 0
         reportedCostUsd = j?["reportedCostUsd"]?.double ?? 0
         estimatedCostUsd = j?["estimatedCostUsd"]?.double ?? 0
+        externalCostUsd = j?["externalCostUsd"]?.double ?? 0
+        externalTokens = j?["externalTokens"]?.int ?? 0
+        externalTurns = j?["externalTurns"]?.int ?? 0
         inputTokens = j?["inputTokens"]?.int ?? 0
         cachedReadTokens = j?["cachedReadTokens"]?.int ?? 0
         cachedWriteTokens = j?["cachedWriteTokens"]?.int ?? 0
@@ -122,6 +128,9 @@ struct UsageAgentRow: Identifiable, Equatable, Hashable {
     let costUsd: Double
     let reportedCostUsd: Double
     let estimatedCostUsd: Double
+    let externalCostUsd: Double
+    let externalTokens: Int
+    let externalTurns: Int
     let turns: Int
     let inputTokens: Int
     let cachedReadTokens: Int
@@ -137,6 +146,9 @@ struct UsageAgentRow: Identifiable, Equatable, Hashable {
         costUsd = j["costUsd"]?.double ?? 0
         reportedCostUsd = j["reportedCostUsd"]?.double ?? 0
         estimatedCostUsd = j["estimatedCostUsd"]?.double ?? 0
+        externalCostUsd = j["externalCostUsd"]?.double ?? 0
+        externalTokens = j["externalTokens"]?.int ?? 0
+        externalTurns = j["externalTurns"]?.int ?? 0
         turns = j["turns"]?.int ?? 0
         inputTokens = j["inputTokens"]?.int ?? 0
         cachedReadTokens = j["cachedReadTokens"]?.int ?? 0
@@ -154,6 +166,7 @@ struct UsageModelRow: Identifiable, Equatable, Hashable {
     let costUsd: Double
     let costSource: String // reported | estimated | mixed | unpriced
     let turns: Int
+    let externalTurns: Int
     let inputTokens: Int
     let cachedReadTokens: Int
     let cachedWriteTokens: Int
@@ -169,6 +182,7 @@ struct UsageModelRow: Identifiable, Equatable, Hashable {
         costUsd = j["costUsd"]?.double ?? 0
         costSource = j["costSource"]?.string ?? "estimated"
         turns = j["turns"]?.int ?? 0
+        externalTurns = j["externalTurns"]?.int ?? 0
         inputTokens = j["inputTokens"]?.int ?? 0
         cachedReadTokens = j["cachedReadTokens"]?.int ?? 0
         cachedWriteTokens = j["cachedWriteTokens"]?.int ?? 0
@@ -240,6 +254,17 @@ struct QuotaWindowTelemetry: Identifiable, Equatable, Hashable {
     }
 }
 
+struct UsagePricingStatus: Equatable, Hashable {
+    let cacheSyncedAt: Date?
+    let cachedModels: Int
+
+    init?(_ j: JSON?) {
+        guard let j, !j.isNull else { return nil }
+        cacheSyncedAt = j["cacheSyncedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
+        cachedModels = j["cachedModels"]?.int ?? 0
+    }
+}
+
 struct UsageReport: Equatable, Hashable {
     let period: UsagePeriod
     let granularity: String
@@ -251,6 +276,7 @@ struct UsageReport: Equatable, Hashable {
     let byAgent: [UsageAgentRow]
     let byModel: [UsageModelRow]
     let quotaWindows: [QuotaWindowTelemetry]
+    let pricing: UsagePricingStatus?
 
     init?(_ j: JSON?) {
         guard let j, !j.isNull, j["totals"] != nil else { return nil }
@@ -264,6 +290,7 @@ struct UsageReport: Equatable, Hashable {
         byAgent = (j["byAgent"]?.array ?? []).compactMap(UsageAgentRow.init)
         byModel = (j["byModel"]?.array ?? []).compactMap(UsageModelRow.init)
         quotaWindows = (j["quotaWindows"]?.array ?? []).compactMap(QuotaWindowTelemetry.init)
+        pricing = UsagePricingStatus(j["pricing"])
     }
 }
 

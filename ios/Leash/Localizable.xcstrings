@@ -9766,6 +9766,26 @@
         }
       }
     },
+    "incl. %@ external CLI": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "含 %@ 外部 CLI"
+          }
+        }
+      }
+    },
+    "incl. %@ external CLI · %lld turns": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "含 %@ 外部 CLI · %lld 轮"
+          }
+        }
+      }
+    },
     "incl. %@ thought": {
       "localizations": {
         "zh-Hans": {

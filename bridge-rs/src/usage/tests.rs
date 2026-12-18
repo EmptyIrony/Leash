@@ -842,3 +842,388 @@ fn quota_windows_window_spend_implied_calibration_and_override() {
     assert_eq!(c5_auto.get("capSource").as_str(), Some("observed"));
     assert!((c5_auto.get("estimatedCapUsd").as_f64().unwrap() - 20.0).abs() < 0.01);
 }
+
+#[test]
+fn tiered_long_context_and_cache_ttl_pricing() {
+    let table = PricingTable::default();
+    let opus = table.lookup("claude-opus-5-5").unwrap();
+
+    // 1. 5m vs 1h cache write billing on Opus 5.5 ($5/1M vs $8/1M)
+    let split_usage = json::parse(r#"{
+        "input_tokens": 1000,
+        "cache_read_input_tokens": 50000,
+        "cache_creation_input_tokens": 30000,
+        "cache_creation": {
+            "ephemeral_5m_input_tokens": 20000,
+            "ephemeral_1h_input_tokens": 10000
+        },
+        "output_tokens": 1000,
+        "output_tokens_details": { "thinking_tokens": 200 }
+    }"#).unwrap();
+    let mut tb = TokenBreakdown::from_value(&split_usage);
+    tb.is_single_call = true;
+    assert_eq!(tb.cached_write_5m_tokens, 20_000);
+    assert_eq!(tb.cached_write_1h_tokens, 10_000);
+    assert_eq!(tb.thought_tokens, 200);
+    assert!(!tb.thought_separate);
+    // 1000*4 + 50000*0.20 + 20000*5 + 10000*8 + 1000*20 = 4000 + 10000 + 100000 + 80000 + 20000 = 214000 / 1e6 = $0.214
+    approx(opus.cost_usd(&tb), 0.214, 1e-9);
+
+    // 2. Single-call >200K prompt triggers long-context tier (2x input / 1.5x output / 2x cache)
+    let long_single = TokenBreakdown {
+        input_tokens: 100_000,
+        cached_read_tokens: 150_000, // prompt = 250K > 200K
+        cached_write_tokens: 0,
+        output_tokens: 10_000,
+        total_tokens: 260_000,
+        is_single_call: true,
+        ..Default::default()
+    };
+    // Long rates for Opus 5.5: $8 in, $0.40 cache read, $30 out
+    // (100K*8 + 150K*0.40 + 10K*30) / 1e6 = 0.80 + 0.06 + 0.30 = $1.16
+    approx(opus.cost_usd(&long_single), 1.16, 1e-9);
+
+    // 3. Aggregated multi-step ACP turn (`is_single_call = false`) with >200K total input stays at flat rates
+    let mut multi_step_acp = long_single.clone();
+    multi_step_acp.is_single_call = false;
+    // Standard rates: (100K*4 + 150K*0.20 + 10K*20) / 1e6 = 0.40 + 0.03 + 0.20 = $0.63
+    approx(opus.cost_usd(&multi_step_acp), 0.63, 1e-9);
+}
+
+#[test]
+fn litellm_remote_pricing_sync_cache_and_priority() {
+    use crate::net::{FetchFn, HttpResponse};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let tmp = std::env::temp_dir().join(format!("leash-pricing-sync-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let cache_path = tmp.join("pricing-cache.json").to_string_lossy().to_string();
+    let override_path = tmp.join("pricing.json").to_string_lossy().to_string();
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_c = hits.clone();
+    let body = r#"{
+        "claude-sonnet-4-20250514": {
+            "mode": "chat",
+            "input_cost_per_token": 0.0000035,
+            "output_cost_per_token": 0.0000175,
+            "cache_read_input_token_cost": 0.00000035,
+            "cache_creation_input_token_cost": 0.000004375,
+            "cache_creation_input_token_cost_above_1hr": 0.000007,
+            "input_cost_per_token_above_200k_tokens": 0.000007,
+            "output_cost_per_token_above_200k_tokens": 0.00002625
+        },
+        "gpt-7-frontier": {
+            "mode": "responses",
+            "input_cost_per_token": 0.000004,
+            "output_cost_per_token": 0.000016,
+            "cache_read_input_token_cost": 0.0000004
+        },
+        "bedrock/anthropic.claude-sonnet-4": {
+            "mode": "chat",
+            "input_cost_per_token": 0.000099,
+            "output_cost_per_token": 0.000099
+        },
+        "text-embedding-3-large": {
+            "mode": "embedding",
+            "input_cost_per_token": 0.00000013,
+            "output_cost_per_token": 0.00000013
+        }
+    }"#;
+    let fetch: FetchFn = Arc::new(move |_| {
+        hits_c.fetch_add(1, Ordering::SeqCst);
+        Ok(HttpResponse { status: 200, headers: Default::default(), body: body.into() })
+    });
+
+    let t0 = 1_800_000_000_000u64;
+    let r1 = super::pricing_sync::sync_remote_pricing(&fetch, &cache_path, None, t0, false).unwrap();
+    assert!(r1.synced);
+    assert_eq!(r1.model_count, 2); // bedrock & embedding filtered out
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // Second call inside 24h TTL uses fresh cache without HTTP call
+    let r2 = super::pricing_sync::sync_remote_pricing(&fetch, &cache_path, None, t0 + 3_600_000, false).unwrap();
+    assert!(!r2.synced);
+    assert_eq!(r2.model_count, 2);
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // Force refresh refetches
+    let r3 = super::pricing_sync::sync_remote_pricing(&fetch, &cache_path, None, t0 + 3_600_000, true).unwrap();
+    assert!(r3.synced);
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+    // Verify lookup priority: remote exact > builtin; user override > remote
+    let table = PricingTable::load_with_cache(None, Some(&cache_path));
+    assert_eq!(table.cache_info().model_count, 2);
+    assert_eq!(table.cache_info().synced_at, Some(t0 + 3_600_000));
+    let frontier = table.lookup("gpt-7-frontier").unwrap();
+    approx(frontier.input, 4.0, 1e-6);
+    approx(frontier.output, 16.0, 1e-6);
+    let sonnet4 = table.lookup("claude-sonnet-4-20250514").unwrap();
+    approx(sonnet4.input, 3.5, 1e-6);
+    assert_eq!(sonnet4.long_context_threshold, Some(200_000));
+    approx(sonnet4.cache_write_1h.unwrap(), 7.0, 1e-6);
+
+    // Built-in still serves models not in remote cache
+    assert!(table.lookup("claude-opus-5-5").is_some());
+
+    // User override beats remote cache
+    std::fs::write(&override_path, r#"{ "gpt-7-frontier": { "input": 1.0, "output": 2.0 } }"#).unwrap();
+    let table2 = PricingTable::load_with_cache(Some(&override_path), Some(&cache_path));
+    let overridden = table2.lookup("gpt-7-frontier").unwrap();
+    approx(overridden.input, 1.0, 1e-6);
+    approx(overridden.output, 2.0, 1e-6);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn claude_and_codex_jsonl_incremental_scan_dedup_and_reconciliation() {
+    let tmp = std::env::temp_dir().join(format!("leash-jsonl-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let claude_proj = tmp.join("claude-projects").join("proj-a");
+    let codex_sess = tmp.join("codex-sessions").join("2026").join("12").join("18");
+    std::fs::create_dir_all(&claude_proj).unwrap();
+    std::fs::create_dir_all(&codex_sess).unwrap();
+
+    // Anchor: 2026-12-18T10:00:00Z
+    let t_base = super::budget::parse_iso_ms("2026-12-18T10:00:00Z").unwrap();
+
+    // 1. Claude JSONL for a Leash-run session (s-shared):
+    //    - Two streaming chunks for the same (msg_1, req_1) -> must deduplicate to final output_tokens=200!
+    //    - One <synthetic> row -> skipped
+    //    - One incomplete trailing line without newline -> deferred until completed
+    let claude_shared_file = claude_proj.join("s-shared.jsonl");
+    let shared_lines = concat!(
+        r#"{"type":"assistant","timestamp":"2026-12-18T10:00:05Z","sessionId":"s-shared","cwd":"/repo","requestId":"req_1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":100,"cache_read_input_tokens":10000,"cache_creation_input_tokens":20000,"cache_creation":{"ephemeral_5m_input_tokens":20000,"ephemeral_1h_input_tokens":0},"output_tokens":10}}}"#, "\n",
+        r#"{"type":"assistant","timestamp":"2026-12-18T10:00:08Z","sessionId":"s-shared","cwd":"/repo","requestId":"req_1","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":100,"cache_read_input_tokens":10000,"cache_creation_input_tokens":20000,"cache_creation":{"ephemeral_5m_input_tokens":20000,"ephemeral_1h_input_tokens":0},"output_tokens":200}}}"#, "\n",
+        r#"{"type":"assistant","timestamp":"2026-12-18T10:00:09Z","sessionId":"s-shared","cwd":"/repo","requestId":"req_syn","message":{"id":"msg_syn","model":"<synthetic>","usage":{"input_tokens":500,"output_tokens":50}}}"#, "\n",
+        r#"{"type":"assistant","timestamp":"2026-12-18T10:05:00Z","sessionId":"s-shared","cwd":"/repo","requestId":"req_2","message":{"id":"msg_2""#,
+    );
+    std::fs::write(&claude_shared_file, shared_lines).unwrap();
+
+    // 2. Claude JSONL for an external terminal-only session (s-cli-only)
+    let claude_ext_file = claude_proj.join("s-cli-only.jsonl");
+    let ext_line = concat!(
+        r#"{"type":"assistant","timestamp":"2026-12-18T09:30:00Z","sessionId":"s-cli-only","cwd":"/cli","requestId":"req_ext","message":{"id":"msg_ext","model":"claude-sonnet-5-5","usage":{"input_tokens":1000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":500}}}"#, "\n",
+    );
+    std::fs::write(&claude_ext_file, ext_line).unwrap();
+
+    // 3. Codex rollout JSONL (external VSCode session):
+    //    - input_tokens (38559) includes cached_input_tokens (25860) -> uncached must be 12699!
+    //    - consecutive duplicate total_token_usage snapshot must be skipped!
+    let codex_file = codex_sess.join("rollout-2026-12-18T09-40-00-01a2868e-980b-73a2-a680-65a40494767e.jsonl");
+    let codex_lines = concat!(
+        r#"{"type":"session_meta","payload":{"id":"01a2868e-980b-73a2-a680-65a40494767e","cwd":"/codex","source":"vscode"}}"#, "\n",
+        r#"{"type":"turn_context","payload":{"model":"gpt-6.2-sol","cwd":"/codex"}}"#, "\n",
+        r#"{"type":"event_msg","timestamp":"2026-12-18T09:40:10Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":38559,"cached_input_tokens":25860,"cache_write_input_tokens":0,"output_tokens":304,"reasoning_output_tokens":100,"total_tokens":38863},"last_token_usage":{"input_tokens":38559,"cached_input_tokens":25860,"cache_write_input_tokens":0,"output_tokens":304,"reasoning_output_tokens":100,"total_tokens":38863}}}}"#, "\n",
+        r#"{"type":"event_msg","timestamp":"2026-12-18T09:40:11Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":38559,"cached_input_tokens":25860,"cache_write_input_tokens":0,"output_tokens":304,"reasoning_output_tokens":100,"total_tokens":38863},"last_token_usage":{"input_tokens":38559,"cached_input_tokens":25860,"cache_write_input_tokens":0,"output_tokens":304,"reasoning_output_tokens":100,"total_tokens":38863}}}}"#, "\n",
+    );
+    std::fs::write(&codex_file, codex_lines).unwrap();
+
+    let cfg = JsonlScanConfig {
+        claude_projects_dirs: vec![tmp.join("claude-projects").to_string_lossy().to_string()],
+        codex_sessions_dirs: vec![tmp.join("codex-sessions").to_string_lossy().to_string()],
+    };
+    let store = UsageStore::memory_with_jsonl(cfg);
+
+    // Record an overlapping Leash ACP turn for s-shared (finishing at 10:00:10Z, duration 10s)
+    // -> must be superseded by the JSONL row for msg_1:req_1 (NO double count!), and msg_1:req_1 must be is_external=false!
+    store.record(UsageRecord {
+        ts: t_base + 10_000,
+        agent: "claude".into(),
+        session_id: "s-shared".into(),
+        cwd: Some("/repo".into()),
+        kind: "turn".into(),
+        models: vec![ModelUsageEntry {
+            model: "claude-opus-5-5".into(),
+            tokens: TokenBreakdown {
+                input_tokens: 100,
+                cached_read_tokens: 10_000,
+                cached_write_tokens: 20_000,
+                output_tokens: 200,
+                total_tokens: 30_300,
+                ..Default::default()
+            },
+        }],
+        reported_cost_usd: Some(0.1064),
+        session_cost_usd: Some(0.1064),
+        duration_ms: Some(10_000),
+    });
+
+    // Record a /btw ACP turn on s-shared -> must NEVER be dropped by reconciliation!
+    store.record(UsageRecord {
+        ts: t_base + 12_000,
+        agent: "claude".into(),
+        session_id: "s-shared".into(),
+        cwd: Some("/repo".into()),
+        kind: "btw".into(),
+        models: vec![ModelUsageEntry {
+            model: "claude-haiku-5-5".into(),
+            tokens: TokenBreakdown { input_tokens: 500, output_tokens: 100, total_tokens: 600, ..Default::default() },
+        }],
+        reported_cost_usd: Some(0.0001),
+        session_cost_usd: None,
+        duration_ms: Some(400),
+    });
+
+    let scan1 = store.sync_jsonl();
+    assert_eq!(scan1.files_scanned, 3);
+    assert_eq!(scan1.rows_upserted, 4); // msg_1 initial + msg_1 update + msg_ext + codex token_count
+
+    let labels: HashMap<String, String> = [
+        ("claude".into(), "Claude Code".into()),
+        ("codex".into(), "Codex".into()),
+    ].into_iter().collect();
+    let rep = store.query(&obj! { "period" => "today", "nowMs" => t_base + 600_000 }, &labels);
+
+    // Effective turns: msg_1 (Leash JSONL) + btw (Leash ACP) + msg_ext (External Claude) + codex (External Codex) = 4
+    assert_eq!(rep.at(&["totals", "turns"]).as_u64(), Some(4));
+    // External turns: msg_ext + codex = 2
+    assert_eq!(rep.at(&["totals", "externalTurns"]).as_u64(), Some(2));
+
+    // Verify Codex uncached input normalization (38559 - 25860 = 12699) and exact total (38863)
+    let codex_row = rep.get("byAgent").items().iter().find(|a| a.get("agent").as_str() == Some("codex")).unwrap();
+    assert_eq!(codex_row.get("inputTokens").as_u64(), Some(12_699));
+    assert_eq!(codex_row.get("cachedReadTokens").as_u64(), Some(25_860));
+    assert_eq!(codex_row.get("outputTokens").as_u64(), Some(304));
+    assert_eq!(codex_row.get("totalTokens").as_u64(), Some(38_863));
+    assert_eq!(codex_row.get("externalTurns").as_u64(), Some(1));
+
+    // Verify Claude msg_1 used 5m cache write rate ($5/1M -> 20000*5/1e6 = $0.10) instead of 1h ($8/1M -> $0.16)!
+    // msg_1: (100*4 + 10000*0.2 + 20000*5 + 200*20)/1e6 = $0.1064
+    let opus_model = rep.get("byModel").items().iter().find(|m| m.get("model").as_str() == Some("claude-opus-5-5")).unwrap();
+    assert_eq!(opus_model.get("outputTokens").as_u64(), Some(200));
+    approx(opus_model.get("costUsd").as_f64().unwrap(), 0.1064, 1e-6);
+
+    // Complete the previously partial trailing line in s-shared.jsonl (at 10:05:00Z, outside any Leash turn -> external!)
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(&claude_shared_file).unwrap();
+        writeln!(f, r#","model":"claude-opus-5-5","usage":{{"input_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":25}}}}}}"#).unwrap();
+    }
+    let scan2 = store.sync_jsonl();
+    assert_eq!(scan2.files_scanned, 1); // Only the changed file scanned!
+    assert_eq!(scan2.rows_upserted, 1);
+
+    let rep2 = store.query(&obj! { "period" => "today", "nowMs" => t_base + 600_000 }, &labels);
+    assert_eq!(rep2.at(&["totals", "turns"]).as_u64(), Some(5));
+    assert_eq!(rep2.at(&["totals", "externalTurns"]).as_u64(), Some(3));
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn v1_sqlite_database_migrates_cleanly_to_v2() {
+    let tmp = std::env::temp_dir().join(format!("leash-v1-migrate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let db_path = tmp.join("usage.db");
+
+    // Seed a legacy v1 schema database with 1 turn
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE usage_turns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER NOT NULL,
+                agent TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                cwd TEXT,
+                kind TEXT NOT NULL DEFAULT 'turn',
+                reported_cost_usd REAL,
+                session_cost_usd REAL,
+                duration_ms INTEGER
+            );
+            CREATE TABLE usage_models (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                turn_id INTEGER NOT NULL REFERENCES usage_turns(id) ON DELETE CASCADE,
+                model TEXT NOT NULL,
+                input_tokens INTEGER NOT NULL,
+                cached_read_tokens INTEGER NOT NULL,
+                cached_write_tokens INTEGER NOT NULL,
+                output_tokens INTEGER NOT NULL,
+                thought_tokens INTEGER NOT NULL,
+                total_tokens INTEGER NOT NULL,
+                thought_separate INTEGER NOT NULL DEFAULT 0
+            );
+            PRAGMA user_version = 1;
+            INSERT INTO usage_turns (ts, agent, session_id, cwd, kind, reported_cost_usd, session_cost_usd, duration_ms)
+            VALUES (1797310000000, 'agy', 's-old', '/repo', 'turn', NULL, NULL, 1500);
+            INSERT INTO usage_models (turn_id, model, input_tokens, cached_read_tokens, cached_write_tokens, output_tokens, thought_tokens, total_tokens, thought_separate)
+            VALUES (1, 'gemini-4-neon', 1000, 0, 0, 500, 0, 1500, 0);",
+        ).unwrap();
+    }
+
+    let store = UsageStore::open(Some(tmp.to_string_lossy().as_ref()), Arc::new(|_| {}));
+    assert_eq!(store.len(), 1);
+    let labels: HashMap<String, String> = [("agy".into(), "Antigravity".into())].into_iter().collect();
+    let rep = store.query(&obj! { "period" => "all", "nowMs" => 1797310005000u64 }, &labels);
+    assert_eq!(rep.at(&["totals", "turns"]).as_u64(), Some(1));
+    assert_eq!(rep.at(&["totals", "totalTokens"]).as_u64(), Some(1500));
+    assert_eq!(rep.at(&["totals", "externalTurns"]).as_u64(), Some(0));
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn failed_turn_err_records_partial_usage_fallback() {
+    use crate::client::Client;
+    use crate::hub::{Hub, HubOptions, Locks};
+    use crate::json::Map;
+    use crate::router::{Router, RouterOptions};
+    use crate::server::Front;
+    use std::sync::Mutex;
+
+    let node = std::env::var("LEASH_NODE").unwrap_or_else(|_| {
+        if crate::platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() }
+    });
+    let mock = format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"));
+    let store = UsageStore::memory();
+    let h = Hub::new(HubOptions {
+        id: "agy".into(),
+        label: "Antigravity".into(),
+        agent_command: node,
+        agent_args: vec![mock],
+        agent_env: crate::platform::process_env(),
+        log: Arc::new(|_| {}),
+        home: std::env::temp_dir().to_string_lossy().into_owned(),
+        locks: Locks::Off,
+        idle_close_ms: 0,
+        usage: Some(store.clone()),
+        ..Default::default()
+    });
+    h.start_agent();
+    let r = Router::new(RouterOptions {
+        usage: Some(store.clone()),
+        session_sync_ms: 0,
+        ..RouterOptions::new(vec![h.clone()])
+    }).unwrap();
+
+    let got = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let g = got.clone();
+    let client = Client::new(1, Box::new(move |v| g.lock().unwrap().push(v)), Map::new());
+    r.add_client(&client);
+
+    let created = r.call(Some(&client), "session/new", obj! { "cwd" => "/tmp" }).unwrap();
+    let sid = created.get("sessionId").to_js_string();
+    let err = r.call(
+        Some(&client),
+        "session/prompt",
+        obj! { "sessionId" => sid.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "fail-with-usage" }] },
+    );
+    assert!(err.is_err());
+
+    // Partial usage captured from mid-turn usage_update before failure must be persisted!
+    assert_eq!(store.len(), 1);
+    let rep = r.call(Some(&client), "bridge/usage", obj! { "period" => "today" }).unwrap();
+    assert_eq!(rep.at(&["totals", "turns"]).as_u64(), Some(1));
+    assert_eq!(rep.at(&["totals", "inputTokens"]).as_u64(), Some(2400));
+    assert_eq!(rep.at(&["totals", "cachedReadTokens"]).as_u64(), Some(800));
+    assert_eq!(rep.at(&["totals", "outputTokens"]).as_u64(), Some(120));
+    assert_eq!(rep.at(&["totals", "totalTokens"]).as_u64(), Some(3320));
+    assert!(rep.at(&["totals", "costUsd"]).as_f64().unwrap_or(0.0) > 0.0);
+
+    r.stop();
+}
