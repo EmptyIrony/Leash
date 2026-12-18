@@ -226,3 +226,9 @@ git push origin v0.2.0
 | `ANDROID_KEY_ALIAS` | 签名密钥别名 |
 | `ANDROID_KEY_PASSWORD` | 密钥密码 |
 | `ANDROID_STORE_TYPE` | 可选，默认为 `pkcs12` |
+
+## 许可证
+
+Copyright (C) 2026 jerryzhou
+
+Leash 以 GNU General Public License v3.0 或（按你的选择）任何更新版本授权发布，即 `GPL-3.0-or-later`。完整条款见 [LICENSE](LICENSE)。

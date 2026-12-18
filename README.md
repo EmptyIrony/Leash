@@ -226,3 +226,9 @@ To publish **signed** Android APKs (so users can upgrade in place without uninst
 | `ANDROID_KEY_ALIAS` | Signing key alias |
 | `ANDROID_KEY_PASSWORD` | Key password |
 | `ANDROID_STORE_TYPE` | Optional (`pkcs12` by default) |
+
+## License
+
+Copyright (C) 2026 jerryzhou
+
+Leash is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE) for the full text.
