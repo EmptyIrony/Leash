@@ -87,10 +87,10 @@ struct FileCursor {
 }
 
 #[derive(Clone, Debug)]
-struct ParsedEntry {
+struct ParsedEntry<'a> {
     ext_key: String,
     ts: u64,
-    agent: &'static str,
+    agent: &'a str,
     session_id: String,
     cwd: Option<String>,
     model: String,
@@ -131,7 +131,7 @@ pub fn scan_all(conn: &mut Connection, cfg: &JsonlScanConfig) -> rusqlite::Resul
 
         let prev = load_cursor(conn, &path_str)?;
         if let Some(ref c) = prev {
-            if c.mtime_ms == mtime_ms && c.file_size == file_size && c.byte_offset as i64 == file_size {
+            if c.mtime_ms == mtime_ms && c.file_size == file_size {
                 continue;
             }
         }
@@ -244,7 +244,7 @@ fn save_cursor(
     Ok(())
 }
 
-fn upsert_jsonl_entry(tx: &rusqlite::Transaction<'_>, e: &ParsedEntry) -> rusqlite::Result<bool> {
+fn upsert_jsonl_entry(tx: &rusqlite::Transaction<'_>, e: &ParsedEntry<'_>) -> rusqlite::Result<bool> {
     let existing: Option<(i64, i64, i64)> = tx
         .query_row(
             "SELECT t.id, COALESCE(m.output_tokens, 0), COALESCE(m.total_tokens, 0)
@@ -364,7 +364,7 @@ fn parse_claude_incremental(
     path: &Path,
     path_str: &str,
     cursor: &mut FileCursor,
-) -> std::io::Result<Vec<ParsedEntry>> {
+) -> std::io::Result<Vec<ParsedEntry<'static>>> {
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(cursor.byte_offset))?;
     let mut reader = BufReader::new(file);
@@ -463,7 +463,7 @@ fn parse_codex_incremental(
     path: &Path,
     path_str: &str,
     cursor: &mut FileCursor,
-) -> std::io::Result<Vec<ParsedEntry>> {
+) -> std::io::Result<Vec<ParsedEntry<'static>>> {
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(cursor.byte_offset))?;
     let mut reader = BufReader::new(file);
@@ -658,4 +658,119 @@ fn codex_u64(v: &Value, keys: &[&str]) -> u64 {
         }
     }
     0
+}
+
+pub fn remote_path_prefix(agent_id: &str) -> String {
+    format!("remote:{}:", agent_id)
+}
+
+/// Load persisted remote file cursors for `agent_id` as a JSON map `{ "<remotePath>": { ... } }`
+/// ready to send on stdin to `helper.mjs usage-scan`.
+pub fn load_remote_cursors(conn: &Connection, agent_id: &str) -> rusqlite::Result<Value> {
+    let prefix = remote_path_prefix(agent_id);
+    let mut stmt = conn.prepare(
+        "SELECT path, mtime_ms, file_size, byte_offset, session_id, current_model, current_cwd,
+                last_total_tokens, last_total_input, last_total_output, last_total_cached, last_total_cache_write
+         FROM usage_jsonl_files
+         WHERE substr(path, 1, length(?1)) = ?1",
+    )?;
+    let mut map = Value::object();
+    let mut rows = stmt.query(params![prefix.as_str()])?;
+    while let Some(r) = rows.next()? {
+        let full_path: String = r.get(0)?;
+        let Some(raw_path) = full_path.strip_prefix(&prefix) else { continue };
+        let mut item = obj! {
+            "mtimeMs" => r.get::<_, i64>(1)?.max(0) as u64,
+            "size" => r.get::<_, i64>(2)?.max(0) as u64,
+            "offset" => r.get::<_, i64>(3)?.max(0) as u64,
+            "lastTotalTokens" => r.get::<_, i64>(7)?.max(0) as u64,
+            "lastTotalInput" => r.get::<_, i64>(8)?.max(0) as u64,
+            "lastTotalOutput" => r.get::<_, i64>(9)?.max(0) as u64,
+            "lastTotalCached" => r.get::<_, i64>(10)?.max(0) as u64,
+            "lastTotalCacheWrite" => r.get::<_, i64>(11)?.max(0) as u64,
+        };
+        if let Some(sid) = r.get::<_, Option<String>>(4)? {
+            item.set("sessionId", sid);
+        }
+        if let Some(m) = r.get::<_, Option<String>>(5)? {
+            item.set("model", m);
+        }
+        if let Some(c) = r.get::<_, Option<String>>(6)? {
+            item.set("cwd", c);
+        }
+        map.set(raw_path, item);
+    }
+    Ok(map)
+}
+
+/// Atomically upsert sanitized entries and updated cursors returned by remote `helper.mjs usage-scan`.
+/// Returns `(ScanSummary, has_more)`.
+pub fn ingest_remote_scan(
+    conn: &mut Connection,
+    agent_id: &str,
+    resp: &Value,
+) -> rusqlite::Result<(ScanSummary, bool)> {
+    let prefix = remote_path_prefix(agent_id);
+    let files_scanned = resp.get("filesScanned").as_u64().unwrap_or(0) as usize;
+    let has_more = resp.get("hasMore").as_bool().unwrap_or(false);
+    let mut rows_upserted = 0usize;
+
+    let tx = conn.transaction()?;
+    for item in resp.get("entries").items() {
+        let ext_key = item.get("extKey").as_str().unwrap_or("").trim();
+        let Some(ts) = item.get("ts").as_u64() else { continue };
+        let model = item.get("model").as_str().unwrap_or("").trim();
+        if ext_key.is_empty() || model.is_empty() {
+            continue;
+        }
+        let mut tokens = TokenBreakdown::from_value(item.get("tokens"));
+        tokens.thought_separate = false;
+        tokens.is_single_call = true;
+        if tokens.is_empty() {
+            continue;
+        }
+        let session_id = item.get("sessionId").as_str().unwrap_or("").trim().to_string();
+        let cwd = item.get("cwd").as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+        let reported_cost_usd = item.get("reportedCostUsd").as_f64().filter(|c| c.is_finite() && *c >= 0.0);
+
+        let entry = ParsedEntry {
+            ext_key: ext_key.to_string(),
+            ts,
+            agent: agent_id,
+            session_id,
+            cwd,
+            model: model.to_string(),
+            tokens,
+            reported_cost_usd,
+        };
+        if upsert_jsonl_entry(&tx, &entry)? {
+            rows_upserted += 1;
+        }
+    }
+
+    if let Some(cursors) = resp.get("cursors").as_object() {
+        for (raw_path, cv) in cursors.iter() {
+            if raw_path.is_empty() || !cv.is_object() {
+                continue;
+            }
+            let c = FileCursor {
+                mtime_ms: cv.get("mtimeMs").as_u64().unwrap_or(0) as i64,
+                file_size: cv.get("size").as_u64().unwrap_or(0) as i64,
+                byte_offset: cv.get("offset").as_u64().unwrap_or(0),
+                session_id: cv.get("sessionId").as_str().map(String::from),
+                current_model: cv.get("model").as_str().map(String::from),
+                current_cwd: cv.get("cwd").as_str().map(String::from),
+                last_total_tokens: cv.get("lastTotalTokens").as_u64().unwrap_or(0),
+                last_total_input: cv.get("lastTotalInput").as_u64().unwrap_or(0),
+                last_total_output: cv.get("lastTotalOutput").as_u64().unwrap_or(0),
+                last_total_cached: cv.get("lastTotalCached").as_u64().unwrap_or(0),
+                last_total_cache_write: cv.get("lastTotalCacheWrite").as_u64().unwrap_or(0),
+            };
+            let prefixed = format!("{}{}", prefix, raw_path);
+            save_cursor(&tx, &prefixed, agent_id, &c)?;
+        }
+    }
+    tx.commit()?;
+
+    Ok((ScanSummary { files_scanned, rows_upserted }, has_more))
 }

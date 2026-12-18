@@ -267,14 +267,43 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     sweep_uploads();
     rt::set_interval(6 * 60 * 60 * 1000, sweep_uploads);
 
-    // Background local CLI JSONL ingestion (startup + every 5 min) so external Claude/Codex sessions stay in sync.
+    // Register remote CLI JSONL scanners (e.g. SSH Claude Code / Codex hosts via helper.mjs usage-scan).
+    {
+        let r_cb = router.clone();
+        usage.set_on_change(Arc::new(move || {
+            r_cb.broadcast(&obj! { "op" => "usage_changed" });
+        }));
+        for h in &hubs {
+            if !h.remote || h.helper.is_none() {
+                continue;
+            }
+            let lower = h.id.to_lowercase();
+            let agent_kind = if lower.contains("codex") {
+                "codex"
+            } else if lower.contains("claude") {
+                "claude"
+            } else {
+                continue;
+            };
+            let hub_ref = h.clone();
+            let runner: crate::usage::RemoteScanFn = Arc::new(move |req: Value| {
+                hub_ref
+                    .run_helper(&["usage-scan".into()], 60_000, None, Some(req.to_json()))
+                    .map_err(|e| format!("{} ({})", e.message, e.code))
+            });
+            usage.register_remote_scanner(h.id.clone(), agent_kind.into(), runner);
+        }
+    }
+
+    // Background local + remote CLI JSONL ingestion (startup + every 5 min) so external Claude/Codex sessions stay in sync.
     let sync_jsonl_task = {
         let (usage, router) = (usage.clone(), router.clone());
         move || {
             let (usage, router) = (usage.clone(), router.clone());
             rt::spawn("usage-jsonl-sync", move || {
-                let s = usage.sync_jsonl();
-                if s.rows_upserted > 0 {
+                let local = usage.sync_jsonl();
+                let remote_rows = usage.sync_all_remotes();
+                if local.rows_upserted > 0 || remote_rows > 0 {
                     router.broadcast(&obj! { "op" => "usage_changed" });
                 }
             });

@@ -16,6 +16,8 @@
 //                                 for agents on the Mac itself
 //   helper.mjs btw                a side question (/btw) about a conversation; stdin {sessionId, cwd, question, model?,
 //                                 env?}. Answered by a throwaway fork of the session with no tools; nothing is saved
+//   helper.mjs usage-scan         read-only incremental scan of local Claude/Codex JSONL transcripts; stdin {agent,
+//                                 cursors?, maxEntries?}; returns sanitized per-call token usage and updated cursors
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -482,6 +484,287 @@ async function btw() {
   });
 }
 
+function fnv1aHex(s) {
+  let h = 0xcbf29ce484222325n;
+  const buf = Buffer.from(String(s), 'utf8');
+  for (const b of buf) {
+    h ^= BigInt(b);
+    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return h.toString(16).padStart(16, '0');
+}
+
+function numU64(obj, keys) {
+  if (!obj || typeof obj !== 'object') return 0;
+  for (const k of keys) {
+    const v = obj[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return Math.floor(v);
+  }
+  return 0;
+}
+
+function codexStemSid(filePath) {
+  const stem = path.basename(filePath, '.jsonl');
+  if (stem.length >= 36) {
+    const tail = stem.slice(-36);
+    if (tail[8] === '-' && tail[13] === '-' && tail[18] === '-' && tail[23] === '-') return tail;
+  }
+  return stem || fnv1aHex(filePath);
+}
+
+async function collectJsonlFiles(dir, outList) {
+  let entries;
+  try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) await collectJsonlFiles(full, outList);
+    else if (e.isFile() && e.name.endsWith('.jsonl')) outList.push(full);
+  }
+}
+
+function usageScanDirs(agent) {
+  const dirs = [];
+  const seen = new Set();
+  const add = p => { if (p && !seen.has(p)) { seen.add(p); dirs.push(p); } };
+  if (agent === 'codex') {
+    const codexHome = (process.env.CODEX_HOME || '').trim();
+    if (codexHome) add(path.join(codexHome, 'sessions'));
+    else add(path.join(home, '.codex', 'sessions'));
+  } else {
+    const raw = (process.env.CLAUDE_CONFIG_DIR || '').trim();
+    if (raw) {
+      for (const part of raw.split(',').map(s => s.trim()).filter(Boolean)) add(path.join(part, 'projects'));
+    }
+    if (!dirs.length) {
+      add(path.join(home, '.claude', 'projects'));
+      add(path.join(home, '.config', 'claude', 'projects'));
+    }
+  }
+  return dirs;
+}
+
+async function usageScan() {
+  let raw = '';
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) raw += chunk;
+  let req = {};
+  if (raw.trim()) {
+    try { req = JSON.parse(raw); } catch { throw Object.assign(new Error('usage-scan: bad request'), { code: -32602 }); }
+  }
+  const agent = req.agent === 'codex' ? 'codex' : 'claude';
+  const prevCursors = (req.cursors && typeof req.cursors === 'object') ? req.cursors : {};
+  const maxEntries = Math.max(100, Math.min(20000, Number(req.maxEntries) || 4000));
+
+  const files = [];
+  for (const d of usageScanDirs(agent)) await collectJsonlFiles(d, files);
+  files.sort();
+
+  const claudeByKey = new Map();
+  const entries = [];
+  const updatedCursors = {};
+  let filesScanned = 0;
+  let hasMore = false;
+  let emitted = 0;
+
+  for (const filePath of files) {
+    if (emitted >= maxEntries) { hasMore = true; break; }
+    let st;
+    try { st = await fs.stat(filePath); } catch { continue; }
+    if (!st.isFile() || st.size === 0) continue;
+    const fileSize = st.size;
+    const mtimeMs = Math.floor(st.mtimeMs);
+    const prev = prevCursors[filePath];
+    if (prev && prev.mtimeMs === mtimeMs && prev.size === fileSize) continue;
+
+    const reset = !prev || fileSize < (Number(prev.offset) || 0);
+    const cur = reset ? {
+      mtimeMs, size: fileSize, offset: 0, sessionId: null, model: null, cwd: null,
+      lastTotalTokens: 0, lastTotalInput: 0, lastTotalOutput: 0, lastTotalCached: 0, lastTotalCacheWrite: 0,
+    } : {
+      mtimeMs, size: fileSize, offset: Number(prev.offset) || 0,
+      sessionId: prev.sessionId ?? null, model: prev.model ?? null, cwd: prev.cwd ?? null,
+      lastTotalTokens: Number(prev.lastTotalTokens) || 0,
+      lastTotalInput: Number(prev.lastTotalInput) || 0,
+      lastTotalOutput: Number(prev.lastTotalOutput) || 0,
+      lastTotalCached: Number(prev.lastTotalCached) || 0,
+      lastTotalCacheWrite: Number(prev.lastTotalCacheWrite) || 0,
+    };
+
+    const fh = await fs.open(filePath, 'r').catch(() => null);
+    if (!fh) continue;
+    filesScanned++;
+    const fileHash = fnv1aHex(filePath);
+    const fallbackSid = agent === 'codex' ? codexStemSid(filePath) : (path.basename(filePath, '.jsonl') || fileHash);
+    let offset = cur.offset;
+    const CHUNK = 256 * 1024;
+    const readBuf = Buffer.allocUnsafe(CHUNK);
+    let carry = Buffer.alloc(0);
+    let hitCap = false;
+
+    try {
+      while (offset < fileSize && !hitCap) {
+        const toRead = Math.min(CHUNK, fileSize - offset);
+        const { bytesRead } = await fh.read(readBuf, 0, toRead, offset);
+        if (bytesRead <= 0) break;
+        const slice = readBuf.subarray(0, bytesRead);
+        const buf = carry.length ? Buffer.concat([carry, slice]) : slice;
+        let pos = 0;
+        while (pos < buf.length) {
+          const nl = buf.indexOf(0x0a, pos);
+          if (nl === -1) break;
+          const lineStart = offset - carry.length + pos;
+          const lineLen = nl - pos + 1;
+          const line = buf.subarray(pos, nl).toString('utf8');
+          pos = nl + 1;
+
+          if (agent === 'claude') {
+            if (!line.includes('"usage"')) continue;
+            let d; try { d = JSON.parse(line); } catch { continue; }
+            const msg = d?.message;
+            const usage = msg?.usage;
+            if (!msg || typeof msg !== 'object' || !usage || typeof usage !== 'object') continue;
+            const model = typeof msg.model === 'string' ? msg.model.trim() : '';
+            if (!model || model === '<synthetic>') continue;
+            const ts = Date.parse(String(d.timestamp ?? ''));
+            if (!Number.isFinite(ts) || ts < 0) continue;
+
+            const inp = numU64(usage, ['input_tokens', 'inputTokens']);
+            const cr = numU64(usage, ['cache_read_input_tokens', 'cachedReadTokens', 'cachedInputTokens']);
+            let cw = numU64(usage, ['cache_creation_input_tokens', 'cachedWriteTokens', 'cacheWriteInputTokens']);
+            const cc = usage.cache_creation;
+            const cw5 = numU64(cc, ['ephemeral_5m_input_tokens']) || numU64(usage, ['ephemeral_5m_input_tokens', 'cachedWrite5mTokens']);
+            const cw1h = numU64(cc, ['ephemeral_1h_input_tokens']) || numU64(usage, ['ephemeral_1h_input_tokens', 'cachedWrite1hTokens']);
+            if (cw === 0 && (cw5 + cw1h) > 0) cw = cw5 + cw1h;
+            const outTok = numU64(usage, ['output_tokens', 'outputTokens']);
+            const thought = numU64(usage, ['thoughtTokens', 'thinkingTokens']) || numU64(usage.output_tokens_details, ['thinking_tokens', 'reasoning_tokens']);
+            const total = inp + cr + cw + outTok;
+            if (total === 0) continue;
+
+            const sid = String(d.sessionId || d.session_id || fallbackSid).trim() || fallbackSid;
+            const cwd = typeof d.cwd === 'string' && d.cwd.trim() ? d.cwd.trim() : null;
+            const costUsd = typeof d.costUSD === 'number' && Number.isFinite(d.costUSD) && d.costUSD >= 0 ? d.costUSD : null;
+            const msgId = typeof msg.id === 'string' ? msg.id.trim() : '';
+            const reqId = typeof d.requestId === 'string' ? d.requestId.trim() : '';
+            const uuid = typeof d.uuid === 'string' ? d.uuid.trim() : '';
+            const extKey = (msgId && reqId) ? `claude:${msgId}:${reqId}`
+              : msgId ? `claude:msg:${msgId}`
+              : uuid ? `claude:uuid:${uuid}`
+              : `claude:off:${fileHash}:${lineStart}`;
+
+            cur.sessionId = sid;
+            cur.model = model;
+            if (cwd) cur.cwd = cwd;
+
+            const prevEntry = claudeByKey.get(extKey);
+            if (!prevEntry || outTok > prevEntry.tokens.outputTokens || (outTok === prevEntry.tokens.outputTokens && total > prevEntry.tokens.totalTokens)) {
+              const item = {
+                extKey, ts, sessionId: sid, cwd, model, reportedCostUsd: costUsd,
+                tokens: {
+                  inputTokens: inp, cachedReadTokens: cr, cachedWriteTokens: cw,
+                  cachedWrite5mTokens: cw5, cachedWrite1hTokens: cw1h,
+                  outputTokens: outTok, thoughtTokens: thought, totalTokens: total,
+                  thoughtSeparate: false, isSingleCall: true,
+                },
+              };
+              if (!prevEntry) emitted++;
+              claudeByKey.set(extKey, item);
+            }
+          } else {
+            if (!line.includes('"token_count"') && !line.includes('"turn_context"') && !line.includes('"session_meta"')) continue;
+            let d; try { d = JSON.parse(line); } catch { continue; }
+            const payload = d?.payload;
+            if (!payload || typeof payload !== 'object') continue;
+            if (d.type === 'session_meta') {
+              const id = String(payload.id || payload.session_id || '').trim();
+              if (id) cur.sessionId = id;
+              if (typeof payload.cwd === 'string' && payload.cwd.trim()) cur.cwd = payload.cwd.trim();
+              if (typeof payload.model === 'string' && payload.model.trim()) cur.model = payload.model.trim();
+            } else if (d.type === 'turn_context') {
+              const m = String(payload.model || payload.collaboration_mode?.settings?.model || '').trim();
+              if (m) cur.model = m;
+              if (typeof payload.cwd === 'string' && payload.cwd.trim()) cur.cwd = payload.cwd.trim();
+            } else if (d.type === 'event_msg' && payload.type === 'token_count') {
+              const info = payload.info;
+              if (!info || typeof info !== 'object') continue;
+              const ts = Date.parse(String(d.timestamp ?? ''));
+              if (!Number.isFinite(ts) || ts < 0) continue;
+              const tot = info.total_token_usage;
+              const hasTot = !!(tot && typeof tot === 'object');
+              const tIn = hasTot ? numU64(tot, ['input_tokens']) : 0;
+              const tCr = hasTot ? numU64(tot, ['cached_input_tokens', 'cache_read_input_tokens']) : 0;
+              const tCw = hasTot ? numU64(tot, ['cache_write_input_tokens', 'cache_creation_input_tokens']) : 0;
+              const tOut = hasTot ? numU64(tot, ['output_tokens']) : 0;
+              const tTot = hasTot ? numU64(tot, ['total_tokens']) : 0;
+              if (hasTot && tTot > 0 && tTot === cur.lastTotalTokens && tIn === cur.lastTotalInput && tOut === cur.lastTotalOutput && tCr === cur.lastTotalCached && tCw === cur.lastTotalCacheWrite) continue;
+
+              const last = info.last_token_usage;
+              let uncached = 0, cr = 0, cw = 0, outTok = 0, thought = 0;
+              if (last && typeof last === 'object') {
+                const rawIn = numU64(last, ['input_tokens']);
+                cr = numU64(last, ['cached_input_tokens', 'cache_read_input_tokens']);
+                cw = numU64(last, ['cache_write_input_tokens', 'cache_creation_input_tokens']);
+                outTok = numU64(last, ['output_tokens']);
+                thought = numU64(last, ['reasoning_output_tokens', 'reasoning_tokens']);
+                uncached = Math.max(0, rawIn - cr);
+              } else if (hasTot && tTot > cur.lastTotalTokens) {
+                const dIn = Math.max(0, tIn - cur.lastTotalInput);
+                cr = Math.max(0, tCr - cur.lastTotalCached);
+                cw = Math.max(0, tCw - cur.lastTotalCacheWrite);
+                outTok = Math.max(0, tOut - cur.lastTotalOutput);
+                uncached = Math.max(0, dIn - cr);
+              }
+              if (hasTot) {
+                cur.lastTotalTokens = tTot;
+                cur.lastTotalInput = tIn;
+                cur.lastTotalOutput = tOut;
+                cur.lastTotalCached = tCr;
+                cur.lastTotalCacheWrite = tCw;
+              }
+              const total = uncached + cr + cw + outTok;
+              if (total === 0) continue;
+              entries.push({
+                extKey: `codex:${fileHash}:${lineStart}`,
+                ts,
+                sessionId: cur.sessionId || fallbackSid,
+                cwd: cur.cwd,
+                model: String(info.model || cur.model || 'unknown').trim() || 'unknown',
+                reportedCostUsd: null,
+                tokens: {
+                  inputTokens: uncached, cachedReadTokens: cr, cachedWriteTokens: cw,
+                  cachedWrite5mTokens: 0, cachedWrite1hTokens: 0,
+                  outputTokens: outTok, thoughtTokens: thought, totalTokens: total,
+                  thoughtSeparate: false, isSingleCall: true,
+                },
+              });
+              emitted++;
+            }
+          }
+
+          if (emitted >= maxEntries) {
+            cur.offset = lineStart + lineLen;
+            cur.mtimeMs = 0; // force next pagination batch to resume this file
+            hitCap = true;
+            hasMore = true;
+            break;
+          }
+        }
+        if (!hitCap) {
+          carry = Buffer.from(buf.subarray(pos));
+          offset += bytesRead;
+          cur.offset = offset - carry.length;
+        }
+      }
+    } finally {
+      await fh.close().catch(() => {});
+    }
+
+    updatedCursors[filePath] = cur;
+  }
+
+  const outEntries = agent === 'claude' ? Array.from(claudeByKey.values()) : entries;
+  return { filesScanned, hasMore, entries: outEntries, cursors: updatedCursors };
+}
+
 try {
   if (cmd === 'browse') out(await browse(arg));
   else if (cmd === 'read') out(await read(arg, arg2, argv[3], argv[4]));
@@ -492,5 +775,6 @@ try {
   else if (cmd === 'locks') out(await locks());
   else if (cmd === 'exec') out(await exec(arg, arg2));
   else if (cmd === 'btw') out(await btw());
+  else if (cmd === 'usage-scan') out(await usageScan());
   else fail(-32601, 'unknown helper command ' + cmd);
 } catch (e) { fail(typeof e.code === 'number' ? e.code : -32603, e.message, e.data); }

@@ -30,13 +30,19 @@ use crate::rt;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 use std::ops::Deref;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const SCHEMA_VERSION: i32 = 2;
 const JSONL_SCAN_COOLDOWN_MS: u64 = 2_000;
+const REMOTE_SCAN_COOLDOWN_MS: u64 = 60_000;
 const RECONCILE_SLACK_MS: u64 = 15_000;
 const DEFAULT_ACP_WINDOW_MS: u64 = 60_000;
 const MAX_ACP_WINDOW_MS: u64 = 3_600_000;
+const MAX_REMOTE_SCAN_PAGES: usize = 8;
+
+/// Invokes `helper.mjs usage-scan` on a remote host with stdin JSON `{ agent, cursors, maxEntries }`.
+pub type RemoteScanFn = Arc<dyn Fn(Value) -> Result<Value, String> + Send + Sync>;
 
 const SCHEMA_SQL: &str = "
 PRAGMA journal_mode = WAL;
@@ -134,6 +140,15 @@ impl Deref for StoredRecord {
     }
 }
 
+struct RemoteScanner {
+    agent_id: String,
+    /// `"claude"` or `"codex"`
+    agent_kind: String,
+    runner: RemoteScanFn,
+    last_scan_ms: u64,
+    unsupported: bool,
+}
+
 struct Inner {
     conn: Connection,
     pricing_path: Option<String>,
@@ -142,6 +157,9 @@ struct Inner {
     budgets: QuotaBudgetState,
     jsonl_config: JsonlScanConfig,
     last_jsonl_scan_ms: u64,
+    remote_scanners: Vec<RemoteScanner>,
+    remote_sync_inflight: Arc<AtomicBool>,
+    on_usage_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     log: crate::hub::LogFn,
 }
 
@@ -247,6 +265,9 @@ impl UsageStore {
             budgets,
             jsonl_config,
             last_jsonl_scan_ms: 0,
+            remote_scanners: Vec::new(),
+            remote_sync_inflight: Arc::new(AtomicBool::new(false)),
+            on_usage_changed: None,
             log,
         })))
     }
@@ -259,6 +280,105 @@ impl UsageStore {
     /// In-memory SQLite store wired to custom JSONL directories (used in unit tests).
     pub fn memory_with_jsonl(jsonl_config: JsonlScanConfig) -> Self {
         Self::open_with_jsonl(None, jsonl_config, Arc::new(|_| {}))
+    }
+
+    /// Register a callback invoked whenever background sync ingests new usage rows (e.g. to broadcast `usage_changed`).
+    pub fn set_on_change(&self, cb: Arc<dyn Fn() + Send + Sync>) {
+        self.0.lock().unwrap().on_usage_changed = Some(cb);
+    }
+
+    /// Register a remote host's `helper.mjs usage-scan` runner (e.g. SSH Claude Code / Codex host).
+    pub fn register_remote_scanner(&self, agent_id: String, agent_kind: String, runner: RemoteScanFn) {
+        let mut g = self.0.lock().unwrap();
+        g.remote_scanners.retain(|s| s.agent_id != agent_id);
+        g.remote_scanners.push(RemoteScanner {
+            agent_id,
+            agent_kind,
+            runner,
+            last_scan_ms: 0,
+            unsupported: false,
+        });
+    }
+
+    /// Run a paginated incremental scan on a single remote host without holding the SQLite lock during SSH I/O.
+    pub fn sync_remote_jsonl(
+        &self,
+        agent_id: &str,
+        agent_kind: &str,
+        runner: &RemoteScanFn,
+    ) -> Result<ScanSummary, String> {
+        let mut total = ScanSummary::default();
+        for _ in 0..MAX_REMOTE_SCAN_PAGES {
+            let cursors = {
+                let g = self.0.lock().unwrap();
+                jsonl::load_remote_cursors(&g.conn, agent_id)
+                    .map_err(|e| format!("load remote cursors: {}", e))?
+            };
+            let req = obj! {
+                "agent" => agent_kind,
+                "cursors" => cursors,
+                "maxEntries" => 4000u64,
+            };
+            let resp = (runner)(req)?;
+            let (page, has_more) = {
+                let mut g = self.0.lock().unwrap();
+                jsonl::ingest_remote_scan(&mut g.conn, agent_id, &resp)
+                    .map_err(|e| format!("ingest remote scan: {}", e))?
+            };
+            total.files_scanned += page.files_scanned;
+            total.rows_upserted += page.rows_upserted;
+            if !has_more || page.files_scanned == 0 {
+                break;
+            }
+        }
+        Ok(total)
+    }
+
+    /// Scan all registered remote hosts incrementally; returns total rows upserted.
+    pub fn sync_all_remotes(&self) -> usize {
+        let targets: Vec<(String, String, RemoteScanFn)> = {
+            let g = self.0.lock().unwrap();
+            g.remote_scanners
+                .iter()
+                .filter(|s| !s.unsupported)
+                .map(|s| (s.agent_id.clone(), s.agent_kind.clone(), s.runner.clone()))
+                .collect()
+        };
+        if targets.is_empty() {
+            return 0;
+        }
+        let mut total_rows = 0usize;
+        for (agent_id, agent_kind, runner) in targets {
+            let now = rt::now_ms();
+            match self.sync_remote_jsonl(&agent_id, &agent_kind, &runner) {
+                Ok(s) => {
+                    let mut g = self.0.lock().unwrap();
+                    if let Some(sc) = g.remote_scanners.iter_mut().find(|x| x.agent_id == agent_id) {
+                        sc.last_scan_ms = now;
+                    }
+                    total_rows += s.rows_upserted;
+                }
+                Err(e) => {
+                    let mut g = self.0.lock().unwrap();
+                    let log = g.log.clone();
+                    if e.contains("unknown helper command") || e.contains("-32601") {
+                        if let Some(sc) = g.remote_scanners.iter_mut().find(|x| x.agent_id == agent_id) {
+                            sc.unsupported = true;
+                            sc.last_scan_ms = now;
+                        }
+                        drop(g);
+                        (log)(format!("usage: remote {} helper does not support usage-scan yet (update remote bridge/remote/helper.mjs); using ACP only", agent_id));
+                    } else {
+                        if let Some(sc) = g.remote_scanners.iter_mut().find(|x| x.agent_id == agent_id) {
+                            sc.last_scan_ms = now;
+                        }
+                        drop(g);
+                        (log)(format!("usage: remote {} jsonl scan skipped ({})", agent_id, e));
+                    }
+                }
+            }
+        }
+        total_rows
     }
 
     /// Explicitly run an incremental scan of configured Claude/Codex JSONL transcript directories.
@@ -399,17 +519,30 @@ impl UsageStore {
         let now_ms = params_val.get("nowMs").as_u64().unwrap_or_else(rt::now_ms);
         let mut g = self.0.lock().unwrap();
 
-        // Incrementally ingest any newly written Claude/Codex JSONL entries (throttled to 2s).
-        if g.jsonl_config.is_enabled() {
-            let wall = rt::now_ms();
-            if wall.saturating_sub(g.last_jsonl_scan_ms) >= JSONL_SCAN_COOLDOWN_MS {
-                let cfg = g.jsonl_config.clone();
-                g.last_jsonl_scan_ms = wall;
-                if let Err(e) = jsonl::scan_all(&mut g.conn, &cfg) {
-                    (g.log)(format!("usage: jsonl scan failed: {}", e));
-                }
+        // Incrementally ingest any newly written local Claude/Codex JSONL entries (throttled to 2s).
+        let wall = rt::now_ms();
+        if g.jsonl_config.is_enabled() && wall.saturating_sub(g.last_jsonl_scan_ms) >= JSONL_SCAN_COOLDOWN_MS {
+            let cfg = g.jsonl_config.clone();
+            g.last_jsonl_scan_ms = wall;
+            if let Err(e) = jsonl::scan_all(&mut g.conn, &cfg) {
+                (g.log)(format!("usage: jsonl scan failed: {}", e));
             }
         }
+
+        // Non-blocking on-demand remote JSONL refresh (throttled to 60s, never blocks bridge/usage).
+        let need_remote = g
+            .remote_scanners
+            .iter()
+            .any(|s| !s.unsupported && wall.saturating_sub(s.last_scan_ms) >= REMOTE_SCAN_COOLDOWN_MS);
+        let remote_inflight = if need_remote
+            && g.remote_sync_inflight
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        {
+            Some((g.remote_sync_inflight.clone(), g.on_usage_changed.clone()))
+        } else {
+            None
+        };
 
         let pricing = PricingTable::load_with_cache(
             g.pricing_path.as_deref(),
@@ -463,6 +596,19 @@ impl UsageStore {
                 "cachedModels" => cache_info.model_count as u64,
             },
         );
+        drop(g);
+        if let Some((inflight, on_change)) = remote_inflight {
+            let store = self.clone();
+            rt::spawn("usage-remote-sync", move || {
+                let added = store.sync_all_remotes();
+                inflight.store(false, Ordering::SeqCst);
+                if added > 0 {
+                    if let Some(cb) = on_change {
+                        cb();
+                    }
+                }
+            });
+        }
         report
     }
 

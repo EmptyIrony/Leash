@@ -1227,3 +1227,99 @@ fn failed_turn_err_records_partial_usage_fallback() {
 
     r.stop();
 }
+
+#[test]
+fn remote_helper_usage_scan_incremental_dedup_and_unsupported_fallback() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let tmp = std::env::temp_dir().join(format!("leash-remote-scan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let proj_dir = tmp.join("projects").join("remote-proj");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+
+    let jsonl_path = proj_dir.join("s-remote-1.jsonl");
+    let initial = concat!(
+        r#"{"type":"assistant","timestamp":"2026-12-18T11:00:05Z","sessionId":"s-remote-1","cwd":"/srv/app","requestId":"rq_1","message":{"id":"m_1","model":"claude-opus-5-5","usage":{"input_tokens":50,"cache_read_input_tokens":5000,"cache_creation_input_tokens":10000,"cache_creation":{"ephemeral_5m_input_tokens":10000,"ephemeral_1h_input_tokens":0},"output_tokens":15}}}"#, "\n",
+        r#"{"type":"assistant","timestamp":"2026-12-18T11:00:07Z","sessionId":"s-remote-1","cwd":"/srv/app","requestId":"rq_1","message":{"id":"m_1","model":"claude-opus-5-5","usage":{"input_tokens":50,"cache_read_input_tokens":5000,"cache_creation_input_tokens":10000,"cache_creation":{"ephemeral_5m_input_tokens":10000,"ephemeral_1h_input_tokens":0},"output_tokens":150}}}"#, "\n",
+        r#"{"type":"assistant","timestamp":"2026-12-18T11:00:08Z","sessionId":"s-remote-1","cwd":"/srv/app","requestId":"rq_syn","message":{"id":"m_syn","model":"<synthetic>","usage":{"input_tokens":999,"output_tokens":99}}}"#, "\n",
+        r#"{"type":"assistant","timestamp":"2026-12-18T11:05:00Z","sessionId":"s-remote-1","cwd":"/srv/app","requestId":"rq_2","message":{"id":"m_2""#,
+    );
+    std::fs::write(&jsonl_path, initial).unwrap();
+
+    let node = std::env::var("LEASH_NODE").unwrap_or_else(|_| {
+        if crate::platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() }
+    });
+    let helper = format!("{}/../bridge/remote/helper.mjs", env!("CARGO_MANIFEST_DIR"));
+    let cfg_dir = tmp.to_string_lossy().to_string();
+
+    let runner: RemoteScanFn = Arc::new(move |req: Value| {
+        let mut child = Command::new(&node)
+            .args([&helper, "usage-scan"])
+            .env("CLAUDE_CONFIG_DIR", &cfg_dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("spawn helper: {}", e))?;
+        {
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(req.to_json().as_bytes()).map_err(|e| e.to_string())?;
+        }
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let parsed = json::parse(text.trim()).map_err(|e| format!("parse helper stdout ({}): {}", e, text))?;
+        if parsed.get("error").is_object() {
+            return Err(parsed.at(&["error", "message"]).str_or("helper failed").to_string());
+        }
+        Ok(parsed)
+    });
+
+    let store = UsageStore::memory();
+    store.register_remote_scanner("claude".into(), "claude".into(), runner.clone());
+
+    let s1 = store.sync_remote_jsonl("claude", "claude", &runner).unwrap();
+    assert_eq!(s1.files_scanned, 1);
+    assert_eq!(s1.rows_upserted, 1); // m_1 deduplicated inside helper.mjs to final output=150
+
+    // Unchanged file is skipped in O(1) on second scan
+    let s2 = store.sync_remote_jsonl("claude", "claude", &runner).unwrap();
+    assert_eq!(s2.files_scanned, 0);
+    assert_eq!(s2.rows_upserted, 0);
+
+    let now_ms = super::budget::parse_iso_ms("2026-12-18T11:10:00Z").unwrap();
+    let labels: HashMap<String, String> = [("claude".into(), "Claude Code".into())].into_iter().collect();
+    let rep = store.query(&obj! { "period" => "today", "nowMs" => now_ms }, &labels);
+    assert_eq!(rep.at(&["totals", "turns"]).as_u64(), Some(1));
+    assert_eq!(rep.at(&["totals", "externalTurns"]).as_u64(), Some(1));
+    assert_eq!(rep.at(&["totals", "outputTokens"]).as_u64(), Some(150));
+    // Opus 5.5 5m cache rate ($5/1M): (50*4 + 5000*0.2 + 10000*5 + 150*20)/1e6 = $0.0542
+    approx(rep.at(&["totals", "costUsd"]).as_f64().unwrap(), 0.0542, 1e-6);
+
+    // Finish the previously partial line -> incremental resume picks up only m_2!
+    {
+        let mut f = std::fs::OpenOptions::new().append(true).open(&jsonl_path).unwrap();
+        writeln!(f, r#","model":"claude-opus-5-5","usage":{{"input_tokens":20,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":30}}}}}}"#).unwrap();
+    }
+    let added = store.sync_all_remotes();
+    assert_eq!(added, 1);
+    let rep2 = store.query(&obj! { "period" => "today", "nowMs" => now_ms }, &labels);
+    assert_eq!(rep2.at(&["totals", "turns"]).as_u64(), Some(2));
+    assert_eq!(rep2.at(&["totals", "outputTokens"]).as_u64(), Some(180));
+
+    // Legacy remote helper returning -32601 marks scanner unsupported and stops retrying
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_c = calls.clone();
+    let old_runner: RemoteScanFn = Arc::new(move |_| {
+        calls_c.fetch_add(1, Ordering::SeqCst);
+        Err("unknown helper command usage-scan (-32601)".into())
+    });
+    store.register_remote_scanner("legacy".into(), "claude".into(), old_runner);
+    assert_eq!(store.sync_all_remotes(), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(store.sync_all_remotes(), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 1); // Did NOT retry after -32601!
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
