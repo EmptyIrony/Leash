@@ -127,6 +127,42 @@ class ParityCoreTest {
     }
 
     @Test
+    fun liveQuotaUsesBridgeBaselineAndSummaryFlag() {
+        val now = 1_800_000_000_000L
+        val reset = java.time.Instant.ofEpochMilli(now + 4 * 86_400_000L).toString()
+        val quota = QuotaInfo.parse(parseJson("""
+          {"pools":[
+            {"id":"claude","label":"Claude","countsInSummary":true,"buckets":[
+              {"id":"weekly_all","window":"weekly","remainingFraction":0.5,"resetTime":"$reset","baselineCapUsd":150},
+              {"id":"x","window":"other","remainingFraction":0.9}]},
+            {"id":"claude-fable","label":"Claude · Fable","model":"Fable","countsInSummary":false,"buckets":[
+              {"id":"weekly:Fable","window":"weekly","remainingFraction":0.2,"resetTime":"$reset","baselineCapUsd":150}]}
+          ]}"""))!!
+        assertEquals(150.0, quota.pools[0].buckets[0].baselineCapUsd!!, 1e-9)
+        assertFalse(quota.pools[1].countsInSummary)
+
+        // No usage report yet: the bridge-priced baseline on each bucket is the cap.
+        val (harnesses, summary) = QuotaForecastEngine.build(
+            report = null,
+            quotas = mapOf("claude" to quota),
+            agents = emptyList(),
+            drafts = emptyMap(),
+            selectedAgent = null,
+            nowMs = now,
+        )
+        val h = harnesses.single()
+        assertEquals("claude", h.label)
+        assertEquals(2, h.pools.size)
+        assertEquals("the unpriced 'other' bucket is not forecast", 1, h.pools[0].windows.size)
+        val wk = h.pools[0].weekly!!
+        assertEquals(150.0, wk.capUsd, 1e-6)
+        assertEquals(QuotaCapSource.Baseline, wk.capSource)
+        assertFalse(h.pools[1].countsInSummary)
+        assertEquals(150.0, summary.weeklyCapUsd, 1e-6)
+        assertEquals(75.0, summary.weeklyRemainingUsd, 1e-6)
+    }
+
+    @Test
     fun streamSanitizerClosesDanglingMarkersAndEmptyFence() {
         assertEquals("hello **world**", MarkdownStreamSanitizer.sanitizeInline("hello **world"))
         assertEquals("run `git status`", MarkdownStreamSanitizer.sanitizeInline("run `git status"))

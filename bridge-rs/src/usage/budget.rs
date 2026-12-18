@@ -236,6 +236,58 @@ pub fn baseline_cap_usd(agent: &str, pool_id: &str, window: &str, plan_tier: Opt
     }
 }
 
+/// The windows the quota runway forecasts (and the bridge prices a baseline for).
+pub fn is_forecast_window(window: &str) -> bool {
+    matches!(window, "5h" | "weekly" | "daily" | "monthly")
+}
+
+/// Whether a pool's windows count towards the cross-harness runway summary: Claude's model-scoped
+/// sub-pools (e.g. Fable) are already inside the general "claude" pool, so they are left out when it is forecast.
+pub fn counts_in_summary(agent: &str, pool_id: &str, pools: &[Value]) -> bool {
+    if agent != "claude" || pool_id == "claude" {
+        return true;
+    }
+    !pools.iter().any(|p| {
+        p.get("id").as_str() == Some("claude") && p.get("buckets").items().iter().any(|b| is_forecast_window(b.get("window").str_or_empty()))
+    })
+}
+
+/// The live quota reading as the apps get it: each forecast-window bucket carries its `baselineCapUsd`
+/// and each pool says whether it `countsInSummary`, so no client keeps its own cap table.
+pub fn decorate_live_quota(agent: &str, quota: &Value) -> Value {
+    if !quota.get("pools").is_array() {
+        return quota.clone();
+    }
+    let mut out = quota.clone();
+    let plan_tier = quota.get("planTier").as_str();
+    let pools = quota.get("pools").items();
+    let decorated: Vec<Value> = pools
+        .iter()
+        .map(|p| {
+            let mut pool = p.clone();
+            let pool_id = p.get("id").str_or(agent);
+            let buckets: Vec<Value> = p
+                .get("buckets")
+                .items()
+                .iter()
+                .map(|b| {
+                    let mut bucket = b.clone();
+                    let window = b.get("window").str_or_empty();
+                    if is_forecast_window(window) {
+                        bucket.set("baselineCapUsd", round_usd2(baseline_cap_usd(agent, pool_id, window, plan_tier)));
+                    }
+                    bucket
+                })
+                .collect();
+            pool.set("buckets", buckets);
+            pool.set("countsInSummary", counts_in_summary(agent, pool_id, pools));
+            pool
+        })
+        .collect();
+    out.set("pools", decorated);
+    out
+}
+
 /// Match a usage model entry to a quota pool (mirrors `QuotaInfo.pool(forModel:)` / `limiting(forModel:agent:)`).
 pub fn model_belongs_to_pool(agent: &str, pool_id: &str, pool_model: Option<&str>, model: &str) -> bool {
     let m = model.to_lowercase();
@@ -434,9 +486,10 @@ pub fn build_quota_windows(
                 let pool_id = p.get("id").str_or(ag.id.as_str());
                 let pool_label = p.get("label").str_or(ag.label.as_str());
                 let pool_model = p.get("model").as_str();
+                let in_summary = counts_in_summary(&ag.id, pool_id, pools);
                 for b in p.get("buckets").items() {
                     let window = b.get("window").str_or("other");
-                    if !matches!(window, "5h" | "weekly" | "daily" | "monthly") {
+                    if !is_forecast_window(window) {
                         continue;
                     }
                     let dur_ms = window_duration_ms(window);
@@ -504,6 +557,7 @@ pub fn build_quota_windows(
                         "estimatedCapUsd" => round_usd2(cap_usd),
                         "baselineCapUsd" => round_usd2(baseline),
                         "capSource" => cap_source,
+                        "countsInSummary" => in_summary,
                     };
                     if let Some(pt) = plan_tier {
                         item.set("planTier", pt);
@@ -572,6 +626,7 @@ pub fn build_quota_windows(
                     "estimatedCapUsd" => round_usd2(cap_usd),
                     "baselineCapUsd" => round_usd2(baseline),
                     "capSource" => cap_source,
+                    "countsInSummary" => true,
                 };
                 if let Some(ov) = custom {
                     item.set("customCapUsd", round_usd2(ov.usd));

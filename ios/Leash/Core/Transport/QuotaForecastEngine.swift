@@ -26,28 +26,6 @@ enum QuotaForecastEngine {
         }
     }
 
-    static func baselineCap(agent: String, poolId: String, window: String, planTier: String?) -> Double {
-        let tier = (planTier ?? "").lowercased()
-        let high = tier.contains("20x") || tier.contains("ultra") || tier.contains("enterprise")
-        switch (agent, window) {
-        case ("claude", "5h"): return high ? 40 : 20
-        case ("claude", "weekly"): return high ? 300 : 150
-        case ("agy", "5h"):
-            if poolId.hasPrefix("3p") { return high ? 25 : 15 }
-            return high ? 30 : 20
-        case ("agy", "weekly"):
-            if poolId.hasPrefix("3p") { return high ? 180 : 100 }
-            return high ? 220 : 140
-        case ("codex", "5h"): return 15
-        case ("codex", "weekly"): return 100
-        case (_, "5h"): return 20
-        case (_, "daily"): return 40
-        case (_, "weekly"): return 140
-        case (_, "monthly"): return 500
-        default: return 20
-        }
-    }
-
     /// Fuse bridge SQLite window telemetry with the latest live `QuotaInfo` readings and optimistic UI slider drafts.
     static func build(
         report: UsageReport?,
@@ -80,7 +58,7 @@ enum QuotaForecastEngine {
         var harnesses: [QuotaHarnessForecast] = []
 
         for agentId in orderedAgentIds {
-            let label = labels[agentId] ?? (agentId == "claude" ? "Claude Code" : (agentId == "codex" ? "Codex" : "Antigravity"))
+            let label = labels[agentId] ?? agentId
             let liveQuota = quotas[agentId]
             let agentTelemetry = telemetryList.filter { $0.agent == agentId }
             let planTier = liveQuota?.planTier ?? agentTelemetry.compactMap(\.planTier).first
@@ -90,7 +68,9 @@ enum QuotaForecastEngine {
             if let liveQuota, !liveQuota.pools.isEmpty {
                 for pool in liveQuota.pools {
                     var windowForecasts: [QuotaWindowForecast] = []
-                    for b in pool.buckets where ["5h", "weekly", "daily", "monthly"].contains(b.window) {
+                    for b in pool.buckets {
+                        // the bridge prices a baseline for exactly the windows the runway forecasts
+                        guard let baseline = b.baselineCapUsd else { continue }
                         let key = "\(agentId):\(pool.id):\(b.window)"
                         let forecast = evaluateWindow(
                             key: key,
@@ -104,13 +84,15 @@ enum QuotaForecastEngine {
                             remainingFraction: b.fraction,
                             resetDate: b.reset,
                             telemetry: telemetryByKey[key],
+                            baselineCapUsd: baseline,
                             draft: drafts[key],
                             now: now
                         )
                         windowForecasts.append(forecast)
                     }
                     if !windowForecasts.isEmpty {
-                        pools.append(QuotaPoolForecast(id: "\(agentId):\(pool.id)", poolId: pool.id, label: pool.label, windows: windowForecasts))
+                        pools.append(QuotaPoolForecast(id: "\(agentId):\(pool.id)", poolId: pool.id, label: pool.label, windows: windowForecasts,
+                                                       countsInSummary: pool.countsInSummary))
                     }
                 }
             } else if !agentTelemetry.isEmpty {
@@ -136,12 +118,14 @@ enum QuotaForecastEngine {
                             remainingFraction: tel.remainingFraction,
                             resetDate: tel.resetDate,
                             telemetry: tel,
+                            baselineCapUsd: tel.baselineCapUsd,
                             draft: drafts[tel.id],
                             now: now
                         )
                     }
                     if !windowForecasts.isEmpty {
-                        pools.append(QuotaPoolForecast(id: "\(agentId):\(pid)", poolId: pid, label: plabel, windows: windowForecasts))
+                        pools.append(QuotaPoolForecast(id: "\(agentId):\(pid)", poolId: pid, label: plabel, windows: windowForecasts,
+                                                       countsInSummary: items.first?.countsInSummary ?? true))
                     }
                 }
             }
@@ -152,14 +136,11 @@ enum QuotaForecastEngine {
             }
         }
 
-        // Aggregate summary across visible pools (skip model-scoped sub-pools so Claude's general + Fable pool aren't double-counted).
+        // Aggregate summary across visible pools; the bridge marks model-scoped sub-pools that the general pool already covers.
         var sum5hRem = 0.0, sum5hCap = 0.0, has5h = false
         var sumWkRem = 0.0, sumWkCap = 0.0, hasWk = false
         for h in harnesses {
-            let countablePools = h.pools.filter { p in
-                !(h.id == "claude" && p.poolId != "claude" && h.pools.contains(where: { $0.poolId == "claude" }))
-            }
-            for p in countablePools {
+            for p in h.pools where p.countsInSummary {
                 if let w = p.fiveHour {
                     sum5hRem += w.remainingUsd
                     sum5hCap += w.capUsd
@@ -195,6 +176,7 @@ enum QuotaForecastEngine {
         remainingFraction: Double?,
         resetDate: Date?,
         telemetry: QuotaWindowTelemetry?,
+        baselineCapUsd baseline: Double,
         draft: QuotaBudgetAdjustment?,
         now: Date
     ) -> QuotaWindowForecast {
@@ -205,7 +187,6 @@ enum QuotaForecastEngine {
         let spendUsd = telemetry?.windowSpendUsd ?? 0
         let tokens = telemetry?.windowTokens ?? 0
         let turns = telemetry?.windowTurns ?? 0
-        let baseline = telemetry?.baselineCapUsd ?? baselineCap(agent: agent, poolId: poolId, window: window, planTier: planTier)
 
         let liveUsed: Double? = remainingFraction.map { max(0, min(1, 1 - $0)) }
         let liveImplied: Double? = {

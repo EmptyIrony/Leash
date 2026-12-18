@@ -70,6 +70,7 @@ final class QuotaForecastTests: XCTestCase {
             remainingFraction: 0.70,
             resetDate: now.addingTimeInterval(2.5 * 3600),
             telemetry: nil,
+            baselineCapUsd: 20,
             draft: .custom(20.0),
             now: now
         )
@@ -99,6 +100,7 @@ final class QuotaForecastTests: XCTestCase {
             remainingFraction: 0.40,
             resetDate: now.addingTimeInterval(3.0 * 3600),
             telemetry: nil,
+            baselineCapUsd: 20,
             draft: .custom(30.0),
             now: now
         )
@@ -132,6 +134,7 @@ final class QuotaForecastTests: XCTestCase {
                             "window": "weekly",
                             "remainingFraction": 0.60,
                             "resetTime": .string(ISO8601DateFormatter().string(from: reset)),
+                            "baselineCapUsd": 150,
                         ]
                     ],
                 ]
@@ -174,7 +177,7 @@ final class QuotaForecastTests: XCTestCase {
             key: "claude:claude:5h", agent: "claude", agentLabel: "Claude", poolId: "claude", poolLabel: "Claude",
             planTier: nil, window: "5h", hasLiveQuota: true,
             remainingFraction: 0.96, resetDate: now.addingTimeInterval(5 * 3600 - 120),
-            telemetry: nil, draft: nil, now: now
+            telemetry: nil, baselineCapUsd: 20, draft: nil, now: now
         )
         if case .warmingUp = warm.outcome {} else { XCTFail("Expected warmingUp, got \(warm.outcome)") }
 
@@ -183,7 +186,7 @@ final class QuotaForecastTests: XCTestCase {
             key: "claude:claude:5h", agent: "claude", agentLabel: "Claude", poolId: "claude", poolLabel: "Claude",
             planTier: nil, window: "5h", hasLiveQuota: true,
             remainingFraction: 0.0, resetDate: now.addingTimeInterval(3600),
-            telemetry: nil, draft: nil, now: now
+            telemetry: nil, baselineCapUsd: 20, draft: nil, now: now
         )
         if case .exhausted(let r) = empty.outcome {
             XCTAssertEqual(try XCTUnwrap(r), 3600, accuracy: 1)
@@ -196,7 +199,7 @@ final class QuotaForecastTests: XCTestCase {
             key: "agy:gemini:5h", agent: "agy", agentLabel: "Antigravity", poolId: "gemini", poolLabel: "Gemini",
             planTier: nil, window: "5h", hasLiveQuota: true,
             remainingFraction: 1.0, resetDate: nil,
-            telemetry: nil, draft: nil, now: now
+            telemetry: nil, baselineCapUsd: 20, draft: nil, now: now
         )
         if case .idle(let hasReset) = idle.outcome {
             XCTAssertFalse(hasReset)
@@ -226,7 +229,7 @@ final class QuotaForecastTests: XCTestCase {
         let codex = QuotaForecastEngine.evaluateWindow(
             key: tel.id, agent: tel.agent, agentLabel: tel.agentLabel, poolId: tel.poolId, poolLabel: tel.poolLabel,
             planTier: nil, window: tel.window, hasLiveQuota: false,
-            remainingFraction: nil, resetDate: nil, telemetry: tel, draft: nil, now: now
+            remainingFraction: nil, resetDate: nil, telemetry: tel, baselineCapUsd: tel.baselineCapUsd, draft: nil, now: now
         )
         XCTAssertEqual(codex.remainingUsd, 15.0, accuracy: 1e-6)
         if case .ledgerOnly(let spend, let cap, let runway) = codex.outcome {
@@ -236,5 +239,53 @@ final class QuotaForecastTests: XCTestCase {
         } else {
             XCTFail("Expected ledgerOnly, got \(codex.outcome)")
         }
+    }
+
+    func testLiveQuotaUsesBridgeBaselineAndSummaryFlag() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let reset = now.addingTimeInterval(4 * 86_400)
+        let resetIso: JSON = .string(ISO8601DateFormatter().string(from: reset))
+        let quota = QuotaInfo([
+            "pools": [
+                [
+                    "id": "claude",
+                    "label": "Claude",
+                    "countsInSummary": true,
+                    "buckets": [
+                        ["id": "weekly_all", "window": "weekly", "remainingFraction": 0.5, "resetTime": resetIso, "baselineCapUsd": 150],
+                        ["id": "x", "window": "other", "remainingFraction": 0.9],
+                    ],
+                ],
+                [
+                    "id": "claude-fable",
+                    "label": "Claude · Fable",
+                    "model": "Fable",
+                    "countsInSummary": false,
+                    "buckets": [
+                        ["id": "weekly:Fable", "window": "weekly", "remainingFraction": 0.2, "resetTime": resetIso, "baselineCapUsd": 150],
+                    ],
+                ],
+            ],
+        ])!
+
+        // No usage report yet: the bridge-priced baseline on each bucket is the cap.
+        let built = QuotaForecastEngine.build(
+            report: nil,
+            quotas: ["claude": quota],
+            agents: [],
+            drafts: [:],
+            selectedAgent: nil,
+            now: now
+        )
+        let h = try XCTUnwrap(built.harnesses.first)
+        XCTAssertEqual(h.label, "claude")
+        XCTAssertEqual(h.pools.count, 2)
+        XCTAssertEqual(h.pools[0].windows.count, 1, "the unpriced 'other' bucket is not forecast")
+        let wk = try XCTUnwrap(h.pools[0].weekly)
+        XCTAssertEqual(wk.capUsd, 150, accuracy: 1e-6)
+        XCTAssertEqual(wk.capSource, .baseline)
+        XCTAssertFalse(h.pools[1].countsInSummary)
+        XCTAssertEqual(built.summary.weeklyCapUsd, 150, accuracy: 1e-6)
+        XCTAssertEqual(built.summary.weeklyRemainingUsd, 75, accuracy: 1e-6)
     }
 }

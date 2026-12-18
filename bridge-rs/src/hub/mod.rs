@@ -118,6 +118,21 @@ pub trait QuotaApi: Send + Sync {
     fn set_on_update(&self, f: Box<dyn Fn(Value) + Send + Sync>);
 }
 
+/// Every exit of an agent's quota reading (pushes, bridge/quota, hello/state, bridge/usage) goes through
+/// here, so each one carries the bridge-priced baselines (`usage::budget::decorate_live_quota`).
+struct AgentQuota { agent: String, inner: Arc<dyn QuotaApi> }
+
+impl QuotaApi for AgentQuota {
+    fn latest(&self) -> Value { crate::usage::budget::decorate_live_quota(&self.agent, &self.inner.latest()) }
+    fn refresh(&self, max_age_ms: u64) -> Result<Value, String> {
+        self.inner.refresh(max_age_ms).map(|q| crate::usage::budget::decorate_live_quota(&self.agent, &q))
+    }
+    fn set_on_update(&self, f: Box<dyn Fn(Value) + Send + Sync>) {
+        let agent = self.agent.clone();
+        self.inner.set_on_update(Box::new(move |q| f(crate::usage::budget::decorate_live_quota(&agent, &q))));
+    }
+}
+
 pub enum Locks { Default, Off, With(LocksFn) }
 /// Persist the global Orchestrator preference (agy) to config.json.
 pub type OrchestratorChangeFn = Arc<dyn Fn(bool) + Send + Sync>;
@@ -444,6 +459,7 @@ impl Hub {
     pub fn on(&self, l: Listener) { self.listeners.lock().unwrap().push(l); }
 
     pub fn attach_quota(&self, poller: Arc<dyn QuotaApi>) {
+        let poller: Arc<dyn QuotaApi> = Arc::new(AgentQuota { agent: self.id.clone(), inner: poller });
         let w = self.weak();
         poller.set_on_update(Box::new(move |q| { if let Some(c) = w.upgrade() { c.broadcast(obj! { "op" => "quota", "quota" => q }); } }));
         *self.quota.lock().unwrap() = Some(poller);

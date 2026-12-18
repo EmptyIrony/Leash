@@ -115,6 +115,7 @@ data class QuotaPoolForecast(
     val poolId: String,
     val label: String,
     val windows: List<QuotaWindowForecast>,
+    val countsInSummary: Boolean,
 ) {
     val fiveHour: QuotaWindowForecast? get() = windows.firstOrNull { it.window == "5h" }
     val weekly: QuotaWindowForecast? get() = windows.firstOrNull { it.window == "weekly" }

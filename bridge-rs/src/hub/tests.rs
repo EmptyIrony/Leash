@@ -39,6 +39,28 @@ fn hub(env: &[(&str, &str)]) -> Hub {
     h
 }
 
+#[test]
+fn every_quota_exit_carries_bridge_baselines() {
+    let h = Hub::new(HubOptions { id: "claude".into(), label: "Claude Code".into(), log: Arc::new(|_| {}), ..Default::default() });
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let raw = obj! { "planTier" => Value::Null, "pools" => vec![
+        obj! { "id" => "claude", "label" => "Claude", "buckets" => vec![obj! { "id" => "session", "window" => "5h", "remainingFraction" => 0.5 }] },
+        obj! { "id" => "claude-fable", "label" => "Claude · Fable", "model" => "Fable", "buckets" => vec![obj! { "id" => "w", "window" => "weekly", "remainingFraction" => 0.4 }] },
+    ] };
+    h.attach_quota(crate::quota::FnQuotaPoller::new(Arc::new(move || Ok(raw.clone())), Arc::new(|_| {})));
+    let check = |q: &Value| {
+        assert_eq!(q.get("pools").idx(0).get("buckets").idx(0).get("baselineCapUsd").as_f64(), Some(20.0), "{}", q.to_json());
+        assert_eq!(q.get("pools").idx(0).get("countsInSummary").as_bool(), Some(true));
+        assert_eq!(q.get("pools").idx(1).get("countsInSummary").as_bool(), Some(false));
+    };
+    let r = h.handle_call(Some(&p.client), "bridge/quota", obj! { "force" => true }).unwrap();
+    check(r.get("quota"));
+    check(p.wait_op("quota", |_| true).get("quota"));
+    check(h.agent_summary().get("quota"));
+    check(h.info().get("quota"));
+}
+
 fn text_prompt(sid: &str, text: &str) -> Value { obj! { "sessionId" => sid, "prompt" => vec![obj! { "type" => "text", "text" => text }] } }
 
 #[test]

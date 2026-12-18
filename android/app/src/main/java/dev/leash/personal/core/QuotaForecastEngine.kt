@@ -25,24 +25,6 @@ object QuotaForecastEngine {
         else -> 5.0 * 60.0
     }
 
-    fun baselineCap(agent: String, poolId: String, window: String, planTier: String?): Double {
-        val tier = (planTier ?: "").lowercase()
-        val high = "20x" in tier || "ultra" in tier || "enterprise" in tier
-        return when {
-            agent == "claude" && window == "5h" -> if (high) 40.0 else 20.0
-            agent == "claude" && window == "weekly" -> if (high) 300.0 else 150.0
-            agent == "agy" && window == "5h" -> if (poolId.startsWith("3p")) (if (high) 25.0 else 15.0) else (if (high) 30.0 else 20.0)
-            agent == "agy" && window == "weekly" -> if (poolId.startsWith("3p")) (if (high) 180.0 else 100.0) else (if (high) 220.0 else 140.0)
-            agent == "codex" && window == "5h" -> 15.0
-            agent == "codex" && window == "weekly" -> 100.0
-            window == "5h" -> 20.0
-            window == "daily" -> 40.0
-            window == "weekly" -> 140.0
-            window == "monthly" -> 500.0
-            else -> 20.0
-        }
-    }
-
     /** Fuse bridge SQLite window telemetry with the latest live [QuotaInfo] readings and optimistic UI slider drafts. */
     fun build(
         report: UsageReport?,
@@ -73,11 +55,7 @@ object QuotaForecastEngine {
         val harnesses = mutableListOf<QuotaHarnessForecast>()
 
         for (agentId in filteredAgentIds) {
-            val label = labels[agentId] ?: when (agentId) {
-                "claude" -> "Claude Code"
-                "codex" -> "Codex"
-                else -> "Antigravity"
-            }
+            val label = labels[agentId] ?: agentId
             val liveQuota = quotas[agentId]
             val agentTelemetry = telemetryList.filter { it.agent == agentId }
             val planTier = liveQuota?.planTier ?: agentTelemetry.firstNotNullOfOrNull { it.planTier }
@@ -88,7 +66,8 @@ object QuotaForecastEngine {
                 for (pool in liveQuota.pools) {
                     val windowForecasts = mutableListOf<QuotaWindowForecast>()
                     for (b in pool.buckets) {
-                        if (b.window !in listOf("5h", "weekly", "daily", "monthly")) continue
+                        // the bridge prices a baseline for exactly the windows the runway forecasts
+                        val baseline = b.baselineCapUsd ?: continue
                         val key = "$agentId:${pool.id}:${b.window}"
                         windowForecasts += evaluateWindow(
                             key = key,
@@ -102,12 +81,13 @@ object QuotaForecastEngine {
                             remainingFraction = b.fraction,
                             resetAtMs = b.resetAtMs,
                             telemetry = telemetryByKey[key],
+                            baselineCapUsd = baseline,
                             draft = drafts[key],
                             nowMs = nowMs,
                         )
                     }
                     if (windowForecasts.isNotEmpty()) {
-                        pools += QuotaPoolForecast("$agentId:${pool.id}", pool.id, pool.label, windowForecasts)
+                        pools += QuotaPoolForecast("$agentId:${pool.id}", pool.id, pool.label, windowForecasts, pool.countsInSummary)
                     }
                 }
             } else if (agentTelemetry.isNotEmpty()) {
@@ -133,12 +113,13 @@ object QuotaForecastEngine {
                             remainingFraction = tel.remainingFraction,
                             resetAtMs = tel.resetAtMs,
                             telemetry = tel,
+                            baselineCapUsd = tel.baselineCapUsd,
                             draft = drafts[tel.id],
                             nowMs = nowMs,
                         )
                     }
                     if (windowForecasts.isNotEmpty()) {
-                        pools += QuotaPoolForecast("$agentId:$pid", pid, plabel, windowForecasts)
+                        pools += QuotaPoolForecast("$agentId:$pid", pid, plabel, windowForecasts, items.firstOrNull()?.countsInSummary ?: true)
                     }
                 }
             }
@@ -149,7 +130,7 @@ object QuotaForecastEngine {
             }
         }
 
-        // Skip model-scoped Claude sub-pools when general "claude" pool exists so totals aren't double-counted.
+        // The bridge marks model-scoped sub-pools that the general pool already covers, so totals aren't double-counted.
         var sum5hRem = 0.0
         var sum5hCap = 0.0
         var has5h = false
@@ -157,9 +138,7 @@ object QuotaForecastEngine {
         var sumWkCap = 0.0
         var hasWk = false
         for (h in harnesses) {
-            val hasGeneralClaude = h.id == "claude" && h.pools.any { it.poolId == "claude" }
-            val countablePools = h.pools.filter { p -> !(hasGeneralClaude && p.poolId != "claude") }
-            for (p in countablePools) {
+            for (p in h.pools.filter { it.countsInSummary }) {
                 p.fiveHour?.let { w ->
                     sum5hRem += w.remainingUsd
                     sum5hCap += w.capUsd
@@ -187,6 +166,7 @@ object QuotaForecastEngine {
         remainingFraction: Double?,
         resetAtMs: Long?,
         telemetry: QuotaWindowTelemetry?,
+        baselineCapUsd: Double,
         draft: QuotaBudgetAdjustment?,
         nowMs: Long,
     ): QuotaWindowForecast {
@@ -197,7 +177,7 @@ object QuotaForecastEngine {
         val spendUsd = telemetry?.windowSpendUsd ?: 0.0
         val tokens = telemetry?.windowTokens ?: 0
         val turns = telemetry?.windowTurns ?: 0
-        val baseline = telemetry?.baselineCapUsd ?: baselineCap(agent, poolId, window, planTier)
+        val baseline = baselineCapUsd
 
         val liveUsed = remainingFraction?.let { max(0.0, min(1.0, 1.0 - it)) }
         val liveImplied = run {

@@ -166,12 +166,12 @@ object DemoScript {
     fun claudeQuota(): JsonElement {
         fun iso(afterMs: Long) = java.time.Instant.ofEpochMilli(Clock.now() + afterMs).toString()
         return jsonObj("planTier" to "Max", "fetchedAt" to Clock.now(), "pools" to listOf(
-            jsonObj("id" to "claude", "label" to "Claude", "buckets" to listOf(
-                jsonObj("id" to "c5", "window" to "5h", "remainingFraction" to 0.38, "resetTime" to iso(2 * 3_600_000L + 600_000L)),
-                jsonObj("id" to "cw", "window" to "weekly", "remainingFraction" to 0.11, "resetTime" to iso(3 * 86_400_000L)))),
-            jsonObj("id" to "fable", "label" to "Fable", "model" to "Fable", "buckets" to listOf(
-                jsonObj("id" to "f5", "window" to "5h", "remainingFraction" to 0.9, "resetTime" to iso(4 * 3_600_000L)),
-                jsonObj("id" to "fw", "window" to "weekly", "remainingFraction" to 0.64, "resetTime" to iso(5 * 86_400_000L))))))
+            jsonObj("id" to "claude", "label" to "Claude", "countsInSummary" to true, "buckets" to listOf(
+                jsonObj("id" to "c5", "window" to "5h", "remainingFraction" to 0.38, "resetTime" to iso(2 * 3_600_000L + 600_000L), "baselineCapUsd" to 20.0),
+                jsonObj("id" to "cw", "window" to "weekly", "remainingFraction" to 0.11, "resetTime" to iso(3 * 86_400_000L), "baselineCapUsd" to 150.0))),
+            jsonObj("id" to "fable", "label" to "Fable", "model" to "Fable", "countsInSummary" to false, "buckets" to listOf(
+                jsonObj("id" to "f5", "window" to "5h", "remainingFraction" to 0.9, "resetTime" to iso(4 * 3_600_000L), "baselineCapUsd" to 20.0),
+                jsonObj("id" to "fw", "window" to "weekly", "remainingFraction" to 0.64, "resetTime" to iso(5 * 86_400_000L), "baselineCapUsd" to 150.0)))))
     }
 
     /** The reply to a prompt, streamed word by word. */

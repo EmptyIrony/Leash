@@ -112,7 +112,9 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
     )
 
     private fun quota() = jsonObj("planTier" to "demo", "fetchedAt" to Clock.now(), "pools" to listOf(
-        jsonObj("id" to "gemini", "label" to "Gemini", "buckets" to listOf(jsonObj("id" to "g5", "window" to "5h", "remainingFraction" to 0.62), jsonObj("id" to "gw", "window" to "weekly", "remainingFraction" to 0.85)))))
+        jsonObj("id" to "gemini", "label" to "Gemini", "countsInSummary" to true, "buckets" to listOf(
+            jsonObj("id" to "g5", "window" to "5h", "remainingFraction" to 0.62, "baselineCapUsd" to 20.0),
+            jsonObj("id" to "gw", "window" to "weekly", "remainingFraction" to 0.85, "baselineCapUsd" to 140.0)))))
 
     // MARK: calls
 

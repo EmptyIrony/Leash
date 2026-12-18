@@ -9,6 +9,8 @@ data class QuotaBucket(
     /** remaining, 0..1 */
     val fraction: Double?,
     val resetAtMs: Long?,
+    /** bridge-priced reference cap; set on forecast windows (5h/weekly/daily/monthly) only */
+    val baselineCapUsd: Double? = null,
 )
 
 data class QuotaPool(
@@ -17,6 +19,8 @@ data class QuotaPool(
     /** set for model-scoped pools (e.g. "Fable") */
     val model: String? = null,
     val buckets: List<QuotaBucket>,
+    /** false for a model-scoped pool already inside the agent's general pool */
+    val countsInSummary: Boolean = true,
 ) {
     val fiveHour: QuotaBucket? get() = buckets.firstOrNull { it.window == "5h" }
     val weekly: QuotaBucket? get() = buckets.firstOrNull { it.window == "weekly" }
@@ -70,9 +74,9 @@ data class QuotaInfo(val planTier: String?, val pools: List<QuotaPool>, val fetc
                     val id = p["id"].string ?: return@mapNotNull null
                     val buckets = (p["buckets"].array ?: emptyList()).mapNotNull { b ->
                         val bid = b["id"].string ?: return@mapNotNull null
-                        QuotaBucket(bid, b["window"].string ?: "other", b["remainingFraction"].double, parseIsoMillis(b["resetTime"].string))
+                        QuotaBucket(bid, b["window"].string ?: "other", b["remainingFraction"].double, parseIsoMillis(b["resetTime"].string), b["baselineCapUsd"].double)
                     }
-                    QuotaPool(id, p["label"].string ?: id, p["model"].string, buckets)
+                    QuotaPool(id, p["label"].string ?: id, p["model"].string, buckets, p["countsInSummary"].bool ?: true)
                 },
             )
         }

@@ -222,6 +222,7 @@ data class QuotaWindowTelemetry(
     val observedCapUsd: Double?,
     val observedSamples: Int,
     val customCapUsd: Double?,
+    val countsInSummary: Boolean,
 ) {
     companion object {
         fun parse(j: JsonElement): QuotaWindowTelemetry? {
@@ -255,6 +256,7 @@ data class QuotaWindowTelemetry(
                 observedCapUsd = j["observedCapUsd"].double,
                 observedSamples = j["observedSamples"].int ?: 0,
                 customCapUsd = j["customCapUsd"].double,
+                countsInSummary = j["countsInSummary"].bool ?: true,
             )
         }
     }

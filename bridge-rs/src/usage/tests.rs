@@ -795,6 +795,7 @@ fn quota_windows_window_spend_implied_calibration_and_override() {
     assert!((c5.get("impliedCapUsd").as_f64().unwrap() - 20.0).abs() < 0.01);
     assert!((c5.get("estimatedCapUsd").as_f64().unwrap() - 20.0).abs() < 0.01);
     assert_eq!(c5.get("capSource").as_str(), Some("observed"));
+    assert_eq!(c5.get("countsInSummary").as_bool(), Some(true));
 
     // Claude weekly: $6 + $14 = $20 across 20% used => implied full cap = $100.00!
     let cw = windows.iter().find(|w| w.get("key").as_str() == Some("claude:claude:weekly")).unwrap();
@@ -808,6 +809,8 @@ fn quota_windows_window_spend_implied_calibration_and_override() {
     assert_eq!(x5.get("hasLiveQuota").as_bool(), Some(false));
     assert!((x5.get("windowSpendUsd").as_f64().unwrap() - 3.0).abs() < 1e-6);
     assert_eq!(x5.get("capSource").as_str(), Some("baseline"));
+    assert_eq!(x5.get("baselineCapUsd").as_f64(), Some(15.0));
+    assert_eq!(x5.get("countsInSummary").as_bool(), Some(true));
 
     // After 5h window resets to 100% remaining, learned EMA ($20.00) is preserved in Auto mode!
     let fresh_claude_quota = obj! {
@@ -841,6 +844,40 @@ fn quota_windows_window_spend_implied_calibration_and_override() {
     let c5_auto = auto_rep.get("quotaWindows").items().iter().find(|w| w.get("key").as_str() == Some("claude:claude:5h")).unwrap();
     assert_eq!(c5_auto.get("capSource").as_str(), Some("observed"));
     assert!((c5_auto.get("estimatedCapUsd").as_f64().unwrap() - 20.0).abs() < 0.01);
+}
+
+#[test]
+fn live_quota_carries_bridge_baselines_and_summary_flags() {
+    use super::budget::decorate_live_quota;
+    let claude = json::parse(r#"{"planTier":null,"fetchedAt":1,"pools":[
+        {"id":"claude","label":"Claude","buckets":[{"id":"session","window":"5h","remainingFraction":0.5},{"id":"weekly_all","window":"weekly","remainingFraction":0.8},{"id":"x","window":"other","remainingFraction":0.9}]},
+        {"id":"claude-fable","label":"Claude · Fable","model":"Fable","buckets":[{"id":"weekly:Fable","window":"weekly","remainingFraction":0.6}]}
+    ]}"#).unwrap();
+    let d = decorate_live_quota("claude", &claude);
+    let main = d.get("pools").idx(0);
+    assert_eq!(main.get("countsInSummary").as_bool(), Some(true));
+    assert_eq!(main.get("buckets").idx(0).get("baselineCapUsd").as_f64(), Some(20.0));
+    assert_eq!(main.get("buckets").idx(1).get("baselineCapUsd").as_f64(), Some(150.0));
+    assert!(main.get("buckets").idx(2).get("baselineCapUsd").is_null(), "only forecast windows are priced");
+    assert_eq!(main.get("buckets").idx(0).get("remainingFraction").as_f64(), Some(0.5), "reading untouched");
+    let fable = d.get("pools").idx(1);
+    assert_eq!(fable.get("countsInSummary").as_bool(), Some(false), "inside the general claude pool");
+    assert_eq!(fable.get("buckets").idx(0).get("baselineCapUsd").as_f64(), Some(150.0));
+
+    // without a forecastable general pool the model-scoped one counts
+    let only_fable = json::parse(r#"{"pools":[{"id":"claude-fable","model":"Fable","buckets":[{"id":"w","window":"weekly"}]}]}"#).unwrap();
+    assert_eq!(decorate_live_quota("claude", &only_fable).get("pools").idx(0).get("countsInSummary").as_bool(), Some(true));
+
+    let agy = json::parse(r#"{"planTier":"Google AI Ultra","pools":[
+        {"id":"gemini","buckets":[{"id":"g5","window":"5h"},{"id":"gw","window":"weekly"}]},
+        {"id":"3p","buckets":[{"id":"t5","window":"5h"},{"id":"tm","window":"monthly"}]}
+    ]}"#).unwrap();
+    let d = decorate_live_quota("agy", &agy);
+    let b = |p: usize, i: usize| d.get("pools").idx(p).get("buckets").idx(i).get("baselineCapUsd").as_f64();
+    assert_eq!((b(0, 0), b(0, 1), b(1, 0), b(1, 1)), (Some(30.0), Some(220.0), Some(25.0), Some(800.0)));
+    assert!(d.get("pools").items().iter().all(|p| p.get("countsInSummary").as_bool() == Some(true)));
+
+    assert!(decorate_live_quota("claude", &Value::Null).is_null());
 }
 
 #[test]

@@ -5,6 +5,7 @@ struct QuotaBucket: Identifiable, Hashable {
     let window: String          // 5h | weekly | daily | monthly | other
     let fraction: Double?       // remaining 0...1
     let reset: Date?
+    var baselineCapUsd: Double? = nil   // bridge-priced reference cap; set on forecast windows (5h/weekly/daily/monthly) only
 
     /// Compact window tag for chips: "5h", "wk".
     var shortLabel: String {
@@ -32,6 +33,7 @@ struct QuotaPool: Identifiable, Hashable {
     let label: String
     var model: String? = nil       // set for model-scoped pools (e.g. "Fable")
     let buckets: [QuotaBucket]
+    var countsInSummary = true     // false for a model-scoped pool already inside the agent's general pool
     var fiveHour: QuotaBucket? { buckets.first { $0.window == "5h" } }
     var weekly: QuotaBucket? { buckets.first { $0.window == "weekly" } }
     var minFraction: Double? { buckets.compactMap(\.fraction).min() }
@@ -54,9 +56,11 @@ struct QuotaInfo: Hashable {
             let buckets: [QuotaBucket] = (p["buckets"]?.array ?? []).compactMap { b in
                 guard let bid = b["id"]?.string else { return nil }
                 return QuotaBucket(id: bid, window: b["window"]?.string ?? "other", fraction: b["remainingFraction"]?.double,
-                                   reset: b["resetTime"]?.string.flatMap { iso.date(from: $0) })
+                                   reset: b["resetTime"]?.string.flatMap { iso.date(from: $0) },
+                                   baselineCapUsd: b["baselineCapUsd"]?.double)
             }
-            return QuotaPool(id: id, label: p["label"]?.string ?? id, model: p["model"]?.string, buckets: buckets)
+            return QuotaPool(id: id, label: p["label"]?.string ?? id, model: p["model"]?.string, buckets: buckets,
+                             countsInSummary: p["countsInSummary"]?.bool ?? true)
         }
     }
 

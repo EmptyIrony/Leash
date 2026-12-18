@@ -216,6 +216,7 @@ struct QuotaWindowTelemetry: Identifiable, Equatable, Hashable {
     let observedCapUsd: Double?
     let observedSamples: Int
     let customCapUsd: Double?
+    let countsInSummary: Bool
 
     init?(_ j: JSON) {
         guard let key = j["key"]?.string,
@@ -251,6 +252,7 @@ struct QuotaWindowTelemetry: Identifiable, Equatable, Hashable {
         observedCapUsd = j["observedCapUsd"]?.double
         observedSamples = j["observedSamples"]?.int ?? 0
         customCapUsd = j["customCapUsd"]?.double
+        countsInSummary = j["countsInSummary"]?.bool ?? true
     }
 }
 

@@ -148,6 +148,7 @@ struct QuotaPoolForecast: Identifiable, Equatable, Hashable {
     let poolId: String
     let label: String
     let windows: [QuotaWindowForecast]
+    let countsInSummary: Bool
 
     var fiveHour: QuotaWindowForecast? { windows.first { $0.window == "5h" } }
     var weekly: QuotaWindowForecast? { windows.first { $0.window == "weekly" } }
