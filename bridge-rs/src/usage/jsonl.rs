@@ -407,13 +407,7 @@ fn parse_claude_incremental(
             continue;
         };
 
-        let mut tokens = TokenBreakdown::from_value(usage);
-        tokens.thought_separate = false;
-        tokens.is_single_call = true;
-        if tokens.is_empty() {
-            continue;
-        }
-
+        let base_tokens = TokenBreakdown::from_value(usage);
         let session_id = d
             .get("sessionId")
             .as_str()
@@ -427,7 +421,7 @@ fn parse_claude_incremental(
 
         let msg_id = msg.get("id").as_str().unwrap_or("").trim();
         let req_id = d.get("requestId").as_str().unwrap_or("").trim();
-        let ext_key = if !msg_id.is_empty() && !req_id.is_empty() {
+        let base_ext_key = if !msg_id.is_empty() && !req_id.is_empty() {
             format!("claude:{}:{}", msg_id, req_id)
         } else if !msg_id.is_empty() {
             format!("claude:msg:{}", msg_id)
@@ -443,16 +437,67 @@ fn parse_claude_incremental(
             cursor.current_cwd = cwd.clone();
         }
 
-        out.push(ParsedEntry {
-            ext_key,
-            ts,
-            agent: "claude",
-            session_id,
-            cwd,
-            model: model.to_string(),
-            tokens,
-            reported_cost_usd,
-        });
+        let iterations = usage.get("iterations").items();
+        if !iterations.is_empty() {
+            let advisor_fallback = d.get("advisorModel").as_str().map(str::trim).filter(|s| !s.is_empty());
+            let last_primary_idx = iterations
+                .iter()
+                .rposition(|it| it.get("type").as_str() != Some("advisor_message"));
+            for (idx, it) in iterations.iter().enumerate() {
+                if !it.is_object() {
+                    continue;
+                }
+                let mut iter_tokens = TokenBreakdown::from_value(it);
+                iter_tokens.thought_separate = false;
+                iter_tokens.is_single_call = true;
+                if Some(idx) == last_primary_idx && iter_tokens.thought_tokens == 0 {
+                    iter_tokens.thought_tokens = base_tokens.thought_tokens;
+                }
+                if iter_tokens.is_empty() {
+                    continue;
+                }
+                let is_advisor = it.get("type").as_str() == Some("advisor_message");
+                let iter_model = it
+                    .get("model")
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| if is_advisor { advisor_fallback } else { None })
+                    .unwrap_or(model);
+                let ext_key = if idx == 0 {
+                    base_ext_key.clone()
+                } else {
+                    format!("{}:i{}", base_ext_key, idx)
+                };
+                out.push(ParsedEntry {
+                    ext_key,
+                    ts,
+                    agent: "claude",
+                    session_id: session_id.clone(),
+                    cwd: cwd.clone(),
+                    model: iter_model.to_string(),
+                    tokens: iter_tokens,
+                    reported_cost_usd: if iterations.len() == 1 { reported_cost_usd } else { None },
+                });
+            }
+        } else {
+            let mut tokens = base_tokens;
+            tokens.thought_separate = false;
+            tokens.is_single_call = true;
+            if tokens.is_empty() {
+                continue;
+            }
+            out.push(ParsedEntry {
+                ext_key: base_ext_key,
+                ts,
+                agent: "claude",
+                session_id,
+                cwd,
+                model: model.to_string(),
+                tokens,
+                reported_cost_usd,
+            });
+        }
     }
 
     cursor.byte_offset = offset;

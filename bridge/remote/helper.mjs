@@ -628,25 +628,14 @@ async function usageScan() {
             const ts = Date.parse(String(d.timestamp ?? ''));
             if (!Number.isFinite(ts) || ts < 0) continue;
 
-            const inp = numU64(usage, ['input_tokens', 'inputTokens']);
-            const cr = numU64(usage, ['cache_read_input_tokens', 'cachedReadTokens', 'cachedInputTokens']);
-            let cw = numU64(usage, ['cache_creation_input_tokens', 'cachedWriteTokens', 'cacheWriteInputTokens']);
-            const cc = usage.cache_creation;
-            const cw5 = numU64(cc, ['ephemeral_5m_input_tokens']) || numU64(usage, ['ephemeral_5m_input_tokens', 'cachedWrite5mTokens']);
-            const cw1h = numU64(cc, ['ephemeral_1h_input_tokens']) || numU64(usage, ['ephemeral_1h_input_tokens', 'cachedWrite1hTokens']);
-            if (cw === 0 && (cw5 + cw1h) > 0) cw = cw5 + cw1h;
-            const outTok = numU64(usage, ['output_tokens', 'outputTokens']);
-            const thought = numU64(usage, ['thoughtTokens', 'thinkingTokens']) || numU64(usage.output_tokens_details, ['thinking_tokens', 'reasoning_tokens']);
-            const total = inp + cr + cw + outTok;
-            if (total === 0) continue;
-
+            const topThought = numU64(usage, ['thoughtTokens', 'thinkingTokens']) || numU64(usage.output_tokens_details, ['thinking_tokens', 'reasoning_tokens']);
             const sid = String(d.sessionId || d.session_id || fallbackSid).trim() || fallbackSid;
             const cwd = typeof d.cwd === 'string' && d.cwd.trim() ? d.cwd.trim() : null;
             const costUsd = typeof d.costUSD === 'number' && Number.isFinite(d.costUSD) && d.costUSD >= 0 ? d.costUSD : null;
             const msgId = typeof msg.id === 'string' ? msg.id.trim() : '';
             const reqId = typeof d.requestId === 'string' ? d.requestId.trim() : '';
             const uuid = typeof d.uuid === 'string' ? d.uuid.trim() : '';
-            const extKey = (msgId && reqId) ? `claude:${msgId}:${reqId}`
+            const baseExtKey = (msgId && reqId) ? `claude:${msgId}:${reqId}`
               : msgId ? `claude:msg:${msgId}`
               : uuid ? `claude:uuid:${uuid}`
               : `claude:off:${fileHash}:${lineStart}`;
@@ -655,19 +644,54 @@ async function usageScan() {
             cur.model = model;
             if (cwd) cur.cwd = cwd;
 
-            const prevEntry = claudeByKey.get(extKey);
-            if (!prevEntry || outTok > prevEntry.tokens.outputTokens || (outTok === prevEntry.tokens.outputTokens && total > prevEntry.tokens.totalTokens)) {
-              const item = {
-                extKey, ts, sessionId: sid, cwd, model, reportedCostUsd: costUsd,
-                tokens: {
-                  inputTokens: inp, cachedReadTokens: cr, cachedWriteTokens: cw,
-                  cachedWrite5mTokens: cw5, cachedWrite1hTokens: cw1h,
-                  outputTokens: outTok, thoughtTokens: thought, totalTokens: total,
-                  thoughtSeparate: false, isSingleCall: true,
-                },
-              };
-              if (!prevEntry) emitted++;
-              claudeByKey.set(extKey, item);
+            const pushClaudeUsage = (extKey, itemModel, uObj, thoughtVal, itemCost) => {
+              const inp = numU64(uObj, ['input_tokens', 'inputTokens']);
+              const cr = numU64(uObj, ['cache_read_input_tokens', 'cachedReadTokens', 'cachedInputTokens']);
+              let cw = numU64(uObj, ['cache_creation_input_tokens', 'cachedWriteTokens', 'cacheWriteInputTokens']);
+              const cc = uObj.cache_creation;
+              const cw5 = numU64(cc, ['ephemeral_5m_input_tokens']) || numU64(uObj, ['ephemeral_5m_input_tokens', 'cachedWrite5mTokens']);
+              const cw1h = numU64(cc, ['ephemeral_1h_input_tokens']) || numU64(uObj, ['ephemeral_1h_input_tokens', 'cachedWrite1hTokens']);
+              if (cw === 0 && (cw5 + cw1h) > 0) cw = cw5 + cw1h;
+              const outTok = numU64(uObj, ['output_tokens', 'outputTokens']);
+              const total = inp + cr + cw + outTok;
+              if (total === 0) return;
+
+              const prevEntry = claudeByKey.get(extKey);
+              if (!prevEntry || outTok > prevEntry.tokens.outputTokens || (outTok === prevEntry.tokens.outputTokens && total > prevEntry.tokens.totalTokens)) {
+                const item = {
+                  extKey, ts, sessionId: sid, cwd, model: itemModel, reportedCostUsd: itemCost,
+                  tokens: {
+                    inputTokens: inp, cachedReadTokens: cr, cachedWriteTokens: cw,
+                    cachedWrite5mTokens: cw5, cachedWrite1hTokens: cw1h,
+                    outputTokens: outTok, thoughtTokens: thoughtVal, totalTokens: total,
+                    thoughtSeparate: false, isSingleCall: true,
+                  },
+                };
+                if (!prevEntry) emitted++;
+                claudeByKey.set(extKey, item);
+              }
+            };
+
+            const iters = Array.isArray(usage.iterations) && usage.iterations.length > 0 ? usage.iterations : null;
+            if (iters) {
+              const advisorFallback = typeof d.advisorModel === 'string' && d.advisorModel.trim() ? d.advisorModel.trim() : null;
+              let lastPrimary = -1;
+              for (let i = iters.length - 1; i >= 0; i--) {
+                if (iters[i]?.type !== 'advisor_message') { lastPrimary = i; break; }
+              }
+              for (let i = 0; i < iters.length; i++) {
+                const it = iters[i];
+                if (!it || typeof it !== 'object') continue;
+                const isAdvisor = it.type === 'advisor_message';
+                const iterModel = (typeof it.model === 'string' && it.model.trim())
+                  ? it.model.trim()
+                  : (isAdvisor && advisorFallback ? advisorFallback : model);
+                const extKey = i === 0 ? baseExtKey : `${baseExtKey}:i${i}`;
+                const iterThought = numU64(it.output_tokens_details, ['thinking_tokens', 'reasoning_tokens']) || (i === lastPrimary ? topThought : 0);
+                pushClaudeUsage(extKey, iterModel, it, iterThought, iters.length === 1 ? costUsd : null);
+              }
+            } else {
+              pushClaudeUsage(baseExtKey, model, usage, topThought, costUsd);
             }
           } else {
             if (!line.includes('"token_count"') && !line.includes('"turn_context"') && !line.includes('"session_meta"')) continue;

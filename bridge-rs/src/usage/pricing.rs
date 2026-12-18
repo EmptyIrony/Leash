@@ -231,14 +231,17 @@ pub fn normalize_model_key(raw: &str) -> String {
 /// Built-in table ordered from most specific prefix to broader family fallback.
 /// Claude 5.5 rates are calibrated directly against Claude Code SDK's wire `total_cost_usd`
 /// observed in the live probe (Turn 1, Turn 2, and resumed Turn 3 matched to 1e-7 USD).
+// Live-calibrated against Claude Code SDK exact `total_cost_usd` on 1M-context >200K turns:
+// Opus 5.5 is flat-rated across its context window (no >200K 2x surcharge), and Fable 5.2 (advisor) is $8 in / $40 out.
 const CLAUDE_OPUS_5_5: ModelPrice = ModelPrice::new(4.00, 20.00, 0.20, 8.00)
-    .with_cache_ttls(5.00, 8.00)
-    .with_long_context(200_000, 8.00, 30.00, 0.40, 10.00, 16.00);
+    .with_cache_ttls(5.00, 8.00);
 const CLAUDE_OPUS_5: ModelPrice = ModelPrice::new(5.00, 25.00, 0.50, 6.25)
     .with_cache_ttls(6.25, 10.00)
     .with_long_context(200_000, 10.00, 37.50, 1.00, 12.50, 20.00);
 const CLAUDE_OPUS_4: ModelPrice = ModelPrice::new(15.00, 75.00, 1.50, 18.75)
     .with_cache_ttls(18.75, 30.00);
+const CLAUDE_FABLE_5_2: ModelPrice = ModelPrice::new(8.00, 40.00, 0.80, 16.00)
+    .with_cache_ttls(10.00, 16.00);
 const CLAUDE_SONNET_4_PLUS: ModelPrice = ModelPrice::new(3.00, 15.00, 0.30, 3.75)
     .with_cache_ttls(3.75, 6.00)
     .with_long_context(200_000, 6.00, 22.50, 0.60, 7.50, 12.00);
@@ -257,7 +260,7 @@ const GEMINI_PRO_1_25: ModelPrice = ModelPrice::new(1.25, 10.00, 0.125, 0.00)
 const BUILTIN_PRICES: &[(&str, ModelPrice)] = &[
     // --- Claude (Anthropic) ---
     // Calibrated against live Claude Code ACP probe (Opus 5.5: $4 in / $20 out / $0.20 cache read / $5 5m / $8 1h cache write;
-    // Haiku 5.5: $0.10 in / $0.50 out).
+    // Fable 5.2 advisor: $8 in / $40 out; Haiku 5.5: $0.10 in / $0.50 out).
     ("claude-opus-5-5", CLAUDE_OPUS_5_5),
     ("claude-opus-5.5", CLAUDE_OPUS_5_5),
     ("opus-5.5", CLAUDE_OPUS_5_5),
@@ -268,8 +271,10 @@ const BUILTIN_PRICES: &[(&str, ModelPrice)] = &[
     ("claude-opus-4-5", CLAUDE_OPUS_5),
     ("claude-opus-4", CLAUDE_OPUS_4),
     ("claude-opus", CLAUDE_OPUS_5),
-    ("claude-fable", CLAUDE_OPUS_4),
-    ("fable", CLAUDE_OPUS_4),
+    ("claude-fable-5-2", CLAUDE_FABLE_5_2),
+    ("claude-fable-5.2", CLAUDE_FABLE_5_2),
+    ("claude-fable", CLAUDE_FABLE_5_2),
+    ("fable", CLAUDE_FABLE_5_2),
     ("claude-sonnet-5-5", CLAUDE_SONNET_4_PLUS),
     ("claude-sonnet-5.5", CLAUDE_SONNET_4_PLUS),
     ("sonnet-5.5", CLAUDE_SONNET_4_PLUS),

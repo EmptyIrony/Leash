@@ -847,6 +847,8 @@ fn quota_windows_window_spend_implied_calibration_and_override() {
 fn tiered_long_context_and_cache_ttl_pricing() {
     let table = PricingTable::default();
     let opus = table.lookup("claude-opus-5-5").unwrap();
+    let sonnet = table.lookup("claude-sonnet-4").unwrap();
+    let fable = table.lookup("claude-fable-5-2").unwrap();
 
     // 1. 5m vs 1h cache write billing on Opus 5.5 ($5/1M vs $8/1M)
     let split_usage = json::parse(r#"{
@@ -866,10 +868,10 @@ fn tiered_long_context_and_cache_ttl_pricing() {
     assert_eq!(tb.cached_write_1h_tokens, 10_000);
     assert_eq!(tb.thought_tokens, 200);
     assert!(!tb.thought_separate);
-    // 1000*4 + 50000*0.20 + 20000*5 + 10000*8 + 1000*20 = 4000 + 10000 + 100000 + 80000 + 20000 = 214000 / 1e6 = $0.214
+    // 1000*4 + 50000*0.20 + 20000*5 + 10000*8 + 1000*20 = 214000 / 1e6 = $0.214
     approx(opus.cost_usd(&tb), 0.214, 1e-9);
 
-    // 2. Single-call >200K prompt triggers long-context tier (2x input / 1.5x output / 2x cache)
+    // 2. Opus 5.5 stays flat-rated across >200K context (live-verified against Claude Code SDK)
     let long_single = TokenBreakdown {
         input_tokens: 100_000,
         cached_read_tokens: 150_000, // prompt = 250K > 200K
@@ -879,15 +881,28 @@ fn tiered_long_context_and_cache_ttl_pricing() {
         is_single_call: true,
         ..Default::default()
     };
-    // Long rates for Opus 5.5: $8 in, $0.40 cache read, $30 out
-    // (100K*8 + 150K*0.40 + 10K*30) / 1e6 = 0.80 + 0.06 + 0.30 = $1.16
-    approx(opus.cost_usd(&long_single), 1.16, 1e-9);
+    approx(opus.cost_usd(&long_single), 0.63, 1e-9);
 
-    // 3. Aggregated multi-step ACP turn (`is_single_call = false`) with >200K total input stays at flat rates
+    // 3. Fable 5.2 (advisor model) calibrated at $8 in / $40 out
+    let fable_tb = TokenBreakdown {
+        input_tokens: 139_302,
+        output_tokens: 12_253,
+        total_tokens: 151_555,
+        is_single_call: true,
+        ..Default::default()
+    };
+    approx(fable.cost_usd(&fable_tb), (139_302.0 * 8.0 + 12_253.0 * 40.0) / 1e6, 1e-9);
+
+    // 4. Single-call >200K prompt triggers long-context tier on Sonnet 4 (2x input / 1.5x output / 2x cache)
+    // Long rates for Sonnet 4: $6 in, $0.60 cache read, $22.50 out
+    // (100K*6 + 150K*0.60 + 10K*22.50) / 1e6 = 0.60 + 0.09 + 0.225 = $0.915
+    approx(sonnet.cost_usd(&long_single), 0.915, 1e-9);
+
+    // 5. Aggregated multi-step ACP turn (`is_single_call = false`) with >200K total input stays at flat rates
     let mut multi_step_acp = long_single.clone();
     multi_step_acp.is_single_call = false;
-    // Standard rates: (100K*4 + 150K*0.20 + 10K*20) / 1e6 = 0.40 + 0.03 + 0.20 = $0.63
-    approx(opus.cost_usd(&multi_step_acp), 0.63, 1e-9);
+    // Standard Sonnet 4 rates: (100K*3 + 150K*0.30 + 10K*15) / 1e6 = 0.30 + 0.045 + 0.15 = $0.495
+    approx(sonnet.cost_usd(&multi_step_acp), 0.495, 1e-9);
 }
 
 #[test]
@@ -1320,6 +1335,50 @@ fn remote_helper_usage_scan_incremental_dedup_and_unsupported_fallback() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(store.sync_all_remotes(), 0);
     assert_eq!(calls.load(Ordering::SeqCst), 1); // Did NOT retry after -32601!
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn claude_iterations_extracts_advisor_model_and_per_iteration_cache_ttls() {
+    let tmp = std::env::temp_dir().join(format!("leash-iterations-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let proj_dir = tmp.join("projects").join("p1");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+
+    // Real Anthropic multi-iteration payload: primary Opus 5.5 (1h write) -> advisor Fable 5.2 -> primary Opus 5.5 (5m write)
+    let line = concat!(
+        r#"{"type":"assistant","timestamp":"2026-12-18T12:00:00Z","sessionId":"s-adv","cwd":"/repo","requestId":"req_adv","advisorModel":"claude-fable-5-2","message":{"id":"msg_adv","model":"claude-opus-5-5","usage":{"input_tokens":4,"cache_creation_input_tokens":9024,"cache_read_input_tokens":273774,"output_tokens":2986,"output_tokens_details":{"thinking_tokens":2222},"cache_creation":{"ephemeral_1h_input_tokens":5172,"ephemeral_5m_input_tokens":0},"iterations":[{"input_tokens":2,"output_tokens":2249,"cache_read_input_tokens":134301,"cache_creation_input_tokens":5172,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":5172},"type":"message"},{"input_tokens":139302,"output_tokens":12253,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0},"type":"advisor_message","model":"claude-fable-5-2"},{"input_tokens":2,"output_tokens":737,"cache_read_input_tokens":139473,"cache_creation_input_tokens":3852,"cache_creation":{"ephemeral_5m_input_tokens":3852,"ephemeral_1h_input_tokens":0},"type":"message"}]}}}"#,
+        "\n"
+    );
+    std::fs::write(proj_dir.join("s-adv.jsonl"), line).unwrap();
+
+    let cfg = JsonlScanConfig {
+        claude_projects_dirs: vec![tmp.join("projects").to_string_lossy().to_string()],
+        codex_sessions_dirs: vec![],
+    };
+    let store = UsageStore::memory_with_jsonl(cfg);
+    let summary = store.sync_jsonl();
+    assert_eq!(summary.rows_upserted, 3);
+
+    let now_ms = super::budget::parse_iso_ms("2026-12-18T12:05:00Z").unwrap();
+    let labels: HashMap<String, String> = [("claude".into(), "Claude Code".into())].into_iter().collect();
+    let rep = store.query(&obj! { "period" => "today", "nowMs" => now_ms }, &labels);
+    assert_eq!(rep.at(&["totals", "turns"]).as_u64(), Some(3));
+    assert_eq!(rep.at(&["totals", "thoughtTokens"]).as_u64(), Some(2222));
+
+    let opus_row = rep.get("byModel").items().iter().find(|m| m.get("model").as_str() == Some("claude-opus-5-5")).unwrap();
+    let fable_row = rep.get("byModel").items().iter().find(|m| m.get("model").as_str() == Some("claude-fable-5-2")).unwrap();
+    assert_eq!(opus_row.get("cachedWriteTokens").as_u64(), Some(9024));
+    assert_eq!(fable_row.get("inputTokens").as_u64(), Some(139_302));
+    assert_eq!(fable_row.get("outputTokens").as_u64(), Some(12_253));
+
+    // Exact sum:
+    // iter0 (opus 1h): (2*4 + 134301*0.2 + 5172*8 + 2249*20)/1e6 = 0.1132242
+    // iter2 (opus 5m): (2*4 + 139473*0.2 + 3852*5 + 737*20)/1e6  = 0.0619026
+    // iter1 (fable):   (139302*8 + 12253*40)/1e6                 = 1.6045360
+    approx(opus_row.get("costUsd").as_f64().unwrap(), 0.1132242 + 0.0619026, 1e-6);
+    approx(fable_row.get("costUsd").as_f64().unwrap(), 1.6045360, 1e-6);
 
     let _ = std::fs::remove_dir_all(&tmp);
 }

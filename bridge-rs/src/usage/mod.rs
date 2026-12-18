@@ -33,13 +33,13 @@ use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 const JSONL_SCAN_COOLDOWN_MS: u64 = 2_000;
 const REMOTE_SCAN_COOLDOWN_MS: u64 = 60_000;
 const RECONCILE_SLACK_MS: u64 = 15_000;
 const DEFAULT_ACP_WINDOW_MS: u64 = 60_000;
 const MAX_ACP_WINDOW_MS: u64 = 3_600_000;
-const MAX_REMOTE_SCAN_PAGES: usize = 8;
+const MAX_REMOTE_SCAN_PAGES: usize = 25;
 
 /// Invokes `helper.mjs usage-scan` on a remote host with stdin JSON `{ agent, cursors, maxEntries }`.
 pub type RemoteScanFn = Arc<dyn Fn(Value) -> Result<Value, String> + Send + Sync>;
@@ -199,6 +199,12 @@ fn init_db(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(V2_INDEX_SQL)?;
 
     let ver: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    // Upgrading v2 -> v3: reset only JSONL cache/cursors so Claude `usage.iterations` (advisor_message &
+    // per-iteration 5m/1h cache splits) re-ingest cleanly while preserving all ACP turns and baselines.
+    if ver == 2 {
+        conn.execute("DELETE FROM usage_turns WHERE source = 'jsonl'", [])?;
+        conn.execute("DELETE FROM usage_jsonl_files", [])?;
+    }
     if ver < SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
@@ -329,6 +335,12 @@ impl UsageStore {
             total.rows_upserted += page.rows_upserted;
             if !has_more || page.files_scanned == 0 {
                 break;
+            }
+        }
+        {
+            let mut g = self.0.lock().unwrap();
+            if let Some(sc) = g.remote_scanners.iter_mut().find(|x| x.agent_id == agent_id) {
+                sc.last_scan_ms = rt::now_ms();
             }
         }
         Ok(total)
