@@ -19,7 +19,12 @@ impl Hub {
             let mut st = self.lock();
             if st.stopping { return; }
             if let Some(t) = st.restart_timer.take() { rt::clear_timer(t); }
-            if let Some(u) = st.unavailable.clone() { st.agent_error = Value::from(u); self.set_agent_state(&mut st, "down"); return; }
+            if let Some(u) = st.unavailable.clone() {
+                st.agent_error = Value::from(u.as_str());
+                self.set_agent_state(&mut st, "down");
+                self.finish_update_restart(&mut st, false, Some(u));
+                return;
+            }
             self.set_agent_state(&mut st, "starting");
             st.agent_gen += 1;
             let generation = st.agent_gen;
@@ -63,11 +68,13 @@ impl Hub {
                 st.agent_error = Value::Null;
                 st.restart_delay = 1000;
                 self.set_agent_state(&mut st, "ready");
+                self.finish_update_restart(&mut st, true, None);
                 self.log(format!("agent ready: {}", ai.to_json()));
             }
             Err(e) => {
                 let err = format!("{}{}", e.message, tail_text(&st, " | "));
                 st.agent_error = Value::from(err.as_str());
+                self.finish_update_restart(&mut st, false, Some(err.clone()));
                 self.log(format!("agent initialize failed: {}", err));
                 drop(st);
                 agent.stop();
@@ -81,6 +88,8 @@ impl Hub {
             "op" => "agent", "state" => state, "error" => st.agent_error.clone(), "info" => st.agent_info.clone(), "label" => self.label.as_str(),
             "home" => self.home.as_str(), "steering" => self.steers(st), "turbo" => self.turbo, "btw" => self.side_questions(st),
             "phoneUse" => Core::phone_use(st), "undo" => Core::undo_capability(st), "fork" => Core::can_fork_btw(st),
+            "canUpdate" => self.update_agent.is_some(),
+            "update" => st.agent_update.as_ref().map(AgentUpdateState::to_value).unwrap_or(Value::Null),
         };
         if let Some(orch) = st.orchestrator { msg.set("orchestrator", orch); }
         self.broadcast(msg);
@@ -151,7 +160,12 @@ impl Hub {
             st.restart_delay = 1000;
             if st.unavailable.is_some() {
                 let found = self.recheck.as_ref().and_then(|f| f());
-                let Some(found) = found else { self.set_agent_state(&mut st, "down"); return Ok(obj! { "ok" => true }) };
+                let Some(found) = found else {
+                    let msg = st.unavailable.clone();
+                    self.set_agent_state(&mut st, "down");
+                    self.finish_update_restart(&mut st, false, msg);
+                    return Ok(obj! { "ok" => true });
+                };
                 st.agent_command = found.get("command").to_js_string();
                 if let Some(a) = found.get("args").as_array() { st.agent_args = a.iter().map(|x| x.to_js_string()).collect(); }
                 if let Some(e) = found.get("env").as_object() { st.agent_env = e.iter().map(|(k, v)| (k.clone(), v.to_js_string())).collect::<Env>(); }

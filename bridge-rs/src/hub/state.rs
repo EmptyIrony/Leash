@@ -228,6 +228,27 @@ pub struct Pending {
 
 pub struct LocksCache { pub at: u64, pub value: Value }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentUpdateState {
+    pub state: &'static str,
+    pub message: Option<String>,
+    pub version: Option<String>,
+    pub previous_version: Option<String>,
+    pub at: u64,
+}
+
+impl AgentUpdateState {
+    pub fn to_value(&self) -> Value {
+        obj! {
+            "state" => self.state,
+            "message" => self.message.clone().map(Value::from).unwrap_or(Value::Null),
+            "version" => self.version.clone().map(Value::from).unwrap_or(Value::Null),
+            "previousVersion" => self.previous_version.clone().map(Value::from).unwrap_or(Value::Null),
+            "at" => self.at as f64,
+        }
+    }
+}
+
 pub struct State {
     pub agent: Option<AcpProcess>,
     /// which start of the agent `agent` is (exit events of an older one are ignored)
@@ -272,4 +293,6 @@ pub struct State {
     pub last_standalone_model: Option<String>,
     /// Per-session pre-turn workspace file checkpoints (git tree SHAs), persisted under state_dir.
     pub checkpoints: HashMap<String, Vec<FileCheckpoint>>,
+    /// Live state of native harness self-update (`bridge/updateAgent`).
+    pub agent_update: Option<AgentUpdateState>,
 }

@@ -293,6 +293,25 @@ class AppModel(
     suspend fun readFile(path: String, agent: String = "agy"): Triple<String?, Boolean, Boolean> = readFileImpl(path, agent)
     fun restartAgent(id: String = "agy") { scope.launch { runCatching { link.call("bridge/restartAgent", jsonObj("agent" to id)) } } }
 
+    fun updateAgent(id: String = "agy") {
+        val current = s.agent(id) ?: return
+        if (current.isUpdating) return
+        val optimistic = AgentUpdateStatus(state = "updating", atMs = Clock.now())
+        set { copy(agents = agents.map { if (it.id == id) it.copy(update = optimistic) else it }) }
+        scope.launch {
+            runCatching { link.call("bridge/updateAgent", jsonObj("agent" to id)) }
+                .onSuccess { res ->
+                    AgentUpdateStatus.parse(res["update"])?.let { upd ->
+                        set { copy(agents = agents.map { if (it.id == id) it.copy(update = upd) else it }) }
+                    }
+                }
+                .onFailure { err ->
+                    val failed = AgentUpdateStatus(state = "failed", message = err.message ?: "Update failed", atMs = Clock.now())
+                    set { copy(agents = agents.map { if (it.id == id) it.copy(update = failed) else it }) }
+                }
+        }
+    }
+
     // MARK: sessions
 
     suspend fun refreshSessions() = refreshSessionsImpl()

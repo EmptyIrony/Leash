@@ -71,6 +71,16 @@
     <string name="connection">Connection</string>
     <string name="reconnect">Reconnect</string>
     <string name="restart_agent">Restart %1$s</string>
+    <string name="update_agent">Update %1$s</string>
+    <string name="updating_agent">Updating %1$s…</string>
+    <string name="restarting_agent">Restarting %1$s…</string>
+    <string name="agent_update_updating">Updating…</string>
+    <string name="agent_update_restarting">Restarting after update…</string>
+    <string name="agent_update_updated">Updated</string>
+    <string name="agent_update_updated_version">Updated to %1$s</string>
+    <string name="agent_update_up_to_date">Already up to date</string>
+    <string name="agent_update_up_to_date_version">Already up to date (%1$s)</string>
+    <string name="agent_update_failed">Update failed</string>
     <string name="forget_bridge">Forget bridge</string>
     <string name="forget_bridge_title">Forget this bridge?</string>
     <string name="forget_bridge_text">The address and token are removed from this phone. Pair again to reconnect.</string>

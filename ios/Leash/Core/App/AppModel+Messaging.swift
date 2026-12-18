@@ -385,6 +385,30 @@ extension AppModel {
         Task { _ = try? await link.call("bridge/restartAgent", ["agent": .string(id)]) }
     }
 
+    func updateAgent(_ id: String = "agy") {
+        guard let i = agents.firstIndex(where: { $0.id == id }), !agents[i].isUpdating else { return }
+        agents[i].update = AgentUpdateStatus(state: "updating", message: nil, version: nil, previousVersion: nil, at: Date())
+        Task {
+            do {
+                let r = try await link.call("bridge/updateAgent", ["agent": .string(id)])
+                if let u = AgentUpdateStatus.parse(r["update"]),
+                   let idx = agents.firstIndex(where: { $0.id == id }) {
+                    agents[idx].update = u
+                }
+            } catch {
+                if let idx = agents.firstIndex(where: { $0.id == id }) {
+                    agents[idx].update = AgentUpdateStatus(
+                        state: "failed",
+                        message: error.localizedDescription,
+                        version: nil,
+                        previousVersion: nil,
+                        at: Date()
+                    )
+                }
+            }
+        }
+    }
+
     func recentFolders(agent: String) -> [String] {
         var seen = Set<String>(); var out: [String] = []
         for s in sessions where s.agent == agent && !s.cwd.isEmpty && !seen.contains(s.cwd) { seen.insert(s.cwd); out.append(s.cwd) }

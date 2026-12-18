@@ -71,6 +71,16 @@
     <string name="connection">连接</string>
     <string name="reconnect">重新连接</string>
     <string name="restart_agent">重启 %1$s</string>
+    <string name="update_agent">更新 %1$s</string>
+    <string name="updating_agent">正在更新 %1$s…</string>
+    <string name="restarting_agent">正在重启 %1$s…</string>
+    <string name="agent_update_updating">更新中…</string>
+    <string name="agent_update_restarting">更新完成，正在重启…</string>
+    <string name="agent_update_updated">更新完成</string>
+    <string name="agent_update_updated_version">已更新至 %1$s</string>
+    <string name="agent_update_up_to_date">已是最新版本</string>
+    <string name="agent_update_up_to_date_version">已是最新版本 (%1$s)</string>
+    <string name="agent_update_failed">更新失败</string>
     <string name="forget_bridge">忘记 Bridge</string>
     <string name="forget_bridge_title">忘记这个 Bridge？</string>
     <string name="forget_bridge_text">这台手机会删除保存的地址和 token。需要重新配对才能再次连接。</string>

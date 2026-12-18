@@ -207,4 +207,55 @@ final class FakeBridgeReplayTests: XCTestCase {
             "Refused mid-turn prompt must be restored to unsentDraft so the user does not lose it"
         )
     }
+
+    func testAgentUpdateStatusParsesAndSyncsAcrossEvents() {
+        let model = AppModel(persisting: false)
+        model.handle(.object([
+            "op": .string("ready"),
+            "bridge": .object(["version": .string("1"), "protocol": .number(1)]),
+            "agent": .object(["state": .string("ready")]),
+            "agents": .array([
+                .object([
+                    "id": .string("agy"),
+                    "label": .string("Antigravity"),
+                    "state": .string("ready"),
+                    "canUpdate": .bool(true),
+                ]),
+                .object([
+                    "id": .string("claude"),
+                    "label": .string("Claude Code"),
+                    "state": .string("ready"),
+                    "canUpdate": .bool(false),
+                ]),
+            ]),
+        ]))
+        XCTAssertEqual(model.agent("agy")?.canUpdate, true)
+        XCTAssertEqual(model.agent("claude")?.canUpdate, false)
+        XCTAssertNil(model.agent("agy")?.update)
+
+        model.handle(.object([
+            "op": .string("agent_update"),
+            "agentId": .string("agy"),
+            "update": .object([
+                "state": .string("updating"),
+                "at": .number(1_700_000_000_000),
+            ]),
+        ]))
+        XCTAssertEqual(model.agent("agy")?.isUpdating, true)
+        XCTAssertEqual(model.agent("agy")?.update?.state, "updating")
+
+        model.handle(.object([
+            "op": .string("agent_update"),
+            "agentId": .string("agy"),
+            "update": .object([
+                "state": .string("updated"),
+                "version": .string("1.6.1"),
+                "previousVersion": .string("1.6.0"),
+                "at": .number(1_700_000_005_000),
+            ]),
+        ]))
+        XCTAssertEqual(model.agent("agy")?.isUpdating, false)
+        XCTAssertEqual(model.agent("agy")?.update?.state, "updated")
+        XCTAssertEqual(model.agent("agy")?.update?.version, "1.6.1")
+    }
 }

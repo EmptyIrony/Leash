@@ -101,10 +101,10 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         "op" to "ready", "bridge" to jsonObj("version" to "demo", "protocol" to 1, "hostname" to "demo-bridge", "home" to DemoScript.HOME, "multiAgent" to true),
         "agent" to jsonObj("state" to "ready"),
         "agents" to listOf(
-            jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "home" to DemoScript.HOME, "turbo" to true, "steering" to true, "btw" to false,
+            jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "home" to DemoScript.HOME, "turbo" to true, "steering" to true, "btw" to false, "canUpdate" to true,
                 "info" to jsonObj("agentInfo" to jsonObj("title" to "Antigravity (demo)"), "agentCapabilities" to jsonObj("promptCapabilities" to jsonObj("image" to true))),
                 "quota" to quota()),
-            jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "home" to DemoScript.HOME, "steering" to true, "btw" to true, "turbo" to false,
+            jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "home" to DemoScript.HOME, "steering" to true, "btw" to true, "turbo" to false, "canUpdate" to true,
                 "info" to jsonObj("agentInfo" to jsonObj("title" to "Claude Code (demo)"), "agentCapabilities" to jsonObj("promptCapabilities" to jsonObj("image" to true))),
                 "quota" to DemoScript.claudeQuota())),
         "pending" to pending.values.toList(),
@@ -140,6 +140,16 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
             "bridge/requeue" -> requeue(s ?: throw BridgeError(-32004, "unknown session"), params)
             "bridge/quota" -> jsonObj("quota" to (if (params["agent"].string == "claude") DemoScript.claudeQuota() else quota()))
             "bridge/noticed", "bridge/restartAgent" -> jsonObj("ok" to true)
+            "bridge/updateAgent" -> {
+                val id = params["agent"].string ?: "agy"
+                val updating = jsonObj("state" to "updating", "at" to System.currentTimeMillis())
+                emit(jsonObj("op" to "agent_update", "agentId" to id, "update" to updating))
+                scope.launch {
+                    delay(800)
+                    emit(jsonObj("op" to "agent_update", "agentId" to id, "update" to jsonObj("state" to "up_to_date", "version" to "demo", "at" to System.currentTimeMillis())))
+                }
+                jsonObj("ok" to true, "update" to updating)
+            }
             "bridge/browse" -> jsonObj("path" to (params["path"].string ?: DemoScript.HOME), "parent" to DemoScript.HOME.takeIf { params["path"].string != null },
                 "isGit" to true, "dirs" to listOf("workspace", "Documents"), "files" to listOf("notes.md"))
             "bridge/readFile" -> readFile(params)

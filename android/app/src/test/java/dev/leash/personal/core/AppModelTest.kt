@@ -1079,4 +1079,42 @@ class AppModelTest {
         runCurrent()
         assertTrue(r.state.orchestratorEnabled("agy"))
     }
+
+    @Test fun updateAgentTransitionsThroughRpcAndBroadcasts() = runTest {
+        val r = Rig(this)
+        r.link.on("bridge/updateAgent") { _ ->
+            jsonObj("ok" to true, "update" to jsonObj("state" to "updating", "at" to 1000L))
+        }
+        r.model.start(); runCurrent()
+        r.link.set(LinkState.Connected)
+        r.link.emit(jsonObj(
+            "op" to "ready",
+            "bridge" to jsonObj("version" to "1", "protocol" to 1, "home" to "/Users/me"),
+            "agent" to jsonObj("state" to "ready"),
+            "agents" to listOf(
+                jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "canUpdate" to true),
+                jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "canUpdate" to false),
+            ),
+        ))
+        runCurrent()
+        assertTrue(r.state.agent("agy")!!.canUpdate)
+        assertFalse(r.state.agent("claude")!!.canUpdate)
+
+        r.model.updateAgent("agy")
+        assertTrue(r.state.agent("agy")!!.isUpdating)
+        assertEquals("updating", r.state.agent("agy")!!.update?.state)
+        runCurrent()
+        val call = r.link.callsOf("bridge/updateAgent").single()
+        assertEquals("agy", call["agent"].string)
+
+        r.link.emit(jsonObj(
+            "op" to "agent_update",
+            "agentId" to "agy",
+            "update" to jsonObj("state" to "updated", "version" to "1.6.1", "previousVersion" to "1.6.0", "at" to 2000L),
+        ))
+        runCurrent()
+        assertFalse(r.state.agent("agy")!!.isUpdating)
+        assertEquals("updated", r.state.agent("agy")!!.update?.state)
+        assertEquals("1.6.1", r.state.agent("agy")!!.update?.version)
+    }
 }

@@ -108,8 +108,15 @@ struct SettingsView: View {
                             }
                             if let n = a.name { Text(verbatim: n).font(.caption).foregroundStyle(Theme.textTertiary) }
                             if let e = a.error { Text(verbatim: e).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(3) }
+                            if let u = a.update {
+                                agentUpdateStatusRow(u)
+                            }
                         }
-                        .swipeActions { Button("Restart") { model.restartAgent(a.id) }.tint(Theme.attention) }
+                        .swipeActions {
+                            Button("Restart") { model.restartAgent(a.id) }
+                                .tint(Theme.attention)
+                                .disabled(a.isUpdating)
+                        }
                         if let orch = a.orchestrator {
                             Toggle(isOn: Binding(get: { orch }, set: { model.setOrchestrator($0, agent: a.id) })) {
                                 VStack(alignment: .leading, spacing: 1) {
@@ -130,7 +137,23 @@ struct SettingsView: View {
                     if case .failed(let f) = model.connection { Text(f).font(.caption).foregroundStyle(.red) }
                     Button("Reconnect") { model.reconfigure() }.disabled(!model.isConfigured)
                     ForEach(model.agents) { a in
-                        Button("Restart \(a.label)") { model.restartAgent(a.id) }.disabled(!model.isConnected)
+                        if a.canUpdate {
+                            Button {
+                                Haptics.selection()
+                                model.updateAgent(a.id)
+                            } label: {
+                                HStack {
+                                    Text(updateButtonTitle(for: a))
+                                    Spacer()
+                                    if a.isUpdating {
+                                        ProgressView().controlSize(.small)
+                                    }
+                                }
+                            }
+                            .disabled(!model.isConnected || a.isUpdating)
+                        }
+                        Button("Restart \(a.label)") { model.restartAgent(a.id) }
+                            .disabled(!model.isConnected || a.isUpdating)
                     }
                 }
             }
@@ -188,6 +211,86 @@ struct SettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func updateButtonTitle(for a: AgentInfo) -> String {
+        switch a.update?.state {
+        case "updating":
+            return String(localized: "Updating \(a.label)…")
+        case "restarting":
+            return String(localized: "Restarting \(a.label)…")
+        default:
+            return String(localized: "Update \(a.label)")
+        }
+    }
+
+    @ViewBuilder
+    private func agentUpdateStatusRow(_ u: AgentUpdateStatus) -> some View {
+        switch u.state {
+        case "updating":
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Updating…")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        case "restarting":
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Restarting after update…")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        case "updated":
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Theme.success)
+                if let v = u.version, !v.isEmpty {
+                    Text("Updated to \(v)")
+                        .font(.caption)
+                        .foregroundStyle(Theme.success)
+                } else {
+                    Text("Updated")
+                        .font(.caption)
+                        .foregroundStyle(Theme.success)
+                }
+            }
+        case "up_to_date":
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Theme.success)
+                if let v = u.version, !v.isEmpty {
+                    Text("Already up to date (\(v))")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                } else {
+                    Text("Already up to date")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+        case "failed":
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.danger)
+                    Text("Update failed")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.danger)
+                }
+                if let msg = u.message, !msg.isEmpty {
+                    Text(verbatim: msg)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(3)
+                }
+            }
+        default:
+            EmptyView()
         }
     }
 

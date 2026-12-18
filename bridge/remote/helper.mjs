@@ -24,6 +24,7 @@
 //                                 list files modified between the current working directory and a saved checkpoint tree
 //   helper.mjs checkpoint-restore <cwd> <tree>
 //                                 restore only files that differ from a saved checkpoint tree (preserving .git/index & HEAD)
+//   helper.mjs update <harness>   run native CLI update (`agy update`, `claude update`, `codex update`) on this host
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -1039,6 +1040,91 @@ async function checkpointRestore(cwd, targetTree) {
   };
 }
 
+function stripAnsi(s) {
+  return String(s || '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '');
+}
+
+function extractVersion(raw) {
+  const clean = stripAnsi(raw);
+  for (const tok of clean.split(/[\s(),;\[\]]+/)) {
+    const trimmed = tok.replace(/^v/, '').replace(/\.+$/, '');
+    if (/^\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?$/.test(trimmed)) return trimmed;
+  }
+  const line = clean.split('\n').map(l => l.trim()).find(Boolean);
+  return line ? line.slice(0, 48) : null;
+}
+
+function summarizeOutput(raw) {
+  const lines = stripAnsi(raw).split('\n').map(l => l.trim().replace(/\r/g, '')).filter(Boolean);
+  if (!lines.length) return null;
+  return (lines.length <= 2 ? lines : lines.slice(-2)).join(' · ').slice(0, 220);
+}
+
+function runCaptured(bin, args, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child);
+    }, timeoutMs);
+    child.stdout?.on('data', d => { stdout += d.toString('utf8'); });
+    child.stderr?.on('data', d => { stderr += d.toString('utf8'); });
+    child.on('error', err => { clearTimeout(timer); reject(err); });
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (timedOut) { reject(new Error('update timed out')); return; }
+      const combined = [stdout.trim(), stderr.trim()].filter(Boolean).join('\n');
+      resolve({ ok: code === 0, code, combined: stripAnsi(combined) });
+    });
+  });
+}
+
+async function updateHarness(harness) {
+  const name = String(harness || '').toLowerCase();
+  if (!['agy', 'claude', 'codex'].includes(name)) fail(-32602, 'unsupported harness: ' + harness);
+  const envOverride = name === 'claude' ? process.env.CLAUDE_CODE_EXECUTABLE : name === 'codex' ? process.env.CODEX_PATH : null;
+  const bin = (envOverride && findCommand(envOverride)) || findCommand(name);
+  if (!bin) fail(-32040, `${name} CLI not found on remote host`);
+  let previousVersion = null;
+  try {
+    const v1 = await runCaptured(bin, ['--version'], 5000);
+    if (v1.ok) previousVersion = extractVersion(v1.combined);
+  } catch {}
+  let upd;
+  try {
+    upd = await runCaptured(bin, ['update'], 240_000);
+  } catch (e) {
+    fail(-32040, e.message || `${name} update failed`);
+  }
+  if (!upd.ok) fail(-32040, summarizeOutput(upd.combined) || `${name} update failed (exit ${upd.code})`);
+  let version = null;
+  try {
+    const v2 = await runCaptured(bin, ['--version'], 5000);
+    if (v2.ok) version = extractVersion(v2.combined);
+  } catch {}
+  const lower = upd.combined.toLowerCase();
+  const upToDatePhrases = [
+    'already up to date', 'already up-to-date', 'is up to date', 'is up-to-date', 'up to date',
+    'already on the latest', 'already the latest', 'already latest', 'already at the latest',
+    'no update available', 'no updates available', 'newest version',
+  ];
+  const alreadyLatest = (previousVersion && version && previousVersion !== version)
+    ? false
+    : (upToDatePhrases.some(p => lower.includes(p)) || !!(previousVersion && version && previousVersion === version));
+  return {
+    ok: true,
+    previousVersion,
+    version,
+    alreadyLatest,
+    message: summarizeOutput(upd.combined),
+  };
+}
+
 try {
   if (cmd === 'browse') out(await browse(arg));
   else if (cmd === 'read') out(await read(arg, arg2, argv[3], argv[4]));
@@ -1053,5 +1139,6 @@ try {
   else if (cmd === 'checkpoint-create') out(await checkpointCreate(arg));
   else if (cmd === 'checkpoint-diff') out(await checkpointDiff(arg, arg2, argv[3]));
   else if (cmd === 'checkpoint-restore') out(await checkpointRestore(arg, arg2));
+  else if (cmd === 'update') out(await updateHarness(arg));
   else fail(-32601, 'unknown helper command ' + cmd);
 } catch (e) { fail(typeof e.code === 'number' ? e.code : -32603, e.message, e.data); }

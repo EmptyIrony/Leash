@@ -129,9 +129,93 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
         }) as crate::hub::OrchestratorChangeFn
     });
     let local_helper = d.script(&platform::join(d.platform(), &[&d.bridge_dir, "remote", "helper.mjs"]));
+    let agent_env = run_env(a);
+    let is_remote = helper.is_some() && a.get("kind").str_or_empty() != "claude-local";
+    let update_agent: Option<crate::hub::UpdateAgentFn> = {
+        let kind = a.get("kind").str_or_empty();
+        let label_lower = p.label.to_lowercase();
+        let id_lower = p.id.to_lowercase();
+        if is_agy {
+            let cmd = command.clone();
+            let env = agent_env.clone();
+            let plat = d.platform();
+            let find = d.find.clone();
+            let label = p.label.clone();
+            Some(Arc::new(move || {
+                crate::hub::update::run_local_cli_update(
+                    &|| (find)(&cmd).or_else(|| (!cmd.is_empty()).then(|| cmd.clone())),
+                    &env,
+                    plat,
+                    &label,
+                )
+            }))
+        } else if is_remote {
+            let harness = if id_lower == "claude" || label_lower.contains("claude") || args.iter().any(|x| x.contains("run-acp")) {
+                Some("claude")
+            } else if id_lower == "codex" || label_lower.contains("codex") {
+                Some("codex")
+            } else if id_lower == "agy" || label_lower.contains("antigravity") {
+                Some("agy")
+            } else {
+                None
+            };
+            harness.map(|hname| {
+                let cell = hub_cell.clone();
+                Arc::new(move || {
+                    let h = cell.lock().unwrap().as_ref().and_then(|w| w.upgrade()).ok_or_else(|| "stopped".to_string())?;
+                    let res = h
+                        .run_helper(&["update".to_string(), hname.to_string()], 300_000, None, None)
+                        .map_err(|e| e.message)?;
+                    Ok(crate::hub::update::parse_helper_update_result(&res))
+                }) as crate::hub::UpdateAgentFn
+            })
+        } else if kind == "claude-local" || id_lower == "claude" {
+            let env = agent_env.clone();
+            let plat = d.platform();
+            let find = d.find.clone();
+            let claude_cli = a.get("claudeCli").as_str().map(String::from);
+            let label = p.label.clone();
+            Some(Arc::new(move || {
+                crate::hub::update::run_local_cli_update(
+                    &|| {
+                        env.get("CLAUDE_CODE_EXECUTABLE")
+                            .filter(|s| !s.is_empty())
+                            .and_then(|s| (find)(s))
+                            .or_else(|| claude_cli.as_deref().and_then(|s| (find)(s)))
+                            .or_else(|| (find)("claude"))
+                    },
+                    &env,
+                    plat,
+                    &label,
+                )
+            }))
+        } else if kind == "codex-local" || id_lower == "codex" {
+            let env = agent_env.clone();
+            let plat = d.platform();
+            let find = d.find.clone();
+            let bundled = platform::join(plat, &[&d.home, ".leash", "codex-acp", "node_modules", ".bin", "codex"]);
+            let label = p.label.clone();
+            Some(Arc::new(move || {
+                crate::hub::update::run_local_cli_update(
+                    &|| {
+                        env.get("CODEX_PATH")
+                            .filter(|s| !s.is_empty())
+                            .and_then(|s| (find)(s))
+                            .or_else(|| (find)("codex"))
+                            .or_else(|| (find)(&bundled))
+                    },
+                    &env,
+                    plat,
+                    &label,
+                )
+            }))
+        } else {
+            None
+        }
+    };
     let hub = Hub::new(HubOptions {
         id: p.id.clone(), label: p.label.clone(), agent_command: command.clone(), agent_args: args,
-        agent_cwd: a.get("cwd").as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(platform::home_dir), agent_env: run_env(a),
+        agent_cwd: a.get("cwd").as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(platform::home_dir), agent_env,
         log: log_fn(), home, session_meta: Some(a.get("sessionMeta").clone()).filter(|v| !v.is_null()), helper: helper.clone(),
         max_listed: a.get("maxListed").as_f64().unwrap_or(0.0) as usize,
         // Claude Code (reached through a helper) drops photo-first sessions from an unscoped list
@@ -146,7 +230,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             Some(obj! { "command" => found, "args" => if m.get("args").is_array() { m.get("args").clone() } else { arr![] }, "env" => env_json(&run_env(&m)) })
         })),
         state_dir: Some(config::config_dir()), extensions: Some(s.host.clone()), prompt_via: is_agy.then(|| "antigravity".into()), default_mode, orchestrator, on_orchestrator_change,
-        remote: Some(helper.is_some() && a.get("kind").str_or_empty() != "claude-local"), phone: Some(s.phone.clone()), usage: Some(s.usage.clone()), local_helper,
+        remote: Some(is_remote), phone: Some(s.phone.clone()), usage: Some(s.usage.clone()), update_agent, local_helper,
         ..Default::default()
     });
     *hub_cell.lock().unwrap() = Some(hub.downgrade());

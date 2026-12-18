@@ -53,6 +53,8 @@ extension AppModel {
                 agents[i].phoneUse = m["phoneUse"]?.bool ?? false
                 agents[i].undo = m["undo"]?.string
                 agents[i].fork = m["fork"]?.bool ?? false
+                if let canUpdate = m["canUpdate"]?.bool { agents[i].canUpdate = canUpdate }
+                if m["update"] != nil { agents[i].update = AgentUpdateStatus.parse(m["update"]) }
                 if let orch = m["orchestrator"]?.bool { agents[i].orchestrator = orch }
             }
             if m["agentId"]?.string == nil || m["agentId"]?.string == "agy" { applyAgent(m) }
@@ -149,6 +151,10 @@ extension AppModel {
             if let id = m["agentId"]?.string, let i = agents.firstIndex(where: { $0.id == id }), let orch = m["orchestrator"]?.bool {
                 agents[i].orchestrator = orch
             }
+        case "agent_update":
+            if let id = m["agentId"]?.string, let i = agents.firstIndex(where: { $0.id == id }) {
+                agents[i].update = AgentUpdateStatus.parse(m["update"])
+            }
         case "session_locked":
             // opened in Claude Code on the computer: the bridge dropped its copy; Retry reloads once it is closed there
             guard let sid = m["sessionId"]?.string else { return }
@@ -200,7 +206,9 @@ extension AppModel {
                          phoneUse: a["phoneUse"]?.bool ?? false,
                          orchestrator: a["orchestrator"]?.bool,
                          undo: a["undo"]?.string,
-                         fork: a["fork"]?.bool ?? false)
+                         fork: a["fork"]?.bool ?? false,
+                         canUpdate: a["canUpdate"]?.bool ?? false,
+                         update: AgentUpdateStatus.parse(a["update"]))
     }
 
     func applyAgent(_ a: JSON?) {

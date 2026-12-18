@@ -1,5 +1,26 @@
 import Foundation
 
+struct AgentUpdateStatus: Hashable {
+    var state: String
+    var message: String?
+    var version: String?
+    var previousVersion: String?
+    var at: Date?
+
+    var isInProgress: Bool { state == "updating" || state == "restarting" }
+
+    static func parse(_ j: JSON?) -> AgentUpdateStatus? {
+        guard let j, !j.isNull, let state = j["state"]?.string, !state.isEmpty else { return nil }
+        return AgentUpdateStatus(
+            state: state,
+            message: j["message"]?.string,
+            version: j["version"]?.string,
+            previousVersion: j["previousVersion"]?.string,
+            at: j["at"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
+        )
+    }
+}
+
 struct AgentInfo: Identifiable, Hashable {
     let id: String
     var label: String
@@ -22,8 +43,13 @@ struct AgentInfo: Identifiable, Hashable {
     var undo: String? = nil
     /// Whether the agent supports ACP `session/fork` for branching a conversation.
     var fork = false
+    /// Whether the bridge supports native CLI self-update (`bridge/updateAgent`) for this harness.
+    var canUpdate = false
+    /// Latest update lifecycle state reported by the bridge.
+    var update: AgentUpdateStatus? = nil
     var canUndo: Bool { undo != nil }
     var isReady: Bool { state == "ready" }
+    var isUpdating: Bool { update?.isInProgress == true }
 }
 
 struct SessionSummary: Identifiable, Hashable {

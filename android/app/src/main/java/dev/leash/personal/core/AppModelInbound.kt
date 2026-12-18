@@ -69,6 +69,8 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                                 orchestrator = m["orchestrator"].bool ?: a.orchestrator,
                                 undo = m["undo"].string,
                                 fork = m["fork"].bool ?: false,
+                                canUpdate = m["canUpdate"].bool ?: a.canUpdate,
+                                update = if (m.obj?.containsKey("update") == true) AgentUpdateStatus.parse(m["update"]) else a.update,
                             )
                         }
                     })
@@ -133,6 +135,13 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             val orch = m["orchestrator"].bool
             if (id != null && orch != null) {
                 set { copy(agents = agents.map { if (it.id == id) it.copy(orchestrator = orch) else it }) }
+            }
+        }
+        "agent_update" -> {
+            val id = m["agentId"].string
+            if (id != null) {
+                val upd = AgentUpdateStatus.parse(m["update"])
+                set { copy(agents = agents.map { if (it.id == id) it.copy(update = upd) else it }) }
             }
         }
         "session_locked" -> {
@@ -221,6 +230,7 @@ private fun agentInfo(a: JsonElement): AgentInfo? {
         info["agentCapabilities"]["promptCapabilities"]["image"].bool ?: false,
         a["steering"].bool ?: false, a["turbo"].bool ?: false, a["btw"].bool ?: false,
         a["orchestrator"].bool, a["undo"].string, a["fork"].bool ?: false,
+        a["canUpdate"].bool ?: false, AgentUpdateStatus.parse(a["update"]),
     )
 }
 

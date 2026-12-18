@@ -71,15 +71,34 @@ private struct MacAgentsSettingsTab: View {
                                         .font(.caption.weight(.medium))
                                         .foregroundStyle(a.isReady ? Theme.success : Theme.attention)
                                 }
+                                if a.canUpdate {
+                                    Button {
+                                        model.updateAgent(a.id)
+                                    } label: {
+                                        if a.isUpdating {
+                                            HStack(spacing: 5) {
+                                                ProgressView().controlSize(.mini)
+                                                Text(a.update?.state == "restarting" ? "Restarting…" : "Updating…")
+                                            }
+                                        } else {
+                                            Text("Update")
+                                        }
+                                    }
+                                    .controlSize(.small)
+                                    .disabled(!model.isConnected || a.isUpdating)
+                                }
                                 Button("Restart") { model.restartAgent(a.id) }
                                     .controlSize(.small)
-                                    .disabled(!model.isConnected)
+                                    .disabled(!model.isConnected || a.isUpdating)
                             }
                             if let e = a.error {
                                 Text(verbatim: e)
                                     .font(.caption)
                                     .foregroundStyle(Theme.danger)
                                     .lineLimit(3)
+                            }
+                            if let u = a.update {
+                                macAgentUpdateStatusRow(u)
                             }
                         }
 
@@ -99,6 +118,75 @@ private struct MacAgentsSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private func macAgentUpdateStatusRow(_ u: AgentUpdateStatus) -> some View {
+        switch u.state {
+        case "updating":
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Updating…")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        case "restarting":
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Restarting after update…")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        case "updated":
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Theme.success)
+                if let v = u.version, !v.isEmpty {
+                    Text("Updated to \(v)")
+                        .font(.caption)
+                        .foregroundStyle(Theme.success)
+                } else {
+                    Text("Updated")
+                        .font(.caption)
+                        .foregroundStyle(Theme.success)
+                }
+            }
+        case "up_to_date":
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Theme.success)
+                if let v = u.version, !v.isEmpty {
+                    Text("Already up to date (\(v))")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                } else {
+                    Text("Already up to date")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+        case "failed":
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.danger)
+                    Text("Update failed")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.danger)
+                }
+                if let msg = u.message, !msg.isEmpty {
+                    Text(verbatim: msg)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(3)
+                }
+            }
+        default:
+            EmptyView()
+        }
     }
 }
 

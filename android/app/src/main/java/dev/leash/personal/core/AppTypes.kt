@@ -3,6 +3,30 @@ package dev.leash.personal.core
 import java.util.UUID
 import kotlinx.serialization.json.JsonElement
 
+data class AgentUpdateStatus(
+    val state: String,
+    val message: String? = null,
+    val version: String? = null,
+    val previousVersion: String? = null,
+    val atMs: Long? = null,
+) {
+    val isInProgress: Boolean get() = state == "updating" || state == "restarting"
+
+    companion object {
+        fun parse(j: JsonElement?): AgentUpdateStatus? {
+            if (j == null || j.isJsonNull) return null
+            val st = j["state"].string?.takeIf { it.isNotEmpty() } ?: return null
+            return AgentUpdateStatus(
+                state = st,
+                message = j["message"].string,
+                version = j["version"].string,
+                previousVersion = j["previousVersion"].string,
+                atMs = j["at"].long,
+            )
+        }
+    }
+}
+
 data class AgentInfo(
     val id: String,
     val label: String,
@@ -23,9 +47,14 @@ data class AgentInfo(
     val undo: String? = null,
     /** Whether the agent supports ACP `session/fork` for branching a conversation. */
     val fork: Boolean = false,
+    /** Whether the bridge supports native CLI self-update (`bridge/updateAgent`) for this harness. */
+    val canUpdate: Boolean = false,
+    /** Latest native update lifecycle status reported by the bridge. */
+    val update: AgentUpdateStatus? = null,
 ) {
     val canUndo: Boolean get() = undo != null
     val isReady: Boolean get() = state == "ready"
+    val isUpdating: Boolean get() = update?.isInProgress == true
 }
 
 data class SessionSummary(

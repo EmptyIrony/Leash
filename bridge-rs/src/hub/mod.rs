@@ -27,9 +27,11 @@ mod sessions;
 mod turns;
 mod extras;
 mod undo;
+pub mod update;
 mod calls;
 
 pub use state::SessionView;
+pub use update::{AgentUpdateOutcome, UpdateAgentFn};
 use crate::acp::{RpcError, RpcResult};
 use crate::client::{ClientRef, Clients};
 use crate::json::Value;
@@ -155,6 +157,8 @@ pub struct HubOptions {
     pub remote: Option<bool>,
     pub phone: Option<PhoneFactory>,
     pub usage: Option<crate::usage::UsageStore>,
+    /// Native harness updater (`agy update`, `claude update`, `codex update`).
+    pub update_agent: Option<UpdateAgentFn>,
     /// the helper run on this computer: [bun, flags…, .../remote/helper.mjs]
     pub local_helper: Vec<String>,
 }
@@ -168,6 +172,7 @@ impl Default for HubOptions {
             home, session_meta: None, helper: None, max_listed: 0, list_per_cwd: false, idle_close_ms: 20 * 60 * 1000,
             locks: Locks::Default, locks_max_age_ms: 3000, lock_sweep_ms: 15000, subagent_status: None, subagent_poll_ms: 2500, synth_subagent_grace_ms: 4000, turbo: None, btw: None, cleanup_fork: None, unavailable: None,
             recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, orchestrator: None, on_orchestrator_change: None, remote: None, phone: None, usage: None,
+            update_agent: None,
             local_helper: vec!["bun".into(), "helper.mjs".into()],
         }
     }
@@ -217,6 +222,7 @@ pub struct Core {
     pub extensions: Option<Arc<dyn ExtensionsApi>>,
     pub phone: Arc<dyn PhoneApi>,
     pub usage: Option<crate::usage::UsageStore>,
+    pub update_agent: Option<UpdateAgentFn>,
     pub quota: Mutex<Option<Arc<dyn QuotaApi>>>,
     pub clients: Clients,
     log_fn: LogFn,
@@ -394,7 +400,7 @@ impl Hub {
                 turbo: o.turbo.unwrap_or(!has_helper), btw_opt: o.btw, cleanup_fork: o.cleanup_fork,
                 remote: o.remote.unwrap_or(has_helper), prompt_via: o.prompt_via, state_dir, recheck: o.recheck, locks_fn,
                 subagent_status: o.subagent_status, synth_subagent_grace_ms: o.synth_subagent_grace_ms,
-                extensions: o.extensions.filter(|e| e.size() > 0), phone, usage: o.usage, quota: Mutex::new(None), clients, log_fn,
+                extensions: o.extensions.filter(|e| e.size() > 0), phone, usage: o.usage, update_agent: o.update_agent, quota: Mutex::new(None), clients, log_fn,
                 st: Mutex::new(State {
                     agent: None, agent_gen: 0, agent_state: "down", agent_info: Value::Null, agent_error: Value::Null, agent_command: o.agent_command,
                     agent_args: o.agent_args, agent_env: o.agent_env, unavailable: o.unavailable, restart_delay: 1000, restart_timer: None,
@@ -403,7 +409,7 @@ impl Hub {
                     synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
                     btw_forks: HashMap::new(), hidden_sessions, interrupted_on_restart,
-                    orchestrator: o.orchestrator, last_standalone_model: None, checkpoints,
+                    orchestrator: o.orchestrator, last_standalone_model: None, checkpoints, agent_update: None,
                 }),
                 listeners: Mutex::new(Vec::new()),
                 timers: Mutex::new(Vec::new()),
@@ -473,7 +479,9 @@ impl Hub {
             "id" => self.id.as_str(), "label" => self.label.as_str(), "state" => st.agent_state, "error" => st.agent_error.clone(),
             "info" => st.agent_info.clone(), "home" => self.home.as_str(), "steering" => self.steers(&st), "turbo" => self.turbo,
             "btw" => self.side_questions(&st), "phoneUse" => Core::phone_use(&st), "undo" => Core::undo_capability(&st),
-            "fork" => Core::can_fork_btw(&st), "quota" => self.quota_latest(),
+            "fork" => Core::can_fork_btw(&st), "canUpdate" => self.update_agent.is_some(),
+            "update" => st.agent_update.as_ref().map(AgentUpdateState::to_value).unwrap_or(Value::Null),
+            "quota" => self.quota_latest(),
         };
         if let Some(orch) = st.orchestrator { out.set("orchestrator", orch); }
         out

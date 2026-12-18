@@ -34,6 +34,7 @@ impl Hub {
             "bridge/readFileChunk" => self.read_file_chunk(&params),
             "bridge/upload" => self.upload(&params),
             "bridge/restartAgent" => self.restart_agent(),
+            "bridge/updateAgent" => self.update_agent_rpc(),
             "bridge/shell" => self.shell(client, &params),
             "bridge/btw" => self.btw(&params),
             "bridge/continue" => self.continue_turn(client, params),

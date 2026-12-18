@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.R
 import dev.leash.personal.text.linkText
 import dev.leash.personal.text.res
+import dev.leash.personal.core.AgentUpdateStatus
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.LinkState
 import dev.leash.personal.core.parsePairingLink
@@ -170,6 +172,7 @@ fun SettingsScreen(
                             Text(a.label, style = Leash.type.body, color = c.textPrimary)
                             a.name?.let { Text(it, style = Leash.type.footnote, color = c.textSecondary) }
                             a.error?.let { Text(it, style = Leash.type.footnote, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                            a.update?.let { AgentUpdateStatusNote(it) }
                         }
                         Text(a.state, style = Leash.type.subheadline, color = if (a.isReady) c.success else c.attention)
                     }
@@ -192,9 +195,27 @@ fun SettingsScreen(
                 }
                 ValueRow(stringResource(R.string.reconnect), labelColor = c.accent, onClick = { model.reconfigure() }, last = state.agents.isEmpty())
                 state.agents.forEachIndexed { i, a ->
+                    if (a.canUpdate) {
+                        val updateLabel = when (a.update?.state) {
+                            "updating" -> stringResource(R.string.updating_agent, a.label)
+                            "restarting" -> stringResource(R.string.restarting_agent, a.label)
+                            else -> stringResource(R.string.update_agent, a.label)
+                        }
+                        val canTapUpdate = state.isConnected && !a.isUpdating
+                        ValueRow(
+                            updateLabel,
+                            labelColor = if (canTapUpdate) c.accent else c.textTertiary,
+                            trailing = if (a.isUpdating) {
+                                { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.accent) }
+                            } else null,
+                            onClick = if (canTapUpdate) ({ model.updateAgent(a.id) }) else null,
+                            last = false,
+                        )
+                    }
+                    val canTapRestart = state.isConnected && !a.isUpdating
                     ValueRow(
-                        stringResource(R.string.restart_agent, a.label), labelColor = if (state.isConnected) c.accent else c.textTertiary,
-                        onClick = if (state.isConnected) ({ model.restartAgent(a.id) }) else null, last = i == state.agents.lastIndex,
+                        stringResource(R.string.restart_agent, a.label), labelColor = if (canTapRestart) c.accent else c.textTertiary,
+                        onClick = if (canTapRestart) ({ model.restartAgent(a.id) }) else null, last = i == state.agents.lastIndex,
                     )
                 }
             }
@@ -246,6 +267,66 @@ fun SettingsScreen(
         dismissLabel = stringResource(R.string.cancel),
         destructive = true,
     )
+}
+
+@Composable
+private fun AgentUpdateStatusNote(u: AgentUpdateStatus) {
+    val c = Leash.colors
+    when (u.state) {
+        "updating", "restarting" -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.6.dp, color = c.textSecondary)
+            Text(
+                stringResource(if (u.state == "restarting") R.string.agent_update_restarting else R.string.agent_update_updating),
+                style = Leash.type.footnote,
+                color = c.textSecondary,
+            )
+        }
+        "updated" -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(LeashIcons.check, contentDescription = null, modifier = Modifier.size(13.dp), tint = c.success)
+            Text(
+                if (!u.version.isNullOrEmpty()) stringResource(R.string.agent_update_updated_version, u.version)
+                else stringResource(R.string.agent_update_updated),
+                style = Leash.type.footnote,
+                color = c.success,
+            )
+        }
+        "up_to_date" -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(LeashIcons.check, contentDescription = null, modifier = Modifier.size(13.dp), tint = c.success)
+            Text(
+                if (!u.version.isNullOrEmpty()) stringResource(R.string.agent_update_up_to_date_version, u.version)
+                else stringResource(R.string.agent_update_up_to_date),
+                style = Leash.type.footnote,
+                color = c.textSecondary,
+            )
+        }
+        "failed" -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(LeashIcons.warning, contentDescription = null, modifier = Modifier.size(13.dp), tint = c.danger)
+                Text(stringResource(R.string.agent_update_failed), style = Leash.type.footnote, color = c.danger)
+            }
+            if (!u.message.isNullOrEmpty()) {
+                Text(
+                    u.message,
+                    style = Leash.type.caption,
+                    color = c.textSecondary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }
 
 /** A line of explanation inside a grouped card. */
