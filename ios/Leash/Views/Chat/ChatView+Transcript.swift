@@ -223,7 +223,10 @@ extension ChatView {
                 guard store.running, !store.loading, store.pendingEcho == nil, case .message(let last)? = store.entries.last else { return false }
                 return last === m
             }()
-            AnswerView(item: m, live: streaming)
+            let forkAction: (() -> Void)? = (!streaming && canForkConversation) ? {
+                forkConversation(seq: m.firstSeq, messageId: m.messageId)
+            } : nil
+            AnswerView(item: m, live: streaming, onFork: forkAction)
         case .stats(let s):
             #if os(macOS)
             StatsLine(stats: s).padding(.top, -4)   // 6 pt under its answer

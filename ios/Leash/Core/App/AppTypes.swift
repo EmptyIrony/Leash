@@ -20,6 +20,8 @@ struct AgentInfo: Identifiable, Hashable {
     var orchestrator: Bool? = nil
     /// Undo mode supported by this agent ("rewind" for in-place rewind, "fork" for per-turn branch, nil if unsupported).
     var undo: String? = nil
+    /// Whether the agent supports ACP `session/fork` for branching a conversation.
+    var fork = false
     var canUndo: Bool { undo != nil }
     var isReady: Bool { state == "ready" }
 }

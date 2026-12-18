@@ -3822,6 +3822,36 @@
         }
       }
     },
+    "Fork Conversation": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分叉对话"
+          }
+        }
+      }
+    },
+    "Fork from here": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从此处分叉"
+          }
+        }
+      }
+    },
+    "Forked conversation": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已分叉对话"
+          }
+        }
+      }
+    },
     "Free to take work": {
       "extractionState": "stale",
       "localizations": {

@@ -39,6 +39,7 @@ impl Hub {
             "bridge/continue" => self.continue_turn(client, params),
             "bridge/undoPreview" => self.undo_preview(&params),
             "bridge/undo" => self.undo(client, &params),
+            "bridge/fork" => self.fork_session(client, &params),
             "bridge/agentLog" => Ok(obj! { "lines" => self.stderr_tail() }),
             "bridge/noticed" => {
                 // a phone alerted about this itself (its own notification or a Live Activity alert): Bark need not push it too

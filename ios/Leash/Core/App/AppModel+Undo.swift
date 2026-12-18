@@ -93,4 +93,23 @@ extension AppModel {
         }
         return result
     }
+
+    func forkSession(_ s: ChatStore, seq: Int? = nil, messageId: String? = nil) async throws -> String {
+        var params: [String: JSON] = [
+            "sessionId": .string(s.sessionId),
+            "agent": .string(s.agent),
+        ]
+        if let seq, seq > 0 { params["seq"] = .number(Double(seq)) }
+        if let messageId, !messageId.isEmpty { params["messageId"] = .string(messageId) }
+        let r = try await link.call("bridge/fork", .object(params), timeout: 30)
+        guard let newSid = r["sessionId"]?.string, !newSid.isEmpty else {
+            throw BridgeError(code: -32603, message: "bridge/fork returned no sessionId")
+        }
+        let next = store(for: newSid)
+        next.agent = s.agent
+        next.cwd = r["cwd"]?.string ?? s.cwd
+        next.title = s.title
+        Task { await refreshSessions() }
+        return newSid
+    }
 }

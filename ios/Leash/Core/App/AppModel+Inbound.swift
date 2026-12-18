@@ -52,6 +52,7 @@ extension AppModel {
                 agents[i].btw = m["btw"]?.bool ?? false
                 agents[i].phoneUse = m["phoneUse"]?.bool ?? false
                 agents[i].undo = m["undo"]?.string
+                agents[i].fork = m["fork"]?.bool ?? false
                 if let orch = m["orchestrator"]?.bool { agents[i].orchestrator = orch }
             }
             if m["agentId"]?.string == nil || m["agentId"]?.string == "agy" { applyAgent(m) }
@@ -205,7 +206,8 @@ extension AppModel {
                          btw: a["btw"]?.bool ?? false,
                          phoneUse: a["phoneUse"]?.bool ?? false,
                          orchestrator: a["orchestrator"]?.bool,
-                         undo: a["undo"]?.string)
+                         undo: a["undo"]?.string,
+                         fork: a["fork"]?.bool ?? false)
     }
 
     func applyAgent(_ a: JSON?) {

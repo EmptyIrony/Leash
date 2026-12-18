@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct AnswerView: View {
     let item: MessageItem
     var live = false
+    var onFork: (() -> Void)? = nil
     #if os(macOS)
     @State private var hovering = false
     @State private var copied = false
@@ -15,8 +16,11 @@ struct AnswerView: View {
             if !item.images.isEmpty || !item.files.isEmpty { MessageAttachments(images: item.images, files: item.files) }
             #if os(macOS)
             if !live {
-                HStack(spacing: 0) {
+                HStack(spacing: 4) {
                     copyButton
+                    if let onFork {
+                        forkButton(onFork)
+                    }
                     Spacer(minLength: 0)
                 }
                 .padding(.top, -4)
@@ -26,7 +30,7 @@ struct AnswerView: View {
         }
             .frame(maxWidth: .infinity, alignment: .leading)
             .animation(Motion.quick, value: live)
-            .messageMenu(item.text, markdown: true)
+            .messageMenu(item.text, markdown: true, onFork: live ? nil : onFork)
             #if os(macOS)
             .onHover { hovering = $0 }
             #endif
@@ -62,6 +66,27 @@ struct AnswerView: View {
         .animation(Motion.quick, value: copied)
         .help("Copy response")
         .accessibilityLabel("Copy response")
+    }
+
+    private func forkButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.triangle.branch")
+                Text("Fork from here")
+            }
+            .font(Theme.MacFont.meta)
+            .foregroundStyle(Theme.textTertiary)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .macHover(cornerRadius: 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(hovering || copied ? 1 : 0)
+        .allowsHitTesting(hovering || copied)
+        .animation(Motion.quick, value: hovering)
+        .animation(Motion.quick, value: copied)
+        .help("Fork from here")
+        .accessibilityLabel("Fork from here")
     }
     #endif
 }

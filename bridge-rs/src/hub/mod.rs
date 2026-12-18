@@ -453,7 +453,7 @@ impl Hub {
             "id" => self.id.as_str(), "label" => self.label.as_str(), "state" => st.agent_state, "error" => st.agent_error.clone(),
             "info" => st.agent_info.clone(), "home" => self.home.as_str(), "steering" => self.steers(&st), "turbo" => self.turbo,
             "btw" => self.side_questions(&st), "phoneUse" => Core::phone_use(&st), "undo" => Core::undo_capability(&st),
-            "quota" => self.quota_latest(),
+            "fork" => Core::can_fork_btw(&st), "quota" => self.quota_latest(),
         };
         if let Some(orch) = st.orchestrator { out.set("orchestrator", orch); }
         out

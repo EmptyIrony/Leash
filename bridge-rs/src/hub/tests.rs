@@ -969,3 +969,56 @@ fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
     h.stop();
     let _ = std::fs::remove_dir_all(&repo);
 }
+
+#[test]
+fn fork_session_supports_whole_conversation_and_mid_turn_agent_message() {
+    let mut env = platform::process_env();
+    env.insert("MOCK_AIR_FORK".into(), "1".into());
+    let h = Hub::new(HubOptions {
+        id: "agy".into(),
+        label: "Antigravity".into(),
+        agent_command: node(),
+        agent_args: vec![mock()],
+        agent_env: env,
+        log: Arc::new(|_| {}),
+        home: std::env::temp_dir().to_string_lossy().into_owned(),
+        locks: Locks::Off,
+        idle_close_ms: 0,
+        local_helper: vec![node(), helper_script()],
+        ..Default::default()
+    });
+    h.start_agent();
+    assert!(h.agent_summary().get("fork").truthy());
+
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "alpha")).unwrap();
+    h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "beta")).unwrap();
+
+    // 1. Whole-session fork preserves both turns and leaves parent untouched.
+    let whole = h.handle_call(Some(&p.client), "bridge/fork", obj! { "sessionId" => sid.as_str() }).unwrap();
+    assert!(whole.get("ok").truthy());
+    let whole_id = whole.get("sessionId").to_js_string();
+    assert!(!whole_id.is_empty() && whole_id != sid);
+    let whole_att = h.attach(Some(&p.client), &obj! { "sessionId" => whole_id.as_str() }).unwrap();
+    let whole_users: Vec<String> = whole_att.get("events").items().iter()
+        .filter(|e| e.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk"))
+        .map(|e| e.at(&["update", "content", "text"]).to_js_string())
+        .collect();
+    assert_eq!(whole_users, vec!["alpha", "beta"]);
+
+    // 2. Mid-conversation fork after Turn 0's assistant reply (messageId "m0") keeps only Turn 0.
+    let mid = h.handle_call(Some(&p.client), "bridge/fork", obj! { "sessionId" => sid.as_str(), "messageId" => "m0" }).unwrap();
+    assert!(mid.get("ok").truthy());
+    let mid_id = mid.get("sessionId").to_js_string();
+    assert!(!mid_id.is_empty() && mid_id != sid && mid_id != whole_id);
+    let mid_att = h.attach(Some(&p.client), &obj! { "sessionId" => mid_id.as_str() }).unwrap();
+    let mid_users: Vec<String> = mid_att.get("events").items().iter()
+        .filter(|e| e.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk"))
+        .map(|e| e.at(&["update", "content", "text"]).to_js_string())
+        .collect();
+    assert_eq!(mid_users, vec!["alpha"]);
+
+    h.stop();
+}

@@ -361,11 +361,50 @@ extension ChatView {
         }
     }
 
+    var canForkConversation: Bool {
+        !embedded
+            && store.attached
+            && !store.running
+            && !store.shellRunning
+            && store.lockedBy == nil
+            && !store.entries.isEmpty
+            && !startingNew
+            && model.isReady(store.agent)
+            && model.agent(store.agent)?.fork == true
+    }
+
+    func forkConversation(seq: Int? = nil, messageId: String? = nil) {
+        guard canForkConversation else { return }
+        startingNew = true
+        let here = store.sessionId
+        Task {
+            do {
+                let id = try await model.forkSession(store, seq: seq, messageId: messageId)
+                startingNew = false
+                Haptics.success()
+                #if os(macOS)
+                MacToastCenter.shared.show(String(localized: "Forked conversation"), systemImage: "arrow.triangle.branch")
+                #else
+                IOSToastCenter.shared.show(String(localized: "Forked conversation"), systemImage: "arrow.triangle.branch")
+                #endif
+                if model.visibleSessionId == here { openSession(id) }
+            } catch {
+                startingNew = false
+                newError = error.localizedDescription
+                Haptics.error()
+            }
+        }
+    }
+
     /// What acts on this conversation's folder; the context and quota live in the chips below.
     var moreMenu: some View {
         Menu {
             Button(action: startNewHere) { Label("New Conversation Here", systemImage: "square.and.pencil") }
                 .disabled(store.cwd == nil || startingNew || !model.isReady(store.agent))
+            if model.agent(store.agent)?.fork == true {
+                Button { forkConversation() } label: { Label("Fork Conversation", systemImage: "arrow.triangle.branch") }
+                    .disabled(!canForkConversation)
+            }
             Divider()
             Button { showFiles = true } label: { Label("Browse Files", systemImage: "folder") }
                 .disabled(store.cwd == nil || !model.isConnected)

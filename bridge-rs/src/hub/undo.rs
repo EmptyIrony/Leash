@@ -586,6 +586,84 @@ impl Hub {
         })
     }
 
+    /// Fork an existing conversation into a new independent session — either at its latest point (whole session)
+    /// or after a specific assistant reply (`seq` / `messageId`), leaving the original session intact.
+    pub fn fork_session(&self, client: Option<&ClientRef>, params: &Value) -> RpcResult {
+        let sid = params.get("sessionId").as_str().filter(|s| !s.is_empty())
+            .ok_or_else(|| RpcError::new(-32602, "sessionId required"))?
+            .to_string();
+        self.check_lock(&sid, true, self.locks_max_age_ms)?;
+
+        let (agent, cwd, phone_use, cut_seq, max_cp_turn, cursor_id, air_message_id) = {
+            let st = self.lock();
+            let agent = self.require_agent(&st)?;
+            if !Core::can_fork_btw(&st) {
+                return Err(RpcError::new(-32601, format!("{} does not support forking conversations", self.label)));
+            }
+            let s = st.sessions.get(&sid).ok_or_else(|| RpcError::new(-32004, "unknown session"))?;
+            if !s.loaded {
+                if s.released_elsewhere {
+                    return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before forking", obj! { "stale" => true }));
+                }
+                return Err(RpcError::new(-32004, "attach to the session before forking"));
+            }
+            if s.running || s.shell_running || subagents_running(&st, &sid) > 0 {
+                return Err(RpcError::new(-32022, "wait until the current turn finishes before forking"));
+            }
+            if st.pending.values().any(|p| p.session_id == sid) {
+                return Err(RpcError::new(-32022, "resolve pending requests before forking"));
+            }
+
+            let req_seq = params.get("seq").as_u64().filter(|&n| n > 0);
+            let req_mid = params.get("messageId").as_str().filter(|m| !m.is_empty()).map(String::from);
+            let mut cut_seq: Option<u64> = None;
+            let mut max_cp_turn: Option<usize> = None;
+            let mut cursor_id: Option<String> = None;
+            let mut air_message_id: Option<String> = None;
+
+            if req_seq.is_some() || req_mid.is_some() {
+                let turns = extract_turns(s);
+                let anchor_seq = find_agent_message_seq(s, req_seq, req_mid.as_deref())
+                    .ok_or_else(|| RpcError::new(-32004, "message not found in session history"))?;
+                if let Some(turn_idx) = turns.iter().rposition(|t| t.first_seq <= anchor_seq) {
+                    if let Some(next_turn) = turns.get(turn_idx + 1) {
+                        cut_seq = Some(next_turn.first_seq);
+                        max_cp_turn = Some(next_turn.index);
+                        if let Some(cid) = next_turn.cursor_id.as_ref().filter(|_| next_turn.cursor_can_fork) {
+                            cursor_id = Some(cid.clone());
+                        } else if let Some(mid) = req_mid.or_else(|| next_turn.prev_agent_message_id.clone()) {
+                            air_message_id = Some(mid);
+                        } else {
+                            return Err(RpcError::new(-32601, format!("{} only supports forking from the end of this conversation", self.label)));
+                        }
+                    }
+                }
+            }
+
+            let cwd = s.cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone());
+            (agent, cwd, self.phone.has(&sid), cut_seq, max_cp_turn, cursor_id, air_message_id)
+        };
+
+        let new_sid = self.exec_fork(
+            client,
+            &agent,
+            &sid,
+            &cwd,
+            phone_use,
+            cut_seq,
+            max_cp_turn,
+            cursor_id.as_deref(),
+            air_message_id.as_deref(),
+        )?;
+
+        Ok(obj! {
+            "ok" => true,
+            "sessionId" => new_sid,
+            "parentSessionId" => sid,
+            "cwd" => cwd,
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn undo_via_fork(
         &self,
@@ -600,6 +678,41 @@ impl Hub {
         files_reverted: bool,
         reverted_file_count: u64,
     ) -> RpcResult {
+        let new_sid = self.exec_fork(
+            client,
+            agent,
+            sid,
+            cwd,
+            phone_use,
+            Some(target.first_seq),
+            Some(target.index),
+            cursor_id,
+            air_message_id,
+        )?;
+        Ok(obj! {
+            "ok" => true,
+            "mode" => "fork",
+            "sessionId" => sid,
+            "newSessionId" => new_sid,
+            "promptText" => target.prompt_text.as_str(),
+            "filesReverted" => files_reverted,
+            "revertedFileCount" => reverted_file_count,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn exec_fork(
+        &self,
+        client: Option<&ClientRef>,
+        agent: &AcpProcess,
+        sid: &str,
+        cwd: &str,
+        phone_use: bool,
+        cut_seq: Option<u64>,
+        max_cp_turn: Option<usize>,
+        cursor_id: Option<&str>,
+        air_message_id: Option<&str>,
+    ) -> RpcResult<String> {
         let phone = if phone_use { Some(self.phone.declare()) } else { None };
         let ext = self.extensions_for(cwd, None, false)?;
         let drop_all = |phone: &Option<Value>, ext: &Value| {
@@ -646,10 +759,11 @@ impl Hub {
         if let Some(p) = &phone { self.phone.bind(p.get("serverId").str_or_empty(), &new_sid); }
         if let Some(e) = &self.extensions { if !ext.is_null() { e.bind(ext.get("ids"), &new_sid); } }
 
+        let cut = cut_seq.unwrap_or(u64::MAX);
         let (parent_config_options, parent_modes, cp_snapshot) = {
             let mut st = self.lock();
             if !Self::same_agent(&st, agent) {
-                return Err(RpcError::new(-32099, "agent restarted during undo"));
+                return Err(RpcError::new(-32099, "agent restarted during fork"));
             }
             let (
                 copied_archive,
@@ -667,7 +781,7 @@ impl Hub {
                 parent_title,
             ) = match st.sessions.get(sid) {
                 Some(parent) => {
-                    let (arch, tools, evs, med, seq) = clone_history_before(parent, target.first_seq);
+                    let (arch, tools, evs, med, seq) = clone_history_before(parent, cut);
                     (
                         arch,
                         tools,
@@ -730,9 +844,12 @@ impl Hub {
             let view = s.view();
             st.outbox.push(HubEvent::Created(view));
 
-            // Carry pre-target checkpoints onto the new branched session so further undos still have snapshots.
+            // Carry pre-cut checkpoints onto the new branched session so Undo still has snapshots.
             if let Some(prev_cps) = st.checkpoints.get(sid) {
-                let carried: Vec<FileCheckpoint> = prev_cps.iter().filter(|c| c.turn_index < target.index).cloned().collect();
+                let carried: Vec<FileCheckpoint> = match max_cp_turn {
+                    Some(max_t) => prev_cps.iter().filter(|c| c.turn_index < max_t).cloned().collect(),
+                    None => prev_cps.clone(),
+                };
                 if !carried.is_empty() {
                     st.checkpoints.insert(new_sid.clone(), carried);
                 }
@@ -747,15 +864,7 @@ impl Hub {
         let h = self.clone();
         rt::spawn("save-checkpoints", move || h.persist_checkpoints_snapshot(cp_snapshot));
 
-        Ok(obj! {
-            "ok" => true,
-            "mode" => "fork",
-            "sessionId" => sid,
-            "newSessionId" => new_sid,
-            "promptText" => target.prompt_text.as_str(),
-            "filesReverted" => files_reverted,
-            "revertedFileCount" => reverted_file_count,
-        })
+        Ok(new_sid)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -921,6 +1030,35 @@ pub(crate) fn is_continue_only(items: &[QueueItem]) -> bool {
 /// Extract combined visible prompt text from queue items (matching what gets echoed for prompt_hash).
 pub(crate) fn queue_items_prompt_text(items: &[QueueItem]) -> String {
     items.iter().map(|it| it.echo_text.as_str()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// Locate the seq of a top-level assistant message (or thought) matching `seq` or `messageId`.
+fn find_agent_message_seq(s: &Session, req_seq: Option<u64>, req_mid: Option<&str>) -> Option<u64> {
+    if let Some(target_seq) = req_seq {
+        for item in &s.archive {
+            if item.first_seq <= target_seq && target_seq <= item.ev.seq {
+                return Some(item.first_seq);
+            }
+        }
+        if s.events.iter().any(|e| e.seq == target_seq) {
+            return Some(target_seq);
+        }
+    }
+    if let Some(mid) = req_mid {
+        let mut found = None;
+        for item in &s.archive {
+            if !subagent_of(&item.ev.update).truthy() && item.ev.update.get("messageId").as_str() == Some(mid) {
+                found = Some(item.first_seq);
+            }
+        }
+        for e in &s.events {
+            if !subagent_of(&e.update).truthy() && e.update.get("messageId").as_str() == Some(mid) {
+                found = Some(e.seq);
+            }
+        }
+        if found.is_some() { return found; }
+    }
+    None
 }
 
 /// Count how many undoable user turns currently exist in a session (before echoing a new prompt).
