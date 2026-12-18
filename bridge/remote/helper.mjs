@@ -797,11 +797,19 @@ async function usageScan() {
 
 const CHECKPOINT_SHA_RE = /^[0-9a-f]{40,64}$/i;
 const CHECKPOINT_GIT_TIMEOUT_MS = 10000;
+const CHECKPOINT_MAX_UNTRACKED_BYTES = (() => {
+  const raw = process.env.LEASH_CHECKPOINT_MAX_UNTRACKED_BYTES;
+  if (raw !== undefined && raw !== '') {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+  }
+  return 10 * 1024 * 1024;
+})();
 
-function runGit(cwd, args, { env = process.env, timeout = CHECKPOINT_GIT_TIMEOUT_MS, binary = false } = {}) {
+function runGit(cwd, args, { env = process.env, timeout = CHECKPOINT_GIT_TIMEOUT_MS, binary = false, stdin = null } = {}) {
   return new Promise((resolve, reject) => {
     const git = findCommand('git') || 'git';
-    execFile(git, args, {
+    const child = execFile(git, args, {
       cwd,
       env,
       timeout,
@@ -818,6 +826,10 @@ function runGit(cwd, args, { env = process.env, timeout = CHECKPOINT_GIT_TIMEOUT
       }
       resolve(stdout);
     });
+    if (stdin != null && child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(stdin);
+    }
   });
 }
 
@@ -850,10 +862,43 @@ async function captureWorktreeTree(root) {
   );
   const env = { ...process.env, GIT_INDEX_FILE: tmpIdx };
   try {
-    await runGit(root, ['add', '-A'], { env });
+    // Seed temporary index from the repo's real index (if any) so tracked files update via `git add -u`
+    // without ever touching the real `.git/index`.
+    const realIdxRel = (await runGit(root, ['rev-parse', '--git-path', 'index'])).trim();
+    if (realIdxRel) {
+      const realIdx = path.resolve(root, realIdxRel);
+      await fs.copyFile(realIdx, tmpIdx).catch(() => {});
+    }
+    await runGit(root, ['add', '-u'], { env });
+
+    // Add untracked non-ignored files, skipping oversized binaries (>10 MiB by default) so unignored exports,
+    // recordings, or game packs never bloat `.git/objects/` or stall turn startup.
+    const rawUntracked = await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z'], { env, binary: true });
+    const smallUntracked = [];
+    let skippedLargeFiles = 0;
+    let start = 0;
+    while (start < rawUntracked.length) {
+      const nul = rawUntracked.indexOf(0, start);
+      if (nul < 0) break;
+      const rel = rawUntracked.subarray(start, nul).toString('utf8');
+      start = nul + 1;
+      if (!rel) continue;
+      const st = await fs.lstat(path.join(root, rel)).catch(() => null);
+      if (!st || st.isDirectory()) continue;
+      if (st.isFile() && st.size > CHECKPOINT_MAX_UNTRACKED_BYTES) {
+        skippedLargeFiles++;
+        continue;
+      }
+      smallUntracked.push(rel);
+    }
+    if (smallUntracked.length > 0) {
+      const stdin = Buffer.from(smallUntracked.join('\0') + '\0', 'utf8');
+      await runGit(root, ['update-index', '--add', '-z', '--stdin'], { env, stdin });
+    }
+
     const tree = (await runGit(root, ['write-tree'], { env })).trim();
     if (!CHECKPOINT_SHA_RE.test(tree)) throw new Error('invalid git tree hash');
-    return tree;
+    return { tree, skippedLargeFiles };
   } finally {
     await fs.rm(tmpIdx, { force: true }).catch(() => {});
   }
@@ -891,9 +936,9 @@ function parseRawDiffTreeZ(buf) {
 async function checkpointCreate(cwd) {
   const root = await resolveCheckpointRoot(cwd);
   if (!root) return { supported: false, reason: 'not_git' };
-  const tree = await captureWorktreeTree(root);
+  const { tree, skippedLargeFiles } = await captureWorktreeTree(root);
   const head = await readGitHead(root);
-  return { supported: true, root, tree, head };
+  return { supported: true, root, tree, head, skippedLargeFiles };
 }
 
 async function checkpointDiff(cwd, targetTree, savedHead) {
@@ -906,7 +951,7 @@ async function checkpointDiff(cwd, targetTree, savedHead) {
   } catch {
     return { supported: false, reason: 'missing_tree' };
   }
-  const curTree = await captureWorktreeTree(root);
+  const { tree: curTree } = await captureWorktreeTree(root);
   const raw = await runGit(root, ['diff-tree', '-r', '--raw', '-z', '--no-renames', curTree, targetTree], { binary: true });
   const entries = parseRawDiffTreeZ(raw).filter(e => e.oldMode !== '160000' && e.newMode !== '160000');
   const head = await readGitHead(root);
@@ -946,7 +991,7 @@ async function checkpointRestore(cwd, targetTree) {
     if (typeof e.code === 'number') throw e;
     fail(-32031, 'checkpoint snapshot is no longer available');
   }
-  const curTree = await captureWorktreeTree(root);
+  const { tree: curTree } = await captureWorktreeTree(root);
   const raw = await runGit(root, ['diff-tree', '-r', '--raw', '-z', '--no-renames', curTree, targetTree], { binary: true });
   const entries = parseRawDiffTreeZ(raw).filter(e => e.oldMode !== '160000' && e.newMode !== '160000');
   const resolvedRoot = path.resolve(root);
