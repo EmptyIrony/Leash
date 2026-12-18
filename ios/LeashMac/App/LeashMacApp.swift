@@ -52,6 +52,11 @@ enum MacInspectorPlacement: String, CaseIterable, Hashable {
     case trailing
 }
 
+enum MacSplitPane: String, Hashable {
+    case primary
+    case split
+}
+
 /// What the window shows, shared with the menu bar's commands, with browser-style Back / Forward history.
 @Observable
 @MainActor
@@ -59,6 +64,9 @@ final class MacNavigation {
     /// The sidebar selection: Team (`teamTag`), a Team thread (`threadTag(id)`), or a conversation (`sessionId`).
     var selection: String? {
         didSet {
+            if selection == nil || Self.isTeamArea(selection) || Self.isUsage(selection) {
+                focusedPane = .primary
+            }
             guard !navigatingHistory, selection != oldValue else { return }
             if let oldValue {
                 backStack.append(oldValue)
@@ -81,8 +89,12 @@ final class MacNavigation {
     /// Incremented to replay the cold-boot Orbit Ignition sequence.
     var ignitionReplayTick = 0
     /// Native macOS Workspace Inspector / Split Deck (⌘⌥I): closed by default for maximum reading space.
-    var showInspector = false
-    var inspectorTab: MacInspectorTab = .changes
+    var showInspector = false {
+        didSet { if !showInspector { focusedPane = .primary } }
+    }
+    var inspectorTab: MacInspectorTab = .changes {
+        didSet { if inspectorTab != .split { focusedPane = .primary } }
+    }
     var inspectorTarget: MacInspectorTarget?
     /// Preferred Inspector placement (Auto adapts live to portrait vs landscape window geometry).
     var inspectorPlacement: MacInspectorPlacement = {
@@ -100,8 +112,49 @@ final class MacNavigation {
     }() {
         didSet { UserDefaults.standard.set(Double(bottomSplitRatio), forKey: "macBottomSplitRatio") }
     }
-    /// Optional second conversation pinned inside the Split tab (nil = Team Board or picker).
+    /// Optional second conversation pinned inside the Split tab (nil = auto-pick second session).
     var splitSessionId: String?
+    /// Which split pane currently owns sidebar conversation clicks when Dual Split is active.
+    var focusedPane: MacSplitPane = .primary
+
+    /// True when two live conversations are currently displayed side-by-side / top-and-bottom.
+    var isSplitActive: Bool {
+        showInspector && inspectorTab == .split && selection != nil && !Self.isTeamArea(selection) && !Self.isUsage(selection)
+    }
+
+    func focusPane(_ pane: MacSplitPane) {
+        let resolved: MacSplitPane = isSplitActive ? pane : .primary
+        if focusedPane != resolved { focusedPane = resolved }
+    }
+
+    /// Open a conversation into whichever split pane is currently focused (swapping cleanly if already in the other pane).
+    func openConversation(_ sessionId: String, fallbackSplitId: String? = nil) {
+        guard isSplitActive else {
+            focusedPane = .primary
+            selection = sessionId
+            return
+        }
+        let currentSplit = splitSessionId ?? fallbackSplitId
+        if focusedPane == .split {
+            if sessionId == selection {
+                if let prevSplit = currentSplit, prevSplit != sessionId {
+                    selection = prevSplit
+                    splitSessionId = sessionId
+                } else {
+                    focusedPane = .primary
+                }
+            } else {
+                splitSessionId = sessionId
+            }
+        } else {
+            if sessionId == currentSplit, let prevPrimary = selection, prevPrimary != sessionId {
+                splitSessionId = prevPrimary
+                selection = sessionId
+            } else {
+                selection = sessionId
+            }
+        }
+    }
     /// Incremented by ⌘⇧M to toggle live Voice Input in whichever composer is currently visible.
     var voiceToggleTick = 0
     /// File > New Thread… / New Schedule…: the Team view opens that sheet.
@@ -136,6 +189,7 @@ final class MacNavigation {
         withAnimation(Motion.layout) {
             inspectorTab = .split
             showInspector = true
+            focusedPane = .split
         }
     }
 

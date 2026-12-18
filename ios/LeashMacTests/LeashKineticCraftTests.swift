@@ -96,4 +96,39 @@ final class LeashKineticCraftTests: XCTestCase {
         XCTAssertFalse(unpinned)
         XCTAssertFalse(controller.alwaysShow)
     }
+
+    func testSplitPaneFocusedRoutingAndSwap() {
+        let nav = MacNavigation()
+        nav.select("s-a")
+        XCTAssertFalse(nav.isSplitActive)
+        XCTAssertEqual(nav.focusedPane, .primary)
+
+        // Opening split focuses the split pane; sidebar clicks then update split, leaving primary intact.
+        nav.openSplitView(sessionId: "s-b")
+        XCTAssertTrue(nav.isSplitActive)
+        XCTAssertEqual(nav.focusedPane, .split)
+        XCTAssertEqual(nav.selection, "s-a")
+        XCTAssertEqual(nav.splitSessionId, "s-b")
+
+        nav.openConversation("s-c")
+        XCTAssertEqual(nav.selection, "s-a")
+        XCTAssertEqual(nav.splitSessionId, "s-c")
+
+        // Clicking the primary pane's conversation while focused on split swaps them cleanly (no duplicate panes).
+        nav.openConversation("s-a")
+        XCTAssertEqual(nav.selection, "s-c")
+        XCTAssertEqual(nav.splitSessionId, "s-a")
+
+        // Focusing primary routes sidebar clicks back to primary without touching split.
+        nav.focusPane(.primary)
+        XCTAssertEqual(nav.focusedPane, .primary)
+        nav.openConversation("s-d")
+        XCTAssertEqual(nav.selection, "s-d")
+        XCTAssertEqual(nav.splitSessionId, "s-a")
+
+        // Closing split resets focus to primary.
+        nav.showInspector = false
+        XCTAssertFalse(nav.isSplitActive)
+        XCTAssertEqual(nav.focusedPane, .primary)
+    }
 }

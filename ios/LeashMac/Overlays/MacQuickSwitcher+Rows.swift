@@ -134,7 +134,7 @@ extension MacQuickSwitcher {
     func execute(_ entry: Entry) {
         close()
         switch entry.kind {
-        case .session(let s): navigation.select(s.id)
+        case .session(let s): navigation.openConversation(s.id)
         case .thread(let t): navigation.openThread(t.id)
         case .action(let act): act.run()
         }

@@ -75,6 +75,17 @@ struct MacChatHostView: View {
                     voiceToggleTick: navigation.voiceToggleTick
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    MacPaneFocusDetector { navigation.focusPane(.primary) }
+                }
+                .overlay(alignment: .top) {
+                    if navigation.isSplitActive && navigation.focusedPane == .primary {
+                        Rectangle()
+                            .fill(Theme.accent)
+                            .frame(height: 2)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .safeAreaBar(edge: .top, spacing: 0) {
                     if let thread {
                         teamThreadRibbon(thread: thread, board: board)

@@ -43,7 +43,7 @@ struct MacRootView: View {
         .sheet(isPresented: $navigation.showNew) {
             MacNewSessionSheet { id in
                 navigation.showNew = false
-                navigation.select(id)
+                navigation.openConversation(id)
             }
         }
         .sheet(isPresented: $navigation.showQuota) {

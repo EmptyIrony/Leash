@@ -150,9 +150,24 @@ extension MacSidebarView {
 
     // MARK: - Conversation Row
 
+    private var resolvedSplitSessionId: String? {
+        guard navigation.isSplitActive, let primary = navigation.selection else { return nil }
+        if let id = navigation.splitSessionId, id != primary, model.sessions.contains(where: { $0.id == id }) {
+            return id
+        }
+        let others = model.sessions.filter { $0.id != primary }
+        return (others.first(where: \.running) ?? others.first)?.id
+    }
+
     func conversationRow(_ s: SessionSummary, scrollID: ScrollID, showFolder: Bool = false, nested: Bool = false) -> some View {
         let unread = model.isUnread(s)
-        let selected = navigation.selection == s.id
+        let splitId = resolvedSplitSessionId
+        let selected: Bool = if navigation.isSplitActive && navigation.focusedPane == .split {
+            splitId == s.id
+        } else {
+            navigation.selection == s.id
+        }
+        let inOtherPane = navigation.isSplitActive && !selected && (s.id == navigation.selection || s.id == splitId)
         let folder = showFolder ? model.folderTitle(s.cwd, agent: s.agent).title : nil
         return MacConversationRow(
             session: s,
@@ -161,9 +176,10 @@ extension MacSidebarView {
             draft: model.drafts[s.id],
             unread: unread,
             selected: selected,
+            inOtherPane: inOtherPane,
             folderLabel: folder,
             selectionNS: selectionNS,
-            onSelect: { select(s.id) },
+            onSelect: { selectConversation(s.id) },
             onOpenInSplit: { navigation.openSplitView(sessionId: s.id) },
             onToggleUnread: { withAnimation(Motion.quick) { model.setUnread(s.id, !unread) } }
         )
@@ -322,6 +338,11 @@ extension MacSidebarView {
         sidebarFocused = true
     }
 
+    func selectConversation(_ id: String) {
+        navigation.openConversation(id, fallbackSplitId: resolvedSplitSessionId)
+        sidebarFocused = true
+    }
+
     func quickNewInFolder(_ group: FolderGroup) {
         guard quickCreatingFolder == nil else { return }
         quickCreatingFolder = group.id
@@ -329,7 +350,7 @@ extension MacSidebarView {
             defer { quickCreatingFolder = nil }
             do {
                 let id = try await model.newSession(cwd: group.folder, agent: group.agent)
-                navigation.select(id)
+                navigation.openConversation(id, fallbackSplitId: resolvedSplitSessionId)
                 MacToastCenter.shared.show(String(localized: "New chat in \(model.folderTitle(group.folder, agent: group.agent).title)"), systemImage: "sparkles")
             } catch {
                 MacToastCenter.shared.show(error.localizedDescription, systemImage: "exclamationmark.triangle.fill", tint: Theme.danger)

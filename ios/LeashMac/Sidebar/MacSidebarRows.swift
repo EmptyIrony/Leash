@@ -9,6 +9,7 @@ struct MacConversationRow: View {
     let draft: String?
     let unread: Bool
     let selected: Bool
+    var inOtherPane: Bool = false
     let folderLabel: String?
     let selectionNS: Namespace.ID
     let onSelect: () -> Void
@@ -89,6 +90,11 @@ struct MacConversationRow: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 1.5)
                         .background(Theme.attention, in: .capsule)
+                } else if inOtherPane {
+                    Image(systemName: "rectangle.split.2x1")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Theme.textTertiary)
+                        .help(Text("已在另一分屏中打开"))
                 } else if session.lockedBy != nil {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 10))

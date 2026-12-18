@@ -1,4 +1,58 @@
+import AppKit
 import SwiftUI
+
+/// Reliable AppKit mouse-down observer that detects clicks anywhere inside a split pane
+/// (including AppKit `NSTextView` composers and `NSScrollView` transcripts) without consuming events.
+struct MacPaneFocusDetector: NSViewRepresentable {
+    let onFocus: () -> Void
+
+    final class Coordinator {
+        var onFocus: () -> Void
+        var monitor: Any?
+        weak var view: NSView?
+
+        init(onFocus: @escaping () -> Void) { self.onFocus = onFocus }
+
+        func install(on view: NSView) {
+            self.view = view
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                guard let self, let v = self.view, let win = v.window,
+                      event.window === win, win.attachedSheet == nil,
+                      !v.isHiddenOrHasHiddenAncestor else { return event }
+                let pt = v.convert(event.locationInWindow, from: nil)
+                if v.bounds.contains(pt) {
+                    Task { @MainActor [onFocus = self.onFocus] in onFocus() }
+                }
+                return event
+            }
+        }
+
+        func uninstall() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        deinit { uninstall() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onFocus: onFocus) }
+
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        context.coordinator.install(on: v)
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.onFocus = onFocus
+        context.coordinator.install(on: nsView)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.uninstall()
+    }
+}
 
 // MARK: - Split View Tab (Dual Live Conversation on Portrait Top/Bottom OR Landscape Left/Right!)
 
@@ -9,6 +63,8 @@ struct MacSplitConversationTab: View {
     let primarySessionId: String
     let isBottomDocked: Bool
     var onSwapToPrimary: ((String) -> Void)?
+
+    private var isFocused: Bool { navigation.isSplitActive && navigation.focusedPane == .split }
 
     private var candidateSessions: [SessionSummary] {
         model.sessions.filter { $0.id != primarySessionId }
@@ -26,11 +82,16 @@ struct MacSplitConversationTab: View {
         VStack(spacing: 0) {
             // Compact sub-bar to choose which second conversation runs in this split pane + 1-click Swap!
             HStack(spacing: 8) {
+                Circle()
+                    .fill(isFocused ? Theme.accent : Theme.textTertiary.opacity(0.35))
+                    .frame(width: 6.5, height: 6.5)
+                    .help(Text(isFocused ? "当前聚焦分屏：点击左侧对话将在此打开" : "点击此分屏以聚焦"))
                 if let current = activeSplitSession {
                     Menu {
                         ForEach(candidateSessions.prefix(16)) { s in
                             Button {
                                 navigation.splitSessionId = s.id
+                                navigation.focusPane(.split)
                             } label: {
                                 HStack {
                                     Text(verbatim: "\(s.displayTitle) · \(model.folderTitle(s.cwd, agent: s.agent).title)")
@@ -92,9 +153,11 @@ struct MacSplitConversationTab: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(Theme.macSunkenBg.opacity(0.6))
+            .background(isFocused ? Theme.accent.opacity(0.07) : Theme.macSunkenBg.opacity(0.6))
 
-            Rectangle().fill(Theme.macHairline).frame(height: 1)
+            Rectangle()
+                .fill(isFocused ? Theme.accent.opacity(0.55) : Theme.macHairline)
+                .frame(height: isFocused ? 1.5 : 1)
 
             if let target = activeSplitSession {
                 ChatView(
@@ -105,12 +168,28 @@ struct MacSplitConversationTab: View {
                     onInspectChanges: { changes in navigation.inspectChanges(changes) }
                 )
                 .id(target.id)
+                .onAppear {
+                    if navigation.splitSessionId == nil {
+                        navigation.splitSessionId = target.id
+                    }
+                }
             } else {
                 ContentUnavailableView {
                     Label("暂无其他会话可分屏", systemImage: isBottomDocked ? "rectangle.split.1x2" : "rectangle.split.2x1")
                 } description: {
                     Text("开启第二个对话后，可以在这里上下或左右同时盯两个 Agent 干活。")
                 }
+            }
+        }
+        .background {
+            MacPaneFocusDetector { navigation.focusPane(.split) }
+        }
+        .overlay(alignment: .top) {
+            if isFocused {
+                Rectangle()
+                    .fill(Theme.accent)
+                    .frame(height: 2)
+                    .allowsHitTesting(false)
             }
         }
     }

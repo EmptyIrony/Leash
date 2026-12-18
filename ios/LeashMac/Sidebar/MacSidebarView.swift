@@ -257,6 +257,8 @@ struct MacSidebarView: View {
                 .padding(.horizontal, 10)
                 .padding(.top, 6).padding(.bottom, 12)
                 .animation(selectionAnimation, value: navigation.selection)
+                .animation(selectionAnimation, value: navigation.splitSessionId)
+                .animation(selectionAnimation, value: navigation.focusedPane)
             }
             .focusable()
             .focused($sidebarFocused)
