@@ -22,6 +22,8 @@
     "epoch": "epoch-smoke-1",
     "lastSeq": 3,
     "reset": true,
+    "bytesPerToken": 4,
+    "extensions": [],
     "running": false,
     "subagents": 0,
     "lastStopReason": "end_turn",

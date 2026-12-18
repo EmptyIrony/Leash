@@ -1,0 +1,12 @@
+{
+  "agentId": "claude",
+  "key": "claude:r3",
+  "method": "session/request_permission",
+  "sessionId": "s-claude-1",
+  "subagent": {
+    "sessionId": "s-claude-sub-1",
+    "title": "Search the save code",
+    "description": "Explore"
+  },
+  "createdAt": 1797299200000
+}

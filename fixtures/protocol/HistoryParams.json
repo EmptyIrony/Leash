@@ -1,0 +1,7 @@
+{
+  "sessionId": "s-claude-1",
+  "before": 12,
+  "maxBytes": 262144,
+  "epoch": "e-7f3a",
+  "agent": "claude"
+}

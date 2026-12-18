@@ -1,0 +1,9 @@
+{
+  "agentId": "claude",
+  "sessionId": "s-claude-1",
+  "running": false,
+  "subagents": 0,
+  "stopReason": "end_turn",
+  "turnEndedAt": 1797299400000,
+  "bytesPerToken": 3.6
+}

@@ -37,7 +37,7 @@ use crate::acp::{RpcError, RpcResult};
 use crate::client::{ClientRef, Clients};
 use crate::json::Value;
 use crate::platform::{self, Env};
-use crate::protocol::{self, AgentProblem, AgentProblemKind, AgentState, AgentSummary, BridgeHost, BridgeInfo, QuotaInfo, QuotaPush, UndoMode};
+use crate::protocol::{self, AgentProblem, AgentProblemKind, AgentState, AgentSummary, BridgeHost, BridgeInfo, AgentRequest, QuotaInfo, QuotaPush, UndoMode};
 use crate::rt::{self, Cancel, TimerId};
 use state::*;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -500,7 +500,7 @@ impl Hub {
     /// Standalone use (tests / single agent): own client registry + 'ready'. With a Router, use attach_client.
     pub fn add_client(&self, c: &ClientRef) {
         self.clients.add(c);
-        c.send(ready_msg(&self.info(), self.pending_msgs()));
+        c.send(ready_msg(&self.info(), self.pending_items()));
     }
 
     pub fn attach_client(&self, c: &ClientRef) { self.clients.add(c); }
@@ -551,13 +551,26 @@ impl Hub {
         BridgeInfo { bridge: self.bridge_host(), agents: vec![self.agent_summary()], running: self.running_ids(), team: None, desk: false }
     }
 
-    /// The phone's form of a waiting permission / elicitation request.
-    pub fn pending_msg(&self, p: &Pending) -> Value {
-        obj! { "op" => "request", "agentId" => self.id.as_str(), "key" => p.key.as_str(), "method" => p.method.as_str(), "sessionId" => p.session_id.as_str(),
-            "subagent" => p.subagent.clone(), "params" => p.params.clone(), "createdAt" => p.created_at }
+    /// The apps' form of a waiting permission / elicitation request (`ready`'s and `bridge/attach`'s `pending`): a
+    /// `AgentRequest` with the agent's `params` beside it.
+    pub fn pending_item(&self, p: &Pending) -> Value {
+        let req = AgentRequest {
+            agent_id: self.id.clone(), key: p.key.clone(), method: p.method, session_id: p.session_id.clone(),
+            subagent: p.subagent.clone(), created_at: p.created_at,
+        };
+        let mut v = protocol::to_value(&req);
+        v.set("params", p.params.clone());
+        v
     }
 
-    pub fn pending_msgs(&self) -> Vec<Value> { let st = self.lock(); st.pending.values().map(|p| self.pending_msg(p)).collect() }
+    /// The `request` push.
+    pub fn pending_msg(&self, p: &Pending) -> Value {
+        let mut m = obj! { "op" => "request" };
+        if let Value::Object(item) = self.pending_item(p) { m.obj_mut().extend(&item); }
+        m
+    }
+
+    pub fn pending_items(&self) -> Vec<Value> { let st = self.lock(); st.pending.values().map(|p| self.pending_item(p)).collect() }
     /// None: no longer waiting; Some(noticed_at)
     pub fn pending_noticed(&self, key: &str) -> Option<Option<u64>> { self.lock().pending.get(key).map(|p| p.noticed_at) }
 
@@ -602,7 +615,8 @@ pub fn problem_text(p: &AgentProblem) -> String {
     match p.detail.as_ref().or(install.as_ref()) { Some(d) => format!("{}: {}", what, d), None => what }
 }
 
-/// The `ready` push: the bridge's info plus the requests still waiting (`request` pushes, read by hand on the apps).
+/// The `ready` push: the bridge's info plus the requests still waiting (`pending`: `AgentRequest`s, each with its
+/// loose ACP `params`, as `Hub::pending_item` makes them).
 pub fn ready_msg(info: &BridgeInfo, pending: Vec<Value>) -> Value {
     let mut m = protocol::push("ready", info);
     m.set("pending", Value::Array(pending));

@@ -27,11 +27,14 @@ extension AppModel {
         if wasIdle { notifier.askPermission() }
         Task {
             do {
-                var params: [String: JSON] = ["sessionId": .string(s.sessionId), "prompt": .array(blocks), "agent": .string(s.agent)]
-                if steer { params["steer"] = .bool(true) }
-                let r = try await link.call("session/prompt", .object(params), timeout: nil)
-                // the bridge was mid-turn after all and queued it: the queue row shows it, not a bubble
-                if r["queued"]?.bool == true { withAnimation(Motion.layout) { dropEcho(s, echoID) } }
+                let params = try JSON(encoding: PromptParams(sessionId: s.sessionId, steer: steer ? true : nil, agent: s.agent))
+                let r = try await link.call("session/prompt", params.with("prompt", .array(blocks)), timeout: nil)
+                // the bridge was mid-turn after all and queued it: the queue row shows it, not a bubble (a turn that ran
+                // answers with the agent's own result instead, which has no outcome)
+                if r["outcome"] != nil {
+                    let handled = try r.decoded(as: PromptHandling.self, what: "session/prompt result")
+                    if handled.outcome == .queued || handled.outcome == .queuedToSteer { withAnimation(Motion.layout) { dropEcho(s, echoID) } }
+                }
             } catch let e as BridgeError where e.code == -1 {
                 // connection dropped; the turn keeps running on the Mac and we resync on reconnect
                 // (the pending echo stays until the resync's echo replaces it, or attach finds the session idle)
@@ -156,7 +159,7 @@ extension AppModel {
         notifier.askPermission()
         Task {
             do {
-                _ = try await link.call("bridge/continue", ["sessionId": .string(s.sessionId), "agent": .string(s.agent)], timeout: nil)
+                _ = try await link.call("bridge/continue", JSON(encoding: ContinueParams(sessionId: s.sessionId, agent: s.agent)), timeout: nil)
             } catch let e as BridgeError where e.code == -1 {
                 // connection dropped; resync on reconnect
             } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {
@@ -196,7 +199,8 @@ extension AppModel {
         if wasIdle { notifier.askPermission() }
         Task {
             do {
-                _ = try await link.call("session/prompt", ["sessionId": .string(s.sessionId), "prompt": .array([]), "steer": .bool(true), "agent": .string(s.agent)], timeout: nil)
+                let params = try JSON(encoding: PromptParams(sessionId: s.sessionId, steer: true, agent: s.agent))
+                _ = try await link.call("session/prompt", params.with("prompt", .array([])), timeout: nil)
             } catch let e as BridgeError where e.code == -1 {
                 // connection dropped; the bridge still sends it and we resync on reconnect
             } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {
@@ -221,8 +225,7 @@ extension AppModel {
         s.queued.removeAll { $0.id == q.id }
         Task {
             do {
-                let r = try await link.call("bridge/unqueue", ["sessionId": .string(s.sessionId), "id": .string(q.id), "agent": .string(s.agent)])
-                let blocks = r["prompt"]?.array ?? []
+                let blocks = try await unqueuePrompt(s, q)
                 // attached files are already on the host: they come back as "[@name](file://…)" links (what Claude Code itself sends)
                 let links = blocks.compactMap(AppModel.linkText)
                 let text = (blocks.filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string } + links).joined(separator: "\n")
@@ -251,8 +254,7 @@ extension AppModel {
         s.removedQueued = removed
         s.removedPrompt = Task<[JSON]?, Never> {
             do {
-                let r = try await link.call("bridge/unqueue", ["sessionId": .string(s.sessionId), "id": .string(q.id), "agent": .string(s.agent)])
-                return r["prompt"]?.array
+                return try await unqueuePrompt(s, q)
             } catch let e as BridgeError where e.code == BridgeError.alreadySent {
                 // it went out with the turn that just ended: nothing to put back
             } catch {
@@ -281,8 +283,9 @@ extension AppModel {
                 return
             }
             do {
-                _ = try await link.call("bridge/requeue", ["sessionId": .string(s.sessionId), "id": .string(q.id), "prompt": .array(blocks),
-                                                          "index": JSON(removed.index), "agent": .string(s.agent)])
+                let params = try JSON(encoding: RequeueParams(sessionId: s.sessionId, id: q.id, index: removed.index, agent: s.agent))
+                let r = try await link.call("bridge/requeue", params.with("prompt", .array(blocks)))
+                _ = try r.decoded(as: RequeueResult.self, what: "bridge/requeue result")
             } catch {
                 s.queued.removeAll { $0.id == q.id }
                 s.composerError = error.localizedDescription
@@ -292,7 +295,14 @@ extension AppModel {
     }
 
     func cancel(_ s: ChatStore) {
-        Task { _ = try? await link.call("session/cancel", ["sessionId": .string(s.sessionId), "agent": .string(s.agent)]) }
+        Task { _ = try? await link.call("session/cancel", JSON(encoding: CancelParams(sessionId: s.sessionId, agent: s.agent))) }
+    }
+
+    /// `bridge/unqueue`: the queued message's prompt blocks, loose ACP JSON beside the typed `UnqueueResult`.
+    private func unqueuePrompt(_ s: ChatStore, _ q: QueuedMessage) async throws -> [JSON] {
+        let r = try await link.call("bridge/unqueue", JSON(encoding: UnqueueParams(sessionId: s.sessionId, id: q.id, agent: s.agent)))
+        _ = try r.without(["prompt"]).decoded(as: UnqueueResult.self, what: "bridge/unqueue result")
+        return r["prompt"]?.array ?? []
     }
 
     func setConfig(_ s: ChatStore, option: ConfigOption, value: JSON) {

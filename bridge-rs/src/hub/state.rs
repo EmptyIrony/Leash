@@ -54,8 +54,8 @@ pub struct QueueItem {
 }
 
 impl QueueItem {
-    pub fn summary(&self) -> Value {
-        obj! { "id" => self.id.as_str(), "text" => self.text.as_str(), "imageCount" => self.image_count, "fileCount" => self.file_count, "clientId" => self.client_id.clone(), "at" => self.at }
+    pub fn summary(&self) -> crate::protocol::QueuedPrompt {
+        crate::protocol::QueuedPrompt { id: self.id.clone(), text: self.text.clone(), image_count: self.image_count as u64, file_count: self.file_count as u64, at: self.at }
     }
 }
 
@@ -145,7 +145,7 @@ impl Session {
         c.subs.lock().unwrap().insert(self.session_id.clone());
     }
     pub fn unsubscribe(&mut self, c: &ClientRef) { self.subscribers.retain(|x| !Arc::ptr_eq(x, c)); }
-    pub fn queue_summary(&self) -> Value { Value::Array(self.queue.iter().map(QueueItem::summary).collect()) }
+    pub fn queue_summary(&self) -> Vec<crate::protocol::QueuedPrompt> { self.queue.iter().map(QueueItem::summary).collect() }
     pub fn view(&self) -> SessionView {
         SessionView {
             session_id: self.session_id.clone(), cwd: self.cwd.clone(), running: self.running, last_stop_reason: self.last_stop_reason.clone(),
@@ -221,10 +221,10 @@ pub enum SynthManageAction {
 pub struct Pending {
     pub key: String,
     pub rpc_id: Value,
-    pub method: String,
+    pub method: crate::protocol::RequestMethod,
     pub params: Value,
     pub session_id: String,
-    pub subagent: Value,
+    pub subagent: Option<crate::protocol::RequestSubagent>,
     pub created_at: u64,
     pub noticed_at: Option<u64>,
 }

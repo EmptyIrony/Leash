@@ -1,14 +1,20 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.AttachParams
+import dev.leash.personal.core.protocol.AttachResult
+import dev.leash.personal.core.protocol.HistoryParams
+import dev.leash.personal.core.protocol.HistoryResult
 import dev.leash.personal.core.protocol.ProtocolError
 import dev.leash.personal.core.protocol.SessionList
 import dev.leash.personal.core.protocol.SessionRead
 import dev.leash.personal.core.protocol.decodeProtocol
+import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 internal suspend fun AppModel.refreshSessionsImpl() {
     if (!s.agentReady) return
@@ -135,48 +141,46 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
     val wasRunning = st.running
     val prevEpoch = st.epoch
     try {
-        val params = linkedMapOf<String, Any?>("sessionId" to st.sessionId, "sinceSeq" to st.lastSeq, "agent" to st.agent, "paged" to true)
-        st.epoch?.let { params["epoch"] = it }
-        st.cwd?.let { params["cwd"] = it }
-        val r = link.call("bridge/attach", j(params), 120_000)
+        val params = AttachParams(sessionId = st.sessionId, sinceSeq = st.lastSeq.toLong(), epoch = st.epoch, cwd = st.cwd, paged = true, agent = st.agent)
+        val r = link.call("bridge/attach", params.toProtocolJson(), 120_000)
+        // the typed rest; the events and the agent's config stay the JSON they came as (never visited by the decoder)
+        val a = decodeProtocol<AttachResult>(r, "bridge/attach result") ?: throw ProtocolError("bridge/attach result", IllegalArgumentException("no result"))
         val events = r["events"].array ?: emptyList()
-        val isReset = r["reset"].bool == true
+        val isReset = a.reset
         if (isReset) {
             bufferedChunks.remove(st.sessionId)
             st.reset(events)
-            st.hasMoreHistory = r["hasMore"].bool ?: false
-            st.oldestHistoryCursor = r["oldestCursor"].long
+            st.hasMoreHistory = a.hasMore ?: false
+            st.oldestHistoryCursor = a.oldestCursor
             st.loadingMoreHistory = false
         } else {
             for (e in events) st.ingest(e["seq"].int ?: 0, e["update"] ?: JsonNull)
         }
-        st.epoch = r["epoch"].string
-        val reportedSeq = r["lastSeq"].int
-        if (reportedSeq != null) {
-            st.lastSeq = if (isReset) reportedSeq else maxOf(st.lastSeq, reportedSeq)
-        }
+        st.epoch = a.epoch
+        val reportedSeq = a.lastSeq.toInt()
+        st.lastSeq = if (isReset) reportedSeq else maxOf(st.lastSeq, reportedSeq)
         if (st.bufferedUpdates.isNotEmpty()) {
             val buffered = st.bufferedUpdates.toList()
             st.bufferedUpdates.clear()
             st.ingestBatch(buffered, live = true)
         }
-        st.cwd = r["cwd"].string ?: st.cwd
-        r["title"].string?.let { st.title = it }
-        st.running = r["running"].bool ?: false
+        st.cwd = a.cwd ?: st.cwd
+        a.title?.let { st.title = it }
+        st.running = a.running
         if (!st.running) {
-            val reason = r["lastStopReason"].string
+            val reason = a.lastStopReason
             if (reason != null) st.lastStopReason = reason
             else if (wasRunning && prevEpoch != null && prevEpoch != st.epoch) st.lastStopReason = "agent_exited"
         }
-        r["turnStartedAt"].long?.let { st.turnStartedAtMs = it }
-        st.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(r["bytesPerToken"])
-        val busy = st.running || (r["subagents"].int ?: 0) > 0
+        a.turnStartedAt?.let { st.turnStartedAtMs = it }
+        st.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(JsonPrimitive(a.bytesPerToken))
+        val busy = st.running || a.subagents > 0
         set { copy(running = if (busy) running + st.sessionId else running - st.sessionId) }
         st.setConfigOptions(r["configOptions"])
         st.setModes(r["modes"])
         st.setCommands(r["availableCommands"])
-        st.autoApprove = r["autoApprove"].bool ?: false
-        st.queued = QueuedMessage.list(r["queue"])
+        st.autoApprove = a.autoApprove
+        st.queued = a.queue.map(QueuedMessage::of)
         for (p in r["pending"].array ?: emptyList()) addPending(p, notify = false)
         st.attached = true
         st.lockedBy = null
@@ -210,23 +214,24 @@ internal suspend fun AppModel.loadMoreHistoryImpl(st: ChatStore): Boolean {
     val epochAtStart = st.epoch
     st.loadingMoreHistory = true
     return try {
-        val params = linkedMapOf<String, Any?>(
-            "sessionId" to st.sessionId,
-            "agent" to st.agent,
-            "before" to cursor,
-        )
-        epochAtStart?.let { params["epoch"] = it }
-        val r = link.call("bridge/history", j(params), 60_000)
+        val params = HistoryParams(sessionId = st.sessionId, before = cursor, epoch = epochAtStart, agent = st.agent)
+        val r = link.call("bridge/history", params.toProtocolJson(), 60_000)
         if (st.epoch != epochAtStart) return false
+        val page = decodeProtocol<HistoryResult>(r, "bridge/history result") ?: throw ProtocolError("bridge/history result", IllegalArgumentException("no result"))
         val events = r["events"].array ?: emptyList()
         val added = st.prependHistory(events)
-        st.hasMoreHistory = r["hasMore"].bool ?: false
-        st.oldestHistoryCursor = r["oldestCursor"].long
+        st.hasMoreHistory = page.hasMore
+        st.oldestHistoryCursor = page.oldestCursor
         added > 0
     } catch (e: CancellationException) {
         throw e
     } catch (e: BridgeError) {
         if (e.code == -32024 && st.epoch == epochAtStart) attach(st)
+        false
+    } catch (e: ProtocolError) {
+        // the bridge and the app are out of step: asking again would fail the same way
+        set { copy(sessionsError = e.toProblem()) }
+        st.hasMoreHistory = false
         false
     } catch (_: Exception) {
         false

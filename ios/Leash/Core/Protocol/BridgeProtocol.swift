@@ -259,6 +259,51 @@ struct AgentPush: Codable, Hashable, Sendable {
     }
 }
 
+/// What an agent asks the user.
+enum RequestMethod: String, Codable, Hashable, Sendable {
+    /// May it run a tool (ACP `session/request_permission`).
+    case permission = "session/request_permission"
+    /// A question or a form (MCP-style `elicitation/create`).
+    case elicitation = "elicitation/create"
+}
+
+/// The subagent a request came from (it is filed under the conversation that started it).
+struct RequestSubagent: Codable, Hashable, Sendable {
+    let sessionId: String
+    let title: String?
+    /// The kind of subagent (Claude Code's agent type).
+    let description: String?
+
+    init(sessionId: String, title: String?, description: String?) {
+        self.sessionId = sessionId
+        self.title = title
+        self.description = description
+    }
+}
+
+/// A request waiting for the user: the `request` push, and each of `ready`'s and `bridge/attach`'s `pending`. Its
+/// `params` (the agent's, with the bridge's tool notes on a permission's `toolCall`) are loose JSON beside these.
+/// Answer it with `{op: "reply", key, result}`.
+struct AgentRequest: Codable, Hashable, Sendable {
+    let agentId: String
+    /// The bridge's id for it (`claude:r3`: its agent first).
+    let key: String
+    let method: RequestMethod
+    let sessionId: String
+    let subagent: RequestSubagent?
+    /// When the agent asked (bridge ms).
+    let createdAt: Double
+
+    init(agentId: String, key: String, method: RequestMethod, sessionId: String, subagent: RequestSubagent?, createdAt: Double) {
+        self.agentId = agentId
+        self.key = key
+        self.method = method
+        self.sessionId = sessionId
+        self.subagent = subagent
+        self.createdAt = createdAt
+    }
+}
+
 /// The `agent_update` push.
 struct AgentUpdatePush: Codable, Hashable, Sendable {
     let agentId: String
@@ -288,6 +333,103 @@ struct AgentsResult: Codable, Hashable, Sendable {
 
     init(agents: [AgentSummary]) {
         self.agents = agents
+    }
+}
+
+/// `bridge/attach` params (and `session/load`, which attaches from the start). With the app's `epoch` and `sinceSeq`
+/// the bridge sends only what came after, when it still has all of it.
+struct AttachParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    /// The last `seq` the app has (0: none).
+    let sinceSeq: Int?
+    let epoch: String?
+    /// Where to load it when the bridge does not know yet.
+    let cwd: String?
+    /// A fresh snapshot is cut to its newest `pageBytes` (default 512 KB); older pages come from `bridge/history`.
+    let paged: Bool?
+    let pageBytes: Int?
+    let agent: String?
+
+    init(sessionId: String, sinceSeq: Int?, epoch: String?, cwd: String?, paged: Bool?, pageBytes: Int?, agent: String?) {
+        self.sessionId = sessionId
+        self.sinceSeq = sinceSeq
+        self.epoch = epoch
+        self.cwd = cwd
+        self.paged = paged
+        self.pageBytes = pageBytes
+        self.agent = agent
+    }
+}
+
+/// One message waiting in a conversation's queue for the turn to end.
+struct QueuedPrompt: Codable, Hashable, Sendable {
+    let id: String
+    /// Its text blocks, joined.
+    let text: String
+    let imageCount: Int
+    let fileCount: Int
+    /// When it was queued (bridge ms).
+    let at: Double
+
+    init(id: String, text: String, imageCount: Int, fileCount: Int, at: Double) {
+        self.id = id
+        self.text = text
+        self.imageCount = imageCount
+        self.fileCount = fileCount
+        self.at = at
+    }
+}
+
+/// The `bridge/attach` result. Beside these fields it carries, as loose ACP JSON: `events` (`[{seq, update}]`, the
+/// snapshot or the catch-up), `configOptions`, `modes`, `availableCommands` (each may be null), `pending` (the
+/// conversation's waiting requests, each an [`AgentRequest`] with its `params`) and `_dbg` (the bridge's timings).
+struct AttachResult: Codable, Hashable, Sendable {
+    let sessionId: String
+    let cwd: String?
+    let epoch: String
+    let lastSeq: Int
+    /// `events` start the transcript over (a snapshot); otherwise they follow what the app has (a catch-up).
+    let reset: Bool
+    /// A prompt is in flight.
+    let running: Bool
+    /// Subagents it started still working.
+    let subagents: Int
+    /// How its last turn ended (an ACP stop reason, `agent_exited` or `error`); absent while it runs.
+    let lastStopReason: String?
+    /// When the turn in flight started (bridge ms).
+    let turnStartedAt: Double?
+    /// For the live tokens-per-second estimate from streamed bytes.
+    let bytesPerToken: Double
+    let title: String?
+    /// Turbo: permission requests are approved by the bridge.
+    let autoApprove: Bool
+    /// The agent can operate the phone in it (Phone Use).
+    let phoneUse: Bool
+    /// The bridge extensions it was given.
+    let extensions: [String]
+    let queue: [QueuedPrompt]
+    /// A paged snapshot: older pages wait for `bridge/history` with `before: oldestCursor`.
+    let hasMore: Bool?
+    let oldestCursor: Int?
+
+    init(sessionId: String, cwd: String?, epoch: String, lastSeq: Int, reset: Bool, running: Bool, subagents: Int, lastStopReason: String?, turnStartedAt: Double?, bytesPerToken: Double, title: String?, autoApprove: Bool, phoneUse: Bool, extensions: [String], queue: [QueuedPrompt], hasMore: Bool?, oldestCursor: Int?) {
+        self.sessionId = sessionId
+        self.cwd = cwd
+        self.epoch = epoch
+        self.lastSeq = lastSeq
+        self.reset = reset
+        self.running = running
+        self.subagents = subagents
+        self.lastStopReason = lastStopReason
+        self.turnStartedAt = turnStartedAt
+        self.bytesPerToken = bytesPerToken
+        self.title = title
+        self.autoApprove = autoApprove
+        self.phoneUse = phoneUse
+        self.extensions = extensions
+        self.queue = queue
+        self.hasMore = hasMore
+        self.oldestCursor = oldestCursor
     }
 }
 
@@ -722,6 +864,28 @@ struct BridgeInfo: Codable, Hashable, Sendable {
     }
 }
 
+/// `session/cancel` params: Stop. The queue stays for the user to send, edit or drop. The result is an `OkResult`.
+struct CancelParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let agent: String?
+
+    init(sessionId: String, agent: String?) {
+        self.sessionId = sessionId
+        self.agent = agent
+    }
+}
+
+/// `bridge/continue` params: go on with an interrupted turn (no new message on screen).
+struct ContinueParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let agent: String?
+
+    init(sessionId: String, agent: String?) {
+        self.sessionId = sessionId
+        self.agent = agent
+    }
+}
+
 /// The `desk` push: whether a Mac with someone at it is connected (`ready`'s `desk`) changed.
 struct DeskPush: Codable, Hashable, Sendable {
     let attended: Bool
@@ -739,6 +903,59 @@ struct DetachParams: Codable, Hashable, Sendable {
     init(sessionId: String, agent: String?) {
         self.sessionId = sessionId
         self.agent = agent
+    }
+}
+
+/// What was wrong with a frame the bridge could not take.
+enum FrameProblem: String, Codable, Hashable, Sendable {
+    /// Not JSON.
+    case invalidJson
+    /// An `op` the bridge does not know (`unknownOp`).
+    case unknownOp
+}
+
+/// The `error` push: a frame from the app the bridge could not take (a call's own errors come in its `result`).
+struct ErrorPush: Codable, Hashable, Sendable {
+    let problem: FrameProblem
+    /// `unknownOp`: the op the frame named (absent when it named none).
+    let unknownOp: String?
+
+    init(problem: FrameProblem, unknownOp: String?) {
+        self.problem = problem
+        self.unknownOp = unknownOp
+    }
+}
+
+/// `bridge/history` params: the page before `before` (the last `oldestCursor`), at most `maxBytes` of it.
+struct HistoryParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let before: Int
+    let maxBytes: Int?
+    /// The epoch the app paged in; another one fails with -32024 (attach again).
+    let epoch: String?
+    let agent: String?
+
+    init(sessionId: String, before: Int, maxBytes: Int?, epoch: String?, agent: String?) {
+        self.sessionId = sessionId
+        self.before = before
+        self.maxBytes = maxBytes
+        self.epoch = epoch
+        self.agent = agent
+    }
+}
+
+/// The `bridge/history` result; its `events` (`[{seq, update}]`, oldest first) are loose ACP JSON beside these.
+struct HistoryResult: Codable, Hashable, Sendable {
+    let sessionId: String
+    let epoch: String
+    let hasMore: Bool
+    let oldestCursor: Int?
+
+    init(sessionId: String, epoch: String, hasMore: Bool, oldestCursor: Int?) {
+        self.sessionId = sessionId
+        self.epoch = epoch
+        self.hasMore = hasMore
+        self.oldestCursor = oldestCursor
     }
 }
 
@@ -785,6 +1002,58 @@ struct OrchestratorResult: Codable, Hashable, Sendable {
 
     init(orchestrator: Bool) {
         self.orchestrator = orchestrator
+    }
+}
+
+/// What the bridge did with a message it did not run as a turn of its own.
+enum PromptOutcome: String, Codable, Hashable, Sendable {
+    /// It waits in the queue for the turn to end (`id`: its queue id).
+    case queued
+    /// It waits in the queue and goes in as a steer once the requests the turn waits on are answered.
+    case queuedToSteer
+    /// It went into the running turn after the current step.
+    case steered
+    /// `bridge/continue`: a turn is running already.
+    case alreadyRunning
+}
+
+/// The `session/prompt` and `bridge/continue` result when the bridge did not run a turn for it. One that ran answers
+/// when the turn ends, with the agent's ACP `PromptResponse` (`stopReason`, `usage`), loose JSON.
+struct PromptHandling: Codable, Hashable, Sendable {
+    let outcome: PromptOutcome
+    /// `queued`, `queuedToSteer`: the queued message's id (absent when only earlier queued ones go in).
+    let id: String?
+
+    init(outcome: PromptOutcome, id: String?) {
+        self.outcome = outcome
+        self.id = id
+    }
+}
+
+/// `session/prompt` params. Beside these, `prompt` (ACP content blocks, loose JSON): empty with `steer` sends what is
+/// queued. Idle, it starts a turn; mid-turn it waits in the queue, or with `steer` goes in after the current step.
+struct PromptParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let steer: Bool?
+    let agent: String?
+
+    init(sessionId: String, steer: Bool?, agent: String?) {
+        self.sessionId = sessionId
+        self.steer = steer
+        self.agent = agent
+    }
+}
+
+/// The `queue` push: a conversation's queue changed.
+struct QueuePush: Codable, Hashable, Sendable {
+    let agentId: String
+    let sessionId: String
+    let items: [QueuedPrompt]
+
+    init(agentId: String, sessionId: String, items: [QueuedPrompt]) {
+        self.agentId = agentId
+        self.sessionId = sessionId
+        self.items = items
     }
 }
 
@@ -887,6 +1156,56 @@ struct ReadParams: Codable, Hashable, Sendable {
     init(sessionId: String, unread: Bool?) {
         self.sessionId = sessionId
         self.unread = unread
+    }
+}
+
+/// `bridge/requeue` params, the undo of a dropped queued message: its `prompt` (loose JSON, as `bridge/unqueue`
+/// returned it) goes back in at `index` (clamped; the end when absent), under its old `id` while no other has it.
+struct RequeueParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let id: String?
+    let index: Int?
+    let agent: String?
+
+    init(sessionId: String, id: String?, index: Int?, agent: String?) {
+        self.sessionId = sessionId
+        self.id = id
+        self.index = index
+        self.agent = agent
+    }
+}
+
+/// The `bridge/requeue` result: where it went.
+struct RequeueResult: Codable, Hashable, Sendable {
+    let id: String
+    let index: Int
+
+    init(id: String, index: Int) {
+        self.id = id
+        self.index = index
+    }
+}
+
+/// Why a request stopped waiting.
+enum ResolveReason: String, Codable, Hashable, Sendable {
+    /// A device answered it (`result`: the answer).
+    case answered
+    /// The turn was stopped (`result`: the cancel outcome the agent got).
+    case cancelled
+    /// The agent exited.
+    case agentExited
+}
+
+/// The `resolved` push: a request is no longer waiting. `result` (when there is one) is loose JSON beside these.
+struct ResolvedPush: Codable, Hashable, Sendable {
+    let key: String
+    let sessionId: String
+    let reason: ResolveReason
+
+    init(key: String, sessionId: String, reason: ResolveReason) {
+        self.key = key
+        self.sessionId = sessionId
+        self.reason = reason
     }
 }
 
@@ -1262,6 +1581,75 @@ struct TeamThreadResult: Codable, Hashable, Sendable {
 
     init(thread: BoardThread) {
         self.thread = thread
+    }
+}
+
+/// The `turn` push: a conversation's turn started or ended (or its subagents finished).
+struct TurnPush: Codable, Hashable, Sendable {
+    let agentId: String
+    let sessionId: String
+    /// A prompt is in flight.
+    let running: Bool
+    /// Subagents it started still working: the turn is not over while there are any.
+    let subagents: Int
+    /// How it ended (as `AttachResult.lastStopReason`); absent while it is busy.
+    let stopReason: String?
+    /// While busy: when it started (bridge ms).
+    let startedAt: Double?
+    /// Once over: when it ended (bridge ms, the clock of the read marks).
+    let turnEndedAt: Double?
+    /// For the live tokens-per-second estimate (the model may change between turns).
+    let bytesPerToken: Double
+
+    init(agentId: String, sessionId: String, running: Bool, subagents: Int, stopReason: String?, startedAt: Double?, turnEndedAt: Double?, bytesPerToken: Double) {
+        self.agentId = agentId
+        self.sessionId = sessionId
+        self.running = running
+        self.subagents = subagents
+        self.stopReason = stopReason
+        self.startedAt = startedAt
+        self.turnEndedAt = turnEndedAt
+        self.bytesPerToken = bytesPerToken
+    }
+}
+
+/// `bridge/unqueue` params: take a queued message back (-32024 when it went out already).
+struct UnqueueParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let id: String
+    let agent: String?
+
+    init(sessionId: String, id: String, agent: String?) {
+        self.sessionId = sessionId
+        self.id = id
+        self.agent = agent
+    }
+}
+
+/// The `bridge/unqueue` result; the message's `prompt` (its ACP content blocks) is loose JSON beside it.
+struct UnqueueResult: Codable, Hashable, Sendable {
+    let id: String
+
+    init(id: String) {
+        self.id = id
+    }
+}
+
+/// The `update` push: one event of a conversation's log, to the apps attached to it. Its `update` is the agent's ACP
+/// `session/update` content (with the bridge's `_meta.leash`), loose JSON beside these fields. This is the streaming hot
+/// path: the bridge builds it with [`UpdatePush::frame`], and the apps read these four keys without decoding `update`.
+struct UpdatePush: Codable, Hashable, Sendable {
+    let agentId: String
+    let sessionId: String
+    /// The log's identity: another one means the bridge started it over (attach again).
+    let epoch: String
+    let seq: Int
+
+    init(agentId: String, sessionId: String, epoch: String, seq: Int) {
+        self.agentId = agentId
+        self.sessionId = sessionId
+        self.epoch = epoch
+        self.seq = seq
     }
 }
 

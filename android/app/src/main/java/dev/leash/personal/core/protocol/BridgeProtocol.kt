@@ -222,6 +222,41 @@ data class AgentPush (
     val agent: AgentSummary
 )
 
+/// What an agent asks the user.
+@Serializable
+enum class RequestMethod(val string: String) {
+    /// May it run a tool (ACP `session/request_permission`).
+    @SerialName("session/request_permission")
+    Permission("session/request_permission"),
+    /// A question or a form (MCP-style `elicitation/create`).
+    @SerialName("elicitation/create")
+    Elicitation("elicitation/create"),
+}
+
+/// The subagent a request came from (it is filed under the conversation that started it).
+@Serializable
+data class RequestSubagent (
+    val sessionId: String,
+    val title: String? = null,
+    /// The kind of subagent (Claude Code's agent type).
+    val description: String? = null
+)
+
+/// A request waiting for the user: the `request` push, and each of `ready`'s and `bridge/attach`'s `pending`. Its
+/// `params` (the agent's, with the bridge's tool notes on a permission's `toolCall`) are loose JSON beside these.
+/// Answer it with `{op: "reply", key, result}`.
+@Serializable
+data class AgentRequest (
+    val agentId: String,
+    /// The bridge's id for it (`claude:r3`: its agent first).
+    val key: String,
+    val method: RequestMethod,
+    val sessionId: String,
+    val subagent: RequestSubagent? = null,
+    /// When the agent asked (bridge ms).
+    val createdAt: Long
+)
+
 /// The `agent_update` push.
 @Serializable
 data class AgentUpdatePush (
@@ -241,6 +276,68 @@ data class AgentUpdateResult (
 @Serializable
 data class AgentsResult (
     val agents: List<AgentSummary>
+)
+
+/// `bridge/attach` params (and `session/load`, which attaches from the start). With the app's `epoch` and `sinceSeq`
+/// the bridge sends only what came after, when it still has all of it.
+@Serializable
+data class AttachParams (
+    val sessionId: String,
+    /// The last `seq` the app has (0: none).
+    val sinceSeq: Long? = null,
+    val epoch: String? = null,
+    /// Where to load it when the bridge does not know yet.
+    val cwd: String? = null,
+    /// A fresh snapshot is cut to its newest `pageBytes` (default 512 KB); older pages come from `bridge/history`.
+    val paged: Boolean? = null,
+    val pageBytes: Long? = null,
+    val agent: String? = null
+)
+
+/// One message waiting in a conversation's queue for the turn to end.
+@Serializable
+data class QueuedPrompt (
+    val id: String,
+    /// Its text blocks, joined.
+    val text: String,
+    val imageCount: Long,
+    val fileCount: Long,
+    /// When it was queued (bridge ms).
+    val at: Long
+)
+
+/// The `bridge/attach` result. Beside these fields it carries, as loose ACP JSON: `events` (`[{seq, update}]`, the
+/// snapshot or the catch-up), `configOptions`, `modes`, `availableCommands` (each may be null), `pending` (the
+/// conversation's waiting requests, each an [`AgentRequest`] with its `params`) and `_dbg` (the bridge's timings).
+@Serializable
+data class AttachResult (
+    val sessionId: String,
+    val cwd: String? = null,
+    val epoch: String,
+    val lastSeq: Long,
+    /// `events` start the transcript over (a snapshot); otherwise they follow what the app has (a catch-up).
+    val reset: Boolean,
+    /// A prompt is in flight.
+    val running: Boolean,
+    /// Subagents it started still working.
+    val subagents: Long,
+    /// How its last turn ended (an ACP stop reason, `agent_exited` or `error`); absent while it runs.
+    val lastStopReason: String? = null,
+    /// When the turn in flight started (bridge ms).
+    val turnStartedAt: Long? = null,
+    /// For the live tokens-per-second estimate from streamed bytes.
+    val bytesPerToken: Double,
+    val title: String? = null,
+    /// Turbo: permission requests are approved by the bridge.
+    val autoApprove: Boolean,
+    /// The agent can operate the phone in it (Phone Use).
+    val phoneUse: Boolean,
+    /// The bridge extensions it was given.
+    val extensions: List<String>,
+    val queue: List<QueuedPrompt>,
+    /// A paged snapshot: older pages wait for `bridge/history` with `before: oldestCursor`.
+    val hasMore: Boolean? = null,
+    val oldestCursor: Long? = null
 )
 
 /// `bridge/setAutoApprove` params (Turbo for one conversation).
@@ -547,6 +644,20 @@ data class BridgeInfo (
     val desk: Boolean
 )
 
+/// `session/cancel` params: Stop. The queue stays for the user to send, edit or drop. The result is an `OkResult`.
+@Serializable
+data class CancelParams (
+    val sessionId: String,
+    val agent: String? = null
+)
+
+/// `bridge/continue` params: go on with an interrupted turn (no new message on screen).
+@Serializable
+data class ContinueParams (
+    val sessionId: String,
+    val agent: String? = null
+)
+
 /// The `desk` push: whether a Mac with someone at it is connected (`ready`'s `desk`) changed.
 @Serializable
 data class DeskPush (
@@ -558,6 +669,45 @@ data class DeskPush (
 data class DetachParams (
     val sessionId: String,
     val agent: String? = null
+)
+
+/// What was wrong with a frame the bridge could not take.
+@Serializable
+enum class FrameProblem(val string: String) {
+    /// Not JSON.
+    @SerialName("invalidJson")
+    InvalidJson("invalidJson"),
+    /// An `op` the bridge does not know (`unknownOp`).
+    @SerialName("unknownOp")
+    UnknownOp("unknownOp"),
+}
+
+/// The `error` push: a frame from the app the bridge could not take (a call's own errors come in its `result`).
+@Serializable
+data class ErrorPush (
+    val problem: FrameProblem,
+    /// `unknownOp`: the op the frame named (absent when it named none).
+    val unknownOp: String? = null
+)
+
+/// `bridge/history` params: the page before `before` (the last `oldestCursor`), at most `maxBytes` of it.
+@Serializable
+data class HistoryParams (
+    val sessionId: String,
+    val before: Long,
+    val maxBytes: Long? = null,
+    /// The epoch the app paged in; another one fails with -32024 (attach again).
+    val epoch: String? = null,
+    val agent: String? = null
+)
+
+/// The `bridge/history` result; its `events` (`[{seq, update}]`, oldest first) are loose ACP JSON beside these.
+@Serializable
+data class HistoryResult (
+    val sessionId: String,
+    val epoch: String,
+    val hasMore: Boolean,
+    val oldestCursor: Long? = null
 )
 
 /// `bridge/noticed` params: this device alerted the user itself, so Bark need not push it too. Either a request
@@ -588,6 +738,49 @@ data class OrchestratorParams (
 @Serializable
 data class OrchestratorResult (
     val orchestrator: Boolean
+)
+
+/// What the bridge did with a message it did not run as a turn of its own.
+@Serializable
+enum class PromptOutcome(val string: String) {
+    /// It waits in the queue for the turn to end (`id`: its queue id).
+    @SerialName("queued")
+    Queued("queued"),
+    /// It waits in the queue and goes in as a steer once the requests the turn waits on are answered.
+    @SerialName("queuedToSteer")
+    QueuedToSteer("queuedToSteer"),
+    /// It went into the running turn after the current step.
+    @SerialName("steered")
+    Steered("steered"),
+    /// `bridge/continue`: a turn is running already.
+    @SerialName("alreadyRunning")
+    AlreadyRunning("alreadyRunning"),
+}
+
+/// The `session/prompt` and `bridge/continue` result when the bridge did not run a turn for it. One that ran answers
+/// when the turn ends, with the agent's ACP `PromptResponse` (`stopReason`, `usage`), loose JSON.
+@Serializable
+data class PromptHandling (
+    val outcome: PromptOutcome,
+    /// `queued`, `queuedToSteer`: the queued message's id (absent when only earlier queued ones go in).
+    val id: String? = null
+)
+
+/// `session/prompt` params. Beside these, `prompt` (ACP content blocks, loose JSON): empty with `steer` sends what is
+/// queued. Idle, it starts a turn; mid-turn it waits in the queue, or with `steer` goes in after the current step.
+@Serializable
+data class PromptParams (
+    val sessionId: String,
+    val steer: Boolean? = null,
+    val agent: String? = null
+)
+
+/// The `queue` push: a conversation's queue changed.
+@Serializable
+data class QueuePush (
+    val agentId: String,
+    val sessionId: String,
+    val items: List<QueuedPrompt>
 )
 
 /// The `quota` push: an agent has a new reading.
@@ -655,6 +848,45 @@ data class QuotaWindowTelemetry (
 data class ReadParams (
     val sessionId: String,
     val unread: Boolean? = null
+)
+
+/// `bridge/requeue` params, the undo of a dropped queued message: its `prompt` (loose JSON, as `bridge/unqueue`
+/// returned it) goes back in at `index` (clamped; the end when absent), under its old `id` while no other has it.
+@Serializable
+data class RequeueParams (
+    val sessionId: String,
+    val id: String? = null,
+    val index: Long? = null,
+    val agent: String? = null
+)
+
+/// The `bridge/requeue` result: where it went.
+@Serializable
+data class RequeueResult (
+    val id: String,
+    val index: Long
+)
+
+/// Why a request stopped waiting.
+@Serializable
+enum class ResolveReason(val string: String) {
+    /// A device answered it (`result`: the answer).
+    @SerialName("answered")
+    Answered("answered"),
+    /// The turn was stopped (`result`: the cancel outcome the agent got).
+    @SerialName("cancelled")
+    Cancelled("cancelled"),
+    /// The agent exited.
+    @SerialName("agentExited")
+    AgentExited("agentExited"),
+}
+
+/// The `resolved` push: a request is no longer waiting. `result` (when there is one) is loose JSON beside these.
+@Serializable
+data class ResolvedPush (
+    val key: String,
+    val sessionId: String,
+    val reason: ResolveReason
 )
 
 /// The `session_created` push: a conversation started here (or branched off by undo).
@@ -893,6 +1125,51 @@ data class TeamThreadParams (
 @Serializable
 data class TeamThreadResult (
     val thread: BoardThread
+)
+
+/// The `turn` push: a conversation's turn started or ended (or its subagents finished).
+@Serializable
+data class TurnPush (
+    val agentId: String,
+    val sessionId: String,
+    /// A prompt is in flight.
+    val running: Boolean,
+    /// Subagents it started still working: the turn is not over while there are any.
+    val subagents: Long,
+    /// How it ended (as `AttachResult.lastStopReason`); absent while it is busy.
+    val stopReason: String? = null,
+    /// While busy: when it started (bridge ms).
+    val startedAt: Long? = null,
+    /// Once over: when it ended (bridge ms, the clock of the read marks).
+    val turnEndedAt: Long? = null,
+    /// For the live tokens-per-second estimate (the model may change between turns).
+    val bytesPerToken: Double
+)
+
+/// `bridge/unqueue` params: take a queued message back (-32024 when it went out already).
+@Serializable
+data class UnqueueParams (
+    val sessionId: String,
+    val id: String,
+    val agent: String? = null
+)
+
+/// The `bridge/unqueue` result; the message's `prompt` (its ACP content blocks) is loose JSON beside it.
+@Serializable
+data class UnqueueResult (
+    val id: String
+)
+
+/// The `update` push: one event of a conversation's log, to the apps attached to it. Its `update` is the agent's ACP
+/// `session/update` content (with the bridge's `_meta.leash`), loose JSON beside these fields. This is the streaming hot
+/// path: the bridge builds it with [`UpdatePush::frame`], and the apps read these four keys without decoding `update`.
+@Serializable
+data class UpdatePush (
+    val agentId: String,
+    val sessionId: String,
+    /// The log's identity: another one means the bridge started it over (attach again).
+    val epoch: String,
+    val seq: Long
 )
 
 @Serializable

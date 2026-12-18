@@ -301,12 +301,12 @@ struct QueuedMessage: Identifiable, Hashable {
     let text: String
     let imageCount: Int
     var fileCount: Int = 0
+}
 
-    static func list(_ j: JSON?) -> [QueuedMessage] {
-        (j?.array ?? []).compactMap { q in
-            guard let id = q["id"]?.string else { return nil }
-            return QueuedMessage(id: id, text: q["text"]?.string ?? "", imageCount: q["imageCount"]?.int ?? 0, fileCount: q["fileCount"]?.int ?? 0)
-        }
+extension QueuedMessage {
+    /// A queue item from the bridge (`queue` push, `bridge/attach`).
+    init(_ q: QueuedPrompt) {
+        self.init(id: q.id, text: q.text, imageCount: q.imageCount, fileCount: q.fileCount)
     }
 }
 

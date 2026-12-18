@@ -1,5 +1,6 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.QueuedPrompt
 import kotlinx.serialization.json.JsonElement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -435,8 +436,8 @@ class ChatStoreTest {
     }
 
     @Test fun queueAndConfigParsing() {
-        val q = QueuedMessage.list(parseJson("""[{"id":"agy:q1","text":"later","imageCount":1},{"text":"no id"}]"""))
-        assertEquals(listOf(QueuedMessage("agy:q1", "later", 1, 0)), q)
+        val q = QueuedMessage.of(QueuedPrompt(id = "agy:q1", text = "later", imageCount = 1, fileCount = 2, at = 1_000))
+        assertEquals(QueuedMessage("agy:q1", "later", 1, 2), q)
         assertNull(ConfigOption.parse(parseJson("{}")))
     }
 

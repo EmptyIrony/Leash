@@ -44,7 +44,7 @@ impl Hub {
         s.events.push_back(entry);
         if s.events.len() > max { trim(s, max); }
         if s.loading.is_some() { return; }
-        let msg = obj! { "op" => "update", "agentId" => id, "sessionId" => sid, "epoch" => s.epoch.as_str(), "seq" => seq, "update" => (*phone).clone() };
+        let msg = crate::protocol::UpdatePush { agent_id: id, session_id: sid.to_string(), epoch: s.epoch.clone(), seq }.frame((*phone).clone());
         for c in &s.subscribers { c.send(msg.clone()); }
     }
 

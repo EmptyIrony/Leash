@@ -54,13 +54,20 @@ extension AppModel {
                 for s in stores.values where (s.attached || s.pendingAttach) && isReady(s.agent) { Task { await attach(s) } }
             }
         case "update":
-            guard let sid = m["sessionId"]?.string, let store = stores[sid] else { return }
-            if let ep = m["epoch"]?.string, store.epoch != nil, ep != store.epoch {
+            // the streaming hot path: the envelope is read off the frame without Codable, the ACP content left as it is
+            let push: UpdatePush
+            do { push = try UpdatePush(frame: m) } catch {
+                sessionsError = error.localizedDescription
+                return
+            }
+            let sid = push.sessionId
+            guard let store = stores[sid] else { return }
+            if store.epoch != nil, push.epoch != store.epoch {
                 flushBufferedChunks(for: sid)
                 Task { await attach(store) }   // agent restarted; resync
                 return
             }
-            let seq = m["seq"]?.int ?? 0
+            let seq = push.seq
             let upd = m["update"] ?? .null
             if store.attaching {
                 // Hold live updates arriving while bridge/attach is in flight so catch-up events apply first.
@@ -79,39 +86,42 @@ extension AppModel {
         case "request":
             addPending(m, notify: true)
         case "resolved":
-            if let k = m["key"]?.string { pending.removeValue(forKey: k); notifier.remove(request: k) }
+            guard let push = decodeOrReport(m.without(["result"]), as: ResolvedPush.self, what: "resolved push") else { return }
+            pending.removeValue(forKey: push.key)
+            notifier.remove(request: push.key)
             refreshPendingCounts()
         case "turn":
-            guard let sid = m["sessionId"]?.string else { return }
+            guard let turn = decodeOrReport(m, as: TurnPush.self, what: "turn push") else { return }
+            let sid = turn.sessionId
             flushBufferedChunks(for: sid)
             // `running`: a prompt is in flight; with subagents still working the turn isn't over (the list, the
             // Live Activity and notifications wait for them), though the conversation takes a new message as usual
-            let isRunning = m["running"]?.bool == true
-            let isBusy = isRunning || (m["subagents"]?.int ?? 0) > 0
+            let isRunning = turn.running
+            let isBusy = isRunning || turn.subagents > 0
             let wasBusy = running.contains(sid)
             let began = turnStarts[sid] ?? stores[sid]?.turnStartedAt
             if isBusy { running.insert(sid) } else { running.remove(sid) }
             if wasBusy && !isBusy && !sceneActive {
-                turnEndedOffScreen(sid, agent: m["agentId"]?.string, stopReason: m["stopReason"]?.string, began: began)
+                turnEndedOffScreen(sid, agent: turn.agentId, stopReason: turn.stopReason, began: began)
             }
             syncKeepRunning()
-            let startedAt = m["startedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
+            let startedAt = turn.startedAt.map { Date(timeIntervalSince1970: $0 / 1000) }
             if isBusy { turnStarts[sid] = startedAt ?? turnStarts[sid] ?? Date() } else { turnStarts[sid] = nil }
             if let s = stores[sid] {
-                s.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(from: m["bytesPerToken"])
-                if let ms = m["startedAt"]?.double { s.turnStartedAt = Date(timeIntervalSince1970: ms / 1000) }
+                s.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(from: .number(turn.bytesPerToken))
+                if let startedAt { s.turnStartedAt = startedAt }
                 else if isRunning && !s.running { s.turnStartedAt = Date() }
                 if isRunning && !s.running { s.lastStopReason = nil }
                 s.running = isRunning
-                if !isRunning { s.lastStopReason = m["stopReason"]?.string }
+                if !isRunning { s.lastStopReason = turn.stopReason }
             }
             if let i = sessions.firstIndex(where: { $0.id == sid }) {
                 var row = sessions[i]
                 row.running = isBusy
                 // as session/list would say it: the unread dot appears without waiting for the next refresh
                 if wasBusy && !isBusy {
-                    row.turnEndedAt = m["turnEndedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
-                    row.lastStopReason = m["stopReason"]?.string
+                    row.turnEndedAt = turn.turnEndedAt.map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
+                    row.lastStopReason = turn.stopReason
                 }
                 if row != sessions[i] { withAnimation(Motion.layout) { sessions[i] = row } }
             }
@@ -135,7 +145,8 @@ extension AppModel {
             // a conversation joined or left a thread: the list marks it
             if AppModel.threadSessions(teamBoard) != before { Task { await refreshSessions() } }
         case "queue":
-            if let sid = m["sessionId"]?.string, let s = stores[sid] { s.queued = QueuedMessage.list(m["items"]) }
+            guard let push = decodeOrReport(m, as: QueuePush.self, what: "queue push") else { return }
+            if let s = stores[push.sessionId] { s.queued = push.items.map { QueuedMessage($0) } }
         case "shell":
             if let sid = m["sessionId"]?.string, let s = stores[sid] { s.shellRunning = m["running"]?.bool == true }
         case "session_flags":
@@ -211,13 +222,12 @@ extension AppModel {
         }
     }
 
+    /// A request push, or one of `ready`'s and `bridge/attach`'s `pending`: an `AgentRequest` with the agent's `params`
+    /// (loose ACP JSON) beside it.
     func addPending(_ p: JSON, notify: Bool) {
-        guard let key = p["key"]?.string, let method = p["method"]?.string else { return }
-        var req = PendingRequest(key: key, agentId: p["agentId"]?.string ?? String(key.split(separator: ":").first ?? "agy"), method: method, sessionId: p["sessionId"]?.string, params: p["params"] ?? .null)
-        req.createdAt = p["createdAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
-        if let sub = p["subagent"], let sid = sub["sessionId"]?.string {
-            req.subagent = SubagentRef(sessionId: sid, title: sub["title"]?.string, agentType: sub["description"]?.string)
-        }
+        guard let r = decodeOrReport(p.without(["params"]), as: AgentRequest.self, what: "request") else { return }
+        let req = PendingRequest(r, params: p["params"] ?? .null)
+        let key = req.key
         pending[key] = req
         refreshPendingCounts()
         if notify {

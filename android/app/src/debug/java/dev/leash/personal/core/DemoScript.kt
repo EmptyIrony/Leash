@@ -160,18 +160,18 @@ object DemoScript {
         val toolCall = noted(if (withDiff) jsonObj("toolCallId" to "t-edit-ask", "title" to "Edit Parser.kt", "kind" to "edit", "locations" to diffTool["locations"], "content" to diffTool["content"])
         else jsonObj("toolCallId" to "t-rm", "title" to "rm -rf build", "kind" to "execute", "rawInput" to jsonObj("command" to "rm -rf build")))
         val options = listOf(jsonObj("optionId" to "allow", "name" to "Allow", "kind" to "allow_once"), jsonObj("optionId" to "always", "name" to "Always allow", "kind" to "allow_always"), jsonObj("optionId" to "deny", "name" to "Deny", "kind" to "reject_once"))
-        val fields = linkedMapOf<String, Any?>("op" to "request", "agentId" to agent, "key" to key, "method" to "session/request_permission", "sessionId" to sessionId, "params" to jsonObj("toolCall" to toolCall, "options" to options))
+        val fields = linkedMapOf<String, Any?>("op" to "request", "agentId" to agent, "key" to key, "method" to "session/request_permission", "sessionId" to sessionId, "createdAt" to Clock.now(), "params" to jsonObj("toolCall" to toolCall, "options" to options))
         if (subagent) fields["subagent"] = jsonObj("sessionId" to "demo-child", "title" to "Count the source files", "description" to "Explore")
         return j(fields)
     }
 
-    fun questionRequest(key: String, sessionId: String, agent: String) = jsonObj("op" to "request", "agentId" to agent, "key" to key, "method" to "elicitation/create", "sessionId" to sessionId,
+    fun questionRequest(key: String, sessionId: String, agent: String) = jsonObj("op" to "request", "agentId" to agent, "key" to key, "method" to "elicitation/create", "sessionId" to sessionId, "createdAt" to Clock.now(),
         "params" to jsonObj("message" to "Which database should the migration target?",
             "requestedSchema" to jsonObj("type" to "object", "required" to listOf("question_0"), "properties" to jsonObj("question_0" to jsonObj("type" to "string", "title" to "Target database",
                 "oneOf" to listOf(jsonObj("const" to "postgres", "title" to "PostgreSQL", "description" to "Recommended"), jsonObj("const" to "sqlite", "title" to "SQLite")))))))
 
     /** A form with several questions: it opens the question sheet instead of fitting in the tray. */
-    fun formRequest(key: String, sessionId: String, agent: String) = jsonObj("op" to "request", "agentId" to agent, "key" to key, "method" to "elicitation/create", "sessionId" to sessionId,
+    fun formRequest(key: String, sessionId: String, agent: String) = jsonObj("op" to "request", "agentId" to agent, "key" to key, "method" to "elicitation/create", "sessionId" to sessionId, "createdAt" to Clock.now(),
         "params" to jsonObj("message" to "A few questions before I start.",
             "requestedSchema" to jsonObj("type" to "object", "required" to listOf("question_0"), "properties" to jsonObj(
                 "question_0" to jsonObj("type" to "string", "title" to "Target database", "oneOf" to listOf("postgres", "sqlite", "mysql", "mongo", "redis").map { jsonObj("const" to it, "title" to it) }),

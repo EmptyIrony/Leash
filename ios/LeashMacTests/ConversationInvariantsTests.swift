@@ -360,18 +360,18 @@ final class ConversationInvariantsTests: XCTestCase {
 
         // Buffer two chunks (not flushed yet).
         model.handle([
-            "op": "update", "sessionId": "i10-order", "epoch": "ep1", "seq": 1,
+            "op": "update", "agentId": "claude", "sessionId": "i10-order", "epoch": "ep1", "seq": 1,
             "update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "Step A "]],
         ])
         model.handle([
-            "op": "update", "sessionId": "i10-order", "epoch": "ep1", "seq": 2,
+            "op": "update", "agentId": "claude", "sessionId": "i10-order", "epoch": "ep1", "seq": 2,
             "update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "done."]],
         ])
         XCTAssertEqual(model.bufferedChunks["i10-order"]?.count, 2)
 
         // Tool call arrives immediately -> must flush seq 1 & 2 FIRST so message precedes tool in entries.
         model.handle([
-            "op": "update", "sessionId": "i10-order", "epoch": "ep1", "seq": 3,
+            "op": "update", "agentId": "claude", "sessionId": "i10-order", "epoch": "ep1", "seq": 3,
             "update": ["sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "title": "Run", "status": "completed"],
         ])
         XCTAssertNil(model.bufferedChunks["i10-order"])
@@ -385,10 +385,10 @@ final class ConversationInvariantsTests: XCTestCase {
 
         // Another chunk buffered, then `turn {running: false}` arrives -> must flush chunk before ending turn.
         model.handle([
-            "op": "update", "sessionId": "i10-order", "epoch": "ep1", "seq": 4,
+            "op": "update", "agentId": "claude", "sessionId": "i10-order", "epoch": "ep1", "seq": 4,
             "update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "Final answer"]],
         ])
-        model.handle(["op": "turn", "sessionId": "i10-order", "running": false, "subagents": 0, "stopReason": "end_turn"])
+        model.handle(["op": "turn", "agentId": "claude", "sessionId": "i10-order", "running": false, "subagents": 0, "stopReason": "end_turn", "bytesPerToken": 4])
 
         XCTAssertFalse(store.running)
         if case .message(let m)? = store.entries.last {
@@ -424,28 +424,26 @@ final class ConversationInvariantsTests: XCTestCase {
 
         // Live chunks seq 13 and 14 arrived while attach(sinceSeq: 10) was in flight.
         model.handle([
-            "op": "update", "sessionId": "bug1", "epoch": "ep1", "seq": 13,
+            "op": "update", "agentId": "claude", "sessionId": "bug1", "epoch": "ep1", "seq": 13,
             "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[13]"]],
         ])
         model.handle([
-            "op": "update", "sessionId": "bug1", "epoch": "ep1", "seq": 14,
+            "op": "update", "agentId": "claude", "sessionId": "bug1", "epoch": "ep1", "seq": 14,
             "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[14]"]],
         ])
         // Even if the 16ms flush timer fires mid-attach, buffered live updates stay held until attach completes.
         model.flushAllBufferedChunks()
         XCTAssertEqual(store.lastSeq, 10)
 
-        let attachResp: JSON = [
-            "epoch": "ep1",
-            "lastSeq": 13,
-            "reset": false,
-            "events": [
-                ["seq": 11, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[11]"]]],
-                ["seq": 12, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[12]"]]],
-                ["seq": 13, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[13]"]]],
-            ],
+        let attachResp = AttachResult(sessionId: "bug1", cwd: nil, epoch: "ep1", lastSeq: 13, reset: false, running: true, subagents: 0,
+                                      lastStopReason: nil, turnStartedAt: nil, bytesPerToken: 4, title: nil, autoApprove: false,
+                                      phoneUse: false, extensions: [], queue: [], hasMore: nil, oldestCursor: nil)
+        let missed: [JSON] = [
+            ["seq": 11, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[11]"]]],
+            ["seq": 12, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[12]"]]],
+            ["seq": 13, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[13]"]]],
         ]
-        model.applyAttachPayload(attachResp, to: store)
+        model.applyAttachPayload(attachResp, events: missed, to: store)
         store.attaching = false
 
         let text = store.entries.compactMap { if case .message(let m) = $0 { return m.text }; return nil }.joined()

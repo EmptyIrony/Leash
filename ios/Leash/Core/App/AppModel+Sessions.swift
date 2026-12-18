@@ -137,9 +137,8 @@ extension AppModel {
     /// Applies the events and seq watermark from a `bridge/attach` response.
     /// For incremental catch-up (`reset == false`), missed events are ingested BEFORE flushing any live buffered
     /// chunks that arrived mid-RPC, and `lastSeq` never regresses behind a higher live seq.
-    func applyAttachPayload(_ r: JSON, to s: ChatStore) {
-        let events = r["events"]?.array ?? []
-        let isReset = r["reset"]?.bool == true
+    func applyAttachPayload(_ r: AttachResult, events: [JSON], to s: ChatStore) {
+        let isReset = r.reset
         // a replay or catch-up lands in one frame: implicit animations (live step list, rows) stay out of it
         var replay = Transaction()
         replay.disablesAnimations = true
@@ -147,19 +146,20 @@ extension AppModel {
             if isReset {
                 bufferedChunks.removeValue(forKey: s.sessionId)
                 s.reset(events: events)
-                s.hasMoreHistory = r["hasMore"]?.bool ?? false
-                s.oldestHistoryCursor = r["oldestCursor"]?.int
+                s.hasMoreHistory = r.hasMore ?? false
+                s.oldestHistoryCursor = r.oldestCursor
                 s.loadingMoreHistory = false
             } else {
                 for e in events { s.ingest(seq: e["seq"]?.int ?? 0, update: e["update"] ?? .null) }   // catch-up: not live
                 flushBufferedChunks(for: s.sessionId)
             }
         }
-        s.epoch = r["epoch"]?.string
-        if let seq = r["lastSeq"]?.int {
-            s.lastSeq = isReset ? seq : max(s.lastSeq, seq)
-        }
+        s.epoch = r.epoch
+        s.lastSeq = isReset ? r.lastSeq : max(s.lastSeq, r.lastSeq)
     }
+
+    /// The keys of a `bridge/attach` result that are loose ACP JSON beside `AttachResult` (bridge-rs protocol/conversation.rs).
+    nonisolated static let attachContentKeys: Set<String> = ["events", "configOptions", "modes", "availableCommands", "pending", "_dbg"]
 
     func attach(_ s: ChatStore) async {
         guard isReady(s.agent) else { s.pendingAttach = true; return }
@@ -179,34 +179,34 @@ extension AppModel {
         let prevEpoch = s.epoch
         do {
             flushBufferedChunks(for: s.sessionId)
-            var params: [String: JSON] = ["sessionId": .string(s.sessionId), "sinceSeq": JSON(s.lastSeq), "agent": .string(s.agent), "paged": .bool(true)]
-            if let e = s.epoch { params["epoch"] = .string(e) }
-            if let c = s.cwd { params["cwd"] = .string(c) }
-            let r = try await link.call("bridge/attach", .object(params), timeout: 120)
-            applyAttachPayload(r, to: s)
-            s.cwd = r["cwd"]?.string ?? s.cwd
-            if let t = r["title"]?.string { s.title = t }
-            s.running = r["running"]?.bool ?? false
+            let params = AttachParams(sessionId: s.sessionId, sinceSeq: s.lastSeq, epoch: s.epoch, cwd: s.cwd, paged: true, pageBytes: nil, agent: s.agent)
+            let r = try await link.call("bridge/attach", JSON(encoding: params), timeout: 120)
+            // the typed rest without the transcript: a multi-megabyte snapshot is not re-encoded to decode it
+            let a = try r.without(AppModel.attachContentKeys).decoded(as: AttachResult.self, what: "bridge/attach result")
+            applyAttachPayload(a, events: r["events"]?.array ?? [], to: s)
+            s.cwd = a.cwd ?? s.cwd
+            if let t = a.title { s.title = t }
+            s.running = a.running
             if !s.running {
-                if let reason = r["lastStopReason"]?.string {
+                if let reason = a.lastStopReason {
                     s.lastStopReason = reason
                 } else if wasRunning, let prevEpoch, prevEpoch != s.epoch {
                     // The bridge restarted while this turn was running (and lost in-memory state, e.g. SIGKILL).
                     s.lastStopReason = "agent_exited"
                 }
             }
-            if let ms = r["turnStartedAt"]?.double { s.turnStartedAt = Date(timeIntervalSince1970: ms / 1000) }
-            s.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(from: r["bytesPerToken"])
+            if let ms = a.turnStartedAt { s.turnStartedAt = Date(timeIntervalSince1970: ms / 1000) }
+            s.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(from: .number(a.bytesPerToken))
             // only a real change touches the shared set: the sidebar reads it and redraws on any write
-            let busy = s.running || (r["subagents"]?.int ?? 0) > 0
+            let busy = s.running || a.subagents > 0
             if busy != running.contains(s.sessionId) { if busy { running.insert(s.sessionId) } else { running.remove(s.sessionId) } }
             s.setConfigOptions(r["configOptions"])
             s.setModes(r["modes"])
             s.setCommands(r["availableCommands"])
-            s.autoApprove = r["autoApprove"]?.bool ?? false
-            notePhoneUse(s.sessionId, r["phoneUse"]?.bool ?? false)
+            s.autoApprove = a.autoApprove
+            notePhoneUse(s.sessionId, a.phoneUse)
             syncKeepRunning()
-            s.queued = QueuedMessage.list(r["queue"])
+            s.queued = a.queue.map { QueuedMessage($0) }
             for p in r["pending"]?.array ?? [] { addPending(p, notify: false) }
             s.attached = true
             s.pendingAttach = false
@@ -233,27 +233,27 @@ extension AppModel {
         let epochAtStart = s.epoch
         s.loadingMoreHistory = true
         defer { s.loadingMoreHistory = false }
-        var params: [String: JSON] = [
-            "sessionId": .string(s.sessionId),
-            "agent": .string(s.agent),
-            "before": JSON(cursor),
-        ]
-        if let e = epochAtStart { params["epoch"] = .string(e) }
+        let params = HistoryParams(sessionId: s.sessionId, before: cursor, maxBytes: nil, epoch: epochAtStart, agent: s.agent)
         do {
-            let r = try await link.call("bridge/history", .object(params), timeout: 60)
+            let r = try await link.call("bridge/history", JSON(encoding: params), timeout: 60)
             guard s.epoch == epochAtStart else { return }
+            let page = try r.without(["events"]).decoded(as: HistoryResult.self, what: "bridge/history result")
             let events = r["events"]?.array ?? []
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
                 s.prependHistory(events: events)
-                s.hasMoreHistory = r["hasMore"]?.bool ?? false
-                s.oldestHistoryCursor = r["oldestCursor"]?.int
+                s.hasMoreHistory = page.hasMore
+                s.oldestHistoryCursor = page.oldestCursor
             }
         } catch let e as BridgeError where e.code == -32024 {
             if s.epoch == epochAtStart {
                 await attach(s)
             }
+        } catch let e as ProtocolError {
+            // the bridge and the app are out of step: asking again would fail the same way
+            sessionsError = e.localizedDescription
+            s.hasMoreHistory = false
         } catch {
             // Keep hasMoreHistory intact so scrolling up again or tapping retries cleanly.
         }

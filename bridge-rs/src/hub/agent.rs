@@ -6,7 +6,7 @@ use crate::acp::{self, AcpEvent, AcpProcess, AcpSpawn, EventSink, RpcError, RpcR
 use crate::crypto;
 use crate::json::Value;
 use crate::platform::Env;
-use crate::protocol::{self, AgentProblem, AgentProblemKind, AgentPush, AgentUpdateFailure, OkResult};
+use crate::protocol::{self, AgentProblem, AgentProblemKind, AgentPush, AgentUpdateFailure, OkResult, ResolveReason};
 use crate::rt::{self, Deferred};
 use crate::text::{js_tail, js_trim};
 use std::io::{Read, Write};
@@ -121,7 +121,7 @@ impl Hub {
         st.synth_tool_children.clear();
         st.synth_manage_tools.clear();
         st.native_subagents = false;
-        for key in st.pending.keys() { self.resolve_pending(&mut st, &key, obj! { "reason" => "agent_exited" }); }
+        for key in st.pending.keys() { self.resolve_pending(&mut st, &key, ResolveReason::AgentExited, None); }
         for sid in st.sessions.keys() {
             let s = st.sessions.get_mut(&sid).unwrap();
             s.loaded = false;
@@ -129,14 +129,14 @@ impl Hub {
             if s.running {
                 s.running = false;
                 s.last_stop_reason = Some("agent_exited".into());
-                self.broadcast_turn(&mut st, &sid, obj! { "error" => "agent exited" });
+                self.broadcast_turn(&mut st, &sid);
             } else if s.end_pending {
                 s.end_pending = false;
                 s.last_stop_reason = Some("agent_exited".into());
                 s.turn_ended_at = Some(rt::now_ms());
                 let v = s.view();
                 st.outbox.push(super::HubEvent::TurnEnd(v));
-                self.broadcast_turn(&mut st, &sid, obj! { "error" => "agent exited" });
+                self.broadcast_turn(&mut st, &sid);
             }
         }
         self.set_agent_state(&mut st, "down");

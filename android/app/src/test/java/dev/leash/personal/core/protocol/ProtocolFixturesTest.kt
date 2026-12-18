@@ -2,6 +2,8 @@ package dev.leash.personal.core.protocol
 
 import dev.leash.personal.core.AgentInfo
 import dev.leash.personal.core.Issue
+import dev.leash.personal.core.PendingRequest
+import dev.leash.personal.core.QueuedMessage
 import dev.leash.personal.core.SessionSummary
 import dev.leash.personal.core.parseIsoMillis
 import dev.leash.personal.core.toProblem
@@ -13,6 +15,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -72,6 +75,24 @@ class ProtocolFixturesTest {
         "SessionRead" to serializer<SessionRead>(),
         "SessionRewoundPush" to serializer<SessionRewoundPush>(),
         "SessionUnlockedPush" to serializer<SessionUnlockedPush>(),
+        "AgentRequest" to serializer<AgentRequest>(),
+        "AttachParams" to serializer<AttachParams>(),
+        "AttachResult" to serializer<AttachResult>(),
+        "CancelParams" to serializer<CancelParams>(),
+        "ContinueParams" to serializer<ContinueParams>(),
+        "ErrorPush" to serializer<ErrorPush>(),
+        "HistoryParams" to serializer<HistoryParams>(),
+        "HistoryResult" to serializer<HistoryResult>(),
+        "PromptHandling" to serializer<PromptHandling>(),
+        "PromptParams" to serializer<PromptParams>(),
+        "QueuePush" to serializer<QueuePush>(),
+        "RequeueParams" to serializer<RequeueParams>(),
+        "RequeueResult" to serializer<RequeueResult>(),
+        "ResolvedPush" to serializer<ResolvedPush>(),
+        "TurnPush" to serializer<TurnPush>(),
+        "UnqueueParams" to serializer<UnqueueParams>(),
+        "UnqueueResult" to serializer<UnqueueResult>(),
+        "UpdatePush" to serializer<UpdatePush>(),
     )
 
     @Test
@@ -142,6 +163,39 @@ class ProtocolFixturesTest {
         assertEquals("", rows[1].cwd)
         assertEquals("claude-desktop", rows[1].lockedBy)
         assertTrue(rows[1].markedUnread)
+    }
+
+    /** Messages with ACP content beside their typed fields decode without it, and the content stays as it came. */
+    @Test
+    fun looseContentStaysBesideTheTypedFields() {
+        val sample = ProtocolJson.parseToJsonElement(File(protocolFixturesDir(), "UpdatePush.json").readText())
+        val content = ProtocolJson.parseToJsonElement("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hi"}}""")
+        val frame = sample.withField("op", JsonPrimitive("update")).withField("update", content)
+        assertEquals(fixture<UpdatePush>("UpdatePush"), decodeProtocol<UpdatePush>(frame, "update push"))
+        for (key in listOf("agentId", "sessionId", "epoch", "seq")) {
+            val without = JsonObject(frame.jsonObject - key)
+            assertTrue(key, runCatching { decodeProtocol<UpdatePush>(without, "update push") }.exceptionOrNull() is ProtocolError)
+        }
+
+        val events = ProtocolJson.parseToJsonElement("""[{"seq":57,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}}]""")
+        val full = ProtocolJson.parseToJsonElement(File(protocolFixturesDir(), "AttachResult.json").readText()).withField("events", events).withField("pending", JsonArray(emptyList()))
+        val a = decodeProtocol<AttachResult>(full, "attach")!!
+        assertEquals(57L, a.lastSeq)
+        assertEquals(listOf(1), a.queue.map(QueuedMessage::of).map { it.imageCount })
+        assertEquals(events, full.jsonObject["events"])
+
+        val r = fixture<AgentRequest>("AgentRequest")
+        val req = PendingRequest.of(r, ProtocolJson.parseToJsonElement("""{"toolCall":{"title":"Bash"}}"""))
+        assertTrue(req.isPermission)
+        assertEquals("Bash", req.toolTitle)
+        assertEquals("s-claude-sub-1", req.subagent?.sessionId)
+        assertEquals(1797299200000L, req.createdAtMs)
+
+        val missingReason = ProtocolJson.parseToJsonElement("""{"key":"claude:r3","sessionId":"s"}""")
+        assertTrue("the reason is required", runCatching { decodeProtocol<ResolvedPush>(missingReason, "resolved") }.exceptionOrNull() is ProtocolError)
+
+        val sent = PromptParams(sessionId = "s", steer = true).toProtocolJson().withField("prompt", JsonArray(emptyList()))
+        assertEquals("""{"sessionId":"s","steer":true,"prompt":[]}""", sent.toString())
     }
 
     @Test

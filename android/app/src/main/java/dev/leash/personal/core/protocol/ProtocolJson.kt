@@ -4,6 +4,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 
@@ -34,3 +35,9 @@ inline fun <reified T> decodeProtocol(j: JsonElement?, what: String): T? {
 
 /** A params struct (or a test value) as JSON. */
 inline fun <reified T> T.toProtocolJson(): JsonElement = ProtocolJson.encodeToJsonElement(this)
+
+/**
+ * A params struct's JSON with [key] set to loose ACP content (a prompt's blocks) beside its typed fields. Reading works the
+ * other way round without help: [decodeProtocol] never visits keys its type lacks (an event list, a request's params).
+ */
+fun JsonElement.withField(key: String, value: JsonElement): JsonElement = JsonObject((this as? JsonObject).orEmpty() + (key to value))

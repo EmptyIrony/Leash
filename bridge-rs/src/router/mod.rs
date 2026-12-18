@@ -158,7 +158,7 @@ impl Router {
     }
 
     /// The requests still waiting, every agent's (`ready`'s `pending`).
-    fn pending_msgs(&self) -> Vec<Value> { self.order.iter().flat_map(|id| self.hubs[id].pending_msgs()).collect() }
+    fn pending_items(&self) -> Vec<Value> { self.order.iter().flat_map(|id| self.hubs[id].pending_items()).collect() }
 
     pub fn hub_for(&self, params: &Value) -> RpcResult<Hub> {
         // the hub that already knows a session wins over a client's guess
@@ -289,7 +289,7 @@ impl Front for Router {
     fn add_client(&self, c: &ClientRef) {
         self.clients.add(c);
         for id in &self.order { self.hubs[id].attach_client(c); }
-        c.send(crate::hub::ready_msg(&self.info(), self.pending_msgs()));
+        c.send(crate::hub::ready_msg(&self.info(), self.pending_items()));
     }
 
     fn remove_client(&self, c: &ClientRef) {

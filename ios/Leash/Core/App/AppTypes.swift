@@ -162,6 +162,15 @@ struct PendingRequest: Identifiable, Hashable {
     var toolTitle: String { params["toolCall"]?["title"]?.string ?? params["message"]?.string ?? String(localized: "Needs your input") }
 }
 
+extension PendingRequest {
+    /// A request from the bridge (`AgentRequest`), with its loose ACP `params`.
+    init(_ r: AgentRequest, params: JSON) {
+        self.init(key: r.key, agentId: r.agentId, method: r.method.rawValue, sessionId: r.sessionId, params: params)
+        subagent = r.subagent.map { SubagentRef(sessionId: $0.sessionId, title: $0.title, agentType: $0.description) }
+        createdAt = Date(timeIntervalSince1970: r.createdAt / 1000)
+    }
+}
+
 struct BrowseResult {
     let path: String
     let parent: String?

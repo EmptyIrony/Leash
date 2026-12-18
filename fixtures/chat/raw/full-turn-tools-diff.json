@@ -22,6 +22,8 @@
     "epoch": "epoch-full-1",
     "lastSeq": 0,
     "reset": true,
+    "bytesPerToken": 4,
+    "extensions": [],
     "running": false,
     "subagents": 0,
     "lastStopReason": null,
@@ -77,6 +79,8 @@
   "promptStream": [
     {
       "op": "turn",
+      "agentId": "agy",
+      "bytesPerToken": 4,
       "sessionId": "full-turn-tools-diff",
       "running": true,
       "subagents": 0,
@@ -271,6 +275,8 @@
     },
     {
       "op": "turn",
+      "agentId": "agy",
+      "bytesPerToken": 4,
       "sessionId": "full-turn-tools-diff",
       "running": false,
       "subagents": 0,

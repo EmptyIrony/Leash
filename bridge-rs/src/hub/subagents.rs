@@ -462,7 +462,7 @@ impl Hub {
             let v = s.view();
             st.outbox.push(HubEvent::TurnEnd(v));
         }
-        self.broadcast_turn(st, sid, Map::new().into());
+        self.broadcast_turn(st, sid);
     }
 
     /// A child session's update goes into its root's log, tagged with the child id; it never touches the root's state.

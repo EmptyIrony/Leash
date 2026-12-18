@@ -130,8 +130,10 @@ impl Team {
             // a prompt that failed never ran: nothing to stop
             Err(e) => { asked.inner.lock().unwrap().sent = false; asked.abort(&e.message); return Err(e.message); }
         };
-        let queued = r.get("queued").truthy();
-        let steered = r.get("steered").truthy();
+        // a turn that ran answers with the agent's PromptResponse; otherwise the bridge says what it did (PromptHandling)
+        let outcome = r.get("outcome").as_str();
+        let queued = matches!(outcome, Some("queued" | "queuedToSteer"));
+        let steered = outcome == Some("steered");
         let (early, aborted) = {
             let mut i = asked.inner.lock().unwrap();
             i.returned = true;

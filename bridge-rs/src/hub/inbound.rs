@@ -6,8 +6,8 @@ use super::util::normalize_update;
 use super::{Hub, HubEvent, Locked};
 use crate::acp::{RpcError, RpcResult};
 use crate::client::ClientRef;
-use crate::json::{Map, Value};
-use crate::protocol::{self, SessionInfoPush};
+use crate::json::Value;
+use crate::protocol::{self, RequestMethod, RequestSubagent, ResolveReason, ResolvedPush, SessionInfoPush};
 use crate::rt::{self, Cancel};
 
 pub const TEAM_SERVER: &str = "team";
@@ -162,11 +162,15 @@ impl Hub {
             let mut sid = sid.unwrap();
             // a subagent's request names its child session: file it under the root, which shows and cancels it
             let subagent = match st.children.get(&sid) {
-                Some(c) => { let v = obj! { "sessionId" => sid.as_str(), "title" => c.title.clone(), "description" => c.description.clone() }; sid = c.root.clone(); v }
-                None => Value::Null,
+                Some(c) => {
+                    let v = RequestSubagent { session_id: sid.clone(), title: c.title.as_str().map(String::from), description: c.description.as_str().map(String::from) };
+                    sid = c.root.clone();
+                    Some(v)
+                }
+                None => None,
             };
             // The bridge's own team tools need no prompt: the Team board gates hand-overs itself.
-            if method == "session/request_permission" && subagent.is_null() && self.own_team_tool(&sid, params.get("toolCall")) {
+            if method == "session/request_permission" && subagent.is_none() && self.own_team_tool(&sid, params.get("toolCall")) {
                 if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
             }
             if method == "session/request_permission" && st.sessions.get(&sid).is_some_and(|s| s.auto_approve) {
@@ -189,7 +193,8 @@ impl Hub {
             if let Some(s) = st.sessions.get_mut(&sid) {
                 if s.running { s.speed_clock.on_permission_request(now, &key); }
             }
-            let p = Pending { key: key.clone(), rpc_id: rpc_id.clone(), method: method.to_string(), params, session_id: sid, subagent, created_at: now, noticed_at: None };
+            let kind = if method == "elicitation/create" { RequestMethod::Elicitation } else { RequestMethod::Permission };
+            let p = Pending { key: key.clone(), rpc_id: rpc_id.clone(), method: kind, params, session_id: sid, subagent, created_at: now, noticed_at: None };
             let msg = self.pending_msg(&p);
             st.pending.insert(key, p);
             self.broadcast(msg.clone());
@@ -237,13 +242,14 @@ impl Hub {
         self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, TEAM_SERVER))
     }
 
-    pub(crate) fn resolve_pending(&self, st: &mut Locked<'_>, key: &str, info: Value) -> Option<Pending> {
+    /// The request is no longer waiting: the `resolved` push, with the answer or the cancel outcome (`result`) when there is one.
+    pub(crate) fn resolve_pending(&self, st: &mut Locked<'_>, key: &str, reason: ResolveReason, result: Option<Value>) -> Option<Pending> {
         let p = st.pending.remove(key)?;
         if let Some(s) = st.sessions.get_mut(&p.session_id) {
             if s.running { s.speed_clock.on_permission_resolved(rt::now_ms(), key); }
         }
-        let mut msg = obj! { "op" => "resolved", "key" => key, "sessionId" => p.session_id.as_str() };
-        if let Some(m) = info.as_object() { msg.obj_mut().extend(m); }
+        let mut msg = protocol::push("resolved", &ResolvedPush { key: key.to_string(), session_id: p.session_id.clone(), reason });
+        if let Some(r) = result { msg.set("result", r); }
         self.broadcast(msg);
         Some(p)
     }
@@ -254,14 +260,13 @@ impl Hub {
         self.reply_locked(&mut st, client, key, result, error)
     }
 
-    pub(crate) fn reply_locked(&self, st: &mut Locked<'_>, client: Option<&ClientRef>, key: &str, result: Value, error: Value) -> RpcResult {
+    pub(crate) fn reply_locked(&self, st: &mut Locked<'_>, _client: Option<&ClientRef>, key: &str, result: Value, error: Value) -> RpcResult {
         let Some(p) = st.pending.get(key).cloned() else { return Err(RpcError::new(-32002, "request already resolved")) };
         if let Some(a) = st.agent.clone() {
             if error.truthy() { a.respond_error(&p.rpc_id, error)?; } else { a.respond(&p.rpc_id, result.clone())?; }
         }
         let sid = p.session_id.clone();
-        let by = client.map(|c| c.wire_id()).unwrap_or(Value::Null);
-        self.resolve_pending(st, key, obj! { "by" => by, "result" => result });
+        self.resolve_pending(st, key, ResolveReason::Answered, Some(result));
         let should_steer = !st.pending.values().any(|x| x.session_id == sid)
             && self.prompt_steers(st)
             && st.sessions.get(&sid).is_some_and(|s| s.running && s.steer_after_pending && !s.queue.is_empty());
@@ -274,14 +279,11 @@ impl Hub {
     }
 
     pub(crate) fn cancel_pending_for(&self, st: &mut Locked<'_>, sid: &str) {
-        let keys: Vec<(String, Value, String)> = st.pending.values().filter(|p| p.session_id == sid).map(|p| (p.key.clone(), p.rpc_id.clone(), p.method.clone())).collect();
+        let keys: Vec<(String, Value, RequestMethod)> = st.pending.values().filter(|p| p.session_id == sid).map(|p| (p.key.clone(), p.rpc_id.clone(), p.method)).collect();
         for (key, rpc_id, method) in keys {
-            let result = if method == "session/request_permission" { obj! { "outcome" => obj! { "outcome" => "cancelled" } } } else { obj! { "action" => "cancel" } };
+            let result = if method == RequestMethod::Permission { obj! { "outcome" => obj! { "outcome" => "cancelled" } } } else { obj! { "action" => "cancel" } };
             if let Some(a) = &st.agent { let _ = a.respond(&rpc_id, result.clone()); }
-            let mut info = Map::new();
-            info.insert("result", result);
-            info.insert("reason", "cancelled");
-            self.resolve_pending(st, &key, Value::Object(info));
+            self.resolve_pending(st, &key, ResolveReason::Cancelled, Some(result));
         }
     }
 }

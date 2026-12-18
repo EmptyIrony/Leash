@@ -1,0 +1,13 @@
+{
+  "agentId": "claude",
+  "sessionId": "s-claude-1",
+  "items": [
+    {
+      "id": "claude:q7",
+      "text": "Then update the changelog",
+      "imageCount": 1,
+      "fileCount": 0,
+      "at": 1797299300000
+    }
+  ]
+}

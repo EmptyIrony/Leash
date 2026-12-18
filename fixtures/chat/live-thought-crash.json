@@ -20,6 +20,8 @@
     "epoch": "epoch-live-1",
     "lastSeq": 7,
     "reset": true,
+    "bytesPerToken": 4,
+    "extensions": [],
     "running": true,
     "subagents": 0,
     "lastStopReason": null,

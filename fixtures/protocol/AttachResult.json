@@ -1,0 +1,28 @@
+{
+  "sessionId": "s-claude-1",
+  "cwd": "/Users/me/game",
+  "epoch": "e-7f3a",
+  "lastSeq": 57,
+  "reset": true,
+  "running": true,
+  "subagents": 1,
+  "turnStartedAt": 1797299100000,
+  "bytesPerToken": 3.6,
+  "title": "Fix the save migration",
+  "autoApprove": false,
+  "phoneUse": true,
+  "extensions": [
+    "team"
+  ],
+  "queue": [
+    {
+      "id": "claude:q7",
+      "text": "Then update the changelog",
+      "imageCount": 1,
+      "fileCount": 0,
+      "at": 1797299300000
+    }
+  ],
+  "hasMore": true,
+  "oldestCursor": 12
+}

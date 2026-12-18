@@ -25,12 +25,19 @@ Team board) is also what the clients' board mapping tests start from (`TeamModel
 `BridgeInfo.json` (the `ready` hello) and `SessionList.json` (session/list, the `sessions` push) what their agent and
 conversation-list mapping tests start from (`ProtocolFixturesTest`, `ProtocolFixturesTests`).
 
+Messages that carry ACP content keep it beside the typed fields, not in them: the sample is the typed part only, and the
+bridge sets the content key after encoding (`update` on `UpdatePush`, `events` on `AttachResult`/`HistoryResult` with
+attach's `configOptions`, `modes`, `availableCommands`, `pending`, `prompt` on `PromptParams`/`RequeueParams`/
+`UnqueueResult`, `params` on `AgentRequest`, `result` on `ResolvedPush`). Clients decode the typed part and read the
+content key as JSON.
+
 The chat streams' `session` (below) is the hub's own list item (the agent's fields plus `_leash`); the bridge sends it to
 the clients flattened, as `SessionEntry` (bridge-rs `router/list.rs`; the fake bridge does the same).
 
 ## `chat/`
 
-- `<name>.json`: a recorded ACP event stream (an attach snapshot, live socket frames, catch-up events) as the bridge sends it.
+- `<name>.json`: a recorded ACP event stream (an attach snapshot, live socket frames, catch-up events) as the bridge sends it;
+  its `attach` objects and `turn`/`resolved` frames are in the current `AttachResult`/`TurnPush`/`ResolvedPush` shapes.
   The Apple tests (`ios/LeashMacTests`, via `TestFixtures`) and the replay fake bridge (`ios/Tests/FakeBridge/fake-bridge.mjs`)
   use them too.
 - `raw/<name>.json`: the same stream before the bridge's per-tool work (bridge-rs `hub/toolnotes.rs`): agy's command-output

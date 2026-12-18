@@ -113,8 +113,11 @@ class AppModelTest {
         "pending" to pending,
     )
 
+    /** A `turn` push as the bridge sends it; [f] overrides the defaults. */
+    private fun turnFrame(vararg f: Pair<String, Any?>) = jsonObj("op" to "turn", "agentId" to "claude", "subagents" to 0, "bytesPerToken" to 4.0, *f)
+
     private fun permission(key: String, sid: String, subagent: JsonElement? = null) = jsonObj(
-        "op" to "request", "agentId" to "claude", "key" to key, "method" to "session/request_permission", "sessionId" to sid, "subagent" to subagent,
+        "op" to "request", "agentId" to "claude", "key" to key, "method" to "session/request_permission", "sessionId" to sid, "subagent" to subagent, "createdAt" to 1_000,
         "params" to jsonObj("toolCall" to jsonObj("toolCallId" to "t1", "title" to "Edit README.md"),
             "options" to listOf(jsonObj("optionId" to "allow", "name" to "Allow", "kind" to "allow_once"), jsonObj("optionId" to "deny", "name" to "Deny", "kind" to "reject_once"))))
 
@@ -286,20 +289,26 @@ class AppModelTest {
         assertEquals("Explore", p.subagent!!.label)
         assertEquals(1, r.state.sessions[0].pendingCount)
         assertEquals(listOf("claude:7" to false), r.hooks.requests)
-        r.link.emit(jsonObj("op" to "resolved", "key" to "claude:7", "sessionId" to "a"))
+        r.link.emit(jsonObj("op" to "resolved", "key" to "claude:7", "sessionId" to "a", "reason" to "answered"))
         assertTrue(r.state.pending.isEmpty())
         assertEquals(0, r.state.sessions[0].pendingCount)
         assertEquals(listOf("claude:7"), r.hooks.resolved)
     }
 
-    @Test fun anAgentIdIsDerivedFromTheKeyWhenAbsent() = runTest {
+    @Test fun aQuestionRequestIsReadAndOneWithoutItsAgentIsReported() = runTest {
         val r = Rig(this)
         connect(r)
-        r.link.emit(jsonObj("op" to "request", "key" to "agy:3", "method" to "elicitation/create", "sessionId" to "z", "params" to jsonObj("message" to "Which?")))
+        r.link.emit(jsonObj("op" to "request", "agentId" to "agy", "key" to "agy:3", "method" to "elicitation/create", "sessionId" to "z", "createdAt" to 1_000,
+            "params" to jsonObj("message" to "Which?")))
         val p = r.state.pending["agy:3"]!!
         assertEquals("agy", p.agentId)
         assertFalse(p.isPermission)
         assertEquals("Which?", p.toolTitle)
+        assertNull(r.state.sessionsError)
+        // strict: a request the bridge sent without its agent is a protocol error, not a guess from the key
+        r.link.emit(jsonObj("op" to "request", "key" to "agy:4", "method" to "elicitation/create", "sessionId" to "z", "createdAt" to 1_000, "params" to jsonObj()))
+        assertFalse("agy:4" in r.state.pending)
+        assertNotNull(r.state.sessionsError)
     }
 
     @Test fun anOffScreenRequestAlertsAndTellsTheBridgeSoBarkStaysQuiet() = runTest {
@@ -332,17 +341,17 @@ class AppModelTest {
         r.link.on("session/list") { sessionList(session("a")) }
         connect(r)
         val st = r.model.store("a")
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to true, "subagents" to 0, "startedAt" to 5000, "bytesPerToken" to 3.25))
+        r.link.emit(turnFrame("sessionId" to "a", "running" to true, "subagents" to 0, "startedAt" to 5000, "bytesPerToken" to 3.25))
         assertTrue("a" in r.state.running && st.running)
         assertEquals(5000L, st.turnStartedAtMs)
         // the bridge's learned bytes-per-token survives the new turn's telemetry reset and drives the live estimate
         assertEquals(3.25, st.liveBytesPerToken, 1e-9)
         assertTrue(r.state.sessions[0].running)
         // idle but a background subagent still works: the turn is not over for the list, the conversation takes input
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to false, "subagents" to 1))
+        r.link.emit(turnFrame("sessionId" to "a", "running" to false, "subagents" to 1))
         assertTrue("a" in r.state.running)
         assertFalse(st.running)
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to false, "subagents" to 0, "stopReason" to "end_turn"))
+        r.link.emit(turnFrame("sessionId" to "a", "running" to false, "subagents" to 0, "stopReason" to "end_turn"))
         assertFalse("a" in r.state.running)
         assertEquals(LiveTurnTelemetry.DEFAULT_BYTES_PER_TOKEN, st.liveBytesPerToken, 1e-9)
         assertEquals("end_turn", st.lastStopReason)
@@ -355,16 +364,16 @@ class AppModelTest {
         val r = Rig(this)
         r.hooks.alertTurnEnds = true
         connect(r)
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to true))
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to false, "stopReason" to "end_turn", "agentId" to "claude")); runCurrent()
+        r.link.emit(turnFrame("sessionId" to "a", "running" to true))
+        r.link.emit(turnFrame("sessionId" to "a", "running" to false, "stopReason" to "end_turn", "agentId" to "claude")); runCurrent()
         assertEquals(listOf("a"), r.hooks.turnAlerts)
         val n = r.link.callsOf("bridge/noticed").single()
         assertEquals(true, n["turnEnd"].bool)
         assertEquals("claude", n["agent"].string)
         // on screen: no alert
         r.model.sceneChanged(true)
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to true))
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to false, "stopReason" to "end_turn")); runCurrent()
+        r.link.emit(turnFrame("sessionId" to "a", "running" to true))
+        r.link.emit(turnFrame("sessionId" to "a", "running" to false, "stopReason" to "end_turn")); runCurrent()
         assertEquals(1, r.hooks.turnAlerts.size)
     }
 
@@ -374,7 +383,7 @@ class AppModelTest {
         connect(r)
         val st = r.model.store("a")
         st.attached = true
-        r.link.emit(jsonObj("op" to "queue", "sessionId" to "a", "items" to listOf(jsonObj("id" to "claude:q1", "text" to "next", "imageCount" to 0))))
+        r.link.emit(jsonObj("op" to "queue", "agentId" to "claude", "sessionId" to "a", "items" to listOf(jsonObj("id" to "claude:q1", "text" to "next", "imageCount" to 0, "fileCount" to 0, "at" to 1_000))))
         assertEquals(listOf(QueuedMessage("claude:q1", "next", 0)), st.queued)
         r.link.emit(jsonObj("op" to "shell", "sessionId" to "a", "running" to true))
         assertTrue(st.shellRunning)
@@ -388,7 +397,7 @@ class AppModelTest {
         assertFalse(st.attached)
         assertEquals("cli", r.state.sessions[0].lockedBy)
         // unlocked while on screen: reloads
-        r.link.on("bridge/attach") { jsonObj("epoch" to "e1", "lastSeq" to 0, "reset" to true, "events" to emptyList<Any>()) }
+        r.link.on("bridge/attach") { attachResult() }
         r.model.visibleSessionId = "a"
         r.link.emit(jsonObj("op" to "session_unlocked", "agentId" to "claude", "sessionId" to "a")); runCurrent()
         assertNull(st.lockedBy)
@@ -441,8 +450,8 @@ class AppModelTest {
         r.link.emit(jsonObj("op" to "read", "sessionId" to "a", "seenAt" to 950_000L, "markedUnread" to true))
         assertTrue(r.model.isUnread(row("a")))
         // a turn's end is stamped with the bridge's clock, the one read marks use
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "b", "running" to true))
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "b", "running" to false, "stopReason" to "end_turn", "turnEndedAt" to 990_000L))
+        r.link.emit(turnFrame("sessionId" to "b", "running" to true))
+        r.link.emit(turnFrame("sessionId" to "b", "running" to false, "stopReason" to "end_turn", "turnEndedAt" to 990_000L))
         assertEquals(990_000L, row("b").turnEndedAtMs)
         assertTrue(r.model.isUnread(row("b")))
         r.model.setDraft("hello", "a"); runCurrent()
@@ -473,8 +482,9 @@ class AppModelTest {
 
     private fun attachResult(events: List<JsonElement> = emptyList(), reset: Boolean = true, running: Boolean = false, extra: Map<String, Any?> = emptyMap()) = jsonObj(
         "sessionId" to "a", "cwd" to "/Users/me/proj", "epoch" to "e1", "lastSeq" to events.size, "reset" to reset, "events" to events,
-        "running" to running, "subagents" to 0, "lastStopReason" to "end_turn", "title" to "Attached", "autoApprove" to false,
-        "queue" to listOf(jsonObj("id" to "claude:q1", "text" to "queued", "imageCount" to 0, "fileCount" to 1)),
+        "running" to running, "subagents" to 0, "lastStopReason" to "end_turn", "bytesPerToken" to 4.0, "title" to "Attached", "autoApprove" to false,
+        "phoneUse" to false, "extensions" to emptyList<String>(),
+        "queue" to listOf(jsonObj("id" to "claude:q1", "text" to "queued", "imageCount" to 0, "fileCount" to 1, "at" to 1_000)),
         "configOptions" to listOf(jsonObj("id" to "model", "category" to "model", "name" to "Model", "currentValue" to "m1", "options" to listOf(jsonObj("value" to "m1", "name" to "M1")))),
         "modes" to jsonObj("currentModeId" to "default", "availableModes" to listOf(jsonObj("id" to "default", "name" to "Manual"))),
         "availableCommands" to listOf(jsonObj("name" to "review", "description" to "r")),
@@ -571,11 +581,11 @@ class AppModelTest {
         connect(r)
         val st = r.model.store("a")
         r.model.attach(st)
-        r.link.emit(jsonObj("op" to "update", "sessionId" to "a", "epoch" to "e1", "seq" to 1, "update" to jsonObj("sessionUpdate" to "agent_message_chunk", "content" to jsonObj("type" to "text", "text" to "live"))))
+        r.link.emit(jsonObj("op" to "update", "agentId" to "claude", "sessionId" to "a", "epoch" to "e1", "seq" to 1, "update" to jsonObj("sessionUpdate" to "agent_message_chunk", "content" to jsonObj("type" to "text", "text" to "live"))))
         assertEquals("live", (st.entries.single() as ChatEntry.Message).item.text)
-        r.link.emit(jsonObj("op" to "update", "sessionId" to "other", "seq" to 1, "update" to jsonObj()))   // not watched: ignored
+        r.link.emit(jsonObj("op" to "update", "agentId" to "claude", "sessionId" to "other", "epoch" to "e1", "seq" to 1, "update" to jsonObj()))   // not watched: ignored
         val before = r.link.callsOf("bridge/attach").size
-        r.link.emit(jsonObj("op" to "update", "sessionId" to "a", "epoch" to "e2", "seq" to 9, "update" to jsonObj("sessionUpdate" to "agent_message_chunk", "content" to jsonObj("type" to "text", "text" to "x"))))
+        r.link.emit(jsonObj("op" to "update", "agentId" to "claude", "sessionId" to "a", "epoch" to "e2", "seq" to 9, "update" to jsonObj("sessionUpdate" to "agent_message_chunk", "content" to jsonObj("type" to "text", "text" to "x"))))
         runCurrent()
         assertEquals(before + 1, r.link.callsOf("bridge/attach").size)
         assertEquals("e1", r.link.callsOf("bridge/attach").last()["epoch"].string)   // the bridge decides: a different epoch means reset
@@ -655,7 +665,7 @@ class AppModelTest {
         val r = Rig(this)
         connect(r)
         val st = r.model.store("a")
-        r.link.on("session/prompt") { jsonObj("queued" to true, "id" to "q1") }
+        r.link.on("session/prompt") { jsonObj("outcome" to "queued", "id" to "q1") }
         r.model.send(st, "hello")
         runCurrent()
         assertNull(st.pendingEcho)
@@ -666,7 +676,7 @@ class AppModelTest {
         connect(r)
         val st = r.model.store("a")
         st.running = true
-        r.link.on("session/prompt") { jsonObj("steered" to true) }
+        r.link.on("session/prompt") { jsonObj("outcome" to "steered") }
         r.model.send(st, "more", steer = true)
         assertNull(st.pendingEcho)
         runCurrent()
@@ -773,7 +783,7 @@ class AppModelTest {
         connect(r)
         val st = r.model.store("a")
         st.queued = listOf(QueuedMessage("q1", "x", 1))
-        r.link.on("bridge/unqueue") { jsonObj("prompt" to listOf(jsonObj("type" to "text", "text" to "later"),
+        r.link.on("bridge/unqueue") { jsonObj("id" to "q1", "prompt" to listOf(jsonObj("type" to "text", "text" to "later"),
             jsonObj("type" to "image", "data" to "AQI="), jsonObj("type" to "resource_link", "uri" to "file:///x/a.txt", "name" to "a.txt"))) }
         r.model.unqueue(st, st.queued[0])
         assertTrue(st.queued.isEmpty())
@@ -800,8 +810,8 @@ class AppModelTest {
         val q = listOf(QueuedMessage("q1", "one", 0), QueuedMessage("q2", "two", 0), QueuedMessage("q3", "three", 0))
         st.queued = q
         val blocks = listOf(jsonObj("type" to "text", "text" to "two"))
-        r.link.on("bridge/unqueue") { jsonObj("prompt" to blocks) }
-        r.link.on("bridge/requeue") { jsonObj("ok" to true) }
+        r.link.on("bridge/unqueue") { jsonObj("id" to "q2", "prompt" to blocks) }
+        r.link.on("bridge/requeue") { jsonObj("id" to "q2", "index" to 1) }
         r.model.removeQueued(st, q[1])
         assertEquals(listOf("q1", "q3"), st.queued.map { it.id })
         assertEquals(q[1], st.removedQueued!!.message)
@@ -834,7 +844,7 @@ class AppModelTest {
         connect(r)
         val st = r.model.store("a")
         st.queued = listOf(QueuedMessage("q1", "one", 0))
-        r.link.on("bridge/unqueue") { jsonObj("prompt" to listOf(jsonObj("type" to "text", "text" to "one"))) }
+        r.link.on("bridge/unqueue") { jsonObj("id" to "q1", "prompt" to listOf(jsonObj("type" to "text", "text" to "one"))) }
         r.model.removeQueued(st, st.queued[0]); runCurrent()
         assertNotNull(st.removedQueued)
         advanceTimeBy(4_100); runCurrent()
@@ -853,7 +863,7 @@ class AppModelTest {
         assertFalse("claude:1" in r.state.pending)
         r.model.answerPermission(r.state.pending["claude:2"]!!, null)
         assertEquals("cancelled", r.link.replies[1].second["outcome"]["outcome"].string)
-        r.link.emit(jsonObj("op" to "request", "key" to "claude:3", "method" to "elicitation/create", "sessionId" to "a", "params" to jsonObj("message" to "Which?")))
+        r.link.emit(jsonObj("op" to "request", "agentId" to "claude", "key" to "claude:3", "method" to "elicitation/create", "sessionId" to "a", "createdAt" to 1_000, "params" to jsonObj("message" to "Which?")))
         r.model.answerElicitation(r.state.pending["claude:3"]!!, "accept", mapOf("answer" to j("A")))
         assertEquals("accept", r.link.replies[2].second["action"].string)
         assertEquals("A", r.link.replies[2].second["content"]["answer"].string)
@@ -995,8 +1005,8 @@ class AppModelTest {
         r.link.emit(permission("claude:9", "a")); runCurrent()
         assertEquals(listOf("claude:9" to false), r.hooks.requests)
         assertTrue(r.link.callsOf("bridge/noticed").isEmpty())
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to true))
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to false, "stopReason" to "end_turn")); runCurrent()
+        r.link.emit(turnFrame("sessionId" to "a", "running" to true))
+        r.link.emit(turnFrame("sessionId" to "a", "running" to false, "stopReason" to "end_turn")); runCurrent()
         assertTrue(r.link.callsOf("bridge/noticed").isEmpty())
     }
 
@@ -1026,12 +1036,12 @@ class AppModelTest {
         assertEquals(1, r.hooks.asks)
         assertFalse(r.state.notificationsAsked)
         r.hooks.askDealtWith = true
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to false, "stopReason" to "end_turn")); runCurrent()
+        r.link.emit(turnFrame("sessionId" to "a", "running" to false, "stopReason" to "end_turn")); runCurrent()
         r.model.send(r.model.store("a"), "two"); runCurrent()
         assertEquals(2, r.hooks.asks)
         assertTrue(r.state.notificationsAsked)
         assertTrue(r.settings.value.notificationsAsked)
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to false, "stopReason" to "end_turn")); runCurrent()
+        r.link.emit(turnFrame("sessionId" to "a", "running" to false, "stopReason" to "end_turn")); runCurrent()
         r.model.send(r.model.store("a"), "three"); runCurrent()
         assertEquals(2, r.hooks.asks)
     }

@@ -1,0 +1,8 @@
+{
+  "sessionId": "s-claude-1",
+  "sinceSeq": 41,
+  "epoch": "e-7f3a",
+  "cwd": "/Users/me/game",
+  "paged": true,
+  "agent": "claude"
+}

@@ -5,7 +5,7 @@ use super::Hub;
 use crate::acp::{RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
-use crate::protocol::{self, AgentFlagsPush, AutoApproveParams, AutoApproveResult, DetachParams, NoticedParams, OkResult, OrchestratorParams, OrchestratorResult, SessionFlagsPush};
+use crate::protocol::{self, AgentFlagsPush, AutoApproveParams, CancelParams, RequestMethod, AutoApproveResult, DetachParams, NoticedParams, OkResult, OrchestratorParams, OrchestratorResult, SessionFlagsPush};
 use crate::rt;
 use serde::de::DeserializeOwned;
 
@@ -21,7 +21,6 @@ fn is_mode(o: &Value) -> bool { o.get("category").as_str() == Some("mode") || o.
 impl Hub {
     pub fn handle_call(&self, client: Option<&ClientRef>, method: &str, params: Value) -> RpcResult {
         let params = if params.is_null() { Value::object() } else { params };
-        let sid = params.get("sessionId").as_str().unwrap_or("").to_string();
         match method {
             "bridge/info" => Ok(protocol::to_value(&self.info())),
             "bridge/attach" => self.attach(client, &params),
@@ -82,7 +81,7 @@ impl Hub {
             "session/new" => self.new_session(client, params),
             "session/list" => self.list_sessions(params),
             "session/prompt" => self.prompt(client, params),
-            "session/cancel" => self.cancel(&sid),
+            "session/cancel" => { let p: CancelParams = params_of(&params)?; self.cancel(&p.session_id) }
             "bridge/unqueue" => self.unqueue(&params),
             "bridge/requeue" => self.requeue(client, &params),
             "session/set_config_option" => self.set_config_option(method, params),
@@ -104,7 +103,7 @@ impl Hub {
         // approve anything already waiting
         if enabled {
             let waiting: Vec<(String, Value)> = st.pending.values()
-                .filter(|p| p.session_id == sid && p.method == "session/request_permission")
+                .filter(|p| p.session_id == sid && p.method == RequestMethod::Permission)
                 .map(|p| (p.key.clone(), p.params.get("options").clone())).collect();
             for (key, options) in waiting {
                 let opts = options.items();

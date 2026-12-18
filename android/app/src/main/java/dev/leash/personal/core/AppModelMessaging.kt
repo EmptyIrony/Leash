@@ -1,15 +1,26 @@
 package dev.leash.personal.core
 
 import dev.leash.personal.core.protocol.AutoApproveParams
+import dev.leash.personal.core.protocol.ContinueParams
 import dev.leash.personal.core.protocol.OrchestratorParams
 import dev.leash.personal.core.protocol.OrchestratorResult
+import dev.leash.personal.core.protocol.PromptHandling
+import dev.leash.personal.core.protocol.PromptOutcome
+import dev.leash.personal.core.protocol.PromptParams
+import dev.leash.personal.core.protocol.ProtocolError
+import dev.leash.personal.core.protocol.RequeueParams
+import dev.leash.personal.core.protocol.RequeueResult
+import dev.leash.personal.core.protocol.UnqueueParams
+import dev.leash.personal.core.protocol.UnqueueResult
 import dev.leash.personal.core.protocol.decodeProtocol
 import dev.leash.personal.core.protocol.toProtocolJson
+import dev.leash.personal.core.protocol.withField
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 
 internal fun AppModel.sendImpl(
@@ -38,10 +49,13 @@ internal fun AppModel.sendImpl(
     if (wasIdle) turnStartedHere(st.sessionId)
     scope.launch {
         try {
-            val params = linkedMapOf<String, Any?>("sessionId" to st.sessionId, "prompt" to blocks, "agent" to st.agent)
-            if (steer) params["steer"] = true
-            val r = link.call("session/prompt", j(params), null)
-            if (r["queued"].bool == true) dropEcho(st, echoId)
+            val params = PromptParams(sessionId = st.sessionId, steer = if (steer) true else null, agent = st.agent)
+            val r = link.call("session/prompt", params.toProtocolJson().withField("prompt", JsonArray(blocks)), null)
+            // the bridge was mid-turn after all and queued it (a turn that ran answers with the agent's result: no outcome)
+            if (r["outcome"] != null) {
+                val handled = decodeProtocol<PromptHandling>(r, "session/prompt result")
+                if (handled?.outcome == PromptOutcome.Queued || handled?.outcome == PromptOutcome.QueuedToSteer) dropEcho(st, echoId)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -152,7 +166,7 @@ internal fun AppModel.continueTurnImpl(st: ChatStore, retried: Boolean) {
     turnStartedHere(st.sessionId)
     scope.launch {
         try {
-            link.call("bridge/continue", jsonObj("sessionId" to st.sessionId, "agent" to st.agent), null)
+            link.call("bridge/continue", ContinueParams(sessionId = st.sessionId, agent = st.agent).toProtocolJson(), null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -193,7 +207,8 @@ internal fun AppModel.sendQueuedImpl(st: ChatStore) {
     if (wasIdle) turnStartedHere(st.sessionId)
     scope.launch {
         try {
-            link.call("session/prompt", jsonObj("sessionId" to st.sessionId, "prompt" to emptyList<Any>(), "steer" to true, "agent" to st.agent), null)
+            val params = PromptParams(sessionId = st.sessionId, steer = true, agent = st.agent)
+            link.call("session/prompt", params.toProtocolJson().withField("prompt", JsonArray(emptyList())), null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -220,8 +235,7 @@ internal fun AppModel.unqueueImpl(st: ChatStore, q: QueuedMessage) {
     st.queued = st.queued.filter { it.id != q.id }
     scope.launch {
         try {
-            val r = link.call("bridge/unqueue", jsonObj("sessionId" to st.sessionId, "id" to q.id, "agent" to st.agent))
-            val blocks = r["prompt"].array ?: emptyList()
+            val blocks = unqueuePrompt(st, q)
             val links = blocks.mapNotNull(FileRef::linkText)
             val text = (blocks.filter { it["type"].string == "text" }.mapNotNull { it["text"].string } + links).joinToString("\n")
             val imgs = blocks.filter { it["type"].string == "image" }.mapNotNull { it["data"].string }.mapNotNull(::decodeBase64)
@@ -238,6 +252,13 @@ internal fun AppModel.unqueueImpl(st: ChatStore, q: QueuedMessage) {
     }
 }
 
+/** `bridge/unqueue`: the queued message's prompt blocks, loose ACP JSON beside the typed [UnqueueResult]. */
+private suspend fun AppModel.unqueuePrompt(st: ChatStore, q: QueuedMessage): List<JsonElement> {
+    val r = link.call("bridge/unqueue", UnqueueParams(sessionId = st.sessionId, id = q.id, agent = st.agent).toProtocolJson())
+    decodeProtocol<UnqueueResult>(r, "bridge/unqueue result") ?: throw ProtocolError("bridge/unqueue result", IllegalArgumentException("no result"))
+    return r["prompt"].array ?: emptyList()
+}
+
 internal fun AppModel.removeQueuedImpl(st: ChatStore, q: QueuedMessage) {
     val index = st.queued.indexOfFirst { it.id == q.id }.let { if (it < 0) st.queued.size else it }
     st.queued = st.queued.filter { it.id != q.id }
@@ -245,7 +266,7 @@ internal fun AppModel.removeQueuedImpl(st: ChatStore, q: QueuedMessage) {
     st.removedQueued = removed
     st.removedPrompt = scope.async {
         try {
-            return@async link.call("bridge/unqueue", jsonObj("sessionId" to st.sessionId, "id" to q.id, "agent" to st.agent)).get("prompt").array
+            return@async unqueuePrompt(st, q)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -273,7 +294,9 @@ internal fun AppModel.undoRemoveQueuedImpl(st: ChatStore) {
             return@launch
         }
         try {
-            link.call("bridge/requeue", jsonObj("sessionId" to st.sessionId, "id" to q.id, "prompt" to blocks, "index" to removed.index, "agent" to st.agent))
+            val params = RequeueParams(sessionId = st.sessionId, id = q.id, index = removed.index.toLong(), agent = st.agent)
+            val r = link.call("bridge/requeue", params.toProtocolJson().withField("prompt", JsonArray(blocks)))
+            decodeProtocol<RequeueResult>(r, "bridge/requeue result") ?: throw ProtocolError("bridge/requeue result", IllegalArgumentException("no result"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

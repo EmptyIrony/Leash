@@ -52,6 +52,24 @@ final class ProtocolFixturesTests: XCTestCase {
         "SessionRead": roundTrip(SessionRead.self),
         "SessionRewoundPush": roundTrip(SessionRewoundPush.self),
         "SessionUnlockedPush": roundTrip(SessionUnlockedPush.self),
+        "AttachParams": roundTrip(AttachParams.self),
+        "AttachResult": roundTrip(AttachResult.self),
+        "HistoryParams": roundTrip(HistoryParams.self),
+        "HistoryResult": roundTrip(HistoryResult.self),
+        "UpdatePush": roundTrip(UpdatePush.self),
+        "TurnPush": roundTrip(TurnPush.self),
+        "QueuePush": roundTrip(QueuePush.self),
+        "PromptParams": roundTrip(PromptParams.self),
+        "PromptHandling": roundTrip(PromptHandling.self),
+        "ContinueParams": roundTrip(ContinueParams.self),
+        "CancelParams": roundTrip(CancelParams.self),
+        "UnqueueParams": roundTrip(UnqueueParams.self),
+        "UnqueueResult": roundTrip(UnqueueResult.self),
+        "RequeueParams": roundTrip(RequeueParams.self),
+        "RequeueResult": roundTrip(RequeueResult.self),
+        "AgentRequest": roundTrip(AgentRequest.self),
+        "ResolvedPush": roundTrip(ResolvedPush.self),
+        "ErrorPush": roundTrip(ErrorPush.self),
     ]
 
     private static func roundTrip<T: Codable>(_ type: T.Type) -> (Data) throws -> Data {
@@ -141,6 +159,41 @@ final class ProtocolFixturesTests: XCTestCase {
             XCTAssertEqual(row.updatedAt == nil, e.updatedAt == nil, "updatedAt is ISO 8601")
             XCTAssertEqual(row.turnEndedAt?.timeIntervalSince1970 ?? -1, e.turnEndedAt.map { $0 / 1000 } ?? -1, accuracy: 0.001)
         }
+    }
+
+    /// The `update` push's hand-written fast path reads the shared sample as the generated decoder does, and as strictly.
+    func testTheUpdateFastPathMatchesTheGeneratedDecoder() throws {
+        let sample = try JSON.decode(Data(contentsOf: TestFixtures.protocolDirectory.appendingPathComponent("UpdatePush.json")))
+        let content: JSON = ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "Hi"]]
+        let frame = sample.with("op", "update").with("update", content)
+        XCTAssertEqual(try UpdatePush(frame: frame), try sample.decoded(as: UpdatePush.self, what: "update push"))
+        for key in ["agentId", "sessionId", "epoch", "seq"] {
+            XCTAssertThrowsError(try UpdatePush(frame: frame.without([key])), key) { XCTAssertTrue($0 is ProtocolError) }
+        }
+        XCTAssertThrowsError(try UpdatePush(frame: frame.with("seq", 1.5)), "a whole seq")
+        XCTAssertThrowsError(try UpdatePush(frame: frame.with("seq", "58")), "a number")
+    }
+
+    /// Messages with ACP content beside their typed fields decode without it, and the content stays as it came.
+    func testLooseContentStaysBesideTheTypedFields() throws {
+        let result = try JSON.decode(Data(contentsOf: TestFixtures.protocolDirectory.appendingPathComponent("AttachResult.json")))
+        let events: JSON = [["seq": 57, "update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "x"]]]]
+        let full = result.with("events", events).with("configOptions", nil).with("pending", [])
+        let a = try full.without(AppModel.attachContentKeys).decoded(as: AttachResult.self, what: "attach")
+        XCTAssertEqual(a.lastSeq, 57)
+        XCTAssertEqual(a.queue.map { QueuedMessage($0) }.map(\.imageCount), [1])
+        XCTAssertEqual(full["events"], events)
+
+        let request = try JSON.decode(Data(contentsOf: TestFixtures.protocolDirectory.appendingPathComponent("AgentRequest.json")))
+        let r = try request.decoded(as: AgentRequest.self, what: "request")
+        let req = PendingRequest(r, params: ["toolCall": ["title": "Bash"]])
+        XCTAssertTrue(req.isPermission)
+        XCTAssertEqual(req.toolTitle, "Bash")
+        XCTAssertEqual(req.subagent?.agentType, "Explore")
+        XCTAssertEqual(req.createdAt?.timeIntervalSince1970 ?? 0, 1797299200, accuracy: 0.001)
+
+        let missingReason: JSON = ["key": "claude:r3", "sessionId": "s"]
+        XCTAssertThrowsError(try missingReason.decoded(as: ResolvedPush.self, what: "resolved"), "the reason is required")
     }
 
     func testAbsentOptionalsAreLeftOut() throws {

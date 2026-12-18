@@ -312,9 +312,11 @@ async function handleCall(client, state, id, method, params) {
             running: true,
             subagents: 0,
             lastStopReason: null,
+            bytesPerToken: 4,
             title: 'Catchup Race',
             autoApprove: false,
             phoneUse: false,
+            extensions: [],
             queue: [],
             pending: [],
             availableCommands: [],
@@ -343,9 +345,11 @@ async function handleCall(client, state, id, method, params) {
           running: false,
           subagents: 0,
           lastStopReason: 'end_turn',
+          bytesPerToken: 4,
           title: 'Catchup Race',
           autoApprove: false,
           phoneUse: false,
+          extensions: [],
           queue: [],
           pending: [],
           availableCommands: [],
@@ -368,9 +372,11 @@ async function handleCall(client, state, id, method, params) {
           running: true,
           subagents: 0,
           lastStopReason: null,
+          bytesPerToken: 4,
           title: 'Midturn Error Session',
           autoApprove: false,
           phoneUse: false,
+          extensions: [],
           queue: [],
           pending: [],
           availableCommands: [],
@@ -420,7 +426,7 @@ async function handleCall(client, state, id, method, params) {
           client.sendJson({ op: 'update', agentId: 'agy', sessionId: sid, epoch, seq, update });
         };
 
-        client.sendJson({ op: 'turn', sessionId: sid, running: true, subagents: 0, stopReason: null, startedAt: Date.now() });
+        client.sendJson({ op: 'turn', agentId: 'agy', sessionId: sid, running: true, subagents: 0, startedAt: Date.now(), bytesPerToken: 4 });
         recordAndSend({
           sessionUpdate: 'user_message_chunk',
           content: { type: 'text', text: promptText },
@@ -445,7 +451,7 @@ async function handleCall(client, state, id, method, params) {
           model: 'Gemini 4 Neon',
           stopReason: 'end_turn',
         });
-        client.sendJson({ op: 'turn', sessionId: sid, running: false, subagents: 0, stopReason: 'end_turn', startedAt: null });
+        client.sendJson({ op: 'turn', agentId: 'agy', sessionId: sid, running: false, subagents: 0, stopReason: 'end_turn', turnEndedAt: Date.now(), bytesPerToken: 4 });
         return ok({ stopReason: 'end_turn' });
       }
 
@@ -503,7 +509,9 @@ server.on('upgrade', (req, socket) => {
         // accepted silently
       } else if (msg.op === 'reply') {
         if (msg.id != null) client.sendJson({ op: 'result', id: msg.id, result: { ok: true } });
-        if (msg.key) client.sendJson({ op: 'resolved', key: msg.key });
+        // protocol::ResolvedPush: the request's conversation comes from the recorded request frame
+        const asked = fixtures.subagent.frames.find(f => f.op === 'request' && f.key === msg.key);
+        if (msg.key) client.sendJson({ op: 'resolved', key: msg.key, sessionId: asked?.sessionId ?? 'unknown', reason: 'answered' });
       } else if (msg.op === 'call') {
         handleCall(client, state, msg.id, msg.method, msg.params).catch(e => {
           client.sendJson({ op: 'result', id: msg.id, error: { code: -32603, message: String(e?.message || e) } });

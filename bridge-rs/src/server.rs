@@ -252,7 +252,7 @@ impl Server {
 
     fn on_message(self: &Arc<Self>, client: &ClientRef, data: &str, seen: &dyn Fn(&ClientRef)) {
         let recv_at = rt::now_ms();
-        let m = match json::parse(data) { Ok(m) => m, Err(_) => { seen(client); client.send(obj! { "op" => "error", "message" => "invalid json" }); return; } };
+        let m = match json::parse(data) { Ok(m) => m, Err(_) => { seen(client); client.send(crate::protocol::push("error", &crate::protocol::ErrorPush { problem: crate::protocol::FrameProblem::InvalidJson, unknown_op: None })); return; } };
         match m.get("op").as_str() {
             Some("presence") => {
                 let said = presence_text(&m);
@@ -303,7 +303,7 @@ impl Server {
                     c.send(msg);
                 });
             }
-            _ => client.send(obj! { "op" => "error", "message" => format!("unknown op {}", if m.has("op") { m.get("op").to_js_string() } else { "undefined".into() }) }),
+            _ => client.send(crate::protocol::push("error", &crate::protocol::ErrorPush { problem: crate::protocol::FrameProblem::UnknownOp, unknown_op: m.get("op").as_str().map(String::from) })),
         }
     }
 }
@@ -379,7 +379,8 @@ mod tests {
         let e = recv_until(&mut s, |m| m.get("id").as_f64() == Some(3.0));
         assert_eq!(e.get("error").get("code").as_f64(), Some(-32601.0));
         send(&mut s, obj! { "op" => "nope" });
-        assert_eq!(recv_until(&mut s, |m| m.get("op").as_str() == Some("error")).get("message").as_str(), Some("unknown op nope"));
+        let e = recv_until(&mut s, |m| m.get("op").as_str() == Some("error"));
+        assert_eq!((e.get("problem").as_str(), e.get("unknownOp").as_str()), (Some("unknownOp"), Some("nope")));
         // a WebSocket ping gets its pong (through the writer); a close gets the same code and reason back
         s.send(Message::Ping(b"hey".to_vec().into())).unwrap();
         loop { if let Message::Pong(d) = s.read().unwrap() { assert_eq!(&d[..], b"hey"); break; } }

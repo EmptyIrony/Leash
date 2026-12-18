@@ -5,7 +5,9 @@ use super::util::link_text;
 use super::{subagents_running, Core, Hub, HubEvent, Locked};
 use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
+use super::calls::params_of;
 use crate::json::Value;
+use crate::protocol::{self, ContinueParams, OkResult, PromptHandling, PromptOutcome, PromptParams, QueuePush, RequeueParams, RequeueResult, TurnPush, UnqueueParams, UnqueueResult};
 use crate::rt;
 use crate::text::{js_slice, js_trim};
 
@@ -13,6 +15,8 @@ use crate::text::{js_slice, js_trim};
 fn join_text(v: &Value) -> String { if v.is_null() { String::new() } else { v.to_js_string() } }
 
 fn synthetic() -> Value { obj! { "leash" => obj! { "synthetic" => true } } }
+
+fn steered() -> Value { protocol::to_value(&PromptHandling { outcome: PromptOutcome::Steered, id: None }) }
 
 pub const CONTINUE_PROMPT: &str = "<leash-continue>Continue from where you left off.</leash-continue>";
 
@@ -31,35 +35,34 @@ fn merge_usage(acc: Option<Value>, next: Value) -> Value {
 
 impl Hub {
     /// The turn's state to the phones, and to the Team board (who is working).
-    pub(crate) fn broadcast_turn(&self, st: &mut Locked<'_>, sid: &str, extra: Value) {
+    pub(crate) fn broadcast_turn(&self, st: &mut Locked<'_>, sid: &str) {
         let subagents = subagents_running(st, sid);
         let Some(s) = st.sessions.get(sid) else { return };
         let busy = s.running || subagents > 0;
-        let mut msg = obj! {
-            "op" => "turn", "sessionId" => sid, "running" => s.running, "subagents" => subagents,
-            "stopReason" => if busy { Value::Null } else { s.last_stop_reason.clone().into() },
-            "startedAt" => if busy && s.turn_start > 0 { Value::from(s.turn_start) } else { Value::Null },
+        let msg = TurnPush {
+            agent_id: self.id.clone(), session_id: sid.to_string(), running: s.running, subagents: subagents as u64,
+            stop_reason: if busy { None } else { s.last_stop_reason.clone() },
+            started_at: (busy && s.turn_start > 0).then_some(s.turn_start),
             // the bridge's clock, as session/list's turnEndedAt and the read marks (bridge/read) are
-            "turnEndedAt" => if busy { Value::Null } else { s.turn_ended_at.into() },
+            turn_ended_at: if busy { None } else { s.turn_ended_at },
             // for the phones' live tok/s estimate from streamed bytes (the model may change between turns)
-            "bytesPerToken" => super::session_bytes_per_token(&**st, s),
+            bytes_per_token: super::session_bytes_per_token(&**st, s),
         };
-        if let Some(m) = extra.as_object() { msg.obj_mut().extend(m); }
         let v = s.view();
-        self.broadcast(msg);
+        self.broadcast(protocol::push("turn", &msg));
         st.outbox.push(HubEvent::Turn(v));
     }
 
     /// A message from a phone. Idle: starts a turn (after anything still queued). Mid-turn: plain messages wait in the
-    /// queue for the turn's end; `steer: true` (or legacy `interrupt: true`) injects after the current step without
-    /// cancelling in-flight tools (via `_session/steering` or agy's overlapping `session/prompt`).
+    /// queue for the turn's end; `steer: true` injects after the current step without cancelling in-flight tools (via
+    /// `_session/steering` or agy's overlapping `session/prompt`).
     pub fn prompt(&self, client: Option<&ClientRef>, params: Value) -> RpcResult {
+        let p: PromptParams = params_of(&params)?;
         { let st = self.lock(); self.require_agent(&st)?; }
-        let sid = params.get("sessionId").to_js_string();
+        let sid = p.session_id;
         self.check_lock(&sid, true, self.locks_max_age_ms)?;
-        let steer = params.get("steer").truthy() || params.get("interrupt").truthy();
+        let steer = p.steer == Some(true);
         let mut rest = params.clone();
-        rest.remove("interrupt");
         rest.remove("steer");
         let blocks: Vec<Value> = rest.get("prompt").as_array().cloned().unwrap_or_default();
         let mut st = self.lock();
@@ -91,14 +94,14 @@ impl Hub {
             if self.prompt_steers(&st) {
                 let has_pending = st.pending.values().any(|p| p.session_id == sid);
                 if has_pending {
-                    let id = item.as_ref().map(|i| Value::from(i.id.as_str())).unwrap_or(Value::Null);
+                    let id = item.as_ref().map(|i| i.id.clone());
                     let s = st.sessions.get_mut(&sid).unwrap();
                     if let Some(it) = item { s.queue.push(it); }
                     if s.queue.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
                     s.steer_after_pending = true;
                     s.hold_queue = false;
                     self.broadcast_queue(&st, &sid);
-                    return Ok(obj! { "queued" => true, "steeringAfterPending" => true, "id" => id });
+                    return Ok(protocol::to_value(&PromptHandling { outcome: PromptOutcome::QueuedToSteer, id }));
                 }
                 let mut items = self.take_queue(&mut st, &sid);
                 items.extend(item);
@@ -111,14 +114,15 @@ impl Hub {
         let id = item.id.clone();
         st.sessions.get_mut(&sid).unwrap().queue.push(item);
         self.broadcast_queue(&st, &sid);
-        Ok(obj! { "queued" => true, "id" => id })
+        Ok(protocol::to_value(&PromptHandling { outcome: PromptOutcome::Queued, id: Some(id) }))
     }
 
     /// Resume an interrupted turn (e.g. after bridge/agent restart or max_tokens) with a tagged prompt that renders
     /// as a subtle divider instead of a user bubble, across all agents (agy, Claude Code, Codex).
     pub fn continue_turn(&self, client: Option<&ClientRef>, params: Value) -> RpcResult {
+        let p: ContinueParams = params_of(&params)?;
         { let st = self.lock(); self.require_agent(&st)?; }
-        let sid = params.get("sessionId").to_js_string();
+        let sid = p.session_id;
         self.check_lock(&sid, true, self.locks_max_age_ms)?;
         let mut st = self.lock();
         st.interrupted_on_restart.remove(&sid);
@@ -128,7 +132,7 @@ impl Hub {
             _ => return Err(RpcError::new(-32004, "attach to the session before prompting")),
         }
         if st.sessions.get(&sid).is_some_and(|s| s.running) {
-            return Ok(obj! { "ok" => true, "alreadyRunning" => true });
+            return Ok(protocol::to_value(&PromptHandling { outcome: PromptOutcome::AlreadyRunning, id: None }));
         }
         let item = self.queue_item(&mut st, vec![obj! { "type" => "text", "text" => CONTINUE_PROMPT }], client);
         let s = st.sessions.get_mut(&sid).unwrap();
@@ -150,7 +154,7 @@ impl Hub {
         drop(st);
         let r = agent.map(|a| a.call("_session/steering", obj! { "sessionId" => sid, "prompt" => blocks, "_meta" => obj! { "steering" => obj! { "idleBehavior" => "promptRequired" } } }, 0));
         match r {
-            Some(Ok(r)) if r.get("outcome").as_str() == Some("injected") => return Ok(obj! { "steered" => true }),
+            Some(Ok(r)) if r.get("outcome").as_str() == Some("injected") => return Ok(steered()),
             Some(Err(e)) => {
                 if e.code == -32601 { self.lock().steering_broken = true; }
                 self.log(format!("steering failed, sending as a prompt: {}", e.message));
@@ -171,7 +175,7 @@ impl Hub {
                 h.log(format!("steered prompt failed: {}", e.message));
             }
         });
-        Ok(obj! { "steered" => true })
+        Ok(steered())
     }
 
     pub(crate) fn queue_item(&self, st: &mut State, blocks: Vec<Value>, client: Option<&ClientRef>) -> QueueItem {
@@ -199,8 +203,8 @@ impl Hub {
     }
 
     pub(crate) fn broadcast_queue(&self, st: &State, sid: &str) {
-        let items = st.sessions.get(sid).map(Session::queue_summary).unwrap_or(Value::Array(vec![]));
-        self.broadcast(obj! { "op" => "queue", "sessionId" => sid, "items" => items });
+        let items = st.sessions.get(sid).map(Session::queue_summary).unwrap_or_default();
+        self.broadcast(protocol::push("queue", &QueuePush { agent_id: self.id.clone(), session_id: sid.to_string(), items }));
     }
 
     pub(crate) fn cancel_turn(&self, st: &mut Locked<'_>, sid: &str) {
@@ -265,7 +269,7 @@ impl Hub {
             s.speed_clock.reset(now);
             s.last_stop_reason = None;
             s.end_pending = false;
-            self.broadcast_turn(st, sid, Value::object());
+            self.broadcast_turn(st, sid);
         }
         Ok((agent, prompt))
     }
@@ -337,7 +341,7 @@ impl Hub {
             let s = st.sessions.get_mut(sid).unwrap();
             s.running = false;
             s.synth_user_text.clear();
-            self.broadcast_turn(&mut st, sid, Value::object());
+            self.broadcast_turn(&mut st, sid);
         }
         r
     }
@@ -373,37 +377,40 @@ impl Hub {
 
     /// Take a queued message back (to edit it, or drop it): it is returned with its content.
     pub fn unqueue(&self, params: &Value) -> RpcResult {
-        let sid = params.get("sessionId").to_js_string();
-        let id = params.get("id");
+        let p: UnqueueParams = params_of(params)?;
+        let sid = p.session_id;
         let mut st = self.lock();
         let s = st.sessions.get_mut(&sid);
-        let i = s.as_ref().and_then(|s| s.queue.iter().position(|q| id.as_str() == Some(q.id.as_str())));
+        let i = s.as_ref().and_then(|s| s.queue.iter().position(|q| q.id == p.id));
         let (Some(s), Some(i)) = (s, i) else { return Err(RpcError::new(-32024, "message already sent")) };
         let it = s.queue.remove(i);
         if s.queue.is_empty() { s.steer_after_pending = false; }
         self.broadcast_queue(&st, &sid);
-        Ok(obj! { "id" => it.id, "prompt" => it.blocks })
+        // the blocks are ACP content: beside the typed result as they are
+        let mut out = protocol::to_value(&UnqueueResult { id: it.id });
+        out.set("prompt", it.blocks);
+        Ok(out)
     }
 
     /// Undo of a dropped queued message: the `prompt` that unqueue returned goes back in at `index` (clamped), under its
     /// old `id` while no other message has it. It waits like any queued message (a held queue stays held).
     pub fn requeue(&self, client: Option<&ClientRef>, params: &Value) -> RpcResult {
-        let sid = params.get("sessionId").to_js_string();
+        let p: RequeueParams = params_of(params)?;
+        let sid = p.session_id;
         let mut st = self.lock();
         if !st.sessions.has(&sid) { return Err(RpcError::new(-32004, "attach to the session before queueing")); }
         let blocks: Vec<Value> = params.get("prompt").as_array().cloned().unwrap_or_default();
         if blocks.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
         let mut item = self.queue_item(&mut st, blocks, client);
         let s = st.sessions.get_mut(&sid).unwrap();
-        if let Some(id) = params.get("id").as_str().filter(|id| !id.is_empty()) {
-            if !s.queue.iter().any(|q| q.id == id) { item.id = id.to_string(); }
+        if let Some(id) = p.id.filter(|id| !id.is_empty()) {
+            if !s.queue.iter().any(|q| q.id == id) { item.id = id; }
         }
-        let index = params.get("index").as_f64().filter(|n| n.fract() == 0.0 && n.is_finite());
-        let at = match index { Some(n) => (n.max(0.0) as usize).min(s.queue.len()), None => s.queue.len() };
+        let at = match p.index { Some(n) => (n.min(usize::MAX as u64) as usize).min(s.queue.len()), None => s.queue.len() };
         let id = item.id.clone();
         s.queue.insert(at, item);
         self.broadcast_queue(&st, &sid);
-        Ok(obj! { "id" => id, "index" => at })
+        Ok(protocol::to_value(&RequeueResult { id, index: at as u64 }))
     }
 
     /// Persist mid-turn usage observed before an errored/interrupted turn (e.g. `agy` `turnUsage`
@@ -529,6 +536,6 @@ impl Hub {
         self.require_agent(&st)?;
         if let Some(s) = st.sessions.get_mut(sid) { if s.running { s.steer_after_pending = false; s.hold_queue = true; } }
         self.cancel_turn(&mut st, sid);
-        Ok(obj! { "ok" => true })
+        Ok(protocol::to_value(&OkResult { ok: true }))
     }
 }

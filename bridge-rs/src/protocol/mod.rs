@@ -18,12 +18,17 @@
 //!     `LEASH_REGEN_FIXTURES=1 cargo test protocol::` rewrites `fixtures/protocol/`. Both app test suites decode
 //!     every fixture and must write back the same JSON. Then use the field in the bridge and the apps.
 //!
+//! ACP content inside a bridge message (an event's `update`, a request's `params`, prompt blocks; see conversation.rs) is
+//! not a field: the type's doc names the key, the bridge sets it on the value after `to_value`, and the apps read it as
+//! JSON beside the decoded rest, so large or streamed content never goes through serde or Codable whole.
+//!
 //! The bridge itself still speaks `crate::json::Value`: build the struct, then `to_value` (field order kept). State the
 //! bridge keeps as JSON (team.json's threads, the agents' session lists with the hub's `_leash` marks) is turned into
 //! these types where it goes out (team/view.rs, router/list.rs), so a field the apps get is added there too. A field is
 //! never named after a Swift keyword (`protocol`, `extension`, …): the generated Swift would not compile.
 
 pub mod agents;
+pub mod conversation;
 pub mod quota;
 pub mod sessions;
 pub mod team;
@@ -32,6 +37,7 @@ pub mod usage;
 mod fixtures;
 
 pub use agents::*;
+pub use conversation::*;
 pub use quota::*;
 pub use sessions::*;
 pub use team::*;

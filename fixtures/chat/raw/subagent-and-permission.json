@@ -20,6 +20,8 @@
     "epoch": "epoch-sub-1",
     "lastSeq": 0,
     "reset": true,
+    "bytesPerToken": 4,
+    "extensions": [],
     "running": false,
     "subagents": 0,
     "lastStopReason": null,
@@ -36,6 +38,8 @@
   "frames": [
     {
       "op": "turn",
+      "agentId": "claude",
+      "bytesPerToken": 4,
       "sessionId": "subagent-and-permission",
       "running": true,
       "subagents": 0,
@@ -139,6 +143,7 @@
     },
     {
       "op": "resolved",
+      "reason": "answered",
       "key": "claude:r1",
       "sessionId": "subagent-and-permission"
     },
@@ -225,6 +230,8 @@
     },
     {
       "op": "turn",
+      "agentId": "claude",
+      "bytesPerToken": 4,
       "sessionId": "subagent-and-permission",
       "running": false,
       "subagents": 1,
@@ -259,6 +266,8 @@
     },
     {
       "op": "turn",
+      "agentId": "claude",
+      "bytesPerToken": 4,
       "sessionId": "subagent-and-permission",
       "running": false,
       "subagents": 0,

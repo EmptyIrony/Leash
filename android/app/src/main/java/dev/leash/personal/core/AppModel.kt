@@ -5,6 +5,7 @@ import dev.leash.personal.core.protocol.AgentUpdate
 import dev.leash.personal.core.protocol.AgentUpdateFailure
 import dev.leash.personal.core.protocol.AgentUpdateResult
 import dev.leash.personal.core.protocol.AgentUpdateStage
+import dev.leash.personal.core.protocol.CancelParams
 import dev.leash.personal.core.protocol.DetachParams
 import dev.leash.personal.core.protocol.NoticedParams
 import dev.leash.personal.core.protocol.ReadParams
@@ -436,7 +437,7 @@ class AppModel(
     fun unqueue(st: ChatStore, q: QueuedMessage) = unqueueImpl(st, q)
     fun removeQueued(st: ChatStore, q: QueuedMessage) = removeQueuedImpl(st, q)
     fun undoRemoveQueued(st: ChatStore) = undoRemoveQueuedImpl(st)
-    fun cancel(st: ChatStore) { scope.launch { runCatching { link.call("session/cancel", jsonObj("sessionId" to st.sessionId, "agent" to st.agent)) } } }
+    fun cancel(st: ChatStore) { scope.launch { runCatching { link.call("session/cancel", CancelParams(sessionId = st.sessionId, agent = st.agent).toProtocolJson()) } } }
     fun setConfig(st: ChatStore, option: ConfigOption, value: JsonElement) = setConfigImpl(st, option, value)
     fun needsApproveAllConfirmation(mode: String): Boolean = approvesAll(mode) && !(if (mode == "bypassPermissions") s.bypassConfirmed else s.turboConfirmed)
     fun confirmApproveAll(mode: String) { set { if (mode == "bypassPermissions") copy(bypassConfirmed = true) else copy(turboConfirmed = true) }; persist() }

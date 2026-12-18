@@ -149,7 +149,7 @@ fn queued_while_running_then_flushed() {
     let first = rt::background("turn", move || h2.handle_call(None, "session/prompt", text_prompt(&s2, "slow one")));
     p.wait_op("turn", |m| m.get("running").truthy());
     let q = h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "second")).unwrap();
-    assert!(q.get("queued").truthy());
+    assert_eq!(q.get("outcome").as_str(), Some("queued"));
     assert_eq!(p.wait_op("queue", |m| !m.get("items").items().is_empty()).get("items").idx(0).get("text").as_str(), Some("second"));
     assert_eq!(first.wait().unwrap().get("stopReason").as_str(), Some("end_turn"));
     // the queue goes out right after, as its own prompt, with no idle in between
@@ -398,12 +398,12 @@ fn agy_step_boundary_steer_and_pending_deferral() {
     p.wait_op("turn", |m| m.get("running").truthy());
     // Plain send queues
     let q = h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "queued")).unwrap();
-    assert!(q.get("queued").truthy());
+    assert_eq!(q.get("outcome").as_str(), Some("queued"));
     // Send Next (steer: true) merges queue + draft and injects without cancelling the running turn
     let mut sp = text_prompt(&sid, "steer agy");
     sp.set("steer", true);
     let r = h.handle_call(Some(&p.client), "session/prompt", sp).unwrap();
-    assert_eq!(r.get("steered").as_bool(), Some(true));
+    assert_eq!(r.get("outcome").as_str(), Some("steered"));
     assert_eq!(first.wait().unwrap().get("stopReason").as_str(), Some("end_turn"));
     p.wait_op("turn", |m| !m.get("running").truthy());
     assert_eq!(p.ops("turn").iter().filter(|m| !m.get("running").truthy()).count(), 1, "no idle blip");
@@ -424,8 +424,7 @@ fn agy_step_boundary_steer_and_pending_deferral() {
     let mut sp2 = text_prompt(&sid, "after perm");
     sp2.set("steer", true);
     let def = h.handle_call(Some(&p.client), "session/prompt", sp2).unwrap();
-    assert_eq!(def.get("queued").as_bool(), Some(true));
-    assert_eq!(def.get("steeringAfterPending").as_bool(), Some(true));
+    assert_eq!(def.get("outcome").as_str(), Some("queuedToSteer"));
     h.reply(Some(&p.client), req.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
     assert_eq!(second.wait().unwrap().get("stopReason").as_str(), Some("end_turn"));
     p.wait_op("turn", |_| p.ops("turn").iter().filter(|m| !m.get("running").truthy()).count() == 2);
@@ -449,11 +448,11 @@ fn protocol_steer_queues_on_plain_send_and_injects_on_steer() {
     let first = rt::background("turn", move || h2.handle_call(None, "session/prompt", text_prompt(&s2, "slow")));
     p.wait_op("turn", |m| m.get("running").truthy());
     let q = h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "first q")).unwrap();
-    assert_eq!(q.get("queued").as_bool(), Some(true));
+    assert_eq!(q.get("outcome").as_str(), Some("queued"));
     let mut sp = text_prompt(&sid, "cut in");
     sp.set("steer", true);
     let r = h.handle_call(Some(&p.client), "session/prompt", sp).unwrap();
-    assert_eq!(r.get("steered").as_bool(), Some(true));
+    assert_eq!(r.get("outcome").as_str(), Some("steered"));
     assert_eq!(first.wait().unwrap().get("stopReason").as_str(), Some("end_turn"));
     p.wait_op("turn", |m| !m.get("running").truthy());
     let text: String = p.ops("update").iter()

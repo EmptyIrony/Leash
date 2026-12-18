@@ -10,7 +10,8 @@ use super::{busy, subagents_running, Core, Hub};
 use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
-use crate::protocol::{self, SessionCreatedPush};
+use crate::protocol::{self, AttachParams, AttachResult, HistoryParams, HistoryResult, SessionCreatedPush};
+use super::calls::params_of;
 use crate::rt::{self, Deferred};
 use std::collections::HashSet;
 
@@ -397,9 +398,11 @@ impl Hub {
     }
 
     pub fn attach(&self, client: Option<&ClientRef>, params: &Value) -> RpcResult {
-        let sid = params.get("sessionId").as_str().filter(|s| !s.is_empty()).ok_or_else(|| RpcError::new(-32602, "sessionId required"))?.to_string();
-        let cwd = params.get("cwd").as_str().filter(|s| !s.is_empty()).map(String::from);
-        let since = params.get("sinceSeq").as_f64().unwrap_or(0.0);
+        let p: AttachParams = params_of(params)?;
+        if p.session_id.is_empty() { return Err(RpcError::new(-32602, "sessionId required")); }
+        let sid = p.session_id.clone();
+        let cwd = p.cwd.clone().filter(|s| !s.is_empty());
+        let since = p.since_seq.unwrap_or(0) as f64;
         let dbg_in = rt::now_ms();
         // loading a copy (or sending) waits for a fresh check; one still open is shown on a recent one, then checked again
         let warm = self.lock().sessions.get(&sid).is_some_and(|s| s.loaded);
@@ -409,7 +412,7 @@ impl Hub {
         self.ensure_loaded(&sid, cwd.as_deref())?;
         let dbg_load = rt::now_ms();
         let mut st = self.lock();
-        let pending: Vec<Value> = st.pending.values().filter(|p| p.session_id == sid).map(|p| self.pending_msg(p)).collect();
+        let pending: Vec<Value> = st.pending.values().filter(|p| p.session_id == sid).map(|p| self.pending_item(p)).collect();
         let subagents = subagents_running(&st, &sid);
         let sweep = warm && was_loaded && st.locks_cache.as_ref().is_some_and(|c| rt::now_ms().saturating_sub(c.at) >= self.locks_max_age_ms);
         let was_interrupted = st.interrupted_on_restart.remove(&sid);
@@ -422,12 +425,12 @@ impl Hub {
             s.ext_baseline = lk.as_ref().map(|l| if l.get("ownWrites").truthy() { (rt::now_ms() + 3000) as f64 } else { l.get("now").as_f64().unwrap_or(0.0) });
             if lk.as_ref().is_some_and(|l| !l.get("ownWrites").truthy() && l.get("now").is_null()) { s.ext_baseline = None; }
         }
-        let paged = params.get("paged").truthy();
-        let page_budget = parse_page_budget(params.get("pageBytes"));
+        let paged = p.paged == Some(true);
+        let page_budget = parse_page_budget(p.page_bytes);
         let first_seq = s.events.front().map(|e| e.seq).unwrap_or(s.seq + 1);
         // only the phone's forms leave the bridge
         let for_phone = |it: &mut dyn Iterator<Item = &LogEntry>| -> Vec<Ev> { it.map(|e| Ev { seq: e.seq, update: (*e.phone).clone() }).collect() };
-        let epoch = params.get("epoch").as_str().unwrap_or("");
+        let epoch = p.epoch.as_deref().unwrap_or("");
         let mut events = None;
         if !epoch.is_empty() && epoch == s.epoch && since >= first_seq as f64 - 1.0 && since <= s.seq as f64 {
             let missed = fit_snapshot(for_phone(&mut s.events.iter().filter(|e| e.seq as f64 > since)), SNAPSHOT_BUDGET, FitOpts { shed: false, ..Default::default() });
@@ -451,24 +454,24 @@ impl Hub {
         if let Some(c) = client { s.subscribe(c); }
         s.last_active = rt::now_ms();
         let s = st.sessions.get(&sid).unwrap();
-        let mut out = obj! {
-            "sessionId" => sid.as_str(), "cwd" => s.cwd.clone(), "epoch" => s.epoch.as_str(), "lastSeq" => s.seq, "reset" => reset,
-            "events" => Value::Array(events.iter().map(Ev::to_value).collect()),
-            "running" => s.running, "subagents" => subagents, "lastStopReason" => s.last_stop_reason.clone(),
-            "turnStartedAt" => if busy(&st, s) && s.turn_start > 0 { Value::from(s.turn_start) } else { Value::Null },
-            "bytesPerToken" => super::session_bytes_per_token(&st, s),
-            "configOptions" => s.config_options.clone(), "modes" => s.modes.clone(), "title" => s.title.clone(), "autoApprove" => s.auto_approve,
-            "phoneUse" => self.phone.has(&sid),
-            "extensions" => self.extensions.as_ref().map(|e| Value::from(e.names(&self.id, &sid))).unwrap_or(Value::Array(vec![])),
-            "queue" => s.queue_summary(),
-            "availableCommands" => s.commands.clone(),
-            "pending" => pending,
-            "_dbg" => obj! { "hubIn" => dbg_in, "lock" => dbg_lock - dbg_in, "load" => dbg_load - dbg_lock, "events" => events.len(), "hubOut" => rt::now_ms() },
+        let result = AttachResult {
+            session_id: sid.clone(), cwd: s.cwd.clone(), epoch: s.epoch.clone(), last_seq: s.seq, reset,
+            running: s.running, subagents: subagents as u64, last_stop_reason: s.last_stop_reason.clone(),
+            turn_started_at: (busy(&st, s) && s.turn_start > 0).then_some(s.turn_start),
+            bytes_per_token: super::session_bytes_per_token(&st, s),
+            title: s.title.as_str().map(String::from), auto_approve: s.auto_approve,
+            phone_use: self.phone.has(&sid),
+            extensions: self.extensions.as_ref().map(|e| e.names(&self.id, &sid)).unwrap_or_default(),
+            queue: s.queue_summary(), has_more, oldest_cursor,
         };
-        if let Some(more) = has_more {
-            out.set("hasMore", more);
-            out.set("oldestCursor", oldest_cursor);
-        }
+        // the ACP content goes in beside the typed fields as it is (protocol/conversation.rs)
+        let mut out = protocol::to_value(&result);
+        out.set("events", Value::Array(events.iter().map(Ev::to_value).collect()));
+        out.set("configOptions", s.config_options.clone());
+        out.set("modes", s.modes.clone());
+        out.set("availableCommands", s.commands.clone());
+        out.set("pending", pending);
+        out.set("_dbg", obj! { "hubIn" => dbg_in, "lock" => dbg_lock - dbg_in, "load" => dbg_load - dbg_lock, "events" => events.len(), "hubOut" => rt::now_ms() });
         drop(st);
         // what turns up is handled as the sweep does: released and, if busy elsewhere, session_locked to the phones
         if sweep { let h = self.clone(); rt::spawn("sweep", move || { let _ = h.sweep_locks(); }); }
@@ -477,13 +480,13 @@ impl Hub {
 
     /// Fetch one older page of compacted conversation history strictly before `before` (the previous `oldestCursor`).
     pub fn history(&self, params: &Value) -> RpcResult {
-        let sid = params.get("sessionId").as_str().filter(|s| !s.is_empty()).ok_or_else(|| RpcError::new(-32602, "sessionId required"))?;
-        let before = match params.get("before").as_f64() {
-            Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= u64::MAX as f64 => n as u64,
-            _ => return Err(RpcError::new(-32602, "before must be a positive integer")),
-        };
-        let budget = parse_page_budget(params.get("maxBytes"));
-        let req_epoch = params.get("epoch").as_str().unwrap_or("");
+        let p: HistoryParams = params_of(params)?;
+        let sid = p.session_id.as_str();
+        if sid.is_empty() { return Err(RpcError::new(-32602, "sessionId required")); }
+        if p.before == 0 { return Err(RpcError::new(-32602, "before must be a positive integer")); }
+        let before = p.before;
+        let budget = parse_page_budget(p.max_bytes);
+        let req_epoch = p.epoch.as_deref().unwrap_or("");
         let st = self.lock();
         let Some(s) = st.sessions.get(sid) else {
             return Err(RpcError::new(-32004, "unknown session"));
@@ -496,19 +499,15 @@ impl Hub {
         }
         let compacted = full_compacted(s);
         let page = slice_history_page(&compacted, Some(before), budget, s.archive_trimmed);
-        Ok(obj! {
-            "sessionId" => sid,
-            "epoch" => s.epoch.as_str(),
-            "events" => Value::Array(page.events.iter().map(Ev::to_value).collect()),
-            "hasMore" => page.has_more,
-            "oldestCursor" => page.oldest_cursor,
-        })
+        let mut out = protocol::to_value(&HistoryResult { session_id: sid.to_string(), epoch: s.epoch.clone(), has_more: page.has_more, oldest_cursor: page.oldest_cursor });
+        out.set("events", Value::Array(page.events.iter().map(Ev::to_value).collect()));
+        Ok(out)
     }
 }
 
-fn parse_page_budget(v: &Value) -> usize {
-    match v.as_f64() {
-        Some(n) if n.is_finite() && n > 0.0 => (n as usize).clamp(HISTORY_PAGE_MIN, HISTORY_PAGE_MAX),
+fn parse_page_budget(n: Option<u64>) -> usize {
+    match n {
+        Some(n) if n > 0 => (n.min(usize::MAX as u64) as usize).clamp(HISTORY_PAGE_MIN, HISTORY_PAGE_MAX),
         _ => HISTORY_PAGE_BUDGET,
     }
 }

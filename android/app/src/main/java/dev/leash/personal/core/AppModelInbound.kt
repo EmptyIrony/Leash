@@ -1,6 +1,7 @@
 package dev.leash.personal.core
 
 import dev.leash.personal.core.protocol.AgentFlagsPush
+import dev.leash.personal.core.protocol.AgentRequest
 import dev.leash.personal.core.protocol.AgentPush
 import dev.leash.personal.core.protocol.AgentState
 import dev.leash.personal.core.protocol.AgentSummary
@@ -10,7 +11,9 @@ import dev.leash.personal.core.protocol.BridgeInfo
 import dev.leash.personal.core.protocol.DeskPush
 import dev.leash.personal.core.protocol.NoticedParams
 import dev.leash.personal.core.protocol.ProtocolError
+import dev.leash.personal.core.protocol.QueuePush
 import dev.leash.personal.core.protocol.QuotaPush
+import dev.leash.personal.core.protocol.ResolvedPush
 import dev.leash.personal.core.protocol.SessionCreatedPush
 import dev.leash.personal.core.protocol.SessionFlagsPush
 import dev.leash.personal.core.protocol.SessionInfoPush
@@ -19,12 +22,15 @@ import dev.leash.personal.core.protocol.SessionLockedPush
 import dev.leash.personal.core.protocol.SessionRead
 import dev.leash.personal.core.protocol.SessionRewoundPush
 import dev.leash.personal.core.protocol.SessionUnlockedPush
+import dev.leash.personal.core.protocol.TurnPush
+import dev.leash.personal.core.protocol.UpdatePush
 import dev.leash.personal.core.protocol.decodeProtocol
 import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 
 internal fun AppModel.handleMessage(m: JsonElement) {
     when (m["op"].string) {
@@ -40,7 +46,10 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             for (a in info.agents) a.quota?.let { quotas = quotas + (a.id to it); quotaErrors = quotaErrors - a.id }
             val running = info.running.toSet()
             val pend = LinkedHashMap<String, PendingRequest>()
-            for (p in m["pending"].array ?: emptyList()) parsePending(p)?.let { pend[it.key] = it }
+            for (p in m["pending"].array ?: emptyList()) {
+                val r = decodeOrReport<AgentRequest>(p, "request") ?: continue
+                pend[r.key] = PendingRequest.of(r, p["params"] ?: JsonNull)
+            }
             val teamCap = info.bridge.team
             set {
                 copy(
@@ -90,15 +99,16 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             }
         }
         "update" -> {
-            val sid = m["sessionId"].string ?: return
+            // the streaming hot path: the tree decoder reads the four envelope keys and never visits `update`
+            val push = decodeOrReport<UpdatePush>(m, "update push") ?: return
+            val sid = push.sessionId
             val st = stores[sid] ?: return
-            val ep = m["epoch"].string
-            if (ep != null && st.epoch != null && ep != st.epoch) {
+            if (st.epoch != null && push.epoch != st.epoch) {
                 flushBufferedChunks(sid)
                 scope.launch { attach(st) }
                 return
             }
-            val seq = m["seq"].int ?: 0
+            val seq = push.seq.toInt()
             val upd = m["update"] ?: JsonNull
             if (st.attaching) {
                 st.bufferedUpdates += seq to upd
@@ -120,7 +130,9 @@ internal fun AppModel.handleMessage(m: JsonElement) {
         }
         "request" -> addPending(m, notify = true)
         "resolved" -> {
-            m["key"].string?.let { k -> set { copy(pending = pending - k) }; hooks.requestResolved(k) }
+            val push = decodeOrReport<ResolvedPush>(m, "resolved push") ?: return
+            set { copy(pending = pending - push.key) }
+            hooks.requestResolved(push.key)
             refreshPendingCounts()
         }
         "turn" -> handleTurn(m)
@@ -133,7 +145,10 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                 stores[sid]?.title = t
             }
         }
-        "queue" -> m["sessionId"].string?.let { sid -> stores[sid]?.queued = QueuedMessage.list(m["items"]) }
+        "queue" -> {
+            val push = decodeOrReport<QueuePush>(m, "queue push") ?: return
+            stores[push.sessionId]?.queued = push.items.map(QueuedMessage::of)
+        }
         "shell" -> m["sessionId"].string?.let { sid -> stores[sid]?.shellRunning = m["running"].bool == true }
         "session_flags" -> {
             val push = decodeOrReport<SessionFlagsPush>(m, "session_flags push") ?: return
@@ -197,22 +212,23 @@ internal fun AppModel.handleMessage(m: JsonElement) {
 }
 
 private fun AppModel.handleTurn(m: JsonElement) {
-    val sid = m["sessionId"].string ?: return
+    val turn = decodeOrReport<TurnPush>(m, "turn push") ?: return
+    val sid = turn.sessionId
     flushBufferedChunks(sid)
-    val isRunning = m["running"].bool == true
-    val isBusy = isRunning || (m["subagents"].int ?: 0) > 0
+    val isRunning = turn.running
+    val isBusy = isRunning || turn.subagents > 0
     val wasBusy = sid in s.running
     val began = turnStarts[sid] ?: stores[sid]?.turnStartedAtMs
     set { copy(running = if (isBusy) running + sid else running - sid) }
-    val stopReason = m["stopReason"].string
+    val stopReason = turn.stopReason
     if (wasBusy && !isBusy && !sceneActive && s.alertsHere) {
-        turnEndedOffScreen(sid, m["agentId"].string, stopReason, began)
+        turnEndedOffScreen(sid, turn.agentId, stopReason, began)
     }
-    val startedAt = m["startedAt"].long
+    val startedAt = turn.startedAt
     if (isBusy) turnStarts[sid] = startedAt ?: turnStarts[sid] ?: Clock.now() else turnStarts.remove(sid)
     hooks.turnChanged(sid, isBusy, stopReason, startedAt)
     stores[sid]?.let { st ->
-        st.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(m["bytesPerToken"])
+        st.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(JsonPrimitive(turn.bytesPerToken))
         if (startedAt != null) st.turnStartedAtMs = startedAt
         else if (isRunning && !st.running) st.turnStartedAtMs = Clock.now()
         if (isRunning && !st.running) st.lastStopReason = null
@@ -223,7 +239,7 @@ private fun AppModel.handleTurn(m: JsonElement) {
         copy(sessions = sessions.map { row ->
             if (row.id != sid) row else {
                 var r = row.copy(running = isBusy)
-                if (wasBusy && !isBusy) r = r.copy(turnEndedAtMs = m["turnEndedAt"].long ?: Clock.now(), lastStopReason = stopReason)
+                if (wasBusy && !isBusy) r = r.copy(turnEndedAtMs = turn.turnEndedAt ?: Clock.now(), lastStopReason = stopReason)
                 r
             }
         })
@@ -248,24 +264,10 @@ internal inline fun <reified T> AppModel.decodeOrReport(m: JsonElement, what: St
     null
 }
 
-internal fun parsePending(p: JsonElement): PendingRequest? {
-    val key = p["key"].string ?: return null
-    val method = p["method"].string ?: return null
-    val sub = p["subagent"]
-    val subId = sub["sessionId"].string
-    return PendingRequest(
-        key = key,
-        agentId = p["agentId"].string ?: key.substringBefore(':'),
-        method = method,
-        sessionId = p["sessionId"].string,
-        params = p["params"] ?: JsonNull,
-        subagent = if (subId != null) SubagentRef(subId, sub["title"].string, sub["description"].string) else null,
-        createdAtMs = p["createdAt"].long,
-    )
-}
-
+/** A request push, or one of `ready`'s and `bridge/attach`'s `pending`: an [AgentRequest] with the agent's `params` beside it. */
 internal fun AppModel.addPending(p: JsonElement, notify: Boolean) {
-    val req = parsePending(p) ?: return
+    val r = decodeOrReport<AgentRequest>(p, "request") ?: return
+    val req = PendingRequest.of(r, p["params"] ?: JsonNull)
     set { copy(pending = pending + (req.key to req)) }
     refreshPendingCounts()
     if (notify) {
@@ -285,8 +287,7 @@ internal fun AppModel.refreshPendingCounts() {
 internal fun AppModel.withPendingCounts(list: List<SessionSummary>): List<SessionSummary> =
     list.map { row -> row.copy(pendingCount = s.pending.values.count { it.sessionId == row.id }) }
 
-private fun AppModel.turnEndedOffScreen(sid: String, agent: String?, stopReason: String?, began: Long?) {
-    val a = agent ?: stores[sid]?.agent ?: s.sessions.firstOrNull { it.id == sid }?.agent ?: "agy"
+private fun AppModel.turnEndedOffScreen(sid: String, a: String, stopReason: String?, began: Long?) {
     if (!hooks.alertTurnEnd(sid, a, s.agentLabel(a), s.conversationTitle(sid) ?: stores[sid]?.title, stopReason, began)) return
     scope.launch { runCatching { link.call("bridge/noticed", NoticedParams(agent = a, sessionId = sid, turnEnd = true).toProtocolJson(), 10_000) } }
 }

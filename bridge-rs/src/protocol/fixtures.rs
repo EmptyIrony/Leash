@@ -238,6 +238,14 @@ fn session_entry() -> SessionEntry {
     }
 }
 
+fn queued_prompt() -> QueuedPrompt {
+    QueuedPrompt { id: "claude:q7".into(), text: "Then update the changelog".into(), image_count: 1, file_count: 0, at: 1797299300000 }
+}
+
+fn update_push() -> UpdatePush {
+    UpdatePush { agent_id: "claude".into(), session_id: "s-claude-1".into(), epoch: "e-7f3a".into(), seq: 58 }
+}
+
 pub fn samples() -> Vec<(&'static str, Value)> {
     vec![
         sample("UsageReport", usage_report()),
@@ -326,6 +334,39 @@ pub fn samples() -> Vec<(&'static str, Value)> {
         sample("AutoApproveParams", AutoApproveParams { session_id: "s-agy-9".into(), enabled: true, agent: Some("agy".into()) }),
         sample("AutoApproveResult", AutoApproveResult { auto_approve: true }),
         sample("NoticedParams", NoticedParams { key: None, agent: Some("claude".into()), session_id: Some("s-claude-1".into()), turn_end: Some(true) }),
+        sample("AttachParams", AttachParams {
+            session_id: "s-claude-1".into(), since_seq: Some(41), epoch: Some("e-7f3a".into()), cwd: Some("/Users/me/game".into()),
+            paged: Some(true), page_bytes: None, agent: Some("claude".into()),
+        }),
+        sample("AttachResult", AttachResult {
+            session_id: "s-claude-1".into(), cwd: Some("/Users/me/game".into()), epoch: "e-7f3a".into(), last_seq: 57, reset: true,
+            running: true, subagents: 1, last_stop_reason: None, turn_started_at: Some(1797299100000), bytes_per_token: 3.6,
+            title: Some("Fix the save migration".into()), auto_approve: false, phone_use: true, extensions: vec!["team".into()],
+            queue: vec![queued_prompt()], has_more: Some(true), oldest_cursor: Some(12),
+        }),
+        sample("HistoryParams", HistoryParams { session_id: "s-claude-1".into(), before: 12, max_bytes: Some(262144), epoch: Some("e-7f3a".into()), agent: Some("claude".into()) }),
+        sample("HistoryResult", HistoryResult { session_id: "s-claude-1".into(), epoch: "e-7f3a".into(), has_more: false, oldest_cursor: None }),
+        sample("UpdatePush", update_push()),
+        sample("TurnPush", TurnPush {
+            agent_id: "claude".into(), session_id: "s-claude-1".into(), running: false, subagents: 0, stop_reason: Some("end_turn".into()),
+            started_at: None, turn_ended_at: Some(1797299400000), bytes_per_token: 3.6,
+        }),
+        sample("QueuePush", QueuePush { agent_id: "claude".into(), session_id: "s-claude-1".into(), items: vec![queued_prompt()] }),
+        sample("PromptParams", PromptParams { session_id: "s-claude-1".into(), steer: Some(true), agent: Some("claude".into()) }),
+        sample("PromptHandling", PromptHandling { outcome: PromptOutcome::QueuedToSteer, id: Some("claude:q7".into()) }),
+        sample("ContinueParams", ContinueParams { session_id: "s-claude-1".into(), agent: Some("claude".into()) }),
+        sample("CancelParams", CancelParams { session_id: "s-claude-1".into(), agent: None }),
+        sample("UnqueueParams", UnqueueParams { session_id: "s-claude-1".into(), id: "claude:q7".into(), agent: Some("claude".into()) }),
+        sample("UnqueueResult", UnqueueResult { id: "claude:q7".into() }),
+        sample("RequeueParams", RequeueParams { session_id: "s-claude-1".into(), id: Some("claude:q7".into()), index: Some(0), agent: Some("claude".into()) }),
+        sample("RequeueResult", RequeueResult { id: "claude:q7".into(), index: 0 }),
+        sample("AgentRequest", AgentRequest {
+            agent_id: "claude".into(), key: "claude:r3".into(), method: RequestMethod::Permission, session_id: "s-claude-1".into(),
+            subagent: Some(RequestSubagent { session_id: "s-claude-sub-1".into(), title: Some("Search the save code".into()), description: Some("Explore".into()) }),
+            created_at: 1797299200000,
+        }),
+        sample("ResolvedPush", ResolvedPush { key: "claude:r3".into(), session_id: "s-claude-1".into(), reason: ResolveReason::AgentExited }),
+        sample("ErrorPush", ErrorPush { problem: FrameProblem::UnknownOp, unknown_op: Some("nope".into()) }),
     ]
 }
 
@@ -373,4 +414,25 @@ fn params_are_read_strictly() {
     assert!(from_value::<AutoApproveParams>(&json::parse(r#"{"sessionId":"s"}"#).unwrap()).is_err(), "enabled is required");
     assert!(from_value::<ReadParams>(&json::parse(r#"{"unread":true}"#).unwrap()).is_err(), "sessionId is required");
     assert!(from_value::<AgentUpdate>(&json::parse(r#"{"state":"done","at":1}"#).unwrap()).is_err(), "unknown stage");
+}
+
+#[test]
+fn the_update_frame_is_the_push_with_its_content() {
+    let update = json::parse(r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hi"}}"#).unwrap();
+    let mut want = push("update", &update_push());
+    want.set("update", update.clone());
+    assert_eq!(update_push().frame(update).to_json(), want.to_json(), "same keys in the same order");
+}
+
+#[test]
+fn conversation_params_are_read_strictly() {
+    let p: AttachParams = from_value(&json::parse(r#"{"sessionId":"s","cwd":"/x","mcpServers":[],"sinceSeq":0}"#).unwrap()).unwrap();
+    assert_eq!((p.since_seq, p.paged), (Some(0), None), "session/load's ACP params attach from the start");
+    assert!(from_value::<AttachParams>(&json::parse(r#"{"sessionId":"s","sinceSeq":1.5}"#).unwrap()).is_err(), "a whole seq");
+    assert!(from_value::<AttachParams>(&json::parse(r#"{"sinceSeq":3}"#).unwrap()).is_err(), "sessionId is required");
+    assert!(from_value::<HistoryParams>(&json::parse(r#"{"sessionId":"s"}"#).unwrap()).is_err(), "before is required");
+    assert!(from_value::<UnqueueParams>(&json::parse(r#"{"sessionId":"s","id":7}"#).unwrap()).is_err(), "a queue id is text");
+    assert!(from_value::<PromptParams>(&json::parse(r#"{"sessionId":"s","steer":"yes"}"#).unwrap()).is_err(), "steer is a flag");
+    let p: PromptParams = from_value(&json::parse(r#"{"sessionId":"s","prompt":[{"type":"text","text":"hi"}]}"#).unwrap()).unwrap();
+    assert_eq!(p.steer, None, "the prompt blocks are not a field");
 }

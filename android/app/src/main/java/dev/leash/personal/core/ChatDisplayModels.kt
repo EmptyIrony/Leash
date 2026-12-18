@@ -1,5 +1,6 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.QueuedPrompt
 import java.util.UUID
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -264,10 +265,8 @@ class PendingEcho(val item: MessageItem) {
 
 data class QueuedMessage(val id: String, val text: String, val imageCount: Int, val fileCount: Int = 0) {
     companion object {
-        fun list(j: JsonElement?): List<QueuedMessage> = (j.array ?: emptyList()).mapNotNull { q ->
-            val id = q["id"].string ?: return@mapNotNull null
-            QueuedMessage(id, q["text"].string ?: "", q["imageCount"].int ?: 0, q["fileCount"].int ?: 0)
-        }
+        /** A queue item from the bridge (`queue` push, `bridge/attach`). */
+        fun of(q: QueuedPrompt) = QueuedMessage(q.id, q.text, q.imageCount.toInt(), q.fileCount.toInt())
     }
 }
 

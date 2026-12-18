@@ -1,6 +1,7 @@
 package dev.leash.personal.core
 
 import dev.leash.personal.core.protocol.AgentProblem
+import dev.leash.personal.core.protocol.AgentRequest
 import dev.leash.personal.core.protocol.AgentSummary
 import dev.leash.personal.core.protocol.AgentUpdate
 import dev.leash.personal.core.protocol.AgentUpdateStage
@@ -112,6 +113,14 @@ data class PendingRequest(
     val isPermission: Boolean get() = method == "session/request_permission"
     /** What the request is about; null when it says nothing (the UI says "Needs your input"). */
     val toolTitle: String? get() = params["toolCall"]["title"].string ?: params["message"].string
+
+    companion object {
+        /** A request from the bridge ([AgentRequest]) with its loose ACP `params`. */
+        fun of(r: AgentRequest, params: JsonElement) = PendingRequest(
+            key = r.key, agentId = r.agentId, method = r.method.string, sessionId = r.sessionId, params = params,
+            subagent = r.subagent?.let { SubagentRef(it.sessionId, it.title, it.description) }, createdAtMs = r.createdAt,
+        )
+    }
 }
 
 data class BrowseResult(val path: String, val parent: String?, val isGit: Boolean, val dirs: List<String>, val files: List<String>)
