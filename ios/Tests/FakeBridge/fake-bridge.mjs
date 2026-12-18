@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURES_DIR = path.resolve(__dirname, '../Fixtures');
+const FIXTURES_DIR = path.resolve(__dirname, '../../../fixtures/chat');
 
 function parseArgs(argv) {
   const out = { host: '127.0.0.1', port: 0, token: 'leash-test-token' };

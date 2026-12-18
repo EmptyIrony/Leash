@@ -1,0 +1,34 @@
+{
+  "fixture": "smoke-conversation",
+  "cases": [
+    {
+      "name": "attached",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Hello from smoke fixture",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "answer",
+          "text": "Ready for smoke test."
+        },
+        {
+          "kind": "stats",
+          "inputTokens": 120,
+          "outputTokens": 18,
+          "durationMs": 450,
+          "model": "Gemini 4 Neon",
+          "stopReason": "end_turn"
+        }
+      ]
+    }
+  ]
+}

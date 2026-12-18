@@ -1,0 +1,288 @@
+{
+  "fixture": "subagent-and-permission",
+  "cases": [
+    {
+      "name": "live-awaiting-permission",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "frames",
+          "from": "frames",
+          "count": 7
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Delegate repo audit",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": true,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "subagent",
+              "sessionId": "child-1",
+              "title": "Explore repo",
+              "agentType": "Explore",
+              "state": "running",
+              "model": "Sonnet 4",
+              "entries": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "text": "Inspect all state machines"
+                },
+                {
+                  "type": "tool",
+                  "id": "ct-1",
+                  "kind": "edit",
+                  "status": "pending",
+                  "adds": 0,
+                  "dels": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "segment",
+          "live": true,
+          "steps": [
+            {
+              "type": "subagent",
+              "sessionId": "child-1",
+              "title": "Explore repo",
+              "agentType": "Explore",
+              "state": "running",
+              "model": "Sonnet 4",
+              "entries": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "text": "Inspect all state machines"
+                },
+                {
+                  "type": "tool",
+                  "id": "ct-1",
+                  "kind": "edit",
+                  "status": "pending",
+                  "adds": 0,
+                  "dels": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "main-prompt-ended-child-running",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "frames",
+          "from": "frames",
+          "count": 15
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Delegate repo audit",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "subagent",
+              "sessionId": "child-1",
+              "title": "Explore repo",
+              "agentType": "Explore",
+              "state": "running",
+              "model": "Sonnet 4",
+              "entries": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "text": "Inspect all state machines"
+                },
+                {
+                  "type": "tool",
+                  "id": "ct-1",
+                  "kind": "edit",
+                  "status": "completed",
+                  "adds": 1,
+                  "dels": 1
+                },
+                {
+                  "type": "subagent",
+                  "sessionId": "grand-1",
+                  "title": "Nested verifier",
+                  "agentType": "Verify",
+                  "state": "idle",
+                  "stopReason": "end_turn",
+                  "entries": [
+                    {
+                      "type": "message",
+                      "role": "agent",
+                      "text": "Grandchild verified."
+                    }
+                  ]
+                },
+                {
+                  "type": "message",
+                  "role": "agent",
+                  "text": "Child final summary."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Parent done while child still winds down."
+        },
+        {
+          "kind": "changes",
+          "canCommit": true,
+          "adds": 1,
+          "dels": 1,
+          "files": [
+            {
+              "path": "/tmp/leash-demo/a.txt",
+              "adds": 1,
+              "dels": 1,
+              "created": false,
+              "deleted": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "finished",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "frames",
+          "from": "frames"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Delegate repo audit",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": true,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "subagent",
+              "sessionId": "child-1",
+              "title": "Explore repo",
+              "agentType": "Explore",
+              "state": "idle",
+              "stopReason": "end_turn",
+              "model": "Sonnet 4",
+              "entries": [
+                {
+                  "type": "message",
+                  "role": "user",
+                  "text": "Inspect all state machines"
+                },
+                {
+                  "type": "tool",
+                  "id": "ct-1",
+                  "kind": "edit",
+                  "status": "completed",
+                  "adds": 1,
+                  "dels": 1
+                },
+                {
+                  "type": "subagent",
+                  "sessionId": "grand-1",
+                  "title": "Nested verifier",
+                  "agentType": "Verify",
+                  "state": "idle",
+                  "stopReason": "end_turn",
+                  "entries": [
+                    {
+                      "type": "message",
+                      "role": "agent",
+                      "text": "Grandchild verified."
+                    }
+                  ]
+                },
+                {
+                  "type": "message",
+                  "role": "agent",
+                  "text": "Child final summary."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Parent done while child still winds down."
+        },
+        {
+          "kind": "changes",
+          "canCommit": true,
+          "adds": 1,
+          "dels": 1,
+          "files": [
+            {
+              "path": "/tmp/leash-demo/a.txt",
+              "adds": 1,
+              "dels": 1,
+              "created": false,
+              "deleted": false
+            }
+          ]
+        },
+        {
+          "kind": "stats",
+          "inputTokens": 2000,
+          "outputTokens": 90,
+          "durationMs": 3200,
+          "model": "Claude Sonnet 4",
+          "stopReason": "end_turn"
+        }
+      ]
+    }
+  ]
+}

@@ -117,6 +117,13 @@ tasks.register<Exec>("verifyReleaseSignature") {
     }
 }
 
+// FixtureParityTest reads the shared golden chat fixtures (repo-root fixtures/, also read by the Swift tests): an edited
+// expectation must rerun the unit tests, not leave them up to date. A file tree, so a checkout without fixtures/ fails
+// only that test, not the whole task.
+tasks.withType<Test>().configureEach {
+    inputs.files(rootProject.fileTree("../fixtures")).withPropertyName("sharedFixtures").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

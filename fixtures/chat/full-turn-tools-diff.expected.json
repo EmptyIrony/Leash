@@ -1,0 +1,367 @@
+{
+  "fixture": "full-turn-tools-diff",
+  "cases": [
+    {
+      "name": "live-mid-tools",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "frames",
+          "from": "promptStream",
+          "count": 8
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Fix the off-by-one bug in parser.swift",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": true,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "I will read parser.swift and its tests."
+            },
+            {
+              "type": "tool",
+              "id": "t-read-1",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-read-2",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-edit-1",
+              "name": "edit_file",
+              "kind": "edit",
+              "status": "completed",
+              "adds": 1,
+              "dels": 1
+            }
+          ]
+        },
+        {
+          "kind": "thought",
+          "text": "I will read parser.swift and its tests."
+        },
+        {
+          "kind": "segment",
+          "live": true,
+          "steps": [
+            {
+              "type": "tool",
+              "id": "t-read-1",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-read-2",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-edit-1",
+              "name": "edit_file",
+              "kind": "edit",
+              "status": "completed",
+              "adds": 1,
+              "dels": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "live-answer-streaming",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "frames",
+          "from": "promptStream",
+          "count": 13
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Fix the off-by-one bug in parser.swift",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": true,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "I will read parser.swift and its tests."
+            },
+            {
+              "type": "tool",
+              "id": "t-read-1",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-read-2",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-edit-1",
+              "name": "edit_file",
+              "kind": "edit",
+              "status": "completed",
+              "adds": 1,
+              "dels": 1
+            },
+            {
+              "type": "message",
+              "role": "agent",
+              "text": "Updated the bounds check; running tests now."
+            },
+            {
+              "type": "tool",
+              "id": "t-exec-1",
+              "name": "run_command",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "thought",
+          "text": "I will read parser.swift and its tests."
+        },
+        {
+          "kind": "segment",
+          "live": false,
+          "steps": [
+            {
+              "type": "tool",
+              "id": "t-read-1",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-read-2",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-edit-1",
+              "name": "edit_file",
+              "kind": "edit",
+              "status": "completed",
+              "adds": 1,
+              "dels": 1
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Updated the bounds check; running tests now."
+        },
+        {
+          "kind": "segment",
+          "live": false,
+          "steps": [
+            {
+              "type": "tool",
+              "id": "t-exec-1",
+              "name": "run_command",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Fixed the off-by-one bug in `parser.swift` and verified all 12 tests pass."
+        }
+      ]
+    },
+    {
+      "name": "finished",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "frames",
+          "from": "promptStream"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Fix the off-by-one bug in parser.swift",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "turnModel": "Gemini 4 Neon",
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "I will read parser.swift and its tests."
+            },
+            {
+              "type": "tool",
+              "id": "t-read-1",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-read-2",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-edit-1",
+              "name": "edit_file",
+              "kind": "edit",
+              "status": "completed",
+              "adds": 1,
+              "dels": 1
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Updated the bounds check; running tests now."
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": true,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "tool",
+              "id": "t-exec-1",
+              "name": "run_command",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Fixed the off-by-one bug in `parser.swift` and verified all 12 tests pass."
+        },
+        {
+          "kind": "changes",
+          "canCommit": true,
+          "adds": 1,
+          "dels": 1,
+          "files": [
+            {
+              "path": "/tmp/leash-demo/parser.swift",
+              "adds": 1,
+              "dels": 1,
+              "created": false,
+              "deleted": false
+            }
+          ]
+        },
+        {
+          "kind": "stats",
+          "inputTokens": 4200,
+          "outputTokens": 180,
+          "thoughtTokens": 95,
+          "cachedTokens": 1200,
+          "durationMs": 6400,
+          "ttftMs": 420,
+          "tokensPerSecond": 45.2,
+          "model": "Gemini 4 Neon",
+          "effort": "High",
+          "stopReason": "end_turn"
+        }
+      ]
+    }
+  ]
+}

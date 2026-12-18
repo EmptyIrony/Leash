@@ -1,0 +1,233 @@
+{
+  "fixture": "live-thought-crash",
+  "cases": [
+    {
+      "name": "attached-live",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Investigate why opening this live chat crashes.",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": true,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "Let me inspect ChatStore.buildDisplayItems first."
+            },
+            {
+              "type": "tool",
+              "id": "tc-read-1",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "message",
+              "role": "agent",
+              "text": "Found the duplicate ID in liveTimeline; checking coordinator next."
+            },
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "Now verifying IOSTranscriptCoordinator.indexOf."
+            },
+            {
+              "type": "tool",
+              "id": "tc-exec-1",
+              "name": "run_command",
+              "kind": "execute",
+              "status": "in_progress",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "Waiting for test output..."
+            }
+          ]
+        },
+        {
+          "kind": "thought",
+          "text": "Let me inspect ChatStore.buildDisplayItems first."
+        },
+        {
+          "kind": "segment",
+          "live": false,
+          "steps": [
+            {
+              "type": "tool",
+              "id": "tc-read-1",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Found the duplicate ID in liveTimeline; checking coordinator next."
+        },
+        {
+          "kind": "thought",
+          "text": "Now verifying IOSTranscriptCoordinator.indexOf."
+        },
+        {
+          "kind": "segment",
+          "live": true,
+          "steps": [
+            {
+              "type": "tool",
+              "id": "tc-exec-1",
+              "name": "run_command",
+              "kind": "execute",
+              "status": "in_progress",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "thought",
+          "text": "Waiting for test output..."
+        }
+      ]
+    },
+    {
+      "name": "turn-ended",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "running",
+          "value": false
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Investigate why opening this live chat crashes.",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "Let me inspect ChatStore.buildDisplayItems first."
+            },
+            {
+              "type": "tool",
+              "id": "tc-read-1",
+              "name": "read_file",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Found the duplicate ID in liveTimeline; checking coordinator next."
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "Now verifying IOSTranscriptCoordinator.indexOf."
+            },
+            {
+              "type": "tool",
+              "id": "tc-exec-1",
+              "name": "run_command",
+              "kind": "execute",
+              "status": "in_progress",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "Waiting for test output..."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "plan-markdown",
+      "steps": [
+        {
+          "op": "reset",
+          "from": "planMarkdownEvents"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Draft a plan.",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "planDoc",
+          "markdown": "# Plan\n\n- Step 1\n- Step 2",
+          "path": "/tmp/leash-demo/plan.md"
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": []
+        },
+        {
+          "kind": "answer",
+          "text": "Plan ready for review."
+        }
+      ]
+    }
+  ]
+}

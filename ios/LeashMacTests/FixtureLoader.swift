@@ -3,12 +3,13 @@ import XCTest
 @testable import Leash
 
 enum TestFixtures {
-    /// Directory containing recorded ACP event stream JSON fixtures (`ios/Tests/Fixtures`).
+    /// Directory containing recorded ACP event stream JSON fixtures (`fixtures/chat`, shared with the Android tests).
     static let directory: URL = {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // LeashMacTests
             .deletingLastPathComponent() // ios
-            .appendingPathComponent("Tests/Fixtures", isDirectory: true)
+            .deletingLastPathComponent() // repo root
+            .appendingPathComponent("fixtures/chat", isDirectory: true)
     }()
 
     static func loadJSON(_ name: String) throws -> JSON {

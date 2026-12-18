@@ -1,0 +1,223 @@
+{
+  "fixture": "queue-shell-plan",
+  "cases": [
+    {
+      "name": "shell",
+      "steps": [
+        {
+          "op": "reset",
+          "from": "shellEvents"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "<bash-input>git status --short</bash-input>\n<bash-stdout>M ChatStore.swift\n</bash-stdout><bash-stderr></bash-stderr>",
+          "images": 0,
+          "files": []
+        }
+      ]
+    },
+    {
+      "name": "two-turn-plan-live",
+      "steps": [
+        {
+          "op": "running",
+          "value": true
+        },
+        {
+          "op": "reset",
+          "from": "twoTurnPlanEvents"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Turn 1 task",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": true,
+          "planEntries": [
+            {
+              "title": "Turn 1 step A",
+              "status": "completed"
+            }
+          ],
+          "checklist": [
+            {
+              "title": "Turn 1 step A",
+              "status": "completed"
+            }
+          ],
+          "steps": [
+            {
+              "type": "plan",
+              "entries": [
+                {
+                  "title": "Turn 1 step A",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Turn 1 done."
+        },
+        {
+          "kind": "stats",
+          "durationMs": 1500,
+          "stopReason": "end_turn"
+        },
+        {
+          "kind": "user",
+          "text": "Turn 2 task",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": true,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [
+            {
+              "title": "Turn 2 step B",
+              "status": "in_progress"
+            }
+          ],
+          "checklist": [
+            {
+              "title": "Turn 2 step B",
+              "status": "in_progress"
+            }
+          ],
+          "steps": [
+            {
+              "type": "plan",
+              "entries": [
+                {
+                  "title": "Turn 2 step B",
+                  "status": "in_progress"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "checklist",
+          "isLatest": true,
+          "steps": [
+            {
+              "title": "Turn 2 step B",
+              "status": "in_progress"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "two-turn-plan-ended",
+      "steps": [
+        {
+          "op": "running",
+          "value": true
+        },
+        {
+          "op": "reset",
+          "from": "twoTurnPlanEvents"
+        },
+        {
+          "op": "running",
+          "value": false
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Turn 1 task",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": true,
+          "planEntries": [
+            {
+              "title": "Turn 1 step A",
+              "status": "completed"
+            }
+          ],
+          "checklist": [
+            {
+              "title": "Turn 1 step A",
+              "status": "completed"
+            }
+          ],
+          "steps": [
+            {
+              "type": "plan",
+              "entries": [
+                {
+                  "title": "Turn 1 step A",
+                  "status": "completed"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Turn 1 done."
+        },
+        {
+          "kind": "stats",
+          "durationMs": 1500,
+          "stopReason": "end_turn"
+        },
+        {
+          "kind": "user",
+          "text": "Turn 2 task",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [
+            {
+              "title": "Turn 2 step B",
+              "status": "in_progress"
+            }
+          ],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "plan",
+              "entries": [
+                {
+                  "title": "Turn 2 step B",
+                  "status": "in_progress"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,169 @@
+{
+  "fixture": "reconnect-and-catchup",
+  "cases": [
+    {
+      "name": "compacted-snapshot",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "initialSnapshot"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "hello",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": true,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "agent",
+              "text": "interim note"
+            },
+            {
+              "type": "tool",
+              "id": "t1",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "interim note"
+        },
+        {
+          "kind": "segment",
+          "live": false,
+          "steps": [
+            {
+              "type": "tool",
+              "id": "t1",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "part 1 "
+        }
+      ]
+    },
+    {
+      "name": "caught-up",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "initialSnapshot"
+        },
+        {
+          "op": "ingest",
+          "from": "catchupMissed"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "hello",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": true,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "agent",
+              "text": "interim note"
+            },
+            {
+              "type": "tool",
+              "id": "t1",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "interim note"
+        },
+        {
+          "kind": "segment",
+          "live": false,
+          "steps": [
+            {
+              "type": "tool",
+              "id": "t1",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "part 1 part 2 part 3."
+        }
+      ]
+    },
+    {
+      "name": "epoch-resync",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "initialSnapshot"
+        },
+        {
+          "op": "ingest",
+          "from": "catchupMissed"
+        },
+        {
+          "op": "attach",
+          "from": "epoch2Snapshot"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "hello",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "answer",
+          "text": "Recovered after agent restart."
+        },
+        {
+          "kind": "stats",
+          "durationMs": 1200,
+          "stopReason": "agent_exited"
+        }
+      ]
+    }
+  ]
+}
