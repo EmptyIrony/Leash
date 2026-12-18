@@ -152,7 +152,20 @@ impl Session {
     }
 }
 
-fn rt_epoch() -> String { crate::crypto::random_hex(6) }
+pub(crate) fn rt_epoch() -> String { crate::crypto::random_hex(6) }
+
+/// A git working-tree snapshot captured before a user turn ran, so "Undo to this point" can optionally revert files.
+#[derive(Clone, Debug)]
+pub struct FileCheckpoint {
+    pub turn_index: usize,
+    pub prompt_hash: String,
+    pub first_seq: u64,
+    pub message_id: Option<String>,
+    pub tree: String,
+    pub root: String,
+    pub head: Option<String>,
+    pub at: u64,
+}
 
 /// A session as hub events carry it (the fields team.rs and notify.rs read, at the moment of the event).
 #[derive(Clone, Debug)]
@@ -256,4 +269,6 @@ pub struct State {
     pub orchestrator: Option<bool>,
     /// Last explicitly chosen non-orchestrator model on this hub (used as fallback when Orchestrator is off)
     pub last_standalone_model: Option<String>,
+    /// Per-session pre-turn workspace file checkpoints (git tree SHAs), persisted under state_dir.
+    pub checkpoints: HashMap<String, Vec<FileCheckpoint>>,
 }

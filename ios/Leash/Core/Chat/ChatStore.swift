@@ -145,7 +145,7 @@ final class ChatStore {
         let temp = ChatStore(sessionId: sessionId)
         temp.agent = agent
         temp.configOptions = configOptions
-        for e in events { temp.apply(e["update"] ?? .null) }
+        for e in events { temp.apply(e["update"] ?? .null, seq: e["seq"]?.int) }
         guard !temp.entries.isEmpty else { return }
 
         var toInsert: [ChatEntry] = []
@@ -187,6 +187,19 @@ final class ChatStore {
         entries.insert(contentsOf: toInsert, at: 0)
         cachedDisplayItems = nil
         structureVersion += 1
+    }
+
+    /// 0-based visible user-turn index matching bridge-rs `undo::extract_turns` (fallback if `firstSeq` is unavailable).
+    func userTurnIndex(for target: MessageItem) -> Int? {
+        var idx = 0
+        for entry in entries {
+            guard case .message(let m) = entry, m.role == .user else { continue }
+            let trimmed = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if UserSegment.isContinuation(m.text) || trimmed.hasPrefix("<bash-input>") { continue }
+            if m === target { return idx }
+            idx += 1
+        }
+        return nil
     }
 
     /// Fold the flat transcript into: user message → activity group → final answer → stats.

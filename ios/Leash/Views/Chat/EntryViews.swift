@@ -84,6 +84,7 @@ enum UserSegment: Hashable {
 
 struct UserBubble: View {
     let item: MessageItem
+    var onUndo: (() -> Void)? = nil
 
     #if os(macOS)
     /// The Mac reads as a document: a prompt is a full-width card on the same left rail as the answer, its
@@ -113,7 +114,7 @@ struct UserBubble: View {
     @ViewBuilder private func segment(_ s: UserSegment) -> some View {
         switch s {
         case .text(let t):
-            MacPromptCard(text: t)
+            MacPromptCard(text: t, onUndo: onUndo)
         case .shellInput(let cmd):
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text(verbatim: "!").font(Theme.MacFont.promptMono.weight(.bold)).foregroundStyle(Theme.shell)
@@ -190,7 +191,7 @@ struct UserBubble: View {
                     .foregroundStyle(Theme.textPrimary)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Theme.accent.opacity(0.16), in: Self.bubble)
-                    .messageMenu(t)
+                    .messageMenu(t, onUndo: onUndo)
             }
         case .shellInput(let cmd):
             HStack {
@@ -236,6 +237,7 @@ struct UserBubble: View {
 /// at a glance) and a Copy button that shows on hover. Also a Team thread's "you" entries.
 struct MacPromptCard: View {
     let text: String
+    var onUndo: (() -> Void)? = nil
     @State private var hovering = false
     @State private var copied = false
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous) }
@@ -248,7 +250,7 @@ struct MacPromptCard: View {
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 14).padding(.trailing, 38).padding(.vertical, 11)
+            .padding(.leading, 14).padding(.trailing, onUndo != nil ? 64 : 38).padding(.vertical, 11)
             .background(Theme.macPromptBg, in: shape)
             .overlay(shape.strokeBorder(Theme.macPromptBorder, lineWidth: 1))
             .overlay(alignment: .leading) {
@@ -256,9 +258,33 @@ struct MacPromptCard: View {
                     .padding(.vertical, 8).padding(.leading, 4)
                     .allowsHitTesting(false)
             }
-            .overlay(alignment: .topTrailing) { copyButton }
+            .overlay(alignment: .topTrailing) { hoverActions }
             .onHover { hovering = $0 }
-            .messageMenu(text)
+            .messageMenu(text, onUndo: onUndo)
+    }
+
+    private var hoverActions: some View {
+        HStack(spacing: 2) {
+            copyButton
+            if let onUndo {
+                Button(action: onUndo) {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 26, height: 26)
+                        .macHover(cornerRadius: 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Undo to this point")
+                .accessibilityLabel("Undo to this point")
+            }
+        }
+        .padding(5)
+        .opacity(hovering || copied ? 1 : 0)
+        .allowsHitTesting(hovering || copied)
+        .animation(Motion.quick, value: hovering)
+        .animation(Motion.quick, value: copied)
     }
 
     private var copyButton: some View {
@@ -280,11 +306,6 @@ struct MacPromptCard: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(5)
-        .opacity(hovering || copied ? 1 : 0)
-        .allowsHitTesting(hovering || copied)
-        .animation(Motion.quick, value: hovering)
-        .animation(Motion.quick, value: copied)
         .help("Copy")
         .accessibilityLabel("Copy")
     }

@@ -33,7 +33,7 @@ fn model_of(config_options: &Value) -> Value {
 
 impl Hub {
     /// The helper that runs on the agent's host: this hub's own, else the local one.
-    fn helper_or_local(&self) -> Vec<String> { self.helper.clone().unwrap_or_else(|| self.local_helper.clone()) }
+    pub(crate) fn helper_or_local(&self) -> Vec<String> { self.helper.clone().unwrap_or_else(|| self.local_helper.clone()) }
 
     /// "!" shell mode from the phone: run one command in the conversation's folder on the agent's host, log it in
     /// Claude Code's transcript format, and hand it straight to the model as a turn so it can respond (e.g. help resolve

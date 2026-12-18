@@ -18,6 +18,9 @@ struct AgentInfo: Identifiable, Hashable {
     var phoneUse = false
     /// Global Orchestrator toggle (Antigravity only; nil on agents without Orchestrator).
     var orchestrator: Bool? = nil
+    /// Undo mode supported by this agent ("rewind" for in-place rewind, "fork" for per-turn branch, nil if unsupported).
+    var undo: String? = nil
+    var canUndo: Bool { undo != nil }
     var isReady: Bool { state == "ready" }
 }
 

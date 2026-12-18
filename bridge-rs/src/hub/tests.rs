@@ -800,3 +800,172 @@ fn upload_prunes_expired_and_over_budget_copies() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+fn init_temp_git_repo(tag: &str) -> std::path::PathBuf {
+    use std::process::Command;
+    let dir = std::env::temp_dir().join(format!("leash-undo-{}-{}-{}", tag, std::process::id(), rt::now_ms()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |args: &[&str]| {
+        let st = Command::new("git").args(args).current_dir(&dir).status().unwrap();
+        assert!(st.success(), "git {:?} failed", args);
+    };
+    run(&["init", "-q"]);
+    run(&["config", "user.email", "test@leash.local"]);
+    run(&["config", "user.name", "Leash Test"]);
+    std::fs::write(dir.join("app.txt"), "initial\n").unwrap();
+    run(&["add", "-A"]);
+    run(&["commit", "-q", "-m", "init"]);
+    dir
+}
+
+#[test]
+fn undo_native_rewind_with_git_checkpoint_reverts_files_and_truncates_history() {
+    let repo = init_temp_git_repo("rewind");
+    let state_dir = std::env::temp_dir().join(format!("leash-undo-state-{}-{}", std::process::id(), rt::now_ms()));
+    let _ = std::fs::remove_dir_all(&state_dir);
+    let mut env = platform::process_env();
+    env.insert("MOCK_REWIND".into(), "1".into());
+    let h = Hub::new(HubOptions {
+        id: "codex".into(),
+        label: "Codex".into(),
+        agent_command: node(),
+        agent_args: vec![mock()],
+        agent_env: env,
+        log: Arc::new(|_| {}),
+        home: std::env::temp_dir().to_string_lossy().into_owned(),
+        locks: Locks::Off,
+        idle_close_ms: 0,
+        state_dir: Some(state_dir.to_string_lossy().into_owned()),
+        local_helper: vec![node(), helper_script()],
+        ..Default::default()
+    });
+    h.start_agent();
+    assert_eq!(h.agent_summary().get("undo").as_str(), Some("rewind"));
+
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let cwd = repo.to_string_lossy().into_owned();
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => cwd.as_str() }).unwrap().get("sessionId").to_js_string();
+
+    // Turn 0: initial prompt, then simulate edits made during Turn 0.
+    h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "first prompt")).unwrap();
+    std::fs::write(repo.join("app.txt"), "after-turn-0\n").unwrap();
+
+    // Turn 1: second prompt; checkpoint before Turn 1 captures "after-turn-0". Then simulate Turn 1 edits.
+    h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "second prompt")).unwrap();
+    std::fs::write(repo.join("app.txt"), "after-turn-1\n").unwrap();
+    std::fs::write(repo.join("extra.txt"), "created-in-turn-1\n").unwrap();
+
+    // Preview undoing to Turn 1 (userIndex 1).
+    let prev = h.handle_call(Some(&p.client), "bridge/undoPreview", obj! { "sessionId" => sid.as_str(), "userIndex" => 1 }).unwrap();
+    assert!(prev.get("supported").truthy(), "preview: {}", prev.to_json());
+    assert_eq!(prev.get("mode").as_str(), Some("rewind"));
+    assert_eq!(prev.get("promptText").as_str(), Some("second prompt"));
+    assert_eq!(prev.get("turnsRemoved").as_u64(), Some(1));
+    assert!(prev.get("canRevertFiles").truthy());
+    assert_eq!(prev.get("changedFileCount").as_u64(), Some(2));
+
+    // Execute undo with revertFiles: true.
+    let res = h.handle_call(Some(&p.client), "bridge/undo", obj! { "sessionId" => sid.as_str(), "userIndex" => 1, "revertFiles" => true }).unwrap();
+    assert!(res.get("ok").truthy());
+    assert_eq!(res.get("mode").as_str(), Some("rewind"));
+    assert!(res.get("newSessionId").is_null());
+    assert_eq!(res.get("promptText").as_str(), Some("second prompt"));
+    assert!(res.get("filesReverted").truthy());
+    assert_eq!(res.get("revertedFileCount").as_u64(), Some(2));
+
+    // Workspace files rolled back cleanly to pre-Turn-1 state.
+    assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "after-turn-0\n");
+    assert!(!repo.join("extra.txt").exists());
+
+    // Connected client received session_rewound and the session log no longer contains Turn 1.
+    let rw = p.wait_op("session_rewound", |m| m.get("sessionId").as_str() == Some(sid.as_str()));
+    assert_eq!(rw.get("epoch"), res.get("epoch"));
+    let att = h.attach(Some(&p.client), &obj! { "sessionId" => sid.as_str() }).unwrap();
+    let user_texts: Vec<String> = att.get("events").items().iter()
+        .filter(|e| e.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk"))
+        .map(|e| e.at(&["update", "content", "text"]).to_js_string())
+        .collect();
+    assert_eq!(user_texts, vec!["first prompt"]);
+
+    h.stop();
+    let _ = std::fs::remove_dir_all(&repo);
+    let _ = std::fs::remove_dir_all(&state_dir);
+}
+
+#[test]
+fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
+    let repo = init_temp_git_repo("airfork");
+    let mut env = platform::process_env();
+    env.insert("MOCK_AIR_FORK".into(), "1".into());
+    let h = Hub::new(HubOptions {
+        id: "agy".into(),
+        label: "Antigravity".into(),
+        agent_command: node(),
+        agent_args: vec![mock()],
+        agent_env: env,
+        log: Arc::new(|_| {}),
+        home: std::env::temp_dir().to_string_lossy().into_owned(),
+        locks: Locks::Off,
+        idle_close_ms: 0,
+        local_helper: vec![node(), helper_script()],
+        ..Default::default()
+    });
+    h.start_agent();
+    assert_eq!(h.agent_summary().get("undo").as_str(), Some("fork"));
+
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let cwd = repo.to_string_lossy().into_owned();
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => cwd.as_str() }).unwrap().get("sessionId").to_js_string();
+    h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "turn zero")).unwrap();
+    std::fs::write(repo.join("app.txt"), "edited-in-t0\n").unwrap();
+    h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "turn one")).unwrap();
+    std::fs::write(repo.join("app.txt"), "edited-in-t1\n").unwrap();
+
+    // 1. Undo Turn 1 via agy AIR per-turn session/fork (conversation only: files stay untouched).
+    let prev1 = h.handle_call(Some(&p.client), "bridge/undoPreview", obj! { "sessionId" => sid.as_str(), "userIndex" => 1 }).unwrap();
+    assert_eq!(prev1.get("mode").as_str(), Some("fork"));
+    assert!(prev1.get("canRevertFiles").truthy());
+    assert_eq!(prev1.get("changedFileCount").as_u64(), Some(1));
+
+    let res1 = h.handle_call(Some(&p.client), "bridge/undo", obj! { "sessionId" => sid.as_str(), "userIndex" => 1, "revertFiles" => false }).unwrap();
+    assert_eq!(res1.get("mode").as_str(), Some("fork"));
+    let forked_sid = res1.get("newSessionId").to_js_string();
+    assert!(!forked_sid.is_empty() && forked_sid != sid);
+    assert_eq!(res1.get("promptText").as_str(), Some("turn one"));
+    assert!(!res1.get("filesReverted").truthy());
+    assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "edited-in-t1\n");
+
+    // Original session keeps both turns; forked session has only Turn 0.
+    let orig_att = h.attach(Some(&p.client), &obj! { "sessionId" => sid.as_str() }).unwrap();
+    let orig_users: Vec<String> = orig_att.get("events").items().iter()
+        .filter(|e| e.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk"))
+        .map(|e| e.at(&["update", "content", "text"]).to_js_string())
+        .collect();
+    assert_eq!(orig_users, vec!["turn zero", "turn one"]);
+
+    let fork_att = h.attach(Some(&p.client), &obj! { "sessionId" => forked_sid.as_str() }).unwrap();
+    let fork_users: Vec<String> = fork_att.get("events").items().iter()
+        .filter(|e| e.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk"))
+        .map(|e| e.at(&["update", "content", "text"]).to_js_string())
+        .collect();
+    assert_eq!(fork_users, vec!["turn zero"]);
+
+    // 2. Undo Turn 0 on the forked session (which inherited Turn 0's checkpoint!): starts fresh session & reverts files to "initial".
+    let prev0 = h.handle_call(Some(&p.client), "bridge/undoPreview", obj! { "sessionId" => forked_sid.as_str(), "userIndex" => 0 }).unwrap();
+    assert_eq!(prev0.get("mode").as_str(), Some("new_session"));
+    assert!(prev0.get("canRevertFiles").truthy());
+
+    let res0 = h.handle_call(Some(&p.client), "bridge/undo", obj! { "sessionId" => forked_sid.as_str(), "userIndex" => 0, "revertFiles" => true }).unwrap();
+    assert_eq!(res0.get("mode").as_str(), Some("new_session"));
+    let fresh_sid = res0.get("newSessionId").to_js_string();
+    assert!(!fresh_sid.is_empty() && fresh_sid != forked_sid);
+    assert_eq!(res0.get("promptText").as_str(), Some("turn zero"));
+    assert!(res0.get("filesReverted").truthy());
+    assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "initial\n");
+
+    h.stop();
+    let _ = std::fs::remove_dir_all(&repo);
+}

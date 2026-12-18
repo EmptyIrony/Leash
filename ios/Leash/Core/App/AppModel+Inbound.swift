@@ -51,6 +51,7 @@ extension AppModel {
                 agents[i].turbo = m["turbo"]?.bool ?? false
                 agents[i].btw = m["btw"]?.bool ?? false
                 agents[i].phoneUse = m["phoneUse"]?.bool ?? false
+                agents[i].undo = m["undo"]?.string
                 if let orch = m["orchestrator"]?.bool { agents[i].orchestrator = orch }
             }
             if m["agentId"]?.string == nil || m["agentId"]?.string == "agy" { applyAgent(m) }
@@ -176,6 +177,10 @@ extension AppModel {
             if let q = QuotaInfo(m["quota"]) { quotas[m["agentId"]?.string ?? "agy"] = q; quotaErrors[m["agentId"]?.string ?? "agy"] = nil }
         case "usage_changed":
             usageVersion += 1
+        case "session_rewound":
+            guard let sid = m["sessionId"]?.string, let store = stores[sid] else { return }
+            flushBufferedChunks(for: sid)
+            Task { await attach(store) }
         case "session_created":
             Task { await refreshSessions() }
         case "sessions":
@@ -199,7 +204,8 @@ extension AppModel {
                          turbo: a["turbo"]?.bool ?? false,
                          btw: a["btw"]?.bool ?? false,
                          phoneUse: a["phoneUse"]?.bool ?? false,
-                         orchestrator: a["orchestrator"]?.bool)
+                         orchestrator: a["orchestrator"]?.bool,
+                         undo: a["undo"]?.string)
     }
 
     func applyAgent(_ a: JSON?) {

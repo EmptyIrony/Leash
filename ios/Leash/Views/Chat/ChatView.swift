@@ -50,6 +50,8 @@ struct ChatView: View {
     @State var fileToOpen: String?
     /// A turn's "files changed" row was tapped.
     @State var changesShown: TurnChanges?
+    /// A user message bubble targeted by "Undo to this point".
+    @State var undoTarget: UndoTarget?
     /// An approve-everything mode (agy's Turbo, Claude Code's Bypass permissions) waiting for its one-time confirmation.
     @State var confirmMode: String?
     @State var sendTick = 0

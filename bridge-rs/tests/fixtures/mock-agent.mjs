@@ -72,6 +72,10 @@ const SYSPROMPT = process.env.MOCK_SYSPROMPT === '1';
 const SYSPROMPT_STRICT = process.env.MOCK_SYSPROMPT_STRICT === '1';
 // MOCK_FORK=1: advertise ACP session/fork (like agy >= 1.5.23) and keep forked sessions in session/list even after close
 const FORK = process.env.MOCK_FORK === '1';
+// MOCK_REWIND=1: advertise AIR _session/rewind + session/fork and emit cursor_update before turns after the first (like codex-acp)
+const REWIND = process.env.MOCK_REWIND === '1';
+// MOCK_AIR_FORK=1: attach step-keyed messageIds to agent_message_chunk and honor _meta.jetbrains.air.fork in session/fork (like agy acp)
+const AIR_FORK = process.env.MOCK_AIR_FORK === '1';
 async function connectMcp(s, servers) {
   for (const c of Object.values(s.stdio ?? {})) c.child.kill();
   s.staleServerId = s.mcpServers?.findLast(x => x.type === 'acp')?.serverId ?? null;   // what the last setup was given
@@ -123,7 +127,19 @@ async function handle(m) {
   const e = (code, message) => out({ jsonrpc: '2.0', id: m.id, error: { code, message } });
   const p = m.params || {};
   switch (m.method) {
-    case 'initialize': return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {}, ...(SYSPROMPT ? { systemPrompt: {} } : {}), ...(FORK ? { fork: {} } : {}) }, ...(MCP_ACP ? { mcpCapabilities: { http: true, acp: true } } : {}), ...(AGY_STEER ? { _meta: { antigravity: { turnUsage: true } } } : {}) }, authMethods: [], ...(STEERING ? { _meta: { steering: { supported: true } } } : {}) });
+    case 'initialize': return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {}, ...(SYSPROMPT ? { systemPrompt: {} } : {}), ...(FORK || REWIND || AIR_FORK ? { fork: {} } : {}) }, ...(MCP_ACP ? { mcpCapabilities: { http: true, acp: true } } : {}), ...(AGY_STEER ? { _meta: { antigravity: { turnUsage: true } } } : {}) }, authMethods: [], ...(STEERING || REWIND ? { _meta: { ...(STEERING ? { steering: { supported: true } } : {}), ...(REWIND ? { jetbrains: { air: { version: 1, capabilities: ['sessionRewind'] } } } : {}) } } : {}) });
+    case '_session/rewind': {
+      if (!REWIND) return e(-32601, 'method not found ' + m.method);
+      const s = sessions.get(p.sessionId);
+      if (!s) return e(-32002, 'conversation not found');
+      const idx = s.turns?.findIndex(t => t.cursorId === p.cursorId) ?? -1;
+      if (idx < 0) return e(-32602, 'unknown cursorId: ' + p.cursorId);
+      const cutHist = s.turns[idx].historyStart;
+      s.history = s.history.slice(0, cutHist);
+      s.turns = s.turns.slice(0, idx);
+      s.rewoundTo = p.cursorId;
+      return r({ rewound: true });
+    }
     case '_session/steering': {
       if (!STEERING) return e(-32601, 'method not found ' + m.method);
       const text = p.prompt?.filter(b => b.type === 'text').map(b => b.text).join(' | ') ?? '';
@@ -139,12 +155,17 @@ async function handle(m) {
       return r({ sessionId: id, configOptions: configOptions(s.model, s.mode), ...(MOCK_MODES ? { modes: modesObj(s.mode) } : {}) });
     }
     case 'session/fork': {
-      if (!FORK) return e(-32601, 'method not found ' + m.method);
+      if (!FORK && !REWIND && !AIR_FORK) return e(-32601, 'method not found ' + m.method);
       const parent = sessions.get(p.sessionId);
       if (!parent) return e(-32002, 'conversation not found');
+      const airForkMid = p._meta?.jetbrains?.air?.fork?.messageId;
+      if (AIR_FORK && airForkMid) {
+        const hit = parent.history.findLastIndex(u => u.messageId === airForkMid);
+        if (hit < 0) return e(-32602, 'unknown air fork messageId: ' + airForkMid);
+      }
       const id = 'f' + (++n);
       // start with the default model (so hub syncs parentModel if parent switched models)
-      const s = { cwd: p.cwd || parent.cwd, history: parent.history.slice(), systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, model: 'gemini-4-hydrogen', mode: initialMode(), forkedFrom: p.sessionId, mcpServers: p.mcpServers ?? [] };
+      const s = { cwd: p.cwd || parent.cwd, history: parent.history.slice(), systemPrompt: p.systemPrompt ?? null, meta: p._meta ?? null, model: 'gemini-4-hydrogen', mode: initialMode(), forkedFrom: p.sessionId, forkCursor: p.cursorId ?? null, airForkMessageId: airForkMid ?? null, mcpServers: p.mcpServers ?? [] };
       sessions.set(id, s);
       return r({ sessionId: id, configOptions: configOptions(s.model, s.mode), ...(MOCK_MODES ? { modes: modesObj(s.mode) } : {}) });
     }
@@ -259,11 +280,21 @@ async function prompt(m, p, r) {
         return r({ stopReason: 'end_turn' });
       }
       if (!steered.has(sid)) steered.set(sid, []);
-      sessions.get(sid).history.push({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
+      const sObj = sessions.get(sid);
+      sObj.turns = sObj.turns || [];
+      const turnIdx = sObj.turns.length;
+      const historyStart = sObj.history.length;
+      const turnId = `t${turnIdx}`;
+      const cursorId = turnIdx > 0 ? `before:${turnId}` : null;
+      sObj.turns.push({ turnId, cursorId, historyStart });
+      if (REWIND && cursorId) {
+        update(sid, { sessionUpdate: 'cursor_update', cursorId, capabilities: { fork: {}, rewind: {} }, anchor: { type: 'agent_message', messageId: `m${turnIdx - 1}`, position: 'after' } });
+      }
+      sObj.history.push({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
       cancelled.delete(sid);
       if (text.includes('commands')) update(sid, { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review', description: 'Review a PR', input: { hint: 'pr-number' } }] });
-      update(sid, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Thinking about it' } });
-      for (const w of ['Sure', ', ', 'editing ', 'the file.']) { update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: w } }); await sleep(5); }
+      update(sid, { sessionUpdate: 'agent_thought_chunk', ...(AIR_FORK || REWIND ? { messageId: `th${turnIdx}` } : {}), content: { type: 'text', text: 'Thinking about it' } });
+      for (const w of ['Sure', ', ', 'editing ', 'the file.']) { update(sid, { sessionUpdate: 'agent_message_chunk', ...(AIR_FORK || REWIND ? { messageId: `m${turnIdx}` } : {}), content: { type: 'text', text: w } }); await sleep(5); }
       if (text.includes('edit')) {
         update(sid, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit README.md', kind: 'edit', status: 'pending', locations: [{ path: '/tmp/proj/README.md' }], content: [{ type: 'diff', path: '/tmp/proj/README.md', oldText: 'a\nb\n', newText: 'a\nc\n' }] });
         const autoOk = sessions.get(sid)?.mode === 'auto' && !text.includes('risky');

@@ -181,17 +181,20 @@ extension ChatView {
         case .user(let m):
             // tag-only messages (a slash-command caveat, …) render nothing; "!" output stays next to its command
             if UserBubble.hasContent(m) {
+                let undoAction: (() -> Void)? = canUndo(message: m) ? {
+                    undoTarget = UndoTarget(item: m, userIndex: store.userTurnIndex(for: m))
+                } : nil
                 #if os(macOS)
                 // a prompt opens a turn: 20 pt above it (30 with the stack's spacing) sets turns apart
                 VStack(alignment: .leading, spacing: 4) {
-                    UserBubble(item: m)
+                    UserBubble(item: m, onUndo: undoAction)
                     if sendingSlow || !model.isConnected, store.pendingEcho?.item === m { sendingCaption }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, isFirst || UserSegment.isContinuation(m.text) ? 0 : 20)
                 #else
                 VStack(alignment: .trailing, spacing: 4) {
-                    UserBubble(item: m)
+                    UserBubble(item: m, onUndo: undoAction)
                     if sendingSlow || !model.isConnected, store.pendingEcho?.item === m { sendingCaption }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)

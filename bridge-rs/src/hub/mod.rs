@@ -26,6 +26,7 @@ mod locks;
 mod sessions;
 mod turns;
 mod extras;
+mod undo;
 mod calls;
 
 pub use state::SessionView;
@@ -272,6 +273,31 @@ impl Core {
     pub fn can_fork_btw(st: &State) -> bool { Self::caps(st).at(&["sessionCapabilities", "fork"]).truthy() }
     /// /btw side questions: as config.json says, else when the helper (Claude Code) or a session fork can answer them.
     pub fn side_questions(&self, st: &State) -> bool { self.btw_opt.unwrap_or(self.helper.is_some() || Self::can_fork_btw(st)) }
+    /// Native ACP rewind RPC method advertised by the agent ("session/rewind" or "_session/rewind").
+    pub fn rewind_method(st: &State) -> Option<&'static str> {
+        if Self::caps(st).at(&["sessionCapabilities", "rewind"]).truthy()
+            || Self::caps(st).at(&["session_capabilities", "rewind"]).truthy()
+        {
+            return Some("session/rewind");
+        }
+        let has_air_rewind = |v: &Value| v.items().iter().any(|c| c.as_str() == Some("sessionRewind"));
+        if has_air_rewind(st.agent_info.at(&["_meta", "jetbrains", "air", "capabilities"]))
+            || has_air_rewind(Self::caps(st).at(&["_meta", "jetbrains", "air", "capabilities"]))
+        {
+            return Some("_session/rewind");
+        }
+        None
+    }
+    /// Undo mode supported by this agent ("rewind" for native in-place rewind, "fork" for per-turn fork, None otherwise).
+    pub fn undo_capability(st: &State) -> Option<&'static str> {
+        if Self::rewind_method(st).is_some() {
+            Some("rewind")
+        } else if Self::can_fork_btw(st) {
+            Some("fork")
+        } else {
+            None
+        }
+    }
     pub(crate) fn interrupted_file(&self) -> Option<String> {
         self.state_dir.as_ref().map(|d| platform::join(platform::Platform::current(), &[d, &format!("interrupted-{}.json", self.id)]))
     }
@@ -325,6 +351,7 @@ impl Hub {
         };
         let interrupted_on_restart = load_interrupted_ids(o.state_dir.as_deref(), &id);
         let hidden_sessions = load_hidden_ids(o.state_dir.as_deref(), &id);
+        let checkpoints = undo::load_checkpoints(o.state_dir.as_deref(), &id);
         let state_dir = o.state_dir.clone();
         let idle_close_ms = o.idle_close_ms;
         let lock_sweep_ms = o.lock_sweep_ms;
@@ -356,7 +383,7 @@ impl Hub {
                     synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
                     btw_forks: HashMap::new(), hidden_sessions, interrupted_on_restart,
-                    orchestrator: o.orchestrator, last_standalone_model: None,
+                    orchestrator: o.orchestrator, last_standalone_model: None, checkpoints,
                 }),
                 listeners: Mutex::new(Vec::new()),
                 timers: Mutex::new(Vec::new()),
@@ -425,7 +452,8 @@ impl Hub {
         let mut out = obj! {
             "id" => self.id.as_str(), "label" => self.label.as_str(), "state" => st.agent_state, "error" => st.agent_error.clone(),
             "info" => st.agent_info.clone(), "home" => self.home.as_str(), "steering" => self.steers(&st), "turbo" => self.turbo,
-            "btw" => self.side_questions(&st), "phoneUse" => Core::phone_use(&st), "quota" => self.quota_latest(),
+            "btw" => self.side_questions(&st), "phoneUse" => Core::phone_use(&st), "undo" => Core::undo_capability(&st),
+            "quota" => self.quota_latest(),
         };
         if let Some(orch) = st.orchestrator { out.set("orchestrator", orch); }
         out

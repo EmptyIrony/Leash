@@ -14,6 +14,8 @@ final class MessageItem: Identifiable {
     /// attached files (resource_link / resource blocks); Claude Code's replay writes them as "[@name](file://…)" text instead
     var files: [FileRef] = []
     var messageId: String?
+    /// Earliest bridge event seq of this message (used to target "Undo to this point" unambiguously).
+    var firstSeq: Int?
     var synthetic = false
     /// On-device Chinese translation for Gemini `.thought` messages (Apple Translation framework).
     var translatedText: String?

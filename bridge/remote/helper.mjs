@@ -18,6 +18,12 @@
 //                                 env?}. Answered by a throwaway fork of the session with no tools; nothing is saved
 //   helper.mjs usage-scan         read-only incremental scan of local Claude/Codex JSONL transcripts; stdin {agent,
 //                                 cursors?, maxEntries?}; returns sanitized per-call token usage and updated cursors
+//   helper.mjs checkpoint-create <cwd>
+//                                 capture a git tree snapshot of the working directory (without touching .git/index)
+//   helper.mjs checkpoint-diff <cwd> <tree> [savedHead]
+//                                 list files modified between the current working directory and a saved checkpoint tree
+//   helper.mjs checkpoint-restore <cwd> <tree>
+//                                 restore only files that differ from a saved checkpoint tree (preserving .git/index & HEAD)
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -789,6 +795,205 @@ async function usageScan() {
   return { filesScanned, hasMore, entries: outEntries, cursors: updatedCursors };
 }
 
+const CHECKPOINT_SHA_RE = /^[0-9a-f]{40,64}$/i;
+const CHECKPOINT_GIT_TIMEOUT_MS = 10000;
+
+function runGit(cwd, args, { env = process.env, timeout = CHECKPOINT_GIT_TIMEOUT_MS, binary = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const git = findCommand('git') || 'git';
+    execFile(git, args, {
+      cwd,
+      env,
+      timeout,
+      maxBuffer: 64 * 1024 * 1024,
+      encoding: binary ? 'buffer' : 'utf8',
+      windowsHide: true,
+    }, (err, stdout, stderr) => {
+      if (err) {
+        const msg = (Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(stderr || '')).trim() || err.message;
+        const e = new Error(msg);
+        e.code = err.code;
+        reject(e);
+        return;
+      }
+      resolve(stdout);
+    });
+  });
+}
+
+async function resolveCheckpointRoot(cwd) {
+  if (!cwd) return null;
+  const dir = normInput(cwd, home);
+  try {
+    const st = await fs.stat(dir);
+    if (!st.isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  try {
+    const inside = (await runGit(dir, ['rev-parse', '--is-inside-work-tree'])).trim();
+    if (inside !== 'true') return null;
+    const root = (await runGit(dir, ['rev-parse', '--show-toplevel'])).trim();
+    if (!root) return null;
+    // Skip dotfiles repos rooted directly in $HOME to avoid scanning the entire home directory.
+    if (path.resolve(root) === path.resolve(home)) return null;
+    return root;
+  } catch {
+    return null;
+  }
+}
+
+async function captureWorktreeTree(root) {
+  const tmpIdx = path.join(
+    os.tmpdir(),
+    `leash-cp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.idx`
+  );
+  const env = { ...process.env, GIT_INDEX_FILE: tmpIdx };
+  try {
+    await runGit(root, ['add', '-A'], { env });
+    const tree = (await runGit(root, ['write-tree'], { env })).trim();
+    if (!CHECKPOINT_SHA_RE.test(tree)) throw new Error('invalid git tree hash');
+    return tree;
+  } finally {
+    await fs.rm(tmpIdx, { force: true }).catch(() => {});
+  }
+}
+
+async function readGitHead(root) {
+  try {
+    const head = (await runGit(root, ['rev-parse', '--verify', 'HEAD'])).trim();
+    return CHECKPOINT_SHA_RE.test(head) ? head : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseRawDiffTreeZ(buf) {
+  const entries = [];
+  let i = 0;
+  while (i < buf.length) {
+    const nul1 = buf.indexOf(0, i);
+    if (nul1 < 0) break;
+    const header = buf.subarray(i, nul1).toString('utf8');
+    const nul2 = buf.indexOf(0, nul1 + 1);
+    if (nul2 < 0) break;
+    const relPath = buf.subarray(nul1 + 1, nul2).toString('utf8');
+    i = nul2 + 1;
+    if (!header.startsWith(':') || !relPath) continue;
+    const parts = header.slice(1).split(' ');
+    if (parts.length < 5) continue;
+    const [oldMode, newMode, oldSha, newSha, status] = parts;
+    entries.push({ oldMode, newMode, oldSha, newSha, status: status[0], path: relPath });
+  }
+  return entries;
+}
+
+async function checkpointCreate(cwd) {
+  const root = await resolveCheckpointRoot(cwd);
+  if (!root) return { supported: false, reason: 'not_git' };
+  const tree = await captureWorktreeTree(root);
+  const head = await readGitHead(root);
+  return { supported: true, root, tree, head };
+}
+
+async function checkpointDiff(cwd, targetTree, savedHead) {
+  const root = await resolveCheckpointRoot(cwd);
+  if (!root) return { supported: false, reason: 'not_git' };
+  if (!CHECKPOINT_SHA_RE.test(String(targetTree || ''))) return { supported: false, reason: 'invalid_tree' };
+  try {
+    const kind = (await runGit(root, ['cat-file', '-t', targetTree])).trim();
+    if (kind !== 'tree') return { supported: false, reason: 'missing_tree' };
+  } catch {
+    return { supported: false, reason: 'missing_tree' };
+  }
+  const curTree = await captureWorktreeTree(root);
+  const raw = await runGit(root, ['diff-tree', '-r', '--raw', '-z', '--no-renames', curTree, targetTree], { binary: true });
+  const entries = parseRawDiffTreeZ(raw).filter(e => e.oldMode !== '160000' && e.newMode !== '160000');
+  const head = await readGitHead(root);
+  const headChanged = !!(savedHead && head && savedHead !== head);
+  return {
+    supported: true,
+    root,
+    changedFileCount: entries.length,
+    files: entries.slice(0, 25).map(e => e.path),
+    headChanged,
+  };
+}
+
+async function pruneEmptyParents(absFile, root) {
+  const resolvedRoot = path.resolve(root);
+  let cur = path.dirname(path.resolve(absFile));
+  while (cur !== resolvedRoot && cur.startsWith(resolvedRoot + path.sep)) {
+    try {
+      const items = await fs.readdir(cur);
+      if (items.length > 0) break;
+      await fs.rmdir(cur);
+      cur = path.dirname(cur);
+    } catch {
+      break;
+    }
+  }
+}
+
+async function checkpointRestore(cwd, targetTree) {
+  const root = await resolveCheckpointRoot(cwd);
+  if (!root) fail(-32030, 'workspace is not a git repository');
+  if (!CHECKPOINT_SHA_RE.test(String(targetTree || ''))) fail(-32602, 'invalid checkpoint tree');
+  try {
+    const kind = (await runGit(root, ['cat-file', '-t', targetTree])).trim();
+    if (kind !== 'tree') fail(-32031, 'checkpoint snapshot is no longer available');
+  } catch (e) {
+    if (typeof e.code === 'number') throw e;
+    fail(-32031, 'checkpoint snapshot is no longer available');
+  }
+  const curTree = await captureWorktreeTree(root);
+  const raw = await runGit(root, ['diff-tree', '-r', '--raw', '-z', '--no-renames', curTree, targetTree], { binary: true });
+  const entries = parseRawDiffTreeZ(raw).filter(e => e.oldMode !== '160000' && e.newMode !== '160000');
+  const resolvedRoot = path.resolve(root);
+  let deletedCount = 0;
+  let writtenCount = 0;
+  const restoredFiles = [];
+
+  for (const e of entries) {
+    const abs = path.resolve(resolvedRoot, e.path);
+    if (abs !== resolvedRoot && !abs.startsWith(resolvedRoot + path.sep)) continue;
+    if (e.status === 'D') {
+      await fs.rm(abs, { recursive: true, force: true });
+      await pruneEmptyParents(abs, resolvedRoot);
+      deletedCount++;
+      restoredFiles.push(e.path);
+    } else {
+      await fs.mkdir(path.dirname(abs), { recursive: true });
+      if (e.newMode === '120000') {
+        const target = (await runGit(root, ['cat-file', 'blob', e.newSha])).trim();
+        await fs.rm(abs, { recursive: true, force: true });
+        await fs.symlink(target, abs);
+      } else {
+        const data = await runGit(root, ['cat-file', 'blob', e.newSha], { binary: true });
+        const st = await fs.lstat(abs).catch(() => null);
+        if (st && (st.isSymbolicLink() || st.isDirectory())) {
+          await fs.rm(abs, { recursive: true, force: true });
+        }
+        await fs.writeFile(abs, data);
+        if (process.platform !== 'win32' && (e.newMode === '100755' || e.oldMode === '100755')) {
+          await fs.chmod(abs, e.newMode === '100755' ? 0o755 : 0o644).catch(() => {});
+        }
+      }
+      writtenCount++;
+      restoredFiles.push(e.path);
+    }
+  }
+
+  return {
+    restored: true,
+    root,
+    revertedFileCount: restoredFiles.length,
+    deletedCount,
+    writtenCount,
+    files: restoredFiles.slice(0, 25),
+  };
+}
+
 try {
   if (cmd === 'browse') out(await browse(arg));
   else if (cmd === 'read') out(await read(arg, arg2, argv[3], argv[4]));
@@ -800,5 +1005,8 @@ try {
   else if (cmd === 'exec') out(await exec(arg, arg2));
   else if (cmd === 'btw') out(await btw());
   else if (cmd === 'usage-scan') out(await usageScan());
+  else if (cmd === 'checkpoint-create') out(await checkpointCreate(arg));
+  else if (cmd === 'checkpoint-diff') out(await checkpointDiff(arg, arg2, argv[3]));
+  else if (cmd === 'checkpoint-restore') out(await checkpointRestore(arg, arg2));
   else fail(-32601, 'unknown helper command ' + cmd);
 } catch (e) { fail(typeof e.code === 'number' ? e.code : -32603, e.message, e.data); }

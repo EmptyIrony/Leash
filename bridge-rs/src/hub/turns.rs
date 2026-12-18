@@ -342,9 +342,29 @@ impl Hub {
 
     /// Send `items` (merged into one prompt) as a turn; joins the running one when a prompt is already in flight.
     pub(crate) fn run_turn(&self, sid: &str, items: Vec<QueueItem>, params: Value, continued: bool) -> RpcResult {
+        // Capture a lightweight git working-tree snapshot before a top-level user turn runs so "Undo to this point"
+        // can optionally revert workspace files. Runs outside the hub lock and silently skips non-git dirs.
+        let checkpoint_cwd: Option<String> = if super::undo::is_continue_only(&items) {
+            None
+        } else {
+            let st = self.lock();
+            st.sessions.get(sid)
+                .filter(|s| !s.running || continued)
+                .and_then(|s| s.cwd.clone())
+                .filter(|c| !c.is_empty())
+        };
+        let captured_cp = checkpoint_cwd.as_deref().and_then(|cwd| self.capture_checkpoint(cwd));
+        let prompt_text = if captured_cp.is_some() { super::undo::queue_items_prompt_text(&items) } else { String::new() };
         let (agent, prompt) = {
             let mut st = self.lock();
-            self.prepare_turn_locked(&mut st, sid, items, continued)?
+            let prior_turns = captured_cp.as_ref().and_then(|_| st.sessions.get(sid).map(super::undo::count_turns));
+            let res = self.prepare_turn_locked(&mut st, sid, items, continued)?;
+            if let (Some(cp), Some(turn_index)) = (captured_cp, prior_turns) {
+                if let Some(first_seq) = st.sessions.get(sid).map(|s| s.turn_seq + 1) {
+                    self.record_turn_checkpoint(&mut st, sid, turn_index, first_seq, &prompt_text, cp);
+                }
+            }
+            res
         };
         self.exec_turn_call(sid, agent, prompt, params)
     }

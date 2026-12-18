@@ -38,6 +38,16 @@ impl Hub {
                 "elicitation" => obj! { "form" => obj! {} },
                 // subagents as child sessions (claude-agent-acp's RFD form)
                 "subagents" => obj! {},
+                // session cursors & rewind (ACP unstable + claude-agent-acp / codex-acp)
+                "session" => obj! { "cursors" => obj! {}, "rewind" => obj! {} },
+                "_meta" => obj! {
+                    "jetbrains" => obj! {
+                        "air" => obj! {
+                            "version" => 1,
+                            "capabilities" => arr!["sessionRewind"],
+                        }
+                    }
+                },
             },
             "clientInfo" => obj! { "name" => "leash-bridge", "title" => "Leash", "version" => super::BRIDGE_VERSION },
         };
@@ -70,7 +80,7 @@ impl Hub {
         let mut msg = obj! {
             "op" => "agent", "state" => state, "error" => st.agent_error.clone(), "info" => st.agent_info.clone(), "label" => self.label.as_str(),
             "home" => self.home.as_str(), "steering" => self.steers(st), "turbo" => self.turbo, "btw" => self.side_questions(st),
-            "phoneUse" => Core::phone_use(st),
+            "phoneUse" => Core::phone_use(st), "undo" => Core::undo_capability(st),
         };
         if let Some(orch) = st.orchestrator { msg.set("orchestrator", orch); }
         self.broadcast(msg);

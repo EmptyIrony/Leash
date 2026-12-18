@@ -97,6 +97,11 @@ extension ChatView {
                              commitEnabled: composerEnabled && !store.running && pendingHere.isEmpty)
                     .sheetDetents([.large])
             }
+            .sheet(item: $undoTarget) { target in
+                UndoSheet(store: store, target: target) { result in
+                    handleUndoCompleted(result)
+                }
+            }
             .overlay { startingCapsule }
             .alert("Couldn't start a conversation", isPresented: showNewError, presenting: newError) { _ in
                 Button("OK", role: .cancel) {}
@@ -125,6 +130,46 @@ extension ChatView {
     func pickMode(_ v: String) {
         let confirmed = v == "bypassPermissions" ? bypassConfirmed : turboConfirmed
         if ModeNames.approvesAll(v) && !confirmed { confirmMode = v } else { model.choose(mode: v, for: store) }
+    }
+
+    func canUndo(message m: MessageItem) -> Bool {
+        guard !embedded,
+              store.attached,
+              !store.running,
+              !store.shellRunning,
+              store.lockedBy == nil,
+              store.pendingEcho?.item !== m,
+              model.isReady(store.agent),
+              model.agent(store.agent)?.canUndo == true else { return false }
+        let trimmed = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !UserSegment.isContinuation(m.text) && !trimmed.hasPrefix("<bash-input>")
+    }
+
+    func handleUndoCompleted(_ result: UndoResult) {
+        let toastText: String = {
+            if result.filesReverted && result.revertedFileCount > 0 {
+                return result.mode == "rewind"
+                    ? String(localized: "Rewound & reverted \(result.revertedFileCount) file(s)")
+                    : String(localized: "Branched & reverted \(result.revertedFileCount) file(s)")
+            }
+            return result.mode == "rewind"
+                ? String(localized: "Rewound to this point")
+                : String(localized: "Branched before message")
+        }()
+        #if os(macOS)
+        MacToastCenter.shared.show(toastText, systemImage: "arrow.uturn.backward")
+        #else
+        IOSToastCenter.shared.show(toastText, systemImage: "arrow.uturn.backward")
+        #endif
+        if let newSid = result.newSessionId {
+            openSession(newSid)
+        } else {
+            #if os(macOS)
+            composerFocused = true
+            #else
+            iosComposer.focusTick += 1
+            #endif
+        }
     }
 
     func lifecycle<V: View>(_ content: V) -> some View {

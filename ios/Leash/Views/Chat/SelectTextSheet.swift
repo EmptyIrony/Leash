@@ -7,14 +7,15 @@ extension View {
     /// Long-press menu for a message: Copy (the original text) and Select Text (a sheet with native
     /// selection, since SwiftUI `Text` on iOS 26 only copies whole views). `markdown` messages show a
     /// readable excerpt as the menu preview instead of the whole answer shrunk to a thumbnail.
-    func messageMenu(_ text: String, markdown: Bool = false) -> some View {
-        modifier(MessageMenu(text: text, markdown: markdown))
+    func messageMenu(_ text: String, markdown: Bool = false, onUndo: (() -> Void)? = nil) -> some View {
+        modifier(MessageMenu(text: text, markdown: markdown, onUndo: onUndo))
     }
 }
 
 private struct MessageMenu: ViewModifier {
     let text: String
     let markdown: Bool
+    let onUndo: (() -> Void)?
     @State private var selecting = false
 
     func body(content: Content) -> some View {
@@ -42,6 +43,13 @@ private struct MessageMenu: ViewModifier {
             Haptics.selection()
             selecting = true
         } label: { Label("Select Text", systemImage: "character.cursor.ibeam") }
+        if let onUndo {
+            Divider()
+            Button {
+                Haptics.selection()
+                onUndo()
+            } label: { Label("Undo to this point", systemImage: "arrow.uturn.backward") }
+        }
     }
 }
 

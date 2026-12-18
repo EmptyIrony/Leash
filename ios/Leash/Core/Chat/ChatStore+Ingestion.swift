@@ -8,7 +8,7 @@ extension ChatStore {
         toolIndex = [:]
         resetTurnPlans()
         subIndex = [:]
-        for e in events { apply(e["update"] ?? .null) }
+        for e in events { apply(e["update"] ?? .null, seq: e["seq"]?.int) }
         if pendingEcho != nil { withoutAnimation { pendingEcho = nil } }
         adoptedEcho = nil; echoImagesToSkip = 0
         cachedDisplayItems = nil
@@ -26,7 +26,7 @@ extension ChatStore {
         let prevThought = live ? trailingThought : nil
         let prevLen = prevThought?.text.utf8.count ?? 0
         let beforeCount = entries.count
-        let structural = apply(update, live: live)
+        let structural = apply(update, seq: seq, live: live)
         if structural || entries.count != beforeCount {
             structureVersion += 1
         }
@@ -45,7 +45,7 @@ extension ChatStore {
             guard item.seq > lastSeq else { continue }
             lastSeq = item.seq
             let stepPrevThought = live ? trailingThought : nil
-            if apply(item.update, live: live) { changedStructure = true }
+            if apply(item.update, seq: item.seq, live: live) { changedStructure = true }
             if live, let prev = stepPrevThought, prev !== trailingThought {
                 finalizeCompletedThought(prev)
             }
@@ -211,12 +211,12 @@ extension ChatStore {
     /// `live`: a new row created by it animates in (Motion.sent on the row).
     /// Returns true when the transcript's visible structure changed (a new row or a blank thought gaining content).
     @discardableResult
-    private func appendText(role: MessageItem.Role, block: JSON, messageId: String?, synthetic: Bool, echo: Bool = false, live: Bool = false) -> Bool {
+    private func appendText(role: MessageItem.Role, block: JSON, messageId: String?, seq: Int?, synthetic: Bool, echo: Bool = false, live: Bool = false) -> Bool {
         let type = block["type"]?.string
         // The echo's first block adopts the optimistic bubble (same MessageItem, so the same row identity: a rise
         // still in flight just finishes). The echo usually lands within that rise, since the bridge records it on receipt.
         if echo, let pending = pendingEcho {
-            adopt(pending.item, block: block, type: type, messageId: messageId, synthetic: synthetic)
+            adopt(pending.item, block: block, type: type, messageId: messageId, seq: seq, synthetic: synthetic)
             return true
         }
         if case .message(let last)? = entries.last, last.role == role, last.messageId == messageId {
@@ -225,10 +225,12 @@ extension ChatStore {
             let tracksVisibility = role == .thought || role == .agent
             let wasVisible = tracksVisibility ? last.hasVisibleContent : true
             if Self.merge(block, type: type, into: last, synthetic: synthetic) {
+                if last.firstSeq == nil, let seq { last.firstSeq = seq }
                 return tracksVisibility && !wasVisible && last.hasVisibleContent
             }
         }
         guard let item = Self.newMessage(role: role, block: block, messageId: messageId) else { return false }
+        item.firstSeq = seq
         item.synthetic = synthetic
         if echo && live {
             #if os(macOS)
@@ -258,8 +260,9 @@ extension ChatStore {
     /// The optimistic bubble's item becomes the transcript row; the echo's text replaces its text (identical unless
     /// messages held on the bridge went out ahead of it), images it already shows are skipped (the bubble keeps its own
     /// bytes, so the echo's references to them are never fetched), files dedupe.
-    private func adopt(_ item: MessageItem, block: JSON, type: String?, messageId: String?, synthetic: Bool) {
+    private func adopt(_ item: MessageItem, block: JSON, type: String?, messageId: String?, seq: Int?, synthetic: Bool) {
         item.messageId = messageId
+        item.firstSeq = seq
         item.synthetic = synthetic
         echoImagesToSkip = item.images.count
         if type == "text", let t = block["text"]?.string { item.text = t }
@@ -283,7 +286,7 @@ extension ChatStore {
     }
 
     @discardableResult
-    func apply(_ u: JSON, live: Bool = false) -> Bool {
+    func apply(_ u: JSON, seq: Int? = nil, live: Bool = false) -> Bool {
         if let child = u["_meta"]?["leash"]?["subagent"]?.string { applyChild(child, u, live: live); return true }
         let synthetic = u["_meta"]?["leash"]?["synthetic"]?.bool == true
         switch u["sessionUpdate"]?.string {
@@ -295,14 +298,14 @@ extension ChatStore {
             // (synthetic + shell) are not the user's message.
             let shell = u["_meta"]?["leash"]?["shell"]?.bool == true
             if !shell { resetTurnPlans() }
-            appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: synthetic, echo: !shell, live: live)
+            appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, seq: seq, synthetic: synthetic, echo: !shell, live: live)
             return false
         case "agent_message_chunk":
             if live { recordLiveChunk(u["content"]) }
-            return appendText(role: .agent, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
+            return appendText(role: .agent, block: u["content"] ?? .null, messageId: u["messageId"]?.string, seq: seq, synthetic: false)
         case "agent_thought_chunk":
             if live { recordLiveChunk(u["content"]) }
-            return appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string, synthetic: false)
+            return appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string, seq: seq, synthetic: false)
         case "tool_call":
             guard let id = u["toolCallId"]?.string else { return false }
             if live { recordLiveToolCall() }

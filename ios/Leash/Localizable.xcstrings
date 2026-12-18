@@ -951,6 +951,16 @@
         }
       }
     },
+    "%lld workspace file(s) changed since this point": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此后有 %lld 个工作区文件发生改动"
+          }
+        }
+      }
+    },
     "%lld%% SHARE": {
       "localizations": {
         "zh-Hans": {
@@ -2033,6 +2043,36 @@
         }
       }
     },
+    "Branch into a new conversation": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分叉为新对话"
+          }
+        }
+      }
+    },
+    "Branched & reverted %lld file(s)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已分叉并还原 %lld 个文件"
+          }
+        }
+      }
+    },
+    "Branched before message": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已分叉到该消息之前"
+          }
+        }
+      }
+    },
     "Bridge": {
       "localizations": {
         "zh-Hans": {
@@ -2329,6 +2369,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "对话"
+          }
+        }
+      }
+    },
+    "Checking workspace changes…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查工作区文件改动…"
           }
         }
       }
@@ -2806,6 +2856,16 @@
         }
       }
     },
+    "Could not locate this message in the bridge's session history.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在桥接会话历史中未找到该消息。"
+          }
+        }
+      }
+    },
     "Could not reach your tailnet in time. Check your network, auth key, or control URL in Settings.": {
       "localizations": {
         "zh-Hans": {
@@ -2902,6 +2962,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "将此会话转为协作线程。%1$@ 会先写交接文档，再由 %2$@ 接力继续。"
+          }
+        }
+      }
+    },
+    "Creates a new branched conversation before this message, keeping the original conversation intact, and places the prompt back in your composer.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将在此消息之前分叉出一个新的对话，保留原对话不受影响，并将原消息放回输入框。"
           }
         }
       }
@@ -3621,6 +3691,16 @@
         }
       }
     },
+    "File snapshot is no longer available — only conversation history can be undone.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件快照已失效，仅支持撤回对话历史。"
+          }
+        }
+      }
+    },
     "Files over 25 MB can't be attached: %@": {
       "localizations": {
         "zh-Hans": {
@@ -3839,6 +3919,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "生成耗时"
+          }
+        }
+      }
+    },
+    "Git HEAD changed after this point. Reverting files restores the working tree without rewriting Git commits.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此后的 Git HEAD 已变化。还原文件仅恢复工作区内容，不会改写 Git 提交记录。"
           }
         }
       }
@@ -5088,6 +5178,16 @@
         }
       }
     },
+    "Message to restore to composer": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将回填到输入框的消息"
+          }
+        }
+      }
+    },
     "Messages, hand-overs and the agents’ answers show here.": {
       "localizations": {
         "zh-Hans": {
@@ -5531,6 +5631,16 @@
         }
       }
     },
+    "No file snapshot recorded for this turn — only conversation history can be undone.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该轮未记录文件快照，仅支持撤回对话历史。"
+          }
+        }
+      }
+    },
     "No live quota feed for this agent. Reference cap tracks rolling %@ ledger spend (%@).": {
       "localizations": {
         "zh-Hans": {
@@ -5637,6 +5747,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "暂无用量记录"
+          }
+        }
+      }
+    },
+    "No workspace file changes since this point.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此后工作区文件没有发生改动。"
           }
         }
       }
@@ -6854,6 +6974,16 @@
         }
       }
     },
+    "Removes this message and %lld following turn(s) from the conversation, and places the prompt back in your composer.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将从此对话中移除本条消息及后续 %lld 轮对话，并将原消息放回输入框。"
+          }
+        }
+      }
+    },
     "Reopen": {
       "localizations": {
         "zh-Hans": {
@@ -7105,6 +7235,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "让 %@ 交叉评审"
+          }
+        }
+      }
+    },
+    "Rewind conversation in place": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原地回滚对话"
+          }
+        }
+      }
+    },
+    "Rewound & reverted %lld file(s)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已回滚并还原 %lld 个文件"
+          }
+        }
+      }
+    },
+    "Rewound to this point": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已回滚到此处"
           }
         }
       }
@@ -7994,6 +8154,16 @@
         }
       }
     },
+    "Start a fresh conversation": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启新对话"
+          }
+        }
+      }
+    },
     "Start a new thread for an agent, or schedule a daily run": {
       "extractionState": "stale",
       "localizations": {
@@ -8102,6 +8272,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在启动…"
+          }
+        }
+      }
+    },
+    "Starts a fresh session with the same workspace and settings, keeping the original conversation intact, and places the prompt in your composer.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将使用相同的工作目录与设置开启新对话，保留原对话不受影响，并将原消息放回输入框。"
           }
         }
       }
@@ -8573,6 +8753,16 @@
         }
       }
     },
+    "This agent does not support undoing to this message.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 Agent 不支持撤回到此消息。"
+          }
+        }
+      }
+    },
     "This build does not include Tailscale. Build the Tailnet framework with tailnet/build-ios.sh, then build Leash again.": {
       "localizations": {
         "zh-Hans": {
@@ -8964,6 +9154,36 @@
         }
       }
     },
+    "Undo conversation & revert %lld file(s)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤回对话并还原 %lld 个文件"
+          }
+        }
+      }
+    },
+    "Undo conversation only": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅撤回对话"
+          }
+        }
+      }
+    },
+    "Undo to this point": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤回到此处"
+          }
+        }
+      }
+    },
     "Unexpected usage response from bridge": {
       "localizations": {
         "zh-Hans": {
@@ -9171,6 +9391,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "查看各周期 Token 消耗与等效美元"
+          }
+        }
+      }
+    },
+    "Wait for the current turn to finish before undoing.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请等待当前轮次完成后再撤回。"
           }
         }
       }
@@ -9462,6 +9692,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作区写入"
+          }
+        }
+      }
+    },
+    "Workspace is not a Git repository — only conversation history can be undone.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前工作目录不是 Git 仓库，仅支持撤回对话历史。"
           }
         }
       }
@@ -10008,6 +10248,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "· 常用"
+          }
+        }
+      }
+    },
+    "…and %lld more": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "…以及另外 %lld 个文件"
           }
         }
       }

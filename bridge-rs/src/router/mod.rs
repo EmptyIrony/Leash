@@ -229,6 +229,7 @@ impl Router {
         let mut r = hub.handle_call(client, method, rest.clone())?;
         let mut owner = self.owner.lock().unwrap();
         if method == "session/new" && r.get("sessionId").truthy() { owner.insert(r.get("sessionId").to_js_string(), hub.id.clone()); }
+        if method == "bridge/undo" && r.get("newSessionId").truthy() { owner.insert(r.get("newSessionId").to_js_string(), hub.id.clone()); }
         if method == "session/list" {
             for s in r.get("sessions").items() { owner.insert(s.get("sessionId").to_js_string(), hub.id.clone()); }
             drop(owner);
