@@ -235,7 +235,7 @@ struct UndoSheet: View {
                 } label: {
                     HStack(spacing: 8) {
                         if executing { ActivitySpinner(size: 14) }
-                        Text(p.canRevertFiles ? "Undo to this point" : "Undo conversation only")
+                        Text(p.canRevertFiles ? String(localized: "Undo to this point") : String(localized: "Undo conversation only"))
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
