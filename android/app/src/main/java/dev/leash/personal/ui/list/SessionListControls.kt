@@ -25,9 +25,11 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -286,15 +288,15 @@ internal fun ConversationItem(
             if (general) null else title
         }
     }
-    val swipeState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.StartToEnd) {
-                haptics.touch(Haptic.Selection)
-                model.setUnread(s.id, !unread)
-            }
-            false
-        },
-    )
+    val currentUnread by rememberUpdatedState(unread)
+    val swipeState = rememberSwipeToDismissBoxState()
+    LaunchedEffect(swipeState.currentValue) {
+        if (swipeState.currentValue == SwipeToDismissBoxValue.StartToEnd) {
+            haptics.touch(Haptic.Selection)
+            model.setUnread(s.id, !currentUnread)
+            swipeState.reset()
+        }
+    }
     val swipingRight = swipeState.dismissDirection == SwipeToDismissBoxValue.StartToEnd
     Box(modifier) {
         SwipeToDismissBox(
