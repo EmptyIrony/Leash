@@ -18,8 +18,8 @@ final class TeamAlerts {
     /// The board changed (AppModel calls this when a board arrives: ready, {op: "team"}, team/board).
     func update() {
         let app = AppModel.shared
-        guard app.teamSupported, let json = app.teamBoard else { return }
-        let board = TeamModel.live(json, app: app)
+        guard app.teamSupported, let snapshot = app.teamBoard else { return }
+        let board = TeamModel.live(snapshot, app: app)
         var waiting: [String: TeamThread] = [:]
         for t in board.approvals { if let a = t.approval { waiting["approval.\(t.id).\(a.from).\(a.to)"] = t } }
         for t in board.stopped { waiting["stopped.\(t.id).\(t.holder ?? "")"] = t }

@@ -41,6 +41,9 @@ final class TeamModel {
         return TeamModel.live(app.teamBoard, app: app)
     }
 
+    /// Why the bridge's board could not be read (it is drawn empty meanwhile); nil on the sample.
+    var boardError: String? { isSample ? nil : app.teamBoardError }
+
     @ObservationIgnored private var script: Task<Void, Never>?
     @ObservationIgnored private var viewers = 0
     /// The sample's next scripted step (it pauses while no Team view is on screen).
@@ -99,11 +102,10 @@ final class TeamModel {
                   images: [Data] = [], attachments: [JSON] = []) async throws {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isSample else { try sampleHandOver(id, to: agent, question: q, folder: folder, fresh: fresh); return }
-        var p: [String: JSON] = ["threadId": .string(id), "to": .string(agent), "question": .string(q)]
-        if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
-        if fresh { p["fresh"] = true }
-        Self.addExtras(&p, images: images, attachments: attachments)
-        _ = try await app.teamCall("team/handOver", p)
+        let files = try Self.attachments(attachments)
+        let p = TeamHandOverParams(threadId: id, to: agent, question: q, cwd: Self.folder(folder), fresh: fresh ? true : nil,
+                                   images: Self.images(images), attachments: files)
+        _ = try await app.teamCall("team/handOver", JSON(encoding: p))
     }
 
     /// Something you say in a thread, to whoever holds it: text, pictures (JPEG) and files already uploaded to its
@@ -115,16 +117,25 @@ final class TeamModel {
             sampleSend(t, files: attachments.compactMap { FileRef(block: $0) }, imageCount: images.count, in: id)
             return
         }
-        var p: [String: JSON] = ["threadId": .string(id), "text": .string(t)]
-        Self.addExtras(&p, images: images, attachments: attachments)
-        _ = try await app.teamCall("team/send", p)
+        let files = try Self.attachments(attachments)
+        let p = TeamSendParams(threadId: id, text: t, images: Self.images(images), attachments: files)
+        _ = try await app.teamCall("team/send", JSON(encoding: p))
     }
 
-    private static func addExtras(_ p: inout [String: JSON], images: [Data], attachments: [JSON]) {
-        if !images.isEmpty {
-            p["images"] = .array(images.map { .object(["mimeType": "image/jpeg", "data": .string($0.base64EncodedString())]) })
-        }
-        if !attachments.isEmpty { p["attachments"] = .array(attachments) }
+    private static func images(_ images: [Data]) -> [TeamImage]? {
+        guard !images.isEmpty else { return nil }
+        return images.map { TeamImage(mimeType: "image/jpeg", data: $0.base64EncodedString()) }
+    }
+
+    /// The resource links AppModel.upload gave back, as the bridge reads them.
+    private static func attachments(_ blocks: [JSON]) throws -> [TeamAttachment]? {
+        guard !blocks.isEmpty else { return nil }
+        return try blocks.map { try $0.decoded(as: TeamAttachment.self, what: "attachment") }
+    }
+
+    private static func folder(_ folder: String?) -> String? {
+        guard let folder, !folder.isEmpty else { return nil }
+        return folder
     }
 
     /// A new thread: a new conversation of agent's in folder, started with text; or, with sessionId, a conversation
@@ -137,12 +148,9 @@ final class TeamModel {
             let conversation = sessionId.flatMap { s in app.sessions.first { $0.id == s }?.displayTitle }
             return sampleStart(agent: agent, text: text, conversation: name.isEmpty ? conversation : name)
         }
-        var p: [String: JSON] = ["agent": .string(agent), "text": .string(text)]
-        if !name.isEmpty { p["title"] = .string(name) }
-        if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
-        if let sessionId { p["sessionId"] = .string(sessionId) }
-        let res = try await app.teamCall("team/start", p)
-        return res["thread"]?["id"]?.string
+        let p = TeamStartParams(agent: agent, text: text, title: name.isEmpty ? nil : name, cwd: Self.folder(folder), sessionId: sessionId)
+        let res = try await app.teamCall("team/start", JSON(encoding: p))
+        return try res.decoded(as: TeamThreadResult.self, what: "team/start result").thread.id
     }
 
     /// Promotes a standalone conversation into a thread (if not already in one) and hands it over to another agent.
@@ -165,11 +173,11 @@ final class TeamModel {
     /// Makes a schedule (draft.id empty) or changes one.
     func saveSchedule(_ draft: TeamSchedule) async throws {
         guard !isSample else { sampleSaveSchedule(draft); return }
-        var p: [String: JSON] = ["agent": .string(draft.agent), "text": .string(draft.text), "title": .string(draft.title), "cwd": .string(draft.folder),
-                                 "time": .string(String(format: "%02d:%02d", draft.hour, draft.minute)),
-                                 "days": draft.days.map { d in JSON.array(d.map { JSON.number(Double($0)) }) } ?? JSON.null, "enabled": .bool(draft.enabled)]
-        if !draft.id.isEmpty { p["id"] = .string(draft.id) }
-        _ = try await app.teamCall("team/schedule", p)
+        // every day is all seven weekdays (no days changes nothing)
+        let p = TeamScheduleParams(id: draft.id.isEmpty ? nil : draft.id, agent: draft.agent, text: draft.text,
+                                   time: String(format: "%02d:%02d", draft.hour, draft.minute), days: draft.days ?? Array(0...6),
+                                   cwd: draft.folder, title: draft.title, enabled: draft.enabled)
+        _ = try await app.teamCall("team/schedule", JSON(encoding: p))
     }
 
     func setSchedule(_ id: String, enabled: Bool) async throws {
@@ -182,12 +190,13 @@ final class TeamModel {
             }
             return
         }
-        _ = try await app.teamCall("team/schedule", ["id": .string(id), "enabled": .bool(enabled)])
+        let p = TeamScheduleParams(id: id, agent: nil, text: nil, time: nil, days: nil, cwd: nil, title: nil, enabled: enabled)
+        _ = try await app.teamCall("team/schedule", JSON(encoding: p))
     }
 
     func removeSchedule(_ id: String) async throws {
         guard !isSample else { withAnimation(Motion.layout) { sample.schedules.removeAll { $0.id == id } }; return }
-        _ = try await app.teamCall("team/unschedule", ["id": .string(id)])
+        _ = try await app.teamCall("team/unschedule", JSON(encoding: TeamScheduleIdParams(id: id)))
     }
 
     /// An extra run now; the day's own run still comes.
@@ -197,40 +206,38 @@ final class TeamModel {
             sampleStart(agent: s.agent, text: s.text, conversation: s.title + " · " + Date().formatted(date: .numeric, time: .omitted), scheduled: true)
             return
         }
-        _ = try await app.teamCall("team/runSchedule", ["id": .string(id)])
+        _ = try await app.teamCall("team/runSchedule", JSON(encoding: TeamScheduleIdParams(id: id)))
     }
 
     /// Lets a hand-over an agent asked for go ahead: to the agent it named, or to another one. folder: as with handOver,
     /// for an agent on another computer (throws BridgeError.needsFolder). The automatic hand-overs count from zero again.
     func approve(_ id: String, to agent: String? = nil, folder: String? = nil) async throws {
         guard !isSample else { return }
-        var p: [String: JSON] = ["threadId": .string(id)]
-        if let agent { p["to"] = .string(agent) }
-        if let folder, !folder.isEmpty { p["cwd"] = .string(folder) }
-        _ = try await app.teamCall("team/approve", p)
+        let p = TeamApproveParams(threadId: id, to: agent, cwd: Self.folder(folder))
+        _ = try await app.teamCall("team/approve", JSON(encoding: p))
     }
 
     /// The hand-over an agent asked for does not happen: it keeps the thread, and you drive it.
     func decline(_ id: String) async throws {
         guard !isSample else { return }
-        _ = try await app.teamCall("team/decline", ["threadId": .string(id)])
+        _ = try await app.teamCall("team/decline", JSON(encoding: TeamThreadParams(threadId: id)))
     }
 
     /// How many hand-overs agents make on their own in a row before you approve the next (0: every one).
     func setAutoLimit(_ n: Int) async throws {
         guard !isSample else { return }
-        _ = try await app.teamCall("team/settings", ["autoLimit": .number(Double(n))])
+        _ = try await app.teamCall("team/settings", JSON(encoding: TeamSettingsParams(autoLimit: n, standing: nil)))
     }
 
     /// Standing instructions for some agents (empty text removes an agent's); the others keep theirs.
     func setStanding(_ changes: [String: String]) async throws {
         guard !isSample, !changes.isEmpty else { return }
-        _ = try await app.teamCall("team/settings", ["standing": .object(changes.mapValues { .string($0) })])
+        _ = try await app.teamCall("team/settings", JSON(encoding: TeamSettingsParams(autoLimit: nil, standing: changes)))
     }
 
     func cancelHandOver(_ id: String) async throws {
         guard !isSample else { sampleCancel(id); return }
-        _ = try await app.teamCall("team/cancelHandOver", ["threadId": .string(id)])
+        _ = try await app.teamCall("team/cancelHandOver", JSON(encoding: TeamThreadParams(threadId: id)))
     }
 
     func markDone(_ id: String) async throws {
@@ -238,7 +245,7 @@ final class TeamModel {
             withAnimation(Motion.layout) { sample.edit(id) { $0.merged = true }; sample.doneToday += 1 }
             return
         }
-        _ = try await app.teamCall("team/done", ["threadId": .string(id)])
+        _ = try await app.teamCall("team/done", JSON(encoding: TeamThreadParams(threadId: id)))
     }
 
     /// Back on the board (marked done by mistake).
@@ -247,7 +254,7 @@ final class TeamModel {
             withAnimation(Motion.layout) { sample.edit(id) { $0.merged = false }; sample.doneToday = max(0, sample.doneToday - 1) }
             return
         }
-        _ = try await app.teamCall("team/reopen", ["threadId": .string(id)])
+        _ = try await app.teamCall("team/reopen", JSON(encoding: TeamThreadParams(threadId: id)))
     }
 
     /// Allow or Deny on a permission prompt (by the agent's own allow-once / reject-once option).

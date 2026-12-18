@@ -4,18 +4,17 @@ import SwiftUI
 extension TeamModel {
     // MARK: The bridge's board
 
-    static func live(_ j: JSON?, app: AppModel) -> TeamBoard {
+    /// The bridge's board (BoardSnapshot, BridgeProtocol.swift) as the views draw it, with every prompt an agent is
+    /// stopped on joined in (those are the app's, not the board's).
+    static func live(_ snapshot: BoardSnapshot?, app: AppModel) -> TeamBoard {
         var b = TeamBoard()
-        guard let j else { return b }
-        let date = { (v: JSON?) in Date(timeIntervalSince1970: (v?.double ?? 0) / 1000) }
-        for m in j["members"]?.array ?? [] {
-            guard let id = m["id"]?.string else { continue }
-            let remote = m["machine"]?.string?.hasPrefix("remote:") == true
-            b.members.append(TeamMember(id: id, name: m["label"]?.string ?? id, role: "", home: m["home"]?.string, isRemote: remote))
-            b.states[id] = m["state"]?.string != "ready" ? .offline : m["working"]?.bool == true ? .working : .idle
+        guard let snapshot else { return b }
+        for m in snapshot.members {
+            b.members.append(TeamMember(id: m.id, name: m.label, role: "", home: m.home, isRemote: m.remote))
+            b.states[m.id] = !m.ready ? .offline : m.working ? .working : .idle
         }
-        b.threads = (j["threads"]?.array ?? []).compactMap { thread($0) }
-        b.done = (j["done"]?.array ?? []).compactMap { thread($0) }.map { var t = $0; t.merged = true; return t }
+        b.threads = snapshot.threads.map { thread($0) }
+        b.done = snapshot.done.map { var t = thread($0); t.merged = true; return t }
         // every prompt an agent is stopped on, in a thread or not
         let threadOf = { (agent: String, sid: String?) -> String? in
             guard let sid else { return nil }
@@ -25,95 +24,95 @@ extension TeamModel {
             TeamPrompt(id: p.key, agent: p.agentId, thread: threadOf(p.agentId, p.sessionId), text: p.toolTitle, since: p.createdAt ?? Date(),
                        sessionId: p.sessionId, conversation: app.sessions.first { $0.id == p.sessionId }?.displayTitle, isPermission: p.isPermission)
         }
-        b.doneToday = j["doneToday"]?.int ?? 0
-        b.schedules = (j["schedules"]?.array ?? []).compactMap { schedule($0) }
-        b.autoLimit = j["autoLimit"]?.int ?? 6
-        b.standing = (j["standing"]?.object ?? [:]).compactMapValues(\.string)
-        b.updatedAt = date(j["updatedAt"])
+        b.doneToday = snapshot.doneToday
+        b.schedules = snapshot.schedules.map { schedule($0) }
+        b.autoLimit = snapshot.autoLimit
+        b.standing = snapshot.standing
+        b.updatedAt = date(snapshot.updatedAt)
         return b
     }
 
-    private static func schedule(_ s: JSON) -> TeamSchedule? {
-        let date = { (v: JSON?) in v?.double.map { Date(timeIntervalSince1970: $0 / 1000) } }
-        guard let id = s["id"]?.string, let agent = s["agent"]?.string else { return nil }
-        let hm = (s["time"]?.string ?? "").split(separator: ":").compactMap { Int($0) }
-        return TeamSchedule(id: id, agent: agent, title: s["title"]?.string ?? "", text: s["text"]?.string ?? "", folder: s["cwd"]?.string ?? "",
-                            hour: hm.first ?? 0, minute: hm.count > 1 ? hm[1] : 0, days: s["days"]?.array?.compactMap(\.int),
-                            enabled: s["enabled"]?.bool != false, next: date(s["next"]), lastRun: date(s["lastRunAt"]),
-                            lastThread: s["lastThreadId"]?.string, error: s["error"]?["text"]?.string, starting: s["starting"]?.bool == true)
+    private static func date(_ ms: Double) -> Date { Date(timeIntervalSince1970: ms / 1000) }
+
+    private static func schedule(_ s: BoardSchedule) -> TeamSchedule {
+        let hm = s.time.split(separator: ":").compactMap { Int($0) }
+        return TeamSchedule(id: s.id, agent: s.agent, title: s.title, text: s.text, folder: s.cwd,
+                            hour: hm.first ?? 0, minute: hm.count > 1 ? hm[1] : 0, days: s.days,
+                            enabled: s.enabled, next: s.next.map { date($0) }, lastRun: s.lastRunAt.map { date($0) },
+                            lastThread: s.lastThreadId, error: s.error?.text, starting: s.starting)
     }
 
-    private static func thread(_ t: JSON) -> TeamThread? {
-        let date = { (v: JSON?) in Date(timeIntervalSince1970: (v?.double ?? 0) / 1000) }
-        guard let id = t["id"]?.string else { return nil }
-        var th = TeamThread(id: id, ref: nil, title: t["title"]?.string ?? "", holder: t["holder"]?.string, usual: t["usual"]?.string,
-                            step: t["step"]?.string ?? "", from: t["from"]?.string, heldSince: date(t["heldSince"]),
-                            borrowedFrom: t["borrowedFrom"]?.string)
-        if let h = t["handoff"], let from = h["from"]?.string { th.handoff = .writing(from: from, question: h["question"]?.string ?? "") }
-        th.participants = (t["participants"]?.array ?? []).compactMap(\.string)
-        th.sessions = (t["sessions"]?.object ?? [:]).compactMapValues(\.string)
-        th.error = t["error"]?["text"]?.string
-        th.running = t["running"]?.bool == true
+    private static func thread(_ t: BoardThread) -> TeamThread {
+        var th = TeamThread(id: t.id, ref: nil, title: t.title, holder: t.holder, usual: t.usual,
+                            step: t.step, from: t.from, heldSince: date(t.heldSince),
+                            borrowedFrom: t.borrowedFrom)
+        if let h = t.handoff { th.handoff = .writing(from: h.from, question: h.question) }
+        th.participants = t.participants
+        th.sessions = t.sessions
+        th.error = t.error?.text
+        th.running = t.running
         th.stalls = false
-        th.scheduled = t["schedule"]?["id"]?.string != nil
-        if let a = t["approval"], let from = a["from"]?.string, let to = a["to"]?.string {
+        th.scheduled = t.schedule != nil
+        if let a = t.approval {
             let reason: TeamApproval.Reason
-            switch a["reason"]?.string {
-            case "offline": reason = .offline
-            case "folder": reason = .folder
-            default: reason = .limit
+            switch a.reason {
+            case .limit: reason = .limit
+            case .offline: reason = .offline
+            case .folder: reason = .folder
             }
-            th.approval = TeamApproval(from: from, to: to, note: a["note"]?.string ?? "", question: a["question"]?.string ?? "", reason: reason)
+            th.approval = TeamApproval(from: a.from, to: a.to, note: a.note, question: a.question, reason: reason)
         }
-        if let n = t["next"], n.object != nil {
-            if n["finish"]?.bool == true { th.next = .finish } else if let to = n["to"]?.string { th.next = .handOver(to: to) }
+        if let n = t.next {
+            switch n.kind {
+            case .finish: th.next = .finish
+            case .handOver: if let to = n.to { th.next = .handOver(to: to) }
+            }
         }
-        th.auto = t["auto"]?.int ?? 0
-        th.waiting = t["waiting"]?.bool == true
-        for r in t["retired"]?.array ?? [] {
-            if let a = r["agent"]?.string, let s = r["sessionId"]?.string { th.earlier[a, default: []].append(s) }
-        }
-        th.entries = (t["entries"]?.array ?? []).compactMap { e in
-            guard let eid = e["id"]?.string, let kind = entryKind(e) else { return nil }
-            return TeamEntry(id: eid, at: date(e["at"]), kind: kind)
+        th.auto = t.auto
+        th.waiting = t.waiting
+        for r in t.retired { th.earlier[r.agent, default: []].append(r.sessionId) }
+        th.entries = t.entries.compactMap { e in
+            guard let kind = entryKind(e) else { return nil }
+            return TeamEntry(id: e.id, at: date(e.at), kind: kind)
         }
         return th
     }
 
-    private static func entryKind(_ e: JSON) -> TeamEntry.Kind? {
-        switch e["kind"]?.string {
-        case "you":
-            let files = (e["files"]?.array ?? []).compactMap { FileRef(block: $0) }
-            return .you(e["text"]?.string ?? "", files: files, imageCount: e["images"]?.int ?? 0)
-        case "agent":
-            guard let a = e["agent"]?.string else { return nil }
+    private static func entryKind(_ e: BoardEntry) -> TeamEntry.Kind? {
+        switch e.kind {
+        case .you:
+            let files = (e.files ?? []).compactMap { f in FileRef.path(fromURI: f.uri).map { FileRef(name: f.name, path: $0, size: f.size) } }
+            return .you(e.text ?? "", files: files, imageCount: e.images ?? 0)
+        case .agent:
+            guard let a = e.agent else { return nil }
             var work: String?
-            if let w = e["work"], let ms = w["ms"]?.double {
-                let took = Duration.seconds(max(1, Int64(ms / 1000))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1))
-                let tools = w["tools"]?.int ?? 0
+            if let w = e.work {
+                let took = Duration.seconds(max(1, Int64(w.ms / 1000))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 1))
+                let tools = w.tools
                 work = tools > 0 ? String(localized: "Worked \(took) · \(tools) tool calls") : String(localized: "Worked \(took)")
             }
-            return .agent(a, text: e["text"]?.string ?? "", work: work, note: e["note"]?.bool == true)
-        case "handoff":
-            guard let to = e["to"]?.string else { return nil }
-            if e["auto"]?.bool == true, let from = e["from"]?.string { return .passed(from: from, to: to, question: e["question"]?.string ?? "") }
-            if e["fresh"]?.bool == true { return .restart(to, question: e["question"]?.string ?? "") }
-            return .handoff(from: e["from"]?.string, to: to, question: e["question"]?.string ?? "")
-        case "event":
-            let text = e["text"]?.string ?? ""
-            if e["error"]?.bool == true { return .problem(text) }
-            switch text {
-            case "done": return .event(e["agent"]?.string, String(localized: "Marked as done"))
-            case "reopened": return .event(e["agent"]?.string, String(localized: "Reopened"))
-            case "stopped": return .event(e["agent"]?.string, String(localized: "Stopped"))
-            case "approved": return .event(nil, String(localized: "You approved the hand-over"))
-            case "declined": return .event(nil, String(localized: "You kept it here instead of handing it to \(e["detail"]?.string ?? "")"))
-            case "finished":
-                let how = e["detail"]?.string ?? ""
-                return .event(e["agent"]?.string, how.isEmpty ? String(localized: "Marked it as done") : String(localized: "Marked it as done: \(how)"))
-            default: return .event(e["agent"]?.string, text)
+            return .agent(a, text: e.text ?? "", work: work, note: e.note == true)
+        case .handoff:
+            guard let to = e.to else { return nil }
+            let question = e.question ?? ""
+            if e.auto == true, let from = e.from { return .passed(from: from, to: to, question: question) }
+            if e.fresh == true { return .restart(to, question: question) }
+            return .handoff(from: e.from, to: to, question: question)
+        case .event:
+            if e.error == true { return .problem(e.text ?? "") }
+            guard let event = e.event else { return .event(e.agent, e.text ?? "") }
+            switch event {
+            case .done: return .event(e.agent, String(localized: "Marked as done"))
+            case .reopened: return .event(e.agent, String(localized: "Reopened"))
+            case .stopped: return .event(e.agent, String(localized: "Stopped"))
+            case .approved: return .event(nil, String(localized: "You approved the hand-over"))
+            case .declined:
+                let to = e.detail ?? ""
+                return .event(nil, String(localized: "You kept it here instead of handing it to \(to)"))
+            case .finished:
+                let how = e.detail ?? ""
+                return .event(e.agent, how.isEmpty ? String(localized: "Marked it as done") : String(localized: "Marked it as done: \(how)"))
             }
-        default: return nil
         }
     }
 

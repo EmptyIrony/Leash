@@ -20,7 +20,8 @@ node tools/gen-protocol.mjs                                   # needs typeshare-
 cd bridge-rs && LEASH_REGEN_FIXTURES=1 cargo test protocol::
 ```
 
-A new type gets its sample in `bridge-rs/src/protocol/fixtures.rs` and an entry in both clients' tests.
+A new type gets its sample in `bridge-rs/src/protocol/fixtures.rs` and an entry in both clients' tests. `BoardSnapshot.json` (the
+Team board) is also what the clients' board mapping tests start from (`TeamModelTest`, `ProtocolFixturesTests`).
 
 ## `chat/`
 

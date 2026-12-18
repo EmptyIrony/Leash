@@ -421,6 +421,7 @@
     <string name="issue_tailnet_status_failed">读取 Tailscale 状态失败</string>
     <string name="issue_tailnet_needs_key">内置 Tailscale 需要新的 auth key，请在设置中填写。</string>
     <string name="issue_tailnet_stopped">内置 Tailscale 已停止</string>
+    <string name="issue_protocol_mismatch">桥接发来的数据当前版本的 Leash 读不懂。请同时更新桥接和 App。</string>
     <string name="notif_title_question">%1$s 有问题要问你</string>
     <string name="notif_title_approval">%1$s 需要批准</string>
     <string name="notif_title_finished">%1$s 完成了</string>

@@ -1,0 +1,12 @@
+{
+  "threadId": "a1b2c3",
+  "to": "codex",
+  "question": "Review it",
+  "cwd": "/home/me/game",
+  "fresh": true,
+  "attachments": [
+    {
+      "uri": "file:///Users/me/notes.md"
+    }
+  ]
+}

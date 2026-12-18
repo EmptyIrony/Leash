@@ -1,0 +1,347 @@
+{
+  "members": [
+    {
+      "id": "claude",
+      "label": "Claude Code",
+      "ready": true,
+      "remote": false,
+      "home": "/Users/me",
+      "working": true
+    },
+    {
+      "id": "codex",
+      "label": "Codex",
+      "ready": false,
+      "remote": true,
+      "home": "/home/me",
+      "working": false
+    }
+  ],
+  "threads": [
+    {
+      "id": "a1b2c3",
+      "title": "Fix the save migration",
+      "createdAt": 1797290000000,
+      "updatedAt": 1797299000000,
+      "holder": "codex",
+      "usual": "claude",
+      "from": "claude",
+      "heldSince": 1797298000000,
+      "borrowedFrom": "claude",
+      "error": {
+        "text": "Codex: the agent exited",
+        "at": 1797298500000
+      },
+      "sessions": {
+        "claude": "s-claude-1",
+        "codex": "s-codex-2"
+      },
+      "participants": [
+        "claude",
+        "codex"
+      ],
+      "retired": [
+        {
+          "agent": "codex",
+          "sessionId": "s-codex-1",
+          "until": 1797297000000
+        }
+      ],
+      "step": "Reviewing the migration",
+      "entries": [
+        {
+          "id": "e1",
+          "at": 1797290000000,
+          "kind": "you",
+          "text": "Old saves crash on load",
+          "files": [
+            {
+              "name": "save.json",
+              "uri": "file:///Users/me/game/save.json",
+              "size": 2048
+            }
+          ],
+          "images": 1
+        },
+        {
+          "id": "e2",
+          "at": 1797291000000,
+          "kind": "agent",
+          "agent": "claude",
+          "text": "Fixed: empty saves get a default slot.",
+          "work": {
+            "ms": 240000,
+            "tools": 6
+          }
+        },
+        {
+          "id": "e3",
+          "at": 1797292000000,
+          "kind": "handoff",
+          "from": "claude",
+          "to": "codex",
+          "question": "Review it"
+        },
+        {
+          "id": "e4",
+          "at": 1797293000000,
+          "kind": "agent",
+          "agent": "claude",
+          "text": "Branch fix/save-migration, one commit.",
+          "note": true
+        },
+        {
+          "id": "e5",
+          "at": 1797294000000,
+          "kind": "handoff",
+          "from": "codex",
+          "to": "codex",
+          "question": "Start over",
+          "fresh": true,
+          "auto": true
+        },
+        {
+          "id": "e6",
+          "at": 1797295000000,
+          "kind": "event",
+          "agent": "codex",
+          "event": "stopped"
+        },
+        {
+          "id": "e7",
+          "at": 1797296000000,
+          "kind": "event",
+          "event": "declined",
+          "detail": "Antigravity"
+        },
+        {
+          "id": "e8",
+          "at": 1797298500000,
+          "kind": "event",
+          "agent": "codex",
+          "text": "the agent exited",
+          "error": true
+        }
+      ],
+      "auto": 2,
+      "approval": {
+        "from": "codex",
+        "to": "agy",
+        "note": "Reviewed; needs a UI pass.",
+        "question": "Check the load screen",
+        "fresh": false,
+        "reason": "offline",
+        "at": 1797298800000
+      },
+      "next": {
+        "kind": "handOver",
+        "to": "claude",
+        "at": 1797298900000
+      },
+      "schedule": {
+        "id": "sch1",
+        "at": 1797289200000,
+        "manual": false
+      },
+      "running": true,
+      "waiting": false
+    },
+    {
+      "id": "g7h8i9",
+      "title": "Fix the save migration",
+      "createdAt": 1797290000000,
+      "updatedAt": 1797299000000,
+      "holder": "codex",
+      "usual": "claude",
+      "from": "claude",
+      "heldSince": 1797298000000,
+      "borrowedFrom": "claude",
+      "handoff": {
+        "from": "codex",
+        "to": "claude",
+        "question": "",
+        "startedAt": 1797299700000,
+        "fresh": true
+      },
+      "sessions": {
+        "claude": "s-claude-1",
+        "codex": "s-codex-2"
+      },
+      "participants": [
+        "claude",
+        "codex"
+      ],
+      "retired": [
+        {
+          "agent": "codex",
+          "sessionId": "s-codex-1",
+          "until": 1797297000000
+        }
+      ],
+      "step": "Reviewing the migration",
+      "entries": [
+        {
+          "id": "e1",
+          "at": 1797290000000,
+          "kind": "you",
+          "text": "Old saves crash on load",
+          "files": [
+            {
+              "name": "save.json",
+              "uri": "file:///Users/me/game/save.json",
+              "size": 2048
+            }
+          ],
+          "images": 1
+        },
+        {
+          "id": "e2",
+          "at": 1797291000000,
+          "kind": "agent",
+          "agent": "claude",
+          "text": "Fixed: empty saves get a default slot.",
+          "work": {
+            "ms": 240000,
+            "tools": 6
+          }
+        },
+        {
+          "id": "e3",
+          "at": 1797292000000,
+          "kind": "handoff",
+          "from": "claude",
+          "to": "codex",
+          "question": "Review it"
+        },
+        {
+          "id": "e4",
+          "at": 1797293000000,
+          "kind": "agent",
+          "agent": "claude",
+          "text": "Branch fix/save-migration, one commit.",
+          "note": true
+        },
+        {
+          "id": "e5",
+          "at": 1797294000000,
+          "kind": "handoff",
+          "from": "codex",
+          "to": "codex",
+          "question": "Start over",
+          "fresh": true,
+          "auto": true
+        },
+        {
+          "id": "e6",
+          "at": 1797295000000,
+          "kind": "event",
+          "agent": "codex",
+          "event": "stopped"
+        },
+        {
+          "id": "e7",
+          "at": 1797296000000,
+          "kind": "event",
+          "event": "declined",
+          "detail": "Antigravity"
+        },
+        {
+          "id": "e8",
+          "at": 1797298500000,
+          "kind": "event",
+          "agent": "codex",
+          "text": "the agent exited",
+          "error": true
+        }
+      ],
+      "auto": 2,
+      "running": false,
+      "waiting": true
+    }
+  ],
+  "done": [
+    {
+      "id": "d4e5f6",
+      "title": "Ship 1.2",
+      "createdAt": 1797290000000,
+      "updatedAt": 1797299000000,
+      "usual": "claude",
+      "heldSince": 1797298000000,
+      "sessions": {
+        "claude": "s-claude-1",
+        "codex": "s-codex-2"
+      },
+      "participants": [
+        "claude",
+        "codex"
+      ],
+      "retired": [],
+      "step": "Reviewing the migration",
+      "doneAt": 1797299600000,
+      "entries": [
+        {
+          "id": "f1",
+          "at": 1797299600000,
+          "kind": "event",
+          "agent": "claude",
+          "event": "finished",
+          "detail": "Merged #12"
+        }
+      ],
+      "auto": 2,
+      "next": {
+        "kind": "finish",
+        "at": 1797299500000
+      },
+      "schedule": {
+        "id": "sch1",
+        "at": 1797299000000,
+        "manual": true
+      },
+      "running": false,
+      "waiting": false
+    }
+  ],
+  "doneToday": 1,
+  "schedules": [
+    {
+      "id": "sch1",
+      "agent": "codex",
+      "title": "Nightly triage",
+      "text": "Check CI and file issues",
+      "cwd": "/Users/me/game",
+      "time": "08:30",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "enabled": true,
+      "next": 1797384600000,
+      "lastRunAt": 1797289200000,
+      "lastThreadId": "a1b2c3",
+      "error": {
+        "text": "Codex is not running",
+        "at": 1797289200000
+      },
+      "starting": false
+    },
+    {
+      "id": "sch2",
+      "agent": "codex",
+      "title": "Nightly triage",
+      "text": "Check CI and file issues",
+      "cwd": "/Users/me/game",
+      "time": "08:30",
+      "enabled": false,
+      "starting": true
+    }
+  ],
+  "autoLimit": 6,
+  "standing": {
+    "codex": "You may merge pull requests you approved."
+  },
+  "updatedAt": 1797300000000
+}

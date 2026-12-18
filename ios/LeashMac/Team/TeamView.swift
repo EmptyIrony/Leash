@@ -71,7 +71,7 @@ struct TeamView: View {
             if showingThread { Theme.macCanvas.ignoresSafeArea() } else { SpaceBackground() }
         }
         .navigationTitle(showingThread ? threadTitle(board) : navigationTitle)
-        .navigationSubtitle(showingThread ? threadSubtitle(board) : summary(board))
+        .navigationSubtitle(showingThread ? threadSubtitle(board) : (team.boardError ?? summary(board)))
         .toolbar {
             if showingThread {
                 ToolbarItem(placement: .navigation) {

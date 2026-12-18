@@ -4,7 +4,8 @@
 
 use super::handover::Give;
 use super::util::*;
-use super::{s, Team, TeamState};
+use super::{params, s, Team, TeamState};
+use crate::protocol::{TeamApproveParams, TeamThreadParams};
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
 use crate::rt;
@@ -87,7 +88,7 @@ impl Team {
         let to = s(next, "to").to_string();
         Self::entry(t, "agent", obj! { "agent" => from, "text" => next.get("note").clone(), "note" => true, "work" => Value::Null });
         let t = st.threads.get(tid).unwrap();
-        let dir = self.place_for(&st.places, t, &to, &Value::Null);
+        let dir = self.place_for(&st.places, t, &to, None);
         let auto = t.get("auto").as_i64().unwrap_or(0);
         let (reason, why) = if auto >= limit { ("limit", format!("{} automatic hand-overs in a row", auto)) }
             else if self.hubs.get(&to).is_none_or(|h| h.agent_state() != "ready") { ("offline", format!("{} is not running", self.label(&to))) }
@@ -118,14 +119,15 @@ impl Team {
     /// Lets a hand-over that waits for you go ahead, to the agent it named or to another one (to); cwd: a folder for an
     /// agent on another computer. The automatic hand-overs count from zero again.
     pub fn approve(&self, p: &Value) -> RpcResult {
+        let p: TeamApproveParams = params(p)?;
         let mut st = self.lock();
-        let tid = Self::thread_id(&st, p.get("threadId"))?;
+        let tid = Self::thread_id(&st, &p.thread_id)?;
         let t = st.threads.get(&tid).unwrap();
         let a = t.get("approval").clone();
         if !a.truthy() { return Err(RpcError::new(-32051, "nothing waits for approval in this thread")); }
-        let target = if p.get("to").truthy() { p.get("to").to_js_string() } else { a.get("to").to_js_string() };
+        let target = p.to.filter(|t| !t.is_empty()).unwrap_or_else(|| a.get("to").to_js_string());
         self.hub(&target)?;
-        let Some(dir) = self.place_for(&st.places, t, &target, p.get("cwd")) else { return Err(self.needs_folder(&target)) };
+        let Some(dir) = self.place_for(&st.places, t, &target, p.cwd.as_deref()) else { return Err(self.needs_folder(&target)) };
         let t = st.threads.get_mut(&tid).unwrap();
         t.set("approval", Value::Null);
         t.set("auto", 0);
@@ -133,13 +135,14 @@ impl Team {
         let fresh = a.get("fresh").truthy() || a.get("from").as_str() == Some(target.as_str());
         self.pass(&mut st, &tid, &target, &dir, a.get("note").str_or_empty(), a.get("question").str_or_empty(), fresh, false);
         self.changed(&mut st, Some(&tid));
-        Ok(obj! { "thread" => self.view_of(&st, &tid) })
+        self.thread_result(&st, &tid)
     }
 
     /// The hand-over that waits for you does not happen: the agent that asked keeps the thread, and you drive it.
     pub fn decline(&self, p: &Value) -> RpcResult {
+        let p: TeamThreadParams = params(p)?;
         let mut st = self.lock();
-        let tid = Self::thread_id(&st, p.get("threadId"))?;
+        let tid = Self::thread_id(&st, &p.thread_id)?;
         let t = st.threads.get_mut(&tid).unwrap();
         let a = t.get("approval").clone();
         if !a.truthy() { return Err(RpcError::new(-32051, "nothing waits for approval in this thread")); }
@@ -147,6 +150,6 @@ impl Team {
         self.touched(t);
         Self::entry(t, "event", obj! { "agent" => Value::Null, "text" => "declined", "detail" => self.label(a.get("to").str_or_empty()) });
         self.changed(&mut st, Some(&tid));
-        Ok(obj! { "thread" => self.view_of(&st, &tid) })
+        self.thread_result(&st, &tid)
     }
 }

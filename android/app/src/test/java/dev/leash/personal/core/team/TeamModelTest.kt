@@ -2,7 +2,8 @@ package dev.leash.personal.core.team
 
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.LeashLink
-import kotlinx.serialization.json.Json
+import dev.leash.personal.core.protocol.BoardSnapshot
+import dev.leash.personal.core.protocol.ProtocolFixturesTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -17,60 +18,46 @@ class TeamModelTest {
     }
 
     @Test
-    fun parsesLiveBoardMembersThreadsSchedulesAndCounts() {
-        val raw = Json.parseToJsonElement(
-            """
-            {
-              "members": [
-                {"id": "claude", "label": "Claude Code", "state": "ready", "working": true, "home": "/Users/me"},
-                {"id": "codex", "label": "Codex", "state": "ready", "working": false, "machine": "remote:box"}
-              ],
-              "threads": [
-                {
-                  "id": "t1",
-                  "ref": "#12",
-                  "title": "Fix race condition",
-                  "holder": "claude",
-                  "running": true,
-                  "round": 2,
-                  "participants": ["claude", "codex"],
-                  "sessions": {"claude": "s-1"},
-                  "entries": []
-                },
-                {
-                  "id": "t2",
-                  "title": "Review PR",
-                  "holder": null,
-                  "participants": [],
-                  "sessions": {},
-                  "entries": []
-                }
-              ],
-              "done": [
-                {"id": "t0", "title": "Ship release", "merged": true, "participants": ["codex"], "sessions": {}, "entries": []}
-              ],
-              "schedules": [
-                {"id": "sc1", "agent": "codex", "title": "Nightly triage", "text": "Check CI", "cwd": "/repo", "time": "09:30", "days": [1,2,3,4,5], "enabled": true}
-              ],
-              "doneToday": 3,
-              "autoLimit": 10
-            }
-            """.trimIndent(),
-        )
-        val board = TeamModelParsing.parseLiveBoard(raw, AppState(), isZh = false)
-        assertEquals(2, board.members.size)
+    fun theSharedBoardSampleBecomesTheViewsBoard() {
+        val snapshot = ProtocolFixturesTest.fixture<BoardSnapshot>("BoardSnapshot")
+        val board = TeamModelParsing.parseLiveBoard(snapshot, AppState(), isZh = false)
+        assertEquals(listOf("claude", "codex"), board.members.map { it.id })
         assertTrue(board.member("codex")?.isRemote == true)
         assertEquals(TeamPresence.Working, board.presence("claude"))
-        assertEquals(TeamPresence.Idle, board.presence("codex"))
+        assertEquals(TeamPresence.Offline, board.presence("codex"))
         assertEquals(2, board.open.size)
-        assertEquals(1, board.unassigned.size)
-        assertEquals(1, board.needsYouCount)
-        assertEquals(setOf("s-1"), board.activeSessionIds)
         assertEquals(1, board.done.size)
-        assertEquals(3, board.doneToday)
-        assertEquals(10, board.autoLimit)
-        assertEquals(1, board.schedules.size)
-        assertEquals(TeamRepeat.Weekdays, board.schedules.first().repeatRule)
+        assertTrue(board.done.all { it.merged })
+        assertEquals(1, board.doneToday)
+        assertEquals(6, board.autoLimit)
+        assertEquals(setOf("s-claude-1", "s-codex-2", "s-codex-1"), board.activeSessionIds)
+
+        val t = board.thread("a1b2c3")!!
+        assertEquals(TeamApproval.Reason.Offline, t.approval?.reason)
+        assertEquals(TeamNext.HandOver("claude"), t.next)
+        assertEquals(mapOf("codex" to listOf("s-codex-1")), t.earlier)
+        assertTrue(t.scheduled)
+        assertEquals("Codex: the agent exited", t.error)
+        assertEquals(8, t.entries.size)
+        val you = t.entries[0].kind as TeamEntry.Kind.You
+        assertEquals(listOf("/Users/me/game/save.json"), you.files.map { it.path })
+        assertEquals(1, you.imageCount)
+        assertEquals("Worked 4m · 6 tool calls", (t.entries[1].kind as TeamEntry.Kind.Agent).work)
+        assertEquals(TeamEntry.Kind.Passed("codex", "codex", "Start over"), t.entries[4].kind)
+        assertEquals(TeamEntry.Kind.Event("codex", "Stopped"), t.entries[5].kind)
+        assertEquals(TeamEntry.Kind.Event(null, "You kept it here instead of handing it to Antigravity"), t.entries[6].kind)
+        assertEquals(TeamEntry.Kind.Problem("the agent exited"), t.entries[7].kind)
+        assertEquals(TeamEntry.Kind.Event("claude", "Marked it as done: Merged #12"), board.done[0].entries[0].kind)
+
+        val writing = board.thread("g7h8i9")!!
+        assertEquals(TeamHandoff.Writing("codex", ""), writing.handoff)
+        assertEquals(listOf("g7h8i9"), board.stopped.map { it.id })
+
+        assertEquals(TeamRepeat.Weekdays, board.schedules[0].repeatRule)
+        assertEquals(8 to 30, board.schedules[0].hour to board.schedules[0].minute)
+        assertEquals("Codex is not running", board.schedules[0].error)
+        assertEquals(null, board.schedules[1].days)
+        assertTrue(board.schedules[1].starting)
     }
 
     @Test

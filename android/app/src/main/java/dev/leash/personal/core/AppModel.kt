@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 /**
  * The app-scoped model (ported from ios Core/App/): connection, conversations list, pending requests,
@@ -101,7 +102,7 @@ class AppModel(
                 deskAttended = false, imageInput = false, sessions = emptyList(), sessionsLoading = false, sessionsError = null,
                 pending = emptyMap(), running = emptySet(), lastAttention = null, agents = emptyList(), quotas = emptyMap(), quotaErrors = emptyMap(),
                 usageSupported = false, usageReports = emptyMap(), usageLoading = false, usageError = null, quotaBudgetDrafts = emptyMap(),
-                teamSupported = false, teamBoard = null,
+                teamSupported = false, teamBoard = null, teamBoardError = null,
                 openRequest = null,
             )
         }
@@ -257,8 +258,9 @@ class AppModel(
     fun setVoiceLocale(locale: String) { if (locale != s.voiceLocale) { set { copy(voiceLocale = locale) }; persist() } }
     fun setVoiceCustomVocabulary(raw: String) { if (raw != s.voiceCustomVocabulary) { set { copy(voiceCustomVocabulary = raw) }; persist() } }
 
-    suspend fun teamCall(method: String, params: Map<String, Any?> = emptyMap()): JsonElement =
-        link.call(method, j(params), 30_000)
+    /** A Team call with its params (core/protocol's Team*Params); the board that follows comes as {op: "team"}. */
+    suspend fun teamCall(method: String, params: JsonElement = JsonObject(emptyMap())): JsonElement =
+        link.call(method, params, 30_000)
 
     fun networkChanged() { if (s.isConfigured && link.state != LinkState.Idle) link.reconnect() }
 

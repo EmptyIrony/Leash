@@ -97,6 +97,93 @@ fn usage_report() -> UsageReport {
     }
 }
 
+fn board_entry(id: &str, at: Millis, kind: BoardEntryKind) -> BoardEntry {
+    BoardEntry {
+        id: id.into(), at, kind, agent: None, text: None, event: None, detail: None, error: None, note: None, work: None,
+        from: None, to: None, question: None, fresh: None, auto: None, files: None, images: None,
+    }
+}
+
+fn board_thread() -> BoardThread {
+    let e = board_entry;
+    BoardThread {
+        id: "a1b2c3".into(), title: "Fix the save migration".into(), created_at: 1797290000000, updated_at: 1797299000000,
+        holder: Some("codex".into()), usual: Some("claude".into()), from: Some("claude".into()), held_since: 1797298000000,
+        borrowed_from: Some("claude".into()), handoff: None,
+        error: Some(BoardProblem { text: "Codex: the agent exited".into(), at: 1797298500000 }),
+        sessions: BTreeMap::from([("claude".to_string(), "s-claude-1".to_string()), ("codex".to_string(), "s-codex-2".to_string())]),
+        participants: vec!["claude".into(), "codex".into()],
+        retired: vec![BoardRetired { agent: "codex".into(), session_id: "s-codex-1".into(), until: 1797297000000 }],
+        step: "Reviewing the migration".into(), done_at: None,
+        entries: vec![
+            BoardEntry { text: Some("Old saves crash on load".into()), files: Some(vec![BoardFile { name: "save.json".into(), uri: "file:///Users/me/game/save.json".into(), size: Some(2048) }]), images: Some(1), ..e("e1", 1797290000000, BoardEntryKind::You) },
+            BoardEntry { agent: Some("claude".into()), text: Some("Fixed: empty saves get a default slot.".into()), work: Some(BoardWork { ms: 240000, tools: 6 }), ..e("e2", 1797291000000, BoardEntryKind::Agent) },
+            BoardEntry { from: Some("claude".into()), to: Some("codex".into()), question: Some("Review it".into()), ..e("e3", 1797292000000, BoardEntryKind::Handoff) },
+            BoardEntry { agent: Some("claude".into()), text: Some("Branch fix/save-migration, one commit.".into()), note: Some(true), ..e("e4", 1797293000000, BoardEntryKind::Agent) },
+            BoardEntry { from: Some("codex".into()), to: Some("codex".into()), question: Some("Start over".into()), fresh: Some(true), auto: Some(true), ..e("e5", 1797294000000, BoardEntryKind::Handoff) },
+            BoardEntry { agent: Some("codex".into()), event: Some(BoardEvent::Stopped), ..e("e6", 1797295000000, BoardEntryKind::Event) },
+            BoardEntry { event: Some(BoardEvent::Declined), detail: Some("Antigravity".into()), ..e("e7", 1797296000000, BoardEntryKind::Event) },
+            BoardEntry { agent: Some("codex".into()), text: Some("the agent exited".into()), error: Some(true), ..e("e8", 1797298500000, BoardEntryKind::Event) },
+        ],
+        auto: 2,
+        approval: Some(BoardApproval {
+            from: "codex".into(), to: "agy".into(), note: "Reviewed; needs a UI pass.".into(), question: "Check the load screen".into(),
+            fresh: false, reason: ApprovalReason::Offline, at: 1797298800000,
+        }),
+        next: Some(BoardNext { kind: BoardNextKind::HandOver, to: Some("claude".into()), at: 1797298900000 }),
+        schedule: Some(BoardRun { id: "sch1".into(), at: 1797289200000, manual: false }),
+        running: true, waiting: false,
+    }
+}
+
+fn board_schedule() -> BoardSchedule {
+    BoardSchedule {
+        id: "sch1".into(), agent: "codex".into(), title: "Nightly triage".into(), text: "Check CI and file issues".into(), cwd: "/Users/me/game".into(),
+        time: "08:30".into(), days: Some(vec![1, 2, 3, 4, 5]), enabled: true, next: Some(1797384600000), last_run_at: Some(1797289200000),
+        last_thread_id: Some("a1b2c3".into()), error: Some(BoardProblem { text: "Codex is not running".into(), at: 1797289200000 }), starting: false,
+    }
+}
+
+fn board() -> BoardSnapshot {
+    let mut done = board_thread();
+    done.id = "d4e5f6".into();
+    done.title = "Ship 1.2".into();
+    done.holder = None;
+    done.from = None;
+    done.borrowed_from = None;
+    done.error = None;
+    done.handoff = None;
+    done.approval = None;
+    done.next = Some(BoardNext { kind: BoardNextKind::Finish, to: None, at: 1797299500000 });
+    done.done_at = Some(1797299600000);
+    done.retired = vec![];
+    done.schedule = Some(BoardRun { id: "sch1".into(), at: 1797299000000, manual: true });
+    done.entries = vec![BoardEntry { agent: Some("claude".into()), event: Some(BoardEvent::Finished), detail: Some("Merged #12".into()), ..board_entry("f1", 1797299600000, BoardEntryKind::Event) }];
+    done.running = false;
+    let mut writing = board_thread();
+    writing.id = "g7h8i9".into();
+    writing.handoff = Some(BoardHandoff { from: "codex".into(), to: "claude".into(), question: "".into(), started_at: 1797299700000, fresh: true });
+    writing.error = None;
+    writing.approval = None;
+    writing.next = None;
+    writing.schedule = None;
+    writing.running = false;
+    writing.waiting = true;
+    BoardSnapshot {
+        members: vec![
+            BoardMember { id: "claude".into(), label: "Claude Code".into(), ready: true, remote: false, home: "/Users/me".into(), working: true },
+            BoardMember { id: "codex".into(), label: "Codex".into(), ready: false, remote: true, home: "/home/me".into(), working: false },
+        ],
+        threads: vec![board_thread(), writing],
+        done: vec![done],
+        done_today: 1,
+        schedules: vec![board_schedule(), BoardSchedule { id: "sch2".into(), days: None, enabled: false, next: None, last_run_at: None, last_thread_id: None, error: None, starting: true, ..board_schedule() }],
+        auto_limit: 6,
+        standing: BTreeMap::from([("codex".to_string(), "You may merge pull requests you approved.".to_string())]),
+        updated_at: 1797300000000,
+    }
+}
+
 pub fn samples() -> Vec<(&'static str, Value)> {
     vec![
         sample("UsageReport", usage_report()),
@@ -106,6 +193,30 @@ pub fn samples() -> Vec<(&'static str, Value)> {
         sample("QuotaInfo", quota_info()),
         sample("QuotaPush", QuotaPush { agent_id: "claude".into(), quota: quota_info() }),
         sample("QuotaResult", QuotaResult { quota: Some(quota_info()), error: Some("claude /usage timed out".into()) }),
+        sample("BoardSnapshot", board()),
+        sample("TeamPush", TeamPush { board: BoardSnapshot { threads: vec![], done: vec![], done_today: 0, schedules: vec![], standing: BTreeMap::new(), ..board() } }),
+        sample("TeamThreadResult", TeamThreadResult { thread: board_thread() }),
+        sample("TeamScheduleResult", TeamScheduleResult { schedule: board_schedule() }),
+        sample("TeamSettingsResult", TeamSettingsResult { auto_limit: 4, standing: BTreeMap::from([("agy".to_string(), "Push branches, never main.".to_string())]) }),
+        sample("TeamStartParams", TeamStartParams { agent: "claude".into(), text: Some("Fix the save migration".into()), title: None, cwd: Some("/Users/me/game".into()), session_id: None }),
+        sample("TeamSendParams", TeamSendParams {
+            thread_id: "a1b2c3".into(), text: Some("Use the softer curve".into()),
+            images: Some(vec![TeamImage { mime_type: Some("image/jpeg".into()), data: "/9j/4AAQ".into() }]),
+            attachments: Some(vec![TeamAttachment { uri: "file:///Users/me/.leash/uploads/a.png".into(), name: Some("a.png".into()), mime_type: Some("image/png".into()), size: Some(5120) }]),
+        }),
+        sample("TeamHandOverParams", TeamHandOverParams {
+            thread_id: "a1b2c3".into(), to: "codex".into(), question: Some("Review it".into()), cwd: Some("/home/me/game".into()), fresh: Some(true),
+            images: None, attachments: Some(vec![TeamAttachment { uri: "file:///Users/me/notes.md".into(), name: None, mime_type: None, size: None }]),
+        }),
+        sample("TeamThreadParams", TeamThreadParams { thread_id: "a1b2c3".into() }),
+        sample("TeamApproveParams", TeamApproveParams { thread_id: "a1b2c3".into(), to: Some("claude".into()), cwd: None }),
+        sample("TeamRenameParams", TeamRenameParams { thread_id: "a1b2c3".into(), title: "Fix old saves".into() }),
+        sample("TeamSettingsParams", TeamSettingsParams { auto_limit: Some(3), standing: Some(std::collections::HashMap::from([("codex".to_string(), "".to_string())])) }),
+        sample("TeamScheduleParams", TeamScheduleParams {
+            id: Some("sch1".into()), agent: Some("codex".into()), text: Some("Check CI".into()), time: Some("08:30".into()),
+            days: Some(vec![0, 1, 2, 3, 4, 5, 6]), cwd: Some("/Users/me/game".into()), title: Some("".into()), enabled: Some(true),
+        }),
+        sample("TeamScheduleIdParams", TeamScheduleIdParams { id: "sch1".into() }),
     ]
 }
 
@@ -147,4 +258,7 @@ fn params_are_read_strictly() {
     assert!(from_value::<UsageBudgetParams>(&json::parse(r#"{"key":"k"}"#).unwrap()).is_err(), "mode is required");
     assert!(from_value::<UsageBudgetParams>(&json::parse(r#"{"key":"k","mode":"reset"}"#).unwrap()).is_err(), "unknown mode");
     assert!(from_value::<UsageQueryParams>(&json::parse(r#"{"period":"week"}"#).unwrap()).is_err(), "unknown period");
+    assert!(from_value::<TeamSettingsParams>(&json::parse(r#"{"autoLimit":2.5}"#).unwrap()).is_err(), "a whole number");
+    assert!(from_value::<TeamSettingsParams>(&json::parse(r#"{"standing":{"agy":7}}"#).unwrap()).is_err(), "standing instructions are text");
+    assert!(from_value::<TeamHandOverParams>(&json::parse(r#"{"threadId":"t"}"#).unwrap()).is_err(), "to is required");
 }

@@ -146,7 +146,7 @@ mod live {
             && x.get("entries").items().iter().any(|e| e.get("kind").as_str() == Some("agent") && e.get("agent").as_str() == Some("agy"))));
         let moved = thread(&b, &id).unwrap().clone();
         assert_eq!(moved.get("participants").to_json(), r#"["claude","agy"]"#);
-        assert_eq!(moved.at(&["cwds", "agy"]).as_str(), Some(cwd.as_str()), "same computer: same folder");
+        assert_eq!(t.team.lock().threads.get(&id).unwrap().at(&["cwds", "agy"]).as_str(), Some(cwd.as_str()), "same computer: same folder");
         assert_eq!(kinds(&moved), ["you", "agent", "handoff", "agent:note", "agent"]);
         let ask = t.user_texts(&t.claude, &claude_sid).last().cloned().unwrap();
         assert!(ask.contains("handing this work over to Antigravity. What they want Antigravity to do: Which spring curve"), "{}", ask);
@@ -236,10 +236,10 @@ mod live {
         let err = |p: Value| settings(p).unwrap_err();
         let e = err(obj! { "nobody" => "x" });
         assert_eq!((e.code, e.message.as_str()), (-32010, "unknown agent nobody"));
-        assert!(err(obj! { "agy" => 7 }).message.contains("are text"));
+        assert_eq!(err(obj! { "agy" => 7 }).code, -32602, "standing instructions are text");
         assert!(err(obj! { "agy" => "x".repeat(MAX_STANDING + 1) }).message.contains("at most 4000"));
-        assert!(err(obj! { "claude" => "fine", "agy" => 7 }).message.contains("are text"), "checked before anything changes");
-        assert!(err(arr!["agy"]).message.contains("agentId: text"));
+        assert_eq!(err(obj! { "claude" => "fine", "agy" => 7 }).code, -32602, "checked before anything changes");
+        assert_eq!(err(arr!["agy"]).code, -32602, "standing is an object of agentId to text");
         assert_eq!(team.board().get("standing").to_json(), r#"{"agy":"You may merge pull requests you approved."}"#, "a refused change changes nothing");
         let agy_text = standing_text(Some("You may merge pull requests you approved."));
 
@@ -263,7 +263,9 @@ mod live {
 
         // a thread that starts with Antigravity: after a schedule's preface, before your words
         settings(obj! { "claude" => "Push branches, never main." }).unwrap();
-        let th2 = team.start(&obj! { "agent" => "agy", "cwd" => t.home.as_str(), "text" => "Review #4", "preface" => "[Leash] A schedule." }).unwrap().get("thread").clone();
+        let p = crate::protocol::TeamStartParams { agent: "agy".into(), cwd: Some(t.home.clone()), text: Some("Review #4".into()), title: None, session_id: None };
+        let run = super::super::calls::Run { schedule: Value::Null, preface: "[Leash] A schedule.".into() };
+        let th2 = crate::protocol::to_value(&team.start_thread(p, Some(run)).unwrap());
         let id2 = th2.get("id").to_js_string();
         t.board(|b| thread(b, &id2).is_some_and(|x| x.get("entries").items().iter().any(|e| e.get("kind").as_str() == Some("agent"))));
         assert_eq!(t.user_texts(&t.agy, th2.at(&["sessions", "agy"]).str_or_empty())[0], ["[Leash] A schedule.", agy_text.as_str(), "Review #4"].join("\n\n"));

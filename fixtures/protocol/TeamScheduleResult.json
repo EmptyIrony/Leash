@@ -1,0 +1,26 @@
+{
+  "schedule": {
+    "id": "sch1",
+    "agent": "codex",
+    "title": "Nightly triage",
+    "text": "Check CI and file issues",
+    "cwd": "/Users/me/game",
+    "time": "08:30",
+    "days": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "enabled": true,
+    "next": 1797384600000,
+    "lastRunAt": 1797289200000,
+    "lastThreadId": "a1b2c3",
+    "error": {
+      "text": "Codex is not running",
+      "at": 1797289200000
+    },
+    "starting": false
+  }
+}

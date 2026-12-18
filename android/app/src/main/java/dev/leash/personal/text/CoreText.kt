@@ -116,6 +116,7 @@ private fun Resources.issue(issue: Issue, detail: String?): String = when (issue
     Issue.TailnetStatusFailed -> getString(R.string.issue_tailnet_status_failed)
     Issue.TailnetNeedsKey -> getString(R.string.issue_tailnet_needs_key)
     Issue.TailnetStopped -> getString(R.string.issue_tailnet_stopped)
+    Issue.ProtocolMismatch -> getString(R.string.issue_protocol_mismatch)
 }
 
 fun Resources.problemText(p: Problem): String = p.issue?.let { issue(it, p.detail) } ?: p.message

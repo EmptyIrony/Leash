@@ -6,6 +6,264 @@ package dev.leash.personal.core.protocol
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
 
+/// Why a hand-over an agent asked for waits for the user.
+@Serializable
+enum class ApprovalReason(val string: String) {
+    /// autoLimit automatic hand-overs in a row (the thread's `auto`).
+    @SerialName("limit")
+    Limit("limit"),
+    /// The agent it goes to is not running.
+    @SerialName("offline")
+    Offline("offline"),
+    /// The agent it goes to is on another computer and the folder there is not known yet.
+    @SerialName("folder")
+    Folder("folder"),
+}
+
+@Serializable
+data class BoardApproval (
+    val from: String,
+    val to: String,
+    val note: String,
+    val question: String,
+    val fresh: Boolean,
+    val reason: ApprovalReason,
+    val at: Long
+)
+
+@Serializable
+enum class BoardEntryKind(val string: String) {
+    /// The user said something (in the thread, or in a thread conversation itself: `agent` names whose).
+    @SerialName("you")
+    You("you"),
+    /// An agent's answer at the end of a turn, or its handoff note (`note`).
+    @SerialName("agent")
+    Agent("agent"),
+    /// The thread moved to `to` (from `from`; `auto`: the agent passed it on itself; `fresh`: a new conversation).
+    @SerialName("handoff")
+    Handoff("handoff"),
+    /// Something that happened: `event` names it, or `text` says it (`error`: it went wrong).
+    @SerialName("event")
+    Event("event"),
+}
+
+/// What an `event` entry says happened, when it is one of these (otherwise its `text` says).
+@Serializable
+enum class BoardEvent(val string: String) {
+    /// The user marked it done.
+    @SerialName("done")
+    Done("done"),
+    @SerialName("reopened")
+    Reopened("reopened"),
+    /// The agent's turn was stopped.
+    @SerialName("stopped")
+    Stopped("stopped"),
+    /// The user let a waiting hand-over go ahead.
+    @SerialName("approved")
+    Approved("approved"),
+    /// The user kept it instead (`detail`: the agent it was not handed to, by name).
+    @SerialName("declined")
+    Declined("declined"),
+    /// The agent marked it done (`detail`: its summary).
+    @SerialName("finished")
+    Finished("finished"),
+}
+
+@Serializable
+data class BoardWork (
+    /// How long the turn took.
+    val ms: Long,
+    /// How many tools it ran.
+    val tools: Long
+)
+
+@Serializable
+data class BoardFile (
+    val name: String,
+    val uri: String,
+    val size: Long? = null
+)
+
+/// A line of a thread's timeline: `kind` says which of the optional fields it has.
+@Serializable
+data class BoardEntry (
+    val id: String,
+    val at: Long,
+    val kind: BoardEntryKind,
+    val agent: String? = null,
+    val text: String? = null,
+    val event: BoardEvent? = null,
+    val detail: String? = null,
+    /// event: true when it went wrong (absent otherwise).
+    val error: Boolean? = null,
+    /// agent: true for a handoff note (absent otherwise).
+    val note: Boolean? = null,
+    /// agent: what its turn took.
+    val work: BoardWork? = null,
+    val from: String? = null,
+    val to: String? = null,
+    val question: String? = null,
+    /// handoff: true into a new conversation (absent otherwise).
+    val fresh: Boolean? = null,
+    /// handoff: true when the agent passed it on itself (absent otherwise).
+    val auto: Boolean? = null,
+    /// you, handoff: files that went with it (their place on the receiving agent's computer).
+    val files: List<BoardFile>? = null,
+    /// you, handoff: how many pictures went with it.
+    val images: Long? = null
+)
+
+@Serializable
+data class BoardHandoff (
+    val from: String,
+    val to: String,
+    /// What the user wants from the agent it goes to ("" for nothing in particular).
+    val question: String,
+    val startedAt: Long,
+    /// Into a new conversation of `to`'s even if it has one in the thread.
+    val fresh: Boolean
+)
+
+@Serializable
+data class BoardMember (
+    /// The agent id ("claude", "codex", "agy").
+    val id: String,
+    val label: String,
+    /// Its agent is running and answers.
+    val ready: Boolean,
+    /// It runs on another computer (a remote bridge).
+    val remote: Boolean,
+    /// Where it starts a thread given without a folder.
+    val home: String,
+    /// One of its conversations is in a turn.
+    val working: Boolean
+)
+
+@Serializable
+enum class BoardNextKind(val string: String) {
+    @SerialName("handOver")
+    HandOver("handOver"),
+    @SerialName("finish")
+    Finish("finish"),
+}
+
+@Serializable
+data class BoardNext (
+    val kind: BoardNextKind,
+    /// handOver: the agent it goes to.
+    val to: String? = null,
+    val at: Long
+)
+
+/// Something that went wrong, and when.
+@Serializable
+data class BoardProblem (
+    val text: String,
+    val at: Long
+)
+
+@Serializable
+data class BoardRetired (
+    val agent: String,
+    val sessionId: String,
+    val until: Long
+)
+
+@Serializable
+data class BoardRun (
+    /// The schedule's id.
+    val id: String,
+    val at: Long,
+    /// The user's Run Now, not the day's own run.
+    val manual: Boolean
+)
+
+/// A schedule: it starts a thread on its own at a time of day (the bridge computer's clock).
+@Serializable
+data class BoardSchedule (
+    val id: String,
+    val agent: String,
+    val title: String,
+    val text: String,
+    val cwd: String,
+    /// "08:30"
+    val time: String,
+    /// Weekday numbers (0 = Sunday), ascending; absent: every day.
+    val days: List<Long>? = null,
+    val enabled: Boolean,
+    /// When it runs next (absent: paused).
+    val next: Long? = null,
+    val lastRunAt: Long? = null,
+    val lastThreadId: String? = null,
+    /// Why its last run could not start (it tries again a few minutes later).
+    val error: BoardProblem? = null,
+    /// Its thread is being started right now.
+    val starting: Boolean
+)
+
+/// One piece of work that agents pass between them.
+@Serializable
+data class BoardThread (
+    val id: String,
+    val title: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    /// Who has it now (absent: nobody).
+    val holder: String? = null,
+    /// The agent it started with.
+    val usual: String? = null,
+    /// The agent it last came from.
+    val from: String? = null,
+    val heldSince: Long,
+    /// The user moved it off the agent it was with; handing it back there clears this.
+    val borrowedFrom: String? = null,
+    /// A hand-over under way: the holder is writing its handoff note.
+    val handoff: BoardHandoff? = null,
+    /// Why the last hand-over or message did not go through (the thread stayed where it was).
+    val error: BoardProblem? = null,
+    /// Each participant's current conversation in it: agent id -> session id.
+    val sessions: HashMap<String, String>,
+    /// Everyone who has worked on it, in order of joining.
+    val participants: List<String>,
+    /// Conversations a participant moved on from (a fresh start), oldest first.
+    val retired: List<BoardRetired>,
+    /// What the holder is doing with it, in its own words (its last answer's first line, or the user's question).
+    val step: String,
+    val doneAt: Long? = null,
+    /// Its timeline, oldest first (the last 200).
+    val entries: List<BoardEntry>,
+    /// Hand-overs the agents made on their own in a row since the user last stepped in.
+    val auto: Long,
+    /// A hand-over an agent asked for that waits for the user.
+    val approval: BoardApproval? = null,
+    /// What the holder asked for in the turn it is in (it happens when the turn ends).
+    val next: BoardNext? = null,
+    /// The schedule run that started it.
+    val schedule: BoardRun? = null,
+    /// Its holder's conversation is in a turn.
+    val running: Boolean,
+    /// Its holder stopped while nobody drives it (it moved on its own, or a schedule started it).
+    val waiting: Boolean
+)
+
+/// Everything an app draws the Team board from.
+@Serializable
+data class BoardSnapshot (
+    /// The bridge's agents, in its order.
+    val members: List<BoardMember>,
+    /// Threads not done.
+    val threads: List<BoardThread>,
+    /// Threads done today, listed so one marked done by mistake can be reopened.
+    val done: List<BoardThread>,
+    val doneToday: Long,
+    val schedules: List<BoardSchedule>,
+    /// Automatic hand-overs in a row before the next one waits for the user (0: every one does).
+    val autoLimit: Long,
+    /// The user's standing instructions per agent id, sent as the user's words with its work in every thread.
+    val standing: HashMap<String, String>,
+    val updatedAt: Long
+)
+
 @Serializable
 data class QuotaBucket (
     val id: String,
@@ -94,6 +352,136 @@ data class QuotaWindowTelemetry (
     val customCapUsd: Double? = null,
     /// Ledger windows only: the first turn inside the window.
     val firstTurnMs: Long? = null
+)
+
+/// `team/approve`: lets a waiting hand-over go ahead, to the agent it named or to `to`.
+@Serializable
+data class TeamApproveParams (
+    val threadId: String,
+    val to: String? = null,
+    val cwd: String? = null
+)
+
+/// A file already uploaded to the holder's computer (the resource link `bridge/upload` gave back).
+@Serializable
+data class TeamAttachment (
+    val uri: String,
+    val name: String? = null,
+    val mimeType: String? = null,
+    val size: Long? = null
+)
+
+/// A picture that goes with something the user says in a thread or a hand-over.
+@Serializable
+data class TeamImage (
+    /// image/jpeg when absent.
+    val mimeType: String? = null,
+    /// base64
+    val data: String
+)
+
+/// `team/handOver`: gives a thread to `to`; its holder writes a handoff note first. `cwd`: the folder on `to`'s
+/// computer when it is another one and the bridge does not know it yet (the call fails with -32047, data.needsFolder).
+@Serializable
+data class TeamHandOverParams (
+    val threadId: String,
+    val to: String,
+    val question: String? = null,
+    val cwd: String? = null,
+    /// A new conversation even if `to` has one in the thread (to its holder: start over with a clean context).
+    val fresh: Boolean? = null,
+    val images: List<TeamImage>? = null,
+    val attachments: List<TeamAttachment>? = null
+)
+
+/// The `team` push: the board changed.
+@Serializable
+data class TeamPush (
+    val board: BoardSnapshot
+)
+
+/// `team/rename`
+@Serializable
+data class TeamRenameParams (
+    val threadId: String,
+    val title: String
+)
+
+/// `team/unschedule`, `team/runSchedule`: a schedule's id.
+@Serializable
+data class TeamScheduleIdParams (
+    val id: String
+)
+
+/// `team/schedule`: a new schedule (no `id`: `agent`, `text` and `time` required) or a change to one (what is present
+/// changes). `days`: weekday numbers, 0 = Sunday; all seven is every day.
+@Serializable
+data class TeamScheduleParams (
+    val id: String? = null,
+    val agent: String? = null,
+    val text: String? = null,
+    /// "08:30" (or "8:30")
+    val time: String? = null,
+    val days: List<Long>? = null,
+    val cwd: String? = null,
+    val title: String? = null,
+    val enabled: Boolean? = null
+)
+
+/// The `team/schedule` result.
+@Serializable
+data class TeamScheduleResult (
+    val schedule: BoardSchedule
+)
+
+/// `team/send`: something the user says in a thread, to whoever holds it (text, pictures, files: at least one).
+@Serializable
+data class TeamSendParams (
+    val threadId: String,
+    val text: String? = null,
+    val images: List<TeamImage>? = null,
+    val attachments: List<TeamAttachment>? = null
+)
+
+/// `team/settings`: what is present changes. `standing` names only the agents whose instructions change (empty text
+/// removes theirs).
+@Serializable
+data class TeamSettingsParams (
+    /// 0...100
+    val autoLimit: Long? = null,
+    val standing: HashMap<String, String>? = null
+)
+
+/// The `team/settings` result: the settings as they are now.
+@Serializable
+data class TeamSettingsResult (
+    val autoLimit: Long,
+    val standing: HashMap<String, String>
+)
+
+/// `team/start`: a new thread, a new conversation of `agent`'s in `cwd` (its home without one) started with `text`; or,
+/// with `sessionId`, a conversation the user already has (then `text` may be absent). Without `title` it is named
+/// after the conversation or the first line of `text`.
+@Serializable
+data class TeamStartParams (
+    val agent: String,
+    val text: String? = null,
+    val title: String? = null,
+    val cwd: String? = null,
+    val sessionId: String? = null
+)
+
+/// `team/cancelHandOver`, `team/decline`, `team/done`, `team/reopen`.
+@Serializable
+data class TeamThreadParams (
+    val threadId: String
+)
+
+/// The result of the team/* calls that change one thread (start, send, handOver, cancelHandOver, approve, decline,
+/// done, reopen, rename, runSchedule): the thread as it is now. The board follows as a `team` push.
+@Serializable
+data class TeamThreadResult (
+    val thread: BoardThread
 )
 
 @Serializable

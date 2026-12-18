@@ -1,0 +1,18 @@
+{
+  "threadId": "a1b2c3",
+  "text": "Use the softer curve",
+  "images": [
+    {
+      "mimeType": "image/jpeg",
+      "data": "/9j/4AAQ"
+    }
+  ],
+  "attachments": [
+    {
+      "uri": "file:///Users/me/.leash/uploads/a.png",
+      "name": "a.png",
+      "mimeType": "image/png",
+      "size": 5120
+    }
+  ]
+}

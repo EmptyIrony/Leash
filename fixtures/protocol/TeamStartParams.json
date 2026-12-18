@@ -1,0 +1,5 @@
+{
+  "agent": "claude",
+  "text": "Fix the save migration",
+  "cwd": "/Users/me/game"
+}

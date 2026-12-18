@@ -14,6 +14,20 @@ final class ProtocolFixturesTests: XCTestCase {
         "QuotaInfo": roundTrip(QuotaInfo.self),
         "QuotaPush": roundTrip(QuotaPush.self),
         "QuotaResult": roundTrip(QuotaResult.self),
+        "BoardSnapshot": roundTrip(BoardSnapshot.self),
+        "TeamPush": roundTrip(TeamPush.self),
+        "TeamThreadResult": roundTrip(TeamThreadResult.self),
+        "TeamScheduleResult": roundTrip(TeamScheduleResult.self),
+        "TeamSettingsResult": roundTrip(TeamSettingsResult.self),
+        "TeamStartParams": roundTrip(TeamStartParams.self),
+        "TeamSendParams": roundTrip(TeamSendParams.self),
+        "TeamHandOverParams": roundTrip(TeamHandOverParams.self),
+        "TeamThreadParams": roundTrip(TeamThreadParams.self),
+        "TeamApproveParams": roundTrip(TeamApproveParams.self),
+        "TeamRenameParams": roundTrip(TeamRenameParams.self),
+        "TeamSettingsParams": roundTrip(TeamSettingsParams.self),
+        "TeamScheduleParams": roundTrip(TeamScheduleParams.self),
+        "TeamScheduleIdParams": roundTrip(TeamScheduleIdParams.self),
     ]
 
     private static func roundTrip<T: Codable>(_ type: T.Type) -> (Data) throws -> Data {
@@ -44,6 +58,34 @@ final class ProtocolFixturesTests: XCTestCase {
         let read = try extra.decoded(as: UsageBudgetParams.self, what: "params")
         XCTAssertEqual(read.mode, .custom)
         XCTAssertNil(read.usd, "null reads as absent; unknown keys are skipped")
+    }
+
+    /// The shared board sample as the views get it: kinds become the views' cases, words are the app's own.
+    @MainActor
+    func testTheBoardSampleBecomesTheViewsBoard() throws {
+        let data = try Data(contentsOf: TestFixtures.protocolDirectory.appendingPathComponent("BoardSnapshot.json"))
+        let snapshot = try JSONDecoder().decode(BoardSnapshot.self, from: data)
+        let b = TeamModel.live(snapshot, app: AppModel.shared)
+        XCTAssertEqual(b.members.map(\.id), ["claude", "codex"])
+        XCTAssertEqual(b.presence(of: "claude"), .working)
+        XCTAssertTrue(b.member("codex")?.isRemote == true)
+        XCTAssertEqual(b.done.count, 1)
+        XCTAssertTrue(b.done.allSatisfy(\.merged))
+        let t = try XCTUnwrap(b.thread("a1b2c3"))
+        XCTAssertEqual(t.approval?.reason, .offline)
+        XCTAssertEqual(t.next, .handOver(to: "claude"))
+        XCTAssertEqual(t.earlier["codex"], ["s-codex-1"])
+        XCTAssertTrue(t.scheduled)
+        XCTAssertEqual(t.entries.count, 8)
+        guard case .you(_, let files, let images) = t.entries[0].kind else { return XCTFail("you") }
+        XCTAssertEqual(files.map(\.path), ["/Users/me/game/save.json"])
+        XCTAssertEqual(images, 1)
+        guard case .passed(let from, let to, _) = t.entries[4].kind else { return XCTFail("passed") }
+        XCTAssertEqual([from, to], ["codex", "codex"])
+        guard case .problem = t.entries[7].kind else { return XCTFail("problem") }
+        XCTAssertEqual(b.schedules.first?.repeatRule, .weekdays)
+        XCTAssertEqual(b.schedules.first?.hour, 8)
+        XCTAssertNil(b.schedules.last?.days)
     }
 
     func testAbsentOptionalsAreLeftOut() throws {

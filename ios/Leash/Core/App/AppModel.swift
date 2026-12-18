@@ -49,7 +49,9 @@ final class AppModel {
     var agents: [AgentInfo] = []
     /// The bridge keeps Team threads (team.mjs) and this is its latest board ({op: "team"}); the Team views draw it.
     var teamSupported = false
-    var teamBoard: JSON?
+    var teamBoard: BoardSnapshot?
+    /// Why the last board could not be read (a bridge and app that do not match).
+    var teamBoardError: String?
     var quotas: [String: QuotaInfo] = [:]
     var quotaErrors: [String: String] = [:]
     var usageSupported = false

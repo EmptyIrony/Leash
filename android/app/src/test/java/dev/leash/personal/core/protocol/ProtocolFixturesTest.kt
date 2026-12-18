@@ -1,5 +1,7 @@
 package dev.leash.personal.core.protocol
 
+import dev.leash.personal.core.Issue
+import dev.leash.personal.core.toProblem
 import java.io.File
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonArray
@@ -29,6 +31,20 @@ class ProtocolFixturesTest {
         "QuotaInfo" to serializer<QuotaInfo>(),
         "QuotaPush" to serializer<QuotaPush>(),
         "QuotaResult" to serializer<QuotaResult>(),
+        "BoardSnapshot" to serializer<BoardSnapshot>(),
+        "TeamPush" to serializer<TeamPush>(),
+        "TeamThreadResult" to serializer<TeamThreadResult>(),
+        "TeamScheduleResult" to serializer<TeamScheduleResult>(),
+        "TeamSettingsResult" to serializer<TeamSettingsResult>(),
+        "TeamStartParams" to serializer<TeamStartParams>(),
+        "TeamSendParams" to serializer<TeamSendParams>(),
+        "TeamHandOverParams" to serializer<TeamHandOverParams>(),
+        "TeamThreadParams" to serializer<TeamThreadParams>(),
+        "TeamApproveParams" to serializer<TeamApproveParams>(),
+        "TeamRenameParams" to serializer<TeamRenameParams>(),
+        "TeamSettingsParams" to serializer<TeamSettingsParams>(),
+        "TeamScheduleParams" to serializer<TeamScheduleParams>(),
+        "TeamScheduleIdParams" to serializer<TeamScheduleIdParams>(),
     )
 
     @Test
@@ -63,6 +79,13 @@ class ProtocolFixturesTest {
         assertEquals(null, decodeProtocol<QuotaInfo>(JsonNull, "quota"))
         val extra = ProtocolJson.parseToJsonElement("""{"op":"quota","agentId":"agy","quota":{"pools":[],"fetchedAt":1,"later":true}}""")
         assertEquals("agy", decodeProtocol<QuotaPush>(extra, "push")!!.agentId)
+    }
+
+    @Test
+    fun aMalformedMessageIsLeashsOwnProblem() {
+        val e = runCatching { decodeProtocol<BoardSnapshot>(ProtocolJson.parseToJsonElement("""{"members":[]}"""), "team board") }.exceptionOrNull()
+        assertTrue(e is ProtocolError)
+        assertEquals(Issue.ProtocolMismatch, e!!.toProblem().issue)
     }
 
     @Test

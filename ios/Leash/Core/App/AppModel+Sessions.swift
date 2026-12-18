@@ -69,23 +69,37 @@ extension AppModel {
     }
 
     /// Every conversation in a Team thread ("agent session").
-    static func threadSessions(_ board: JSON?) -> Set<String> {
+    static func threadSessions(_ board: BoardSnapshot?) -> Set<String> {
         var out = Set<String>()
-        for t in board?["threads"]?.array ?? [] {
-            for (agent, sid) in t["sessions"]?.object ?? [:] { if let sid = sid.string { out.insert(agent + " " + sid) } }
+        for t in board?.threads ?? [] {
+            for (agent, sid) in t.sessions { out.insert(agent + " " + sid) }
         }
         return out
     }
 
-    /// A Team call (team/board, team/handOver, …); the board that follows comes as {op: "team"}.
-    func teamCall(_ method: String, _ params: [String: JSON]) async throws -> JSON {
-        try await link.call(method, .object(params))
+    /// A Team call (team/board, team/handOver, …) with its params (BridgeProtocol.swift's Team*Params); the board that
+    /// follows comes as {op: "team"}.
+    func teamCall(_ method: String, _ params: JSON) async throws -> JSON {
+        try await link.call(method, params)
+    }
+
+    /// A board from the bridge (`ready`'s team, {op: "team"}, team/board), read strictly: one that does not match
+    /// BoardSnapshot empties the board and says why (TeamModel.boardError) instead of drawing part of it.
+    func applyTeamBoard(_ j: JSON?) {
+        do {
+            let board = try j.decodedIfPresent(as: BoardSnapshot.self, what: "team board")
+            teamBoardError = nil
+            if board != teamBoard { withAnimation(Motion.layout) { teamBoard = board } }
+        } catch {
+            teamBoard = nil
+            teamBoardError = error.localizedDescription
+        }
     }
 
     /// Asks the bridge for its board now (pull to refresh on the iPhone's Team tab).
     func refreshTeamBoard() async {
-        guard teamSupported, isConnected, let b = try? await teamCall("team/board", [:]), b["threads"] != nil else { return }
-        withAnimation(Motion.layout) { teamBoard = b }
+        guard teamSupported, isConnected, let b = try? await teamCall("team/board", .object([:])) else { return }
+        applyTeamBoard(b)
         TeamAlerts.shared.update()
     }
 

@@ -1,11 +1,16 @@
-//! The app's team/* calls: starting a thread, saying something in one, done and reopened, settings.
+//! The app's team/* calls: starting a thread, saying something in one, done and reopened, settings. Params and results
+//! are protocol/team.rs's types.
 
 use super::util::*;
-use super::{s, Team};
+use super::{params, Team};
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
+use crate::protocol::{self, BoardThread, TeamScheduleIdParams, TeamRenameParams, TeamSendParams, TeamSettingsParams, TeamSettingsResult, TeamStartParams, TeamThreadParams, TeamThreadResult};
 use crate::rt;
 use crate::text::{js_len, js_trim};
+
+/// A schedule's run starting a thread: the run it records, and what goes before the schedule's words.
+pub(crate) struct Run { pub schedule: Value, pub preface: String }
 
 impl Team {
     pub fn handle(&self, method: &str, p: &Value) -> RpcResult {
@@ -18,85 +23,92 @@ impl Team {
             "team/cancelHandOver" => self.cancel_hand_over(p),
             "team/approve" => self.approve(p),
             "team/decline" => self.decline(p),
-            "team/settings" => {
-                let mut st = self.lock();
-                if p.has("autoLimit") {
-                    let l = p.get("autoLimit").as_f64().filter(|n| n.fract() == 0.0 && (0.0..=100.0).contains(n));
-                    let Some(l) = l else { return Err(RpcError::new(-32602, "autoLimit is a whole number from 0 to 100")) };
-                    st.auto_limit = l as i64;
-                }
-                if p.has("standing") {
-                    // {agentId: text}: only the agents named change; empty text removes theirs
-                    let Some(m) = p.get("standing").as_object() else { return Err(RpcError::new(-32602, "standing is {agentId: text}")) };
-                    for (id, text) in m.iter() {
-                        if !self.hubs.contains_key(id) { return Err(RpcError::new(-32010, format!("unknown agent {}", id))); }
-                        let Some(text) = text.as_str() else { return Err(RpcError::new(-32602, "standing instructions are text")) };
-                        if js_len(js_trim(text)) > MAX_STANDING { return Err(RpcError::new(-32602, format!("standing instructions are at most {} characters", MAX_STANDING))); }
-                    }
-                    for (id, text) in m.iter() {
-                        let words = js_trim(text.str_or_empty());
-                        if words.is_empty() { st.standing.remove(id); } else { st.standing.set(id.clone(), words); }
-                    }
-                }
-                self.changed(&mut st, None);
-                Ok(obj! { "autoLimit" => st.auto_limit, "standing" => st.standing.clone() })
-            }
+            "team/settings" => self.settings(p),
             "team/done" => self.done(p, true),
             "team/reopen" => self.done(p, false),
             "team/schedule" => self.schedule(p),
             "team/unschedule" => {
+                let p: TeamScheduleIdParams = params(p)?;
                 let mut st = self.lock();
-                let id = p.get("id").to_js_string();
-                if st.schedules.remove(&id).is_none() { return Err(RpcError::new(-32049, format!("no schedule {}", p.get("id").to_js_string_or_undefined()))); }
+                if st.schedules.remove(&p.id).is_none() { return Err(RpcError::new(-32049, format!("no schedule {}", p.id))); }
                 self.changed(&mut st, None);
                 Ok(Value::object())
             }
             "team/runSchedule" => {
-                let id = p.get("id").to_js_string();
+                let p: TeamScheduleIdParams = params(p)?;
                 {
                     let mut st = self.lock();
-                    if !st.schedules.has(&id) { return Err(RpcError::new(-32049, format!("no schedule {}", p.get("id").to_js_string_or_undefined()))); }
-                    if !st.firing.insert(id.clone()) { return Err(RpcError::new(-32050, "it is starting already")); }
+                    if !st.schedules.has(&p.id) { return Err(RpcError::new(-32049, format!("no schedule {}", p.id))); }
+                    if !st.firing.insert(p.id.clone()) { return Err(RpcError::new(-32050, "it is starting already")); }
                 }
-                Ok(obj! { "thread" => self.fire(&id, true)? })
+                let Some(thread) = self.fire(&p.id, true)? else { return Err(RpcError::new(-32049, format!("no schedule {}", p.id))) };
+                Ok(protocol::to_value(&TeamThreadResult { thread }))
             }
             "team/rename" => {
+                let p: TeamRenameParams = params(p)?;
                 let mut st = self.lock();
-                let tid = Self::thread_id(&st, p.get("threadId"))?;
-                let title = if p.get("title").is_null() { String::new() } else { p.get("title").to_js_string() };
-                if js_trim(&title).is_empty() { return Err(RpcError::new(-32602, "title required")); }
-                st.threads.get_mut(&tid).unwrap().set("title", clip_str(&title, 120));
+                let tid = Self::thread_id(&st, &p.thread_id)?;
+                if js_trim(&p.title).is_empty() { return Err(RpcError::new(-32602, "title required")); }
+                st.threads.get_mut(&tid).unwrap().set("title", clip_str(&p.title, 120));
                 self.changed(&mut st, Some(&tid));
-                Ok(obj! { "thread" => self.view_of(&st, &tid) })
+                self.thread_result(&st, &tid)
             }
             _ => Err(RpcError::new(-32601, format!("method not found: {}", method))),
         }
     }
 
+    fn settings(&self, p: &Value) -> RpcResult {
+        let p: TeamSettingsParams = params(p)?;
+        let mut st = self.lock();
+        if let Some(l) = p.auto_limit {
+            if l > 100 { return Err(RpcError::new(-32602, "autoLimit is a whole number from 0 to 100")); }
+            st.auto_limit = l as i64;
+        }
+        if let Some(m) = &p.standing {
+            // {agentId: text}: only the agents named change; empty text removes theirs
+            for (id, text) in m {
+                if !self.hubs.contains_key(id) { return Err(RpcError::new(-32010, format!("unknown agent {}", id))); }
+                if js_len(js_trim(text)) > MAX_STANDING { return Err(RpcError::new(-32602, format!("standing instructions are at most {} characters", MAX_STANDING))); }
+            }
+            for (id, text) in m {
+                let words = js_trim(text);
+                if words.is_empty() { st.standing.remove(id); } else { st.standing.set(id.clone(), words); }
+            }
+        }
+        self.changed(&mut st, None);
+        Ok(protocol::to_value(&TeamSettingsResult { auto_limit: st.auto_limit.max(0) as u64, standing: super::view::strings(&st.standing) }))
+    }
+
+    /// `team/start` (TeamStartParams).
+    pub fn start(&self, p: &Value) -> RpcResult {
+        let thread = self.start_thread(params(p)?, None)?;
+        Ok(protocol::to_value(&TeamThreadResult { thread }))
+    }
+
     /// A new thread. With sessionId it is that conversation (its agent holds it); otherwise a new conversation of
     /// agent's in cwd, started with text. Returns once the thread exists; the agent works on in the background.
-    /// schedule and preface come from a schedule's run.
-    pub fn start(&self, p: &Value) -> RpcResult {
-        let agent = p.get("agent").to_js_string();
+    /// run: a schedule's run starts it.
+    pub(crate) fn start_thread(&self, p: TeamStartParams, run: Option<Run>) -> RpcResult<BoardThread> {
+        let agent = p.agent;
         let h = self.hub(&agent)?;
-        let session_id = p.get("sessionId").as_str().filter(|x| !x.is_empty()).map(String::from);
+        let session_id = p.session_id.filter(|x| !x.is_empty());
         if let Some(sid) = &session_id { if self.lock().by_session.contains_key(&key(&agent, sid)) { return Err(RpcError::new(-32042, "that conversation is already in a thread")); } }
-        let words = js_trim(&if p.get("text").is_null() { String::new() } else { p.get("text").to_js_string() }).to_string();
+        let words = js_trim(p.text.as_deref().unwrap_or("")).to_string();
         if session_id.is_none() && words.is_empty() { return Err(RpcError::new(-32602, "text required")); }
-        let mut title = p.get("title").clone();
+        let mut title = p.title.filter(|t| !t.is_empty());
+        let cwd = p.cwd.filter(|c| !c.is_empty());
         let (sid, dir, tools) = match session_id {
             Some(sid) => {
                 // a conversation you had already: the team tools come with its next load (this one, when it is not open yet)
                 self.grant(&agent, &sid);
-                let cwd = p.get("cwd").as_str().filter(|c| !c.is_empty());
-                h.ensure_loaded(&sid, cwd)?;
+                h.ensure_loaded(&sid, cwd.as_deref())?;
                 let v = h.session_view(&sid);
-                if !title.truthy() { title = v.as_ref().map(|v| v.title.clone()).unwrap_or(Value::Null); }
+                if title.is_none() { title = v.as_ref().map(|v| v.title.clone()).filter(|t| t.truthy()).map(|t| t.to_js_string()); }
                 let tools = h.extensions.as_ref().is_some_and(|e| e.serves(&h.id, &sid, TEAM_SERVER));
                 (sid, Value::from(v.and_then(|v| v.cwd)), tools)
             }
             None => {
-                let dir = if p.get("cwd").truthy() { p.get("cwd").to_js_string() } else { h.home.clone() };
+                let dir = cwd.unwrap_or_else(|| h.home.clone());
                 let r = h.new_session(Some(&self.client), obj! { "cwd" => dir.as_str(), "teamThread" => true })?;
                 let sid = r.get("sessionId").to_js_string();
                 let tools = r.get("extensions").items().iter().any(|e| e.as_str() == Some(TEAM_SERVER));
@@ -105,7 +117,7 @@ impl Team {
             }
         };
         let now = rt::now_ms();
-        let title = if title.truthy() { title.to_js_string() } else { let f = first_line(&words, 60); if f.is_empty() { "Untitled".into() } else { f } };
+        let title = match title { Some(t) => t, None => { let f = first_line(&words, 60); if f.is_empty() { "Untitled".into() } else { f } } };
         let mut t = obj! {
             "id" => crate::crypto::random_hex(6), "title" => clip_str(&title, 120), "createdAt" => now, "updatedAt" => now,
             "holder" => agent.as_str(), "usual" => agent.as_str(), "from" => Value::Null, "heldSince" => now, "borrowedFrom" => Value::Null,
@@ -115,31 +127,34 @@ impl Team {
             // given work and left to it: a turn that ends without passing it on waits for you
             "auto" => 0, "unattended" => !words.is_empty(), "waiting" => Value::Null, "approval" => Value::Null, "next" => Value::Null,
         };
-        if p.get("schedule").truthy() { t.set("schedule", p.get("schedule").clone()); }
-        let tid = s(&t, "id").to_string();
+        let preface = match run {
+            Some(r) => { if r.schedule.truthy() { t.set("schedule", r.schedule); } r.preface }
+            None => String::new(),
+        };
+        let tid = super::s(&t, "id").to_string();
         let mut st = self.lock();
         Self::index(&mut st, &t);
         st.threads.insert(tid.clone(), t);
         if !words.is_empty() {
             Self::entry(st.threads.get_mut(&tid).unwrap(), "you", obj! { "text" => clip_str(&words, MAX_TEXT) });
-            let preface = p.get("preface").as_str().unwrap_or("");
             let standing = standing_text(st.standing.get(&agent).as_str());
-            let text = [preface, standing.as_str(), if tools { TEAM_HINT } else { "" }, words.as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join("\n\n");
+            let text = [preface.as_str(), standing.as_str(), if tools { TEAM_HINT } else { "" }, words.as_str()].iter().filter(|x| !x.is_empty()).copied().collect::<Vec<_>>().join("\n\n");
             self.prompt(&st, &tid, &agent, vec![obj! { "type" => "text", "text" => text }]);
         }
         self.changed(&mut st, Some(&tid));
-        Ok(obj! { "thread" => self.view_of(&st, &tid) })
+        Ok(self.view(st.threads.get(&tid).unwrap()))
     }
 
-    /// Something you say in a thread: to whoever holds it, in that agent's conversation.
+    /// Something you say in a thread (TeamSendParams): to whoever holds it, in that agent's conversation.
     pub fn send(&self, p: &Value) -> RpcResult {
+        let p: TeamSendParams = params(p)?;
         let mut st = self.lock();
-        let tid = Self::thread_id(&st, p.get("threadId"))?;
-        let words = js_trim(&if p.get("text").is_null() { String::new() } else { p.get("text").to_js_string() }).to_string();
-        let extra = extra_blocks(p.get("images"), p.get("attachments"));
+        let tid = Self::thread_id(&st, &p.thread_id)?;
+        let words = js_trim(p.text.as_deref().unwrap_or("")).to_string();
+        let extra = extra_blocks(p.images.as_deref().unwrap_or(&[]), p.attachments.as_deref().unwrap_or(&[]));
         if words.is_empty() && extra.blocks.is_empty() { return Err(RpcError::new(-32602, "text or attachment required")); }
         let t = st.threads.get(&tid).unwrap();
-        let holder = s(t, "holder").to_string();
+        let holder = super::s(t, "holder").to_string();
         if holder.is_empty() { return Err(RpcError::new(-32043, "nobody holds this thread: hand it to an agent")); }
         if t.get("handoff").truthy() { return Err(RpcError::new(-32044, "wait for the hand-over to finish")); }
         self.hub(&holder)?;
@@ -153,24 +168,20 @@ impl Team {
         blocks.extend(extra.blocks);
         self.prompt(&st, &tid, &holder, blocks);
         self.changed(&mut st, Some(&tid));
-        Ok(obj! { "thread" => self.view_of(&st, &tid) })
+        self.thread_result(&st, &tid)
     }
 
+    /// `team/done` and `team/reopen` (TeamThreadParams).
     pub fn done(&self, p: &Value, done: bool) -> RpcResult {
+        let p: TeamThreadParams = params(p)?;
         let mut st = self.lock();
-        let tid = Self::thread_id(&st, p.get("threadId"))?;
+        let tid = Self::thread_id(&st, &p.thread_id)?;
         let t = st.threads.get_mut(&tid).unwrap();
         t.set("doneAt", if done { Value::from(rt::now_ms()) } else { Value::Null });
         self.touched(t);
         t.set("next", Value::Null);
         Self::entry(t, "event", obj! { "agent" => Value::Null, "text" => if done { "done" } else { "reopened" } });
         self.changed(&mut st, Some(&tid));
-        Ok(obj! { "thread" => self.view_of(&st, &tid) })
+        self.thread_result(&st, &tid)
     }
-}
-
-trait Undefined { fn to_js_string_or_undefined(&self) -> String; }
-impl Undefined for Value {
-    /// String(v) for a field that may be missing (JS prints undefined).
-    fn to_js_string_or_undefined(&self) -> String { if self.is_null() { "undefined".into() } else { self.to_js_string() } }
 }

@@ -1,0 +1,18 @@
+{
+  "id": "sch1",
+  "agent": "codex",
+  "text": "Check CI",
+  "time": "08:30",
+  "days": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "cwd": "/Users/me/game",
+  "title": "",
+  "enabled": true
+}

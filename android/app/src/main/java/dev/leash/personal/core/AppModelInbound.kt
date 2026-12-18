@@ -1,5 +1,6 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.BoardSnapshot
 import dev.leash.personal.core.protocol.ProtocolError
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPush
@@ -32,6 +33,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             val usageCap = bridge["usage"].bool ?: s.usageSupported
             val teamCap = bridge["team"].bool == true
             val desk = m["desk"].bool ?: false
+            val (board, boardError) = readTeamBoard(m["team"])
             set {
                 copy(
                     bridgeHome = bridge["home"].string,
@@ -39,7 +41,8 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                     bridgePlatform = bridge["platform"].string,
                     usageSupported = usageCap,
                     teamSupported = teamCap,
-                    teamBoard = m["team"] ?: teamBoard,
+                    teamBoard = board,
+                    teamBoardError = boardError,
                     deskAttended = desk,
                     agents = agents,
                     quotas = quotas,
@@ -182,9 +185,8 @@ internal fun AppModel.handleMessage(m: JsonElement) {
         "desk" -> set { copy(deskAttended = m["attended"].bool ?: m["desk"].bool ?: false) }
         "team" -> {
             val before = threadSessionIds(s.teamBoard)
-            val nextBoard = m["board"]
-            set { copy(teamSupported = true, teamBoard = nextBoard) }
-            if (threadSessionIds(nextBoard) != before) scope.launch { refreshSessions() }
+            applyTeamBoard(m["board"])
+            if (threadSessionIds(s.teamBoard) != before) scope.launch { refreshSessions() }
         }
         "session_rewound" -> {
             val sid = m["sessionId"].string ?: return
@@ -339,13 +341,19 @@ internal fun AppModel.flushAllBufferedChunks() {
     }
 }
 
-private fun threadSessionIds(board: JsonElement?): Set<String> {
-    val threads = board["threads"].array ?: return emptySet()
-    val out = HashSet<String>()
-    for (t in threads) {
-        for (p in t["participants"].array ?: emptyList()) {
-            p["sessionId"].string?.takeIf { it.isNotEmpty() }?.let { out += it }
-        }
-    }
-    return out
+/** Every conversation in a Team thread ("agent session"). */
+private fun threadSessionIds(board: BoardSnapshot?): Set<String> =
+    board?.threads.orEmpty().flatMap { t -> t.sessions.map { (agent, sid) -> "$agent $sid" } }.toSet()
+
+/** A board from the bridge, read strictly: one that does not match [BoardSnapshot] is no board, and the problem says why. */
+private fun readTeamBoard(j: JsonElement?): Pair<BoardSnapshot?, Problem?> = try {
+    decodeProtocol<BoardSnapshot>(j, "team board") to null
+} catch (e: ProtocolError) {
+    null to e.toProblem()
+}
+
+/** A board from the bridge ({op: "team"}, team/board): the Team views draw it, or say why there is none. */
+internal fun AppModel.applyTeamBoard(j: JsonElement?) {
+    val (board, error) = readTeamBoard(j)
+    set { copy(teamSupported = true, teamBoard = board, teamBoardError = error) }
 }

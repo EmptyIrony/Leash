@@ -7,9 +7,24 @@ import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.Clock
 import dev.leash.personal.core.FileRef
 import dev.leash.personal.core.PendingFile
+import dev.leash.personal.core.applyTeamBoard
 import dev.leash.personal.core.array
 import dev.leash.personal.core.get
 import dev.leash.personal.core.jsonObj
+import dev.leash.personal.core.protocol.ProtocolError
+import dev.leash.personal.core.protocol.TeamApproveParams
+import dev.leash.personal.core.protocol.TeamAttachment
+import dev.leash.personal.core.protocol.TeamHandOverParams
+import dev.leash.personal.core.protocol.TeamImage
+import dev.leash.personal.core.protocol.TeamScheduleIdParams
+import dev.leash.personal.core.protocol.TeamScheduleParams
+import dev.leash.personal.core.protocol.TeamSendParams
+import dev.leash.personal.core.protocol.TeamSettingsParams
+import dev.leash.personal.core.protocol.TeamStartParams
+import dev.leash.personal.core.protocol.TeamThreadParams
+import dev.leash.personal.core.protocol.TeamThreadResult
+import dev.leash.personal.core.protocol.decodeProtocol
+import dev.leash.personal.core.protocol.toProtocolJson
 import dev.leash.personal.core.string
 import dev.leash.personal.core.team.SampleTeam.editThread
 import dev.leash.personal.core.upload
@@ -49,7 +64,6 @@ class TeamController(val model: AppModel) {
         if (isSample(state)) return sample.copy(done = sample.threads.filter { it.merged })
         return TeamModelParsing.parseLiveBoard(state.teamBoard, state, isZh())
     }
-
     fun role(member: TeamMember, state: AppState = model.state.value): String {
         val custom = state.teamCustomRoles[member.id]?.trim()
         return if (!custom.isNullOrEmpty()) custom else member.role
@@ -98,7 +112,7 @@ class TeamController(val model: AppModel) {
         val st = model.state.value
         if (!st.teamSupported || !st.isConnected) return
         val res = runCatching { model.teamCall("team/board") }.getOrNull() ?: return
-        if (res["threads"] != null) model.set { copy(teamBoard = res) }
+        model.applyTeamBoard(res)
     }
 
     // MARK: Actions
@@ -114,11 +128,11 @@ class TeamController(val model: AppModel) {
     ) {
         val q = question.trim()
         if (isSample()) { sampleHandOver(id, to, q, folder, fresh); return }
-        val params = linkedMapOf<String, Any?>("threadId" to id, "to" to to, "question" to q)
-        if (!folder.isNullOrEmpty()) params["cwd"] = folder
-        if (fresh) params["fresh"] = true
-        addExtras(params, images, attachments)
-        model.teamCall("team/handOver", params)
+        val params = TeamHandOverParams(
+            threadId = id, to = to, question = q, cwd = folder?.ifEmpty { null }, fresh = if (fresh) true else null,
+            images = images(images), attachments = attachments(attachments),
+        )
+        model.teamCall("team/handOver", params.toProtocolJson())
     }
 
     suspend fun send(
@@ -135,17 +149,16 @@ class TeamController(val model: AppModel) {
             sampleReply(threadId, holder, "收到，按你说的改。", 2_000L)
             return
         }
-        val params = linkedMapOf<String, Any?>("threadId" to threadId, "text" to t)
-        addExtras(params, images, attachments)
-        model.teamCall("team/send", params)
+        val params = TeamSendParams(threadId = threadId, text = t, images = images(images), attachments = attachments(attachments))
+        model.teamCall("team/send", params.toProtocolJson())
     }
 
-    private fun addExtras(params: MutableMap<String, Any?>, images: List<ByteArray>, attachments: List<JsonElement>) {
-        if (images.isNotEmpty()) {
-            params["images"] = images.map { mapOf("mimeType" to "image/jpeg", "data" to Base64.getEncoder().encodeToString(it)) }
-        }
-        if (attachments.isNotEmpty()) params["attachments"] = attachments
-    }
+    private fun images(images: List<ByteArray>): List<TeamImage>? =
+        images.takeIf { it.isNotEmpty() }?.map { TeamImage(mimeType = "image/jpeg", data = Base64.getEncoder().encodeToString(it)) }
+
+    /** The resource links [AppModel.upload] gave back, as the bridge reads them. */
+    private fun attachments(blocks: List<JsonElement>): List<TeamAttachment>? =
+        blocks.takeIf { it.isNotEmpty() }?.map { decodeProtocol<TeamAttachment>(it, "attachment") ?: throw ProtocolError("attachment", IllegalArgumentException("null")) }
 
     suspend fun start(
         agent: String,
@@ -159,11 +172,9 @@ class TeamController(val model: AppModel) {
             val conv = sessionId?.let { s -> model.state.value.sessions.firstOrNull { it.id == s }?.displayTitle }
             return sampleStart(agent, text, name.ifEmpty { conv })
         }
-        val params = linkedMapOf<String, Any?>("agent" to agent, "text" to text)
-        if (name.isNotEmpty()) params["title"] = name
-        if (!folder.isNullOrEmpty()) params["cwd"] = folder
-        if (sessionId != null) params["sessionId"] = sessionId
-        return model.teamCall("team/start", params)["thread"]["id"].string
+        val params = TeamStartParams(agent = agent, text = text, title = name.ifEmpty { null }, cwd = folder?.ifEmpty { null }, sessionId = sessionId)
+        val res = model.teamCall("team/start", params.toProtocolJson())
+        return decodeProtocol<TeamThreadResult>(res, "team/start result")?.thread?.id
     }
 
     suspend fun promoteAndHandOver(sessionId: String, fromAgent: String, to: String, question: String, folder: String? = null): String {
@@ -184,13 +195,13 @@ class TeamController(val model: AppModel) {
 
     suspend fun saveSchedule(draft: TeamSchedule) {
         if (isSample()) { _sample.update { SampleTeam.applySaveSchedule(it, draft) }; return }
-        val params = linkedMapOf<String, Any?>(
-            "agent" to draft.agent, "text" to draft.text, "title" to draft.title, "cwd" to draft.folder,
-            "time" to String.format(Locale.US, "%02d:%02d", draft.hour, draft.minute),
-            "days" to draft.days, "enabled" to draft.enabled,
+        // every day is all seven weekdays (no days changes nothing)
+        val params = TeamScheduleParams(
+            id = draft.id.ifEmpty { null }, agent = draft.agent, text = draft.text,
+            time = String.format(Locale.US, "%02d:%02d", draft.hour, draft.minute),
+            days = (draft.days ?: (0..6).toList()).map { it.toLong() }, cwd = draft.folder, title = draft.title, enabled = draft.enabled,
         )
-        if (draft.id.isNotEmpty()) params["id"] = draft.id
-        model.teamCall("team/schedule", params)
+        model.teamCall("team/schedule", params.toProtocolJson())
     }
 
     suspend fun setScheduleEnabled(id: String, enabled: Boolean) {
@@ -202,12 +213,12 @@ class TeamController(val model: AppModel) {
             }
             return
         }
-        model.teamCall("team/schedule", mapOf("id" to id, "enabled" to enabled))
+        model.teamCall("team/schedule", TeamScheduleParams(id = id, enabled = enabled).toProtocolJson())
     }
 
     suspend fun deleteSchedule(id: String) {
         if (isSample()) { _sample.update { b -> b.copy(schedules = b.schedules.filterNot { it.id == id }) }; return }
-        model.teamCall("team/unschedule", mapOf("id" to id))
+        model.teamCall("team/unschedule", TeamScheduleIdParams(id).toProtocolJson())
     }
 
     suspend fun runSchedule(id: String) {
@@ -217,35 +228,32 @@ class TeamController(val model: AppModel) {
             sampleStart(s.agent, s.text, "${s.title} · $day", scheduled = true)
             return
         }
-        model.teamCall("team/runSchedule", mapOf("id" to id))
+        model.teamCall("team/runSchedule", TeamScheduleIdParams(id).toProtocolJson())
     }
 
     suspend fun approve(id: String, to: String? = null, folder: String? = null) {
         if (isSample()) return
-        val params = linkedMapOf<String, Any?>("threadId" to id)
-        if (to != null) params["to"] = to
-        if (!folder.isNullOrEmpty()) params["cwd"] = folder
-        model.teamCall("team/approve", params)
+        model.teamCall("team/approve", TeamApproveParams(threadId = id, to = to, cwd = folder?.ifEmpty { null }).toProtocolJson())
     }
 
     suspend fun decline(id: String) {
         if (isSample()) return
-        model.teamCall("team/decline", mapOf("threadId" to id))
+        model.teamCall("team/decline", TeamThreadParams(id).toProtocolJson())
     }
 
     suspend fun setAutoLimit(limit: Int) {
         if (isSample()) { _sample.update { it.copy(autoLimit = limit) }; return }
-        model.teamCall("team/settings", mapOf("autoLimit" to limit))
+        model.teamCall("team/settings", TeamSettingsParams(autoLimit = limit.toLong()).toProtocolJson())
     }
 
     suspend fun setStanding(changes: Map<String, String>) {
         if (isSample() || changes.isEmpty()) return
-        model.teamCall("team/settings", mapOf("standing" to changes))
+        model.teamCall("team/settings", TeamSettingsParams(standing = HashMap(changes)).toProtocolJson())
     }
 
     suspend fun cancelHandOver(id: String) {
         if (isSample()) { sampleCancel(id); return }
-        model.teamCall("team/cancelHandOver", mapOf("threadId" to id))
+        model.teamCall("team/cancelHandOver", TeamThreadParams(id).toProtocolJson())
     }
 
     suspend fun markDone(id: String) {
@@ -253,7 +261,7 @@ class TeamController(val model: AppModel) {
             _sample.update { b -> b.editThread(id) { it.copy(merged = true) }.copy(doneToday = b.doneToday + 1, updatedAtMs = Clock.now()) }
             return
         }
-        model.teamCall("team/done", mapOf("threadId" to id))
+        model.teamCall("team/done", TeamThreadParams(id).toProtocolJson())
     }
 
     suspend fun reopen(id: String) {
@@ -261,7 +269,7 @@ class TeamController(val model: AppModel) {
             _sample.update { b -> b.editThread(id) { it.copy(merged = false) }.copy(doneToday = (b.doneToday - 1).coerceAtLeast(0), updatedAtMs = Clock.now()) }
             return
         }
-        model.teamCall("team/reopen", mapOf("threadId" to id))
+        model.teamCall("team/reopen", TeamThreadParams(id).toProtocolJson())
     }
 
     fun answerPrompt(promptId: String, allow: Boolean) {

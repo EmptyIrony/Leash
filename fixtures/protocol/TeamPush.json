@@ -1,0 +1,29 @@
+{
+  "board": {
+    "members": [
+      {
+        "id": "claude",
+        "label": "Claude Code",
+        "ready": true,
+        "remote": false,
+        "home": "/Users/me",
+        "working": true
+      },
+      {
+        "id": "codex",
+        "label": "Codex",
+        "ready": false,
+        "remote": true,
+        "home": "/home/me",
+        "working": false
+      }
+    ],
+    "threads": [],
+    "done": [],
+    "doneToday": 0,
+    "schedules": [],
+    "autoLimit": 6,
+    "standing": {},
+    "updatedAt": 1797300000000
+  }
+}

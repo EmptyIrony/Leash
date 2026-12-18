@@ -56,6 +56,7 @@ import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.team.TeamMember
 import dev.leash.personal.core.team.TeamThread
 import dev.leash.personal.text.linkText
+import dev.leash.personal.text.problemText
 import dev.leash.personal.text.res
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.Leash
@@ -140,6 +141,20 @@ internal fun TeamBoardList(
                 ) {
                     Icon(LeashIcons.warning, null, Modifier.size(16.dp), tint = c.danger)
                     Text(msg, style = Leash.type.footnote, color = c.danger)
+                }
+            }
+        }
+        // a board this version cannot read: drawn empty, and why
+        val boardError = if (isSample) null else state.teamBoardError
+        if (boardError != null) {
+            item("board-err") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).teamCard().padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(LeashIcons.warning, null, Modifier.size(16.dp), tint = c.danger)
+                    Text(res().problemText(boardError), style = Leash.type.footnote, color = c.danger)
                 }
             }
         }

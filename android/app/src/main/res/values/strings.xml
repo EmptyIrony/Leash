@@ -441,6 +441,7 @@
     <string name="issue_tailnet_status_failed">Tailscale status failed</string>
     <string name="issue_tailnet_needs_key">Built-in Tailscale needs a new auth key. Enter one in Settings.</string>
     <string name="issue_tailnet_stopped">Built-in Tailscale was stopped</string>
+    <string name="issue_protocol_mismatch">The bridge sent something this version of Leash cannot read. Update the bridge and the app together.</string>
     <!-- notification titles -->
     <string name="notif_title_question">%1$s has a question</string>
     <string name="notif_title_approval">%1$s needs approval</string>

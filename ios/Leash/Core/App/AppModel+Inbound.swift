@@ -24,7 +24,7 @@ extension AppModel {
             for (sid, s) in stores where !s.attached && !running.contains(sid) { s.running = false }
             teamSupported = m["bridge"]?["team"]?.bool == true
             usageSupported = m["bridge"]?["usage"]?.bool == true
-            teamBoard = m["team"]
+            applyTeamBoard(m["team"])
             deskAttended = m["desk"]?.bool == true
             // after deskAttended: whether this device alerts depends on it
             TeamAlerts.shared.update()
@@ -138,7 +138,7 @@ extension AppModel {
             deskAttended = m["attended"]?.bool == true
         case "team":
             let before = AppModel.threadSessions(teamBoard)
-            withAnimation(Motion.layout) { teamBoard = m["board"] }
+            applyTeamBoard(m["board"])
             TeamAlerts.shared.update()
             // a conversation joined or left a thread: the list marks it
             if AppModel.threadSessions(teamBoard) != before { Task { await refreshSessions() } }

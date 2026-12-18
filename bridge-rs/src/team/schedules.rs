@@ -2,66 +2,62 @@
 //! every half minute runs what is due, so a run the computer slept through starts when it wakes (the same day only);
 //! each runs at most once a day, and one that cannot start tries again every few minutes until the day is over.
 
+use super::calls::Run;
 use super::util::*;
 use super::{Team, TeamState, SCHEDULE_RETRY_MS};
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
+use crate::protocol::{self, BoardSchedule, BoardThread, TeamScheduleParams, TeamScheduleResult, TeamStartParams};
 use crate::localtime;
 use crate::text::js_trim;
 
 fn js_string(v: &Value) -> String { if v.is_null() { "null".into() } else { v.to_js_string() } }
 
 impl Team {
-    /// Creates a schedule (no id) or changes one: agent, cwd, text, time ("08:30"), days (null: every day; or weekday
-    /// numbers, 0 = Sunday), title, enabled. One made (or moved to a time) that has passed today first runs on its next day.
+    /// Creates a schedule (no id) or changes one: agent, cwd, text, time ("08:30"), days (weekday numbers, 0 = Sunday;
+    /// all seven: every day), title, enabled. One made (or moved to a time) that has passed today first runs on its next day.
     pub fn schedule(&self, p: &Value) -> RpcResult {
+        let p: TeamScheduleParams = super::params(p)?;
         let mut st = self.lock();
         let now = self.now();
-        let id = p.get("id");
-        let old = if id.truthy() { st.schedules.get(&id.to_js_string()).cloned() } else { None };
-        if id.truthy() && old.is_none() { return Err(RpcError::new(-32049, format!("no schedule {}", id.to_js_string()))); }
+        let id = p.id.as_deref().filter(|id| !id.is_empty());
+        let old = id.and_then(|id| st.schedules.get(id).cloned());
+        if let (Some(id), None) = (id, &old) { return Err(RpcError::new(-32049, format!("no schedule {}", id))); }
         let mut s = old.clone().unwrap_or_else(|| obj! {
             "id" => crate::crypto::random_hex(6), "createdAt" => now, "enabled" => true, "lastRunDay" => Value::Null, "lastRunAt" => Value::Null,
             "lastThreadId" => Value::Null, "error" => Value::Null,
         });
-        if p.has("agent") {
-            let a = js_string(p.get("agent"));
-            if !self.hubs.contains_key(&a) { return Err(RpcError::new(-32010, format!("unknown agent {}", a))); }
-            s.set("agent", a);
+        if let Some(a) = &p.agent {
+            if !self.hubs.contains_key(a) { return Err(RpcError::new(-32010, format!("unknown agent {}", a))); }
+            s.set("agent", a.as_str());
         }
         if !s.get("agent").truthy() { return Err(RpcError::new(-32602, "agent required")); }
-        if p.has("text") { s.set("text", clip(p.get("text"), MAX_TEXT)); }
+        if let Some(text) = &p.text { s.set("text", clip_str(text, MAX_TEXT)); }
         if !s.get("text").truthy() { return Err(RpcError::new(-32602, "text required")); }
-        if p.has("time") {
-            let Some(time) = parse_time(p.get("time")) else { return Err(RpcError::new(-32602, "time must be HH:MM")) };
+        if let Some(time) = &p.time {
+            let Some(time) = parse_time(&Value::from(time.as_str())) else { return Err(RpcError::new(-32602, "time must be HH:MM")) };
             s.set("time", time);
         }
         if !s.get("time").truthy() { return Err(RpcError::new(-32602, "time required")); }
-        if p.has("days") {
-            let days = if p.get("days").is_null() { None } else {
-                let mut d: Vec<i64> = Vec::new();
-                for x in p.get("days").items() {
-                    if let Some(n) = x.as_f64().filter(|n| n.fract() == 0.0 && (0.0..=6.0).contains(n)) { if !d.contains(&(n as i64)) { d.push(n as i64); } }
-                }
-                d.sort();
-                Some(d)
-            };
-            if days.as_ref().is_some_and(|d| d.is_empty()) { return Err(RpcError::new(-32602, "days must name at least one weekday (0 = Sunday)")); }
-            s.set("days", match days { Some(d) if d.len() < 7 => Value::from(d), _ => Value::Null });
+        if let Some(list) = &p.days {
+            if list.iter().any(|d| *d > 6) { return Err(RpcError::new(-32602, "days are weekday numbers from 0 (Sunday) to 6")); }
+            let mut d: Vec<u64> = list.clone();
+            d.sort();
+            d.dedup();
+            if d.is_empty() { return Err(RpcError::new(-32602, "days must name at least one weekday (0 = Sunday)")); }
+            s.set("days", if d.len() < 7 { Value::from(d.into_iter().map(|n| n as f64).collect::<Vec<_>>()) } else { Value::Null });
         }
         if !s.has("days") { s.set("days", Value::Null); }
         let agent = s.get("agent").to_js_string();
-        if p.has("cwd") || old.is_none() {
-            let c = if p.get("cwd").is_null() { String::new() } else { p.get("cwd").to_js_string() };
-            let c = js_trim(&c);
+        if p.cwd.is_some() || old.is_none() {
+            let c = js_trim(p.cwd.as_deref().unwrap_or(""));
             s.set("cwd", if c.is_empty() { self.hubs[&agent].home.clone() } else { c.to_string() });
         }
-        if p.has("title") || old.is_none() {
-            let t = if p.get("title").is_null() { String::new() } else { p.get("title").to_js_string() };
-            let t = js_trim(&t);
+        if p.title.is_some() || old.is_none() {
+            let t = js_trim(p.title.as_deref().unwrap_or(""));
             s.set("title", clip_str(&if t.is_empty() { first_line(s.get("text").str_or_empty(), 60) } else { t.to_string() }, 120));
         }
-        if p.has("enabled") { s.set("enabled", p.get("enabled").truthy()); }
+        if let Some(on) = p.enabled { s.set("enabled", on); }
         // from when it may run: a time that has passed already today waits for its next day
         let rearm = match &old {
             None => true,
@@ -73,8 +69,8 @@ impl Team {
         let sid = s.get("id").to_js_string();
         st.schedules.insert(sid.clone(), s);
         self.changed(&mut st, None);
-        let view = self.schedule_view(&st, st.schedules.get(&sid).unwrap(), now);
-        Ok(obj! { "schedule" => view })
+        let schedule = self.schedule_view(&st, st.schedules.get(&sid).unwrap(), now);
+        Ok(protocol::to_value(&TeamScheduleResult { schedule }))
     }
 
     /// Starts every schedule that is due. Runs on a timer; tests call it with their own clock.
@@ -119,39 +115,35 @@ impl Team {
         None
     }
 
-    pub(crate) fn schedule_view(&self, st: &TeamState, s: &Value, now: u64) -> Value {
-        let mut v = s.clone();
-        v.set("next", Self::next_run(s, now));
-        v.set("starting", st.firing.contains(&s.get("id").to_js_string()));
-        v
+    pub(crate) fn schedule_view(&self, st: &TeamState, s: &Value, now: u64) -> BoardSchedule {
+        super::view::schedule(s, Self::next_run(s, now), st.firing.contains(&s.get("id").to_js_string()))
     }
 
     /// Starts a schedule's thread (the caller marked it firing). manual (Run Now): an extra run that leaves the day's
-    /// own run as it is. Returns the thread, or null when an automatic run could not start.
-    pub(crate) fn fire(&self, id: &str, manual: bool) -> RpcResult {
+    /// own run as it is. Returns the thread, or None when the schedule is gone or an automatic run could not start.
+    pub(crate) fn fire(&self, id: &str, manual: bool) -> RpcResult<Option<BoardThread>> {
         let at = self.now();
-        let Some(s) = self.lock().schedules.get(id).cloned() else { self.lock().firing.remove(id); return Ok(Value::Null) };
+        let Some(s) = self.lock().schedules.get(id).cloned() else { self.lock().firing.remove(id); return Ok(None) };
         let mut sched = obj! { "id" => id, "at" => at };
         if manual { sched.set("manual", true); }
-        let p = obj! {
-            "agent" => s.get("agent").clone(), "cwd" => s.get("cwd").clone(), "title" => format!("{} · {}", s.get("title").to_js_string(), day_key(at)),
-            "text" => s.get("text").clone(), "schedule" => sched, "preface" => schedule_preface(&s, at, manual),
+        let p = TeamStartParams {
+            agent: s.get("agent").to_js_string(), cwd: s.get("cwd").as_str().map(String::from),
+            title: Some(format!("{} · {}", s.get("title").to_js_string(), day_key(at))), text: s.get("text").as_str().map(String::from), session_id: None,
         };
-        let r = self.start(&p);
+        let r = self.start_thread(p, Some(Run { schedule: sched, preface: schedule_preface(&s, at, manual) }));
         let mut st = self.lock();
         let title = s.get("title").to_js_string();
         let out = match r {
-            Ok(r) => {
-                let thread = r.get("thread").clone();
+            Ok(thread) => {
                 if let Some(s) = st.schedules.get_mut(id) {
                     if !manual { s.set("lastRunDay", day_key(at)); }
                     s.set("lastRunAt", at);
-                    s.set("lastThreadId", thread.get("id").clone());
+                    s.set("lastThreadId", thread.id.as_str());
                     s.set("error", Value::Null);
                 }
-                self.log(format!("team: schedule \"{}\" started thread {}", title, thread.get("id").to_js_string()));
+                self.log(format!("team: schedule \"{}\" started thread {}", title, thread.id));
                 self.changed(&mut st, None);
-                Ok(thread)
+                Ok(Some(thread))
             }
             Err(e) => {
                 let mut again = false;
@@ -162,7 +154,7 @@ impl Team {
                 // said once, not at every try
                 if !again { self.log(format!("team: schedule \"{}\" could not start: {}", title, e.message)); }
                 self.changed(&mut st, None);
-                if manual { Err(e) } else { Ok(Value::Null) }
+                if manual { Err(e) } else { Ok(None) }
             }
         };
         st.firing.remove(id);

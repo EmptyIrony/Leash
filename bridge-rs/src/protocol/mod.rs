@@ -18,14 +18,18 @@
 //!     `LEASH_REGEN_FIXTURES=1 cargo test protocol::` rewrites `fixtures/protocol/`. Both app test suites decode
 //!     every fixture and must write back the same JSON. Then use the field in the bridge and the apps.
 //!
-//! The bridge itself still speaks `crate::json::Value`: build the struct, then `to_value` (field order kept).
+//! The bridge itself still speaks `crate::json::Value`: build the struct, then `to_value` (field order kept). State the
+//! bridge keeps as JSON (team.json's threads) is turned into these types where it goes out (team/view.rs), so a field the
+//! apps get is added there too.
 
 pub mod quota;
+pub mod team;
 pub mod usage;
 #[cfg(test)]
 mod fixtures;
 
 pub use quota::*;
+pub use team::*;
 pub use usage::*;
 
 use crate::json::{self, Value};

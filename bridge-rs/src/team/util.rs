@@ -2,6 +2,7 @@
 
 use crate::json::Value;
 use crate::localtime::{self, Local};
+use crate::protocol::{BoardSnapshot, TeamAttachment, TeamImage};
 use crate::text::{js_len, js_slice, js_trim};
 use std::sync::Arc;
 
@@ -77,24 +78,23 @@ fn basename(uri: &str) -> String {
 /// what the timeline keeps of them: the files' names and places and how many pictures, never the pictures.
 pub struct Extra { pub blocks: Vec<Value>, pub seen: Value }
 
-pub fn extra_blocks(images: &Value, attachments: &Value) -> Extra {
-    let imgs: Vec<&Value> = images.items().iter().filter(|i| i.get("data").as_str().is_some_and(|d| !d.is_empty())).collect();
-    let atts: Vec<&Value> = attachments.items().iter()
-        .filter(|a| a.get("type").as_str() == Some("resource_link") && a.get("uri").as_str().is_some_and(|u| !u.is_empty())).collect();
-    let name_of = |a: &Value| if a.get("name").truthy() { a.get("name").to_js_string() } else { basename(a.get("uri").str_or_empty()) };
+pub fn extra_blocks(images: &[TeamImage], attachments: &[TeamAttachment]) -> Extra {
+    let imgs: Vec<&TeamImage> = images.iter().filter(|i| !i.data.is_empty()).collect();
+    let atts: Vec<&TeamAttachment> = attachments.iter().filter(|a| !a.uri.is_empty()).collect();
+    let name_of = |a: &TeamAttachment| a.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| basename(&a.uri));
     let mut blocks: Vec<Value> = imgs.iter().map(|i| {
-        let mime = if i.get("mimeType").truthy() { i.get("mimeType").to_js_string() } else { "image/jpeg".into() };
-        obj! { "type" => "image", "mimeType" => mime, "data" => i.get("data").clone() }
+        let mime = i.mime_type.clone().filter(|m| !m.is_empty()).unwrap_or_else(|| "image/jpeg".into());
+        obj! { "type" => "image", "mimeType" => mime, "data" => i.data.as_str() }
     }).collect();
     for a in &atts {
-        let mut b = obj! { "type" => "resource_link", "uri" => a.get("uri").clone(), "name" => name_of(a) };
-        if a.get("mimeType").truthy() { b.set("mimeType", a.get("mimeType").to_js_string()); }
-        if !a.get("size").is_null() { b.set("size", a.get("size").clone()); }
+        let mut b = obj! { "type" => "resource_link", "uri" => a.uri.as_str(), "name" => name_of(a) };
+        if let Some(m) = a.mime_type.as_deref().filter(|m| !m.is_empty()) { b.set("mimeType", m); }
+        if let Some(n) = a.size { b.set("size", n as f64); }
         blocks.push(b);
     }
     let files: Vec<Value> = atts.iter().map(|a| {
-        let mut f = obj! { "name" => name_of(a), "uri" => a.get("uri").clone() };
-        if !a.get("size").is_null() { f.set("size", a.get("size").clone()); }
+        let mut f = obj! { "name" => name_of(a), "uri" => a.uri.as_str() };
+        if let Some(n) = a.size { f.set("size", n as f64); }
         f
     }).collect();
     let mut seen = Value::object();
@@ -129,10 +129,10 @@ pub fn turn_summary(events: &[(u64, Arc<Value>)], since: u64) -> TurnSummary {
 }
 
 /// Who works on a board: members' and threads' running flags, as one comparable string.
-pub fn busy_of(b: &Value) -> String {
-    let members: Vec<Value> = b.get("members").items().iter().map(|m| arr![m.get("id").clone(), m.get("working").clone()]).collect();
-    let threads: Vec<Value> = b.get("threads").items().iter().map(|t| arr![t.get("id").clone(), t.get("running").clone()]).collect();
-    arr![members, threads].to_json()
+pub fn busy_of(b: &BoardSnapshot) -> String {
+    let members: Vec<String> = b.members.iter().map(|m| format!("{}={}", m.id, m.working)).collect();
+    let threads: Vec<String> = b.threads.iter().map(|t| format!("{}={}", t.id, t.running)).collect();
+    format!("{}|{}", members.join(","), threads.join(","))
 }
 
 /// What goes before a schedule's message, so the agent knows when it runs and that the user is probably not watching.

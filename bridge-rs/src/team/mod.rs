@@ -10,6 +10,7 @@
 //! actions against what the user asked (Codex's auto review) counts only the user's own messages, not system prompts.
 //!
 //! - util.rs: days and times, clipping, a turn's summary, the words agents are given
+//! - view.rs: threads and schedules as the apps get them (protocol/team.rs), from what is kept
 //! - calls.rs: team/* calls, start, send, done
 //! - schedules.rs: schedules and their runs
 //! - handover.rs: hand-overs the user asks for, giving a thread to an agent, failures, folders
@@ -20,6 +21,7 @@
 //! held across a call into a hub that can block or end a turn (those run on threads of their own).
 
 pub mod util;
+mod view;
 mod calls;
 mod schedules;
 mod handover;
@@ -33,6 +35,7 @@ use crate::client::{Client, ClientRef};
 use crate::hub::state::OMap;
 use crate::hub::{Hub, HubEvent, LogFn};
 use crate::json::{self, Value};
+use crate::protocol::{self, BoardMember, BoardSnapshot, BoardThread, Count, TeamPush, TeamThreadResult};
 use crate::rt::{self, TimerId};
 use crate::text::js_trim;
 use std::collections::{HashMap, HashSet};
@@ -121,6 +124,9 @@ impl WeakTeam { pub fn upgrade(&self) -> Option<Team> { self.0.upgrade().map(Tea
 impl Team { pub fn downgrade(&self) -> WeakTeam { WeakTeam(Arc::downgrade(&self.0)) } }
 
 pub type St<'a> = MutexGuard<'a, TeamState>;
+
+/// A call's params as their protocol type (strict: a missing or mistyped field is -32602).
+pub(crate) fn params<T: serde::de::DeserializeOwned>(p: &Value) -> RpcResult<T> { protocol::from_value(p).map_err(|e| RpcError::new(-32602, e)) }
 
 /// A thread's string field ("" when it has none).
 pub(crate) fn s<'a>(t: &'a Value, k: &str) -> &'a str { t.get(k).str_or_empty() }
@@ -260,7 +266,7 @@ impl Team {
         self.save(st);
         let b = self.board_of(st);
         st.last_busy = busy_of(&b);
-        (self.broadcast)(obj! { "op" => "team", "board" => b });
+        (self.broadcast)(protocol::push("team", &TeamPush { board: b }));
     }
 
     /// Pushes the board when an agent starts or stops working (a short wait folds the burst of a turn handing straight
@@ -277,7 +283,7 @@ impl Team {
             let busy = busy_of(&b);
             if busy == st.last_busy { return; }
             st.last_busy = busy;
-            (t.broadcast)(obj! { "op" => "team", "board" => b });
+            (t.broadcast)(protocol::push("team", &TeamPush { board: b }));
         }));
     }
 
@@ -294,44 +300,43 @@ impl Team {
 
     // ------------------------------------------------------------------ board
 
-    /// Everything a client draws the board from.
-    pub fn board(&self) -> Value { let st = self.lock(); self.board_of(&st) }
+    /// Everything a client draws the board from (`ready`'s `team`, `team/board`).
+    pub fn board(&self) -> Value { let st = self.lock(); protocol::to_value(&self.board_of(&st)) }
 
-    fn board_of(&self, st: &TeamState) -> Value {
+    fn board_of(&self, st: &TeamState) -> BoardSnapshot {
         let day = crate::localtime::day_start(rt::now_ms());
-        let members: Vec<Value> = self.order.iter().map(|id| {
+        let members: Vec<BoardMember> = self.order.iter().map(|id| {
             let h = &self.hubs[id];
-            obj! { "id" => id.as_str(), "label" => h.label.as_str(), "state" => h.agent_state(), "machine" => if h.remote { format!("remote:{}", id) } else { "local".into() },
-                "home" => h.home.as_str(), "working" => h.any_running() }
+            BoardMember { id: id.clone(), label: h.label.clone(), ready: h.agent_state() == "ready", remote: h.remote, home: h.home.clone(), working: h.any_running() }
         }).collect();
         let done_at = |t: &Value| t.get("doneAt").as_u64().filter(|_| t.get("doneAt").truthy());
-        let open: Vec<Value> = st.threads.values().filter(|t| done_at(t).is_none()).map(|t| self.view(t)).collect();
-        let done: Vec<Value> = st.threads.values().filter(|t| done_at(t).is_some_and(|d| d >= day)).map(|t| self.view(t)).collect();
+        let threads: Vec<BoardThread> = st.threads.values().filter(|t| done_at(t).is_none()).map(|t| self.view(t)).collect();
+        // done today: counted, and listed so a thread marked done by mistake can be reopened
+        let done: Vec<BoardThread> = st.threads.values().filter(|t| done_at(t).is_some_and(|d| d >= day)).map(|t| self.view(t)).collect();
         let now = self.now();
-        let done_today = done.len();
-        obj! {
-            "members" => members, "threads" => open,
-            // done today: counted, and listed so a thread marked done by mistake can be reopened
-            "done" => done, "doneToday" => done_today,
-            "schedules" => st.schedules.values().map(|s| self.schedule_view(st, s, now)).collect::<Vec<_>>(),
-            "autoLimit" => st.auto_limit, "standing" => st.standing.clone(), "updatedAt" => rt::now_ms(),
+        BoardSnapshot {
+            members, threads, done_today: done.len() as Count, done,
+            schedules: st.schedules.values().map(|s| self.schedule_view(st, s, now)).collect(),
+            auto_limit: st.auto_limit.max(0) as Count, standing: view::strings(&st.standing), updated_at: rt::now_ms(),
         }
     }
 
-    /// A thread as the board shows it: running (its holder's conversation is in a turn) and waiting (its holder stopped
-    /// while nobody drives it, and has not started again).
-    pub(crate) fn view(&self, t: &Value) -> Value {
+    /// A thread as the board shows it (view.rs): running (its holder's conversation is in a turn) and waiting (its
+    /// holder stopped while nobody drives it, and has not started again).
+    pub(crate) fn view(&self, t: &Value) -> BoardThread {
         let running = opt(t, "holder").and_then(|h| {
             let sid = t.at(&["sessions", &h]).as_str()?.to_string();
             self.hubs.get(&h)?.session_view(&sid)
         }).is_some_and(|v| v.running);
-        let mut v = t.clone();
-        v.set("running", running);
-        v.set("waiting", t.get("waiting").truthy() && !running && !t.get("handoff").truthy() && !t.get("approval").truthy());
-        v
+        let waiting = t.get("waiting").truthy() && !running && !t.get("handoff").truthy() && !t.get("approval").truthy();
+        view::thread(t, running, waiting)
     }
 
-    pub(crate) fn view_of(&self, st: &TeamState, tid: &str) -> Value { st.threads.get(tid).map(|t| self.view(t)).unwrap_or(Value::Null) }
+    /// A call's result: the thread as it is now.
+    pub(crate) fn thread_result(&self, st: &TeamState, tid: &str) -> RpcResult {
+        let Some(t) = st.threads.get(tid) else { return Err(RpcError::new(-32040, format!("no thread {}", tid))) };
+        Ok(protocol::to_value(&TeamThreadResult { thread: self.view(t) }))
+    }
 
     /// Marks a conversation list's sessions that belong to a thread (session._leash.thread).
     pub fn mark(&self, sessions: &mut Value) {
@@ -352,9 +357,8 @@ impl Team {
 
     // ------------------------------------------------------------------ lookups
 
-    pub(crate) fn thread_id(st: &TeamState, id: &Value) -> RpcResult<String> {
-        let id = id.to_js_string();
-        if st.threads.has(&id) { Ok(id) } else { Err(RpcError::new(-32040, format!("no thread {}", id))) }
+    pub(crate) fn thread_id(st: &TeamState, id: &str) -> RpcResult<String> {
+        if st.threads.has(id) { Ok(id.to_string()) } else { Err(RpcError::new(-32040, format!("no thread {}", id))) }
     }
 
     /// The hub of a running agent.

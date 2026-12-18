@@ -1,0 +1,130 @@
+{
+  "thread": {
+    "id": "a1b2c3",
+    "title": "Fix the save migration",
+    "createdAt": 1797290000000,
+    "updatedAt": 1797299000000,
+    "holder": "codex",
+    "usual": "claude",
+    "from": "claude",
+    "heldSince": 1797298000000,
+    "borrowedFrom": "claude",
+    "error": {
+      "text": "Codex: the agent exited",
+      "at": 1797298500000
+    },
+    "sessions": {
+      "claude": "s-claude-1",
+      "codex": "s-codex-2"
+    },
+    "participants": [
+      "claude",
+      "codex"
+    ],
+    "retired": [
+      {
+        "agent": "codex",
+        "sessionId": "s-codex-1",
+        "until": 1797297000000
+      }
+    ],
+    "step": "Reviewing the migration",
+    "entries": [
+      {
+        "id": "e1",
+        "at": 1797290000000,
+        "kind": "you",
+        "text": "Old saves crash on load",
+        "files": [
+          {
+            "name": "save.json",
+            "uri": "file:///Users/me/game/save.json",
+            "size": 2048
+          }
+        ],
+        "images": 1
+      },
+      {
+        "id": "e2",
+        "at": 1797291000000,
+        "kind": "agent",
+        "agent": "claude",
+        "text": "Fixed: empty saves get a default slot.",
+        "work": {
+          "ms": 240000,
+          "tools": 6
+        }
+      },
+      {
+        "id": "e3",
+        "at": 1797292000000,
+        "kind": "handoff",
+        "from": "claude",
+        "to": "codex",
+        "question": "Review it"
+      },
+      {
+        "id": "e4",
+        "at": 1797293000000,
+        "kind": "agent",
+        "agent": "claude",
+        "text": "Branch fix/save-migration, one commit.",
+        "note": true
+      },
+      {
+        "id": "e5",
+        "at": 1797294000000,
+        "kind": "handoff",
+        "from": "codex",
+        "to": "codex",
+        "question": "Start over",
+        "fresh": true,
+        "auto": true
+      },
+      {
+        "id": "e6",
+        "at": 1797295000000,
+        "kind": "event",
+        "agent": "codex",
+        "event": "stopped"
+      },
+      {
+        "id": "e7",
+        "at": 1797296000000,
+        "kind": "event",
+        "event": "declined",
+        "detail": "Antigravity"
+      },
+      {
+        "id": "e8",
+        "at": 1797298500000,
+        "kind": "event",
+        "agent": "codex",
+        "text": "the agent exited",
+        "error": true
+      }
+    ],
+    "auto": 2,
+    "approval": {
+      "from": "codex",
+      "to": "agy",
+      "note": "Reviewed; needs a UI pass.",
+      "question": "Check the load screen",
+      "fresh": false,
+      "reason": "offline",
+      "at": 1797298800000
+    },
+    "next": {
+      "kind": "handOver",
+      "to": "claude",
+      "at": 1797298900000
+    },
+    "schedule": {
+      "id": "sch1",
+      "at": 1797289200000,
+      "manual": false
+    },
+    "running": true,
+    "waiting": false
+  }
+}

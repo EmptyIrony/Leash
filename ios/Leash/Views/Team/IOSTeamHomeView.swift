@@ -240,6 +240,15 @@ struct IOSTeamHomeView: View {
                     .iosTeamCard()
                     .cardRow()
             }
+            if let msg = team.boardError {
+                Label(msg, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.danger)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .iosTeamCard()
+                    .cardRow()
+            }
             if !b.members.isEmpty && search.isEmpty {
                 pulseStrip(b)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))

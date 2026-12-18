@@ -3,6 +3,366 @@
 
 import Foundation
 
+/// Why a hand-over an agent asked for waits for the user.
+enum ApprovalReason: String, Codable, Hashable, Sendable {
+    /// autoLimit automatic hand-overs in a row (the thread's `auto`).
+    case limit
+    /// The agent it goes to is not running.
+    case offline
+    /// The agent it goes to is on another computer and the folder there is not known yet.
+    case folder
+}
+
+struct BoardApproval: Codable, Hashable, Sendable {
+    let from: String
+    let to: String
+    let note: String
+    let question: String
+    let fresh: Bool
+    let reason: ApprovalReason
+    let at: Double
+
+    init(from: String, to: String, note: String, question: String, fresh: Bool, reason: ApprovalReason, at: Double) {
+        self.from = from
+        self.to = to
+        self.note = note
+        self.question = question
+        self.fresh = fresh
+        self.reason = reason
+        self.at = at
+    }
+}
+
+enum BoardEntryKind: String, Codable, Hashable, Sendable {
+    /// The user said something (in the thread, or in a thread conversation itself: `agent` names whose).
+    case you
+    /// An agent's answer at the end of a turn, or its handoff note (`note`).
+    case agent
+    /// The thread moved to `to` (from `from`; `auto`: the agent passed it on itself; `fresh`: a new conversation).
+    case handoff
+    /// Something that happened: `event` names it, or `text` says it (`error`: it went wrong).
+    case event
+}
+
+/// What an `event` entry says happened, when it is one of these (otherwise its `text` says).
+enum BoardEvent: String, Codable, Hashable, Sendable {
+    /// The user marked it done.
+    case done
+    case reopened
+    /// The agent's turn was stopped.
+    case stopped
+    /// The user let a waiting hand-over go ahead.
+    case approved
+    /// The user kept it instead (`detail`: the agent it was not handed to, by name).
+    case declined
+    /// The agent marked it done (`detail`: its summary).
+    case finished
+}
+
+struct BoardWork: Codable, Hashable, Sendable {
+    /// How long the turn took.
+    let ms: Double
+    /// How many tools it ran.
+    let tools: Int
+
+    init(ms: Double, tools: Int) {
+        self.ms = ms
+        self.tools = tools
+    }
+}
+
+struct BoardFile: Codable, Hashable, Sendable {
+    let name: String
+    let uri: String
+    let size: Int?
+
+    init(name: String, uri: String, size: Int?) {
+        self.name = name
+        self.uri = uri
+        self.size = size
+    }
+}
+
+/// A line of a thread's timeline: `kind` says which of the optional fields it has.
+struct BoardEntry: Codable, Hashable, Sendable {
+    let id: String
+    let at: Double
+    let kind: BoardEntryKind
+    let agent: String?
+    let text: String?
+    let event: BoardEvent?
+    let detail: String?
+    /// event: true when it went wrong (absent otherwise).
+    let error: Bool?
+    /// agent: true for a handoff note (absent otherwise).
+    let note: Bool?
+    /// agent: what its turn took.
+    let work: BoardWork?
+    let from: String?
+    let to: String?
+    let question: String?
+    /// handoff: true into a new conversation (absent otherwise).
+    let fresh: Bool?
+    /// handoff: true when the agent passed it on itself (absent otherwise).
+    let auto: Bool?
+    /// you, handoff: files that went with it (their place on the receiving agent's computer).
+    let files: [BoardFile]?
+    /// you, handoff: how many pictures went with it.
+    let images: Int?
+
+    init(id: String, at: Double, kind: BoardEntryKind, agent: String?, text: String?, event: BoardEvent?, detail: String?, error: Bool?, note: Bool?, work: BoardWork?, from: String?, to: String?, question: String?, fresh: Bool?, auto: Bool?, files: [BoardFile]?, images: Int?) {
+        self.id = id
+        self.at = at
+        self.kind = kind
+        self.agent = agent
+        self.text = text
+        self.event = event
+        self.detail = detail
+        self.error = error
+        self.note = note
+        self.work = work
+        self.from = from
+        self.to = to
+        self.question = question
+        self.fresh = fresh
+        self.auto = auto
+        self.files = files
+        self.images = images
+    }
+}
+
+struct BoardHandoff: Codable, Hashable, Sendable {
+    let from: String
+    let to: String
+    /// What the user wants from the agent it goes to ("" for nothing in particular).
+    let question: String
+    let startedAt: Double
+    /// Into a new conversation of `to`'s even if it has one in the thread.
+    let fresh: Bool
+
+    init(from: String, to: String, question: String, startedAt: Double, fresh: Bool) {
+        self.from = from
+        self.to = to
+        self.question = question
+        self.startedAt = startedAt
+        self.fresh = fresh
+    }
+}
+
+struct BoardMember: Codable, Hashable, Sendable {
+    /// The agent id ("claude", "codex", "agy").
+    let id: String
+    let label: String
+    /// Its agent is running and answers.
+    let ready: Bool
+    /// It runs on another computer (a remote bridge).
+    let remote: Bool
+    /// Where it starts a thread given without a folder.
+    let home: String
+    /// One of its conversations is in a turn.
+    let working: Bool
+
+    init(id: String, label: String, ready: Bool, remote: Bool, home: String, working: Bool) {
+        self.id = id
+        self.label = label
+        self.ready = ready
+        self.remote = remote
+        self.home = home
+        self.working = working
+    }
+}
+
+enum BoardNextKind: String, Codable, Hashable, Sendable {
+    case handOver
+    case finish
+}
+
+struct BoardNext: Codable, Hashable, Sendable {
+    let kind: BoardNextKind
+    /// handOver: the agent it goes to.
+    let to: String?
+    let at: Double
+
+    init(kind: BoardNextKind, to: String?, at: Double) {
+        self.kind = kind
+        self.to = to
+        self.at = at
+    }
+}
+
+/// Something that went wrong, and when.
+struct BoardProblem: Codable, Hashable, Sendable {
+    let text: String
+    let at: Double
+
+    init(text: String, at: Double) {
+        self.text = text
+        self.at = at
+    }
+}
+
+struct BoardRetired: Codable, Hashable, Sendable {
+    let agent: String
+    let sessionId: String
+    let until: Double
+
+    init(agent: String, sessionId: String, until: Double) {
+        self.agent = agent
+        self.sessionId = sessionId
+        self.until = until
+    }
+}
+
+struct BoardRun: Codable, Hashable, Sendable {
+    /// The schedule's id.
+    let id: String
+    let at: Double
+    /// The user's Run Now, not the day's own run.
+    let manual: Bool
+
+    init(id: String, at: Double, manual: Bool) {
+        self.id = id
+        self.at = at
+        self.manual = manual
+    }
+}
+
+/// A schedule: it starts a thread on its own at a time of day (the bridge computer's clock).
+struct BoardSchedule: Codable, Hashable, Sendable {
+    let id: String
+    let agent: String
+    let title: String
+    let text: String
+    let cwd: String
+    /// "08:30"
+    let time: String
+    /// Weekday numbers (0 = Sunday), ascending; absent: every day.
+    let days: [Int]?
+    let enabled: Bool
+    /// When it runs next (absent: paused).
+    let next: Double?
+    let lastRunAt: Double?
+    let lastThreadId: String?
+    /// Why its last run could not start (it tries again a few minutes later).
+    let error: BoardProblem?
+    /// Its thread is being started right now.
+    let starting: Bool
+
+    init(id: String, agent: String, title: String, text: String, cwd: String, time: String, days: [Int]?, enabled: Bool, next: Double?, lastRunAt: Double?, lastThreadId: String?, error: BoardProblem?, starting: Bool) {
+        self.id = id
+        self.agent = agent
+        self.title = title
+        self.text = text
+        self.cwd = cwd
+        self.time = time
+        self.days = days
+        self.enabled = enabled
+        self.next = next
+        self.lastRunAt = lastRunAt
+        self.lastThreadId = lastThreadId
+        self.error = error
+        self.starting = starting
+    }
+}
+
+/// One piece of work that agents pass between them.
+struct BoardThread: Codable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let createdAt: Double
+    let updatedAt: Double
+    /// Who has it now (absent: nobody).
+    let holder: String?
+    /// The agent it started with.
+    let usual: String?
+    /// The agent it last came from.
+    let from: String?
+    let heldSince: Double
+    /// The user moved it off the agent it was with; handing it back there clears this.
+    let borrowedFrom: String?
+    /// A hand-over under way: the holder is writing its handoff note.
+    let handoff: BoardHandoff?
+    /// Why the last hand-over or message did not go through (the thread stayed where it was).
+    let error: BoardProblem?
+    /// Each participant's current conversation in it: agent id -> session id.
+    let sessions: [String: String]
+    /// Everyone who has worked on it, in order of joining.
+    let participants: [String]
+    /// Conversations a participant moved on from (a fresh start), oldest first.
+    let retired: [BoardRetired]
+    /// What the holder is doing with it, in its own words (its last answer's first line, or the user's question).
+    let step: String
+    let doneAt: Double?
+    /// Its timeline, oldest first (the last 200).
+    let entries: [BoardEntry]
+    /// Hand-overs the agents made on their own in a row since the user last stepped in.
+    let auto: Int
+    /// A hand-over an agent asked for that waits for the user.
+    let approval: BoardApproval?
+    /// What the holder asked for in the turn it is in (it happens when the turn ends).
+    let next: BoardNext?
+    /// The schedule run that started it.
+    let schedule: BoardRun?
+    /// Its holder's conversation is in a turn.
+    let running: Bool
+    /// Its holder stopped while nobody drives it (it moved on its own, or a schedule started it).
+    let waiting: Bool
+
+    init(id: String, title: String, createdAt: Double, updatedAt: Double, holder: String?, usual: String?, from: String?, heldSince: Double, borrowedFrom: String?, handoff: BoardHandoff?, error: BoardProblem?, sessions: [String: String], participants: [String], retired: [BoardRetired], step: String, doneAt: Double?, entries: [BoardEntry], auto: Int, approval: BoardApproval?, next: BoardNext?, schedule: BoardRun?, running: Bool, waiting: Bool) {
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.holder = holder
+        self.usual = usual
+        self.from = from
+        self.heldSince = heldSince
+        self.borrowedFrom = borrowedFrom
+        self.handoff = handoff
+        self.error = error
+        self.sessions = sessions
+        self.participants = participants
+        self.retired = retired
+        self.step = step
+        self.doneAt = doneAt
+        self.entries = entries
+        self.auto = auto
+        self.approval = approval
+        self.next = next
+        self.schedule = schedule
+        self.running = running
+        self.waiting = waiting
+    }
+}
+
+/// Everything an app draws the Team board from.
+struct BoardSnapshot: Codable, Hashable, Sendable {
+    /// The bridge's agents, in its order.
+    let members: [BoardMember]
+    /// Threads not done.
+    let threads: [BoardThread]
+    /// Threads done today, listed so one marked done by mistake can be reopened.
+    let done: [BoardThread]
+    let doneToday: Int
+    let schedules: [BoardSchedule]
+    /// Automatic hand-overs in a row before the next one waits for the user (0: every one does).
+    let autoLimit: Int
+    /// The user's standing instructions per agent id, sent as the user's words with its work in every thread.
+    let standing: [String: String]
+    let updatedAt: Double
+
+    init(members: [BoardMember], threads: [BoardThread], done: [BoardThread], doneToday: Int, schedules: [BoardSchedule], autoLimit: Int, standing: [String: String], updatedAt: Double) {
+        self.members = members
+        self.threads = threads
+        self.done = done
+        self.doneToday = doneToday
+        self.schedules = schedules
+        self.autoLimit = autoLimit
+        self.standing = standing
+        self.updatedAt = updatedAt
+    }
+}
+
 struct QuotaBucket: Codable, Hashable, Sendable {
     let id: String
     /// `5h`, `weekly`, `daily`, `monthly`, or whatever else the agent reports (`other` when it says nothing).
@@ -140,6 +500,210 @@ struct QuotaWindowTelemetry: Codable, Hashable, Sendable {
         self.observedSamples = observedSamples
         self.customCapUsd = customCapUsd
         self.firstTurnMs = firstTurnMs
+    }
+}
+
+/// `team/approve`: lets a waiting hand-over go ahead, to the agent it named or to `to`.
+struct TeamApproveParams: Codable, Hashable, Sendable {
+    let threadId: String
+    let to: String?
+    let cwd: String?
+
+    init(threadId: String, to: String?, cwd: String?) {
+        self.threadId = threadId
+        self.to = to
+        self.cwd = cwd
+    }
+}
+
+/// A file already uploaded to the holder's computer (the resource link `bridge/upload` gave back).
+struct TeamAttachment: Codable, Hashable, Sendable {
+    let uri: String
+    let name: String?
+    let mimeType: String?
+    let size: Int?
+
+    init(uri: String, name: String?, mimeType: String?, size: Int?) {
+        self.uri = uri
+        self.name = name
+        self.mimeType = mimeType
+        self.size = size
+    }
+}
+
+/// A picture that goes with something the user says in a thread or a hand-over.
+struct TeamImage: Codable, Hashable, Sendable {
+    /// image/jpeg when absent.
+    let mimeType: String?
+    /// base64
+    let data: String
+
+    init(mimeType: String?, data: String) {
+        self.mimeType = mimeType
+        self.data = data
+    }
+}
+
+/// `team/handOver`: gives a thread to `to`; its holder writes a handoff note first. `cwd`: the folder on `to`'s
+/// computer when it is another one and the bridge does not know it yet (the call fails with -32047, data.needsFolder).
+struct TeamHandOverParams: Codable, Hashable, Sendable {
+    let threadId: String
+    let to: String
+    let question: String?
+    let cwd: String?
+    /// A new conversation even if `to` has one in the thread (to its holder: start over with a clean context).
+    let fresh: Bool?
+    let images: [TeamImage]?
+    let attachments: [TeamAttachment]?
+
+    init(threadId: String, to: String, question: String?, cwd: String?, fresh: Bool?, images: [TeamImage]?, attachments: [TeamAttachment]?) {
+        self.threadId = threadId
+        self.to = to
+        self.question = question
+        self.cwd = cwd
+        self.fresh = fresh
+        self.images = images
+        self.attachments = attachments
+    }
+}
+
+/// The `team` push: the board changed.
+struct TeamPush: Codable, Hashable, Sendable {
+    let board: BoardSnapshot
+
+    init(board: BoardSnapshot) {
+        self.board = board
+    }
+}
+
+/// `team/rename`
+struct TeamRenameParams: Codable, Hashable, Sendable {
+    let threadId: String
+    let title: String
+
+    init(threadId: String, title: String) {
+        self.threadId = threadId
+        self.title = title
+    }
+}
+
+/// `team/unschedule`, `team/runSchedule`: a schedule's id.
+struct TeamScheduleIdParams: Codable, Hashable, Sendable {
+    let id: String
+
+    init(id: String) {
+        self.id = id
+    }
+}
+
+/// `team/schedule`: a new schedule (no `id`: `agent`, `text` and `time` required) or a change to one (what is present
+/// changes). `days`: weekday numbers, 0 = Sunday; all seven is every day.
+struct TeamScheduleParams: Codable, Hashable, Sendable {
+    let id: String?
+    let agent: String?
+    let text: String?
+    /// "08:30" (or "8:30")
+    let time: String?
+    let days: [Int]?
+    let cwd: String?
+    let title: String?
+    let enabled: Bool?
+
+    init(id: String?, agent: String?, text: String?, time: String?, days: [Int]?, cwd: String?, title: String?, enabled: Bool?) {
+        self.id = id
+        self.agent = agent
+        self.text = text
+        self.time = time
+        self.days = days
+        self.cwd = cwd
+        self.title = title
+        self.enabled = enabled
+    }
+}
+
+/// The `team/schedule` result.
+struct TeamScheduleResult: Codable, Hashable, Sendable {
+    let schedule: BoardSchedule
+
+    init(schedule: BoardSchedule) {
+        self.schedule = schedule
+    }
+}
+
+/// `team/send`: something the user says in a thread, to whoever holds it (text, pictures, files: at least one).
+struct TeamSendParams: Codable, Hashable, Sendable {
+    let threadId: String
+    let text: String?
+    let images: [TeamImage]?
+    let attachments: [TeamAttachment]?
+
+    init(threadId: String, text: String?, images: [TeamImage]?, attachments: [TeamAttachment]?) {
+        self.threadId = threadId
+        self.text = text
+        self.images = images
+        self.attachments = attachments
+    }
+}
+
+/// `team/settings`: what is present changes. `standing` names only the agents whose instructions change (empty text
+/// removes theirs).
+struct TeamSettingsParams: Codable, Hashable, Sendable {
+    /// 0...100
+    let autoLimit: Int?
+    let standing: [String: String]?
+
+    init(autoLimit: Int?, standing: [String: String]?) {
+        self.autoLimit = autoLimit
+        self.standing = standing
+    }
+}
+
+/// The `team/settings` result: the settings as they are now.
+struct TeamSettingsResult: Codable, Hashable, Sendable {
+    let autoLimit: Int
+    let standing: [String: String]
+
+    init(autoLimit: Int, standing: [String: String]) {
+        self.autoLimit = autoLimit
+        self.standing = standing
+    }
+}
+
+/// `team/start`: a new thread, a new conversation of `agent`'s in `cwd` (its home without one) started with `text`; or,
+/// with `sessionId`, a conversation the user already has (then `text` may be absent). Without `title` it is named
+/// after the conversation or the first line of `text`.
+struct TeamStartParams: Codable, Hashable, Sendable {
+    let agent: String
+    let text: String?
+    let title: String?
+    let cwd: String?
+    let sessionId: String?
+
+    init(agent: String, text: String?, title: String?, cwd: String?, sessionId: String?) {
+        self.agent = agent
+        self.text = text
+        self.title = title
+        self.cwd = cwd
+        self.sessionId = sessionId
+    }
+}
+
+/// `team/cancelHandOver`, `team/decline`, `team/done`, `team/reopen`.
+struct TeamThreadParams: Codable, Hashable, Sendable {
+    let threadId: String
+
+    init(threadId: String) {
+        self.threadId = threadId
+    }
+}
+
+/// The result of the team/* calls that change one thread (start, send, handOver, cancelHandOver, approve, decline,
+/// done, reopen, rename, runSchedule): the thread as it is now. The board follows as a `team` push.
+struct TeamThreadResult: Codable, Hashable, Sendable {
+    let thread: BoardThread
+
+    init(thread: BoardThread) {
+        self.thread = thread
     }
 }
 

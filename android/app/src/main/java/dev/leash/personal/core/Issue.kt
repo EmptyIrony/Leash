@@ -1,5 +1,7 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.ProtocolError
+
 /**
  * What went wrong when Leash itself found the problem, for the UI to word in the device language (core has no resources, so it
  * stays JVM-testable). The English message next to it is for logs and tests only. Text that comes from the bridge, the network
@@ -10,6 +12,8 @@ enum class Issue {
     EmptyResponse, UnsupportedImage, ImageTooLarge, FileTooLarge, UploadFailed, NoFileData, NoSessionId, NoAnswer,
     TailnetUnreadable, TailnetUnexpected, TailnetNoRoute, TailnetLogoutFailed, TailnetNotStarted, TailnetNotConnected,
     TailnetStatusFailed, TailnetNeedsKey, TailnetStopped,
+    /** The bridge sent one of its own messages in a shape this build cannot read (core/protocol's ProtocolError). */
+    ProtocolMismatch,
 }
 
 /** The [Issue] to show when [message] is Leash's own fallback (the system gave none), else null: its own text is shown. */
@@ -21,5 +25,6 @@ data class Problem(val message: String, val issue: Issue? = null, val detail: St
 fun Throwable.toProblem(): Problem = when (this) {
     is BridgeError -> Problem(message, issue, detail)
     is TunnelError -> Problem(message, issue)
+    is ProtocolError -> Problem(message ?: toString(), Issue.ProtocolMismatch)
     else -> Problem(message ?: toString())
 }

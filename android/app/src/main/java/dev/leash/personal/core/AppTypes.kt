@@ -1,5 +1,6 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.BoardSnapshot
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPool
 import dev.leash.personal.core.protocol.UsagePeriod
@@ -192,7 +193,10 @@ data class AppState(
     val agentFilter: String = "all",
     val expandedFolders: String? = null,
     val teamSupported: Boolean = false,
-    val teamBoard: JsonElement? = null,
+    /** The bridge's latest Team board (ready, {op: "team"}, team/board); null before one or when it could not be read. */
+    val teamBoard: BoardSnapshot? = null,
+    /** Why the last board could not be read (a bridge and app that do not match). */
+    val teamBoardError: Problem? = null,
     val teamTabs: Boolean = false,
     val showThreadSessions: Boolean = false,
     val teamSampleBoard: Boolean = false,

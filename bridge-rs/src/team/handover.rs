@@ -3,9 +3,10 @@
 //! every hand-over shares: who holds the thread, giving it to an agent, failing back, and which folder an agent works in.
 
 use super::util::*;
-use super::{s, Team, TeamState};
+use super::{params, s, Team, TeamState};
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
+use crate::protocol::{TeamHandOverParams, TeamThreadParams};
 use crate::rt;
 
 /// What an agent taking a thread gets.
@@ -17,10 +18,11 @@ impl Team {
     /// Gives a thread to agent "to". The one holding it writes a handoff note first; then "to" gets the note and your
     /// question. fresh: in a new conversation of its own even if it has one in the thread. Returns at once.
     pub fn hand_over(&self, p: &Value) -> RpcResult {
+        let p: TeamHandOverParams = params(p)?;
         let mut st = self.lock();
-        let tid = Self::thread_id(&st, p.get("threadId"))?;
-        let to = p.get("to").to_js_string();
-        let fresh = p.get("fresh").truthy();
+        let tid = Self::thread_id(&st, &p.thread_id)?;
+        let to = p.to.clone();
+        let fresh = p.fresh == Some(true);
         let t = st.threads.get(&tid).unwrap();
         if t.get("handoff").truthy() { return Err(RpcError::new(-32044, "a hand-over of this thread is already under way")); }
         if t.get("doneAt").truthy() { return Err(RpcError::new(-32045, "the thread is done; reopen it first")); }
@@ -28,14 +30,14 @@ impl Team {
         if holder.as_deref() == Some(to.as_str()) && !fresh { return Err(RpcError::new(-32046, format!("{} holds it already", self.label(&to)))); }
         if holder.as_deref() == Some(to.as_str()) && !t.at(&["sessions", &to]).truthy() { return Err(RpcError::new(-32048, format!("{} has no conversation in this thread yet", self.label(&to)))); }
         self.hub(&to)?;
-        let q = clip(p.get("question"), 2000);
-        let Some(dir) = self.place_for(&st.places, t, &to, p.get("cwd")) else { return Err(self.needs_folder(&to)) };
+        let q = clip_str(p.question.as_deref().unwrap_or(""), 2000);
+        let Some(dir) = self.place_for(&st.places, t, &to, p.cwd.as_deref()) else { return Err(self.needs_folder(&to)) };
         let t = st.threads.get_mut(&tid).unwrap();
         t.set("error", Value::Null);
         self.touched(t);
         // a hand-over its holder asked for in the turn it is in gives way to yours
         t.set("next", Value::Null);
-        let extra = extra_blocks(p.get("images"), p.get("attachments"));
+        let extra = extra_blocks(p.images.as_deref().unwrap_or(&[]), p.attachments.as_deref().unwrap_or(&[]));
         let from = self.move_to(t, &to, &q, fresh, false, &extra.seen);
         match from {
             Some(from) => {
@@ -53,24 +55,25 @@ impl Team {
                 self.give_later(&tid, &to, &dir, Give { note: None, from: None, question: q, fresh: false, auto: false, extra: extra.blocks });
             }
         }
-        Ok(obj! { "thread" => self.view_of(&st, &tid) })
+        self.thread_result(&st, &tid)
     }
 
     /// Stops a hand-over while the note is being written: the agent's turn is cancelled and it keeps the thread.
     pub fn cancel_hand_over(&self, p: &Value) -> RpcResult {
+        let p: TeamThreadParams = params(p)?;
         let mut st = self.lock();
-        let tid = Self::thread_id(&st, p.get("threadId"))?;
+        let tid = Self::thread_id(&st, &p.thread_id)?;
         let t = st.threads.get(&tid).unwrap();
-        if !t.get("handoff").truthy() { return Ok(obj! { "thread" => self.view_of(&st, &tid) }); }
+        if !t.get("handoff").truthy() { return self.thread_result(&st, &tid); }
         let from_sid = t.at(&["sessions", t.at(&["handoff", "from"]).str_or_empty()]).to_js_string();
         self.fail(&mut st, &tid, "You stopped the hand-over.", false);
         self.changed(&mut st, Some(&tid));
-        let view = self.view_of(&st, &tid);
+        let result = self.thread_result(&st, &tid);
         drop(st);
         // the note request comes out of the queue it waits in, or the turn writing the note stops
         let asked = self.asking.lock().unwrap().get(&from_sid).cloned();
         if let Some(a) = asked { a.abort("You stopped the hand-over."); }
-        Ok(obj! { "thread" => view })
+        result
     }
 
     pub(crate) fn needs_folder(&self, agent: &str) -> RpcError {
@@ -251,9 +254,9 @@ impl Team {
 
     /// Where "to" works on this thread: its folder in it, the one you name, the same folder on the same computer, or one
     /// learned from an earlier hand-over between these computers (None: ask).
-    pub(crate) fn place_for(&self, places: &[Value], t: &Value, to: &str, cwd: &Value) -> Option<String> {
+    pub(crate) fn place_for(&self, places: &[Value], t: &Value, to: &str, cwd: Option<&str>) -> Option<String> {
         if t.at(&["cwds", to]).truthy() { return Some(t.at(&["cwds", to]).to_js_string()); }
-        if cwd.truthy() { return Some(cwd.to_js_string()); }
+        if let Some(c) = cwd.filter(|c| !c.is_empty()) { return Some(c.to_string()); }
         let from = t.get("holder").as_str().or_else(|| t.get("participants").idx(0).as_str()).map(String::from);
         let dir = from.as_ref().and_then(|f| t.at(&["cwds", f]).as_str().filter(|d| !d.is_empty()).map(String::from));
         let Some(dir) = dir else { return self.hubs.get(to).map(|h| h.home.clone()) };
