@@ -414,6 +414,14 @@ async function prompt(m, p, r) {
         update(sid, { sessionUpdate: 'agent_message_chunk', messageId: 'big', content: { type: 'text', text: body } });
         update(sid, { sessionUpdate: 'tool_call', toolCallId: 'big1', title: 'Big output', kind: 'execute', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: body } }] });
       }
+      // "textreply <n>": a tool-free reply of n characters in two chunks
+      const tr = text.match(/textreply (\d+)/);
+      if (tr) {
+        const n = Number(tr[1]);
+        const body = 'abcdefghij'.repeat(Math.ceil(n / 10)).slice(0, n);
+        update(sid, { sessionUpdate: 'agent_message_chunk', messageId: 'tr', content: { type: 'text', text: body.slice(0, n >> 1) } });
+        update(sid, { sessionUpdate: 'agent_message_chunk', messageId: 'tr', content: { type: 'text', text: body.slice(n >> 1) } });
+      }
       // what reached the agent of each picture in the prompt
       const mockImages = p.prompt?.filter(b => b.type === 'image').map(b => crypto.createHash('sha256').update(b.data ?? '').digest('hex'));
       update(sid, { sessionUpdate: 'session_info_update', title: 'Chat: ' + text.slice(0, 20), _meta: { mockPrompt: text, ...(mockImages?.length ? { mockImages } : {}), ...(mockMcp ? { mockMcp } : {}), ...(mockExt ? { mockExt } : {}) } });

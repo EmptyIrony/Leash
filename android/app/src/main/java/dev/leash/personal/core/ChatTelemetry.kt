@@ -24,52 +24,19 @@ data class LiveTurnUsage(
     val hasTokens: Boolean get() = totalPromptTokens > 0 || outputTokens > 0
 }
 
-/**
- * Self-calibrating per-model/agent EMA estimator for UTF-8 bytes per output token.
- * Calibrates from exact ACP-reported outputTokens on pure text/thought turns.
- */
-class TelemetryCalibrator {
-    private val table = mutableMapOf<String, Double>()
-
-    fun bytesPerToken(model: String?, agent: String): Double {
-        modelKey(model)?.let { k -> table[k]?.let { return it } }
-        table["agent:${agent.lowercase()}"]?.let { return it }
-        return DEFAULT_BYTES_PER_TOKEN
-    }
-
-    fun calibrate(model: String?, agent: String, observedBytes: Int, exactOutputTokens: Int) {
-        if (observedBytes < 140 || exactOutputTokens < 30) return
-        val ratio = observedBytes.toDouble() / exactOutputTokens.toDouble()
-        if (ratio !in 1.8..7.0) return
-
-        modelKey(model)?.let { mKey ->
-            val cur = table[mKey] ?: bytesPerToken(null, agent)
-            table[mKey] = clamp(cur * (1.0 - EMA_WEIGHT) + ratio * EMA_WEIGHT)
-        }
-        val aKey = "agent:${agent.lowercase()}"
-        val curAgent = table[aKey] ?: DEFAULT_BYTES_PER_TOKEN
-        table[aKey] = clamp(curAgent * (1.0 - EMA_WEIGHT) + ratio * EMA_WEIGHT)
-    }
-
-    private fun modelKey(raw: String?): String? {
-        val trimmed = raw?.trim()?.lowercase() ?: return null
-        return if (trimmed.isEmpty()) null else "model:$trimmed"
-    }
-
-    private fun clamp(v: Double): Double = min(MAX_BPT, max(MIN_BPT, v))
-
-    companion object {
-        val shared = TelemetryCalibrator()
-        const val DEFAULT_BYTES_PER_TOKEN = 4.0
-        private const val MIN_BPT = 2.0
-        private const val MAX_BPT = 6.5
-        private const val EMA_WEIGHT = 0.35
-    }
-}
-
 /** Mutable, unobserved telemetry buffer for the active turn; read on a calm UI timer (~4Hz). */
 class LiveTurnTelemetry {
     data class Sample(val atMs: Long, val bytes: Int)
+
+    companion object {
+        const val DEFAULT_BYTES_PER_TOKEN = 4.0
+
+        /** Bridge-sent `bytesPerToken` (default when absent or unusable: it is a divisor). */
+        fun bytesPerToken(value: JsonElement?): Double {
+            val v = value.double ?: return DEFAULT_BYTES_PER_TOKEN
+            return if (v.isFinite() && v > 0.0) v else DEFAULT_BYTES_PER_TOKEN
+        }
+    }
 
     var totalOutputBytes: Int = 0
     var firstOutputAtMs: Long? = null
@@ -77,13 +44,17 @@ class LiveTurnTelemetry {
     val samples = mutableListOf<Sample>()
     var lastBurstTps: Double? = null
     var peakTps: Double? = null
-    var hadToolCall: Boolean = false
     val history = DoubleArray(6) { 0.0 }
     var lastHistorySampleAtMs: Long? = null
     var turnUsage: LiveTurnUsage? = null
     var lastSessionCostUsd: Double? = null
     var turnStartCostUsd: Double? = null
     var burstStartedAtMs: Long? = null
+    /**
+     * UTF-8 bytes per output token for the session's current model, learned by the bridge and sent with every
+     * `turn` op and on attach. Kept across turns (not reset).
+     */
+    var bytesPerToken: Double = DEFAULT_BYTES_PER_TOKEN
 
     fun resetForNewTurn() {
         totalOutputBytes = 0
@@ -92,7 +63,6 @@ class LiveTurnTelemetry {
         samples.clear()
         lastBurstTps = null
         peakTps = null
-        hadToolCall = false
         history.fill(0.0)
         lastHistorySampleAtMs = null
         turnUsage = null
@@ -140,29 +110,10 @@ private const val SLIDING_WINDOW_MS = 2200L
 private const val ACTIVE_STREAM_TIMEOUT_MS = 1600L
 
 val ChatStore.liveBytesPerToken: Double
-    get() = TelemetryCalibrator.shared.bytesPerToken(
-        modelOption?.current?.string ?: modelOption?.currentName,
-        agent,
-    )
+    get() = liveTelemetry.bytesPerToken
 
 fun ChatStore.resetLiveTelemetry() {
     liveTelemetry.resetForNewTurn()
-}
-
-fun ChatStore.recordLiveToolCall() {
-    liveTelemetry.hadToolCall = true
-}
-
-fun ChatStore.calibrateFromTurnStats(stats: TurnStats, calibrator: TelemetryCalibrator = TelemetryCalibrator.shared) {
-    if (liveTelemetry.hadToolCall) return
-    val exactOut = stats.outputTokens ?: return
-    if (exactOut < 30) return
-    calibrator.calibrate(
-        model = stats.model ?: modelOption?.current?.string ?: modelOption?.currentName,
-        agent = agent,
-        observedBytes = liveTelemetry.totalOutputBytes,
-        exactOutputTokens = exactOut,
-    )
 }
 
 fun ChatStore.recordLiveChunk(content: JsonElement?, nowMs: Long = Clock.now()) {
@@ -221,14 +172,6 @@ fun ChatStore.recordUsageUpdate(u: JsonElement) {
                 thoughtTokens = thought,
                 outputBytesAtUpdate = liveTelemetry.totalOutputBytes,
             )
-            if (!liveTelemetry.hadToolCall && liveTelemetry.totalOutputBytes >= 140 && out >= 30) {
-                TelemetryCalibrator.shared.calibrate(
-                    model = modelOption?.current?.string ?: modelOption?.currentName,
-                    agent = agent,
-                    observedBytes = liveTelemetry.totalOutputBytes,
-                    exactOutputTokens = out,
-                )
-            }
         }
     }
 }

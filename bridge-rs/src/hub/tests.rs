@@ -90,17 +90,52 @@ fn a_turn_with_a_permission_request() {
     let turns = p.ops("turn");
     assert!(turns.first().unwrap().get("running").truthy());
     assert_eq!(turns.last().unwrap().get("stopReason").as_str(), Some("end_turn"));
+    // phones get the learned bytes-per-token (default here: the turn ran a tool, so nothing was learned)
+    assert!(turns.iter().all(|m| m.get("bytesPerToken").as_f64() == Some(4.0)));
     // a second phone attaches and gets the whole log
     let q = Phone::new(2);
     let a = h.attach(Some(&q.client), &obj! { "sessionId" => sid.as_str() }).unwrap();
     assert!(a.get("reset").truthy());
     assert!(a.get("events").items().len() > 5);
+    assert_eq!(a.get("bytesPerToken").as_f64(), Some(4.0));
     assert_eq!(a.get("title").as_str().map(|t| t.starts_with("Chat: please")), Some(true));
     // catching up from where it is: nothing missed
     let a2 = h.attach(Some(&q.client), &obj! { "sessionId" => sid.as_str(), "epoch" => a.get("epoch").clone(), "sinceSeq" => a.get("lastSeq").clone() }).unwrap();
     assert!(!a2.get("reset").truthy());
     assert!(a2.get("events").items().is_empty());
     h.stop();
+}
+
+#[test]
+fn a_tool_free_turn_teaches_bytes_per_token_and_it_persists() {
+    let state_dir = std::env::temp_dir().join(format!("leash-bpt-{}", crate::crypto::random_hex(6))).to_string_lossy().into_owned();
+    let home = std::env::temp_dir().to_string_lossy().into_owned();
+    let opts = || HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()], agent_env: platform::process_env(), log: Arc::new(|_| {}),
+        home: home.clone(), locks: Locks::Off, idle_close_ms: 0, state_dir: Some(state_dir.clone()), ..Default::default()
+    };
+    let h = Hub::new(opts());
+    h.start_agent();
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => home.as_str() }).unwrap().get("sessionId").to_js_string();
+    // a turn with a tool call teaches nothing
+    h.handle_call(None, "session/prompt", text_prompt(&sid, "bigreply 250")).unwrap();
+    assert_eq!(p.wait_op("turn", |m| !m.get("running").truthy()).get("bytesPerToken").as_f64(), Some(4.0));
+    // 250 streamed bytes for 40 output tokens (50 with thoughts counted apart): 4.0 moves toward 6.25 (5.0)
+    h.handle_call(None, "session/prompt", text_prompt(&sid, "textreply 250")).unwrap();
+    let learned = p.ops("turn").last().unwrap().get("bytesPerToken").as_f64().unwrap();
+    assert!(learned > 4.0 && learned < 6.5, "learned {learned}");
+    assert_eq!(h.attach(None, &obj! { "sessionId" => sid.as_str() }).unwrap().get("bytesPerToken").as_f64(), Some(learned));
+    let file = format!("{}/bytes-per-token-agy.json", state_dir);
+    for _ in 0..200 { if platform::exists(&file) { break; } rt::sleep_ms(10); }
+    h.stop();
+    let agent_value = h.lock().bytes_per_token.get(None);
+    // a restarted hub starts from the saved table
+    let again = Hub::new(opts());
+    assert!((again.lock().bytes_per_token.get(None) - agent_value).abs() < 1e-9);
+    again.stop();
+    let _ = std::fs::remove_dir_all(&state_dir);
 }
 
 #[test]

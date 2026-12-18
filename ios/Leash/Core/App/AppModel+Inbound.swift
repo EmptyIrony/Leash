@@ -107,6 +107,7 @@ extension AppModel {
             let startedAt = m["startedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
             if isBusy { turnStarts[sid] = startedAt ?? turnStarts[sid] ?? Date() } else { turnStarts[sid] = nil }
             if let s = stores[sid] {
+                s.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(from: m["bytesPerToken"])
                 if let ms = m["startedAt"]?.double { s.turnStartedAt = Date(timeIntervalSince1970: ms / 1000) }
                 else if isRunning && !s.running { s.turnStartedAt = Date() }
                 if isRunning && !s.running { s.lastStopReason = nil }

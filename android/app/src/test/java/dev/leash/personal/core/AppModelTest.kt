@@ -287,9 +287,11 @@ class AppModelTest {
         r.link.on("session/list") { jsonObj("sessions" to listOf(session("a"))) }
         connect(r)
         val st = r.model.store("a")
-        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to true, "subagents" to 0, "startedAt" to 5000))
+        r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to true, "subagents" to 0, "startedAt" to 5000, "bytesPerToken" to 3.25))
         assertTrue("a" in r.state.running && st.running)
         assertEquals(5000L, st.turnStartedAtMs)
+        // the bridge's learned bytes-per-token survives the new turn's telemetry reset and drives the live estimate
+        assertEquals(3.25, st.liveBytesPerToken, 1e-9)
         assertTrue(r.state.sessions[0].running)
         // idle but a background subagent still works: the turn is not over for the list, the conversation takes input
         r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to false, "subagents" to 1))
@@ -297,6 +299,7 @@ class AppModelTest {
         assertFalse(st.running)
         r.link.emit(jsonObj("op" to "turn", "sessionId" to "a", "running" to false, "subagents" to 0, "stopReason" to "end_turn"))
         assertFalse("a" in r.state.running)
+        assertEquals(LiveTurnTelemetry.DEFAULT_BYTES_PER_TOKEN, st.liveBytesPerToken, 1e-9)
         assertEquals("end_turn", st.lastStopReason)
         assertEquals("end_turn", r.state.sessions[0].lastStopReason)
         assertEquals(1_000_000L, r.state.sessions[0].turnEndedAtMs)

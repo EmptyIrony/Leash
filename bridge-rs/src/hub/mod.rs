@@ -363,6 +363,31 @@ impl Core {
     }
 }
 
+fn bytes_per_token_path(state_dir: Option<&str>, id: &str) -> Option<String> {
+    state_dir.map(|d| platform::join(platform::Platform::current(), &[d, &format!("bytes-per-token-{}.json", id)]))
+}
+
+/// The learned bytes-per-token for the session's current model, rounded for the wire.
+pub(crate) fn session_bytes_per_token(st: &State, s: &Session) -> f64 {
+    crate::usage::bytes_per_token::wire(st.bytes_per_token.get(Some(&session_model_key(s))))
+}
+
+impl Core {
+    pub(crate) fn persist_bytes_per_token(&self, snapshot: Value) {
+        let Some(path) = bytes_per_token_path(self.state_dir.as_deref(), &self.id) else { return };
+        if let Some(dir) = std::path::Path::new(&path).parent() { let _ = std::fs::create_dir_all(dir); }
+        if let Err(e) = crate::config::write_private(&path, &snapshot.to_json()) {
+            self.log(format!("failed to persist bytes-per-token: {}", e));
+        }
+    }
+}
+
+/// The model a session's bytes-per-token is learned and looked up under: the model option's current value
+/// (Claude's "default" resolves to its described family), "unknown" when the agent has no model option.
+pub(crate) fn session_model_key(s: &Session) -> String {
+    crate::usage::resolve_session_model(&s.config_options, None)
+}
+
 fn load_interrupted_ids(state_dir: Option<&str>, id: &str) -> HashSet<String> {
     let Some(dir) = state_dir else { return HashSet::new() };
     let path = platform::join(platform::Platform::current(), &[dir, &format!("interrupted-{}.json", id)]);
@@ -393,6 +418,7 @@ impl Hub {
         let interrupted_on_restart = load_interrupted_ids(o.state_dir.as_deref(), &id);
         let hidden_sessions = load_hidden_ids(o.state_dir.as_deref(), &id);
         let checkpoints = undo::load_checkpoints(o.state_dir.as_deref(), &id);
+        let bytes_per_token = crate::usage::BytesPerToken::load(bytes_per_token_path(o.state_dir.as_deref(), &id).as_deref());
         let state_dir = o.state_dir.clone();
         let idle_close_ms = o.idle_close_ms;
         let lock_sweep_ms = o.lock_sweep_ms;
@@ -424,7 +450,7 @@ impl Hub {
                     synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
                     btw_forks: HashMap::new(), hidden_sessions, interrupted_on_restart,
-                    orchestrator: o.orchestrator, last_standalone_model: None, checkpoints, agent_update: None,
+                    orchestrator: o.orchestrator, last_standalone_model: None, checkpoints, agent_update: None, bytes_per_token,
                 }),
                 listeners: Mutex::new(Vec::new()),
                 timers: Mutex::new(Vec::new()),

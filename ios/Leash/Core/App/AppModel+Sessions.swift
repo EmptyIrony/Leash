@@ -211,6 +211,7 @@ extension AppModel {
                 }
             }
             if let ms = r["turnStartedAt"]?.double { s.turnStartedAt = Date(timeIntervalSince1970: ms / 1000) }
+            s.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(from: r["bytesPerToken"])
             // only a real change touches the shared set: the sidebar reads it and redraws on any write
             let busy = s.running || (r["subagents"]?.int ?? 0) > 0
             if busy != running.contains(s.sessionId) { if busy { running.insert(s.sessionId) } else { running.remove(s.sessionId) } }

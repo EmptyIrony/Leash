@@ -59,7 +59,10 @@ impl Hub {
             c.set("rawOutput", raw.get("rawOutput").clone());
             Some(c)
         } else { None };
-        if self.handle_synthetic_subagent(&mut st, &sid, synth_u.as_ref().unwrap_or(&u)) { return; }
+        if self.handle_synthetic_subagent(&mut st, &sid, synth_u.as_ref().unwrap_or(&u)) {
+            if let Some(s) = st.sessions.get_mut(&sid).filter(|s| s.running) { s.speed_clock.note_tool_call(); }
+            return;
+        }
         match u.get("sessionUpdate").as_str().unwrap_or("") {
             "subagent_update" => {
                 st.native_subagents = true;

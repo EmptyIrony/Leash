@@ -455,6 +455,7 @@ impl Hub {
             "events" => Value::Array(events.iter().map(Ev::to_value).collect()),
             "running" => s.running, "subagents" => subagents, "lastStopReason" => s.last_stop_reason.clone(),
             "turnStartedAt" => if busy(&st, s) && s.turn_start > 0 { Value::from(s.turn_start) } else { Value::Null },
+            "bytesPerToken" => super::session_bytes_per_token(&st, s),
             "configOptions" => s.config_options.clone(), "modes" => s.modes.clone(), "title" => s.title.clone(), "autoApprove" => s.auto_approve,
             "phoneUse" => self.phone.has(&sid),
             "extensions" => self.extensions.as_ref().map(|e| Value::from(e.names(&self.id, &sid))).unwrap_or(Value::Array(vec![])),

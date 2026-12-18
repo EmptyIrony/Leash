@@ -243,40 +243,20 @@ final class UsageReportTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(sess.cacheHitRate), 0.8, accuracy: 1e-6)
     }
 
-    func testTelemetryCalibratorConvergesAndIgnoresToolTurns() throws {
-        let cal = TelemetryCalibrator(defaults: nil)
-        XCTAssertEqual(cal.bytesPerToken(model: "gemini-3", agent: "agy"), 4.0, accuracy: 1e-6)
+    func testLiveEstimateUsesBridgeBytesPerToken() throws {
+        XCTAssertEqual(LiveTurnTelemetry.bytesPerToken(from: nil), 4.0, accuracy: 1e-9)
+        XCTAssertEqual(LiveTurnTelemetry.bytesPerToken(from: .number(0)), 4.0, accuracy: 1e-9)
+        XCTAssertEqual(LiveTurnTelemetry.bytesPerToken(from: .number(5.0)), 5.0, accuracy: 1e-9)
 
-        // Pure text turn: 500 UTF-8 bytes for 100 exact tokens -> 5.0 bytes/token
-        let store = ChatStore(sessionId: "s-cal")
-        store.agent = "agy"
+        let store = ChatStore(sessionId: "s-bpt")
+        store.liveTelemetry.bytesPerToken = 5.0
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        store.turnStartedAt = t0
+        // a new turn keeps the bridge-sent ratio
         store.running = true
-        store.recordLiveChunk(["type": "text", "text": .string(String(repeating: "a", count: 500))])
-        let stats = TurnStats([
-            "sessionUpdate": "leash_turn_stats",
-            "usage": ["outputTokens": 100, "thoughtTokens": 40],
-            "durationMs": 12000,
-            "generationMs": 2000,
-            "tokensPerSecond": 50.0,
-            "model": "gemini-3",
-        ])
-        XCTAssertEqual(stats.generationMs, 2000)
-        store.calibrateFromTurnStats(stats, calibrator: cal)
-        let afterPure = cal.bytesPerToken(model: "gemini-3", agent: "agy")
-        // EMA: 0.65 * 4.0 + 0.35 * 5.0 = 4.35
-        XCTAssertEqual(afterPure, 4.35, accuracy: 1e-6)
-
-        // Tool turn must NOT skew calibration even if observed text bytes << outputTokens
-        store.running = false
-        store.running = true
-        store.recordLiveToolCall()
-        store.recordLiveChunk(["type": "text", "text": .string(String(repeating: "b", count: 200))])
-        let toolStats = TurnStats([
-            "sessionUpdate": "leash_turn_stats",
-            "usage": ["outputTokens": 1500],
-            "model": "gemini-3",
-        ])
-        store.calibrateFromTurnStats(toolStats, calibrator: cal)
-        XCTAssertEqual(cal.bytesPerToken(model: "gemini-3", agent: "agy"), afterPure, accuracy: 1e-6)
+        XCTAssertEqual(store.liveBytesPerToken, 5.0, accuracy: 1e-9)
+        store.recordLiveChunk(["type": "text", "text": .string(String(repeating: "a", count: 500))], at: t0.addingTimeInterval(0.5))
+        let snap = store.liveTelemetrySnapshot(at: t0.addingTimeInterval(0.6))
+        XCTAssertEqual(snap.outputTokens, 100)
     }
 }

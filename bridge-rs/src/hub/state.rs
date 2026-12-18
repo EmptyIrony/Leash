@@ -293,6 +293,8 @@ pub struct State {
     pub last_standalone_model: Option<String>,
     /// Per-session pre-turn workspace file checkpoints (git tree SHAs), persisted under state_dir.
     pub checkpoints: HashMap<String, Vec<FileCheckpoint>>,
+    /// Learned UTF-8 bytes per output token by model, persisted under state_dir (see usage::bytes_per_token).
+    pub bytes_per_token: crate::usage::BytesPerToken,
     /// Live state of native harness self-update (`bridge/updateAgent`).
     pub agent_update: Option<AgentUpdateState>,
 }

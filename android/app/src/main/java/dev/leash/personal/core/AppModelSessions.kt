@@ -176,6 +176,7 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
             else if (wasRunning && prevEpoch != null && prevEpoch != st.epoch) st.lastStopReason = "agent_exited"
         }
         r["turnStartedAt"].long?.let { st.turnStartedAtMs = it }
+        st.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(r["bytesPerToken"])
         val busy = st.running || (r["subagents"].int ?: 0) > 0
         set { copy(running = if (busy) running + st.sessionId else running - st.sessionId) }
         st.setConfigOptions(r["configOptions"])

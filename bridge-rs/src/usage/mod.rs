@@ -4,6 +4,7 @@
 
 pub mod aggregate;
 pub mod budget;
+pub mod bytes_per_token;
 pub mod extract;
 pub mod jsonl;
 pub mod pricing;
@@ -14,6 +15,7 @@ mod tests;
 
 pub use aggregate::Period;
 pub use budget::{AgentQuotaInput, QuotaBudgetState};
+pub use bytes_per_token::BytesPerToken;
 pub use extract::{
     compute_session_cost_delta, extract_btw_helper_usage, extract_prompt_usage, merge_model_entries,
     resolve_session_model, usage_update_cost_usd, ModelUsageEntry, TokenBreakdown,

@@ -175,7 +175,6 @@ internal fun ChatStore.applyUpdate(u: JsonElement, live: Boolean = false, seq: I
         }
         "tool_call" -> {
             val id = u["toolCallId"].string ?: return false
-            if (live) recordLiveToolCall()
             toolIndex[id]?.let { it.apply(u); return true }
             val t = ToolItem(id)
             t.apply(u)
@@ -225,9 +224,7 @@ internal fun ChatStore.applyUpdate(u: JsonElement, live: Boolean = false, seq: I
         }
         "leash_turn_stats" -> {
             resetTurnPlans()
-            val stats = TurnStats(u)
-            if (live) calibrateFromTurnStats(stats)
-            entries += ChatEntry.Stats(stats)
+            entries += ChatEntry.Stats(TurnStats(u))
             true
         }
         "leash_auto_approved" -> {

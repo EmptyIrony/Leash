@@ -29,64 +29,6 @@ struct LiveTurnUsage: Equatable {
     var hasTokens: Bool { totalPromptTokens > 0 || outputTokens > 0 }
 }
 
-/// Self-calibrating per-model/agent EMA estimator for `UTF-8 bytes per output token`.
-/// Calibrates automatically from exact ACP-reported `outputTokens` on pure text/thought turns so live
-/// streaming `tok/s` adapts to each model's tokenizer and the user's code/CJK mix without touching any harness.
-@MainActor
-final class TelemetryCalibrator {
-    static let shared = TelemetryCalibrator()
-
-    static let defaultBytesPerToken: Double = 4.0
-    private static let minBpt: Double = 2.0
-    private static let maxBpt: Double = 6.5
-    private static let emaWeight: Double = 0.35
-    private static let storageKey = "leash.telemetry.bpt.v1"
-
-    private let defaults: UserDefaults?
-    private var table: [String: Double]
-
-    init(defaults: UserDefaults? = .standard) {
-        self.defaults = defaults
-        if let saved = defaults?.dictionary(forKey: Self.storageKey) as? [String: Double] {
-            self.table = saved
-        } else {
-            self.table = [:]
-        }
-    }
-
-    func bytesPerToken(model: String?, agent: String) -> Double {
-        if let key = Self.modelKey(model), let v = table[key] { return v }
-        let aKey = "agent:\(agent.lowercased())"
-        if let v = table[aKey] { return v }
-        return Self.defaultBytesPerToken
-    }
-
-    func calibrate(model: String?, agent: String, observedBytes: Int, exactOutputTokens: Int) {
-        guard observedBytes >= 140, exactOutputTokens >= 30 else { return }
-        let ratio = Double(observedBytes) / Double(exactOutputTokens)
-        guard (1.8...7.0).contains(ratio) else { return }
-
-        if let mKey = Self.modelKey(model) {
-            let cur = table[mKey] ?? bytesPerToken(model: nil, agent: agent)
-            table[mKey] = Self.clamp(cur * (1 - Self.emaWeight) + ratio * Self.emaWeight)
-        }
-        let aKey = "agent:\(agent.lowercased())"
-        let curAgent = table[aKey] ?? Self.defaultBytesPerToken
-        table[aKey] = Self.clamp(curAgent * (1 - Self.emaWeight) + ratio * Self.emaWeight)
-        defaults?.set(table, forKey: Self.storageKey)
-    }
-
-    private static func modelKey(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return trimmed.isEmpty ? nil : "model:\(trimmed)"
-    }
-
-    private static func clamp(_ v: Double) -> Double {
-        min(maxBpt, max(minBpt, v))
-    }
-}
-
 /// Mutable, unobserved telemetry buffer for the active turn; read on a calm UI timer (`0.25s`) so high-frequency
 /// streaming bursts never invalidate SwiftUI views per chunk.
 final class LiveTurnTelemetry {
@@ -101,8 +43,6 @@ final class LiveTurnTelemetry {
     var samples: [Sample] = []
     var lastBurstTps: Double?
     var peakTps: Double?
-    /// True once any tool call occurs in the running turn (used to keep pure-text EMA calibration unskewed).
-    var hadToolCall: Bool = false
     /// Last 6 normalized speed samples (raw tok/s) for the mini rhythm sparkline.
     var history: [Double] = Array(repeating: 0, count: 6)
     var lastHistorySampleAt: Date?
@@ -114,6 +54,17 @@ final class LiveTurnTelemetry {
     var turnStartCostUsd: Double?
     /// Timestamp when the most recent live chunk burst began (used to stabilize window denominator on burst start).
     var burstStartedAt: Date?
+    /// UTF-8 bytes per output token for the session's current model, learned by the bridge and sent with every
+    /// `turn` op and on attach. Kept across turns (not reset).
+    var bytesPerToken: Double = LiveTurnTelemetry.defaultBytesPerToken
+
+    static let defaultBytesPerToken: Double = 4.0
+
+    /// Bridge-sent `bytesPerToken` (default when absent or unusable: it is a divisor).
+    static func bytesPerToken(from value: JSON?) -> Double {
+        guard let v = value?.double, v.isFinite, v > 0 else { return defaultBytesPerToken }
+        return v
+    }
 
     func resetForNewTurn() {
         totalOutputBytes = 0
@@ -122,7 +73,6 @@ final class LiveTurnTelemetry {
         samples.removeAll(keepingCapacity: true)
         lastBurstTps = nil
         peakTps = nil
-        hadToolCall = false
         history = Array(repeating: 0, count: 6)
         lastHistorySampleAt = nil
         turnUsage = nil
@@ -176,31 +126,10 @@ extension ChatStore {
     private static let slidingWindowSeconds: TimeInterval = 2.2
     private static let activeStreamTimeoutSeconds: TimeInterval = 1.6
 
-    var liveBytesPerToken: Double {
-        TelemetryCalibrator.shared.bytesPerToken(
-            model: modelOption?.current.string ?? modelOption?.currentName,
-            agent: agent
-        )
-    }
+    var liveBytesPerToken: Double { liveTelemetry.bytesPerToken }
 
     func resetLiveTelemetry() {
         liveTelemetry.resetForNewTurn()
-    }
-
-    func recordLiveToolCall() {
-        liveTelemetry.hadToolCall = true
-    }
-
-    /// Calibrate the live byte-to-token estimator against exact ACP-reported output tokens at turn end.
-    func calibrateFromTurnStats(_ stats: TurnStats, calibrator: TelemetryCalibrator? = nil) {
-        guard !liveTelemetry.hadToolCall else { return }
-        guard let exactOut = stats.outputTokens, exactOut >= 30 else { return }
-        (calibrator ?? .shared).calibrate(
-            model: stats.model ?? modelOption?.current.string ?? modelOption?.currentName,
-            agent: agent,
-            observedBytes: liveTelemetry.totalOutputBytes,
-            exactOutputTokens: exactOut
-        )
     }
 
     /// Track streamed text/thought bytes in a sliding window for instantaneous tok/s estimation.
@@ -261,14 +190,6 @@ extension ChatStore {
                 cur.thoughtTokens = thought
                 cur.outputBytesAtUpdate = liveTelemetry.totalOutputBytes
                 liveTelemetry.turnUsage = cur
-                if !liveTelemetry.hadToolCall && liveTelemetry.totalOutputBytes >= 140 && out >= 30 {
-                    TelemetryCalibrator.shared.calibrate(
-                        model: modelOption?.current.string ?? modelOption?.currentName,
-                        agent: agent,
-                        observedBytes: liveTelemetry.totalOutputBytes,
-                        exactOutputTokens: out
-                    )
-                }
             }
         }
     }

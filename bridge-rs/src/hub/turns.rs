@@ -41,6 +41,8 @@ impl Hub {
             "startedAt" => if busy && s.turn_start > 0 { Value::from(s.turn_start) } else { Value::Null },
             // the bridge's clock, as session/list's turnEndedAt and the read marks (bridge/read) are
             "turnEndedAt" => if busy { Value::Null } else { s.turn_ended_at.into() },
+            // for the phones' live tok/s estimate from streamed bytes (the model may change between turns)
+            "bytesPerToken" => super::session_bytes_per_token(&**st, s),
         };
         if let Some(m) = extra.as_object() { msg.obj_mut().extend(m); }
         let v = s.view();
@@ -451,7 +453,7 @@ impl Hub {
 
     fn record_turn_stats(&self, st: &mut Locked<'_>, sid: &str, usage: Value) {
         let end = rt::now_ms();
-        let (duration_ms, generation_ms, ttft_ms, tps, model_name, effort_name, stop_reason, cwd, models, reported_cost_usd, next_session_cost) = {
+        let (duration_ms, generation_ms, ttft_ms, tps, model_name, effort_name, stop_reason, cwd, models, reported_cost_usd, next_session_cost, learned, exact_out) = {
             let Some(s) = st.sessions.get_mut(sid) else { return };
             let models = std::mem::take(&mut s.accum_models);
             // Use probe-verified billable output tokens so `thoughtTokens` nested inside `outputTokens`
@@ -461,6 +463,9 @@ impl Hub {
                 exact_out = models.iter().map(|m| m.tokens.billable_output_tokens()).sum();
             }
             let speed = s.speed_clock.finish(end, exact_out);
+            // Learn bytes-per-token only from turns whose output is all streamed text/thought: a tool call's
+            // arguments are output tokens the phones never see as bytes.
+            let learned = (!s.speed_clock.had_tool_call()).then(|| (super::session_model_key(s), s.speed_clock.streamed_bytes()));
             let generation_ms = speed.map(|(ms, _)| ms);
             let tps = speed.map(|(_, r)| Value::from(r)).unwrap_or(Value::Null);
             let find = |cat: &str| s.config_options.items().iter().find(|o| o.get("category").as_str() == Some(cat) || o.get("id").as_str() == Some(cat)).cloned();
@@ -473,8 +478,15 @@ impl Hub {
             let ttft_ms = if s.turn_first_output > 0 && s.turn_start > 0 { Value::from(s.turn_first_output as f64 - s.turn_start as f64) } else { Value::Null };
             let (reported_cost_usd, next_session_cost) = crate::usage::compute_session_cost_delta(s.last_session_cost_usd, s.turn_cost_latest.take());
             s.last_session_cost_usd = next_session_cost;
-            (duration_ms, generation_ms, ttft_ms, tps, name(find("model")), name(find("thought_level")), s.last_stop_reason.clone(), s.cwd.clone(), models, reported_cost_usd, next_session_cost)
+            (duration_ms, generation_ms, ttft_ms, tps, name(find("model")), name(find("thought_level")), s.last_stop_reason.clone(), s.cwd.clone(), models, reported_cost_usd, next_session_cost, learned, exact_out)
         };
+        if let Some((model, bytes)) = learned {
+            if st.bytes_per_token.calibrate(Some(&model), bytes, exact_out) {
+                let snapshot = st.bytes_per_token.to_value();
+                let h = self.clone();
+                rt::spawn("save-bytes-per-token", move || h.persist_bytes_per_token(snapshot));
+            }
+        }
         let mut recorded_cost: Option<f64> = None;
         if let Some(store) = &self.usage {
             if !models.is_empty() {

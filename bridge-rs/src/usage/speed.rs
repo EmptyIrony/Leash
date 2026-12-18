@@ -16,7 +16,7 @@ use std::collections::HashSet;
 
 const BURST_GAP_MS: u64 = 2_000;
 const MIN_GEN_MS: u64 = 250;
-const DEFAULT_BYTES_PER_TOKEN: f64 = 4.0;
+use super::bytes_per_token::DEFAULT_BYTES_PER_TOKEN;
 
 #[derive(Clone, Debug, Default)]
 pub struct TurnSpeedClock {
@@ -27,6 +27,8 @@ pub struct TurnSpeedClock {
     burst_start_ms: u64,
     burst_last_ms: u64,
     streamed_bytes: u64,
+    /// A tool ran this turn, so streamed bytes don't describe all output tokens (no bytes-per-token learning).
+    had_tool_call: bool,
     active_tools: HashSet<String>,
     pending_requests: HashSet<String>,
     pause_start_ms: Option<u64>,
@@ -43,6 +45,7 @@ impl TurnSpeedClock {
         self.burst_start_ms = 0;
         self.burst_last_ms = 0;
         self.streamed_bytes = 0;
+        self.had_tool_call = false;
         self.active_tools.clear();
         self.pending_requests.clear();
         self.pause_start_ms = None;
@@ -83,6 +86,7 @@ impl TurnSpeedClock {
     /// Record a `tool_call` notification. Closes the current output burst and begins excluding
     /// local tool execution time unless the tool arrived already terminal.
     pub fn on_tool_call(&mut self, now_ms: u64, tool_id: &str, status: &str) {
+        self.had_tool_call = true;
         if self.first_output_ms == 0 {
             self.first_output_ms = now_ms;
             self.first_output_was_stream = false;
@@ -99,6 +103,14 @@ impl TurnSpeedClock {
             }
         }
     }
+
+    /// A tool call the hub consumed itself (a synthetic subagent launch): no timing, but the turn had a tool.
+    pub fn note_tool_call(&mut self) { self.had_tool_call = true; }
+
+    /// UTF-8 bytes of streamed text/thought this turn.
+    pub fn streamed_bytes(&self) -> u64 { self.streamed_bytes }
+
+    pub fn had_tool_call(&self) -> bool { self.had_tool_call }
 
     /// Record a `tool_call_update` notification.
     pub fn on_tool_update(&mut self, now_ms: u64, tool_id: &str, status: &str) {

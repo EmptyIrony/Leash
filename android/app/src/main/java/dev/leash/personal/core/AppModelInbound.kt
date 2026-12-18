@@ -203,6 +203,7 @@ private fun AppModel.handleTurn(m: JsonElement) {
     if (isBusy) turnStarts[sid] = startedAt ?: turnStarts[sid] ?: Clock.now() else turnStarts.remove(sid)
     hooks.turnChanged(sid, isBusy, stopReason, startedAt)
     stores[sid]?.let { st ->
+        st.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(m["bytesPerToken"])
         if (startedAt != null) st.turnStartedAtMs = startedAt
         else if (isRunning && !st.running) st.turnStartedAtMs = Clock.now()
         if (isRunning && !st.running) st.lastStopReason = null
