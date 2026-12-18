@@ -361,7 +361,7 @@ struct IOSSecondOpinionSheet: View {
                 guard !Task.isCancelled else { model.detach(reviewStore); return }
                 if !reviewStore.attached { await model.attach(reviewStore) }
                 guard !Task.isCancelled else { model.detach(reviewStore); return }
-                model.send(reviewStore, text: prompt, images: [], sound: nil)
+                model.send(reviewStore, text: prompt, images: [])
                 Haptics.impact(.medium)
                 launching = false; dismiss(); onOpenSession(newId)
             } catch {

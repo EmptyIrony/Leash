@@ -5,35 +5,15 @@ import XCTest
 @MainActor
 final class LeashKineticCraftTests: XCTestCase {
     override func tearDown() {
-        UserDefaults.standard.removeObject(forKey: LeashSoundEngine.enabledDefaultsKey)
         UserDefaults.standard.removeObject(forKey: MacIgnitionOverlay.enabledDefaultsKey)
         UserDefaults.standard.removeObject(forKey: MacAmbientPillController.enabledDefaultsKey)
         UserDefaults.standard.removeObject(forKey: MacAmbientPillController.alwaysShowDefaultsKey)
         super.tearDown()
     }
 
-    func testAllSixUnifiedSFXAssetsAreBundled() {
-        let engine = LeashSoundEngine.shared
-        for sound in LeashSound.allCases {
-            let url = engine.resolveURL(for: sound)
-            XCTAssertNotNil(url, "Expected bundled audio asset for \(sound.rawValue)")
-            if let url {
-                XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "Audio file missing at \(url.path)")
-            }
-        }
-    }
-
-    func testSoundEngineAndIgnitionDefaultToEnabled() {
-        UserDefaults.standard.removeObject(forKey: LeashSoundEngine.enabledDefaultsKey)
+    func testIgnitionDefaultsToEnabled() {
         UserDefaults.standard.removeObject(forKey: MacIgnitionOverlay.enabledDefaultsKey)
-
-        XCTAssertTrue(LeashSoundEngine.shared.isEnabled)
         XCTAssertTrue(MacIgnitionOverlay.isEnabled)
-
-        LeashSoundEngine.shared.isEnabled = false
-        XCTAssertFalse(LeashSoundEngine.shared.isEnabled)
-        LeashSoundEngine.shared.isEnabled = true
-        XCTAssertTrue(LeashSoundEngine.shared.isEnabled)
     }
 
     func testSecondOpinionExtractsLatestExchangeAndBuildsFocusedPrompt() {

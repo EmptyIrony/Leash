@@ -272,7 +272,7 @@ enum MacSecondOpinion {
             } else {
                 navigation.openSplitView(sessionId: newId)
             }
-            model.send(reviewStore, text: prompt, images: [], sound: nil)
+            model.send(reviewStore, text: prompt, images: [])
             MacToastCenter.shared.show(
                 String(localized: "Review started with \(targetLabel) in Split View"),
                 systemImage: "arrow.triangle.branch",

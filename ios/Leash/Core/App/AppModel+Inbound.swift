@@ -98,15 +98,8 @@ extension AppModel {
             let wasBusy = running.contains(sid)
             let began = turnStarts[sid] ?? stores[sid]?.turnStartedAt
             if isBusy { running.insert(sid) } else { running.remove(sid) }
-            if wasBusy && !isBusy {
-                let stop = m["stopReason"]?.string
-                let elapsed = began.map { Date().timeIntervalSince($0) } ?? 0
-                if (sceneActive || alertsHere) && elapsed >= 1.2 && stop != "cancelled" && stop != "error" {
-                    LeashSoundEngine.shared.play(.complete)
-                }
-                if !sceneActive {
-                    turnEndedOffScreen(sid, agent: m["agentId"]?.string, stopReason: stop, began: began)
-                }
+            if wasBusy && !isBusy && !sceneActive {
+                turnEndedOffScreen(sid, agent: m["agentId"]?.string, stopReason: m["stopReason"]?.string, began: began)
             }
             syncKeepRunning()
             let startedAt = m["startedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
@@ -232,7 +225,6 @@ extension AppModel {
         if notify {
             lastAttention = req
             if req.sessionId != visibleSessionId { Haptics.warning() }
-            if sceneActive || alertsHere { LeashSoundEngine.shared.play(.attention) }
             // off screen Leash alerts itself (and Bark stays quiet), on the one device that should: alertsHere
             let alerted = !sceneActive && alertsHere && notifier.request(req, label: agentLabel(req.agentId), conversation: conversationTitle(req.sessionId))
             if alerted { noticed(key: key) }

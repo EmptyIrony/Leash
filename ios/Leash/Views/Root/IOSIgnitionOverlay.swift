@@ -2,7 +2,7 @@
 import SwiftUI
 
 /// 0.95s Apple / Teenage-Engineering-grade cold-boot Orbit ignition ritual for iPhone.
-/// - Stage 1 (0.00–0.28s): Orbit veil, 36-tick GPU Canvas dial, sweeping accent arc, emblem, ignition SFX.
+/// - Stage 1 (0.00–0.28s): Orbit veil, 36-tick GPU Canvas dial, sweeping accent arc, emblem.
 /// - Stage 2 (0.20–0.65s): Sequential 85ms jelly ignition of up to 3 agent nodes with ascending Taptic pulses.
 /// - Stage 3 (0.65–0.95s): Scale 1.0 -> 1.045 & opacity dissolve, calling `onFinish()`.
 struct IOSIgnitionOverlay: View {
@@ -18,7 +18,6 @@ struct IOSIgnitionOverlay: View {
     }
 
     let agents: [AgentInfo]
-    var replayMode: Bool = false
     var freezeAtPeak: Bool = false
     let onFinish: () -> Void
 
@@ -241,7 +240,6 @@ struct IOSIgnitionOverlay: View {
             emblemScale = 1.0; emblemOpacity = 1.0; statusVisible = true; ignitedCount = frozenNodes.count
             return
         }
-        LeashSoundEngine.shared.play(.ignition, force: replayMode)
 
         if reduceMotion {
             ringScale = 1.0; ringTrim = 1.0; ringOpacity = 1.0; glowOpacity = 0.85

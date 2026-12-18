@@ -303,7 +303,7 @@ struct IOSParallelRaceSheet: View {
                 if let idx = lanes.firstIndex(where: { $0.id == agentId }) {
                     lanes[idx].sessionId = sid; lanes[idx].status = .running; lanes[idx].startedAt = Date()
                 }
-                model.send(store, text: promptText, images: [], sound: nil)
+                model.send(store, text: promptText, images: [])
             } catch {
                 guard !Task.isCancelled else { return }
                 markLaneFailed(agentId, message: error.localizedDescription)
@@ -320,7 +320,7 @@ struct IOSParallelRaceSheet: View {
                 lanes[idx].finishRank = nextRank; if nextRank == 1 { wonFirst = true }; nextRank += 1
             }
         }
-        if wonFirst { LeashSoundEngine.shared.play(.complete); Haptics.success() }
+        if wonFirst { Haptics.success() }
     }
 
     private func markLaneFailed(_ id: String, message: String) {

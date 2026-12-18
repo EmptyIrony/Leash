@@ -12,7 +12,6 @@ struct SettingsView: View {
     @State private var scanning = false
     @State private var pasteError: String?
     @AppStorage("haptics") private var haptics = true
-    @AppStorage(LeashSoundEngine.enabledDefaultsKey) private var soundEffects = true
     @AppStorage(IOSIgnitionOverlay.enabledDefaultsKey) private var ignitionAnimation = true
     @AppStorage("showThreadSessionsInChats") private var showThreadSessions = false
 
@@ -77,14 +76,7 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Haptics", isOn: $haptics)
-                    Toggle("Sound Effects", isOn: $soundEffects)
                     Toggle("Launch Ignition Animation", isOn: $ignitionAnimation)
-                    Button {
-                        Haptics.success()
-                        LeashSoundEngine.shared.play(.complete, force: true)
-                    } label: {
-                        Label("Preview Orbit Chime", systemImage: "speaker.wave.2")
-                    }
                     if let onReplayIgnition {
                         Button {
                             Haptics.selection()
@@ -94,7 +86,7 @@ struct SettingsView: View {
                         }
                     }
                 } header: { Text("Feel & Ritual") } footer: {
-                    Text("Tactile haptics, milestone chimes (approvals & completed turns), and cold-boot avionics ignition. Respects system mute and Reduce Motion.")
+                    Text("Tactile haptics and cold-boot avionics ignition. Respects Reduce Motion.")
                 }
 
                 Section {

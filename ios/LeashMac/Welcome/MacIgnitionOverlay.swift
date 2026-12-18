@@ -298,7 +298,6 @@ struct MacIgnitionOverlay: View {
             ignitedCount = frozenNodes.count
             return
         }
-        LeashSoundEngine.shared.play(.ignition)
         installKeyMonitor()
 
         if reduceMotion {

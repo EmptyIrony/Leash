@@ -15,7 +15,6 @@ struct RootView: View {
     @State private var showParallelRace = false
     @State private var gateDismissed = false
     @State private var showIgnition = false
-    @State private var ignitionReplay = false
     @State private var ignitionHasRun = false
     @State private var pendingReplayIgnition = false
     @State private var bootGateWasShown = false
@@ -60,12 +59,8 @@ struct RootView: View {
                 .zIndex(30)
 
             if showIgnition {
-                IOSIgnitionOverlay(
-                    agents: model.agents,
-                    replayMode: ignitionReplay
-                ) {
+                IOSIgnitionOverlay(agents: model.agents) {
                     showIgnition = false
-                    ignitionReplay = false
                 }
                 .zIndex(50)
             }
@@ -75,7 +70,6 @@ struct RootView: View {
         .sheet(isPresented: $showSettings, onDismiss: {
             if pendingReplayIgnition {
                 pendingReplayIgnition = false
-                ignitionReplay = true
                 showIgnition = true
             }
         }) {
@@ -105,7 +99,6 @@ struct RootView: View {
             .sheetDetents([.large])
         }
         .onAppear {
-            LeashSoundEngine.shared.warmUp()
             if !model.isConfigured {
                 gateDismissed = true
                 showSettings = true
@@ -234,7 +227,6 @@ struct RootView: View {
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         ignitionHasRun = true
         guard IOSIgnitionOverlay.isEnabled else { return }
-        ignitionReplay = false
         showIgnition = true
     }
 

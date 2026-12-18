@@ -5,7 +5,7 @@ extension AppModel {
     /// Mid-turn plain messages wait in the queue for the turn's end; `steer` injects the message (plus anything
     /// queued) right after the current step finishes without stopping running tools.
     /// `attachments`: resource_link blocks of files already stored on the agent's host (see `upload`).
-    func send(_ s: ChatStore, text: String, images: [Data], attachments: [JSON] = [], steer: Bool = false, retried: Bool = false, sound: LeashSound? = nil) {
+    func send(_ s: ChatStore, text: String, images: [Data], attachments: [JSON] = [], steer: Bool = false, retried: Bool = false) {
         var blocks: [JSON] = []
         if !text.isEmpty { blocks.append(["type": "text", "text": .string(text)]) }
         for img in images { blocks.append(["type": "image", "mimeType": "image/jpeg", "data": .string(img.base64EncodedString())]) }
@@ -23,7 +23,6 @@ extension AppModel {
         }
         s.running = true
         running.insert(s.sessionId)
-        if !retried, let sound { LeashSoundEngine.shared.play(sound) }
         syncKeepRunning(trigger: .userInitiated)
         if wasIdle { notifier.askPermission() }
         Task {
@@ -353,17 +352,10 @@ extension AppModel {
         do { try link.reply(key: p.key, result: ["outcome": outcome]); pending.removeValue(forKey: p.key); refreshPendingCounts() }
         catch { Haptics.error(); return }
         switch kind {
-        case "allow_once":
-            Haptics.impact(.medium)
-            LeashSoundEngine.shared.play(.approve)
-        case "allow_always":
-            Haptics.impact(.heavy)
-            LeashSoundEngine.shared.play(.approve)
-        case "reject_once", "reject_always":
-            Haptics.impact(.soft)
-        default:
-            Haptics.impact(.light)
-            if optionId != nil { LeashSoundEngine.shared.play(.approve) }
+        case "allow_once": Haptics.impact(.medium)
+        case "allow_always": Haptics.impact(.heavy)
+        case "reject_once", "reject_always": Haptics.impact(.soft)
+        default: Haptics.impact(.light)
         }
     }
 
@@ -372,12 +364,7 @@ extension AppModel {
         if let content { r["content"] = .object(content) }
         do { try link.reply(key: p.key, result: .object(r)); pending.removeValue(forKey: p.key); refreshPendingCounts() }
         catch { Haptics.error(); return }
-        if action == "accept" {
-            Haptics.impact(.medium)
-            LeashSoundEngine.shared.play(.approve)
-        } else {
-            Haptics.impact(.soft)
-        }
+        Haptics.impact(action == "accept" ? .medium : .soft)
     }
 
     // MARK: files

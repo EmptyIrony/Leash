@@ -286,7 +286,7 @@ struct MacParallelRaceSheet: View {
                 let sid = try await model.newSession(cwd: cwd, agent: agentId)
                 let store = model.store(for: sid)
                 if let idx = lanes.firstIndex(where: { $0.id == agentId }) { lanes[idx].sessionId = sid; lanes[idx].status = .running; lanes[idx].startedAt = Date() }
-                model.send(store, text: promptText, images: [], sound: nil)
+                model.send(store, text: promptText, images: [])
             } catch { markLaneFailed(agentId, message: error.localizedDescription) }
         }
     }

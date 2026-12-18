@@ -445,7 +445,6 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         let model = AppModel.shared
         model.refreshActivity()
         model.startPresenceClock()
-        LeashSoundEngine.shared.warmUp()
         trackDockBadge()
         trackOpenRequests()
         MacLinkMenu.install()

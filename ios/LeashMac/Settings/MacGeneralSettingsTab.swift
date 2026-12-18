@@ -5,7 +5,6 @@ import UserNotifications
 
 struct MacGeneralSettingsTab: View {
     @AppStorage("showThreadSessionsInSidebar") private var showThreadSessions = false
-    @AppStorage(LeashSoundEngine.enabledDefaultsKey) private var soundEffectsEnabled = true
     @AppStorage(MacIgnitionOverlay.enabledDefaultsKey) private var ignitionEnabled = true
     @AppStorage(MacAmbientPillController.enabledDefaultsKey) private var ambientPillEnabled = true
     @AppStorage(MacAmbientPillController.alwaysShowDefaultsKey) private var ambientPillAlwaysShow = false
@@ -218,16 +217,6 @@ struct MacGeneralSettingsTab: View {
             GeminiTranslationSettingsSection()
 
             Section {
-                HStack {
-                    Toggle("Sound Effects", isOn: $soundEffectsEnabled)
-                    Spacer()
-                    Button("Preview") {
-                        LeashSoundEngine.shared.play(.complete, force: true)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-
                 Toggle("Launch Ignition Sequence", isOn: $ignitionEnabled)
 
                 Toggle("Ambient Floating Pill", isOn: Binding(
@@ -250,7 +239,7 @@ struct MacGeneralSettingsTab: View {
             } header: {
                 Text("Feel & Ritual")
             } footer: {
-                Text("Unified frosted-glass chimes, a brief Orbit launch sequence, and a non-activating floating pill with 1-click approvals while working in other apps.")
+                Text("A brief Orbit launch sequence and a non-activating floating pill with 1-click approvals while working in other apps.")
             }
 
             Section("Sidebar") {
