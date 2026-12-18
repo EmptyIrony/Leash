@@ -151,7 +151,7 @@ struct MacQuotaSheet: View {
             if let q {
                 // "16s ago" keeps counting while the sheet stays open
                 TimelineView(.periodic(from: .now, by: 15)) { _ in
-                    Text("Updated \(q.fetchedAt.formatted(.relative(presentation: .named)))")
+                    Text("Updated \(q.fetchedDate.formatted(.relative(presentation: .named)))")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textTertiary)
                         .lineLimit(1)
@@ -246,7 +246,7 @@ struct MacQuotaSheet: View {
 
     /// A window's column title, worded as the buckets word it (5-hour, Weekly, …).
     static func windowTitle(_ window: String) -> String {
-        QuotaBucket(id: window, window: window, fraction: nil, reset: nil).windowLabel
+        QuotaBucket.windowLabel(window)
     }
 
     /// A pool's buckets that no column shows (a third window, or a second bucket of a shown one).

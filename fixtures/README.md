@@ -3,6 +3,25 @@
 Golden data read by the tests of more than one client, so a behaviour difference between them fails a test instead of
 shipping. The bridge keeps its own goldens in `bridge-rs/tests/golden`.
 
+## `protocol/`
+
+`<Type>.json`: one sample of each bridge protocol type in `bridge-rs/src/protocol` (a result, a push, or a request's params),
+written by the bridge from the Rust struct. The clients' copies of those types are generated from the same source
+(`ios/Leash/Core/Protocol/BridgeProtocol.swift`, `android/.../core/protocol/BridgeProtocol.kt`), and each platform decodes
+every sample into its type and encodes it back to the same JSON: bridge-rs `protocol::fixtures`,
+`android/app/src/test/.../core/protocol/ProtocolFixturesTest.kt` and `ios/LeashMacTests/ProtocolFixturesTests.swift`.
+Each test also fails on a sample without a type or a type without a sample.
+
+After changing a protocol type (see "How to add a field" in `bridge-rs/src/protocol/mod.rs`), regenerate both, then review
+the diff:
+
+```sh
+node tools/gen-protocol.mjs                                   # needs typeshare-cli 1.13.4; --check only compares
+cd bridge-rs && LEASH_REGEN_FIXTURES=1 cargo test protocol::
+```
+
+A new type gets its sample in `bridge-rs/src/protocol/fixtures.rs` and an entry in both clients' tests.
+
 ## `chat/`
 
 - `<name>.json`: a recorded ACP event stream (an attach snapshot, live socket frames, catch-up events) as the bridge sends it.

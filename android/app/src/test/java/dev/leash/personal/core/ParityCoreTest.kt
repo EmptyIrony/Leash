@@ -1,10 +1,15 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.QuotaCapSource
+import dev.leash.personal.core.protocol.ProtocolFixturesTest
+import dev.leash.personal.core.protocol.QuotaBucket
+import dev.leash.personal.core.protocol.QuotaInfo
+import dev.leash.personal.core.protocol.QuotaPool
+import dev.leash.personal.core.protocol.UsageReport
 import dev.leash.personal.ui.list.SessionGrouping
 import dev.leash.personal.ui.markdown.MarkdownStreamSanitizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,35 +86,23 @@ class ParityCoreTest {
     @Test
     fun usageReportAndQuotaForecastBuildRunway() {
         val now = 1_700_000_000_000L
-        val reportJson = jsonObj(
-            "period" to "7d",
-            "granularity" to "day",
-            "timezone" to "Asia/Shanghai",
-            "generatedAt" to now.toDouble(),
-            "totals" to jsonObj("turns" to 12, "costUsd" to 14.5, "inputTokens" to 10000, "cachedReadTokens" to 40000, "outputTokens" to 5000, "totalTokens" to 55000),
-            "byAgent" to listOf(jsonObj("agent" to "claude", "label" to "Claude Code", "costUsd" to 14.5, "turns" to 12, "totalTokens" to 55000)),
-            "quotaWindows" to listOf(
-                jsonObj(
-                    "key" to "claude:claude:5h",
-                    "agent" to "claude",
-                    "agentLabel" to "Claude Code",
-                    "poolId" to "claude",
-                    "poolLabel" to "Claude",
-                    "window" to "5h",
-                    "hasLiveQuota" to true,
-                    "remainingFraction" to 0.40,
-                    "resetMs" to (now + 2 * 3600 * 1000L).toDouble(),
-                    "windowSpendUsd" to 12.0,
-                    "windowTokens" to 50000,
-                    "windowTurns" to 10,
-                    "estimatedCapUsd" to 20.0,
-                    "baselineCapUsd" to 20.0,
-                )
-            ),
+        val sample = ProtocolFixturesTest.fixture<UsageReport>("UsageReport")
+        val report = sample.copy(
+            generatedAt = now,
+            totals = sample.totals.copy(inputTokens = 10000, cachedReadTokens = 40000, cachedWriteTokens = 0, outputTokens = 5000, totalTokens = 55000),
+            quotaWindows = listOf(sample.quotaWindows[0].copy(
+                remainingFraction = 0.40,
+                resetMs = now + 2 * 3600 * 1000L,
+                windowSpendUsd = 12.0,
+                estimatedCapUsd = 20.0,
+                baselineCapUsd = 20.0,
+                capSource = QuotaCapSource.Baseline,
+                impliedCapUsd = null,
+                observedCapUsd = null,
+                observedSamples = null,
+            )),
         )
-        val report = UsageReport.parse(reportJson)
-        assertNotNull(report)
-        assertEquals(0.8, report!!.totals.cacheHitRate!!, 1e-6)
+        assertEquals(0.8, report.totals.cacheHitRate!!, 1e-6)
 
         val (harnesses, summary) = QuotaForecastEngine.build(
             report = report,
@@ -129,17 +122,14 @@ class ParityCoreTest {
     @Test
     fun liveQuotaUsesBridgeBaselineAndSummaryFlag() {
         val now = 1_800_000_000_000L
-        val reset = java.time.Instant.ofEpochMilli(now + 4 * 86_400_000L).toString()
-        val quota = QuotaInfo.parse(parseJson("""
-          {"pools":[
-            {"id":"claude","label":"Claude","countsInSummary":true,"buckets":[
-              {"id":"weekly_all","window":"weekly","remainingFraction":0.5,"resetTime":"$reset","baselineCapUsd":150},
-              {"id":"x","window":"other","remainingFraction":0.9}]},
-            {"id":"claude-fable","label":"Claude · Fable","model":"Fable","countsInSummary":false,"buckets":[
-              {"id":"weekly:Fable","window":"weekly","remainingFraction":0.2,"resetTime":"$reset","baselineCapUsd":150}]}
-          ]}"""))!!
-        assertEquals(150.0, quota.pools[0].buckets[0].baselineCapUsd!!, 1e-9)
-        assertFalse(quota.pools[1].countsInSummary)
+        val reset = now + 4 * 86_400_000L
+        val quota = QuotaInfo(fetchedAt = now, pools = listOf(
+            QuotaPool(id = "claude", label = "Claude", countsInSummary = true, buckets = listOf(
+                QuotaBucket(id = "weekly_all", window = "weekly", remainingFraction = 0.5, resetMs = reset, baselineCapUsd = 150.0),
+                QuotaBucket(id = "x", window = "other", remainingFraction = 0.9))),
+            QuotaPool(id = "claude-fable", label = "Claude · Fable", model = "Fable", countsInSummary = false, buckets = listOf(
+                QuotaBucket(id = "weekly:Fable", window = "weekly", remainingFraction = 0.2, resetMs = reset, baselineCapUsd = 150.0))),
+        ))
 
         // No usage report yet: the bridge-priced baseline on each bucket is the cap.
         val (harnesses, summary) = QuotaForecastEngine.build(

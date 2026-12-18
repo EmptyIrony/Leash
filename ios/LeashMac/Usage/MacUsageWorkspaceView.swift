@@ -158,7 +158,7 @@ struct MacUsageWorkspaceView: View {
 
             if let r = activeReport {
                 TimelineView(.periodic(from: .now, by: 30)) { _ in
-                    Text("Updated \(r.generatedAt.formatted(.relative(presentation: .named)))")
+                    Text("Updated \(r.generatedDate.formatted(.relative(presentation: .named)))")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textTertiary)
                 }
@@ -401,7 +401,7 @@ struct MacUsageWorkspaceView: View {
                                     .lineLimit(1)
                                 Text(verbatim: UsageFormat.costSourceBadge(m.costSource))
                                     .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(m.costSource == "unpriced" ? Theme.attention : Theme.textSecondary)
+                                    .foregroundStyle(m.costSource == .unpriced ? Theme.attention : Theme.textSecondary)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 1.5)
                                     .background(Theme.bgSunken, in: Capsule())

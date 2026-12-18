@@ -76,7 +76,7 @@ struct MacDailyReceiptCard: View {
     // MARK: - Telemetry Sections
 
     private var telemetryHeader: some View {
-        let refDate = report?.generatedAt ?? Date()
+        let refDate = report?.generatedDate ?? Date()
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Circle().fill(mvpAccent).frame(width: 6, height: 6).shadow(color: mvpAccent.opacity(0.85), radius: 4)

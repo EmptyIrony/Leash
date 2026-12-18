@@ -15,8 +15,8 @@ extension AppModel {
             bridgeHostname = m["bridge"]?["hostname"]?.string
             bridgePlatform = m["bridge"]?["platform"]?.string
             agents = (m["agents"]?.array ?? []).compactMap(AppModel.agentInfo)
-            for a in m["agents"]?.array ?? [] { if let id = a["id"]?.string, let q = QuotaInfo(a["quota"]) { quotas[id] = q } }
-            if agents.isEmpty, let q = QuotaInfo(m["quota"]) { quotas["agy"] = q }
+            for a in m["agents"]?.array ?? [] { if let id = a["id"]?.string { applyQuota(a["quota"], agent: id) } }
+            if agents.isEmpty { applyQuota(m["quota"], agent: "agy") }
             pending = [:]
             for p in m["pending"]?.array ?? [] { addPending(p, notify: false) }
             running = Set((m["running"]?.array ?? []).compactMap { $0.string })
@@ -175,7 +175,13 @@ extension AppModel {
                 if visibleSessionId == sid { Task { await attach(s) } }
             }
         case "quota":
-            if let q = QuotaInfo(m["quota"]) { quotas[m["agentId"]?.string ?? "agy"] = q; quotaErrors[m["agentId"]?.string ?? "agy"] = nil }
+            do {
+                let push = try m.decoded(as: QuotaPush.self, what: "quota push")
+                quotas[push.agentId] = push.quota
+                quotaErrors[push.agentId] = nil
+            } catch {
+                quotaErrors[m["agentId"]?.string ?? "agy"] = error.localizedDescription
+            }
         case "usage_changed":
             usageVersion += 1
         case "session_rewound":

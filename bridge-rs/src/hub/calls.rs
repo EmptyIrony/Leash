@@ -57,11 +57,15 @@ impl Hub {
                 Ok(obj! { "ok" => ok })
             }
             "bridge/quota" => {
-                let Some(q) = self.quota() else { return Ok(obj! { "quota" => Value::Null, "error" => "quota disabled" }) };
-                match q.refresh(if params.get("force").truthy() { 0 } else { 120000 }) {
-                    Ok(v) => Ok(obj! { "quota" => v }),
-                    Err(e) => Ok(obj! { "quota" => q.latest(), "error" => e }),
-                }
+                use crate::protocol::QuotaResult;
+                let r = match self.quota() {
+                    None => QuotaResult { quota: None, error: Some("quota disabled".into()) },
+                    Some(q) => match q.refresh(if params.get("force").truthy() { 0 } else { 120000 }) {
+                        Ok(quota) => QuotaResult { quota, error: None },
+                        Err(e) => QuotaResult { quota: q.latest(), error: Some(e) },
+                    },
+                };
+                Ok(crate::protocol::to_value(&r))
             }
             "bridge/setAutoApprove" => self.set_auto_approve(&sid, params.get("enabled").truthy()),
             "bridge/setOrchestrator" => self.set_orchestrator(params.get("enabled").truthy()),

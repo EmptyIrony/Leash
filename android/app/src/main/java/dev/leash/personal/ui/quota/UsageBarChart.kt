@@ -34,17 +34,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.R
 import dev.leash.personal.core.Haptic
-import dev.leash.personal.core.UsageBucket
 import dev.leash.personal.core.UsageFormat
+import dev.leash.personal.core.protocol.UsageBucket
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.PressScale
+import dev.leash.personal.ui.design.components.RaisedCard
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.rememberHaptics
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.tabular
-import dev.leash.personal.ui.design.components.RaisedCard
 import kotlin.math.max
 
 @Composable

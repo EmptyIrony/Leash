@@ -1,5 +1,6 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.QuotaCapSource
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -10,16 +11,6 @@ import kotlin.math.max
 import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
-
-enum class QuotaCapSource(val wire: String) {
-    Custom("custom"),
-    Observed("observed"),
-    Baseline("baseline");
-
-    companion object {
-        fun fromWire(raw: String?): QuotaCapSource = entries.firstOrNull { it.wire == raw } ?: Baseline
-    }
-}
 
 sealed interface QuotaBudgetAdjustment {
     data object Auto : QuotaBudgetAdjustment
@@ -76,8 +67,8 @@ data class QuotaWindowForecast(
     val remainingUsd: Double,
     val usedUsd: Double,
     val windowSpendUsd: Double,
-    val windowTokens: Int,
-    val windowTurns: Int,
+    val windowTokens: Long,
+    val windowTurns: Long,
     /** usedFraction / elapsedFraction (> 1.0 means burning faster than window allows). */
     val paceRatio: Double?,
     val projectedEndUsedFraction: Double?,

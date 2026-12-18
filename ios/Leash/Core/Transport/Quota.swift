@@ -1,11 +1,12 @@
 import Foundation
 
-struct QuotaBucket: Identifiable, Hashable {
-    let id: String
-    let window: String          // 5h | weekly | daily | monthly | other
-    let fraction: Double?       // remaining 0...1
-    let reset: Date?
-    var baselineCapUsd: Double? = nil   // bridge-priced reference cap; set on forecast windows (5h/weekly/daily/monthly) only
+// An agent's live quota is the bridge's QuotaInfo (Core/Protocol/BridgeProtocol.swift, generated from
+// bridge-rs/src/protocol); what the app reads off it is here.
+
+extension QuotaBucket: Identifiable {
+    /// What is left, 0...1.
+    var fraction: Double? { remainingFraction }
+    var reset: Date? { resetMs.map { Date(timeIntervalSince1970: $0 / 1000) } }
 
     /// Compact window tag for chips: "5h", "wk".
     var shortLabel: String {
@@ -17,7 +18,9 @@ struct QuotaBucket: Identifiable, Hashable {
         }
     }
 
-    var windowLabel: String {
+    var windowLabel: String { Self.windowLabel(window) }
+
+    static func windowLabel(_ window: String) -> String {
         switch window {
         case "5h": return String(localized: "5-hour")
         case "weekly": return String(localized: "Weekly")
@@ -28,12 +31,7 @@ struct QuotaBucket: Identifiable, Hashable {
     }
 }
 
-struct QuotaPool: Identifiable, Hashable {
-    let id: String
-    let label: String
-    var model: String? = nil       // set for model-scoped pools (e.g. "Fable")
-    let buckets: [QuotaBucket]
-    var countsInSummary = true     // false for a model-scoped pool already inside the agent's general pool
+extension QuotaPool: Identifiable {
     var fiveHour: QuotaBucket? { buckets.first { $0.window == "5h" } }
     var weekly: QuotaBucket? { buckets.first { $0.window == "weekly" } }
     var minFraction: Double? { buckets.compactMap(\.fraction).min() }
@@ -41,28 +39,8 @@ struct QuotaPool: Identifiable, Hashable {
     var tightest: QuotaBucket? { buckets.filter { $0.fraction != nil }.min { ($0.fraction ?? 1) < ($1.fraction ?? 1) } }
 }
 
-struct QuotaInfo: Hashable {
-    let planTier: String?
-    let pools: [QuotaPool]
-    let fetchedAt: Date
-
-    init?(_ j: JSON?) {
-        guard let j, !j.isNull, let pools = j["pools"]?.array else { return nil }
-        planTier = j["planTier"]?.string
-        fetchedAt = j["fetchedAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
-        let iso = ISO8601DateFormatter()
-        self.pools = pools.compactMap { p in
-            guard let id = p["id"]?.string else { return nil }
-            let buckets: [QuotaBucket] = (p["buckets"]?.array ?? []).compactMap { b in
-                guard let bid = b["id"]?.string else { return nil }
-                return QuotaBucket(id: bid, window: b["window"]?.string ?? "other", fraction: b["remainingFraction"]?.double,
-                                   reset: b["resetTime"]?.string.flatMap { iso.date(from: $0) },
-                                   baselineCapUsd: b["baselineCapUsd"]?.double)
-            }
-            return QuotaPool(id: id, label: p["label"]?.string ?? id, model: p["model"]?.string, buckets: buckets,
-                             countsInSummary: p["countsInSummary"]?.bool ?? true)
-        }
-    }
+extension QuotaInfo {
+    var fetchedDate: Date { Date(timeIntervalSince1970: fetchedAt / 1000) }
 
     /// The pool a model draws from: Claude/GPT share "3p", Argon has its own weekly pool, the rest is Gemini.
     func pool(forModel value: String?) -> QuotaPool? {

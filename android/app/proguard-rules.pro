@@ -17,5 +17,5 @@
 # throws a NullPointerException in release builds.
 -keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
 
-# kotlinx.serialization (only JsonElement is used, no @Serializable classes), OkHttp/Okio, ML Kit, CameraX, DataStore, Compose and
+# kotlinx.serialization (JsonElement plus the generated @Serializable bridge protocol in core/protocol), OkHttp/Okio, ML Kit, CameraX, DataStore, Compose and
 # coroutines ship their own consumer rules, which AGP merges.

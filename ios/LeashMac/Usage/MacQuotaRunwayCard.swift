@@ -142,7 +142,7 @@ struct MacQuotaRunwayCard: View {
                     metaBadge(String(localized: "Ledger"))
                 }
                 Spacer(minLength: 8)
-                if let fetched = model.quotas[harness.id]?.fetchedAt {
+                if let fetched = model.quotas[harness.id]?.fetchedDate {
                     Text("Quota \(fetched.formatted(.relative(presentation: .named)))")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.textTertiary)

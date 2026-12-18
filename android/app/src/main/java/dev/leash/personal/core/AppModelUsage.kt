@@ -1,5 +1,13 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.QuotaBudgetMode
+import dev.leash.personal.core.protocol.QuotaResult
+import dev.leash.personal.core.protocol.UsageBudgetParams
+import dev.leash.personal.core.protocol.UsagePeriod
+import dev.leash.personal.core.protocol.UsageQueryParams
+import dev.leash.personal.core.protocol.UsageReport
+import dev.leash.personal.core.protocol.decodeProtocol
+import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
@@ -15,8 +23,9 @@ internal suspend fun AppModel.refreshQuotaImpl(force: Boolean) {
 internal suspend fun AppModel.refreshQuotaForAgentImpl(agent: String, force: Boolean) {
     try {
         val r = link.call("bridge/quota", jsonObj("force" to force, "agent" to agent), 75_000)
-        QuotaInfo.parse(r["quota"])?.let { q -> set { copy(quotas = quotas + (agent to q)) } }
-        val err = r["error"].string
+        val result = decodeProtocol<QuotaResult>(r, "bridge/quota result") ?: QuotaResult()
+        result.quota?.let { q -> set { copy(quotas = quotas + (agent to q)) } }
+        val err = result.error
         set { copy(quotaErrors = if (err != null) quotaErrors + (agent to Problem(err)) else quotaErrors - agent) }
     } catch (e: CancellationException) {
         throw e
@@ -29,10 +38,8 @@ internal suspend fun AppModel.refreshUsageImpl(period: UsagePeriod, agent: Strin
     if (!s.isConnected) return null
     set { copy(usageLoading = true, usageError = null) }
     return try {
-        val params = linkedMapOf<String, Any?>("period" to period.wire)
-        if (agent != null) params["agent"] = agent
-        val r = link.call("bridge/usage", j(params), 30_000)
-        val report = UsageReport.parse(r)
+        val r = link.call("bridge/usage", UsageQueryParams(period, agent).toProtocolJson(), 30_000)
+        val report = decodeProtocol<UsageReport>(r, "usage report")
         if (report != null && agent == null) {
             set { copy(usageReports = usageReports + (period to report), usageSupported = true, usageError = null) }
         } else if (report != null) {
@@ -52,16 +59,12 @@ internal suspend fun AppModel.refreshUsageImpl(period: UsagePeriod, agent: Strin
 internal suspend fun AppModel.commitQuotaBudgetImpl(key: String, adjustment: QuotaBudgetAdjustment) {
     previewQuotaBudget(key, adjustment)
     if (!s.isConnected) return
-    val params = linkedMapOf<String, Any?>("key" to key)
-    when (adjustment) {
-        QuotaBudgetAdjustment.Auto -> params["mode"] = "auto"
-        is QuotaBudgetAdjustment.Custom -> {
-            params["mode"] = "custom"
-            params["usd"] = adjustment.usd
-        }
+    val params = when (adjustment) {
+        QuotaBudgetAdjustment.Auto -> UsageBudgetParams(key, QuotaBudgetMode.Auto)
+        is QuotaBudgetAdjustment.Custom -> UsageBudgetParams(key, QuotaBudgetMode.Custom, adjustment.usd)
     }
     try {
-        link.call("bridge/usageBudget", j(params), 15_000)
+        link.call("bridge/usageBudget", params.toProtocolJson(), 15_000)
         set { copy(quotaBudgetDrafts = quotaBudgetDrafts - key, usageVersion = usageVersion + 1) }
     } catch (e: CancellationException) {
         throw e

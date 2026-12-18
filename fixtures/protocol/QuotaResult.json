@@ -1,0 +1,49 @@
+{
+  "quota": {
+    "planTier": "Max",
+    "pools": [
+      {
+        "id": "claude",
+        "label": "Claude",
+        "buckets": [
+          {
+            "id": "session",
+            "window": "5h",
+            "remainingFraction": 0.38,
+            "resetMs": 1797307200000,
+            "baselineCapUsd": 40
+          },
+          {
+            "id": "weekly_all",
+            "window": "weekly",
+            "remainingFraction": 0.11,
+            "resetMs": 1797562800000,
+            "baselineCapUsd": 300
+          },
+          {
+            "id": "extra",
+            "window": "other"
+          }
+        ],
+        "countsInSummary": true
+      },
+      {
+        "id": "claude-fable",
+        "label": "Claude · Fable",
+        "model": "Fable",
+        "buckets": [
+          {
+            "id": "weekly:Fable",
+            "window": "weekly",
+            "remainingFraction": 0.64,
+            "resetMs": 1797562800000,
+            "baselineCapUsd": 300
+          }
+        ],
+        "countsInSummary": false
+      }
+    ],
+    "fetchedAt": 1797300000000
+  },
+  "error": "claude /usage timed out"
+}

@@ -664,7 +664,7 @@ fn router_and_hub_record_live_turn_into_sqlite_and_serve_bridge_usage() {
             obj! { "key" => "agy:agy:5h", "mode" => "custom", "usd" => 42.5 },
         )
         .unwrap();
-    assert_eq!(adj.get("ok").as_bool(), Some(true));
+    assert_eq!(adj.get("key").as_str(), Some("agy:agy:5h"));
     assert_eq!(adj.get("mode").as_str(), Some("custom"));
     assert_eq!(adj.get("usd").as_f64(), Some(42.5));
 
@@ -779,8 +779,8 @@ fn quota_windows_window_spend_implied_calibration_and_override() {
     };
 
     let agents = vec![
-        AgentQuotaInput { id: "claude".into(), label: "Claude Code".into(), quota: claude_quota.clone() },
-        AgentQuotaInput { id: "codex".into(), label: "Codex".into(), quota: Value::Null },
+        AgentQuotaInput { id: "claude".into(), label: "Claude Code".into(), quota: super::budget::live_quota("claude", &claude_quota) },
+        AgentQuotaInput { id: "codex".into(), label: "Codex".into(), quota: None },
     ];
 
     let report = store.query_with_quotas(&obj! { "period" => "7d", "nowMs" => now_ms }, &agents);
@@ -826,20 +826,20 @@ fn quota_windows_window_spend_implied_calibration_and_override() {
         ],
         "fetchedAt" => now_ms + 3 * 3_600_000,
     };
-    let agents_fresh = vec![AgentQuotaInput { id: "claude".into(), label: "Claude Code".into(), quota: fresh_claude_quota }];
+    let agents_fresh = vec![AgentQuotaInput { id: "claude".into(), label: "Claude Code".into(), quota: super::budget::live_quota("claude", &fresh_claude_quota) }];
     let after_reset = store.query_with_quotas(&obj! { "period" => "7d", "nowMs" => now_ms + 3 * 3_600_000 }, &agents_fresh);
     let c5_fresh = after_reset.get("quotaWindows").items().first().unwrap();
     assert_eq!(c5_fresh.get("capSource").as_str(), Some("observed"));
     assert!((c5_fresh.get("estimatedCapUsd").as_f64().unwrap() - 20.0).abs() < 0.01);
 
     // Custom override takes priority over observed, and reset-to-auto restores observed!
-    store.set_quota_budget("claude:claude:5h", "custom", Some(35.0), now_ms).unwrap();
+    store.set_quota_budget("claude:claude:5h", crate::protocol::QuotaBudgetMode::Custom, Some(35.0), now_ms).unwrap();
     let custom_rep = store.query_with_quotas(&obj! { "period" => "7d", "nowMs" => now_ms }, &agents);
     let c5_custom = custom_rep.get("quotaWindows").items().iter().find(|w| w.get("key").as_str() == Some("claude:claude:5h")).unwrap();
     assert_eq!(c5_custom.get("capSource").as_str(), Some("custom"));
     assert_eq!(c5_custom.get("estimatedCapUsd").as_f64(), Some(35.0));
 
-    store.set_quota_budget("claude:claude:5h", "auto", None, now_ms).unwrap();
+    store.set_quota_budget("claude:claude:5h", crate::protocol::QuotaBudgetMode::Auto, None, now_ms).unwrap();
     let auto_rep = store.query_with_quotas(&obj! { "period" => "7d", "nowMs" => now_ms }, &agents);
     let c5_auto = auto_rep.get("quotaWindows").items().iter().find(|w| w.get("key").as_str() == Some("claude:claude:5h")).unwrap();
     assert_eq!(c5_auto.get("capSource").as_str(), Some("observed"));
@@ -878,6 +878,10 @@ fn live_quota_carries_bridge_baselines_and_summary_flags() {
     assert!(d.get("pools").items().iter().all(|p| p.get("countsInSummary").as_bool() == Some(true)));
 
     assert!(decorate_live_quota("claude", &Value::Null).is_null());
+
+    // the feed's ISO resetTime goes out as resetMs; fields the apps do not read are not passed on
+    let feed = json::parse(r#"{"planTier":null,"pools":[{"id":"gemini","buckets":[{"id":"g5","window":"5h","remainingFraction":1.5,"remainingAmount":3,"resetTime":"2026-12-15T14:00:00Z","active":true}]},{"label":"no id","buckets":[]}],"fetchedAt":7}"#).unwrap();
+    assert_eq!(decorate_live_quota("agy", &feed).to_json(), r#"{"pools":[{"id":"gemini","label":"gemini","buckets":[{"id":"g5","window":"5h","remainingFraction":1,"resetMs":1797343200000,"baselineCapUsd":20}],"countsInSummary":true}],"fetchedAt":7}"#);
 }
 
 #[test]

@@ -1,0 +1,136 @@
+{
+  "period": "7d",
+  "fromMs": 1796774400000,
+  "toMs": 1797379200000,
+  "timezone": "Asia/Shanghai",
+  "granularity": "day",
+  "generatedAt": 1797300000000,
+  "totals": {
+    "turns": 13,
+    "costUsd": 9.25,
+    "reportedCostUsd": 6.25,
+    "estimatedCostUsd": 3,
+    "externalCostUsd": 1.5,
+    "externalTokens": 1200,
+    "externalTurns": 2,
+    "inputTokens": 4000,
+    "cachedReadTokens": 2999990000,
+    "cachedWriteTokens": 2500,
+    "outputTokens": 1500,
+    "thoughtTokens": 300,
+    "totalTokens": 3000001500,
+    "unpricedModels": [
+      "mystery-model"
+    ]
+  },
+  "previous": {
+    "costUsd": 4.5,
+    "totalTokens": 1000,
+    "turns": 3
+  },
+  "buckets": [
+    {
+      "key": "2026-12-15",
+      "label": "12/15",
+      "startMs": 1797264000000,
+      "endMs": 1797350400000,
+      "costUsd": 9.25,
+      "inputTokens": 4000,
+      "cachedReadTokens": 2999990000,
+      "cachedWriteTokens": 2500,
+      "outputTokens": 1500,
+      "thoughtTokens": 300,
+      "totalTokens": 3000001500,
+      "turns": 13,
+      "byAgent": {
+        "claude": 6.25,
+        "codex": 3
+      }
+    }
+  ],
+  "byAgent": [
+    {
+      "agent": "claude",
+      "label": "Claude Code",
+      "costUsd": 6.25,
+      "reportedCostUsd": 6.25,
+      "estimatedCostUsd": 0,
+      "externalCostUsd": 1.5,
+      "externalTokens": 1200,
+      "externalTurns": 2,
+      "turns": 12,
+      "inputTokens": 2000,
+      "cachedReadTokens": 2999990000,
+      "cachedWriteTokens": 2500,
+      "outputTokens": 1000,
+      "thoughtTokens": 300,
+      "totalTokens": 2999999800
+    }
+  ],
+  "byModel": [
+    {
+      "model": "claude-opus-5-5",
+      "agent": "claude",
+      "costUsd": 6.25,
+      "costSource": "mixed",
+      "turns": 12,
+      "externalTurns": 2,
+      "inputTokens": 2000,
+      "cachedReadTokens": 2999990000,
+      "cachedWriteTokens": 2500,
+      "outputTokens": 1000,
+      "thoughtTokens": 300,
+      "totalTokens": 2999999800
+    }
+  ],
+  "quotaWindows": [
+    {
+      "key": "claude:claude:5h",
+      "agent": "claude",
+      "agentLabel": "Claude Code",
+      "poolId": "claude",
+      "poolLabel": "Claude",
+      "window": "5h",
+      "windowDurationMs": 18000000,
+      "windowStartMs": 1797289200000,
+      "hasLiveQuota": true,
+      "windowSpendUsd": 6.25,
+      "windowTokens": 3000000000,
+      "windowTurns": 12,
+      "estimatedCapUsd": 20.83,
+      "baselineCapUsd": 40,
+      "capSource": "observed",
+      "countsInSummary": true,
+      "planTier": "Max",
+      "remainingFraction": 0.7,
+      "resetMs": 1797307200000,
+      "impliedCapUsd": 20.83,
+      "observedCapUsd": 19.5,
+      "observedSamples": 3
+    },
+    {
+      "key": "codex:codex:weekly",
+      "agent": "codex",
+      "agentLabel": "Codex",
+      "poolId": "codex",
+      "poolLabel": "Codex",
+      "window": "weekly",
+      "windowDurationMs": 604800000,
+      "windowStartMs": 1796695200000,
+      "hasLiveQuota": false,
+      "windowSpendUsd": 3,
+      "windowTokens": 1500,
+      "windowTurns": 1,
+      "estimatedCapUsd": 120,
+      "baselineCapUsd": 100,
+      "capSource": "custom",
+      "countsInSummary": true,
+      "customCapUsd": 120,
+      "firstTurnMs": 1797290000000
+    }
+  ],
+  "pricing": {
+    "cacheSyncedAt": 1797296400000,
+    "cachedModels": 42
+  }
+}

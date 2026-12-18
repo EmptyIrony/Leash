@@ -3,18 +3,15 @@
 use super::extract::TokenBreakdown;
 use super::pricing::{CostSource, PricingTable};
 use super::StoredRecord;
-use crate::json::Value;
 use crate::localtime;
+use crate::protocol::{
+    UsageAgentRow, UsageBucket, UsageCostSource, UsageGranularity, UsageModelRow, UsagePrevious, UsagePricingStatus,
+    UsageReport, UsageTotals,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Period {
-    Today,
-    Days7,
-    Days30,
-    Month,
-    All,
-}
+/// The report window (`bridge/usage`'s `period`).
+pub use crate::protocol::UsagePeriod as Period;
 
 impl Period {
     pub fn parse(s: &str) -> Self {
@@ -98,7 +95,7 @@ fn build_buckets(
     now_ms: u64,
     records: &[StoredRecord],
     agent_filter: Option<&str>,
-) -> (&'static str, u64, u64, Option<(u64, u64)>, Vec<BucketSpec>) {
+) -> (UsageGranularity, u64, u64, Option<(u64, u64)>, Vec<BucketSpec>) {
     let today_start = localtime::day_start(now_ms);
     let tomorrow_start = localtime::at_local(now_ms, 1, 0, 0);
 
@@ -116,19 +113,19 @@ fn build_buckets(
                 });
             }
             let prev_start = localtime::at_local(now_ms, -1, 0, 0);
-            ("hour", today_start, tomorrow_start, Some((prev_start, today_start)), specs)
+            (UsageGranularity::Hour, today_start, tomorrow_start, Some((prev_start, today_start)), specs)
         }
         Period::Days7 => {
             let specs = daily_specs(now_ms, 7);
             let from = specs.first().map(|b| b.start_ms).unwrap_or(today_start);
             let prev_from = localtime::at_local(now_ms, -13, 0, 0);
-            ("day", from, tomorrow_start, Some((prev_from, from)), specs)
+            (UsageGranularity::Day, from, tomorrow_start, Some((prev_from, from)), specs)
         }
         Period::Days30 => {
             let specs = daily_specs(now_ms, 30);
             let from = specs.first().map(|b| b.start_ms).unwrap_or(today_start);
             let prev_from = localtime::at_local(now_ms, -59, 0, 0);
-            ("day", from, tomorrow_start, Some((prev_from, from)), specs)
+            (UsageGranularity::Day, from, tomorrow_start, Some((prev_from, from)), specs)
         }
         Period::Month => {
             let l = localtime::local(now_ms);
@@ -136,7 +133,7 @@ fn build_buckets(
             let specs = daily_specs(now_ms, days_elapsed);
             let from = specs.first().map(|b| b.start_ms).unwrap_or(today_start);
             let prev_from = localtime::at_local(now_ms, -(days_elapsed * 2 - 1), 0, 0);
-            ("day", from, tomorrow_start, Some((prev_from, from)), specs)
+            (UsageGranularity::Day, from, tomorrow_start, Some((prev_from, from)), specs)
         }
         Period::All => {
             let earliest = records
@@ -147,19 +144,19 @@ fn build_buckets(
             let Some(first_ts) = earliest else {
                 let specs = daily_specs(now_ms, 7);
                 let from = specs.first().map(|b| b.start_ms).unwrap_or(today_start);
-                return ("day", from, tomorrow_start, None, specs);
+                return (UsageGranularity::Day, from, tomorrow_start, None, specs);
             };
             let first_day = localtime::day_start(first_ts);
             let span_days = ((tomorrow_start.saturating_sub(first_day)) / 86_400_000).max(1) as i32;
             if span_days <= 90 {
                 let specs = daily_specs(now_ms, span_days.min(90));
                 let from = specs.first().map(|b| b.start_ms).unwrap_or(first_day);
-                ("day", from, tomorrow_start, None, specs)
+                (UsageGranularity::Day, from, tomorrow_start, None, specs)
             } else {
                 // Monthly buckets when history spans > 90 days
                 let specs = monthly_specs(first_ts, now_ms);
                 let from = specs.first().map(|b| b.start_ms).unwrap_or(first_day);
-                ("month", from, tomorrow_start, None, specs)
+                (UsageGranularity::Month, from, tomorrow_start, None, specs)
             }
         }
     }
@@ -258,7 +255,7 @@ pub fn aggregate(
     period: Period,
     agent_filter: Option<&str>,
     now_ms: u64,
-) -> Value {
+) -> UsageReport {
     let (granularity, from_ms, to_ms, prev_range, specs) = build_buckets(period, now_ms, records, agent_filter);
     let mut buckets: Vec<BucketAcc> = (0..specs.len()).map(|_| BucketAcc::default()).collect();
     let mut by_agent: HashMap<String, AgentAcc> = HashMap::new();
@@ -372,85 +369,76 @@ pub fn aggregate(
         }
     }
 
-    let bucket_vals: Vec<Value> = specs
+    let bucket_vals: Vec<UsageBucket> = specs
         .into_iter()
         .zip(buckets)
-        .map(|(s, b)| {
-            let mut agent_map = Value::object();
-            for (aid, c) in b.by_agent {
-                agent_map.set(aid, round_usd(c));
-            }
-            obj! {
-                "key" => s.key,
-                "label" => s.label,
-                "startMs" => s.start_ms,
-                "endMs" => s.end_ms,
-                "costUsd" => round_usd(b.cost_usd),
-                "inputTokens" => b.tokens.input_tokens,
-                "cachedReadTokens" => b.tokens.cached_read_tokens,
-                "cachedWriteTokens" => b.tokens.cached_write_tokens,
-                "outputTokens" => b.tokens.output_tokens,
-                "thoughtTokens" => b.tokens.thought_tokens,
-                "totalTokens" => b.tokens.effective_total_tokens(),
-                "turns" => b.turns,
-                "byAgent" => agent_map,
-            }
+        .map(|(s, b)| UsageBucket {
+            key: s.key,
+            label: s.label,
+            start_ms: s.start_ms,
+            end_ms: s.end_ms,
+            cost_usd: round_usd(b.cost_usd),
+            input_tokens: b.tokens.input_tokens,
+            cached_read_tokens: b.tokens.cached_read_tokens,
+            cached_write_tokens: b.tokens.cached_write_tokens,
+            output_tokens: b.tokens.output_tokens,
+            thought_tokens: b.tokens.thought_tokens,
+            total_tokens: b.tokens.effective_total_tokens(),
+            turns: b.turns,
+            by_agent: b.by_agent.into_iter().map(|(aid, c)| (aid, round_usd(c))).collect(),
         })
         .collect();
 
     let mut agent_list: Vec<(String, AgentAcc)> = by_agent.into_iter().collect();
     agent_list.sort_by(|a, b| b.1.cost_usd.total_cmp(&a.1.cost_usd).then_with(|| a.0.cmp(&b.0)));
-    let agent_vals: Vec<Value> = agent_list
+    let agent_vals: Vec<UsageAgentRow> = agent_list
         .into_iter()
-        .map(|(aid, a)| {
-            let label = agent_labels.get(&aid).cloned().unwrap_or_else(|| aid.clone());
-            obj! {
-                "agent" => aid,
-                "label" => label,
-                "costUsd" => round_usd(a.cost_usd),
-                "reportedCostUsd" => round_usd(a.reported_cost_usd),
-                "estimatedCostUsd" => round_usd(a.estimated_cost_usd),
-                "externalCostUsd" => round_usd(a.external_cost_usd),
-                "externalTokens" => a.external_tokens,
-                "externalTurns" => a.external_turns,
-                "turns" => a.turns,
-                "inputTokens" => a.tokens.input_tokens,
-                "cachedReadTokens" => a.tokens.cached_read_tokens,
-                "cachedWriteTokens" => a.tokens.cached_write_tokens,
-                "outputTokens" => a.tokens.output_tokens,
-                "thoughtTokens" => a.tokens.thought_tokens,
-                "totalTokens" => a.tokens.effective_total_tokens(),
-            }
+        .map(|(aid, a)| UsageAgentRow {
+            label: agent_labels.get(&aid).cloned().unwrap_or_else(|| aid.clone()),
+            agent: aid,
+            cost_usd: round_usd(a.cost_usd),
+            reported_cost_usd: round_usd(a.reported_cost_usd),
+            estimated_cost_usd: round_usd(a.estimated_cost_usd),
+            external_cost_usd: round_usd(a.external_cost_usd),
+            external_tokens: a.external_tokens,
+            external_turns: a.external_turns,
+            turns: a.turns,
+            input_tokens: a.tokens.input_tokens,
+            cached_read_tokens: a.tokens.cached_read_tokens,
+            cached_write_tokens: a.tokens.cached_write_tokens,
+            output_tokens: a.tokens.output_tokens,
+            thought_tokens: a.tokens.thought_tokens,
+            total_tokens: a.tokens.effective_total_tokens(),
         })
         .collect();
 
     let mut model_list: Vec<ModelAcc> = by_model.into_values().collect();
     model_list.sort_by(|a, b| b.cost_usd.total_cmp(&a.cost_usd).then_with(|| b.tokens.effective_total_tokens().cmp(&a.tokens.effective_total_tokens())));
-    let model_vals: Vec<Value> = model_list
+    let model_vals: Vec<UsageModelRow> = model_list
         .into_iter()
         .map(|m| {
-            let src = if m.has_reported && !m.has_estimated && !m.has_unpriced {
-                "reported"
+            let cost_source = if m.has_reported && !m.has_estimated && !m.has_unpriced {
+                UsageCostSource::Reported
             } else if m.has_reported && m.has_estimated {
-                "mixed"
+                UsageCostSource::Mixed
             } else if m.has_estimated {
-                "estimated"
+                UsageCostSource::Estimated
             } else {
-                "unpriced"
+                UsageCostSource::Unpriced
             };
-            obj! {
-                "model" => m.model,
-                "agent" => m.agent,
-                "costUsd" => round_usd(m.cost_usd),
-                "costSource" => src,
-                "turns" => m.turns,
-                "externalTurns" => m.external_turns,
-                "inputTokens" => m.tokens.input_tokens,
-                "cachedReadTokens" => m.tokens.cached_read_tokens,
-                "cachedWriteTokens" => m.tokens.cached_write_tokens,
-                "outputTokens" => m.tokens.output_tokens,
-                "thoughtTokens" => m.tokens.thought_tokens,
-                "totalTokens" => m.tokens.effective_total_tokens(),
+            UsageModelRow {
+                model: m.model,
+                agent: m.agent,
+                cost_usd: round_usd(m.cost_usd),
+                cost_source,
+                turns: m.turns,
+                external_turns: m.external_turns,
+                input_tokens: m.tokens.input_tokens,
+                cached_read_tokens: m.tokens.cached_read_tokens,
+                cached_write_tokens: m.tokens.cached_write_tokens,
+                output_tokens: m.tokens.output_tokens,
+                thought_tokens: m.tokens.thought_tokens,
+                total_tokens: m.tokens.effective_total_tokens(),
             }
         })
         .collect();
@@ -458,40 +446,35 @@ pub fn aggregate(
     let mut unpriced_list: Vec<String> = unpriced_models.into_iter().collect();
     unpriced_list.sort();
 
-    let previous = prev_range.map(|_| {
-        obj! {
-            "costUsd" => round_usd(prev_cost),
-            "totalTokens" => prev_tokens,
-            "turns" => prev_turns,
-        }
-    }).unwrap_or(Value::Null);
-
-    obj! {
-        "period" => period.as_str(),
-        "fromMs" => from_ms,
-        "toMs" => to_ms,
-        "timezone" => localtime::zone_name(),
-        "granularity" => granularity,
-        "generatedAt" => now_ms,
-        "totals" => obj! {
-            "turns" => total_turns,
-            "costUsd" => round_usd(total_cost),
-            "reportedCostUsd" => round_usd(reported_cost),
-            "estimatedCostUsd" => round_usd(estimated_cost),
-            "externalCostUsd" => round_usd(external_cost),
-            "externalTokens" => external_tokens,
-            "externalTurns" => external_turns,
-            "inputTokens" => total_tokens.input_tokens,
-            "cachedReadTokens" => total_tokens.cached_read_tokens,
-            "cachedWriteTokens" => total_tokens.cached_write_tokens,
-            "outputTokens" => total_tokens.output_tokens,
-            "thoughtTokens" => total_tokens.thought_tokens,
-            "totalTokens" => total_tokens.effective_total_tokens(),
-            "unpricedModels" => unpriced_list,
+    UsageReport {
+        period,
+        from_ms,
+        to_ms,
+        timezone: localtime::zone_name(),
+        granularity,
+        generated_at: now_ms,
+        totals: UsageTotals {
+            turns: total_turns,
+            cost_usd: round_usd(total_cost),
+            reported_cost_usd: round_usd(reported_cost),
+            estimated_cost_usd: round_usd(estimated_cost),
+            external_cost_usd: round_usd(external_cost),
+            external_tokens,
+            external_turns,
+            input_tokens: total_tokens.input_tokens,
+            cached_read_tokens: total_tokens.cached_read_tokens,
+            cached_write_tokens: total_tokens.cached_write_tokens,
+            output_tokens: total_tokens.output_tokens,
+            thought_tokens: total_tokens.thought_tokens,
+            total_tokens: total_tokens.effective_total_tokens(),
+            unpriced_models: unpriced_list,
         },
-        "previous" => previous,
-        "buckets" => bucket_vals,
-        "byAgent" => agent_vals,
-        "byModel" => model_vals,
+        previous: prev_range.map(|_| UsagePrevious { cost_usd: round_usd(prev_cost), total_tokens: prev_tokens, turns: prev_turns }),
+        buckets: bucket_vals,
+        by_agent: agent_vals,
+        by_model: model_vals,
+        // filled in by UsageStore::query_with_quotas
+        quota_windows: Vec::new(),
+        pricing: UsagePricingStatus::default(),
     }
 }

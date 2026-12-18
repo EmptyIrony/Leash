@@ -1,5 +1,9 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.QuotaCapSource
+import dev.leash.personal.core.protocol.QuotaInfo
+import dev.leash.personal.core.protocol.QuotaWindowTelemetry
+import dev.leash.personal.core.protocol.UsageReport
 import kotlin.math.max
 import kotlin.math.min
 
@@ -175,8 +179,8 @@ object QuotaForecastEngine {
         val unitSeconds = if (isDailyUnit) DAILY_SECONDS else 3600.0
 
         val spendUsd = telemetry?.windowSpendUsd ?: 0.0
-        val tokens = telemetry?.windowTokens ?: 0
-        val turns = telemetry?.windowTurns ?: 0
+        val tokens = telemetry?.windowTokens ?: 0L
+        val turns = telemetry?.windowTurns ?: 0L
         val baseline = baselineCapUsd
 
         val liveUsed = remainingFraction?.let { max(0.0, min(1.0, 1.0 - it)) }
@@ -188,7 +192,7 @@ object QuotaForecastEngine {
             telemetry?.impliedCapUsd
         }
         val observedCap = telemetry?.observedCapUsd
-        val observedSamples = telemetry?.observedSamples ?: 0
+        val observedSamples = telemetry?.observedSamples?.toInt() ?: 0
 
         val (capUsd, capSource) = resolveCap(draft, telemetry, liveImplied, observedCap, baseline)
 
@@ -347,7 +351,7 @@ object QuotaForecastEngine {
         if (liveImplied != null) return liveImplied to QuotaCapSource.Observed
         if (observedCap != null) return observedCap to QuotaCapSource.Observed
         val est = telemetry?.estimatedCapUsd
-        if (est != null && est > 0.0) return est to QuotaCapSource.fromWire(telemetry.capSource)
+        if (est != null && est > 0.0) return est to telemetry.capSource
         return baseline to QuotaCapSource.Baseline
     }
 }

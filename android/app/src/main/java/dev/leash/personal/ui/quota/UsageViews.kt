@@ -34,8 +34,11 @@ import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.Haptic
 import dev.leash.personal.core.QuotaWindowForecast
 import dev.leash.personal.core.UsageFormat
-import dev.leash.personal.core.UsagePeriod
-import dev.leash.personal.core.UsageReport
+import dev.leash.personal.core.cacheHitRate
+import dev.leash.personal.core.id
+import dev.leash.personal.core.protocol.UsageCostSource
+import dev.leash.personal.core.protocol.UsagePeriod
+import dev.leash.personal.core.protocol.UsageReport
 import dev.leash.personal.text.problemText
 import dev.leash.personal.text.res
 import dev.leash.personal.ui.components.AgentIcon
@@ -45,16 +48,16 @@ import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.bold
+import dev.leash.personal.ui.design.components.Hairline
+import dev.leash.personal.ui.design.components.RaisedCard
+import dev.leash.personal.ui.design.components.SegmentedControl
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.rememberHaptics
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.tabular
-import dev.leash.personal.ui.design.components.Hairline
-import dev.leash.personal.ui.design.components.RaisedCard
-import dev.leash.personal.ui.design.components.SegmentedControl
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @Composable
 private fun UsagePeriod.shortLabel(): String = when (this) {
@@ -75,11 +78,11 @@ private fun UsagePeriod.comparisonCaption(): String = when (this) {
 }
 
 @Composable
-private fun costSourceBadge(source: String): String = when (source) {
-    "reported" -> stringResource(R.string.usage_source_exact)
-    "mixed" -> stringResource(R.string.usage_source_mixed)
-    "unpriced" -> stringResource(R.string.usage_source_unpriced)
-    else -> stringResource(R.string.usage_source_est)
+private fun costSourceBadge(source: UsageCostSource): String = when (source) {
+    UsageCostSource.Reported -> stringResource(R.string.usage_source_exact)
+    UsageCostSource.Mixed -> stringResource(R.string.usage_source_mixed)
+    UsageCostSource.Unpriced -> stringResource(R.string.usage_source_unpriced)
+    UsageCostSource.Estimated -> stringResource(R.string.usage_source_est)
 }
 
 /**

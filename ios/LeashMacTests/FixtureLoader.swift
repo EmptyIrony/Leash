@@ -12,6 +12,15 @@ enum TestFixtures {
             .appendingPathComponent("fixtures/chat", isDirectory: true)
     }()
 
+    /// The bridge protocol samples (`fixtures/protocol`, written by bridge-rs from its types, shared with the Android tests).
+    static let protocolDirectory: URL = directory.deletingLastPathComponent().appendingPathComponent("protocol", isDirectory: true)
+
+    /// The shared sample of a generated protocol type (`fixtures/protocol/<Type>.json`).
+    static func protocolSample<T: Decodable>(_ type: T.Type) throws -> T {
+        let data = try Data(contentsOf: protocolDirectory.appendingPathComponent("\(T.self).json"))
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
     static func loadJSON(_ name: String) throws -> JSON {
         let url = directory.appendingPathComponent("\(name).json")
         let data = try Data(contentsOf: url)

@@ -1,0 +1,17 @@
+# typeshare-cli settings for tools/gen-protocol.mjs (bridge-rs/src/protocol -> Swift and Kotlin).
+
+[swift]
+# Equatable for change checks, Hashable for dictionary keys and SwiftUI identity, Sendable across actors
+default_decorators = ["Hashable", "Sendable"]
+
+# bridge-rs/src/protocol/mod.rs aliases (typeshare refuses bare 64-bit ints)
+[swift.type_mappings]
+Count = "Int"
+Millis = "Double"
+
+[kotlin]
+package = "dev.leash.personal.core.protocol"
+
+[kotlin.type_mappings]
+Count = "Long"
+Millis = "Long"

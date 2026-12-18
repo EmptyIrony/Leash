@@ -1,0 +1,56 @@
+//! The bridge's own wire types: what it sends the apps (pushes, `bridge/*` results) and the params it takes from
+//! them, as Rust structs. typeshare generates the Swift (`ios/Leash/Core/Protocol/BridgeProtocol.swift`) and Kotlin
+//! (`android/.../core/protocol/BridgeProtocol.kt`) copies from the `#[typeshare]` items here, so a field is named
+//! and typed once. ACP content the agents send (`session/update`) is not here: it stays loose JSON on every side.
+//!
+//! How to add a field (or a type):
+//!  1. Add it to the struct here. Optional fields are `Option<T>` with
+//!     `#[serde(skip_serializing_if = "Option::is_none")]`: absent on the wire, never `null`. No `#[serde(default)]`
+//!     (typeshare would make the field optional on the apps); a field without `Option` is required and the apps
+//!     reject a message without it.
+//!  2. Integers are `Count` (counts, tokens) or `Millis` (epoch or duration ms), never a bare `u64`/`i64`
+//!     (typeshare refuses 64-bit ints); `typeshare.toml` maps them (Swift `Int`/`Double`, Kotlin `Long`).
+//!     Maps are `HashMap` to typeshare (a `BTreeMap` field says `#[typeshare(serialized_as = "HashMap<K, V>")]`).
+//!     Kinds are unit enums (`"7d"` style renames are fine); no data-carrying enums: one struct per message, and
+//!     the apps switch on `op` / method by hand.
+//!  3. A new type gets a sample in `fixtures::samples()`.
+//!  4. `node tools/gen-protocol.mjs` (needs `typeshare-cli` 1.13.4) regenerates both app copies;
+//!     `LEASH_REGEN_FIXTURES=1 cargo test protocol::` rewrites `fixtures/protocol/`. Both app test suites decode
+//!     every fixture and must write back the same JSON. Then use the field in the bridge and the apps.
+//!
+//! The bridge itself still speaks `crate::json::Value`: build the struct, then `to_value` (field order kept).
+
+pub mod quota;
+pub mod usage;
+#[cfg(test)]
+mod fixtures;
+
+pub use quota::*;
+pub use usage::*;
+
+use crate::json::{self, Value};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+
+/// A count (turns, tokens): Swift `Int`, Kotlin `Long` (typeshare.toml).
+pub type Count = u64;
+/// Milliseconds, an epoch time or a duration: Swift `Double`, Kotlin `Long` (typeshare.toml).
+pub type Millis = u64;
+
+/// A protocol struct as the bridge's JSON, keys in field order.
+pub fn to_value<T: Serialize>(t: &T) -> Value {
+    let text = serde_json::to_string(t).expect("protocol types always serialize");
+    json::parse(&text).expect("serde_json writes valid JSON")
+}
+
+/// Strictly reads a protocol struct (params from the apps): a missing required field or a wrong type is an error.
+pub fn from_value<T: DeserializeOwned>(v: &Value) -> Result<T, String> {
+    serde_json::from_str(&v.to_json()).map_err(|e| e.to_string())
+}
+
+/// A push: `{op, ...the struct's fields}`.
+pub fn push<T: Serialize>(op: &str, msg: &T) -> Value {
+    let mut out = obj! { "op" => op };
+    if let Value::Object(m) = to_value(msg) { out.obj_mut().extend(&m); }
+    out
+}

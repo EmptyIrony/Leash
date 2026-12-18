@@ -14,6 +14,7 @@ use super::extract::TokenBreakdown;
 use super::pricing::PricingTable;
 use super::StoredRecord;
 use crate::json::{self, Value};
+use crate::protocol::{self, QuotaCapSource, QuotaInfo, QuotaPool, QuotaWindowTelemetry};
 use std::collections::HashMap;
 
 const HOUR_MS: u64 = 3_600_000;
@@ -243,49 +244,37 @@ pub fn is_forecast_window(window: &str) -> bool {
 
 /// Whether a pool's windows count towards the cross-harness runway summary: Claude's model-scoped
 /// sub-pools (e.g. Fable) are already inside the general "claude" pool, so they are left out when it is forecast.
-pub fn counts_in_summary(agent: &str, pool_id: &str, pools: &[Value]) -> bool {
+pub fn counts_in_summary(agent: &str, pool_id: &str, pools: &[QuotaPool]) -> bool {
     if agent != "claude" || pool_id == "claude" {
         return true;
     }
-    !pools.iter().any(|p| {
-        p.get("id").as_str() == Some("claude") && p.get("buckets").items().iter().any(|b| is_forecast_window(b.get("window").str_or_empty()))
-    })
+    !pools.iter().any(|p| p.id == "claude" && p.buckets.iter().any(|b| is_forecast_window(&b.window)))
 }
 
 /// The live quota reading as the apps get it: each forecast-window bucket carries its `baselineCapUsd`
 /// and each pool says whether it `countsInSummary`, so no client keeps its own cap table.
-pub fn decorate_live_quota(agent: &str, quota: &Value) -> Value {
-    if !quota.get("pools").is_array() {
-        return quota.clone();
+pub fn decorate_quota(agent: &str, quota: &mut QuotaInfo) {
+    let plan_tier = quota.plan_tier.clone();
+    let summary: Vec<bool> = quota.pools.iter().map(|p| counts_in_summary(agent, &p.id, &quota.pools)).collect();
+    for (pool, in_summary) in quota.pools.iter_mut().zip(summary) {
+        pool.counts_in_summary = in_summary;
+        for b in pool.buckets.iter_mut() {
+            b.baseline_cap_usd = is_forecast_window(&b.window)
+                .then(|| round_usd2(baseline_cap_usd(agent, &pool.id, &b.window, plan_tier.as_deref())));
+        }
     }
-    let mut out = quota.clone();
-    let plan_tier = quota.get("planTier").as_str();
-    let pools = quota.get("pools").items();
-    let decorated: Vec<Value> = pools
-        .iter()
-        .map(|p| {
-            let mut pool = p.clone();
-            let pool_id = p.get("id").str_or(agent);
-            let buckets: Vec<Value> = p
-                .get("buckets")
-                .items()
-                .iter()
-                .map(|b| {
-                    let mut bucket = b.clone();
-                    let window = b.get("window").str_or_empty();
-                    if is_forecast_window(window) {
-                        bucket.set("baselineCapUsd", round_usd2(baseline_cap_usd(agent, pool_id, window, plan_tier)));
-                    }
-                    bucket
-                })
-                .collect();
-            pool.set("buckets", buckets);
-            pool.set("countsInSummary", counts_in_summary(agent, pool_id, pools));
-            pool
-        })
-        .collect();
-    out.set("pools", decorated);
-    out
+}
+
+/// An agent's quota feed (the pollers' loose JSON), typed and decorated; None without a reading.
+pub fn live_quota(agent: &str, feed: &Value) -> Option<QuotaInfo> {
+    let mut q = crate::quota::read_feed(feed)?;
+    decorate_quota(agent, &mut q);
+    Some(q)
+}
+
+/// `live_quota` as JSON (null without a reading).
+pub fn decorate_live_quota(agent: &str, feed: &Value) -> Value {
+    live_quota(agent, feed).map(|q| protocol::to_value(&q)).unwrap_or(Value::Null)
 }
 
 /// Match a usage model entry to a quota pool (mirrors `QuotaInfo.pool(forModel:)` / `limiting(forModel:agent:)`).
@@ -389,7 +378,7 @@ fn round_usd2(v: f64) -> f64 {
 pub struct AgentQuotaInput {
     pub id: String,
     pub label: String,
-    pub quota: Value,
+    pub quota: Option<QuotaInfo>,
 }
 
 #[derive(Default)]
@@ -439,28 +428,18 @@ fn sum_pool_window(
 /// Earliest SQLite timestamp needed to cover all active quota windows (at least 7 days back, up to 31 days for monthly).
 pub fn required_lookback_ms(agents: &[AgentQuotaInput], now_ms: u64) -> u64 {
     let mut earliest = now_ms.saturating_sub(WINDOW_WEEKLY_MS);
-    for a in agents {
-        for p in a.quota.get("pools").items() {
-            for b in p.get("buckets").items() {
-                let w = b.get("window").str_or("5h");
-                let dur = window_duration_ms(w);
-                let start = b
-                    .get("resetTime")
-                    .as_str()
-                    .and_then(parse_iso_ms)
-                    .map(|r| r.saturating_sub(dur))
-                    .unwrap_or_else(|| now_ms.saturating_sub(dur));
-                if start < earliest {
-                    earliest = start;
-                }
-            }
+    for b in agents.iter().filter_map(|a| a.quota.as_ref()).flat_map(|q| &q.pools).flat_map(|p| &p.buckets) {
+        let dur = window_duration_ms(&b.window);
+        let start = b.reset_ms.map(|r| r.saturating_sub(dur)).unwrap_or_else(|| now_ms.saturating_sub(dur));
+        if start < earliest {
+            earliest = start;
         }
     }
     earliest
 }
 
-/// Build the `quotaWindows` payload array for `bridge/usage`.
-/// Returns `(json_array, observed_state_changed)` so the caller can persist any newly learned EMA.
+/// Build the `quotaWindows` of `bridge/usage`.
+/// Returns `(windows, observed_state_changed)` so the caller can persist any newly learned EMA.
 pub fn build_quota_windows(
     agents: &[AgentQuotaInput],
     records: &[StoredRecord],
@@ -468,7 +447,7 @@ pub fn build_quota_windows(
     state: &mut QuotaBudgetState,
     agent_filter: Option<&str>,
     now_ms: u64,
-) -> (Vec<Value>, bool) {
+) -> (Vec<QuotaWindowTelemetry>, bool) {
     let mut out = Vec::new();
     let mut dirty = false;
 
@@ -478,24 +457,22 @@ pub fn build_quota_windows(
                 continue;
             }
         }
-        let plan_tier = ag.quota.get("planTier").as_str();
-        let pools = ag.quota.get("pools").items();
+        let pools: &[QuotaPool] = ag.quota.as_ref().map(|q| q.pools.as_slice()).unwrap_or(&[]);
+        let plan_tier = ag.quota.as_ref().and_then(|q| q.plan_tier.as_deref());
 
         if !pools.is_empty() {
             for p in pools {
-                let pool_id = p.get("id").str_or(ag.id.as_str());
-                let pool_label = p.get("label").str_or(ag.label.as_str());
-                let pool_model = p.get("model").as_str();
+                let pool_id = p.id.as_str();
+                let pool_model = p.model.as_deref();
                 let in_summary = counts_in_summary(&ag.id, pool_id, pools);
-                for b in p.get("buckets").items() {
-                    let window = b.get("window").str_or("other");
+                for b in &p.buckets {
+                    let window = b.window.as_str();
                     if !is_forecast_window(window) {
                         continue;
                     }
                     let dur_ms = window_duration_ms(window);
-                    let remaining_frac = b.get("remainingFraction").as_f64().map(|f| f.clamp(0.0, 1.0));
-                    let reset_iso = b.get("resetTime").as_str();
-                    let reset_ms = reset_iso.and_then(parse_iso_ms);
+                    let remaining_frac = b.remaining_fraction.map(|f| f.clamp(0.0, 1.0));
+                    let reset_ms = b.reset_ms;
                     let window_start_ms = reset_ms
                         .map(|r| r.saturating_sub(dur_ms))
                         .unwrap_or_else(|| now_ms.saturating_sub(dur_ms));
@@ -532,59 +509,42 @@ pub fn build_quota_windows(
                     let custom = state.overrides.get(&key);
 
                     let (cap_usd, cap_source) = if let Some(ov) = custom {
-                        (ov.usd, "custom")
+                        (ov.usd, QuotaCapSource::Custom)
                     } else if let Some(imp) = implied_usd {
-                        (imp, "observed")
+                        (imp, QuotaCapSource::Observed)
                     } else if let Some(ob) = observed {
-                        (ob.usd, "observed")
+                        (ob.usd, QuotaCapSource::Observed)
                     } else {
-                        (baseline, "baseline")
+                        (baseline, QuotaCapSource::Baseline)
                     };
 
-                    let mut item = obj! {
-                        "key" => key.as_str(),
-                        "agent" => ag.id.as_str(),
-                        "agentLabel" => ag.label.as_str(),
-                        "poolId" => pool_id,
-                        "poolLabel" => pool_label,
-                        "window" => window,
-                        "windowDurationMs" => dur_ms,
-                        "windowStartMs" => window_start_ms,
-                        "hasLiveQuota" => true,
-                        "windowSpendUsd" => round_usd(stats.spend_usd),
-                        "windowTokens" => stats.tokens,
-                        "windowTurns" => stats.turns,
-                        "estimatedCapUsd" => round_usd2(cap_usd),
-                        "baselineCapUsd" => round_usd2(baseline),
-                        "capSource" => cap_source,
-                        "countsInSummary" => in_summary,
-                    };
-                    if let Some(pt) = plan_tier {
-                        item.set("planTier", pt);
-                    }
-                    if let Some(pm) = pool_model {
-                        item.set("poolModel", pm);
-                    }
-                    if let Some(rf) = remaining_frac {
-                        item.set("remainingFraction", rf);
-                    }
-                    if let Some(rs) = reset_iso {
-                        item.set("resetTime", rs);
-                    }
-                    if let Some(rm) = reset_ms {
-                        item.set("resetMs", rm);
-                    }
-                    if let Some(imp) = implied_usd {
-                        item.set("impliedCapUsd", round_usd2(imp));
-                    }
-                    if let Some(ob) = observed {
-                        item.set("observedCapUsd", round_usd2(ob.usd));
-                        item.set("observedSamples", ob.samples as u64);
-                    }
-                    if let Some(ov) = custom {
-                        item.set("customCapUsd", round_usd2(ov.usd));
-                    }
-                    out.push(item);
+                    out.push(QuotaWindowTelemetry {
+                        key: key.clone(),
+                        agent: ag.id.clone(),
+                        agent_label: ag.label.clone(),
+                        pool_id: pool_id.to_string(),
+                        pool_label: p.label.clone(),
+                        window: window.to_string(),
+                        window_duration_ms: dur_ms,
+                        window_start_ms,
+                        has_live_quota: true,
+                        window_spend_usd: round_usd(stats.spend_usd),
+                        window_tokens: stats.tokens,
+                        window_turns: stats.turns,
+                        estimated_cap_usd: round_usd2(cap_usd),
+                        baseline_cap_usd: round_usd2(baseline),
+                        cap_source,
+                        counts_in_summary: in_summary,
+                        plan_tier: plan_tier.map(str::to_string),
+                        pool_model: pool_model.map(str::to_string),
+                        remaining_fraction: remaining_frac,
+                        reset_ms,
+                        implied_cap_usd: implied_usd.map(round_usd2),
+                        observed_cap_usd: observed.map(|ob| round_usd2(ob.usd)),
+                        observed_samples: observed.map(|ob| ob.samples as u64),
+                        custom_cap_usd: custom.map(|ov| round_usd2(ov.usd)),
+                        first_turn_ms: None,
+                    });
                 }
             }
         } else {
@@ -606,35 +566,37 @@ pub fn build_quota_windows(
                 let baseline = baseline_cap_usd(&ag.id, &ag.id, window, None);
                 let custom = state.overrides.get(&key);
                 let (cap_usd, cap_source) = if let Some(ov) = custom {
-                    (ov.usd, "custom")
+                    (ov.usd, QuotaCapSource::Custom)
                 } else {
-                    (baseline, "baseline")
+                    (baseline, QuotaCapSource::Baseline)
                 };
-                let mut item = obj! {
-                    "key" => key.as_str(),
-                    "agent" => ag.id.as_str(),
-                    "agentLabel" => ag.label.as_str(),
-                    "poolId" => ag.id.as_str(),
-                    "poolLabel" => ag.label.as_str(),
-                    "window" => window,
-                    "windowDurationMs" => dur_ms,
-                    "windowStartMs" => window_start_ms,
-                    "hasLiveQuota" => false,
-                    "windowSpendUsd" => round_usd(stats.spend_usd),
-                    "windowTokens" => stats.tokens,
-                    "windowTurns" => stats.turns,
-                    "estimatedCapUsd" => round_usd2(cap_usd),
-                    "baselineCapUsd" => round_usd2(baseline),
-                    "capSource" => cap_source,
-                    "countsInSummary" => true,
-                };
-                if let Some(ov) = custom {
-                    item.set("customCapUsd", round_usd2(ov.usd));
-                }
-                if let Some(first) = stats.earliest_ts {
-                    item.set("firstTurnMs", first);
-                }
-                out.push(item);
+                out.push(QuotaWindowTelemetry {
+                    key,
+                    agent: ag.id.clone(),
+                    agent_label: ag.label.clone(),
+                    pool_id: ag.id.clone(),
+                    pool_label: ag.label.clone(),
+                    window: window.to_string(),
+                    window_duration_ms: dur_ms,
+                    window_start_ms,
+                    has_live_quota: false,
+                    window_spend_usd: round_usd(stats.spend_usd),
+                    window_tokens: stats.tokens,
+                    window_turns: stats.turns,
+                    estimated_cap_usd: round_usd2(cap_usd),
+                    baseline_cap_usd: round_usd2(baseline),
+                    cap_source,
+                    counts_in_summary: true,
+                    plan_tier: None,
+                    pool_model: None,
+                    remaining_fraction: None,
+                    reset_ms: None,
+                    implied_cap_usd: None,
+                    observed_cap_usd: None,
+                    observed_samples: None,
+                    custom_cap_usd: custom.map(|ov| round_usd2(ov.usd)),
+                    first_turn_ms: stats.earliest_ts,
+                });
             }
         }
     }

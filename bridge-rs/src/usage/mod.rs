@@ -27,6 +27,7 @@ pub use speed::TurnSpeedClock;
 
 use crate::json::Value;
 use crate::net::FetchFn;
+use crate::protocol::{QuotaBudgetMode, UsageBudgetResult, UsagePricingStatus};
 use crate::platform::{self, Platform};
 use crate::rt;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -520,7 +521,7 @@ impl UsageStore {
     pub fn query(&self, params_val: &Value, agent_labels: &HashMap<String, String>) -> Value {
         let mut agents: Vec<AgentQuotaInput> = agent_labels
             .iter()
-            .map(|(id, label)| AgentQuotaInput { id: id.clone(), label: label.clone(), quota: Value::Null })
+            .map(|(id, label)| AgentQuotaInput { id: id.clone(), label: label.clone(), quota: None })
             .collect();
         agents.sort_by(|a, b| a.id.cmp(&b.id));
         self.query_with_quotas(params_val, &agents)
@@ -601,15 +602,9 @@ impl UsageStore {
                 (g.log)(format!("usage: save quota budgets failed: {}", e));
             }
         }
-        report.set("quotaWindows", quota_windows);
+        report.quota_windows = quota_windows;
         let cache_info = pricing.cache_info();
-        report.set(
-            "pricing",
-            obj! {
-                "cacheSyncedAt" => cache_info.synced_at.map(Value::from).unwrap_or(Value::Null),
-                "cachedModels" => cache_info.model_count as u64,
-            },
-        );
+        report.pricing = UsagePricingStatus { cache_synced_at: cache_info.synced_at, cached_models: cache_info.model_count as u64 };
         drop(g);
         if let Some((inflight, on_change)) = remote_inflight {
             let store = self.clone();
@@ -623,34 +618,31 @@ impl UsageStore {
                 }
             });
         }
-        report
+        crate::protocol::to_value(&report)
     }
 
     /// Update or reset a harness/pool/window USD capacity override (`bridge/usageBudget`).
     pub fn set_quota_budget(
         &self,
         key: &str,
-        mode: &str,
+        mode: QuotaBudgetMode,
         usd: Option<f64>,
         now_ms: u64,
-    ) -> Result<Value, String> {
+    ) -> Result<UsageBudgetResult, String> {
         let mut g = self.0.lock().unwrap();
-        let normalized_mode = mode.trim().to_lowercase();
-        if normalized_mode == "auto" || normalized_mode == "reset" {
-            g.budgets.set_auto(key);
-        } else if normalized_mode == "custom" {
-            let val = usd.ok_or_else(|| "usd is required for custom mode".to_string())?;
-            g.budgets.set_custom(key, val, now_ms)?;
-        } else {
-            return Err(format!("unknown mode: {}", mode));
+        match mode {
+            QuotaBudgetMode::Auto => g.budgets.set_auto(key),
+            QuotaBudgetMode::Custom => {
+                let val = usd.ok_or_else(|| "usd is required for custom mode".to_string())?;
+                g.budgets.set_custom(key, val, now_ms)?;
+            }
         }
         g.budgets.save(g.budgets_path.as_deref())?;
         let active_usd = g.budgets.overrides.get(key.trim()).map(|o| o.usd);
-        Ok(obj! {
-            "ok" => true,
-            "key" => key.trim(),
-            "mode" => if active_usd.is_some() { "custom" } else { "auto" },
-            "usd" => active_usd.map(Value::from).unwrap_or(Value::Null),
+        Ok(UsageBudgetResult {
+            key: key.trim().to_string(),
+            mode: if active_usd.is_some() { QuotaBudgetMode::Custom } else { QuotaBudgetMode::Auto },
+            usd: active_usd,
         })
     }
 

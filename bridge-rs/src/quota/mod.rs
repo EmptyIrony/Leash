@@ -4,6 +4,7 @@
 
 use crate::hub::{LogFn, QuotaApi};
 use crate::json::Value;
+use crate::protocol::{QuotaBucket, QuotaInfo, QuotaPool};
 use crate::rt::{self, Deferred};
 use std::sync::{Arc, Mutex};
 
@@ -68,6 +69,36 @@ pub fn normalize_quota(status: &Value) -> Option<Value> {
     list.sort_by(|a, b| { let (x, y) = (a.get("id").str_or_empty(), b.get("id").str_or_empty()); rank(x).cmp(&rank(y)).then_with(|| crate::text::locale_cmp(x, y)) });
     let tier = status.get("plan_tier");
     Some(obj! { "planTier" => tier.clone(), "pools" => list, "fetchedAt" => rt::now_ms() })
+}
+
+/// Types a poller's reading (`normalize_quota`'s shape, or the Claude helper's): loose on purpose, as the agents'
+/// own feeds change under us. A pool or bucket without an id is dropped, a label defaults to the id, a window to
+/// `other`; `resetTime` (ISO 8601) becomes `resetMs`. None unless there is a `pools` list.
+/// `countsInSummary` and `baselineCapUsd` are the bridge's own: `usage::budget::live_quota` sets them.
+pub fn read_feed(feed: &Value) -> Option<QuotaInfo> {
+    let pools = feed.get("pools").as_array()?;
+    let pools = pools.iter().filter_map(|p| {
+        let id = p.get("id").as_str()?;
+        let buckets = p.get("buckets").items().iter().filter_map(|b| Some(QuotaBucket {
+            id: b.get("id").as_str()?.to_string(),
+            window: b.get("window").str_or("other").to_string(),
+            remaining_fraction: b.get("remainingFraction").as_f64().filter(|f| f.is_finite()).map(|f| f.clamp(0.0, 1.0)),
+            reset_ms: b.get("resetMs").as_u64().or_else(|| b.get("resetTime").as_str().and_then(crate::usage::budget::parse_iso_ms)),
+            baseline_cap_usd: None,
+        })).collect();
+        Some(QuotaPool {
+            id: id.to_string(),
+            label: p.get("label").str_or(id).to_string(),
+            model: p.get("model").as_str().filter(|m| !m.is_empty()).map(str::to_string),
+            buckets,
+            counts_in_summary: true,
+        })
+    }).collect();
+    Some(QuotaInfo {
+        plan_tier: feed.get("planTier").as_str().map(str::to_string),
+        pools,
+        fetched_at: feed.get("fetchedAt").as_u64().unwrap_or_else(rt::now_ms),
+    })
 }
 
 /// What both pollers share: the latest reading, and one run at a time (concurrent callers wait for it).

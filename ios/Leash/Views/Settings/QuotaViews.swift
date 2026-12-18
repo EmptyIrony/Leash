@@ -100,7 +100,7 @@ extension QuotaSheet {
             }
             if let q = model.quotas[id] {
                 ForEach(q.pools) { pool in PoolCard(pool: pool) }
-                (Text("Updated \(q.fetchedAt.formatted(.relative(presentation: .named)))") + Text(verbatim: q.planTier.map { " · " + $0 } ?? ""))
+                (Text("Updated \(q.fetchedDate.formatted(.relative(presentation: .named)))") + Text(verbatim: q.planTier.map { " · " + $0 } ?? ""))
                     .font(.footnote).foregroundStyle(Theme.textTertiary)
                 if let e = model.quotaErrors[id] { Label(e, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Theme.attention) }
             } else {

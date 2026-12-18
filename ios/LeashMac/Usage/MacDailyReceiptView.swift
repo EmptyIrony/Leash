@@ -44,7 +44,7 @@ struct MacDailyReceiptSheet: View {
                 if loading {
                     HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Refreshing telemetry…").foregroundStyle(Theme.textSecondary) }
                 } else if let r = activeReport {
-                    Text("Updated \(r.generatedAt.formatted(.relative(presentation: .named)))")
+                    Text("Updated \(r.generatedDate.formatted(.relative(presentation: .named)))")
                 } else {
                     Text("2x Retina PNG export")
                 }
@@ -152,7 +152,7 @@ struct MacDailyReceiptSheet: View {
         guard let cg = renderExportCGImage(), let pngData = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]; panel.canCreateDirectories = true; panel.isExtensionHidden = false
-        panel.nameFieldStringValue = "leash-orbit-debrief-\(period == .days7 ? "7d" : "today")-\(ReceiptFormatting.fileStamp(activeReport?.generatedAt ?? Date())).png"
+        panel.nameFieldStringValue = "leash-orbit-debrief-\(period == .days7 ? "7d" : "today")-\(ReceiptFormatting.fileStamp(activeReport?.generatedDate ?? Date())).png"
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             Task { @MainActor in

@@ -44,8 +44,10 @@ import androidx.compose.ui.unit.sp
 import dev.leash.personal.R
 import dev.leash.personal.core.Clock
 import dev.leash.personal.core.UsageFormat
-import dev.leash.personal.core.UsagePeriod
-import dev.leash.personal.core.UsageReport
+import dev.leash.personal.core.cacheHitRate
+import dev.leash.personal.core.id
+import dev.leash.personal.core.protocol.UsagePeriod
+import dev.leash.personal.core.protocol.UsageReport
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.ContinuousShape
 import dev.leash.personal.ui.design.Leash

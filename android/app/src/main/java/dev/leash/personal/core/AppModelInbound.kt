@@ -1,5 +1,9 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.ProtocolError
+import dev.leash.personal.core.protocol.QuotaInfo
+import dev.leash.personal.core.protocol.QuotaPush
+import dev.leash.personal.core.protocol.decodeProtocol
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
@@ -11,11 +15,16 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             applyAgent(m["agent"])
             val agents = (m["agents"].array ?: emptyList()).mapNotNull(::agentInfo)
             var quotas = s.quotas
-            for (a in m["agents"].array ?: emptyList()) {
-                val id = a["id"].string ?: continue
-                QuotaInfo.parse(a["quota"])?.let { quotas = quotas + (id to it) }
+            var quotaErrors = s.quotaErrors
+            fun readQuota(id: String, j: JsonElement?) {
+                try {
+                    decodeProtocol<QuotaInfo>(j, "quota")?.let { quotas = quotas + (id to it) }
+                } catch (e: ProtocolError) {
+                    quotaErrors = quotaErrors + (id to e.toProblem())
+                }
             }
-            if (agents.isEmpty()) QuotaInfo.parse(m["quota"])?.let { quotas = quotas + ("agy" to it) }
+            for (a in m["agents"].array ?: emptyList()) readQuota(a["id"].string ?: continue, a["quota"])
+            if (agents.isEmpty()) readQuota("agy", m["quota"])
             val running = (m["running"].array ?: emptyList()).mapNotNull { it.string }.toSet()
             val pend = LinkedHashMap<String, PendingRequest>()
             for (p in m["pending"].array ?: emptyList()) parsePending(p)?.let { pend[it.key] = it }
@@ -34,6 +43,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                     deskAttended = desk,
                     agents = agents,
                     quotas = quotas,
+                    quotaErrors = quotaErrors,
                     pending = pend,
                     running = running,
                 )
@@ -160,8 +170,13 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             }
         }
         "quota" -> {
-            val id = m["agentId"].string ?: "agy"
-            QuotaInfo.parse(m["quota"])?.let { q -> set { copy(quotas = quotas + (id to q), quotaErrors = quotaErrors - id) } }
+            try {
+                val push = decodeProtocol<QuotaPush>(m, "quota push") ?: return
+                set { copy(quotas = quotas + (push.agentId to push.quota), quotaErrors = quotaErrors - push.agentId) }
+            } catch (e: ProtocolError) {
+                val id = m["agentId"].string ?: "agy"
+                set { copy(quotaErrors = quotaErrors + (id to e.toProblem())) }
+            }
         }
         "usage_changed" -> set { copy(usageSupported = true, usageVersion = usageVersion + 1) }
         "desk" -> set { copy(deskAttended = m["attended"].bool ?: m["desk"].bool ?: false) }

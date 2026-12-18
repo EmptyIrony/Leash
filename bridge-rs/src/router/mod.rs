@@ -181,27 +181,27 @@ impl Router {
         if method == "bridge/info" { return Ok(self.info()); }
         if method == "bridge/agents" { return Ok(obj! { "agents" => self.order.iter().map(|id| self.hubs[id].agent_summary()).collect::<Vec<_>>() }); }
         if method == "bridge/usage" {
+            let p: crate::protocol::UsageQueryParams = crate::protocol::from_value(&params).map_err(|e| RpcError::new(-32602, e))?;
             let agents: Vec<crate::usage::AgentQuotaInput> = self
                 .order
                 .iter()
                 .map(|id| {
                     let h = &self.hubs[id];
-                    let quota = h.quota().map(|q| q.latest()).unwrap_or(Value::Null);
-                    crate::usage::AgentQuotaInput { id: id.clone(), label: h.label.clone(), quota }
+                    crate::usage::AgentQuotaInput { id: id.clone(), label: h.label.clone(), quota: h.quota().and_then(|q| q.latest()) }
                 })
                 .collect();
-            return Ok(self.usage.query_with_quotas(&params, &agents));
+            let mut query = obj! { "period" => p.period.as_str() };
+            if let Some(a) = p.agent { query.set("agent", a); }
+            return Ok(self.usage.query_with_quotas(&query, &agents));
         }
         if method == "bridge/usageBudget" {
-            let key = params.get("key").str_or_empty();
-            let mode = params.get("mode").str_or("custom");
-            let usd = params.get("usd").as_f64();
+            let p: crate::protocol::UsageBudgetParams = crate::protocol::from_value(&params).map_err(|e| RpcError::new(-32602, e))?;
             let res = self
                 .usage
-                .set_quota_budget(key, mode, usd, rt::now_ms())
+                .set_quota_budget(&p.key, p.mode, p.usd, rt::now_ms())
                 .map_err(|e| RpcError::new(-32602, e))?;
             self.broadcast(&obj! { "op" => "usage_changed" });
-            return Ok(res);
+            return Ok(crate::protocol::to_value(&res));
         }
         if method.starts_with("team/") { return self.team.handle(method, &params); }
         // a conversation read (on screen, or marked read) or marked unread on one device: the others follow at once

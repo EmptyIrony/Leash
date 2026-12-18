@@ -7,25 +7,28 @@ extension AppModel {
         guard isConnected else { return nil }
         usageLoading = true
         defer { usageLoading = false }
-        var params: [String: JSON] = ["period": .string(period.rawValue)]
-        if let agent, !agent.isEmpty {
-            params["agent"] = .string(agent)
-        }
+        let params = UsageQueryParams(period: period, agent: agent.flatMap { $0.isEmpty ? nil : $0 })
         do {
-            let r = try await link.call("bridge/usage", .object(params), timeout: 20)
-            if let report = UsageReport(r) {
-                usageSupported = true
-                usageError = nil
-                if agent == nil {
-                    usageReports[period] = report
-                }
-                return report
+            let r = try await link.call("bridge/usage", JSON(encoding: params), timeout: 20)
+            let report = try r.decoded(as: UsageReport.self, what: "usage report")
+            usageSupported = true
+            usageError = nil
+            if agent == nil {
+                usageReports[period] = report
             }
-            usageError = String(localized: "Unexpected usage response from bridge")
-            return nil
+            return report
         } catch {
             usageError = error.localizedDescription
             return nil
+        }
+    }
+
+    /// An agent's quota in `ready` (absent or null without a reading); a malformed one shows as that agent's quota error.
+    func applyQuota(_ j: JSON?, agent id: String) {
+        do {
+            if let q = try j.decodedIfPresent(as: QuotaInfo.self, what: "quota") { quotas[id] = q }
+        } catch {
+            quotaErrors[id] = error.localizedDescription
         }
     }
 
@@ -39,16 +42,15 @@ extension AppModel {
     func commitQuotaBudget(key: String, adjustment: QuotaBudgetAdjustment) async -> Bool {
         quotaBudgetDrafts[key] = adjustment
         guard isConnected else { return false }
-        var params: [String: JSON] = ["key": .string(key)]
+        let params: UsageBudgetParams
         switch adjustment {
         case .auto:
-            params["mode"] = .string("auto")
+            params = UsageBudgetParams(key: key, mode: .auto, usd: nil)
         case .custom(let usd):
-            params["mode"] = .string("custom")
-            params["usd"] = .number(usd)
+            params = UsageBudgetParams(key: key, mode: .custom, usd: usd)
         }
         do {
-            _ = try await link.call("bridge/usageBudget", .object(params), timeout: 15)
+            _ = try await link.call("bridge/usageBudget", JSON(encoding: params), timeout: 15)
             // Keep draft briefly until the broadcast `usage_changed` refreshes the report, then clear it
             if quotaBudgetDrafts[key] == adjustment {
                 quotaBudgetDrafts.removeValue(forKey: key)

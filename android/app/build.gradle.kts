@@ -4,6 +4,8 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    // the bridge's wire types (core/protocol/BridgeProtocol.kt, generated from bridge-rs/src/protocol)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 // Built-in Tailscale: the Go node as an AAR from the :tailnet module (gomobile bind on the build host). Without an NDK to build it

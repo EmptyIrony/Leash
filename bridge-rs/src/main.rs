@@ -21,6 +21,7 @@ pub mod phone;
 pub mod ext;
 pub mod notify;
 pub mod agylock;
+pub mod protocol;
 pub mod quota;
 pub mod usage;
 pub mod agents;

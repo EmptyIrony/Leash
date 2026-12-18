@@ -5,53 +5,19 @@ import XCTest
 @MainActor
 final class QuotaForecastTests: XCTestCase {
     func testDecodesQuotaWindowsFromUsageReport() throws {
-        let raw = """
-        {
-          "period": "7d",
-          "granularity": "day",
-          "timezone": "Asia/Shanghai",
-          "generatedAt": 1797310000000,
-          "totals": { "turns": 2, "costUsd": 6.0, "totalTokens": 10000 },
-          "buckets": [],
-          "byAgent": [],
-          "byModel": [],
-          "quotaWindows": [
-            {
-              "key": "claude:claude:5h",
-              "agent": "claude",
-              "agentLabel": "Claude Code",
-              "poolId": "claude",
-              "poolLabel": "Claude",
-              "planTier": "Max",
-              "window": "5h",
-              "windowDurationMs": 18000000,
-              "windowStartMs": 1797299200000,
-              "hasLiveQuota": true,
-              "remainingFraction": 0.7,
-              "resetTime": "2026-12-15T14:00:00Z",
-              "windowSpendUsd": 6.0,
-              "windowTokens": 10000,
-              "windowTurns": 2,
-              "estimatedCapUsd": 20.0,
-              "baselineCapUsd": 20.0,
-              "capSource": "observed",
-              "impliedCapUsd": 20.0,
-              "observedCapUsd": 20.0,
-              "observedSamples": 1
-            }
-          ]
-        }
-        """
-        let json = try JSONDecoder().decode(JSON.self, from: Data(raw.utf8))
-        let report = try XCTUnwrap(UsageReport(json))
-        XCTAssertEqual(report.quotaWindows.count, 1)
+        let report = try TestFixtures.protocolSample(UsageReport.self)
+        XCTAssertEqual(report.quotaWindows.count, 2)
         let w = try XCTUnwrap(report.quotaWindows.first)
         XCTAssertEqual(w.id, "claude:claude:5h")
-        XCTAssertEqual(w.estimatedCapUsd, 20.0, accuracy: 1e-6)
-        XCTAssertEqual(w.capSource, "observed")
-        XCTAssertEqual(w.windowSpendUsd, 6.0, accuracy: 1e-6)
+        XCTAssertEqual(w.estimatedCapUsd, 20.83, accuracy: 1e-6)
+        XCTAssertEqual(w.capSource, .observed)
+        XCTAssertEqual(w.windowSpendUsd, 6.25, accuracy: 1e-6)
         XCTAssertTrue(w.hasLiveQuota)
-        XCTAssertNotNil(w.resetDate)
+        XCTAssertEqual(w.resetDate, Date(timeIntervalSince1970: 1_797_307_200))
+        let ledger = report.quotaWindows[1]
+        XCTAssertEqual(ledger.capSource, .custom)
+        XCTAssertFalse(ledger.hasLiveQuota)
+        XCTAssertNil(ledger.resetDate)
     }
 
     func testSurvivingAndDepletingPaceMath() throws {
@@ -121,25 +87,16 @@ final class QuotaForecastTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         // Weekly window: 2 days elapsed, 5 days remaining, 60% left (40% used) => 20%/day => 3 days left (depletes 2 days early)
         let reset = now.addingTimeInterval(5 * 86_400)
-        let quota = QuotaInfo([
-            "planTier": "Pro",
-            "fetchedAt": .number(now.timeIntervalSince1970 * 1000),
-            "pools": [
-                [
-                    "id": "claude",
-                    "label": "Claude",
-                    "buckets": [
-                        [
-                            "id": "wk",
-                            "window": "weekly",
-                            "remainingFraction": 0.60,
-                            "resetTime": .string(ISO8601DateFormatter().string(from: reset)),
-                            "baselineCapUsd": 150,
-                        ]
-                    ],
-                ]
+        let quota = QuotaInfo(
+            planTier: "Pro",
+            pools: [
+                QuotaPool(id: "claude", label: "Claude", model: nil, buckets: [
+                    QuotaBucket(id: "wk", window: "weekly", remainingFraction: 0.60,
+                                resetMs: reset.timeIntervalSince1970 * 1000, baselineCapUsd: 150),
+                ], countsInSummary: true),
             ],
-        ])!
+            fetchedAt: now.timeIntervalSince1970 * 1000
+        )
 
         let built = QuotaForecastEngine.build(
             report: nil,
@@ -216,6 +173,7 @@ final class QuotaForecastTests: XCTestCase {
             "poolLabel": "Codex",
             "window": "5h",
             "windowDurationMs": 18_000_000,
+            "windowStartMs": 1_799_982_000_000,
             "hasLiveQuota": false,
             "windowSpendUsd": 5.0,
             "windowTokens": 50_000,
@@ -223,9 +181,10 @@ final class QuotaForecastTests: XCTestCase {
             "estimatedCapUsd": 20.0,
             "baselineCapUsd": 15.0,
             "capSource": "custom",
+            "countsInSummary": true,
             "customCapUsd": 20.0,
         ]
-        let tel = try XCTUnwrap(QuotaWindowTelemetry(codexJson))
+        let tel = try codexJson.decoded(as: QuotaWindowTelemetry.self, what: "quota window")
         let codex = QuotaForecastEngine.evaluateWindow(
             key: tel.id, agent: tel.agent, agentLabel: tel.agentLabel, poolId: tel.poolId, poolLabel: tel.poolLabel,
             planTier: nil, window: tel.window, hasLiveQuota: false,
@@ -244,29 +203,20 @@ final class QuotaForecastTests: XCTestCase {
     func testLiveQuotaUsesBridgeBaselineAndSummaryFlag() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let reset = now.addingTimeInterval(4 * 86_400)
-        let resetIso: JSON = .string(ISO8601DateFormatter().string(from: reset))
-        let quota = QuotaInfo([
-            "pools": [
-                [
-                    "id": "claude",
-                    "label": "Claude",
-                    "countsInSummary": true,
-                    "buckets": [
-                        ["id": "weekly_all", "window": "weekly", "remainingFraction": 0.5, "resetTime": resetIso, "baselineCapUsd": 150],
-                        ["id": "x", "window": "other", "remainingFraction": 0.9],
-                    ],
-                ],
-                [
-                    "id": "claude-fable",
-                    "label": "Claude · Fable",
-                    "model": "Fable",
-                    "countsInSummary": false,
-                    "buckets": [
-                        ["id": "weekly:Fable", "window": "weekly", "remainingFraction": 0.2, "resetTime": resetIso, "baselineCapUsd": 150],
-                    ],
-                ],
+        let resetMs = reset.timeIntervalSince1970 * 1000
+        let quota = QuotaInfo(
+            planTier: nil,
+            pools: [
+                QuotaPool(id: "claude", label: "Claude", model: nil, buckets: [
+                    QuotaBucket(id: "weekly_all", window: "weekly", remainingFraction: 0.5, resetMs: resetMs, baselineCapUsd: 150),
+                    QuotaBucket(id: "x", window: "other", remainingFraction: 0.9, resetMs: nil, baselineCapUsd: nil),
+                ], countsInSummary: true),
+                QuotaPool(id: "claude-fable", label: "Claude · Fable", model: "Fable", buckets: [
+                    QuotaBucket(id: "weekly:Fable", window: "weekly", remainingFraction: 0.2, resetMs: resetMs, baselineCapUsd: 150),
+                ], countsInSummary: false),
             ],
-        ])!
+            fetchedAt: now.timeIntervalSince1970 * 1000
+        )
 
         // No usage report yet: the bridge-priced baseline on each bucket is the cap.
         let built = QuotaForecastEngine.build(

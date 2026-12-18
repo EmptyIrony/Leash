@@ -253,7 +253,7 @@ struct IOSDailyReceiptSheet: View {
     private func sharePNG() {
         guard let image = renderExportImage(), let data = image.pngData() else { return }
         let slug = period == .days7 ? "7d" : "today"
-        let stamp = IOSReceiptFormatting.fileStamp(activeReport?.generatedAt ?? Date())
+        let stamp = IOSReceiptFormatting.fileStamp(activeReport?.generatedDate ?? Date())
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("leash-orbit-debrief-\(slug)-\(stamp).png")
         do {

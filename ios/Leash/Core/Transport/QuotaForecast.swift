@@ -1,11 +1,8 @@
 import Foundation
 import SwiftUI
 
-enum QuotaCapSource: String, Equatable, Hashable {
-    case custom
-    case observed
-    case baseline
-
+// QuotaCapSource is the bridge's (Core/Protocol/BridgeProtocol.swift).
+extension QuotaCapSource {
     var badgeText: String {
         switch self {
         case .custom: return String(localized: "Custom")

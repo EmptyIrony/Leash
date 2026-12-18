@@ -348,8 +348,7 @@ enum QuotaForecastEngine {
         if let imp = liveImplied { return (imp, .observed) }
         if let ob = observedCap { return (ob, .observed) }
         if let est = telemetry?.estimatedCapUsd, est > 0 {
-            let src = QuotaCapSource(rawValue: telemetry?.capSource ?? "baseline") ?? .baseline
-            return (est, src)
+            return (est, telemetry?.capSource ?? .baseline)
         }
         return (baseline, .baseline)
     }

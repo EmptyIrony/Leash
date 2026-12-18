@@ -69,7 +69,7 @@ class AppModelTest {
         "agents" to listOf(
             jsonObj("id" to "agy", "label" to "Antigravity", "state" to "ready", "home" to "/Users/me", "turbo" to true,
                 "info" to jsonObj("agentInfo" to jsonObj("title" to "Antigravity CLI"), "agentCapabilities" to jsonObj("promptCapabilities" to jsonObj("image" to true))),
-                "quota" to jsonObj("pools" to listOf(jsonObj("id" to "gemini", "label" to "Gemini", "buckets" to listOf(jsonObj("id" to "b", "window" to "5h", "remainingFraction" to 0.4)))))),
+                "quota" to jsonObj("pools" to listOf(jsonObj("id" to "gemini", "label" to "Gemini", "buckets" to listOf(jsonObj("id" to "b", "window" to "5h", "remainingFraction" to 0.4)), "countsInSummary" to true)), "fetchedAt" to 1_000_000L)),
             jsonObj("id" to "claude", "label" to "Claude Code", "state" to "ready", "steering" to true, "btw" to true, "home" to "/home/me")),
         "pending" to pending, "running" to running,
     )
@@ -354,8 +354,13 @@ class AppModelTest {
     @Test fun quotaFramesAndAgentFramesUpdateState() = runTest {
         val r = Rig(this)
         connect(r)
-        r.link.emit(jsonObj("op" to "quota", "agentId" to "claude", "quota" to jsonObj("pools" to listOf(jsonObj("id" to "3p", "buckets" to listOf(jsonObj("id" to "x", "window" to "weekly", "remainingFraction" to 0.1)))))))
+        r.link.emit(jsonObj("op" to "quota", "agentId" to "claude", "quota" to jsonObj("pools" to listOf(jsonObj("id" to "3p", "label" to "3p", "buckets" to listOf(jsonObj("id" to "x", "window" to "weekly", "remainingFraction" to 0.1)), "countsInSummary" to true)), "fetchedAt" to 1_000_000L)))
         assertEquals("3p", r.state.tightestPool!!.id)
+        assertEquals(null, r.state.quotaErrors["claude"])
+        // a push the app cannot read is shown as that agent's quota error, not read with defaults
+        r.link.emit(jsonObj("op" to "quota", "agentId" to "claude", "quota" to jsonObj("pools" to listOf(jsonObj("id" to "3p")))))
+        assertEquals("3p", r.state.tightestPool!!.id)
+        assertTrue(r.state.quotaErrors["claude"] != null)
         r.link.emit(jsonObj("op" to "agent", "agentId" to "claude", "state" to "down", "error" to "ssh failed"))
         assertEquals("down", r.state.agent("claude")!!.state)
         assertEquals("ssh failed", r.state.agent("claude")!!.error)

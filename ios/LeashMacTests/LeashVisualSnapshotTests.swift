@@ -91,76 +91,57 @@ final class LeashVisualSnapshotTests: XCTestCase {
 
     private func makeSampleUsageReport(period: UsagePeriod) -> UsageReport {
         let mult: Double = period == .today ? 1.0 : 5.4
+        let today = period == .today
+        // Token counts are whole numbers on the wire.
+        func tokens(input: Double, output: Double, read: Double, write: Double) -> [String: JSON] {
+            [
+                "inputTokens": .number((input * mult).rounded()),
+                "outputTokens": .number((output * mult).rounded()),
+                "cachedReadTokens": .number((read * mult).rounded()),
+                "cachedWriteTokens": .number((write * mult).rounded()),
+                "thoughtTokens": 0,
+                "totalTokens": .number(((input + output + read + write) * mult).rounded()),
+            ]
+        }
+        func row(_ t: [String: JSON], _ fields: [String: JSON]) -> JSON {
+            .object(t.merging(fields) { _, new in new })
+        }
+        func agentRow(_ agent: String, cost: Double, turns: Double, _ t: [String: JSON]) -> JSON {
+            row(t, [
+                "agent": .string(agent), "label": .string(agent),
+                "costUsd": .number(cost * mult), "reportedCostUsd": .number(cost * mult), "estimatedCostUsd": 0,
+                "externalCostUsd": 0, "externalTokens": 0, "externalTurns": 0, "turns": .number(turns),
+            ])
+        }
+        let claude = tokens(input: 22_000, output: 8_600, read: 240_000, write: 11_000)
         let json: JSON = [
             "period": .string(period.rawValue),
-            "timezone": .string("Asia/Shanghai"),
-            "totals": [
-                "inputTokens": .number(48_200 * mult),
-                "outputTokens": .number(16_800 * mult),
-                "cachedReadTokens": .number(412_000 * mult),
-                "cachedWriteTokens": .number(18_400 * mult),
-                "totalTokens": .number(495_400 * mult),
-                "costUsd": .number(14.82 * mult),
-                "turns": .number(period == .today ? 24 : 118),
-                "unpricedModels": .array([]),
-            ],
-            "previousTotals": [
-                "inputTokens": .number(36_000 * mult),
-                "outputTokens": .number(12_000 * mult),
-                "cachedReadTokens": .number(280_000 * mult),
-                "cachedWriteTokens": .number(14_000 * mult),
-                "totalTokens": .number(342_000 * mult),
-                "costUsd": .number(10.20 * mult),
-                "turns": .number(period == .today ? 17 : 88),
-                "unpricedModels": .array([]),
-            ],
-            "byAgent": .array([
-                [
-                    "agent": .string("claude"),
-                    "inputTokens": .number(22_000 * mult),
-                    "outputTokens": .number(8_600 * mult),
-                    "cachedReadTokens": .number(240_000 * mult),
-                    "cachedWriteTokens": .number(11_000 * mult),
-                    "totalTokens": .number(281_600 * mult),
-                    "costUsd": .number(8.46 * mult),
-                    "turns": .number(period == .today ? 11 : 54),
-                ],
-                [
-                    "agent": .string("agy"),
-                    "inputTokens": .number(16_200 * mult),
-                    "outputTokens": .number(5_100 * mult),
-                    "cachedReadTokens": .number(118_000 * mult),
-                    "cachedWriteTokens": .number(4_900 * mult),
-                    "totalTokens": .number(144_200 * mult),
-                    "costUsd": .number(4.12 * mult),
-                    "turns": .number(period == .today ? 8 : 40),
-                ],
-                [
-                    "agent": .string("codex"),
-                    "inputTokens": .number(10_000 * mult),
-                    "outputTokens": .number(3_100 * mult),
-                    "cachedReadTokens": .number(54_000 * mult),
-                    "cachedWriteTokens": .number(2_500 * mult),
-                    "totalTokens": .number(69_600 * mult),
-                    "costUsd": .number(2.24 * mult),
-                    "turns": .number(period == .today ? 5 : 24),
-                ],
+            "fromMs": 1_797_177_600_000,
+            "toMs": 1_797_264_000_000,
+            "timezone": "Asia/Shanghai",
+            "granularity": .string(today ? "hour" : "day"),
+            "generatedAt": .number(Date().timeIntervalSince1970 * 1000),
+            "totals": row(tokens(input: 48_200, output: 16_800, read: 412_000, write: 18_400), [
+                "costUsd": .number(14.82 * mult), "reportedCostUsd": .number(14.82 * mult), "estimatedCostUsd": 0,
+                "externalCostUsd": 0, "externalTokens": 0, "externalTurns": 0,
+                "turns": .number(today ? 24 : 118), "unpricedModels": [],
             ]),
-            "byModel": .array([
-                [
-                    "agent": .string("claude"),
-                    "model": .string("claude-sonnet-4-6"),
-                    "inputTokens": .number(22_000 * mult),
-                    "outputTokens": .number(8_600 * mult),
-                    "cachedReadTokens": .number(240_000 * mult),
-                    "cachedWriteTokens": .number(11_000 * mult),
-                    "totalTokens": .number(281_600 * mult),
-                    "costUsd": .number(8.46 * mult),
-                    "turns": .number(period == .today ? 11 : 54),
-                ],
-            ]),
+            "buckets": [],
+            "byAgent": [
+                agentRow("claude", cost: 8.46, turns: today ? 11 : 54, claude),
+                agentRow("agy", cost: 4.12, turns: today ? 8 : 40, tokens(input: 16_200, output: 5_100, read: 118_000, write: 4_900)),
+                agentRow("codex", cost: 2.24, turns: today ? 5 : 24, tokens(input: 10_000, output: 3_100, read: 54_000, write: 2_500)),
+            ],
+            "byModel": [
+                row(claude, [
+                    "agent": "claude", "model": "claude-sonnet-4-6", "costUsd": .number(8.46 * mult), "costSource": "reported",
+                    "turns": .number(today ? 11 : 54), "externalTurns": 0,
+                ]),
+            ],
+            "quotaWindows": [],
+            "pricing": ["cachedModels": 0],
         ]
-        return UsageReport(json)!
+        return try! json.decoded(as: UsageReport.self, what: "sample usage report")
     }
 
     private func makePendingApproval(sessionId: String) -> PendingRequest {

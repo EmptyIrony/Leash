@@ -1,5 +1,9 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.QuotaBucket
+import dev.leash.personal.core.protocol.QuotaInfo
+import dev.leash.personal.core.protocol.QuotaPool
+import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -111,10 +115,10 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         "running" to sessions.values.filter { it.running }.map { it.id },
     )
 
-    private fun quota() = jsonObj("planTier" to "demo", "fetchedAt" to Clock.now(), "pools" to listOf(
-        jsonObj("id" to "gemini", "label" to "Gemini", "countsInSummary" to true, "buckets" to listOf(
-            jsonObj("id" to "g5", "window" to "5h", "remainingFraction" to 0.62, "baselineCapUsd" to 20.0),
-            jsonObj("id" to "gw", "window" to "weekly", "remainingFraction" to 0.85, "baselineCapUsd" to 140.0)))))
+    private fun quota() = QuotaInfo(planTier = "demo", fetchedAt = Clock.now(), pools = listOf(
+        QuotaPool(id = "gemini", label = "Gemini", countsInSummary = true, buckets = listOf(
+            QuotaBucket(id = "g5", window = "5h", remainingFraction = 0.62, baselineCapUsd = 20.0),
+            QuotaBucket(id = "gw", window = "weekly", remainingFraction = 0.85, baselineCapUsd = 140.0))))).toProtocolJson()
 
     // MARK: calls
 

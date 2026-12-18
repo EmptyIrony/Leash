@@ -1,5 +1,9 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.QuotaBucket
+import dev.leash.personal.core.protocol.QuotaInfo
+import dev.leash.personal.core.protocol.QuotaPool
+import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
@@ -186,14 +190,14 @@ object DemoScript {
 
     /** Claude Code's usage: a general pool running low and a model-scoped one (the model chip picks the limiting bucket). */
     fun claudeQuota(): JsonElement {
-        fun iso(afterMs: Long) = java.time.Instant.ofEpochMilli(Clock.now() + afterMs).toString()
-        return jsonObj("planTier" to "Max", "fetchedAt" to Clock.now(), "pools" to listOf(
-            jsonObj("id" to "claude", "label" to "Claude", "countsInSummary" to true, "buckets" to listOf(
-                jsonObj("id" to "c5", "window" to "5h", "remainingFraction" to 0.38, "resetTime" to iso(2 * 3_600_000L + 600_000L), "baselineCapUsd" to 20.0),
-                jsonObj("id" to "cw", "window" to "weekly", "remainingFraction" to 0.11, "resetTime" to iso(3 * 86_400_000L), "baselineCapUsd" to 150.0))),
-            jsonObj("id" to "fable", "label" to "Fable", "model" to "Fable", "countsInSummary" to false, "buckets" to listOf(
-                jsonObj("id" to "f5", "window" to "5h", "remainingFraction" to 0.9, "resetTime" to iso(4 * 3_600_000L), "baselineCapUsd" to 20.0),
-                jsonObj("id" to "fw", "window" to "weekly", "remainingFraction" to 0.64, "resetTime" to iso(5 * 86_400_000L), "baselineCapUsd" to 150.0)))))
+        fun at(afterMs: Long) = Clock.now() + afterMs
+        return QuotaInfo(planTier = "Max", fetchedAt = Clock.now(), pools = listOf(
+            QuotaPool(id = "claude", label = "Claude", countsInSummary = true, buckets = listOf(
+                QuotaBucket(id = "c5", window = "5h", remainingFraction = 0.38, resetMs = at(2 * 3_600_000L + 600_000L), baselineCapUsd = 20.0),
+                QuotaBucket(id = "cw", window = "weekly", remainingFraction = 0.11, resetMs = at(3 * 86_400_000L), baselineCapUsd = 150.0))),
+            QuotaPool(id = "fable", label = "Fable", model = "Fable", countsInSummary = false, buckets = listOf(
+                QuotaBucket(id = "f5", window = "5h", remainingFraction = 0.9, resetMs = at(4 * 3_600_000L), baselineCapUsd = 20.0),
+                QuotaBucket(id = "fw", window = "weekly", remainingFraction = 0.64, resetMs = at(5 * 86_400_000L), baselineCapUsd = 150.0))))).toProtocolJson()
     }
 
     /** The reply to a prompt, streamed word by word. */

@@ -36,28 +36,28 @@ import dev.leash.personal.core.Clock
 import dev.leash.personal.core.DurationUnit
 import dev.leash.personal.core.ForecastFormat
 import dev.leash.personal.core.QuotaBudgetAdjustment
-import dev.leash.personal.core.QuotaCapSource
 import dev.leash.personal.core.QuotaForecastEngine
 import dev.leash.personal.core.QuotaForecastOutcome
 import dev.leash.personal.core.QuotaForecastSeverity
 import dev.leash.personal.core.QuotaHarnessForecast
-import dev.leash.personal.core.QuotaInfo
 import dev.leash.personal.core.QuotaWindowForecast
 import dev.leash.personal.core.UsageFormat
-import dev.leash.personal.core.UsageReport
+import dev.leash.personal.core.protocol.QuotaCapSource
+import dev.leash.personal.core.protocol.QuotaInfo
+import dev.leash.personal.core.protocol.UsageReport
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.PressScale
+import dev.leash.personal.ui.design.components.Hairline
+import dev.leash.personal.ui.design.components.RaisedCard
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.tabular
-import dev.leash.personal.ui.design.components.Hairline
-import dev.leash.personal.ui.design.components.RaisedCard
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @Composable
 private fun QuotaForecastSeverity.tint(): Color {

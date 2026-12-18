@@ -1,5 +1,9 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.QuotaInfo
+import dev.leash.personal.core.protocol.QuotaPool
+import dev.leash.personal.core.protocol.UsagePeriod
+import dev.leash.personal.core.protocol.UsageReport
 import java.util.UUID
 import kotlinx.serialization.json.JsonElement
 

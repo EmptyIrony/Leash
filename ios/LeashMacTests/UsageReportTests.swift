@@ -101,6 +101,7 @@ final class UsageReportTests: XCTestCase {
               "totalTokens": 24688
             }
           ],
+          "quotaWindows": [],
           "pricing": {
             "cacheSyncedAt": 1797300000000,
             "cachedModels": 42
@@ -108,10 +109,10 @@ final class UsageReportTests: XCTestCase {
         }
         """
         let json = try JSONDecoder().decode(JSON.self, from: Data(raw.utf8))
-        let report = try XCTUnwrap(UsageReport(json))
+        let report = try json.decoded(as: UsageReport.self, what: "usage report")
 
         XCTAssertEqual(report.period, .days7)
-        XCTAssertEqual(report.granularity, "day")
+        XCTAssertEqual(report.granularity, .day)
         XCTAssertEqual(report.totals.turns, 3)
         XCTAssertEqual(report.totals.costUsd, 0.220263, accuracy: 1e-6)
         XCTAssertEqual(report.totals.reportedCostUsd, 0.199051, accuracy: 1e-6)
@@ -125,10 +126,10 @@ final class UsageReportTests: XCTestCase {
         XCTAssertEqual(report.buckets[1].byAgent["codex"] ?? 0, 0.014514, accuracy: 1e-6)
         XCTAssertEqual(report.byAgent.first?.label, "Claude Code")
         XCTAssertEqual(report.byAgent.first?.externalTurns, 1)
-        XCTAssertEqual(report.byModel.first?.costSource, "reported")
+        XCTAssertEqual(report.byModel.first?.costSource, .reported)
         XCTAssertEqual(report.byModel.first?.externalTurns, 1)
-        XCTAssertEqual(report.pricing?.cachedModels, 42)
-        XCTAssertNotNil(report.pricing?.cacheSyncedAt)
+        XCTAssertEqual(report.pricing.cachedModels, 42)
+        XCTAssertNotNil(report.pricing.cacheSyncedDate)
 
         let hit = try XCTUnwrap(report.totals.cacheHitRate)
         XCTAssertEqual(hit, 21706.0 / (10494.0 + 21706.0 + 24567.0), accuracy: 1e-6)

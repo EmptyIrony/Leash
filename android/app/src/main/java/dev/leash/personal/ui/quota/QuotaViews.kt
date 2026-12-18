@@ -36,31 +36,38 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.R
+import dev.leash.personal.core.AppModel
+import dev.leash.personal.core.Clock
 import dev.leash.personal.core.Problem
+import dev.leash.personal.core.QuotaFormat
+import dev.leash.personal.core.fetchedAtMs
+import dev.leash.personal.core.fiveHour
+import dev.leash.personal.core.fraction
+import dev.leash.personal.core.minFraction
+import dev.leash.personal.core.protocol.QuotaBucket
+import dev.leash.personal.core.protocol.QuotaInfo
+import dev.leash.personal.core.protocol.QuotaPool
+import dev.leash.personal.core.protocol.UsagePeriod
+import dev.leash.personal.core.resetAtMs
+import dev.leash.personal.core.weekly
 import dev.leash.personal.text.agoText
 import dev.leash.personal.text.durationText
 import dev.leash.personal.text.locale
 import dev.leash.personal.text.problemText
 import dev.leash.personal.text.quotaWindowLabel
 import dev.leash.personal.text.res
-import dev.leash.personal.core.AppModel
-import dev.leash.personal.core.Clock
-import dev.leash.personal.core.QuotaBucket
-import dev.leash.personal.core.QuotaFormat
-import dev.leash.personal.core.QuotaPool
-import dev.leash.personal.core.UsagePeriod
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.RingGauge
 import dev.leash.personal.ui.design.Spinner
+import dev.leash.personal.ui.design.components.LeashSheet
+import dev.leash.personal.ui.design.components.RaisedCard
+import dev.leash.personal.ui.design.components.SegmentedControl
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.tabular
-import dev.leash.personal.ui.design.components.RaisedCard
-import dev.leash.personal.ui.design.components.LeashSheet
-import dev.leash.personal.ui.design.components.SegmentedControl
 import kotlinx.coroutines.launch
 
 /** The ink of a quota number or ring: tinted when it is running low, quiet otherwise (ios quotaTint). */
@@ -167,7 +174,7 @@ fun QuotaSheet(model: AppModel, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun AgentQuota(id: String, showName: Boolean, label: String, quota: dev.leash.personal.core.QuotaInfo?, error: Problem?) {
+private fun AgentQuota(id: String, showName: Boolean, label: String, quota: QuotaInfo?, error: Problem?) {
     val c = Leash.colors
     val res = res()
     val errorText = error?.let(res::problemText)

@@ -8673,6 +8673,16 @@
         }
       }
     },
+    "The bridge sent something this version of Leash cannot read. Update the bridge and the app together.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "桥接发来的数据当前版本的 Leash 读不懂。请同时更新桥接和 App。"
+          }
+        }
+      }
+    },
     "The Claude desktop app is running a task in this conversation. It reopens here when that finishes.": {
       "localizations": {
         "zh-Hans": {
@@ -9210,16 +9220,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "撤回到此处"
-          }
-        }
-      }
-    },
-    "Unexpected usage response from bridge": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "桥接返回的用量数据格式异常"
           }
         }
       }
