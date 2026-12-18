@@ -7,7 +7,7 @@
 //! A conversation counts as held when a process other than our own agy acp holds its presence lock AND it is busy.
 
 use crate::acp::{RpcError, RpcResult};
-use crate::hub::LocksFn;
+use crate::hub::{LocksFn, SubagentQuery, SubagentStatus};
 use crate::json::Value;
 use crate::platform::{self, Platform};
 use crate::rt;
@@ -27,6 +27,7 @@ pub struct Row { pub status: String, pub busy: bool, pub modified_at: u64 }
 /// Runs a command: stdout, or why it failed. ok_codes: exit codes that are not failures (lsof exits 1 on no match).
 pub type RunFn = Arc<dyn Fn(&str, &[String], &[i32], u64) -> Result<String, String> + Send + Sync>;
 pub type ReadDbFn = Arc<dyn Fn(&str) -> Result<HashMap<String, Row>, String> + Send + Sync>;
+pub type ReadSubagentsFn = Arc<dyn Fn(&str, &SubagentQuery) -> Result<Vec<SubagentStatus>, String> + Send + Sync>;
 
 pub fn run_cmd() -> RunFn {
     Arc::new(|cmd: &str, args: &[String], ok: &[i32], timeout_ms: u64| {
@@ -129,35 +130,207 @@ fn descends_from(pid: u32, roots: &HashSet<u32>, parent: &HashMap<u32, u32>) -> 
     false
 }
 
-/// conversation_summaries.db through the bridge's own SQLite. A read-only open fails once the app has checkpointed and
-/// dropped -wal/-shm, so then a copy is read (opened read-write so SQLite can rebuild its WAL index; the original is
-/// untouched).
-pub fn read_summaries(db: &str) -> Result<HashMap<String, Row>, String> {
-    use rusqlite::{types::ValueRef, Connection, OpenFlags};
-    let query = |file: &str, flags: OpenFlags| -> rusqlite::Result<HashMap<String, Row>> {
+fn open_ro_query<T>(db: &str, query: impl Fn(&rusqlite::Connection) -> rusqlite::Result<T>) -> Result<T, String> {
+    use rusqlite::{Connection, OpenFlags};
+    let run = |file: &str, flags: OpenFlags| -> rusqlite::Result<T> {
         let conn = Connection::open_with_flags(file, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(std::time::Duration::from_millis(2000))?;
-        let mut st = conn.prepare(SQL)?;
-        let text = |r: &rusqlite::Row<'_>, i: usize| match r.get_ref(i) {
-            Ok(ValueRef::Integer(n)) => n.to_string(),
-            Ok(ValueRef::Real(f)) => f.to_string(),
-            Ok(ValueRef::Text(t)) => String::from_utf8_lossy(t).into_owned(),
-            _ => String::new(),
-        };
-        let rows = st.query_map([], |r| Ok(row(&text(r, 0), &text(r, 1), &text(r, 2), &text(r, 3))))?;
-        Ok(rows.filter_map(|x| x.ok().flatten()).collect())
+        query(&conn)
     };
     if !std::path::Path::new(db).exists() { return Err(format!("{} not found", db)); }
-    let first = match query(db, OpenFlags::SQLITE_OPEN_READ_ONLY) { Ok(r) => return Ok(r), Err(e) => e.to_string() };
+    let first = match run(db, OpenFlags::SQLITE_OPEN_READ_ONLY) { Ok(r) => return Ok(r), Err(e) => e.to_string() };
     let tmp = std::env::temp_dir().join(format!("agr-agy-{}", crate::crypto::random_hex(6)));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let copy = tmp.join("s.db").to_string_lossy().into_owned();
     let r = std::fs::copy(db, &copy).map_err(|e| e.to_string()).and_then(|_| {
         for ext in ["-wal", "-shm"] { let _ = std::fs::copy(format!("{}{}", db, ext), format!("{}{}", copy, ext)); }
-        query(&copy, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|e| format!("{} (read-only: {})", e, first))
+        run(&copy, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|e| format!("{} (read-only: {})", e, first))
     });
     let _ = std::fs::remove_dir_all(&tmp);
     r
+}
+
+fn col_text(r: &rusqlite::Row<'_>, i: usize) -> String {
+    use rusqlite::types::ValueRef;
+    match r.get_ref(i) {
+        Ok(ValueRef::Integer(n)) => n.to_string(),
+        Ok(ValueRef::Real(f)) => f.to_string(),
+        Ok(ValueRef::Text(t)) => String::from_utf8_lossy(t).into_owned(),
+        _ => String::new(),
+    }
+}
+
+fn col_bool(s: &str) -> bool {
+    let t = s.trim();
+    t.parse::<f64>().ok() == Some(1.0) || t.eq_ignore_ascii_case("true")
+}
+
+/// conversation_summaries.db through the bridge's own SQLite. A read-only open fails once the app has checkpointed and
+/// dropped -wal/-shm, so then a copy is read (opened read-write so SQLite can rebuild its WAL index; the original is
+/// untouched).
+pub fn read_summaries(db: &str) -> Result<HashMap<String, Row>, String> {
+    open_ro_query(db, |conn| {
+        let mut st = conn.prepare(SQL)?;
+        let rows = st.query_map([], |r| Ok(row(&col_text(r, 0), &col_text(r, 1), &col_text(r, 2), &col_text(r, 3))))?;
+        Ok(rows.filter_map(|x| x.ok().flatten()).collect())
+    })
+}
+
+fn read_varint(buf: &[u8], i: &mut usize) -> Option<u64> {
+    let mut val = 0u64;
+    let mut shift = 0u32;
+    while *i < buf.len() {
+        let b = buf[*i];
+        *i += 1;
+        if shift < 64 { val |= ((b & 0x7f) as u64) << shift; }
+        if b & 0x80 == 0 { return Some(val); }
+        shift += 7;
+        if shift > 70 { return None; }
+    }
+    None
+}
+
+fn next_proto_field<'a>(buf: &'a [u8], i: &mut usize) -> Option<(u32, u8, u64, &'a [u8])> {
+    if *i >= buf.len() { return None; }
+    let tag = read_varint(buf, i)?;
+    let fn_num = (tag >> 3) as u32;
+    let wt = (tag & 7) as u8;
+    match wt {
+        0 => Some((fn_num, wt, read_varint(buf, i)?, &[])),
+        1 => {
+            let end = i.checked_add(8)?;
+            if end > buf.len() { return None; }
+            let slice = &buf[*i..end];
+            *i = end;
+            Some((fn_num, wt, 0, slice))
+        }
+        2 => {
+            let len = usize::try_from(read_varint(buf, i)?).ok()?;
+            let end = i.checked_add(len)?;
+            if end > buf.len() { return None; }
+            let slice = &buf[*i..end];
+            *i = end;
+            Some((fn_num, wt, 0, slice))
+        }
+        5 => {
+            let end = i.checked_add(4)?;
+            if end > buf.len() { return None; }
+            let slice = &buf[*i..end];
+            *i = end;
+            Some((fn_num, wt, 0, slice))
+        }
+        _ => None,
+    }
+}
+
+fn parse_proto_timestamp_ms(buf: &[u8]) -> Option<u64> {
+    let mut i = 0;
+    let mut secs: Option<u64> = None;
+    let mut nanos: u64 = 0;
+    while let Some((fn_num, wt, v, _)) = next_proto_field(buf, &mut i) {
+        if wt == 0 && fn_num == 1 { secs = Some(v); }
+        else if wt == 0 && fn_num == 2 { nanos = v; }
+    }
+    secs.map(|s| s.saturating_mul(1000).saturating_add(nanos / 1_000_000))
+}
+
+/// Extract `(role, type_name, created_at_ms)` from Antigravity's `conversation_summaries.raw_summary` protobuf blob.
+pub fn parse_subagent_raw_summary(blob: &[u8]) -> (Option<String>, Option<String>, u64) {
+    let mut i = 0;
+    let mut role: Option<String> = None;
+    let mut type_name: Option<String> = None;
+    let mut created_at_ms: u64 = 0;
+    while let Some((fn_num, wt, _, data)) = next_proto_field(blob, &mut i) {
+        if wt != 2 { continue; }
+        if fn_num == 7 {
+            if let Some(ms) = parse_proto_timestamp_ms(data) { created_at_ms = ms; }
+        } else if fn_num == 17 {
+            let mut mi = 0;
+            while let Some((mfn, mwt, _, mdata)) = next_proto_field(data, &mut mi) {
+                if mwt != 2 { continue; }
+                if mfn == 2 && created_at_ms == 0 {
+                    if let Some(ms) = parse_proto_timestamp_ms(mdata) { created_at_ms = ms; }
+                } else if mfn == 8 {
+                    let mut si = 0;
+                    while let Some((sfn, swt, _, sdata)) = next_proto_field(mdata, &mut si) {
+                        if swt != 2 { continue; }
+                        if sfn == 1 {
+                            if let Ok(s) = std::str::from_utf8(sdata) { if !s.is_empty() { type_name = Some(s.to_string()); } }
+                        } else if sfn == 2 {
+                            if let Ok(s) = std::str::from_utf8(sdata) { if !s.is_empty() { role = Some(s.to_string()); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (role, type_name, created_at_ms)
+}
+
+fn subagent_row(id: &str, parent_id: &str, agent_name: &str, status: &str, nfi: &str, killed_raw: &str, modified: &str, raw_summary: &[u8]) -> Option<SubagentStatus> {
+    if id.is_empty() { return None; }
+    let killed = col_bool(killed_raw);
+    let nfi_flag = col_bool(nfi);
+    if !killed && !nfi_flag && status.is_empty() { return None; }
+    let busy = !killed && (nfi_flag || status != IDLE);
+    let (role, proto_type, created_at_ms) = parse_subagent_raw_summary(raw_summary);
+    let type_name = proto_type.or_else(|| (!agent_name.is_empty()).then(|| agent_name.to_string()));
+    Some(SubagentStatus {
+        conversation_id: id.to_string(),
+        parent_id: parent_id.to_string(),
+        role,
+        type_name,
+        created_at_ms,
+        modified_at_ms: parse_time(modified).unwrap_or(0),
+        busy,
+        killed,
+    })
+}
+
+/// Query subagent rows by explicit child conversation IDs and/or parent conversation IDs.
+pub fn read_subagents(db: &str, q: &SubagentQuery) -> Result<Vec<SubagentStatus>, String> {
+    let child_ids: Vec<&str> = q.child_ids.iter().map(String::as_str).filter(|s| is_safe_conversation_id(s)).collect();
+    let parent_ids: Vec<&str> = q.parent_ids.iter().map(String::as_str).filter(|s| is_safe_conversation_id(s)).collect();
+    if child_ids.is_empty() && parent_ids.is_empty() { return Ok(Vec::new()); }
+    open_ro_query(db, |conn| {
+        let mut clauses = Vec::new();
+        let mut params: Vec<&str> = Vec::new();
+        let mut next_idx = 1usize;
+        if !child_ids.is_empty() {
+            let ph: Vec<String> = child_ids.iter().map(|_| { let s = format!("?{}", next_idx); next_idx += 1; s }).collect();
+            clauses.push(format!("conversation_id IN ({})", ph.join(",")));
+            params.extend(&child_ids);
+        }
+        if !parent_ids.is_empty() {
+            let ph: Vec<String> = parent_ids.iter().map(|_| { let s = format!("?{}", next_idx); next_idx += 1; s }).collect();
+            clauses.push(format!("parent_conversation_id IN ({})", ph.join(",")));
+            params.extend(&parent_ids);
+        }
+        let sql = format!(
+            "SELECT conversation_id, parent_conversation_id, agent_name, status, not_fully_idle, killed, last_modified_time, raw_summary \
+             FROM conversation_summaries WHERE {}",
+            clauses.join(" OR ")
+        );
+        if let Ok(mut st) = conn.prepare(&sql) {
+            let rows = st.query_map(rusqlite::params_from_iter(params.iter().copied()), |r| {
+                let blob = match r.get_ref(7) { Ok(rusqlite::types::ValueRef::Blob(b)) => b, _ => &[] };
+                Ok(subagent_row(&col_text(r, 0), &col_text(r, 1), &col_text(r, 2), &col_text(r, 3), &col_text(r, 4), &col_text(r, 5), &col_text(r, 6), blob))
+            })?;
+            return Ok(rows.filter_map(|x| x.ok().flatten()).collect());
+        }
+        // Fallback for older schemas lacking parent_conversation_id/killed/raw_summary columns.
+        if child_ids.is_empty() { return Ok(Vec::new()); }
+        let ph: Vec<String> = (1..=child_ids.len()).map(|i| format!("?{}", i)).collect();
+        let fallback_sql = format!(
+            "SELECT conversation_id, status, not_fully_idle, last_modified_time FROM conversation_summaries WHERE conversation_id IN ({})",
+            ph.join(",")
+        );
+        let mut st = conn.prepare(&fallback_sql)?;
+        let rows = st.query_map(rusqlite::params_from_iter(child_ids.iter().copied()), |r| {
+            Ok(subagent_row(&col_text(r, 0), "", "", &col_text(r, 1), &col_text(r, 2), "", &col_text(r, 3), &[]))
+        })?;
+        Ok(rows.filter_map(|x| x.ok().flatten()).collect())
+    })
 }
 
 pub fn is_safe_conversation_id(id: &str) -> bool {
@@ -166,17 +339,12 @@ pub fn is_safe_conversation_id(id: &str) -> bool {
 }
 
 /// Live busy state of Antigravity subagent conversations from `conversation_summaries.db`.
-pub fn subagent_status_fn(data_dir: String, p: Platform, read_db: ReadDbFn) -> crate::hub::SubagentStatusFn {
-    Arc::new(move |ids: &[String]| {
-        if ids.is_empty() { return Ok(HashMap::new()); }
+pub fn subagent_status_fn(data_dir: String, p: Platform, read_db: ReadSubagentsFn) -> crate::hub::SubagentStatusFn {
+    Arc::new(move |q: &SubagentQuery| {
+        if q.child_ids.is_empty() && q.parent_ids.is_empty() { return Ok(Vec::new()); }
         let db = platform::join(p, &[&data_dir, "conversation_summaries.db"]);
-        if !std::path::Path::new(&db).exists() { return Ok(HashMap::new()); }
-        let rows = read_db(&db)?;
-        let mut out = HashMap::new();
-        for id in ids {
-            if let Some(r) = rows.get(id) { out.insert(id.clone(), r.busy); }
-        }
-        Ok(out)
+        if !std::path::Path::new(&db).exists() { return Ok(Vec::new()); }
+        read_db(&db, q)
     })
 }
 

@@ -54,7 +54,12 @@ impl Hub {
         let raw = params.get("update");
         let u = normalize_update(if raw.is_null() { &Value::Null } else { raw });
         let u = if u.is_null() { Value::object() } else { u };
-        if self.handle_synthetic_subagent(&mut st, &sid, &u) { return; }
+        let synth_u = if u.get("rawOutput").is_null() && !raw.get("rawOutput").is_null() && super::util::is_tool(&u) {
+            let mut c = u.clone();
+            c.set("rawOutput", raw.get("rawOutput").clone());
+            Some(c)
+        } else { None };
+        if self.handle_synthetic_subagent(&mut st, &sid, synth_u.as_ref().unwrap_or(&u)) { return; }
         match u.get("sessionUpdate").as_str().unwrap_or("") {
             "subagent_update" => {
                 st.native_subagents = true;

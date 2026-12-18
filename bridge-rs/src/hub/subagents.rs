@@ -3,7 +3,7 @@
 
 use super::state::*;
 use super::util::{child_busy, extract_tool_text, is_obj, normalize_update, with_leash, CHILD_DROPPED};
-use super::{subagents_running, Hub, HubEvent, Locked};
+use super::{subagents_running, Hub, HubEvent, Locked, SubagentQuery, SubagentStatus};
 use crate::agylock::is_safe_conversation_id;
 use crate::json::{self, Map, Value};
 use crate::rt;
@@ -124,6 +124,20 @@ pub(crate) fn parse_manage_list_output(u: &Value) -> Option<ManageListResult> {
     Some(ManageListResult { active_busy, known_idle, authoritative_active_set: true })
 }
 
+fn subagent_db_match_tier(child: &Child, row: &SubagentStatus) -> Option<u8> {
+    let title = child.title.as_str().filter(|s| !s.is_empty());
+    let desc = child.description.as_str().filter(|s| !s.is_empty());
+    match (row.role.as_deref(), title) {
+        (Some(r), Some(t)) if r == t => {
+            if desc.is_some() && row.type_name.as_deref() == desc { Some(3) } else { Some(2) }
+        }
+        (Some(_), _) => None,
+        (None, _) => {
+            if desc.is_some() && row.type_name.as_deref() == desc { Some(1) } else { None }
+        }
+    }
+}
+
 impl Hub {
     /// subagent_update on `parent_id` (a root or itself a child) announces or updates a child session.
     pub(crate) fn track_subagent(&self, st: &mut Locked<'_>, parent_id: &str, u: &Value, extra: Option<(bool, Value)>) -> Option<Child> {
@@ -135,7 +149,7 @@ impl Hub {
         let mut c = st.children.get(&cid).cloned().unwrap_or(Child {
             root: root.clone(), parent: parent_id.to_string(), title: Value::Null, description: Value::Null, state: Value::Null,
             live: false, synthetic: false, tool_call_id: Value::Null, agy_conversation_id: None, launched_at: 0,
-            seen_busy_in_db: false, settled: false, modeled: false, prompted: false, replied: false,
+            launch_completed_at: 0, seen_busy_in_db: false, settled: false, modeled: false, prompted: false, replied: false,
         });
         for k in ["title", "description", "state"] {
             if !u.has(k) { continue; }
@@ -201,11 +215,12 @@ impl Hub {
             if let Some(ch) = st.children.get_mut(&child_id) {
                 let now = rt::now_ms();
                 if ch.launched_at == 0 { ch.launched_at = now; }
+                if status == "completed" && ch.launch_completed_at == 0 { ch.launch_completed_at = now; }
                 if !child_busy(&ch.state) { ch.settled = true; }
                 if let Some(agy_cid) = extract_subagent_conversation_id(u) {
                     if ch.agy_conversation_id.is_none() {
                         ch.agy_conversation_id = Some(agy_cid);
-                        ch.launched_at = now;
+                        ch.launch_completed_at = now;
                     }
                 }
             }
@@ -326,9 +341,11 @@ impl Hub {
             .map(|(k, c)| (k.clone(), c.tool_call_id.clone()));
         let Some((child_id, tcid)) = found else { return };
         if let Some(c) = st.children.get_mut(&child_id) {
+            let now = rt::now_ms();
             c.settled = false;
             c.seen_busy_in_db = false;
-            c.launched_at = rt::now_ms();
+            c.launched_at = now;
+            c.launch_completed_at = now;
         }
         let ann = obj! { "sessionUpdate" => "subagent_update", "sessionId" => child_id.as_str(), "state" => obj! { "state" => "running" }, "_meta" => leash_meta(None) };
         self.track_subagent(st, sid, &ann, Some((true, tcid)));
@@ -349,47 +366,85 @@ impl Hub {
     /// Reconcile live synthetic subagents against Antigravity's status DB (only runs DB I/O when any are marked running).
     pub fn poll_synthetic_subagents(&self) -> usize {
         let Some(check) = self.subagent_status.clone() else { return 0 };
-        let ids: Vec<String> = {
+        let query = {
             let mut st = self.lock();
             if st.subagent_poll_inflight { return 0; }
-            let mut ids = Vec::new();
+            let mut q = SubagentQuery::default();
             for c in st.children.values() {
                 if c.synthetic && child_busy(&c.state) {
                     if let Some(id) = &c.agy_conversation_id {
-                        if !ids.contains(id) { ids.push(id.clone()); }
+                        if !q.child_ids.contains(id) { q.child_ids.push(id.clone()); }
+                    } else if !q.parent_ids.contains(&c.root) {
+                        q.parent_ids.push(c.root.clone());
                     }
                 }
             }
-            if ids.is_empty() { return 0; }
+            if q.child_ids.is_empty() && q.parent_ids.is_empty() { return 0; }
             st.subagent_poll_inflight = true;
-            ids
+            q
         };
-        let res = check(&ids);
+        let res = check(&query);
         let mut st = self.lock();
         st.subagent_poll_inflight = false;
         match res {
-            Ok(statuses) => self.reconcile_synthetic_subagents(&mut st, &statuses, rt::now_ms()),
+            Ok(rows) => self.reconcile_synthetic_subagents(&mut st, &rows, rt::now_ms()),
             Err(_) => 0,
         }
     }
 
-    pub(crate) fn reconcile_synthetic_subagents(&self, st: &mut Locked<'_>, statuses: &HashMap<String, bool>, now_ms: u64) -> usize {
-        let mut to_settle: Vec<(String, String, Value)> = Vec::new();
+    pub(crate) fn reconcile_synthetic_subagents(&self, st: &mut Locked<'_>, rows: &[SubagentStatus], now_ms: u64) -> usize {
+        const DB_MATCH_SKEW_MS: u64 = 15_000;
+        let by_id: HashMap<&str, &SubagentStatus> = rows.iter().map(|r| (r.conversation_id.as_str(), r)).collect();
+        let mut claimed: HashSet<String> = st.children.values().filter_map(|c| c.agy_conversation_id.clone()).collect();
         let keys = st.children.keys();
+        // Bind unbound synthetic subagents (agy acp omits rawOutput/content on invoke_subagent) using parent_id,
+        // protobuf role/type_name and creation timestamp from conversation_summaries.db.
+        for child_id in &keys {
+            let Some(c) = st.children.get(child_id) else { continue };
+            if !c.synthetic || !child_busy(&c.state) || c.agy_conversation_id.is_some() { continue; }
+            let mut best: Option<(u8, u64, u64, &str)> = None;
+            for r in rows {
+                if r.parent_id != c.root || claimed.contains(&r.conversation_id) { continue; }
+                let row_ts = if r.created_at_ms > 0 { r.created_at_ms } else { r.modified_at_ms };
+                if row_ts == 0 || row_ts.saturating_add(DB_MATCH_SKEW_MS) < c.launched_at || row_ts > now_ms.saturating_add(DB_MATCH_SKEW_MS) {
+                    continue;
+                }
+                let Some(tier) = subagent_db_match_tier(c, r) else { continue };
+                let dist = row_ts.abs_diff(c.launched_at);
+                let better = match best {
+                    None => true,
+                    Some((bt, bd, bts, bid)) => tier > bt || (tier == bt && (dist < bd || (dist == bd && (row_ts < bts || (row_ts == bts && r.conversation_id.as_str() < bid))))),
+                };
+                if better { best = Some((tier, dist, row_ts, r.conversation_id.as_str())); }
+            }
+            if let Some((_, _, _, matched_id)) = best {
+                claimed.insert(matched_id.to_string());
+                if let Some(c_mut) = st.children.get_mut(child_id) {
+                    c_mut.agy_conversation_id = Some(matched_id.to_string());
+                }
+            }
+        }
+        let mut to_settle: Vec<(String, String, Value, &'static str)> = Vec::new();
         for child_id in keys {
             let Some(c) = st.children.get_mut(&child_id) else { continue };
             if !c.synthetic || !child_busy(&c.state) { continue; }
             let Some(agy_id) = c.agy_conversation_id.as_deref() else { continue };
-            let Some(&is_busy) = statuses.get(agy_id) else { continue };
-            if is_busy {
+            let Some(row) = by_id.get(agy_id) else { continue };
+            if row.killed {
+                to_settle.push((c.root.clone(), child_id, c.tool_call_id.clone(), "cancelled"));
+            } else if row.busy {
                 c.seen_busy_in_db = true;
-            } else if c.seen_busy_in_db || now_ms.saturating_sub(c.launched_at) >= self.synth_subagent_grace_ms {
-                to_settle.push((c.root.clone(), child_id, c.tool_call_id.clone()));
+            } else {
+                let created_clamped = if row.created_at_ms > 0 { row.created_at_ms.min(now_ms) } else { 0 };
+                let grace_since = c.launched_at.max(c.launch_completed_at).max(created_clamped);
+                if c.seen_busy_in_db || now_ms.saturating_sub(grace_since) >= self.synth_subagent_grace_ms {
+                    to_settle.push((c.root.clone(), child_id, c.tool_call_id.clone(), "end_turn"));
+                }
             }
         }
         let settled = to_settle.len();
-        for (root, child_id, tcid) in to_settle {
-            self.settle_one_synthetic_subagent(st, &root, &child_id, tcid, "end_turn");
+        for (root, child_id, tcid, stop_reason) in to_settle {
+            self.settle_one_synthetic_subagent(st, &root, &child_id, tcid, stop_reason);
         }
         settled
     }

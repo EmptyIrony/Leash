@@ -50,8 +50,28 @@ pub const MAX_UPLOAD: usize = 25 * 1024 * 1024;
 
 pub type LogFn = Arc<dyn Fn(String) + Send + Sync>;
 pub type LocksFn = Arc<dyn Fn() -> RpcResult<Value> + Send + Sync>;
-/// Live busy state of synthetic subagents keyed by their agent-side conversation ID (missing = not yet known).
-pub type SubagentStatusFn = Arc<dyn Fn(&[String]) -> Result<HashMap<String, bool>, String> + Send + Sync>;
+/// Request for `SubagentStatusFn`: bound child conversation IDs plus parent root sessions with unbound subagents.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubagentQuery {
+    pub child_ids: Vec<String>,
+    pub parent_ids: Vec<String>,
+}
+
+/// Live status of an Antigravity subagent conversation from `conversation_summaries.db`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubagentStatus {
+    pub conversation_id: String,
+    pub parent_id: String,
+    pub role: Option<String>,
+    pub type_name: Option<String>,
+    pub created_at_ms: u64,
+    pub modified_at_ms: u64,
+    pub busy: bool,
+    pub killed: bool,
+}
+
+/// Live status of Antigravity synthetic subagents from the agent's status DB.
+pub type SubagentStatusFn = Arc<dyn Fn(&SubagentQuery) -> Result<Vec<SubagentStatus>, String> + Send + Sync>;
 /// recheck(): the agent's command, now found: {command, args?, env?}
 pub type RecheckFn = Arc<dyn Fn() -> Option<Value> + Send + Sync>;
 /// Removes a /btw fork's conversation from the agent's own storage once it is closed (agy keeps every one).

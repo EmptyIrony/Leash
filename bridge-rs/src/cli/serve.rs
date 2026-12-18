@@ -104,7 +104,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
     let agy_dir = is_agy.then(|| crate::agylock::resolve_agy_data_dir(&args, &home, a.get("dataDir").as_str(), d.platform()));
     // agy acp emits no subagent completion events: poll conversation_summaries.db while synthetic subagents are running
     let subagent_status: Option<crate::hub::SubagentStatusFn> = if is_agy && p.ok {
-        Some(crate::agylock::subagent_status_fn(agy_dir.clone().unwrap(), d.platform(), Arc::new(|db: &str| crate::agylock::read_summaries(db))))
+        Some(crate::agylock::subagent_status_fn(agy_dir.clone().unwrap(), d.platform(), Arc::new(|db: &str, q| crate::agylock::read_subagents(db, q))))
     } else { None };
     // agy keeps every conversation, /btw forks too: remove them via the official `agy conversations clean` CLI when
     // using the default CLI data dir (the subcommand does not take --app-data-dir); otherwise the hub persists them as hidden.

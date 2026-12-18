@@ -132,6 +132,43 @@ fn btw_fork_cleanup_uses_official_agy_conversations_clean_cli() {
     assert_eq!(calls.lock().unwrap().len(), 1);
 }
 
+fn proto_varint(mut v: u64, out: &mut Vec<u8>) {
+    loop {
+        let mut b = (v & 0x7f) as u8;
+        v >>= 7;
+        if v != 0 { b |= 0x80; }
+        out.push(b);
+        if v == 0 { break; }
+    }
+}
+
+fn proto_len_field(fn_num: u32, data: &[u8], out: &mut Vec<u8>) {
+    proto_varint(((fn_num as u64) << 3) | 2, out);
+    proto_varint(data.len() as u64, out);
+    out.extend_from_slice(data);
+}
+
+fn make_raw_summary(type_name: &str, role: &str, created_secs: u64, created_nanos: u64) -> Vec<u8> {
+    let mut ts = Vec::new();
+    proto_varint((1 << 3) | 0, &mut ts);
+    proto_varint(created_secs, &mut ts);
+    proto_varint((2 << 3) | 0, &mut ts);
+    proto_varint(created_nanos, &mut ts);
+
+    let mut spec = Vec::new();
+    if !type_name.is_empty() { proto_len_field(1, type_name.as_bytes(), &mut spec); }
+    if !role.is_empty() { proto_len_field(2, role.as_bytes(), &mut spec); }
+
+    let mut meta = Vec::new();
+    proto_len_field(2, &ts, &mut meta);
+    proto_len_field(8, &spec, &mut meta);
+
+    let mut root = Vec::new();
+    proto_len_field(7, &ts, &mut root);
+    proto_len_field(17, &meta, &mut root);
+    root
+}
+
 #[test]
 fn subagent_status_reads_the_summaries_and_rejects_unsafe_ids() {
     assert!(is_safe_conversation_id(A));
@@ -140,6 +177,7 @@ fn subagent_status_reads_the_summaries_and_rejects_unsafe_ids() {
     assert!(!is_safe_conversation_id("a'; drop table x;--"));
     assert!(!is_safe_conversation_id("../etc/passwd"));
 
+    // Legacy 4-column schema fallback (child_ids lookup still works)
     let dir = std::env::temp_dir().join(format!("agr-agy-sub-{}", crate::crypto::random_hex(6)));
     let db = summaries_db(&dir, &[(A, "CASCADE_RUN_STATUS_RUNNING", 1, Some("2026-12-14 08:24:17+00:00")), (B, "CASCADE_RUN_STATUS_IDLE", 0, None), (C, "", 0, Some("2026-12-14 08:26:08+00:00"))]);
     let rows = read_summaries(&db).unwrap();
@@ -147,14 +185,65 @@ fn subagent_status_reads_the_summaries_and_rejects_unsafe_ids() {
     assert!(read_summaries(&format!("{}/missing.db", dir.to_string_lossy())).is_err());
     let reads = Arc::new(Mutex::new(0));
     let r2 = reads.clone();
-    let check = subagent_status_fn(dir.to_string_lossy().into_owned(), Platform::Posix, Arc::new(move |db: &str| { *r2.lock().unwrap() += 1; read_summaries(db) }));
+    let check = subagent_status_fn(dir.to_string_lossy().into_owned(), Platform::Posix, Arc::new(move |db: &str, q| { *r2.lock().unwrap() += 1; read_subagents(db, q) }));
     // empty input: the database is not read
-    assert!(check(&[]).unwrap().is_empty());
+    assert!(check(&SubagentQuery::default()).unwrap().is_empty());
     assert_eq!(*reads.lock().unwrap(), 0);
-    let map = check(&[A.into(), B.into(), C.into(), D.into()]).unwrap();
+    let list = check(&SubagentQuery { child_ids: vec![A.into(), B.into(), C.into(), D.into()], parent_ids: vec![] }).unwrap();
+    let map: HashMap<String, bool> = list.into_iter().map(|s| (s.conversation_id, s.busy)).collect();
     assert_eq!(map.get(A), Some(&true));
     assert_eq!(map.get(B), Some(&false));
     assert!(!map.contains_key(C), "empty status row is treated as unknown");
     assert!(!map.contains_key(D), "missing row is treated as unknown");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn subagent_status_discovers_children_by_parent_and_decodes_raw_summary() {
+    let dir = std::env::temp_dir().join(format!("agr-agy-sub-full-{}", crate::crypto::random_hex(6)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("conversation_summaries.db").to_string_lossy().into_owned();
+    let c = rusqlite::Connection::open(&db).unwrap();
+    c.query_row("pragma journal_mode=wal", [], |_| Ok(())).unwrap();
+    c.execute_batch(
+        "create table conversation_summaries (\
+            conversation_id text primary key, parent_conversation_id text not null default '', \
+            agent_name text not null default '', status text not null default '', \
+            not_fully_idle numeric not null default 0, killed numeric not null default 0, \
+            last_modified_time datetime not null, raw_summary blob)"
+    ).unwrap();
+    let parent = "44c1c803-69a5-41dc-bb8b-ef2cd3640898";
+    let blob_a = make_raw_summary("self", "ParallelRace Splitter", 1_797_581_361, 160_268_000);
+    let blob_b = make_raw_summary("research", "音频质检总监", 1_797_581_400, 500_000_000);
+    c.execute(
+        "insert into conversation_summaries values (?1,?2,?3,?4,?5,?6,?7,?8)",
+        rusqlite::params![A, parent, "self", "CASCADE_RUN_STATUS_IDLE", 0, 0, "2026-12-18 08:10:53+00:00", blob_a],
+    ).unwrap();
+    c.execute(
+        "insert into conversation_summaries values (?1,?2,?3,?4,?5,?6,?7,?8)",
+        rusqlite::params![B, parent, "research", "CASCADE_RUN_STATUS_IDLE", 0, 1, "2026-12-18 08:11:00+00:00", blob_b],
+    ).unwrap();
+    c.execute(
+        "insert into conversation_summaries values (?1,?2,?3,?4,?5,?6,?7,?8)",
+        rusqlite::params![C, "other-parent", "self", "CASCADE_RUN_STATUS_RUNNING", 1, 0, "2026-12-18 08:11:05+00:00", Vec::<u8>::new()],
+    ).unwrap();
+
+    let rows = read_subagents(&db, &SubagentQuery { child_ids: vec![], parent_ids: vec![parent.into()] }).unwrap();
+    assert_eq!(rows.len(), 2);
+    let by_id: HashMap<String, SubagentStatus> = rows.into_iter().map(|r| (r.conversation_id.clone(), r)).collect();
+    assert_eq!(by_id[A].role.as_deref(), Some("ParallelRace Splitter"));
+    assert_eq!(by_id[A].type_name.as_deref(), Some("self"));
+    assert_eq!(by_id[A].created_at_ms, 1_797_581_361_160);
+    assert!(!by_id[A].busy);
+    assert!(!by_id[A].killed);
+    assert_eq!(by_id[B].role.as_deref(), Some("音频质检总监"));
+    assert_eq!(by_id[B].type_name.as_deref(), Some("research"));
+    assert_eq!(by_id[B].created_at_ms, 1_797_581_400_500);
+    assert!(!by_id[B].busy);
+    assert!(by_id[B].killed);
+    assert!(!by_id.contains_key(C));
+
+    // Malformed / truncated protobuf blobs degrade gracefully without panicking
+    assert_eq!(parse_subagent_raw_summary(&[0xff, 0xff, 0x0a, 0x7f]), (None, None, 0));
     let _ = std::fs::remove_dir_all(&dir);
 }

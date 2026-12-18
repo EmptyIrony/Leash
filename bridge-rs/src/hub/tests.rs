@@ -489,6 +489,14 @@ fn shell_command_triggers_model_turn_with_output() {
     h.stop();
 }
 
+fn mk_status(cid: &str, parent: &str, role: Option<&str>, type_name: Option<&str>, created_at_ms: u64, busy: bool, killed: bool) -> SubagentStatus {
+    SubagentStatus {
+        conversation_id: cid.into(), parent_id: parent.into(),
+        role: role.map(String::from), type_name: type_name.map(String::from),
+        created_at_ms, modified_at_ms: created_at_ms, busy, killed,
+    }
+}
+
 #[test]
 fn synthetic_subagents_reconcile_mid_turn_from_status_db() {
     let statuses: Arc<Mutex<HashMap<String, bool>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -496,7 +504,10 @@ fn synthetic_subagents_reconcile_mid_turn_from_status_db() {
     let h = Hub::new(HubOptions {
         id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
         log: Arc::new(|_| {}), home: "/tmp".into(), locks: Locks::Off, idle_close_ms: 0,
-        subagent_status: Some(Arc::new(move |_| Ok(s_ref.lock().unwrap().clone()))),
+        subagent_status: Some(Arc::new(move |_| {
+            let rows = s_ref.lock().unwrap().iter().map(|(id, &busy)| mk_status(id, "", None, None, 0, busy, false)).collect();
+            Ok(rows)
+        })),
         subagent_poll_ms: 0, synth_subagent_grace_ms: 4000, ..Default::default()
     });
     let p = Phone::new(1);
@@ -559,7 +570,7 @@ fn synthetic_subagents_reconcile_mid_turn_from_status_db() {
     {
         let mut st = h.lock();
         let b_launch = st.children.get(&format!("agy-sub:{sid}:tc-b")).unwrap().launched_at;
-        let snap = statuses.lock().unwrap().clone();
+        let snap: Vec<SubagentStatus> = statuses.lock().unwrap().iter().map(|(id, &busy)| mk_status(id, "", None, None, 0, busy, false)).collect();
         assert_eq!(h.reconcile_synthetic_subagents(&mut st, &snap, b_launch + 4000), 1);
         assert_eq!(subagents_running(&st, sid), 1);
     }
@@ -676,11 +687,10 @@ fn synthetic_subagent_poll_timer_auto_settles_and_idles_when_empty() {
     let h = Hub::new(HubOptions {
         id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
         log: Arc::new(|_| {}), home: "/tmp".into(), locks: Locks::Off, idle_close_ms: 0,
-        subagent_status: Some(Arc::new(move |ids| {
+        subagent_status: Some(Arc::new(move |q| {
             *p_count.lock().unwrap() += 1;
-            let mut m = HashMap::new();
-            for id in ids { m.insert(id.clone(), false); }
-            Ok(m)
+            let rows = q.child_ids.iter().map(|id| mk_status(id, "", None, None, 0, false, false)).collect();
+            Ok(rows)
         })),
         subagent_poll_ms: 30, synth_subagent_grace_ms: 0, ..Default::default()
     });
@@ -715,6 +725,110 @@ fn synthetic_subagent_poll_timer_auto_settles_and_idles_when_empty() {
     // Once settled, timer goes back to zero queries
     rt::sleep_ms(80);
     assert_eq!(*polls.lock().unwrap(), settled_polls);
+    h.stop();
+}
+
+#[test]
+fn synthetic_subagents_discover_from_parent_db_without_tool_output() {
+    let db_rows: Arc<Mutex<Vec<SubagentStatus>>> = Arc::new(Mutex::new(Vec::new()));
+    let last_query: Arc<Mutex<SubagentQuery>> = Arc::new(Mutex::new(SubagentQuery::default()));
+    let rows_ref = db_rows.clone();
+    let q_ref = last_query.clone();
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), agent_command: node(), agent_args: vec![mock()],
+        log: Arc::new(|_| {}), home: "/tmp".into(), locks: Locks::Off, idle_close_ms: 0,
+        subagent_status: Some(Arc::new(move |q| {
+            *q_ref.lock().unwrap() = q.clone();
+            Ok(rows_ref.lock().unwrap().clone())
+        })),
+        subagent_poll_ms: 0, synth_subagent_grace_ms: 4000, ..Default::default()
+    });
+    let sid = "44c1c803-69a5-41dc-bb8b-ef2cd3640898";
+    {
+        let mut st = h.lock();
+        let s = h.session_mut(&mut st, sid, Some("/tmp"));
+        s.loaded = true;
+        s.running = true;
+    }
+    // Mimic real agy acp 1.6.0: invoke_subagent has ONLY args/rawInput, NO rawOutput and NO content.
+    let launch_bare = |tcid: &str, role: &str, tname: &str| {
+        let mut st = h.lock();
+        let u = obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => tcid, "name" => "invoke_subagent", "status" => "completed",
+            "args" => obj! { "Role" => role, "TypeName" => tname, "Prompt" => "do work" },
+            "rawInput" => obj! { "Role" => role, "TypeName" => tname, "Prompt" => "do work" }
+        };
+        assert!(h.handle_synthetic_subagent(&mut st, sid, &u));
+    };
+    launch_bare("tc-1", "ParallelRace Splitter", "self");
+    launch_bare("tc-2", "DailyReceipt Splitter", "self");
+    launch_bare("tc-3", "QuotaRunway Splitter", "self");
+    assert_eq!(subagents_running(&h.lock(), sid), 3);
+
+    let launched = h.lock().children.get(&format!("agy-sub:{sid}:tc-1")).unwrap().launched_at;
+    let old_cid = "00000000-0000-0000-0000-000000000001";
+    let cid_1 = "ed01270a-9804-4681-b16a-47a087e570cf";
+    let cid_2 = "53349532-73b9-48cc-8512-13263437d2b6";
+    let cid_3 = "8b9cca5d-3f48-4c37-b6c2-7c3fba6c480d";
+
+    // Poll 1: DB has a stale historical row with the SAME role from 10 minutes ago, plus live cid_1 (busy)
+    // and cid_2 (killed). cid_3 hasn't appeared in DB yet.
+    *db_rows.lock().unwrap() = vec![
+        mk_status(old_cid, sid, Some("ParallelRace Splitter"), Some("self"), launched.saturating_sub(600_000), false, false),
+        mk_status(cid_1, sid, Some("ParallelRace Splitter"), Some("self"), launched + 50, true, false),
+        mk_status(cid_2, sid, Some("DailyReceipt Splitter"), Some("self"), launched + 60, false, true),
+    ];
+    // Poll must query parent_ids even though none of the children have agy_conversation_id yet.
+    assert_eq!(h.poll_synthetic_subagents(), 1, "killed cid_2 settles immediately");
+    assert_eq!(last_query.lock().unwrap().parent_ids, vec![sid.to_string()]);
+    {
+        let st = h.lock();
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:tc-1")).unwrap().agy_conversation_id.as_deref(), Some(cid_1));
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:tc-2")).unwrap().agy_conversation_id.as_deref(), Some(cid_2));
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:tc-2")).unwrap().state.get("stopReason").as_str(), Some("cancelled"));
+        // tc-3 must NOT mis-bind to the stale old_cid or to any sibling with a different role
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:tc-3")).unwrap().agy_conversation_id.as_deref(), None);
+        assert_eq!(subagents_running(&st, sid), 2);
+    }
+
+    // Poll 2: cid_1 finishes (busy -> idle), cid_3 appears already idle (fast finish, still within grace window)
+    *db_rows.lock().unwrap() = vec![
+        mk_status(cid_1, sid, Some("ParallelRace Splitter"), Some("self"), launched + 50, false, false),
+        mk_status(cid_3, sid, Some("QuotaRunway Splitter"), Some("self"), launched + 80, false, false),
+    ];
+    assert_eq!(h.poll_synthetic_subagents(), 1, "cid_1 saw busy->idle so settles immediately; cid_3 waits grace");
+    {
+        let st = h.lock();
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:tc-1")).unwrap().state.get("state").as_str(), Some("idle"));
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:tc-3")).unwrap().agy_conversation_id.as_deref(), Some(cid_3));
+        assert_eq!(subagents_running(&st, sid), 1);
+    }
+
+    // Poll 3: after grace window passes, fast-finishing cid_3 settles too
+    {
+        let mut st = h.lock();
+        let snap = db_rows.lock().unwrap().clone();
+        assert_eq!(h.reconcile_synthetic_subagents(&mut st, &snap, launched + 5000), 1);
+        assert_eq!(subagents_running(&st, sid), 0);
+    }
+
+    // Once bound via DB discovery, send_message(Recipient = cid_1) wakes tc-1 back up cleanly
+    {
+        let mut st = h.lock();
+        let sm = obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => "tc-sm", "name" => "send_message", "status" => "completed",
+            "args" => obj! { "Recipient" => cid_1, "Message" => "recheck imports" }
+        };
+        assert!(!h.handle_synthetic_subagent(&mut st, sid, &sm));
+        assert_eq!(subagents_running(&st, sid), 1);
+        assert_eq!(st.children.get(&format!("agy-sub:{sid}:tc-1")).unwrap().state.get("state").as_str(), Some("running"));
+    }
+    // And settles again once DB flips busy -> idle
+    *db_rows.lock().unwrap() = vec![mk_status(cid_1, sid, Some("ParallelRace Splitter"), Some("self"), launched + 50, true, false)];
+    assert_eq!(h.poll_synthetic_subagents(), 0);
+    *db_rows.lock().unwrap() = vec![mk_status(cid_1, sid, Some("ParallelRace Splitter"), Some("self"), launched + 50, false, false)];
+    assert_eq!(h.poll_synthetic_subagents(), 1);
+    assert_eq!(subagents_running(&h.lock(), sid), 0);
     h.stop();
 }
 

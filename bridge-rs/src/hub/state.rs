@@ -197,6 +197,7 @@ pub struct Child {
     pub tool_call_id: Value,
     pub agy_conversation_id: Option<String>,
     pub launched_at: u64,
+    pub launch_completed_at: u64,
     pub seen_busy_in_db: bool,
     pub settled: bool,
     pub modeled: bool,
