@@ -36,7 +36,10 @@
         "seq": 2,
         "update": {
           "sessionUpdate": "user_message_chunk",
-          "content": { "type": "text", "text": "hello" }
+          "content": {
+            "type": "text",
+            "text": "hello"
+          }
         }
       },
       {
@@ -44,7 +47,10 @@
         "update": {
           "sessionUpdate": "agent_message_chunk",
           "messageId": "m1",
-          "content": { "type": "text", "text": "interim note" }
+          "content": {
+            "type": "text",
+            "text": "interim note"
+          }
         }
       },
       {
@@ -56,8 +62,24 @@
           "status": "completed",
           "kind": "execute",
           "content": [
-            { "type": "content", "content": { "type": "text", "text": "ok" } }
-          ]
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "ok"
+              }
+            }
+          ],
+          "_meta": {
+            "leash": {
+              "tool": {
+                "adds": 0,
+                "dels": 0,
+                "created": false,
+                "commit": false
+              }
+            }
+          }
         }
       },
       {
@@ -65,7 +87,10 @@
         "update": {
           "sessionUpdate": "agent_message_chunk",
           "messageId": "m2",
-          "content": { "type": "text", "text": "part 1 " }
+          "content": {
+            "type": "text",
+            "text": "part 1 "
+          }
         }
       }
     ]
@@ -76,7 +101,10 @@
       "update": {
         "sessionUpdate": "agent_message_chunk",
         "messageId": "m2",
-        "content": { "type": "text", "text": "part 2 " }
+        "content": {
+          "type": "text",
+          "text": "part 2 "
+        }
       }
     },
     {
@@ -84,7 +112,10 @@
       "update": {
         "sessionUpdate": "agent_message_chunk",
         "messageId": "m2",
-        "content": { "type": "text", "text": "part 3." }
+        "content": {
+          "type": "text",
+          "text": "part 3."
+        }
       }
     }
   ],
@@ -110,14 +141,20 @@
         "seq": 1,
         "update": {
           "sessionUpdate": "user_message_chunk",
-          "content": { "type": "text", "text": "hello" }
+          "content": {
+            "type": "text",
+            "text": "hello"
+          }
         }
       },
       {
         "seq": 2,
         "update": {
           "sessionUpdate": "agent_message_chunk",
-          "content": { "type": "text", "text": "Recovered after agent restart." }
+          "content": {
+            "type": "text",
+            "text": "Recovered after agent restart."
+          }
         }
       },
       {

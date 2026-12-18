@@ -1,6 +1,7 @@
 package dev.leash.personal.core
 
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 /** Scripted conversations of the demo bridge: update frames shaped like the ones the real bridge records. */
 object DemoScript {
@@ -17,7 +18,28 @@ object DemoScript {
     fun thought(t: String) = jsonObj("sessionUpdate" to "agent_thought_chunk", "content" to text(t))
     fun agent(t: String, id: String) = jsonObj("sessionUpdate" to "agent_message_chunk", "content" to text(t), "messageId" to id)
     fun tool(id: String, title: String, kind: String, status: String, vararg extra: Pair<String, Any?>) =
-        jsonObj("sessionUpdate" to "tool_call", "toolCallId" to id, "title" to title, "kind" to kind, "status" to status, *extra)
+        noted(jsonObj("sessionUpdate" to "tool_call", "toolCallId" to id, "title" to title, "kind" to kind, "status" to status, *extra))
+
+    /**
+     * The real bridge's notes on a tool (`_meta.leash.tool`, bridge-rs hub/toolnotes.rs), worked out from this event alone:
+     * each demo tool call carries everything about its tool, and its status-only updates leave the notes as they are.
+     */
+    fun noted(u: JsonObject): JsonObject {
+        val diffs = u["content"].array.orEmpty().filter { it["type"].string == "diff" }
+        var adds = 0
+        var dels = 0
+        for (d in diffs) {
+            val (a, r) = LineDiff.stats(LineDiff.compute(d["oldText"].string, d["newText"].string ?: ""))
+            adds += a
+            dels += r
+        }
+        val path = diffs.firstOrNull()["path"].string?.takeIf { it.isNotEmpty() } ?: u["locations"][0]["path"].string
+        val created = u["kind"].string == "edit" && diffs.isNotEmpty() && diffs.all { it["oldText"].string.isNullOrEmpty() }
+        val note = jsonObj("editedPath" to path, "adds" to adds, "dels" to dels, "created" to created, "commit" to false)
+        val meta = (u["_meta"] as? JsonObject).orEmpty()
+        val leash = (meta["leash"] as? JsonObject).orEmpty()
+        return JsonObject(u + ("_meta" to JsonObject(meta + ("leash" to JsonObject(leash + ("tool" to note))))))
+    }
     fun toolUpdate(id: String, status: String) = jsonObj("sessionUpdate" to "tool_call_update", "toolCallId" to id, "status" to status)
     fun stats(model: String = "demo-model") = jsonObj("sessionUpdate" to "leash_turn_stats", "usage" to jsonObj("inputTokens" to 12400, "outputTokens" to 860, "thoughtTokens" to 240, "cachedReadTokens" to 9000),
         "durationMs" to 18400, "ttftMs" to 900, "tokensPerSecond" to 46.7, "model" to model, "effort" to "medium", "stopReason" to "end_turn")
@@ -131,8 +153,8 @@ object DemoScript {
     }
 
     fun permissionRequest(key: String, sessionId: String, agent: String, withDiff: Boolean = false, subagent: Boolean = false): JsonElement {
-        val toolCall = if (withDiff) jsonObj("toolCallId" to "t-edit-ask", "title" to "Edit Parser.kt", "kind" to "edit", "locations" to diffTool["locations"], "content" to diffTool["content"])
-        else jsonObj("toolCallId" to "t-rm", "title" to "rm -rf build", "kind" to "execute", "rawInput" to jsonObj("command" to "rm -rf build"))
+        val toolCall = noted(if (withDiff) jsonObj("toolCallId" to "t-edit-ask", "title" to "Edit Parser.kt", "kind" to "edit", "locations" to diffTool["locations"], "content" to diffTool["content"])
+        else jsonObj("toolCallId" to "t-rm", "title" to "rm -rf build", "kind" to "execute", "rawInput" to jsonObj("command" to "rm -rf build")))
         val options = listOf(jsonObj("optionId" to "allow", "name" to "Allow", "kind" to "allow_once"), jsonObj("optionId" to "always", "name" to "Always allow", "kind" to "allow_always"), jsonObj("optionId" to "deny", "name" to "Deny", "kind" to "reject_once"))
         val fields = linkedMapOf<String, Any?>("op" to "request", "agentId" to agent, "key" to key, "method" to "session/request_permission", "sessionId" to sessionId, "params" to jsonObj("toolCall" to toolCall, "options" to options))
         if (subagent) fields["subagent"] = jsonObj("sessionId" to "demo-child", "title" to "Count the source files", "description" to "Explore")

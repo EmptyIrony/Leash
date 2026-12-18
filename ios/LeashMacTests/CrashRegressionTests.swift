@@ -86,6 +86,7 @@ final class CrashRegressionTests: XCTestCase {
             "title": "Edit a.swift",
             "status": "completed",
             "content": [["type": "diff", "path": "/tmp/a.swift", "oldText": "a", "newText": "b"]],
+            "_meta": ["leash": ["tool": ["editedPath": "/tmp/a.swift", "adds": 1, "dels": 1, "created": false, "commit": false]]],
         ])
 
         store.running = true

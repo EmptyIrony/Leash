@@ -25,6 +25,7 @@ impl Hub {
     }
 
     /// Log an update and send it to the session's phones (not during a load: its replay goes in the attach result).
+    /// A tool event is logged cleaned and with the bridge's notes on the tool (toolnotes.rs).
     pub(crate) fn record(&self, st: &mut Locked<'_>, sid: &str, update: Value) {
         let max = self.max_events;
         let id = self.id.clone();
@@ -35,6 +36,7 @@ impl Hub {
             let c = update.get("availableCommands");
             s.commands = Some(if c.is_null() { Value::Array(vec![]) } else { c.clone() });
         }
+        let update = s.tool_notes.annotate(update);
         s.seq += 1;
         let seq = s.seq;
         let entry = log_entry(s, seq, update);

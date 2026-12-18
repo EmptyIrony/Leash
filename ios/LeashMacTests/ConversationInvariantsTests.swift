@@ -278,10 +278,12 @@ final class ConversationInvariantsTests: XCTestCase {
         store.ingest(seq: 2, update: [
             "sessionUpdate": "tool_call", "toolCallId": "e1", "kind": "edit", "status": "completed",
             "content": [["type": "diff", "path": "/repo/a.swift", "oldText": "x", "newText": "y\nz"]],
+            "_meta": ["leash": ["tool": ["editedPath": "/repo/a.swift", "adds": 2, "dels": 1, "created": false, "commit": false]]],
         ])
         store.ingest(seq: 3, update: [
             "sessionUpdate": "tool_call", "toolCallId": "e2", "kind": "edit", "status": "failed",
             "content": [["type": "diff", "path": "/repo/b.swift", "oldText": "x", "newText": "y"]],
+            "_meta": ["leash": ["tool": ["editedPath": "/repo/b.swift", "adds": 1, "dels": 1, "created": false, "commit": false]]],
         ])
         store.ingest(seq: 4, update: ["sessionUpdate": "leash_turn_stats", "stopReason": "end_turn"])
 
@@ -291,7 +293,7 @@ final class ConversationInvariantsTests: XCTestCase {
         store.ingest(seq: 7, update: [
             "sessionUpdate": "tool_call", "toolCallId": "e3", "kind": "edit", "status": "completed",
             "content": [["type": "diff", "path": "/repo/c.swift", "oldText": "", "newText": "new file"]],
-            "_meta": ["leash": ["subagent": "sub-1"]],
+            "_meta": ["leash": ["subagent": "sub-1", "tool": ["editedPath": "/repo/c.swift", "adds": 1, "dels": 0, "created": true, "commit": false]]],
         ])
         store.ingest(seq: 8, update: ["sessionUpdate": "leash_turn_stats", "stopReason": "end_turn"])
 
@@ -307,6 +309,7 @@ final class ConversationInvariantsTests: XCTestCase {
         store.ingest(seq: 10, update: [
             "sessionUpdate": "tool_call", "toolCallId": "c1", "kind": "execute", "status": "completed",
             "rawInput": ["CommandLine": "git -C /repo commit -m 'done'"],
+            "_meta": ["leash": ["tool": ["adds": 0, "dels": 0, "created": false, "commit": true]]],
         ])
         store.ingest(seq: 11, update: ["sessionUpdate": "leash_turn_stats", "stopReason": "end_turn"])
 
@@ -507,20 +510,23 @@ final class ConversationInvariantsTests: XCTestCase {
     }
 
     /// BUG #6 regression:
-    /// `ToolItem.apply` resets `diffAdds`/`diffDels` to 0 when `content` is replaced with non-diff blocks.
+    /// `diffAdds`/`diffDels` follow the bridge's latest note, which counts 0 once `content` is replaced with non-diff blocks.
     func testBug6_ToolUpdateReplacingContentWithNonDiffLeavesStaleDiffStats() {
         let tool = ToolItem(toolCallId: "t-diff")
         tool.apply([
             "kind": "edit",
             "status": "in_progress",
             "content": [["type": "diff", "path": "/tmp/a.swift", "oldText": "old", "newText": "new1\nnew2"]],
+            "_meta": ["leash": ["tool": ["editedPath": "/tmp/a.swift", "adds": 2, "dels": 1, "created": false, "commit": false]]],
         ])
-        XCTAssertGreaterThan(tool.diffAdds, 0)
+        XCTAssertEqual(tool.diffAdds, 2)
+        XCTAssertEqual(tool.editedPath, "/tmp/a.swift")
 
         // Later update replaces content with a text notice (no diff blocks).
         tool.apply([
             "status": "completed",
             "content": [["type": "content", "content": ["type": "text", "text": "No diff"]]],
+            "_meta": ["leash": ["tool": ["editedPath": "/tmp/a.swift", "adds": 0, "dels": 0, "created": false, "commit": false]]],
         ])
 
         XCTAssertTrue(tool.diffs.isEmpty)
@@ -557,10 +563,12 @@ final class ConversationInvariantsTests: XCTestCase {
         store.ingest(seq: 2, update: [
             "sessionUpdate": "tool_call", "toolCallId": "e1", "kind": "edit", "status": "completed",
             "content": [["type": "diff", "path": "/repo/a.swift", "oldText": "a", "newText": "b"]],
+            "_meta": ["leash": ["tool": ["editedPath": "/repo/a.swift", "adds": 1, "dels": 1, "created": false, "commit": false]]],
         ])
         store.ingest(seq: 3, update: [
             "sessionUpdate": "tool_call", "toolCallId": "c1", "kind": "execute", "status": "failed",
             "rawInput": ["CommandLine": "git commit -m 'fails pre-commit hook'"],
+            "_meta": ["leash": ["tool": ["adds": 0, "dels": 0, "created": false, "commit": false]]],
         ])
         store.ingest(seq: 4, update: ["sessionUpdate": "leash_turn_stats", "stopReason": "end_turn"])
 

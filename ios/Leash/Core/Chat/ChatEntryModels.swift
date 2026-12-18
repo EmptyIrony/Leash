@@ -75,9 +75,13 @@ final class ToolItem: Identifiable {
     var rawOutput: JSON?
     var autoApproved = false
     var name: String?
-    /// cached +/- line counts over all its diff blocks (computing diffs in view bodies is expensive)
+    // The bridge's notes on the tool (`_meta.leash.tool`, over everything the agent sent for it): its diffs' +/- line
+    // counts, the file it changed, whether it wrote that file from nothing, whether it ran a git commit.
     var diffAdds = 0
     var diffDels = 0
+    var editedPath: String?
+    var created = false
+    var commit = false
     init(toolCallId: String) { self.toolCallId = toolCallId }
 
     var isStepsTool: Bool { (name ?? "").lowercased().contains("update_steps") || (name ?? "").lowercased().contains("update_plan") || (name ?? "").lowercased().contains("todo") }
@@ -112,13 +116,13 @@ final class ToolItem: Identifiable {
         if rawInput == nil, let a = u["args"], !a.isNull { rawInput = a }
         if let k = u["kind"]?.string { kind = k }
         if let s = u["status"]?.string { status = s }
-        if let c = u["content"]?.array {
-            content = c.compactMap(ToolItem.parseContent)
-            let blocks = diffs
-            // Claude Code's final update sends one block per hunk, each with its context lines on both sides
-            var add = 0, del = 0
-            for d in blocks { let s = LineDiff.cached(old: d.old, new: d.new).stats; add += s.add; del += s.del }
-            diffAdds = add; diffDels = del
+        if let c = u["content"]?.array { content = c.compactMap(ToolItem.parseContent) }
+        if let n = u["_meta"]?["leash"]?["tool"], n.object != nil {
+            diffAdds = n["adds"]?.int ?? 0
+            diffDels = n["dels"]?.int ?? 0
+            editedPath = n["editedPath"]?.string
+            created = n["created"]?.bool == true
+            commit = n["commit"]?.bool == true
         }
         if let l = u["locations"]?.array {
             locations = l.compactMap { loc in
@@ -139,21 +143,12 @@ final class ToolItem: Identifiable {
             return .terminal(c["terminalId"]?.string ?? "")
         case "content":
             let b = c["content"]
-            if b?["type"]?.string == "text", let t = b?["text"]?.string { return .text(ToolItem.stripCommandPreamble(t)) }
+            if b?["type"]?.string == "text", let t = b?["text"]?.string { return .text(t) }
             if let b, b["type"]?.string == "image", let image = ImageSource(block: b) { return .image(image) }
             if let t = b?["resource"]?["text"]?.string { return .text(t) }
             return nil
         default: return nil
         }
-    }
-
-    /// agy prefixes command output with "Created At / Completed At / Command exited… / Command output:".
-    static func stripCommandPreamble(_ t: String) -> String {
-        guard t.hasPrefix("Created At:"), let r = t.range(of: "Command output:\n") else { return t }
-        let exit = t.range(of: "Command exited with code [0-9]+", options: .regularExpression).map { String(t[$0]) }
-        let body = String(t[r.upperBound...]).replacingOccurrences(of: "\r\n", with: "\n")
-        if let exit, !exit.hasSuffix(" 0") { return "[" + exit + "]\n" + body }
-        return body
     }
 
     var firstDiff: (path: String, old: String?, new: String)? {
@@ -167,14 +162,6 @@ final class ToolItem: Identifiable {
 
     var images: [ImageSource] {
         content.compactMap { if case .image(let s) = $0 { return s }; return nil }
-    }
-
-    /// The file an edit / delete / move changed: its diff's, else its first location without the line.
-    var editedPath: String? {
-        if let p = firstDiff?.path, !p.isEmpty { return p }
-        guard let l = locations.first else { return nil }
-        if let r = l.range(of: ":\\d+$", options: .regularExpression) { return String(l[..<r.lowerBound]) }
-        return l
     }
 
     var commandPreview: String? {

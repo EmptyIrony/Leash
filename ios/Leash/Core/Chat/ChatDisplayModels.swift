@@ -147,8 +147,7 @@ struct TurnChanges: Identifiable {
             guard let p = t.editedPath else { continue }
             if byPath[p] == nil {
                 order.append(p)
-                let blocks = t.diffs
-                byPath[p] = File(path: p, tools: [], created: t.kind == "edit" && !blocks.isEmpty && blocks.allSatisfy { ($0.old ?? "").isEmpty })
+                byPath[p] = File(path: p, tools: [], created: t.created)
             }
             byPath[p]!.tools.append(t)
             byPath[p]!.adds += t.diffAdds
@@ -173,14 +172,9 @@ struct TurnChanges: Identifiable {
         }
     }
 
-    /// The steps ran a git commit (the agent's own, or one it was asked for).
+    /// The steps ran a git commit that finished (the agent's own, or one it was asked for): the bridge's note on each tool.
     static func ranCommit(_ steps: [ChatEntry]) -> Bool {
-        // "git commit", "git -C repo commit", "git -c k=v commit"; not "git commit-tree"
-        tools(steps).contains { t in
-            t.kind == "execute"
-                && !["failed", "pending", "in_progress"].contains(t.status)
-                && (t.commandPreview ?? t.title).range(of: #"\bgit(\s+-[cC]\s+\S+|\s+--?[a-z][\w-]*(=\S+)?)*\s+commit(\s|$)"#, options: .regularExpression) != nil
-        }
+        tools(steps).contains { $0.commit }
     }
 }
 

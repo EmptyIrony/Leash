@@ -71,6 +71,7 @@ final class FinishedProseVisibilityTests: XCTestCase {
             "kind": "edit",
             "status": "completed",
             "content": [["type": "diff", "path": "/repo/A.swift", "oldText": "a", "newText": "a1"]],
+            "_meta": ["leash": ["tool": ["editedPath": "/repo/A.swift", "adds": 1, "dels": 1, "created": false, "commit": false]]],
         ])
         store.ingest(seq: 4, update: [
             "sessionUpdate": "agent_message_chunk",
@@ -87,6 +88,7 @@ final class FinishedProseVisibilityTests: XCTestCase {
             "kind": "edit",
             "status": "completed",
             "content": [["type": "diff", "path": "/repo/B.swift", "oldText": "b", "newText": "b1"]],
+            "_meta": ["leash": ["tool": ["editedPath": "/repo/B.swift", "adds": 1, "dels": 1, "created": false, "commit": false]]],
         ])
         store.ingest(seq: 7, update: [
             "sessionUpdate": "agent_message_chunk",

@@ -235,8 +235,13 @@ class ToolItem(val toolCallId: String) {
     var rawOutput: JsonElement? = null
     var autoApproved = false
     var name: String? = null
+    // The bridge's notes on the tool (`_meta.leash.tool`, over everything the agent sent for it): its diffs' +/- line
+    // counts, the file it changed, whether it wrote that file from nothing, whether it ran a git commit.
     var diffAdds = 0
     var diffDels = 0
+    var editedPath: String? = null
+    var created = false
+    var commit = false
 
     val isStepsTool: Boolean
         get() {
@@ -287,14 +292,13 @@ class ToolItem(val toolCallId: String) {
         if (rawInput == null) u["args"]?.takeIf { !it.isJsonNull }?.let { rawInput = it }
         u["kind"].string?.let { kind = it }
         u["status"].string?.let { status = it }
-        u["content"].array?.let { c ->
-            content = c.mapNotNull(::parseContent)
-            val blocks = diffs
-            var add = 0
-            var del = 0
-            for (d in blocks) { val s = LineDiff.stats(LineDiff.compute(d.old, d.new)); add += s.first; del += s.second }
-            diffAdds = add
-            diffDels = del
+        u["content"].array?.let { c -> content = c.mapNotNull(::parseContent) }
+        u["_meta"]["leash"]["tool"].obj?.let { n ->
+            diffAdds = n["adds"].int ?: 0
+            diffDels = n["dels"].int ?: 0
+            editedPath = n["editedPath"].string
+            created = n["created"].bool == true
+            commit = n["commit"].bool == true
         }
         u["locations"].array?.let { l ->
             locations = l.mapNotNull { loc ->
@@ -310,13 +314,6 @@ class ToolItem(val toolCallId: String) {
     val images: List<ChatImage> get() = content.mapNotNull { (it as? ToolContent.Image)?.image }
     val firstDiff: ToolContent.Diff? get() = content.firstOrNull { it is ToolContent.Diff } as ToolContent.Diff?
     val diffs: List<ToolContent.Diff> get() = content.filterIsInstance<ToolContent.Diff>()
-
-    val editedPath: String?
-        get() {
-            firstDiff?.path?.takeIf { it.isNotEmpty() }?.let { return it }
-            val l = locations.firstOrNull() ?: return null
-            return l.replace(Regex(""":\d+$"""), "")
-        }
 
     val commandPreview: String?
         get() {
@@ -334,22 +331,11 @@ class ToolItem(val toolCallId: String) {
             "terminal" -> ToolContent.Terminal(c["terminalId"].string ?: "")
             "content" -> {
                 val b = c["content"]
-                if (b["type"].string == "text" && b["text"].string != null) ToolContent.Text(stripCommandPreamble(b["text"].string!!))
+                if (b["type"].string == "text" && b["text"].string != null) ToolContent.Text(b["text"].string!!)
                 else if (b["type"].string == "image") ChatImage.parse(b)?.let { ToolContent.Image(it) }
                 else b["resource"]["text"].string?.let { ToolContent.Text(it) }
             }
             else -> null
-        }
-
-        fun stripCommandPreamble(t: String): String {
-            if (!t.startsWith("Created At:")) return t
-            val marker = "Command output:\n"
-            val at = t.indexOf(marker)
-            if (at < 0) return t
-            val exit = Regex("Command exited with code [0-9]+").find(t)?.value
-            val body = t.substring(at + marker.length).replace("\r\n", "\n")
-            if (exit != null && !exit.endsWith(" 0")) return "[" + exit + "]\n" + body
-            return body
         }
     }
 }

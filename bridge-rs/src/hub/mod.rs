@@ -29,6 +29,7 @@ mod extras;
 mod undo;
 pub mod update;
 mod calls;
+pub mod toolnotes;
 
 pub use state::SessionView;
 pub use update::{AgentUpdateOutcome, UpdateAgentFn};

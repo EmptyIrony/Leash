@@ -37,6 +37,38 @@ final class FixtureParityTests: XCTestCase {
         }
     }
 
+    /// The bridge counts a tool's diff lines (bridge-rs hub/toolnotes.rs line_stats) and the clients only show its counts,
+    /// but they still draw the hunks with `LineDiff`: on every tool event of the streams that carries its content, the
+    /// bridge's counts must be what `LineDiff` counts.
+    func testBridgeLineCountsAreTheClientLineDiffs() throws {
+        let dir = TestFixtures.directory
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        var checked = 0
+        func walk(_ v: JSON, _ at: String) {
+            if let a = v.array {
+                for (i, x) in a.enumerated() { walk(x, "\(at)[\(i)]") }
+                return
+            }
+            guard let o = v.object else { return }
+            if let note = v["_meta"]?["leash"]?["tool"], let content = v["content"]?.array {
+                var adds = 0, dels = 0
+                for b in content where b["type"]?.string == "diff" {
+                    let s = LineDiff.cached(old: b["oldText"]?.string, new: b["newText"]?.string ?? "").stats
+                    adds += s.add
+                    dels += s.del
+                }
+                checked += 1
+                XCTAssertEqual(note["adds"]?.int, adds, "\(at): bridge adds")
+                XCTAssertEqual(note["dels"]?.int, dels, "\(at): bridge dels")
+            }
+            for (k, x) in o { walk(x, "\(at).\(k)") }
+        }
+        for name in files.filter({ $0.hasSuffix(".json") && !$0.hasSuffix(Self.expectedSuffix) }).sorted() {
+            walk(try JSON.decode(Data(contentsOf: dir.appendingPathComponent(name))), name)
+        }
+        XCTAssertGreaterThan(checked, 0, "no annotated tool content in \(dir.path)")
+    }
+
     // MARK: - Replay (mirrors AppModel: attach, then live frames one by one)
 
     private func replay(_ fixture: JSON, steps: [JSON], label: String) throws -> ChatStore {

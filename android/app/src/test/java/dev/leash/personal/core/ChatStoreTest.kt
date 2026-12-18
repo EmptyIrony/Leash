@@ -17,6 +17,10 @@ class ChatStoreTest {
 
     private fun ChatStore.feed(vararg updates: JsonElement) = updates.forEach { ingest(lastSeq + 1, it) }
 
+    /** The bridge's notes on a tool event (`_meta.leash.tool`, bridge-rs hub/toolnotes.rs). */
+    private fun notes(path: String? = null, adds: Int = 0, dels: Int = 0, created: Boolean = false, commit: Boolean = false) =
+        jsonObj("leash" to jsonObj("tool" to jsonObj("editedPath" to path, "adds" to adds, "dels" to dels, "created" to created, "commit" to commit)))
+
     @Test fun textChunksOfOneMessageMergeAndANewIdStartsANewRow() {
         val s = ChatStore("s1")
         s.feed(chunk("agent_message_chunk", "Hi! ", "m1"), chunk("agent_message_chunk", "How can I help?", "m1"), chunk("agent_message_chunk", "Second", "m2"))
@@ -51,8 +55,9 @@ class ChatStoreTest {
         s.feed(
             jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "t1", "title" to "Edit README.md", "kind" to "edit", "status" to "pending",
                 "locations" to listOf(jsonObj("path" to "/tmp/proj/README.md", "line" to 3)),
-                "content" to listOf(jsonObj("type" to "diff", "path" to "/tmp/proj/README.md", "oldText" to "a\nb\n", "newText" to "a\nc\n"))),
-            jsonObj("sessionUpdate" to "tool_call_update", "toolCallId" to "t1", "status" to "completed"),
+                "content" to listOf(jsonObj("type" to "diff", "path" to "/tmp/proj/README.md", "oldText" to "a\nb\n", "newText" to "a\nc\n")),
+                "_meta" to notes("/tmp/proj/README.md", 1, 1)),
+            jsonObj("sessionUpdate" to "tool_call_update", "toolCallId" to "t1", "status" to "completed", "_meta" to notes("/tmp/proj/README.md", 1, 1)),
         )
         val t = (s.entries.single() as ChatEntry.Tool).item
         assertEquals("completed", t.status)
@@ -79,13 +84,6 @@ class ChatStoreTest {
         val g = (s.displayItems().single() as DisplayItem.Activity).group
         assertTrue(g.visibleTools.isEmpty())
         assertEquals("Write", g.checklist.first { it.status == "in_progress" }.title)
-    }
-
-    @Test fun terminalPreambleOfAgyCommandsIsStripped() {
-        val body = "Created At: x\nCompleted At: y\nCommand exited with code 2\nCommand output:\nboom\n"
-        assertEquals("[Command exited with code 2]\nboom\n", ToolItem.stripCommandPreamble(body))
-        assertEquals("ok\n", ToolItem.stripCommandPreamble("Created At: x\nCommand exited with code 0\nCommand output:\nok\n"))
-        assertEquals("plain", ToolItem.stripCommandPreamble("plain"))
     }
 
     @Test fun displayGroupsATurnIntoUserActivityAnswerStats() {
@@ -375,10 +373,10 @@ class ChatStoreTest {
         val s = ChatStore("s1")
         s.feed(chunk("user_message_chunk", "edit", "u"),
             jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "e1", "title" to "Write new.txt", "kind" to "edit", "status" to "completed",
-                "content" to listOf(jsonObj("type" to "diff", "path" to "/p/new.txt", "newText" to "one\ntwo"))),
+                "content" to listOf(jsonObj("type" to "diff", "path" to "/p/new.txt", "newText" to "one\ntwo")), "_meta" to notes("/p/new.txt", 2, 0, created = true)),
             jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "e2", "title" to "Edit a.txt", "kind" to "edit", "status" to "completed",
-                "content" to listOf(jsonObj("type" to "diff", "path" to "/p/a.txt", "oldText" to "x\ny", "newText" to "x\nz"))),
-            jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "e3", "title" to "Edit a.txt", "kind" to "edit", "status" to "failed"),
+                "content" to listOf(jsonObj("type" to "diff", "path" to "/p/a.txt", "oldText" to "x\ny", "newText" to "x\nz")), "_meta" to notes("/p/a.txt", 1, 1)),
+            jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "e3", "title" to "Edit a.txt", "kind" to "edit", "status" to "failed", "_meta" to notes("/p/a.txt", 5, 5)),
             chunk("agent_message_chunk", "ok"))
         val c = s.displayItems().filterIsInstance<DisplayItem.Changes>().single().changes
         assertEquals(listOf("/p/new.txt", "/p/a.txt"), c.files.map { it.path })
@@ -388,19 +386,22 @@ class ChatStoreTest {
         assertEquals(1, c.dels)
         assertEquals("new.txt", c.files[0].relative("/p"))
         assertTrue(c.canCommit)
-        s.feed(jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "g", "title" to "git commit", "kind" to "execute", "status" to "completed", "rawInput" to jsonObj("command" to "git -C /p commit -m x")))
+        s.feed(jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "g", "title" to "git commit", "kind" to "execute", "status" to "completed", "rawInput" to jsonObj("command" to "git -C /p commit -m x"), "_meta" to notes(commit = true)))
         assertFalse(s.displayItems().filterIsInstance<DisplayItem.Changes>().single().changes.canCommit)
     }
 
-    @Test fun commitDetectionIgnoresCommitTree() {
-        fun ran(cmd: String): Boolean {
-            val t = ToolItem("x").apply { kind = "execute"; rawInput = jsonObj("command" to cmd) }
+    @Test fun aCommitIsTheBridgesNoteOnTheTool() {
+        // which commands commit is the bridge's call (hub/toolnotes.rs is_git_commit); the client only reads it
+        fun ran(vararg updates: JsonElement): Boolean {
+            val t = ToolItem("x")
+            updates.forEach(t::apply)
             return TurnChanges.ranCommit(listOf(ChatEntry.Tool(t)))
         }
-        assertTrue(ran("git commit -m hi"))
-        assertTrue(ran("git -c user.name=x commit -m hi"))
-        assertFalse(ran("git commit-tree abc"))
-        assertTrue(ran("echo git commit"))   // a substring match, like iOS
+        val git = jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "x", "kind" to "execute", "rawInput" to jsonObj("command" to "git commit -m hi"))
+        assertTrue(ran(jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "x", "kind" to "execute", "_meta" to notes(commit = true))))
+        assertFalse("no note (a log from before the bridge sent them): no commit", ran(git))
+        assertFalse("the latest note wins", ran(jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "x", "_meta" to notes(commit = true)),
+            jsonObj("sessionUpdate" to "tool_call_update", "toolCallId" to "x", "status" to "failed", "_meta" to notes(commit = false))))
     }
 
     @Test fun lineDiffKeepsContextAndCollapsesTheRest() {

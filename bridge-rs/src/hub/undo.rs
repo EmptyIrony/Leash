@@ -815,8 +815,10 @@ impl Hub {
                 ),
             };
 
+            let copied_notes = st.sessions.get(sid).map(|p| p.tool_notes.clone()).unwrap_or_default();
             let s = self.session_mut(&mut st, &new_sid, Some(cwd));
             s.archive = copied_archive;
+            s.tool_notes = copied_notes;
             s.archive_tools = copied_archive_tools;
             s.archive_trimmed = copied_archive_trimmed;
             s.events = copied_events;

@@ -1,0 +1,269 @@
+{
+  "name": "subagent-and-permission",
+  "description": "Recorded ACP subagent RFD stream with child prompt, child tool call, permission request/resolve, nested grandchild, and background subagent outliving main prompt.",
+  "session": {
+    "sessionId": "subagent-and-permission",
+    "cwd": "/tmp/leash-demo",
+    "title": "Delegate audit",
+    "updatedAt": "2026-12-13T11:40:00.000Z",
+    "_leash": {
+      "agent": "claude",
+      "running": false,
+      "subagents": 0,
+      "loaded": true,
+      "pending": 0
+    }
+  },
+  "attach": {
+    "sessionId": "subagent-and-permission",
+    "cwd": "/tmp/leash-demo",
+    "epoch": "epoch-sub-1",
+    "lastSeq": 0,
+    "reset": true,
+    "running": false,
+    "subagents": 0,
+    "lastStopReason": null,
+    "turnStartedAt": null,
+    "title": "Delegate audit",
+    "autoApprove": false,
+    "phoneUse": false,
+    "queue": [],
+    "pending": [],
+    "availableCommands": [],
+    "configOptions": [],
+    "events": []
+  },
+  "frames": [
+    {
+      "op": "turn",
+      "sessionId": "subagent-and-permission",
+      "running": true,
+      "subagents": 0,
+      "stopReason": null,
+      "startedAt": 1797162000000
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 1,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "Delegate repo audit" },
+        "_meta": { "leash": { "synthetic": true } }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 2,
+      "update": {
+        "sessionUpdate": "subagent_update",
+        "sessionId": "child-1",
+        "title": "Explore repo",
+        "description": "Explore",
+        "state": { "state": "running" }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 3,
+      "update": {
+        "sessionUpdate": "session_message",
+        "messageId": "m-in",
+        "senderSessionId": "subagent-and-permission",
+        "recipientSessionId": "child-1",
+        "content": [{ "type": "text", "text": "Inspect all state machines" }],
+        "_meta": { "leash": { "subagent": "child-1" } }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 4,
+      "update": {
+        "sessionUpdate": "config_option_update",
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "claude-sonnet-4",
+            "options": [{ "value": "claude-sonnet-4", "name": "Sonnet 4" }]
+          }
+        ],
+        "_meta": { "leash": { "subagent": "child-1" } }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 5,
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "ct-1",
+        "title": "Edit a.txt",
+        "kind": "edit",
+        "status": "pending",
+        "locations": [{ "path": "/tmp/leash-demo/a.txt" }],
+        "_meta": { "leash": { "subagent": "child-1" } }
+      }
+    },
+    {
+      "op": "request",
+      "key": "claude:r1",
+      "agentId": "claude",
+      "method": "session/request_permission",
+      "sessionId": "subagent-and-permission",
+      "createdAt": 1797162005000,
+      "subagent": { "sessionId": "child-1", "title": "Explore repo", "description": "Explore" },
+      "params": {
+        "sessionId": "child-1",
+        "toolCall": { "toolCallId": "ct-1", "title": "Edit a.txt" },
+        "options": [
+          { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+          { "optionId": "deny", "name": "Deny", "kind": "reject_once" }
+        ]
+      }
+    },
+    {
+      "op": "resolved",
+      "key": "claude:r1",
+      "sessionId": "subagent-and-permission"
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 6,
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "ct-1",
+        "status": "completed",
+        "content": [
+          { "type": "diff", "path": "/tmp/leash-demo/a.txt", "oldText": "old\n", "newText": "new\n" }
+        ],
+        "_meta": { "leash": { "subagent": "child-1" } }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 7,
+      "update": {
+        "sessionUpdate": "subagent_update",
+        "sessionId": "grand-1",
+        "title": "Nested verifier",
+        "description": "Verify",
+        "state": { "state": "running" },
+        "_meta": { "leash": { "subagent": "child-1" } }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 8,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Grandchild verified." },
+        "_meta": { "leash": { "subagent": "grand-1" } }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 9,
+      "update": {
+        "sessionUpdate": "subagent_update",
+        "sessionId": "grand-1",
+        "state": { "state": "idle", "stopReason": "end_turn" },
+        "_meta": { "leash": { "subagent": "child-1" } }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 10,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "shared",
+        "content": { "type": "text", "text": "Child final summary." },
+        "_meta": { "leash": { "subagent": "child-1" } }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 11,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "shared",
+        "content": { "type": "text", "text": "Parent done while child still winds down." }
+      }
+    },
+    {
+      "op": "turn",
+      "sessionId": "subagent-and-permission",
+      "running": false,
+      "subagents": 1,
+      "stopReason": null,
+      "startedAt": 1797162000000
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 12,
+      "update": {
+        "sessionUpdate": "subagent_update",
+        "sessionId": "child-1",
+        "state": { "state": "idle", "stopReason": "end_turn" }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "subagent-and-permission",
+      "epoch": "epoch-sub-1",
+      "seq": 13,
+      "update": {
+        "sessionUpdate": "leash_turn_stats",
+        "usage": { "inputTokens": 2000, "outputTokens": 90 },
+        "durationMs": 3200,
+        "model": "Claude Sonnet 4",
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "op": "turn",
+      "sessionId": "subagent-and-permission",
+      "running": false,
+      "subagents": 0,
+      "stopReason": "end_turn",
+      "startedAt": null
+    }
+  ]
+}

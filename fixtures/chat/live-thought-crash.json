@@ -38,7 +38,10 @@
         "type": "select",
         "currentValue": "gemini-4-neon",
         "options": [
-          { "value": "gemini-4-neon", "name": "Gemini 4 Neon" }
+          {
+            "value": "gemini-4-neon",
+            "name": "Gemini 4 Neon"
+          }
         ]
       }
     ],
@@ -47,15 +50,25 @@
         "seq": 1,
         "update": {
           "sessionUpdate": "user_message_chunk",
-          "content": { "type": "text", "text": "Investigate why opening this live chat crashes." },
-          "_meta": { "leash": { "synthetic": true } }
+          "content": {
+            "type": "text",
+            "text": "Investigate why opening this live chat crashes."
+          },
+          "_meta": {
+            "leash": {
+              "synthetic": true
+            }
+          }
         }
       },
       {
         "seq": 2,
         "update": {
           "sessionUpdate": "agent_thought_chunk",
-          "content": { "type": "text", "text": "Let me inspect ChatStore.buildDisplayItems first." }
+          "content": {
+            "type": "text",
+            "text": "Let me inspect ChatStore.buildDisplayItems first."
+          }
         }
       },
       {
@@ -67,21 +80,43 @@
           "title": "Read ChatStore.swift",
           "kind": "read",
           "status": "completed",
-          "locations": [{ "path": "/tmp/leash-demo/ChatStore.swift", "line": 168 }]
+          "locations": [
+            {
+              "path": "/tmp/leash-demo/ChatStore.swift",
+              "line": 168
+            }
+          ],
+          "_meta": {
+            "leash": {
+              "tool": {
+                "editedPath": "/tmp/leash-demo/ChatStore.swift",
+                "adds": 0,
+                "dels": 0,
+                "created": false,
+                "commit": false
+              }
+            }
+          }
         }
       },
       {
         "seq": 4,
         "update": {
           "sessionUpdate": "agent_message_chunk",
-          "content": { "type": "text", "text": "Found the duplicate ID in liveTimeline; checking coordinator next." }
+          "content": {
+            "type": "text",
+            "text": "Found the duplicate ID in liveTimeline; checking coordinator next."
+          }
         }
       },
       {
         "seq": 5,
         "update": {
           "sessionUpdate": "agent_thought_chunk",
-          "content": { "type": "text", "text": "Now verifying IOSTranscriptCoordinator.indexOf." }
+          "content": {
+            "type": "text",
+            "text": "Now verifying IOSTranscriptCoordinator.indexOf."
+          }
         }
       },
       {
@@ -93,14 +128,29 @@
           "title": "Run swift test",
           "kind": "execute",
           "status": "in_progress",
-          "rawInput": { "CommandLine": "xcodebuild test" }
+          "rawInput": {
+            "CommandLine": "xcodebuild test"
+          },
+          "_meta": {
+            "leash": {
+              "tool": {
+                "adds": 0,
+                "dels": 0,
+                "created": false,
+                "commit": false
+              }
+            }
+          }
         }
       },
       {
         "seq": 7,
         "update": {
           "sessionUpdate": "agent_thought_chunk",
-          "content": { "type": "text", "text": "Waiting for test output..." }
+          "content": {
+            "type": "text",
+            "text": "Waiting for test output..."
+          }
         }
       }
     ]
@@ -110,8 +160,15 @@
       "seq": 1,
       "update": {
         "sessionUpdate": "user_message_chunk",
-        "content": { "type": "text", "text": "Draft a plan." },
-        "_meta": { "leash": { "synthetic": true } }
+        "content": {
+          "type": "text",
+          "text": "Draft a plan."
+        },
+        "_meta": {
+          "leash": {
+            "synthetic": true
+          }
+        }
       }
     },
     {
@@ -129,7 +186,10 @@
       "seq": 3,
       "update": {
         "sessionUpdate": "agent_message_chunk",
-        "content": { "type": "text", "text": "Plan ready for review." }
+        "content": {
+          "type": "text",
+          "text": "Plan ready for review."
+        }
       }
     }
   ]

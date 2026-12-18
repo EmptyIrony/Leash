@@ -32,8 +32,17 @@
     "queue": [],
     "pending": [],
     "availableCommands": [
-      { "name": "review", "description": "Review a PR", "input": { "hint": "pr-number" } },
-      { "name": "/review", "description": "Duplicate should be deduped" }
+      {
+        "name": "review",
+        "description": "Review a PR",
+        "input": {
+          "hint": "pr-number"
+        }
+      },
+      {
+        "name": "/review",
+        "description": "Duplicate should be deduped"
+      }
     ],
     "configOptions": [
       {
@@ -43,8 +52,14 @@
         "type": "select",
         "currentValue": "gemini-4-neon",
         "options": [
-          { "value": "gemini-4-neon", "name": "Gemini 4 Neon" },
-          { "value": "gemini-4-carbon", "name": "Gemini 4 Carbon" }
+          {
+            "value": "gemini-4-neon",
+            "name": "Gemini 4 Neon"
+          },
+          {
+            "value": "gemini-4-carbon",
+            "name": "Gemini 4 Carbon"
+          }
         ]
       },
       {
@@ -54,9 +69,18 @@
         "type": "select",
         "currentValue": "high",
         "options": [
-          { "value": "low", "name": "Low" },
-          { "value": "medium", "name": "Medium" },
-          { "value": "high", "name": "High" }
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          }
         ]
       },
       {
@@ -66,9 +90,18 @@
         "type": "select",
         "currentValue": "auto",
         "options": [
-          { "value": "default", "name": "Default" },
-          { "value": "auto", "name": "Auto" },
-          { "value": "plan", "name": "Plan" }
+          {
+            "value": "default",
+            "name": "Default"
+          },
+          {
+            "value": "auto",
+            "name": "Auto"
+          },
+          {
+            "value": "plan",
+            "name": "Plan"
+          }
         ]
       }
     ],
@@ -91,8 +124,15 @@
       "seq": 1,
       "update": {
         "sessionUpdate": "user_message_chunk",
-        "content": { "type": "text", "text": "Fix the off-by-one bug in parser.swift" },
-        "_meta": { "leash": { "synthetic": true } }
+        "content": {
+          "type": "text",
+          "text": "Fix the off-by-one bug in parser.swift"
+        },
+        "_meta": {
+          "leash": {
+            "synthetic": true
+          }
+        }
       }
     },
     {
@@ -103,7 +143,10 @@
       "seq": 2,
       "update": {
         "sessionUpdate": "agent_thought_chunk",
-        "content": { "type": "text", "text": "I will read " }
+        "content": {
+          "type": "text",
+          "text": "I will read "
+        }
       }
     },
     {
@@ -114,7 +157,10 @@
       "seq": 3,
       "update": {
         "sessionUpdate": "agent_thought_chunk",
-        "content": { "type": "text", "text": "parser.swift and its tests." }
+        "content": {
+          "type": "text",
+          "text": "parser.swift and its tests."
+        }
       }
     },
     {
@@ -130,7 +176,22 @@
         "title": "Read parser.swift",
         "kind": "read",
         "status": "completed",
-        "locations": [{ "path": "/tmp/leash-demo/parser.swift" }]
+        "locations": [
+          {
+            "path": "/tmp/leash-demo/parser.swift"
+          }
+        ],
+        "_meta": {
+          "leash": {
+            "tool": {
+              "editedPath": "/tmp/leash-demo/parser.swift",
+              "adds": 0,
+              "dels": 0,
+              "created": false,
+              "commit": false
+            }
+          }
+        }
       }
     },
     {
@@ -146,7 +207,22 @@
         "title": "Read parserTests.swift",
         "kind": "read",
         "status": "completed",
-        "locations": [{ "path": "/tmp/leash-demo/parserTests.swift" }]
+        "locations": [
+          {
+            "path": "/tmp/leash-demo/parserTests.swift"
+          }
+        ],
+        "_meta": {
+          "leash": {
+            "tool": {
+              "editedPath": "/tmp/leash-demo/parserTests.swift",
+              "adds": 0,
+              "dels": 0,
+              "created": false,
+              "commit": false
+            }
+          }
+        }
       }
     },
     {
@@ -162,7 +238,23 @@
         "title": "Edit parser.swift",
         "kind": "edit",
         "status": "in_progress",
-        "locations": [{ "path": "/tmp/leash-demo/parser.swift", "line": 42 }]
+        "locations": [
+          {
+            "path": "/tmp/leash-demo/parser.swift",
+            "line": 42
+          }
+        ],
+        "_meta": {
+          "leash": {
+            "tool": {
+              "editedPath": "/tmp/leash-demo/parser.swift",
+              "adds": 0,
+              "dels": 0,
+              "created": false,
+              "commit": false
+            }
+          }
+        }
       }
     },
     {
@@ -182,7 +274,18 @@
             "oldText": "if idx < count - 1 {\n    return items[idx]\n}",
             "newText": "if idx < count {\n    return items[idx]\n}"
           }
-        ]
+        ],
+        "_meta": {
+          "leash": {
+            "tool": {
+              "editedPath": "/tmp/leash-demo/parser.swift",
+              "adds": 1,
+              "dels": 1,
+              "created": false,
+              "commit": false
+            }
+          }
+        }
       }
     },
     {
@@ -193,7 +296,10 @@
       "seq": 8,
       "update": {
         "sessionUpdate": "agent_message_chunk",
-        "content": { "type": "text", "text": "Updated the bounds check; running tests now." }
+        "content": {
+          "type": "text",
+          "text": "Updated the bounds check; running tests now."
+        }
       }
     },
     {
@@ -209,7 +315,19 @@
         "title": "Run unit tests",
         "kind": "execute",
         "status": "in_progress",
-        "rawInput": { "CommandLine": "swift test" }
+        "rawInput": {
+          "CommandLine": "swift test"
+        },
+        "_meta": {
+          "leash": {
+            "tool": {
+              "adds": 0,
+              "dels": 0,
+              "created": false,
+              "commit": false
+            }
+          }
+        }
       }
     },
     {
@@ -225,9 +343,22 @@
         "content": [
           {
             "type": "content",
-            "content": { "type": "text", "text": "Created At: 2026-12-13\nCommand exited with code 0\nCommand output:\nAll 12 tests passed." }
+            "content": {
+              "type": "text",
+              "text": "All 12 tests passed."
+            }
           }
-        ]
+        ],
+        "_meta": {
+          "leash": {
+            "tool": {
+              "adds": 0,
+              "dels": 0,
+              "created": false,
+              "commit": false
+            }
+          }
+        }
       }
     },
     {
@@ -238,7 +369,10 @@
       "seq": 11,
       "update": {
         "sessionUpdate": "agent_message_chunk",
-        "content": { "type": "text", "text": "Fixed the off-by-one bug in " }
+        "content": {
+          "type": "text",
+          "text": "Fixed the off-by-one bug in "
+        }
       }
     },
     {
@@ -249,7 +383,10 @@
       "seq": 12,
       "update": {
         "sessionUpdate": "agent_message_chunk",
-        "content": { "type": "text", "text": "`parser.swift` and verified all 12 tests pass." }
+        "content": {
+          "type": "text",
+          "text": "`parser.swift` and verified all 12 tests pass."
+        }
       }
     },
     {
@@ -260,7 +397,12 @@
       "seq": 13,
       "update": {
         "sessionUpdate": "leash_turn_stats",
-        "usage": { "inputTokens": 4200, "outputTokens": 180, "thoughtTokens": 95, "cachedReadTokens": 1200 },
+        "usage": {
+          "inputTokens": 4200,
+          "outputTokens": 180,
+          "thoughtTokens": 95,
+          "cachedReadTokens": 1200
+        },
         "durationMs": 6400,
         "ttftMs": 420,
         "tokensPerSecond": 45.2,

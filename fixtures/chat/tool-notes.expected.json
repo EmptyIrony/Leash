@@ -1,0 +1,280 @@
+{
+  "fixture": "tool-notes",
+  "cases": [
+    {
+      "name": "one turn of edits can commit",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Tidy the repo",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "answer",
+          "text": "Looking around first."
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "tool",
+              "id": "exec-lint",
+              "name": "run_command",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "edit-big",
+              "kind": "edit",
+              "status": "completed",
+              "adds": 2002,
+              "dels": 2002
+            },
+            {
+              "type": "tool",
+              "id": "new-notes",
+              "kind": "edit",
+              "status": "completed",
+              "adds": 3,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "del-old",
+              "kind": "delete",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "mv-c",
+              "kind": "move",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "tree",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Tidied; not committed yet."
+        },
+        {
+          "kind": "changes",
+          "canCommit": true,
+          "adds": 2005,
+          "dels": 2002,
+          "files": [
+            {
+              "path": "/w/big.txt",
+              "adds": 2002,
+              "dels": 2002,
+              "created": false,
+              "deleted": false
+            },
+            {
+              "path": "/w/notes.md",
+              "adds": 3,
+              "dels": 0,
+              "created": true,
+              "deleted": false
+            },
+            {
+              "path": "/w/old.txt",
+              "adds": 0,
+              "dels": 0,
+              "created": false,
+              "deleted": true
+            },
+            {
+              "path": "/w/c.txt",
+              "adds": 0,
+              "dels": 0,
+              "created": false,
+              "deleted": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a later git -c commit clears canCommit",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "ingest",
+          "from": "commitTurn"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Tidy the repo",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "answer",
+          "text": "Looking around first."
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "tool",
+              "id": "exec-lint",
+              "name": "run_command",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "edit-big",
+              "kind": "edit",
+              "status": "completed",
+              "adds": 2002,
+              "dels": 2002
+            },
+            {
+              "type": "tool",
+              "id": "new-notes",
+              "kind": "edit",
+              "status": "completed",
+              "adds": 3,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "del-old",
+              "kind": "delete",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "mv-c",
+              "kind": "move",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "tree",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Tidied; not committed yet."
+        },
+        {
+          "kind": "changes",
+          "canCommit": false,
+          "adds": 2005,
+          "dels": 2002,
+          "files": [
+            {
+              "path": "/w/big.txt",
+              "adds": 2002,
+              "dels": 2002,
+              "created": false,
+              "deleted": false
+            },
+            {
+              "path": "/w/notes.md",
+              "adds": 3,
+              "dels": 0,
+              "created": true,
+              "deleted": false
+            },
+            {
+              "path": "/w/old.txt",
+              "adds": 0,
+              "dels": 0,
+              "created": false,
+              "deleted": true
+            },
+            {
+              "path": "/w/c.txt",
+              "adds": 0,
+              "dels": 0,
+              "created": false,
+              "deleted": false
+            }
+          ]
+        },
+        {
+          "kind": "user",
+          "text": "Commit it",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "tool",
+              "id": "git-1",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Committed."
+        }
+      ]
+    }
+  ]
+}

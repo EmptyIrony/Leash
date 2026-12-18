@@ -71,6 +71,8 @@ pub struct Session {
     pub archive: Vec<CompactedEv>,
     pub archive_tools: HashMap<String, usize>,
     pub archive_trimmed: bool,
+    /// What each tool call of the log has said so far, for the notes on its next event (toolnotes.rs).
+    pub tool_notes: super::toolnotes::ToolNotes,
     pub media: HashMap<String, MediaItem>,
     pub seq: u64,
     pub trimmed: bool,
@@ -116,7 +118,7 @@ impl Session {
     pub fn new(session_id: &str, cwd: Option<String>) -> Self {
         Session {
             session_id: session_id.to_string(), cwd, epoch: rt_epoch(), events: VecDeque::new(),
-            archive: Vec::new(), archive_tools: HashMap::new(), archive_trimmed: false,
+            archive: Vec::new(), archive_tools: HashMap::new(), archive_trimmed: false, tool_notes: Default::default(),
             media: HashMap::new(), seq: 0,
             trimmed: false, loaded: false, loading: None, running: false, last_stop_reason: None, config_options: Value::Null,
             modes: Value::Null, chosen_mode: None, title: Value::Null, updated_at: Value::Null, unlisted: None,
@@ -133,6 +135,7 @@ impl Session {
         self.archive.clear();
         self.archive_tools.clear();
         self.archive_trimmed = false;
+        self.tool_notes = Default::default();
         self.media.clear();
         self.seq = 0;
         self.trimmed = false;

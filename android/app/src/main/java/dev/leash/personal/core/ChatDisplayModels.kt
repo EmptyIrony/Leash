@@ -16,7 +16,15 @@ class ActivityGroup(val id: UUID, val steps: MutableList<ChatEntry> = mutableLis
     val tools: List<ToolItem> get() = steps.mapNotNull { (it as? ChatEntry.Tool)?.item }
     val subagents: List<SubagentItem> get() = steps.mapNotNull { (it as? ChatEntry.Subagent)?.item }
     val visibleTools: List<ToolItem> get() = tools.filter { !it.isStepsTool }
-    val hasVisibleSteps: Boolean get() = StepRowModel.build(steps).isNotEmpty()
+    val hasVisibleSteps: Boolean
+        get() = steps.any {
+            when (it) {
+                is ChatEntry.Tool -> !it.item.isStepsTool
+                is ChatEntry.Subagent -> true
+                is ChatEntry.Message -> (it.item.role == MessageItem.Role.Agent || it.item.role == MessageItem.Role.Thought) && it.item.hasVisibleContent
+                else -> false
+            }
+        }
 
     val checklist: List<ChecklistStep>
         get() {
@@ -120,8 +128,7 @@ class TurnChanges private constructor(val id: UUID, val files: List<File>) {
                 val p = t.editedPath ?: continue
                 val f = byPath.getOrPut(p) {
                     order += p
-                    val blocks = t.diffs
-                    File(p, t.kind == "edit" && blocks.isNotEmpty() && blocks.all { (it.old ?: "").isEmpty() })
+                    File(p, t.created)
                 }
                 f.tools += t
                 f.adds += t.diffAdds
@@ -140,14 +147,8 @@ class TurnChanges private constructor(val id: UUID, val files: List<File>) {
             }
         }
 
-        private val commitRegex = Regex("""\bgit(\s+-[cC]\s+\S+|\s+--?[a-z][\w-]*(=\S+)?)*\s+commit(\s|$)""")
-
-        fun ranCommit(steps: List<ChatEntry>): Boolean =
-            tools(steps).any { t ->
-                t.kind == "execute" &&
-                    t.status !in listOf("failed", "pending", "in_progress") &&
-                    commitRegex.containsMatchIn(t.commandPreview ?: t.title)
-            }
+        /** The steps ran a git commit that finished (the bridge's note on each tool). */
+        fun ranCommit(steps: List<ChatEntry>): Boolean = tools(steps).any { it.commit }
     }
 }
 
@@ -185,6 +186,7 @@ class StepRowModel(val id: UUID, val kind: Kind) {
                         flushReads(); out += StepRowModel(t.id, Kind.Tool(t))
                     }
                     is ChatEntry.Message -> {
+                        if (!s.item.hasVisibleContent) continue
                         flushReads()
                         out += StepRowModel(s.item.id, if (s.item.role == MessageItem.Role.Thought) Kind.Thought(s.item) else Kind.Note(s.item))
                     }

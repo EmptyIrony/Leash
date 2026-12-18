@@ -5,8 +5,12 @@ shipping. The bridge keeps its own goldens in `bridge-rs/tests/golden`.
 
 ## `chat/`
 
-- `<name>.json`: a recorded ACP event stream (an attach snapshot, live socket frames, catch-up events). The Apple tests
-  (`ios/LeashMacTests`, via `TestFixtures`) and the replay fake bridge (`ios/Tests/FakeBridge/fake-bridge.mjs`) use them too.
+- `<name>.json`: a recorded ACP event stream (an attach snapshot, live socket frames, catch-up events) as the bridge sends it.
+  The Apple tests (`ios/LeashMacTests`, via `TestFixtures`) and the replay fake bridge (`ios/Tests/FakeBridge/fake-bridge.mjs`)
+  use them too.
+- `raw/<name>.json`: the same stream before the bridge's per-tool work (bridge-rs `hub/toolnotes.rs`): agy's command-output
+  preamble still in the text and no `_meta.leash.tool` notes (`{editedPath?, adds, dels, created, commit}`) on the tool
+  events. `<name>.json` is generated from it; a stream with no tool events needs no raw copy.
 - `<name>.expected.json`: parity cases for that stream. Each case has `steps` that drive a fresh `ChatStore` and an
   `expect`: a platform-neutral projection of `displayItems()` (item kinds, texts, tool ids/kinds/statuses, checklists,
   changed files with their line counts, `canCommit`, turn stats). No row ids, no localized strings.
@@ -21,9 +25,19 @@ Steps (each case starts from a store with the fixture's `session.sessionId`, `se
 | `ingest`, `from` | ingests a list of `{seq, update}`, not live |
 | `running`, `value` | sets `running` |
 
+The bridge test `hub::toolnotes::tests::shared_chat_fixtures_are_the_raw_streams_annotated` checks every `<name>.json`
+against its `raw/` recording run through the real annotator. After changing a raw stream or the annotator, regenerate the
+streams and review the diff:
+
+```sh
+cd bridge-rs && LEASH_REGEN_FIXTURES=1 cargo test shared_chat_fixtures
+```
+
 Both `android/app/src/test/.../core/FixtureParityTest.kt` and `ios/LeashMacTests/FixtureParityTests.swift` replay every
-case and compare with `expect`; the Swift ChatStore must produce exactly what Android does. When a change to the chat
-reducer is meant to change the output, change both clients, then regenerate the expectations from Android and review the diff:
+case and compare with `expect`; the Swift ChatStore must produce exactly what Android does. They also check that the
+bridge's line counts on every tool event with diff content equal what the client's own `LineDiff` (still used to draw the
+hunks) counts. When a change to the chat reducer is meant to change the output, change both clients, then regenerate the
+expectations from Android and review the diff:
 
 ```sh
 cd android && LEASH_REGEN_FIXTURES=1 ./gradlew :app:testDebugUnitTest --tests dev.leash.personal.core.FixtureParityTest --rerun

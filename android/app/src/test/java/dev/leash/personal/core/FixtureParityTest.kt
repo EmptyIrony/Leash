@@ -55,6 +55,46 @@ class FixtureParityTest {
         }
     }
 
+    /**
+     * The bridge counts a tool's diff lines (bridge-rs hub/toolnotes.rs line_stats) and the clients only show its counts,
+     * but they still draw the hunks with [LineDiff]: on every tool event of the streams that carries its content, the
+     * bridge's counts must be what [LineDiff] counts.
+     */
+    @Test fun bridgeLineCountsAreTheClientLineDiffs() {
+        val dir = fixturesDir()
+        var checked = 0
+        val failures = mutableListOf<String>()
+        fun walk(v: JsonElement?, where: String) {
+            when (v) {
+                is JsonArray -> v.forEachIndexed { i, x -> walk(x, "$where[$i]") }
+                is JsonObject -> {
+                    val note = v["_meta"]["leash"]["tool"]
+                    val content = v["content"].array
+                    if (note != null && content != null) {
+                        var adds = 0
+                        var dels = 0
+                        for (b in content) {
+                            if (b["type"].string != "diff") continue
+                            val (a, d) = LineDiff.stats(LineDiff.compute(b["oldText"].string, b["newText"].string ?: ""))
+                            adds += a
+                            dels += d
+                        }
+                        checked++
+                        if (note["adds"].int != adds || note["dels"].int != dels) {
+                            failures += "$where: bridge +${note["adds"].int} -${note["dels"].int}, LineDiff +$adds -$dels"
+                        }
+                    }
+                    v.forEach { (k, x) -> walk(x, "$where.$k") }
+                }
+                else -> {}
+            }
+        }
+        val streams = dir.listFiles { f -> f.name.endsWith(".json") && !f.name.endsWith(EXPECTED) }.orEmpty().sortedBy { it.name }
+        for (stream in streams) walk(parseJson(stream.readText()), stream.name)
+        assertTrue("no annotated tool content in $dir", checked > 0)
+        if (failures.isNotEmpty()) fail(failures.joinToString("\n"))
+    }
+
     // MARK: replay (mirrors AppModel: attach, then live frames one by one)
 
     private fun replay(fixture: JsonElement, steps: List<JsonElement>): ChatStore {

@@ -173,6 +173,12 @@ impl Hub {
                     return;
                 }
             }
+            // the phone shows a permission's tool from the request alone: it gets the notes the log's events carry
+            let mut params = params;
+            if method == "session/request_permission" && params.get("toolCall").is_object() {
+                let tc = super::toolnotes::annotate_tool_call(params.get("toolCall"));
+                params.set("toolCall", tc);
+            }
             let key = format!("{}:r{}", self.id, st.next_key);
             st.next_key += 1;
             let now = rt::now_ms();
