@@ -211,7 +211,7 @@ git push origin v0.2.0
 ```
 
 Artifacts produced per release:
-* **Bridge**: `leash-bridge-{macos,linux}-{arm64,x86_64}.tar.gz`, `leash-bridge-windows-x86_64.zip`, `install-bridge.sh`, `install-bridge.ps1`
+* **Bridge**: `leash-bridge-macos-arm64.tar.gz`, `leash-bridge-linux-{arm64,x86_64}.tar.gz`, `leash-bridge-windows-x86_64.zip`, `install-bridge.sh`, `install-bridge.ps1`
 * **Android**: `Leash-Android-<tag>-arm64.apk` (with built-in Tailscale)
 * **macOS**: `Leash-macOS-<tag>.dmg` (ad-hoc signed)
 * **iOS**: `Leash-iOS-<tag>-unsigned.ipa` (with built-in Tailscale, unsigned for self-signing / sideloading)

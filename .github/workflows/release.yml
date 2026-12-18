@@ -1,5 +1,5 @@
 # Automated multi-platform release for Leash:
-#   - leash-bridge (macOS arm64/x86_64, Linux x86_64/arm64 static musl, Windows x86_64), with the Bun runtime embedded
+#   - leash-bridge (macOS arm64, Linux x86_64/arm64 static musl, Windows x86_64), with the Bun runtime embedded
 #   - Android APK (arm64-v8a with built-in Tailscale; signed when ANDROID_KEYSTORE_BASE64 secret is set)
 #   - macOS App DMG (LeashMac, ad-hoc signed)
 #   - iOS unsigned IPA (Leash with built-in Tailscale, ready for sideloading / self-signing)
@@ -93,11 +93,6 @@ jobs:
             target: aarch64-apple-darwin
             ext: ''
             archive: tar.gz
-          - asset: leash-bridge-macos-x86_64.tar.gz
-            os: macos-latest
-            target: x86_64-apple-darwin
-            ext: ''
-            archive: tar.gz
           - asset: leash-bridge-linux-x86_64.tar.gz
             os: ubuntu-latest
             target: x86_64-unknown-linux-musl
@@ -142,8 +137,7 @@ jobs:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
         run: cargo build --release --target "${{ matrix.target }}"
 
-      - name: Smoke-test binary (native targets)
-        if: matrix.target != 'x86_64-apple-darwin'
+      - name: Smoke-test binary
         run: |
           set -euo pipefail
           BIN="$PWD/bridge-rs/target/${{ matrix.target }}/release/leash-bridge${{ matrix.ext }}"

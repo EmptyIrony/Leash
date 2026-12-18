@@ -50,6 +50,11 @@ case "$ARCH" in
     ;;
 esac
 
+if [ "$OS_KEY" = "macos" ] && [ "$ARCH_KEY" != "arm64" ]; then
+  echo "error: macOS $ARCH is not supported (Apple Silicon arm64 required)" >&2
+  exit 1
+fi
+
 ASSET="leash-bridge-${OS_KEY}-${ARCH_KEY}.tar.gz"
 if [ "$VERSION" = "latest" ]; then
   BASE_URL="https://github.com/${REPO}/releases/latest/download"

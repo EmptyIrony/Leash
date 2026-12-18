@@ -211,7 +211,7 @@ git push origin v0.2.0
 ```
 
 每次发布自动产出：
-* **Bridge**：`leash-bridge-{macos,linux}-{arm64,x86_64}.tar.gz`、`leash-bridge-windows-x86_64.zip`、`install-bridge.sh`、`install-bridge.ps1`
+* **Bridge**：`leash-bridge-macos-arm64.tar.gz`、`leash-bridge-linux-{arm64,x86_64}.tar.gz`、`leash-bridge-windows-x86_64.zip`、`install-bridge.sh`、`install-bridge.ps1`
 * **Android**：`Leash-Android-<tag>-arm64.apk`（含内置 Tailscale）
 * **macOS**：`Leash-macOS-<tag>.dmg`（Ad-hoc 签名）
 * **iOS**：`Leash-iOS-<tag>-unsigned.ipa`（含内置 Tailscale，未签名，供自签/侧载）
