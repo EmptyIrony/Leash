@@ -32,7 +32,7 @@ import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.team.TeamController
-import dev.leash.personal.text.liveText
+import dev.leash.personal.ui.chat.liveText
 import dev.leash.personal.text.res
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -49,14 +49,14 @@ import dev.leash.personal.text.errorText
 @Composable
 internal fun rememberLiveStepLine(store: ChatStore?): String? {
     val version = store?.version?.collectAsStateWithLifecycle()?.value ?: 0L
-    val resources = res()
-    return remember(store, version) {
-        if (store == null || !store.running) return@remember null
-        when (val step = teamLiveStep(store.displayItems(), store.thoughtTranslator?.state?.value?.enabled == true)) {
-            is TeamLiveStep.Action -> resources.liveText(step.action)
-            is TeamLiveStep.Line -> step.text
-            null -> null
-        }
+    val step = remember(store, version) {
+        if (store == null || !store.running) null
+        else teamLiveStep(store.displayItems(), store.thoughtTranslator?.state?.value?.enabled == true)
+    }
+    return when (step) {
+        is TeamLiveStep.Action -> liveText(step.action)
+        is TeamLiveStep.Line -> step.text
+        null -> null
     }
 }
 

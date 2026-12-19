@@ -15,40 +15,4 @@
         <item quantity="one">%1$d file changed</item>
         <item quantity="other">%1$d files changed</item>
     </plurals>
-    <plurals name="summary_agents">
-        <item quantity="one">ran %1$d agent</item>
-        <item quantity="other">ran %1$d agents</item>
-    </plurals>
-    <plurals name="summary_explored">
-        <item quantity="one">explored %1$d file</item>
-        <item quantity="other">explored %1$d files</item>
-    </plurals>
-    <plurals name="summary_ran">
-        <item quantity="one">ran %1$d command</item>
-        <item quantity="other">ran %1$d commands</item>
-    </plurals>
-    <plurals name="summary_edited">
-        <item quantity="one">edited %1$d file</item>
-        <item quantity="other">edited %1$d files</item>
-    </plurals>
-    <plurals name="summary_browsed">
-        <item quantity="one">browsed %1$d page</item>
-        <item quantity="other">browsed %1$d pages</item>
-    </plurals>
-    <plurals name="summary_tools">
-        <item quantity="one">used %1$d tool</item>
-        <item quantity="other">used %1$d tools</item>
-    </plurals>
-    <plurals name="ago_minutes">
-        <item quantity="one">%1$d min ago</item>
-        <item quantity="other">%1$d min ago</item>
-    </plurals>
-    <plurals name="ago_hours">
-        <item quantity="one">%1$d h ago</item>
-        <item quantity="other">%1$d h ago</item>
-    </plurals>
-    <plurals name="ago_days">
-        <item quantity="one">%1$d d ago</item>
-        <item quantity="other">%1$d d ago</item>
-    </plurals>
 </resources>

@@ -60,6 +60,7 @@ import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.markdown.MarkdownView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import dev.leash.personal.ui.chat.MessageMenu
 
 /** Attention card for a permission prompt or elicitation waiting on the user. */
 @Composable
@@ -132,8 +133,7 @@ data class TeamApprovalFolderRequest(
 
 /**
  * Attention card for an automatic hand-over waiting for user approval: Keep, Approve, or hand to someone else. A first hand-over
- * to a remote member needs its folder: [onRequestRemoteFolder] asks the screen to show the folder sheet. [textMenu] wraps the
- * handoff note in the screen's copy and select menu.
+ * to a remote member needs its folder: [onRequestRemoteFolder] asks the screen to show the folder sheet.
  */
 @Composable
 fun TeamApprovalCard(
@@ -141,7 +141,6 @@ fun TeamApprovalCard(
     board: TeamBoard,
     team: TeamController,
     onRequestRemoteFolder: (TeamApprovalFolderRequest) -> Unit,
-    textMenu: @Composable (text: String, markdown: Boolean, content: @Composable () -> Unit) -> Unit,
     onOpenThread: (() -> Unit)? = null,
     docked: Boolean = false,
     modifier: Modifier = Modifier,
@@ -236,7 +235,7 @@ fun TeamApprovalCard(
                             .verticalScroll(rememberScrollState())
                             .padding(10.dp),
                     ) {
-                        textMenu(approval.note, true) { MarkdownView(approval.note, onOpenFile = openFile) }
+                        MessageMenu(approval.note, markdown = true) { MarkdownView(approval.note, onOpenFile = openFile) }
                     }
                 }
             }

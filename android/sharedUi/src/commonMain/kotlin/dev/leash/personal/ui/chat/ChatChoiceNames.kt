@@ -23,6 +23,10 @@ import dev.leash.personal.ui.res.mode_plan
 import dev.leash.personal.ui.res.mode_read_only
 import dev.leash.personal.ui.res.mode_turbo
 import dev.leash.personal.ui.res.mode_workspace_access
+import dev.leash.personal.ui.res.quota_short_5h
+import dev.leash.personal.ui.res.quota_chip_weekly
+import dev.leash.personal.ui.res.quota_chip_daily
+import dev.leash.personal.ui.res.quota_chip_monthly
 
 /** Each CLI's own names for its permission modes (the agents send English names). */
 @Composable
@@ -81,4 +85,14 @@ fun shortModel(n: String): String {
         if (open > 0) s = s.substring(0, open).trim()
     }
     return s
+}
+
+/** The label of a window on the chat's quota chip: "5h", "Week". */
+@Composable
+fun quotaChipLabel(window: String): String = when (window) {
+    "5h" -> stringResource(Res.string.quota_short_5h)
+    "weekly" -> stringResource(Res.string.quota_chip_weekly)
+    "daily" -> stringResource(Res.string.quota_chip_daily)
+    "monthly" -> stringResource(Res.string.quota_chip_monthly)
+    else -> window.replaceFirstChar { it.uppercase() }
 }

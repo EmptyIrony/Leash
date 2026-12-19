@@ -57,7 +57,6 @@ import dev.leash.personal.text.res
 import dev.leash.personal.ui.chat.AttachmentLoading
 import dev.leash.personal.ui.chat.AttachmentPolicy
 import dev.leash.personal.ui.chat.ComposerAttachments
-import dev.leash.personal.ui.chat.MessageMenu
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
@@ -285,7 +284,6 @@ fun TeamThreadDock(
                     board = board,
                     team = team,
                     onRequestRemoteFolder = { approvalFolder = it },
-                    textMenu = { text, markdown, content -> MessageMenu(text, markdown = markdown) { content() } },
                     docked = true,
                 )
             }

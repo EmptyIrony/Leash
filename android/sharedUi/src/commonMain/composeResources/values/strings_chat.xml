@@ -171,4 +171,19 @@
     <string name="delete">Delete</string>
     <string name="agent_not_loaded">Agent not loaded</string>
     <string name="back">Back</string>
+    <string name="mode">Mode</string>
+    <string name="mode_turbo_all">Turbo · approve all</string>
+    <string name="confirm_bypass_title">Turn on Bypass permissions?</string>
+    <string name="confirm_turbo_title">Turn on Turbo?</string>
+    <string name="confirm_bypass_text">Claude Code will run every command and edit in this conversation without asking you first.</string>
+    <string name="confirm_turbo_text">Every command and edit the agent asks for in this conversation will be approved automatically on the computer running the bridge.</string>
+    <string name="confirm_bypass_action">Bypass permissions — never ask</string>
+    <string name="confirm_turbo_action">Turbo — approve everything</string>
+    <string name="cancel">Cancel</string>
+    <string name="quota_chip">Quota</string>
+    <string name="context_usage">Context: %1$s of %2$s tokens</string>
+    <string name="quota_short_5h">5h</string>
+    <string name="quota_chip_weekly">Week</string>
+    <string name="quota_chip_daily">Day</string>
+    <string name="quota_chip_monthly">Month</string>
 </resources>

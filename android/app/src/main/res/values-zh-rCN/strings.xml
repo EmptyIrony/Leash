@@ -23,7 +23,6 @@
     <string name="mark_unread">标为未读</string>
     <string name="mark_read">标为已读</string>
     <string name="draft_prefix">草稿：%1$s</string>
-    <string name="locked_on_computer">正在电脑上运行</string>
     <string name="open_in_other">在 %1$s 中打开</string>
     <string name="collapse_all">全部收起</string>
     <string name="expand_all">全部展开</string>
@@ -100,8 +99,6 @@
     <string name="camera_unavailable">没有可用的相机。请粘贴配对链接，或手动填写地址。</string>
     <string name="camera_denied">相机权限已关闭。请在应用设置中允许，或改用粘贴配对链接。</string>
     <string name="working">工作中</string>
-    <string name="working_for">工作中 · %1$s</string>
-    <string name="needs_approval">需要批准</string>
     <string name="conversation">对话</string>
     <string name="loading_conversation">正在加载对话…</string>
     <string name="ask_claude">问 Claude 任何问题</string>
@@ -112,7 +109,6 @@
     <string name="copy_folder_path">复制文件夹路径</string>
     <string name="more_options">更多选项</string>
     <string name="scroll_to_bottom">滚动到底部</string>
-    <string name="subagent">Agent</string>
     <string name="placeholder_claude">问 Claude…</string>
     <string name="placeholder_codex">问 Codex…</string>
     <string name="placeholder_agent">问 Antigravity…</string>
@@ -121,31 +117,18 @@
     <string name="placeholder_agent_down">%1$s 没有运行</string>
     <string name="placeholder_offline">Bridge 离线…</string>
     <string name="sending">正在发送…</string>
-    <string name="message_field">消息</string>
     <string name="queued_file">文件</string>
-    <string name="remove_queued">移除排队消息</string>
     <string name="allow">允许</string>
     <string name="deny">拒绝</string>
     <string name="done">完成</string>
-    <string name="subagent_unnamed">Agent</string>
     <string name="model">模型</string>
     <string name="thinking">思考强度</string>
-    <string name="mode">模式</string>
-    <string name="context_usage">上下文：%1$s / %2$s tokens</string>
-    <string name="context_usage_desc">上下文 %1$s / %2$s tokens</string>
-    <string name="mode_turbo_all">Turbo · 全部批准</string>
     <string name="provider_other">其他</string>
     <string name="effort_blurb_default">使用模型自己的默认档位。</string>
     <string name="effort_blurb_low">回答最快，轻度推理。</string>
     <string name="effort_blurb_medium">速度与深度兼顾。</string>
     <string name="effort_blurb_high">动手前想得更久，写代码的推荐档位。</string>
     <string name="effort_blurb_max">最深入也最慢，消耗更多额度。</string>
-    <string name="confirm_bypass_title">开启跳过权限确认？</string>
-    <string name="confirm_turbo_title">开启 Turbo？</string>
-    <string name="confirm_bypass_action">跳过权限确认 — 从不询问</string>
-    <string name="confirm_turbo_action">Turbo — 全部自动批准</string>
-    <string name="confirm_bypass_text">这个对话里 Claude Code 会直接执行所有命令和编辑，不再先问你。</string>
-    <string name="confirm_turbo_text">这个对话里 agent 请求的所有命令和编辑，都会在运行 Bridge 的电脑上被自动批准。</string>
     <string name="new_conversation_here">在此新建对话</string>
     <string name="another_needs_approval">另一个对话需要你批准</string>
     <string name="channel_needs_you">需要你处理</string>
@@ -174,7 +157,6 @@
     <string name="file_close">关闭</string>
     <string name="image_too_large">图片超过 16 MB</string>
     <string name="image_unsupported">不支持的图片来源</string>
-    <string name="image_invalid">图片数据无效</string>
     <string name="loading_earlier_messages">正在加载更早的消息…</string>
     <string name="load_earlier_messages">加载更早的消息</string>
     <string name="embed_too_large">这个嵌入内容超过 512 KB</string>
@@ -194,11 +176,8 @@
     <string name="btw_full">先关掉一条顺便问，再问新的</string>
     <string name="btw_command_desc">顺便问 · 不会加入对话</string>
     <string name="btw_command_hint">问题</string>
-    <string name="sq_answering">正在根据对话回答…</string>
     <string name="quota_title">额度</string>
     <string name="quota_refresh">刷新额度</string>
-    <string name="quota_rings_desc">%1$s 额度，剩余 %2$d%%</string>
-    <string name="quota_chip">额度</string>
     <string name="tailnet_section">内置 Tailscale</string>
     <string name="tailnet_row">Tailscale</string>
     <string name="tailnet_use">使用内置 Tailscale</string>
@@ -230,36 +209,15 @@
     <string name="tailnet_boot_failed">Tailscale 无法连接</string>
     <string name="tailnet_boot_open_settings">前往设置</string>
     <string name="tailnet_boot_continue">跳过，先进入主页</string>
-    <string name="live_running">正在运行 %1$s…</string>
-    <string name="live_reading">正在读取 %1$s…</string>
-    <string name="live_editing">正在编辑 %1$s…</string>
-    <string name="live_file">文件</string>
-    <string name="live_searching">正在搜索…</string>
-    <string name="live_browsing">正在浏览…</string>
-    <string name="live_thinking">思考中…</string>
-    <string name="live_tool">%1$s…</string>
-    <string name="live_subagent">%1$s：%2$s</string>
-    <string name="asked_prefix">提问：%1$s</string>
-    <string name="summary_separator">，</string>
-    <string name="summary_more">" 等 %1$d 项"</string>
-    <string name="summary_thought">思考完毕</string>
     <string name="conversation_untitled">对话 %1$s</string>
     <string name="duration_day">%1$d天</string>
     <string name="duration_hour">%1$d小时</string>
     <string name="duration_minute">%1$d分钟</string>
     <string name="duration_second">%1$d秒</string>
     <string name="duration_separator"></string>
-    <string name="ago_just_now">刚刚</string>
-    <string name="quota_window_5h">5 小时</string>
-    <string name="quota_window_weekly">每周</string>
-    <string name="quota_window_daily">每日</string>
-    <string name="quota_window_monthly">每月</string>
     <string name="quota_short_5h">5h</string>
     <string name="quota_short_weekly">周</string>
     <string name="quota_short_daily">日</string>
-    <string name="quota_chip_weekly">周</string>
-    <string name="quota_chip_daily">日</string>
-    <string name="quota_chip_monthly">月</string>
     <string name="issue_set_address">请在设置中填写 Bridge 的地址和 token</string>
     <string name="issue_invalid_address">Bridge 的地址或端口无效</string>
     <string name="issue_invalid_token">Token 里有不允许的字符</string>
@@ -394,15 +352,10 @@
     <string name="feel_ritual_footer">包含触觉反馈与冷启动航电点火动画，遵循系统减少动态效果设置。</string>
 
     <!-- 实时遥测 HUD 与详情面板 -->
-    <string name="telemetry_cache_pct">缓存 %1$d%%</string>
 
     <!-- 用量仪表盘 -->
     <string name="usage_title">用量</string>
     <string name="usage_period_today">今日</string>
-    <string name="usage_input">输入</string>
-    <string name="usage_cache_read">缓存读取</string>
-    <string name="usage_cache_write">缓存写入</string>
-    <string name="usage_output">输出</string>
 
     <!-- 额度估值与续航预测 -->
     <string name="runway_cap_custom">自定义</string>

@@ -8,12 +8,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.leash.personal.R
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.ConfigChoice
@@ -24,8 +22,6 @@ import dev.leash.personal.core.j
 import dev.leash.personal.core.latestTurnStats
 import dev.leash.personal.core.limiting
 import dev.leash.personal.core.string
-import dev.leash.personal.text.quotaChipLabel
-import dev.leash.personal.text.res
 import dev.leash.personal.ui.components.ObserveChat
 import dev.leash.personal.ui.components.Provider
 import dev.leash.personal.ui.components.ProviderIcon
@@ -40,6 +36,20 @@ import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.quota.QuotaSheet
 import dev.leash.personal.ui.quota.quotaRingTint
 import dev.leash.personal.ui.quota.quotaTint
+import org.jetbrains.compose.resources.stringResource
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.cancel
+import dev.leash.personal.ui.res.confirm_bypass_action
+import dev.leash.personal.ui.res.confirm_bypass_text
+import dev.leash.personal.ui.res.confirm_bypass_title
+import dev.leash.personal.ui.res.confirm_turbo_action
+import dev.leash.personal.ui.res.confirm_turbo_text
+import dev.leash.personal.ui.res.confirm_turbo_title
+import dev.leash.personal.ui.res.context_usage
+import dev.leash.personal.ui.res.mode
+import dev.leash.personal.ui.res.mode_turbo_all
+import dev.leash.personal.ui.res.quota_chip
+import dev.leash.personal.ui.res.quota_rings_desc
 
 /**
  * The selectors under the composer (mirrors iOS `IOSChatDock+ActionsAndChips`):
@@ -106,7 +116,7 @@ fun ChipRow(
             val choose = { v: String -> modeMenu = false; if (model.needsApproveAllConfirmation(v)) confirm = v else model.choose(v, store) }
             Box {
                 Chip(
-                    modeName(current, agent, choices.firstOrNull { it.value == current }?.name ?: stringResource(R.string.mode)),
+                    modeName(current, agent, choices.firstOrNull { it.value == current }?.name ?: stringResource(Res.string.mode)),
                     { modeMenu = true },
                     icon = modeIcon(current),
                     tint = tint,
@@ -117,18 +127,18 @@ fun ChipRow(
                     choices.forEach { ch ->
                         LeashMenuItem(modeName(ch.value, agent, ch.name), { choose(ch.value) }, icon = modeIcon(ch.value), checkable = true, checked = ch.value == current)
                     }
-                    if (turbo) LeashMenuItem(stringResource(R.string.mode_turbo_all), { choose("turbo") }, icon = modeIcon("turbo"), checkable = true, checked = current == "turbo")
+                    if (turbo) LeashMenuItem(stringResource(Res.string.mode_turbo_all), { choose("turbo") }, icon = modeIcon("turbo"), checkable = true, checked = current == "turbo")
                 }
             }
             confirm?.let { mode ->
                 val bypass = mode == "bypassPermissions"
                 LeashDialog(
                     onDismiss = { confirm = null },
-                    title = stringResource(if (bypass) R.string.confirm_bypass_title else R.string.confirm_turbo_title),
-                    message = stringResource(if (bypass) R.string.confirm_bypass_text else R.string.confirm_turbo_text),
-                    confirmLabel = stringResource(if (bypass) R.string.confirm_bypass_action else R.string.confirm_turbo_action),
+                    title = stringResource(if (bypass) Res.string.confirm_bypass_title else Res.string.confirm_turbo_title),
+                    message = stringResource(if (bypass) Res.string.confirm_bypass_text else Res.string.confirm_turbo_text),
+                    confirmLabel = stringResource(if (bypass) Res.string.confirm_bypass_action else Res.string.confirm_turbo_action),
                     onConfirm = { model.confirmApproveAll(mode); confirm = null; model.choose(mode, store) },
-                    dismissLabel = stringResource(R.string.cancel),
+                    dismissLabel = stringResource(Res.string.cancel),
                     destructive = true,
                 )
             }
@@ -138,9 +148,9 @@ fun ChipRow(
             val b = limit?.second
             val f = b?.fraction
             val tight = QuotaFormat.isTight(f)
-            val desc = limit?.first?.let { stringResource(R.string.quota_rings_desc, it.label, QuotaFormat.percent(f ?: 0.0)) } ?: stringResource(R.string.quota_chip)
+            val desc = limit?.first?.let { stringResource(Res.string.quota_rings_desc, it.label, QuotaFormat.percent(f ?: 0.0)) } ?: stringResource(Res.string.quota_chip)
             Chip(
-                if (b != null && f != null) res().quotaChipLabel(b.window) + " " + QuotaFormat.percent(f) + "%" else stringResource(R.string.quota_chip),
+                if (b != null && f != null) quotaChipLabel(b.window) + " " + QuotaFormat.percent(f) + "%" else stringResource(Res.string.quota_chip),
                 { quotaSheet = true },
                 modifier = Modifier.semantics { contentDescription = desc },
                 leading = { RingGauge(f?.toFloat(), size = 14.dp, tint = quotaRingTint(f)) },
@@ -157,7 +167,7 @@ fun ChipRow(
                     ink = if (f > 0.8) c.attention else c.textPrimary, chevron = false,
                 )
                 LeashMenu(contextMenu, { contextMenu = false }) {
-                    LeashMenuItem(stringResource(R.string.context_usage, compactNumber(used), compactNumber(size)), { contextMenu = false }, icon = LeashIcons.context)
+                    LeashMenuItem(stringResource(Res.string.context_usage, compactNumber(used), compactNumber(size)), { contextMenu = false }, icon = LeashIcons.context)
                 }
             }
         }

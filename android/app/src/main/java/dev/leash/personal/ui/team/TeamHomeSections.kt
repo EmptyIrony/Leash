@@ -58,7 +58,6 @@ import dev.leash.personal.core.team.TeamThread
 import dev.leash.personal.text.linkText
 import dev.leash.personal.text.problemText
 import dev.leash.personal.text.res
-import dev.leash.personal.ui.chat.MessageMenu
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -206,7 +205,6 @@ internal fun TeamBoardList(
                         board = board,
                         team = team,
                         onRequestRemoteFolder = onRequestRemoteFolder,
-                        textMenu = { text, markdown, content -> MessageMenu(text, markdown = markdown) { content() } },
                         onOpenThread = { onOpenThread(t.id) },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )

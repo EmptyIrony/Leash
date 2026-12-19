@@ -26,7 +26,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.core.FileRef
 import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamEntry
 import dev.leash.personal.core.team.formatShortTime
@@ -48,18 +47,17 @@ import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.shimmer
 import dev.leash.personal.ui.design.tabular
 import dev.leash.personal.ui.markdown.MarkdownView
+import dev.leash.personal.ui.chat.FileChip
+import dev.leash.personal.ui.chat.MessageMenu
 
 /**
  * One entry of a thread's timeline (ios IOSTeamThreadView+Timeline): your message, an agent's answer or handoff note, a hand-over
- * bridge, a review round, a problem or an event. [textMenu] wraps a message's text in the screen's copy and select menu,
- * [fileChip] draws a file attached to your message.
+ * bridge, a review round, a problem or an event.
  */
 @Composable
 fun TeamTimelineEntry(
     entry: TeamEntry,
     board: TeamBoard,
-    textMenu: @Composable (text: String, markdown: Boolean, content: @Composable () -> Unit) -> Unit,
-    fileChip: @Composable (FileRef) -> Unit,
 ) {
     val c = Leash.colors
     when (val k = entry.kind) {
@@ -75,14 +73,14 @@ fun TeamTimelineEntry(
                         Text(TeamStrings.imageCount(k.imageCount), style = Leash.type.footnote.medium(), color = c.textSecondary)
                     }
                 }
-                k.files.forEach { fileChip(it) }
+                k.files.forEach { FileChip(it) }
                 if (k.text.isNotEmpty()) {
-                    textMenu(k.text, false) { UserBubble(k.text) }
+                    MessageMenu(k.text, markdown = false) { UserBubble(k.text) }
                 }
             }
         }
         is TeamEntry.Kind.Agent -> {
-            AgentEntryView(who = k.agent, name = board.name(k.agent), atMs = entry.atMs, text = k.text, work = k.work, note = k.note, textMenu = textMenu)
+            AgentEntryView(who = k.agent, name = board.name(k.agent), atMs = entry.atMs, text = k.text, work = k.work, note = k.note)
         }
         is TeamEntry.Kind.Handoff -> {
             RelayBridgeCard(
@@ -169,7 +167,6 @@ private fun AgentEntryView(
     text: String,
     work: String?,
     note: Boolean,
-    textMenu: @Composable (text: String, markdown: Boolean, content: @Composable () -> Unit) -> Unit,
 ) {
     val c = Leash.colors
     val tint = c.agentTint(who)
@@ -191,7 +188,7 @@ private fun AgentEntryView(
             Spacer(Modifier.weight(1f))
             Text(formatShortTime(atMs), style = Leash.type.caption2, color = c.textTertiary)
         }
-        textMenu(text, true) {
+        MessageMenu(text, markdown = true) {
             if (note) {
                 Row(
                     Modifier

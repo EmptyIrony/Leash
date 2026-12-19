@@ -21,8 +21,6 @@ import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.team.TeamEntry
 import dev.leash.personal.core.team.TeamThread
-import dev.leash.personal.ui.chat.FileChip
-import dev.leash.personal.ui.chat.MessageMenu
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.components.EmptyState
@@ -88,8 +86,6 @@ fun TeamThreadTimeline(
                 is TeamTimelineRow.Entry -> TeamTimelineEntry(
                     row.entry,
                     board,
-                    textMenu = { text, markdown, content -> MessageMenu(text, markdown = markdown) { content() } },
-                    fileChip = { FileChip(it) },
                 )
                 is TeamTimelineRow.Writing -> TeamWritingRow(row.from, board, onCancelHandOver)
                 is TeamTimelineRow.Working -> {

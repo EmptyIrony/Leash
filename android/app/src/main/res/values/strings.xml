@@ -23,7 +23,6 @@
     <string name="mark_unread">Mark as unread</string>
     <string name="mark_read">Mark as read</string>
     <string name="draft_prefix">Draft: %1$s</string>
-    <string name="locked_on_computer">Running on your computer</string>
     <string name="open_in_other">Open in %1$s</string>
     <string name="collapse_all">Collapse all</string>
     <string name="expand_all">Expand all</string>
@@ -100,8 +99,6 @@
     <string name="camera_unavailable">No camera is available. Paste the pairing link or enter the address instead.</string>
     <string name="camera_denied">Camera access is off. Allow it in the app settings, or paste the pairing link instead.</string>
     <string name="working">Working</string>
-    <string name="working_for">Working · %1$s</string>
-    <string name="needs_approval">Needs approval</string>
     <string name="conversation">Conversation</string>
     <string name="loading_conversation">Loading conversation…</string>
     <string name="ask_claude">Ask Claude anything</string>
@@ -112,7 +109,6 @@
     <string name="copy_folder_path">Copy folder path</string>
     <string name="more_options">More options</string>
     <string name="scroll_to_bottom">Scroll to bottom</string>
-    <string name="subagent">Agent</string>
 
     <!-- composer -->
     <string name="placeholder_claude">Ask Claude…</string>
@@ -123,34 +119,21 @@
     <string name="placeholder_agent_down">%1$s is not running</string>
     <string name="placeholder_offline">Bridge offline…</string>
     <string name="sending">Sending…</string>
-    <string name="message_field">Message</string>
     <!-- queue tray -->
     <string name="queued_file">File</string>
-    <string name="remove_queued">Remove queued message</string>
     <!-- requests -->
     <string name="allow">Allow</string>
     <string name="deny">Deny</string>
     <string name="done">Done</string>
-    <string name="subagent_unnamed">Agent</string>
     <!-- chips -->
     <string name="model">Model</string>
     <string name="thinking">Thinking</string>
-    <string name="mode">Mode</string>
-    <string name="context_usage">Context: %1$s of %2$s tokens</string>
-    <string name="context_usage_desc">Context %1$s of %2$s tokens</string>
-    <string name="mode_turbo_all">Turbo · approve all</string>
     <string name="provider_other">Other</string>
     <string name="effort_blurb_default">Use the model’s own default.</string>
     <string name="effort_blurb_low">Fastest answers, light reasoning.</string>
     <string name="effort_blurb_medium">Balanced speed and depth.</string>
     <string name="effort_blurb_high">Thinks longer before acting. Good default for coding.</string>
     <string name="effort_blurb_max">Most thorough and slowest; uses more quota.</string>
-    <string name="confirm_bypass_title">Turn on Bypass permissions?</string>
-    <string name="confirm_turbo_title">Turn on Turbo?</string>
-    <string name="confirm_bypass_action">Bypass permissions — never ask</string>
-    <string name="confirm_turbo_action">Turbo — approve everything</string>
-    <string name="confirm_bypass_text">Claude Code will run every command and edit in this conversation without asking you first.</string>
-    <string name="confirm_turbo_text">Every command and edit the agent asks for in this conversation will be approved automatically on the computer running the bridge.</string>
     <!-- menu and banners -->
     <string name="new_conversation_here">New conversation here</string>
     <string name="another_needs_approval">Another conversation needs approval</string>
@@ -185,7 +168,6 @@
     <string name="file_close">Close</string>
     <string name="image_too_large">Image is larger than 16 MB</string>
     <string name="image_unsupported">Unsupported image source</string>
-    <string name="image_invalid">Invalid image data</string>
     <string name="loading_earlier_messages">Loading earlier messages…</string>
     <string name="load_earlier_messages">Load earlier messages</string>
     <string name="embed_too_large">This embed is larger than 512 KB</string>
@@ -206,12 +188,9 @@
     <string name="btw_full">Close a side question to ask another</string>
     <string name="btw_command_desc">Side question · not added to the conversation</string>
     <string name="btw_command_hint">question</string>
-    <string name="sq_answering">Answering from this conversation…</string>
     <!-- quota -->
     <string name="quota_title">Quota</string>
     <string name="quota_refresh">Refresh quota</string>
-    <string name="quota_rings_desc">%1$s quota, %2$d percent left</string>
-    <string name="quota_chip">Quota</string>
 
     <!-- Built-in Tailscale -->
     <string name="tailnet_section">Built-in Tailscale</string>
@@ -247,19 +226,6 @@
     <string name="tailnet_boot_continue">Continue anyway</string>
 
     <!-- what the agent does, as core reports it (see text/CoreText.kt) -->
-    <string name="live_running">Running %1$s…</string>
-    <string name="live_reading">Reading %1$s…</string>
-    <string name="live_editing">Editing %1$s…</string>
-    <string name="live_file">file</string>
-    <string name="live_searching">Searching…</string>
-    <string name="live_browsing">Browsing…</string>
-    <string name="live_thinking">Thinking…</string>
-    <string name="live_tool">%1$s…</string>
-    <string name="live_subagent">%1$s: %2$s</string>
-    <string name="asked_prefix">Asked: %1$s</string>
-    <string name="summary_separator">", "</string>
-    <string name="summary_more">" +%1$d more"</string>
-    <string name="summary_thought">Thought it through</string>
     <string name="conversation_untitled">Conversation %1$s</string>
     <!-- durations: the unit words and how they join -->
     <string name="duration_day">%1$dd</string>
@@ -267,18 +233,10 @@
     <string name="duration_minute">%1$dm</string>
     <string name="duration_second">%1$ds</string>
     <string name="duration_separator">" "</string>
-    <string name="ago_just_now">just now</string>
     <!-- quota windows -->
-    <string name="quota_window_5h">5-hour</string>
-    <string name="quota_window_weekly">Weekly</string>
-    <string name="quota_window_daily">Daily</string>
-    <string name="quota_window_monthly">Monthly</string>
     <string name="quota_short_5h">5h</string>
     <string name="quota_short_weekly">wk</string>
     <string name="quota_short_daily">day</string>
-    <string name="quota_chip_weekly">Week</string>
-    <string name="quota_chip_daily">Day</string>
-    <string name="quota_chip_monthly">Month</string>
     <!-- problems Leash finds itself -->
     <string name="issue_set_address">Set the bridge address and token in Settings</string>
     <string name="issue_invalid_address">The bridge address or port is not valid</string>
@@ -416,15 +374,10 @@
     <string name="feel_ritual_footer">Tactile haptics and cold-boot avionics ignition. Respects Reduce Motion.</string>
 
     <!-- Live telemetry HUD & popover -->
-    <string name="telemetry_cache_pct">Cache %1$d%%</string>
 
     <!-- Usage dashboard -->
     <string name="usage_title">Usage</string>
     <string name="usage_period_today">Today</string>
-    <string name="usage_input">Input</string>
-    <string name="usage_cache_read">Cache Read</string>
-    <string name="usage_cache_write">Cache Write</string>
-    <string name="usage_output">Output</string>
 
     <!-- Quota Value & Runway -->
     <string name="runway_cap_custom">Custom</string>

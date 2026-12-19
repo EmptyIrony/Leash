@@ -11,31 +11,4 @@
     <plurals name="files_changed">
         <item quantity="other">改了 %1$d 个文件</item>
     </plurals>
-    <plurals name="summary_agents">
-        <item quantity="other">运行了 %1$d 个 agent</item>
-    </plurals>
-    <plurals name="summary_explored">
-        <item quantity="other">查看了 %1$d 个文件</item>
-    </plurals>
-    <plurals name="summary_ran">
-        <item quantity="other">运行了 %1$d 条命令</item>
-    </plurals>
-    <plurals name="summary_edited">
-        <item quantity="other">编辑了 %1$d 个文件</item>
-    </plurals>
-    <plurals name="summary_browsed">
-        <item quantity="other">浏览了 %1$d 个网页</item>
-    </plurals>
-    <plurals name="summary_tools">
-        <item quantity="other">使用了 %1$d 个工具</item>
-    </plurals>
-    <plurals name="ago_minutes">
-        <item quantity="other">%1$d 分钟前</item>
-    </plurals>
-    <plurals name="ago_hours">
-        <item quantity="other">%1$d 小时前</item>
-    </plurals>
-    <plurals name="ago_days">
-        <item quantity="other">%1$d 天前</item>
-    </plurals>
 </resources>
