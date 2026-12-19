@@ -9,3 +9,19 @@
   - Run `cargo test` in `bridge-rs/` (and `node scenarios/run.mjs` for protocol/hub changes).
 - **Android (`android/`)**:
   - Run `./gradlew testDebugUnitTest` in `android/`.
+- **Protocol (`bridge-rs/src/protocol`, generated files, `fixtures/`)**:
+  - Run `node tools/gen-protocol.mjs --check` and the protocol fixture tests on all three platforms.
+
+## Architecture Rules
+
+Leash has three implementations: the Rust bridge (`bridge-rs/`), the Apple apps (Swift; iOS and macOS share `ios/Leash/Core`) and the Android app (Kotlin). Most features touch all three.
+
+- **Ship together, no compatibility shims.** The bridge and the apps are always updated together: change a wire shape in the bridge and both apps in the same commit, with no legacy fallbacks. List any manual step (bridge restart, remote `bridge/remote/helper.mjs` update, app rebuilds) in the commit or report instead.
+- **Fat bridge, thin clients.** Logic that does not depend on per-device state (the current time, unsaved slider drafts, live animation or scroll state, platform APIs) belongs in the bridge; the apps render what it sends.
+- **Kinds, not text.** The bridge sends kinds and numbers, never user-facing sentences. The apps word them: `Localizable.xcstrings` (en + zh-Hans) on Apple, `values` + `values-zh-rCN` on Android. English from the bridge is for logs only.
+- **Bridge protocol is generated.** Every bridge-owned message is a Rust type in `bridge-rs/src/protocol/` (serde + `typeshare`). The Swift and Kotlin copies (`ios/Leash/Core/Protocol/BridgeProtocol.swift`, `android/.../core/protocol/BridgeProtocol.kt`) are generated: never edit them by hand, and never hand-parse bridge-owned JSON (`j["x"]?.string`) in the apps.
+  - To add or change a message: edit the Rust type (see "How to add a field" in `bridge-rs/src/protocol/mod.rs`), run `node tools/gen-protocol.mjs` (needs typeshare-cli 1.13.4), refresh the sample with `cd bridge-rs && LEASH_REGEN_FIXTURES=1 cargo test protocol::`, add the type to both apps' `ProtocolFixtures` tests, and handle it in the apps' `op` switch.
+  - typeshare has limits: no 64-bit integers (use the `Count`/`Millis` aliases) and no data-carrying enums (use one struct per message).
+  - The apps decode bridge-owned shapes strictly (`ProtocolError` on Apple, `Issue.ProtocolMismatch` on Android) and never fill in defaults. ACP content from agents (update content, prompts, agent results) stays loosely typed JSON beside the typed fields.
+  - The streaming hot paths (the `update` op and `_meta.leash`) use hand-written strict readers. Tests hold them to the generated decoders, so keep both in sync.
+- **Client parity is tested.** `fixtures/` holds shared golden data: `fixtures/protocol` samples that all three implementations round-trip, and `fixtures/chat` streams with expected `ChatStore` projections that both apps must produce. If a change alters an expected projection, the change must be intentional, regenerated as described in `fixtures/README.md`, and explained in the commit.
