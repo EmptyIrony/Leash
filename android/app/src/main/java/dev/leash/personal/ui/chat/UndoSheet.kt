@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import dev.leash.personal.R
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.ChatStore
-import dev.leash.personal.core.MessageItem
 import dev.leash.personal.core.protocol.FileRevertUnavailable
 import dev.leash.personal.core.protocol.UndoKind
 import dev.leash.personal.core.protocol.UndoPreview
@@ -53,23 +52,6 @@ import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.semibold
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-
-/** Identifies a user message targeted by "Undo to this point". */
-data class UndoTarget(
-    val seq: Int?,
-    val messageId: String?,
-    val userIndex: Int?,
-    val previewText: String,
-) {
-    companion object {
-        fun from(item: MessageItem, userIndex: Int?) = UndoTarget(
-            seq = item.firstSeq,
-            messageId = item.messageId,
-            userIndex = userIndex,
-            previewText = item.text.trim(),
-        )
-    }
-}
 
 /** Confirmation sheet for "Undo to this point" (native rewind vs. per-turn branch + optional file rollback). */
 @OptIn(ExperimentalMaterial3Api::class)
