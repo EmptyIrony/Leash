@@ -24,7 +24,11 @@ class ScreenSpec(
 /** Every rendered screen: add yours with one line. */
 val screens: List<ScreenSpec> = listOf(
     // nothing selected: the sidebar on the demo conversations beside the welcome stub
-    ScreenSpec("welcome"),
+    ScreenSpec("welcome", content = { WelcomeRoot(it) }),
+    ScreenSpec("welcome-unpaired", prepare = { it.model.unpair() }, content = { WelcomeRoot(it) }),
+    ScreenSpec("new-session", prepare = { it.navigation.showNew = true }, content = { WelcomeRoot(it) }),
+    ScreenSpec("folder-browser", content = { FolderBrowserScreen(it) }),
+    ScreenSpec("parallel-race", prepare = { it.navigation.parallelRacePrompt = "Why does the chat list jump when a new turn starts?"; it.navigation.showParallelRace = true }, content = { WelcomeRoot(it) }),
     // a conversation selected in the sidebar (the chat area is a stub)
     ScreenSpec("sidebar", prepare = { shell -> shell.model.state.value.sessions.firstOrNull()?.let { shell.navigation.openConversation(it.id) } }),
     // Ctrl+K over the welcome screen
