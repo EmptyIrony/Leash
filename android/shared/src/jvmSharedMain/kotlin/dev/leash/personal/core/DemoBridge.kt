@@ -51,7 +51,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 /**
- * A fake bridge behind the BridgeLink interface (debug builds): answers the calls the app makes from scripted
+ * A fake bridge behind the BridgeLink interface (Android debug builds, the desktop app's demo mode and its screenshots): answers the calls the app makes from scripted
  * conversations, streams a turn for session/prompt, and keeps a queue, permission requests and questions, so UI can be
  * checked without a reachable bridge. Nothing here touches the network.
  */
