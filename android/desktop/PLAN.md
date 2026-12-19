@@ -64,7 +64,7 @@ Package names do not change when a file moves between modules (e.g. `dev.leash.p
 
 Compose resources are not Android resources: `stringResource(Res.string.x, args)` only replaces `%N$s` / `%N$d`, so
 - `%1$.0f`-style formats become `%1$s` with the number formatted in Kotlin (shared `FormatMath` helpers);
-- `%%` becomes a plain `%`; Android escapes (`\\'`, `\\"`) become plain characters;
+- `%%` becomes a plain `%`; Android escapes (`\'`, `\"`) become plain characters;
 - `:sharedUi` and `:desktop` each have a JVM test that every `values` key exists in `values-zh-rCN` (and the reverse) and that
   no string keeps an Android-only format or escape. Keep it green.
 
