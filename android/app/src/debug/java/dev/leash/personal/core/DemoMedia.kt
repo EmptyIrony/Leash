@@ -1,5 +1,7 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.MediaChunk
+import dev.leash.personal.core.protocol.toProtocolJson
 import java.security.MessageDigest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -45,8 +47,8 @@ class DemoMedia {
         val image = images[ref] ?: throw BridgeError(-32004, "image not available")
         val offset = params["offset"].int ?: 0
         if (offset < 0 || offset >= image.base64.length) throw BridgeError(-32602, "offset out of range")
-        return jsonObj("ref" to ref, "mimeType" to image.mimeType, "offset" to offset, "total" to image.base64.length,
-            "data" to image.base64.substring(offset, minOf(offset + SLICE, image.base64.length)))
+        return MediaChunk(ref, image.mimeType, offset.toLong(), image.base64.length.toLong(),
+            image.base64.substring(offset, minOf(offset + SLICE, image.base64.length))).toProtocolJson()
     }
 
     private companion object {

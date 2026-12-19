@@ -1,5 +1,13 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.UndoPreview
+import dev.leash.personal.core.protocol.UndoResult
+import dev.leash.personal.core.protocol.UndoPreviewParams
+import dev.leash.personal.core.protocol.UndoParams
+import dev.leash.personal.core.protocol.UndoKind
+import dev.leash.personal.core.protocol.ForkParams
+import dev.leash.personal.core.protocol.ForkResult
+import dev.leash.personal.core.protocol.decodeResult
 import dev.leash.personal.core.protocol.AttachParams
 import dev.leash.personal.core.protocol.AttachResult
 import dev.leash.personal.core.protocol.HistoryParams
@@ -59,12 +67,8 @@ internal fun AppModel.applyRead(r: SessionRead) {
 }
 
 internal suspend fun AppModel.undoPreviewImpl(st: ChatStore, seq: Int?, messageId: String?, userIndex: Int?): UndoPreview {
-    val params = linkedMapOf<String, Any?>("sessionId" to st.sessionId, "agent" to st.agent)
-    if (seq != null && seq > 0) params["seq"] = seq
-    if (!messageId.isNullOrEmpty()) params["messageId"] = messageId
-    if (userIndex != null) params["userIndex"] = userIndex
-    val r = link.call("bridge/undoPreview", j(params), 15_000)
-    return UndoPreview.parse(r)
+    val params = UndoPreviewParams(st.sessionId, seq?.takeIf { it > 0 }?.toLong(), messageId?.takeIf { it.isNotEmpty() }, userIndex?.toLong(), st.agent)
+    return decodeResult(link.call("bridge/undoPreview", params.toProtocolJson(), 15_000), "bridge/undoPreview result")
 }
 
 internal suspend fun AppModel.performUndoImpl(
@@ -74,29 +78,21 @@ internal suspend fun AppModel.performUndoImpl(
     userIndex: Int?,
     revertFiles: Boolean,
 ): UndoResult {
-    val params = linkedMapOf<String, Any?>(
-        "sessionId" to st.sessionId,
-        "agent" to st.agent,
-        "revertFiles" to revertFiles,
-    )
-    if (seq != null && seq > 0) params["seq"] = seq
-    if (!messageId.isNullOrEmpty()) params["messageId"] = messageId
-    if (userIndex != null) params["userIndex"] = userIndex
-    val r = try {
-        link.call("bridge/undo", j(params), 45_000)
+    val params = UndoParams(st.sessionId, seq?.takeIf { it > 0 }?.toLong(), messageId?.takeIf { it.isNotEmpty() }, userIndex?.toLong(), revertFiles, st.agent)
+    val result = try {
+        decodeResult<UndoResult>(link.call("bridge/undo", params.toProtocolJson(), 45_000), "bridge/undo result")
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         hooks.haptic(Haptic.Error)
         throw e
     }
-    val result = UndoResult.parse(r)
     val newSid = result.newSessionId
     if (newSid != null) {
         val next = store(newSid)
         next.agent = st.agent
         next.cwd = st.cwd
-        next.title = if (result.mode == "fork") st.title else null
+        next.title = if (result.mode == UndoKind.Fork) st.title else null
         if (result.promptText.isNotEmpty()) setDraft(result.promptText, newSid)
         scope.launch { refreshSessions() }
     } else {
@@ -112,21 +108,14 @@ internal suspend fun AppModel.forkSessionImpl(
     seq: Int? = null,
     messageId: String? = null,
 ): String {
-    val params = linkedMapOf<String, Any?>(
-        "sessionId" to st.sessionId,
-        "agent" to st.agent,
-    )
-    if (seq != null && seq > 0) params["seq"] = seq
-    if (!messageId.isNullOrEmpty()) params["messageId"] = messageId
-    val r = link.call("bridge/fork", j(params), 30_000)
-    val newSid = r["sessionId"].string?.takeIf { it.isNotEmpty() }
-        ?: throw BridgeError(-32603, "bridge/fork returned no sessionId")
-    val next = store(newSid)
+    val params = ForkParams(st.sessionId, seq?.takeIf { it > 0 }?.toLong(), messageId?.takeIf { it.isNotEmpty() }, st.agent)
+    val r = decodeResult<ForkResult>(link.call("bridge/fork", params.toProtocolJson(), 30_000), "bridge/fork result")
+    val next = store(r.sessionId)
     next.agent = st.agent
-    next.cwd = r["cwd"].string ?: st.cwd
+    next.cwd = r.cwd
     next.title = st.title
     scope.launch { refreshSessions() }
-    return newSid
+    return r.sessionId
 }
 
 internal suspend fun AppModel.attachImpl(st: ChatStore) {

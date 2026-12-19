@@ -1,5 +1,9 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.UploadResult
+import dev.leash.personal.core.protocol.FileData
+import dev.leash.personal.core.protocol.FileText
+import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -33,7 +37,7 @@ class FileTransferTest {
 
     @Test fun uploadStoresTheFileAndReturnsAResourceLink() = runTest {
         val (model, link) = rig(backgroundScope)
-        link.on("bridge/upload") { p -> jsonObj("path" to "/home/u/.leash/uploads/s1/" + p["name"].string, "uri" to "file:///home/u/.leash/uploads/s1/" + p["name"].string, "name" to p["name"].string, "size" to 3, "mimeType" to "text/plain") }
+        link.on("bridge/upload") { p -> UploadResult("/home/u/.leash/uploads/s1/" + p["name"].string, "file:///home/u/.leash/uploads/s1/" + p["name"].string, p["name"].string!!, 3, "text/plain").toProtocolJson() }
         val st = model.store("s1").also { it.agent = "claude" }
         val block = model.upload(PendingFile("notes.txt", byteArrayOf(1, 2, 3)), st)
         val sent = link.callsOf("bridge/upload").single()
@@ -70,7 +74,7 @@ class FileTransferTest {
 
     @Test fun fetchFileDecodesBase64AndAsksForTheWholeFile() = runTest {
         val (model, link) = rig(backgroundScope)
-        link.on("bridge/readFile") { jsonObj("path" to "/p/a.png", "data" to java.util.Base64.getEncoder().encodeToString(byteArrayOf(9, 8, 7)), "mimeType" to "image/png", "binary" to true) }
+        link.on("bridge/readFile") { FileData("/p/a.png", 3, "image/png", true, java.util.Base64.getEncoder().encodeToString(byteArrayOf(9, 8, 7))).toProtocolJson() }
         val f = model.fetchFile("a.png", "claude", "s1")
         val p = link.callsOf("bridge/readFile").single()
         assertEquals("base64", p["mode"].string)
@@ -90,7 +94,7 @@ class FileTransferTest {
 
     @Test fun textPreviewReadsTheStartOfTheFile() = runTest {
         val (model, link) = rig(backgroundScope)
-        link.on("bridge/readFile") { jsonObj("text" to "hello", "truncated" to true, "binary" to false) }
+        link.on("bridge/readFile") { FileText("/x", 9, truncated = true, binary = false, text = "hello").toProtocolJson() }
         val r = model.readTextPreview("/x", "claude", "s1")
         assertEquals(TextPreview("hello", true, false), r)
         assertNull(link.callsOf("bridge/readFile").single()["mode"].string)

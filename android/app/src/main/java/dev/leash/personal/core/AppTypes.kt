@@ -123,8 +123,6 @@ data class PendingRequest(
     }
 }
 
-data class BrowseResult(val path: String, val parent: String?, val isGit: Boolean, val dirs: List<String>, val files: List<String>)
-
 /** A conversation or Team thread to bring on screen (a notification tap, a leash:// link): the root screen routes to it. */
 data class OpenRequest(val sessionId: String = "", val threadId: String? = null, val id: UUID = UUID.randomUUID())
 

@@ -1,5 +1,10 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.MediaChunk
+import dev.leash.personal.core.protocol.ShellResult
+import dev.leash.personal.core.protocol.BtwAnswer
+import dev.leash.personal.core.protocol.FileText
+import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.core.protocol.AgentProblem
 import dev.leash.personal.core.protocol.AgentProblemKind
 import dev.leash.personal.core.protocol.AgentPush
@@ -385,7 +390,7 @@ class AppModelTest {
         st.attached = true
         r.link.emit(jsonObj("op" to "queue", "agentId" to "claude", "sessionId" to "a", "items" to listOf(jsonObj("id" to "claude:q1", "text" to "next", "imageCount" to 0, "fileCount" to 0, "at" to 1_000))))
         assertEquals(listOf(QueuedMessage("claude:q1", "next", 0)), st.queued)
-        r.link.emit(jsonObj("op" to "shell", "sessionId" to "a", "running" to true))
+        r.link.emit(jsonObj("op" to "shell", "agentId" to "claude", "sessionId" to "a", "running" to true))
         assertTrue(st.shellRunning)
         r.link.emit(jsonObj("op" to "session_flags", "agentId" to "claude", "sessionId" to "a", "autoApprove" to true))
         assertTrue(st.autoApprove)
@@ -527,7 +532,7 @@ class AppModelTest {
         r.model.attach(st); runCurrent()
         assertEquals(before + 1, r.model.attachGeneration.value)
         assertTrue(r.link.callsOf("bridge/media").isEmpty())
-        r.link.on("bridge/media") { jsonObj("ref" to "m_1", "offset" to 0, "total" to 4, "data" to "AQI=") }
+        r.link.on("bridge/media") { MediaChunk("m_1", "image/png", 0, 4, "AQI=").toProtocolJson() }
         assertEquals(listOf<Byte>(1, 2), r.model.images.load("m_1", "a", "claude").toList())
         val p = r.link.callsOf("bridge/media").single()
         assertEquals(listOf("a", "m_1", "claude"), listOf(p["sessionId"].string, p["ref"].string, p["agent"].string))
@@ -955,7 +960,7 @@ class AppModelTest {
         val r = Rig(this)
         connect(r)
         val st = r.model.store("a")
-        r.link.on("bridge/shell") { jsonObj("exitCode" to 2) }
+        r.link.on("bridge/shell") { ShellResult(2, timedOut = false, truncated = false, prompted = true).toProtocolJson() }
         r.model.runShell(st, "  echo “hi” — x ")
         assertTrue(st.shellRunning)
         r.model.runShell(st, "ls")   // already running
@@ -970,7 +975,7 @@ class AppModelTest {
         val r = Rig(this)
         connect(r)
         val st = r.model.store("a")
-        r.link.on("bridge/btw") { p -> if (p["question"].string == "q2") jsonObj("text" to "") else jsonObj("text" to " answer ") }
+        r.link.on("bridge/btw") { p -> BtwAnswer(if (p["question"].string == "q2") "" else " answer ", 10).toProtocolJson() }
         r.model.askSideQuestion(st, "q1")
         r.model.askSideQuestion(st, "q2")
         r.model.askSideQuestion(st, "q3")
@@ -987,8 +992,8 @@ class AppModelTest {
     @Test fun browseAndReadFile() = runTest {
         val r = Rig(this)
         connect(r)
-        r.link.on("bridge/browse") { jsonObj("path" to "/Users/me", "parent" to "/Users", "isGit" to true, "dirs" to listOf("a", "b"), "files" to listOf("x.md")) }
-        r.link.on("bridge/readFile") { jsonObj("text" to "hello", "truncated" to true) }
+        r.link.on("bridge/browse") { BrowseResult("/Users/me", "/Users", true, listOf("a", "b"), listOf("x.md")).toProtocolJson() }
+        r.link.on("bridge/readFile") { FileText("/x", 9, truncated = true, binary = false, text = "hello").toProtocolJson() }
         val b = r.model.browse(null, "claude")
         assertEquals(BrowseResult("/Users/me", "/Users", true, listOf("a", "b"), listOf("x.md")), b)
         assertEquals("claude", r.link.callsOf("bridge/browse")[0]["agent"].string)

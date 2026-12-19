@@ -1,5 +1,6 @@
 package dev.leash.personal.ui.chat
 
+import dev.leash.personal.core.protocol.UndoKind
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -489,10 +490,10 @@ fun ChatScreen(
                         model = model, store = store, target = target, onDismiss = { undoTarget = null },
                         onCompleted = { result ->
                             val msg = if (result.filesReverted && result.revertedFileCount > 0) {
-                                if (result.mode == "rewind") context.getString(R.string.undo_toast_rewound_files, result.revertedFileCount)
+                                if (result.mode == UndoKind.Rewind) context.getString(R.string.undo_toast_rewound_files, result.revertedFileCount)
                                 else context.getString(R.string.undo_toast_branched_files, result.revertedFileCount)
                             } else {
-                                if (result.mode == "rewind") context.getString(R.string.undo_toast_rewound)
+                                if (result.mode == UndoKind.Rewind) context.getString(R.string.undo_toast_rewound)
                                 else context.getString(R.string.undo_toast_branched)
                             }
                             ToastCenter.show(msg, icon = LeashIcons.undo)

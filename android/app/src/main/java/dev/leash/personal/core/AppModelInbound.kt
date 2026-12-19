@@ -1,5 +1,7 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.ShellPush
+import dev.leash.personal.core.protocol.UsageChangedPush
 import dev.leash.personal.core.protocol.AgentFlagsPush
 import dev.leash.personal.core.protocol.AgentRequest
 import dev.leash.personal.core.protocol.AgentPush
@@ -149,7 +151,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             val push = decodeOrReport<QueuePush>(m, "queue push") ?: return
             stores[push.sessionId]?.queued = push.items.map(QueuedMessage::of)
         }
-        "shell" -> m["sessionId"].string?.let { sid -> stores[sid]?.shellRunning = m["running"].bool == true }
+        "shell" -> decodeOrReport<ShellPush>(m, "shell push")?.let { push -> stores[push.sessionId]?.shellRunning = push.running }
         "session_flags" -> {
             val push = decodeOrReport<SessionFlagsPush>(m, "session_flags push") ?: return
             stores[push.sessionId]?.autoApprove = push.autoApprove
@@ -187,7 +189,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                 set { copy(quotaErrors = quotaErrors + (id to e.toProblem())) }
             }
         }
-        "usage_changed" -> set { copy(usageSupported = true, usageVersion = usageVersion + 1) }
+        "usage_changed" -> if (decodeOrReport<UsageChangedPush>(m, "usage_changed push") != null) set { copy(usageSupported = true, usageVersion = usageVersion + 1) }
         "desk" -> decodeOrReport<DeskPush>(m, "desk push")?.let { push -> set { copy(deskAttended = push.attended) } }
         "team" -> {
             val before = threadSessionIds(s.teamBoard)

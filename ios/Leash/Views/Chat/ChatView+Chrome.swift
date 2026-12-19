@@ -148,11 +148,11 @@ extension ChatView {
     func handleUndoCompleted(_ result: UndoResult) {
         let toastText: String = {
             if result.filesReverted && result.revertedFileCount > 0 {
-                return result.mode == "rewind"
+                return result.mode == .rewind
                     ? String(localized: "Rewound & reverted \(result.revertedFileCount) file(s)")
                     : String(localized: "Branched & reverted \(result.revertedFileCount) file(s)")
             }
-            return result.mode == "rewind"
+            return result.mode == .rewind
                 ? String(localized: "Rewound to this point")
                 : String(localized: "Branched before message")
         }()

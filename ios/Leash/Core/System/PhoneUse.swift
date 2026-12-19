@@ -41,9 +41,17 @@ enum PhoneUse {
         return URLSession(configuration: c)
     }()
 
-    /// One POST to Swipt: the fields of a phone_response frame, {status, headers, body} or {error}.
-    static func post(body: String, headers: [String: String], timeout: TimeInterval) async -> [String: JSON] {
-        guard let url = endpoint else { return ["error": "Phone Use is not set up in Leash Settings"] }
+    /// One POST to Swipt: Swipt's answer (`status`, `headers`, `body`), or `error`.
+    struct Answer {
+        var status: Int?
+        var headers: [String: String]?
+        var body: String?
+        var error: String?
+    }
+
+    /// One POST to Swipt, answered as a phone_response frame (`PhoneResponse`) is.
+    static func post(body: String, headers: [String: String], timeout: TimeInterval) async -> Answer {
+        guard let url = endpoint else { return Answer(error: "Phone Use is not set up in Leash Settings") }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.httpBody = Data(body.utf8)
@@ -53,12 +61,12 @@ enum PhoneUse {
         if !bearer.isEmpty { req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         do {
             let (data, response) = try await session.data(for: req)
-            guard let http = response as? HTTPURLResponse else { return ["error": "Swipt gave no HTTP response"] }
-            var kept: [String: JSON] = [:]
-            for name in returned { if let v = http.value(forHTTPHeaderField: name) { kept[name] = .string(v) } }
-            return ["status": JSON(http.statusCode), "headers": .object(kept), "body": .string(String(decoding: data, as: UTF8.self))]
+            guard let http = response as? HTTPURLResponse else { return Answer(error: "Swipt gave no HTTP response") }
+            var kept: [String: String] = [:]
+            for name in returned { if let v = http.value(forHTTPHeaderField: name) { kept[name] = v } }
+            return Answer(status: http.statusCode, headers: kept, body: String(decoding: data, as: UTF8.self))
         } catch {
-            return ["error": .string(error.localizedDescription)]
+            return Answer(error: error.localizedDescription)
         }
     }
 
@@ -66,8 +74,8 @@ enum PhoneUse {
     static func check() async -> String? {
         let hello = #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"leash","version":"1"}}}"#
         let r = await post(body: hello, headers: ["Content-Type": "application/json", "Accept": "application/json, text/event-stream"], timeout: 10)
-        if let e = r["error"]?.string { return e }
-        switch r["status"]?.int {
+        if let e = r.error { return e }
+        switch r.status {
         case 200: return nil
         case 401: return String(localized: "Swipt refused the token")
         // Swipt answers only to a Host it knows: its own names, 127.0.0.1 and localhost
@@ -81,23 +89,20 @@ enum PhoneUse {
 extension AppModel {
     /// Tell the bridge whether this Leash reaches Swipt: on connecting, and when the setting changes.
     func announcePhoneUse() {
-        try? link.send(["op": "phone", "available": .bool(PhoneUse.isSetUp)])
+        guard let frame = try? JSON(encoding: PhoneRelayFrame(available: PhoneUse.isSetUp)) else { return }
+        try? link.send(frame.with("op", "phone"))
     }
 
     /// The bridge handed over an MCP request for Swipt: an agent's tool call, or the handshake before one. The agent
     /// is likely working in another app right now, with Leash behind it.
     func relayToSwipt(_ m: JSON) {
-        guard let id = m["id"]?.string else { return }
-        let body = m["body"]?.string ?? ""
-        var headers: [String: String] = [:]
-        for (name, value) in m["headers"]?.object ?? [:] { if let s = value.string { headers[name] = s } }
-        let timeout = (m["timeoutMs"]?.double ?? 30_000) / 1000
+        guard let request = decodeOrReport(m, as: PhoneRequestPush.self, what: "phone_request push") else { return }
         Task {
             await backgroundWork {
-                var frame = await PhoneUse.post(body: body, headers: headers, timeout: timeout)
-                frame["op"] = .string("phone_response")
-                frame["id"] = .string(id)
-                try? link.send(.object(frame))
+                let a = await PhoneUse.post(body: request.body, headers: request.headers, timeout: request.timeoutMs / 1000)
+                let answer = PhoneResponse(id: request.id, status: a.status, headers: a.headers, body: a.body, error: a.error)
+                guard let frame = try? JSON(encoding: answer) else { return }
+                try? link.send(frame.with("op", "phone_response"))
             }
         }
     }

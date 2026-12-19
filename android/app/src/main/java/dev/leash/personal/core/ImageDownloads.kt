@@ -1,5 +1,7 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.MediaChunk
+import dev.leash.personal.core.protocol.decodeResult
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -63,13 +65,11 @@ class ImageDownloads(
             val base64 = StringBuilder()
             while (true) {
                 if (d.callers == 0) return
-                val r = chunk(d.ref, d.sessionId, d.agent, base64.length)
-                val data = r["data"].string.orEmpty()
-                val total = r["total"].int
+                val r = decodeResult<MediaChunk>(chunk(d.ref, d.sessionId, d.agent, base64.length), "bridge/media result")
                 // an empty slice before the end would be asked for again and again
-                if (total == null || data.isEmpty()) throw BridgeError(-3, "The bridge sent no image data", issue = Issue.NoFileData)
-                base64.append(data)
-                if (base64.length >= total) break
+                if (r.data.isEmpty()) throw BridgeError(-3, "The bridge sent no image data", issue = Issue.NoFileData)
+                base64.append(r.data)
+                if (base64.length >= r.total) break
             }
             val bytes = withContext(decodeOn) { java.util.Base64.getMimeDecoder().decode(base64.toString()) }
             downloads.remove(d.ref, d)   // before the callers resume: one that asks again starts afresh

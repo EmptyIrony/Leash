@@ -3,10 +3,12 @@
 use super::snapshot::{self, CompactedEv, Ev};
 use super::state::*;
 use super::util::subagent_of;
+use super::calls::params_of;
 use super::{Hub, Locked};
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
 use crate::media::{self, MEDIA_CHUNK};
+use crate::protocol::{self, MediaChunk, MediaParams};
 use crate::rt;
 use crate::text::{js_len, js_slice};
 use std::sync::Arc;
@@ -50,14 +52,11 @@ impl Hub {
 
     /// One slice of a picture's base64, from character `offset`; the phone asks on until it has `total` characters.
     pub fn media(&self, params: &Value) -> RpcResult {
-        let sid = params.get("sessionId").as_str().filter(|s| !s.is_empty()).ok_or_else(|| RpcError::new(-32602, "sessionId required"))?;
-        let r = params.get("ref").as_str().filter(|s| !s.is_empty()).ok_or_else(|| RpcError::new(-32602, "ref required"))?;
-        let offset = if !params.has("offset") { 0 } else {
-            match params.get("offset").as_f64() {
-                Some(n) if n >= 0.0 && n.fract() == 0.0 => n as usize,
-                _ => return Err(RpcError::new(-32602, "offset must be a non-negative integer")),
-            }
-        };
+        let p: MediaParams = params_of(params)?;
+        if p.session_id.is_empty() { return Err(RpcError::new(-32602, "sessionId required")); }
+        if p.media_ref.is_empty() { return Err(RpcError::new(-32602, "ref required")); }
+        let (sid, r) = (p.session_id.as_str(), p.media_ref.as_str());
+        let offset = p.offset.unwrap_or(0) as usize;
         // a reload empties the log and the replay fills it again
         let wait = { let st = self.lock(); st.sessions.get(sid).and_then(|s| if s.media.contains_key(r) { None } else { s.loading.clone() }) };
         if let Some(d) = wait { let _ = d.wait(); }
@@ -65,7 +64,10 @@ impl Hub {
         let m = st.sessions.get(sid).and_then(|s| s.media.get(r)).ok_or_else(|| RpcError::new(-32004, "image not available"))?;
         let total = js_len(&m.data);
         if offset >= total { return Err(RpcError::new(-32602, "offset out of range")); }
-        Ok(obj! { "ref" => r, "mimeType" => m.mime_type.as_str(), "offset" => offset, "total" => total, "data" => js_slice(&m.data, offset, Some(offset + MEDIA_CHUNK)) })
+        Ok(protocol::to_value(&MediaChunk {
+            media_ref: r.to_string(), mime_type: m.mime_type.clone(), offset: offset as u64, total: total as u64,
+            data: js_slice(&m.data, offset, Some(offset + MEDIA_CHUNK)).to_string(),
+        }))
     }
 }
 

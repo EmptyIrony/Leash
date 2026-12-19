@@ -1,0 +1,8 @@
+{
+  "mode": "newSession",
+  "sessionId": "s-claude-1",
+  "newSessionId": "s-claude-3",
+  "promptText": "Fix the save migration",
+  "filesReverted": true,
+  "revertedFileCount": 2
+}

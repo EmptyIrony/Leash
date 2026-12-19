@@ -5,8 +5,9 @@ shipping. The bridge keeps its own goldens in `bridge-rs/tests/golden`.
 
 ## `protocol/`
 
-`<Type>.json`: one sample of each bridge protocol type in `bridge-rs/src/protocol` (a result, a push, or a request's params),
-written by the bridge from the Rust struct. The clients' copies of those types are generated from the same source
+`<Type>.json`: one sample of each bridge protocol type in `bridge-rs/src/protocol` (a result, a push, a request's params, or
+a frame the app sends that is not a call: `PhoneResponse`, `PhoneRelayFrame`, `PresenceFrame`), written by the bridge from
+the Rust struct. Pushes and frames are samples without their `op`, which goes beside the fields. The clients' copies of those types are generated from the same source
 (`ios/Leash/Core/Protocol/BridgeProtocol.swift`, `android/.../core/protocol/BridgeProtocol.kt`), and each platform decodes
 every sample into its type and encodes it back to the same JSON: bridge-rs `protocol::fixtures`,
 `android/app/src/test/.../core/protocol/ProtocolFixturesTest.kt` and `ios/LeashMacTests/ProtocolFixturesTests.swift`.
@@ -28,8 +29,9 @@ conversation-list mapping tests start from (`ProtocolFixturesTest`, `ProtocolFix
 Messages that carry ACP content keep it beside the typed fields, not in them: the sample is the typed part only, and the
 bridge sets the content key after encoding (`update` on `UpdatePush`, `events` on `AttachResult`/`HistoryResult` with
 attach's `configOptions`, `modes`, `availableCommands`, `pending`, `prompt` on `PromptParams`/`RequeueParams`/
-`UnqueueResult`, `params` on `AgentRequest`, `result` on `ResolvedPush`). Clients decode the typed part and read the
-content key as JSON.
+`UnqueueResult`, `params` on `AgentRequest` and `NotificationPush`, `result` on `ResolvedPush`). Clients decode the typed part
+and read the content key as JSON. `BridgeNotice` is the other way round: a typed update inside the log's loose ACP content
+(`{sessionUpdate: "notice", ...BridgeNotice, _meta}`); the clients word it by its `notice` kind.
 
 The chat streams' `session` (below) is the hub's own list item (the agent's fields plus `_leash`); the bridge sends it to
 the clients flattened, as `SessionEntry` (bridge-rs `router/list.rs`; the fake bridge does the same).

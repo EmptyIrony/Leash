@@ -240,7 +240,7 @@ final class AppModel {
 
     func refreshQuota(agent id: String, force: Bool = false) async {
         do {
-            let r = try await link.call("bridge/quota", ["force": .bool(force), "agent": .string(id)], timeout: 75)
+            let r = try await link.call("bridge/quota", JSON(encoding: QuotaParams(force: force, agent: id)), timeout: 75)
             let result = try r.decoded(as: QuotaResult.self, what: "bridge/quota result")
             // an unchanged answer is not written: every view reading quotas would update for nothing
             if let q = result.quota, quotas[id] != q { quotas[id] = q }

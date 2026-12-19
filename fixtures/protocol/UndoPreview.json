@@ -1,0 +1,13 @@
+{
+  "plan": {
+    "mode": "rewind",
+    "promptText": "Fix the save migration",
+    "turnIndex": 3,
+    "turnsRemoved": 2,
+    "canRevertFiles": false,
+    "changedFileCount": 0,
+    "changedFiles": [],
+    "headChanged": false,
+    "fileRevertUnavailable": "notGit"
+  }
+}

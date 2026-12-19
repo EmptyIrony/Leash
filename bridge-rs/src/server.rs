@@ -3,6 +3,7 @@
 use crate::acp::{RpcError, RpcResult};
 use crate::client::{self, Client, ClientRef};
 use crate::json::{self, Map, Value};
+use crate::protocol::{PhoneRelayFrame, PhoneResponse, PresenceFrame};
 use crate::rt;
 use crate::ws;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -53,12 +54,12 @@ fn token_ok(given: Option<&str>, expected: &str) -> bool {
 }
 
 /// A client's presence message, for the log: on screen or not, and for a Mac whether someone is at it (and why not).
-pub fn presence_text(m: &Value) -> String {
-    let mut s = if m.get("visible").as_bool() == Some(false) { "not on screen".to_string() } else { "on screen".to_string() };
-    if let Some(desk) = m.get("desk").as_bool() {
+pub fn presence_text(m: &PresenceFrame) -> String {
+    let mut s = if m.visible { "on screen".to_string() } else { "not on screen".to_string() };
+    if let Some(desk) = m.desk {
         if desk { s += ", someone at the Mac"; } else {
             s += ", nobody at the Mac";
-            if let Some(w) = m.get("why").as_str() { s += &format!(" ({})", crate::text::js_slice(w, 0, Some(40))); }
+            if let Some(w) = &m.why { s += &format!(" ({})", crate::text::js_slice(w, 0, Some(40))); }
         }
     }
     s
@@ -255,23 +256,39 @@ impl Server {
         let m = match json::parse(data) { Ok(m) => m, Err(_) => { seen(client); client.send(crate::protocol::push("error", &crate::protocol::ErrorPush { problem: crate::protocol::FrameProblem::InvalidJson, unknown_op: None })); return; } };
         match m.get("op").as_str() {
             Some("presence") => {
+                let m: PresenceFrame = match crate::protocol::from_value(&m) {
+                    Ok(p) => p,
+                    Err(e) => { (self.log)(format!("client #{}: malformed presence frame: {}", client.id, e)); return; }
+                };
                 let said = presence_text(&m);
                 if client.prop("presenceText").as_str() != Some(said.as_str()) {
                     (self.log)(format!("client #{} ({}): {}", client.id, client.prop("name").to_js_string(), said));
                     client.set_prop("presenceText", said.as_str());
                 }
-                let bg = m.get("visible").as_bool() == Some(false);
+                let bg = !m.visible;
                 client.set_prop("background", bg);
                 client.set_prop("lastSeen", if bg { 0 } else { rt::now_ms() });
                 // a Mac says whether someone is at it (unlocked, and it can alert): it takes the alerts, and the phones'
                 // own Leash holds back (router.desk_changed). Bark still waits for bridge/noticed as before.
-                if let Some(d) = m.get("desk").as_bool() { client.set_prop("desk", d); self.front.desk_changed(); }
+                if let Some(d) = m.desk { client.set_prop("desk", d); self.front.desk_changed(); }
                 return;
             }
             // Phone Use (phone.rs): this Leash can reach Swipt on its phone, and its answers to the POSTs it was handed.
             // Neither says the app is on screen: it relays while another app is in front.
-            Some("phone") => { client.set_prop("phoneRelay", m.get("available").as_bool() == Some(true)); return; }
-            Some("phone_response") => { client::relay_answer(client, &m); return; }
+            Some("phone") => {
+                match crate::protocol::from_value::<PhoneRelayFrame>(&m) {
+                    Ok(p) => client.set_prop("phoneRelay", p.available),
+                    Err(e) => (self.log)(format!("client #{}: malformed phone frame: {}", client.id, e)),
+                }
+                return;
+            }
+            Some("phone_response") => {
+                match crate::protocol::from_value::<PhoneResponse>(&m) {
+                    Ok(r) => client::relay_answer(client, r),
+                    Err(e) => (self.log)(format!("client #{}: malformed phone_response: {}", client.id, e)),
+                }
+                return;
+            }
             _ => {}
         }
         seen(client);

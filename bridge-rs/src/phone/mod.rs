@@ -131,7 +131,7 @@ impl PhoneUse {
     fn server(&self, st: &mut State, server_id: &str) -> Arc<Server> {
         if let Some(s) = st.servers.get(server_id) { return s.clone(); }
         let clients = self.clients.clone();
-        let post: swipt::PostFn = Arc::new(move |body, headers, timeout| relay_post(relay_client(&clients.list()).as_ref(), Value::from(body), headers, timeout));
+        let post: swipt::PostFn = Arc::new(move |body, headers, timeout| relay_post(relay_client(&clients.list()).as_ref(), body, headers, timeout));
         let s = Arc::new(Server { swipt: SwiptClient::new(post, &self.version), operate: Mutex::new(Memory::default()) });
         st.servers.insert(server_id.to_string(), s.clone());
         s

@@ -351,7 +351,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     {
         let r_cb = router.clone();
         usage.set_on_change(Arc::new(move || {
-            r_cb.broadcast(&obj! { "op" => "usage_changed" });
+            r_cb.broadcast(&crate::protocol::push("usage_changed", &crate::protocol::UsageChangedPush {}));
         }));
         for h in &hubs {
             if !h.remote || h.helper.is_none() {
@@ -384,7 +384,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
                 let local = usage.sync_jsonl();
                 let remote_rows = usage.sync_all_remotes();
                 if local.rows_upserted > 0 || remote_rows > 0 {
-                    router.broadcast(&obj! { "op" => "usage_changed" });
+                    router.broadcast(&crate::protocol::push("usage_changed", &crate::protocol::UsageChangedPush {}));
                 }
             });
         }
@@ -408,7 +408,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
                 match usage.sync_pricing(&fetch, pricing_url.as_deref(), false) {
                     Ok(res) if res.synced => {
                         log(format!("usage: synced {} model prices to cache", res.model_count));
-                        router.broadcast(&obj! { "op" => "usage_changed" });
+                        router.broadcast(&crate::protocol::push("usage_changed", &crate::protocol::UsageChangedPush {}));
                     }
                     Ok(_) => {}
                     Err(e) => log(format!("usage: remote pricing sync skipped ({})", e)),

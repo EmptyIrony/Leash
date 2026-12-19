@@ -1,5 +1,9 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.BridgeNotice
+import dev.leash.personal.core.protocol.NoticeKind
+import dev.leash.personal.core.protocol.ProtocolError
+import dev.leash.personal.core.protocol.decodeProtocol
 import java.util.UUID
 import kotlinx.serialization.json.JsonElement
 
@@ -19,23 +23,22 @@ class PlanItem {
     }
 }
 
-/** [title] is the bridge's own text; null when it sent none (the UI says "Notice"). */
+/** A notice the bridge put in the log ([BridgeNotice]); the UI words it by [kind]. [kind] is null for one it could not read. */
 class NoticeItem(
+    /** info | warning | error */
     val severity: String,
-    val title: String?,
+    val kind: NoticeKind?,
+    /** the agent's own words (an error message), when there are any */
     val detail: String?,
-    /** the bridge's marker that the start of the history was left out: the UI words it itself */
-    val historyTruncated: Boolean = false,
 ) {
     val id: UUID = UUID.randomUUID()
 
     companion object {
-        fun from(u: JsonElement) = NoticeItem(
-            u["severity"].string ?: "info",
-            u["title"].string,
-            u["description"].string,
-            u["_meta"]["leash"]["historyTruncated"].bool == true,
-        )
+        fun from(u: JsonElement): NoticeItem {
+            val n = try { decodeProtocol<BridgeNotice>(u, "notice") } catch (e: ProtocolError) { null }
+            return if (n != null) NoticeItem(n.severity.string, n.notice, n.description)
+            else NoticeItem(u["severity"].string ?: "error", null, u["description"].string)
+        }
     }
 }
 

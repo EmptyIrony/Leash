@@ -196,16 +196,15 @@ final class RemoteImageLoader {
         repeat {
             // nobody is waiting any more: stop between chunks
             guard !download.waiters.isEmpty else { throw CancellationError() }
-            let r = try await download.link.call("bridge/media", [
-                "sessionId": .string(download.sessionId), "ref": .string(download.ref),
-                "offset": JSON(offset), "agent": .string(download.agent),
-            ], timeout: Self.chunkTimeout)
-            guard let slice = r["data"]?.string, !slice.isEmpty, let length = r["total"]?.int else {
+            let params = MediaParams(sessionId: download.sessionId, ref: download.ref, offset: offset, agent: download.agent)
+            let r = try await download.link.call("bridge/media", JSON(encoding: params), timeout: Self.chunkTimeout)
+                .decoded(as: MediaChunk.self, what: "bridge/media result")
+            guard !r.data.isEmpty else {
                 throw BridgeError(code: -3, message: String(localized: "The bridge sent no image data"))
             }
-            base64 += slice
-            offset += slice.utf8.count   // base64 is ASCII
-            total = length
+            base64 += r.data
+            offset += r.data.utf8.count   // base64 is ASCII
+            total = r.total
         } while offset < total
         let text = base64
         #if os(iOS)

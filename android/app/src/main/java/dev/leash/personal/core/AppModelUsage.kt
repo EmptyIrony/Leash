@@ -1,5 +1,11 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.BrowseParams
+import dev.leash.personal.core.protocol.BrowseResult
+import dev.leash.personal.core.protocol.FileText
+import dev.leash.personal.core.protocol.ReadFileParams
+import dev.leash.personal.core.protocol.QuotaParams
+import dev.leash.personal.core.protocol.decodeResult
 import dev.leash.personal.core.protocol.QuotaBudgetMode
 import dev.leash.personal.core.protocol.QuotaResult
 import dev.leash.personal.core.protocol.UsageBudgetParams
@@ -22,7 +28,7 @@ internal suspend fun AppModel.refreshQuotaImpl(force: Boolean) {
 
 internal suspend fun AppModel.refreshQuotaForAgentImpl(agent: String, force: Boolean) {
     try {
-        val r = link.call("bridge/quota", jsonObj("force" to force, "agent" to agent), 75_000)
+        val r = link.call("bridge/quota", QuotaParams(force, agent).toProtocolJson(), 75_000)
         val result = decodeProtocol<QuotaResult>(r, "bridge/quota result") ?: QuotaResult()
         result.quota?.let { q -> set { copy(quotas = quotas + (agent to q)) } }
         val err = result.error
@@ -73,22 +79,12 @@ internal suspend fun AppModel.commitQuotaBudgetImpl(key: String, adjustment: Quo
     }
 }
 
-internal suspend fun AppModel.browseImpl(path: String?, agent: String): BrowseResult {
-    val params = linkedMapOf<String, Any?>("agent" to agent)
-    if (path != null) params["path"] = path
-    val r = link.call("bridge/browse", j(params))
-    return BrowseResult(
-        r["path"].string ?: "",
-        r["parent"].string,
-        r["isGit"].bool ?: false,
-        (r["dirs"].array ?: emptyList()).mapNotNull { it.string },
-        (r["files"].array ?: emptyList()).mapNotNull { it.string },
-    )
-}
+internal suspend fun AppModel.browseImpl(path: String?, agent: String): BrowseResult =
+    decodeResult(link.call("bridge/browse", BrowseParams(path, agent).toProtocolJson()), "bridge/browse result")
 
 internal suspend fun AppModel.readFileImpl(path: String, agent: String): Triple<String?, Boolean, Boolean> {
-    val r = link.call("bridge/readFile", jsonObj("path" to path, "agent" to agent), 60_000)
-    return Triple(r["text"].string, r["truncated"].bool ?: false, r["binary"].bool ?: false)
+    val r = decodeResult<FileText>(link.call("bridge/readFile", ReadFileParams(path = path, agent = agent).toProtocolJson(), 60_000), "bridge/readFile result")
+    return Triple(r.text, r.truncated, r.binary)
 }
 
 internal suspend fun AppModel.awaitConnectionImpl(timeoutMs: Long): Boolean {

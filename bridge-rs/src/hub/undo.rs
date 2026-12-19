@@ -4,12 +4,13 @@
 use super::snapshot::{append_compacted, CompactedEv};
 use super::state::*;
 use super::util::{spread, subagent_of};
+use super::calls::params_of;
 use super::{subagents_running, Core, Hub, HubEvent};
 use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
 use crate::platform;
-use crate::protocol::{self, SessionCreatedPush, SessionRewoundPush};
+use crate::protocol::{self, FileRevertUnavailable, ForkParams, ForkResult, SessionCreatedPush, SessionRewoundPush, UndoKind, UndoParams, UndoPlan, UndoPreview, UndoPreviewParams, UndoResult, UndoUnavailable};
 use crate::rt;
 use crate::text::js_trim;
 use std::collections::{HashMap, HashSet};
@@ -43,11 +44,11 @@ pub(crate) enum UndoStrategy {
 }
 
 impl UndoStrategy {
-    pub fn mode_name(&self) -> &'static str {
+    pub fn kind(&self) -> UndoKind {
         match self {
-            UndoStrategy::Rewind { .. } => "rewind",
-            UndoStrategy::ForkCursor { .. } | UndoStrategy::ForkAirMessage { .. } => "fork",
-            UndoStrategy::NewSession => "new_session",
+            UndoStrategy::Rewind { .. } => UndoKind::Rewind,
+            UndoStrategy::ForkCursor { .. } | UndoStrategy::ForkAirMessage { .. } => UndoKind::Fork,
+            UndoStrategy::NewSession => UndoKind::NewSession,
         }
     }
 }
@@ -200,18 +201,18 @@ pub(crate) fn extract_turns(s: &Session) -> Vec<ResolvedTurn> {
     turns
 }
 
-fn find_target_turn<'a>(turns: &'a [ResolvedTurn], params: &Value) -> Option<&'a ResolvedTurn> {
-    if let Some(seq) = params.get("seq").as_u64().filter(|&n| n > 0) {
+fn find_target_turn<'a>(turns: &'a [ResolvedTurn], seq: Option<u64>, message_id: Option<&str>, user_index: Option<u64>) -> Option<&'a ResolvedTurn> {
+    if let Some(seq) = seq.filter(|&n| n > 0) {
         if let Some(t) = turns.iter().find(|t| t.first_seq <= seq && seq <= t.last_seq) {
             return Some(t);
         }
     }
-    if let Some(mid) = params.get("messageId").as_str().filter(|m| !m.is_empty()) {
+    if let Some(mid) = message_id.filter(|m| !m.is_empty()) {
         if let Some(t) = turns.iter().rev().find(|t| t.message_id.as_deref() == Some(mid)) {
             return Some(t);
         }
     }
-    if let Some(idx) = params.get("userIndex").as_u64() {
+    if let Some(idx) = user_index {
         if let Some(t) = turns.get(idx as usize) {
             return Some(t);
         }
@@ -386,7 +387,10 @@ impl Hub {
 
     /// Preview what "Undo to this point" will do for a target user message (mode, removed turns, modified files).
     pub fn undo_preview(&self, params: &Value) -> RpcResult {
-        let sid = params.get("sessionId").as_str().filter(|s| !s.is_empty()).ok_or_else(|| RpcError::new(-32602, "sessionId required"))?;
+        let p: UndoPreviewParams = params_of(params)?;
+        let sid = p.session_id.as_str();
+        if sid.is_empty() { return Err(RpcError::new(-32602, "sessionId required")); }
+        let unavailable = |why| Ok(protocol::to_value(&UndoPreview { plan: None, unavailable: Some(why) }));
         let (turn, turns_removed, strategy, checkpoint) = {
             let st = self.lock();
             self.require_agent(&st)?;
@@ -395,16 +399,16 @@ impl Hub {
                 return Err(RpcError::new(-32004, "attach to the session before undoing"));
             }
             if s.running || s.shell_running || subagents_running(&st, sid) > 0 {
-                return Ok(obj! { "supported" => false, "reason" => "busy" });
+                return unavailable(UndoUnavailable::Busy);
             }
             let turns = extract_turns(s);
-            let Some(target) = find_target_turn(&turns, params).cloned() else {
-                return Ok(obj! { "supported" => false, "reason" => "message_not_found" });
+            let Some(target) = find_target_turn(&turns, p.seq, p.message_id.as_deref(), p.user_index).cloned() else {
+                return unavailable(UndoUnavailable::MessageNotFound);
             };
             let rewind_method = Core::rewind_method(&st);
             let can_fork = Core::can_fork_btw(&st);
             let Some(strategy) = choose_strategy(&target, rewind_method, can_fork) else {
-                return Ok(obj! { "supported" => false, "reason" => "unsupported" });
+                return unavailable(UndoUnavailable::Unsupported);
             };
             let turns_removed = turns.len().saturating_sub(target.index);
             let cp = st.checkpoints.get(sid).and_then(|l| match_checkpoint(l, &target)).cloned();
@@ -412,10 +416,10 @@ impl Hub {
         };
 
         let mut can_revert_files = false;
-        let mut changed_files: Vec<Value> = Vec::new();
+        let mut changed_files: Vec<String> = Vec::new();
         let mut changed_file_count: u64 = 0;
         let mut head_changed = false;
-        let mut file_reason: Value = Value::from("no_checkpoint");
+        let mut file_revert_unavailable = Some(FileRevertUnavailable::NoCheckpoint);
 
         if let Some(cp) = checkpoint {
             let helper = self.helper_or_local();
@@ -424,38 +428,47 @@ impl Hub {
             match self.run_helper(&args, CHECKPOINT_DIFF_TIMEOUT_MS, Some(&helper), None) {
                 Ok(diff) if diff.get("supported").truthy() => {
                     can_revert_files = true;
-                    file_reason = Value::Null;
+                    file_revert_unavailable = None;
                     changed_file_count = diff.get("changedFileCount").as_u64().unwrap_or(0);
-                    changed_files = diff.get("files").items().to_vec();
+                    changed_files = diff.get("files").items().iter().filter_map(|f| f.as_str().map(String::from)).collect();
                     head_changed = diff.get("headChanged").truthy();
                 }
+                // helper.mjs checkpointDiff's reasons
                 Ok(diff) => {
-                    file_reason = diff.get("reason").clone();
+                    file_revert_unavailable = Some(match diff.get("reason").as_str() {
+                        Some("not_git") => FileRevertUnavailable::NotGit,
+                        Some("missing_tree") | Some("invalid_tree") => FileRevertUnavailable::MissingTree,
+                        _ => FileRevertUnavailable::DiffFailed,
+                    });
                 }
                 Err(_) => {
-                    file_reason = Value::from("diff_failed");
+                    file_revert_unavailable = Some(FileRevertUnavailable::DiffFailed);
                 }
             }
         }
 
-        Ok(obj! {
-            "supported" => true,
-            "mode" => strategy.mode_name(),
-            "promptText" => turn.prompt_text.as_str(),
-            "turnIndex" => turn.index,
-            "turnsRemoved" => turns_removed,
-            "canRevertFiles" => can_revert_files,
-            "changedFileCount" => changed_file_count,
-            "changedFiles" => Value::Array(changed_files),
-            "headChanged" => head_changed,
-            "fileRevertUnavailableReason" => file_reason,
-        })
+        Ok(protocol::to_value(&UndoPreview {
+            plan: Some(UndoPlan {
+                mode: strategy.kind(),
+                prompt_text: turn.prompt_text,
+                turn_index: turn.index as u64,
+                turns_removed: turns_removed as u64,
+                can_revert_files,
+                changed_file_count,
+                changed_files,
+                head_changed,
+                file_revert_unavailable,
+            }),
+            unavailable: None,
+        }))
     }
 
     /// Execute "Undo to this point": optionally restore workspace files, then rewind in-place or branch via session/fork / session/new.
     pub fn undo(&self, client: Option<&ClientRef>, params: &Value) -> RpcResult {
-        let sid = params.get("sessionId").as_str().filter(|s| !s.is_empty()).ok_or_else(|| RpcError::new(-32602, "sessionId required"))?.to_string();
-        let revert_files = params.get("revertFiles").truthy();
+        let p: UndoParams = params_of(params)?;
+        if p.session_id.is_empty() { return Err(RpcError::new(-32602, "sessionId required")); }
+        let sid = p.session_id.clone();
+        let revert_files = p.revert_files;
         self.check_lock(&sid, true, self.locks_max_age_ms)?;
 
         let (agent, target, strategy, checkpoint, cwd, phone_use) = {
@@ -475,7 +488,7 @@ impl Hub {
                 return Err(RpcError::new(-32022, "resolve pending requests before undoing"));
             }
             let turns = extract_turns(s);
-            let target = find_target_turn(&turns, params).cloned().ok_or_else(|| RpcError::new(-32004, "message not found in session history"))?;
+            let target = find_target_turn(&turns, p.seq, p.message_id.as_deref(), p.user_index).cloned().ok_or_else(|| RpcError::new(-32004, "message not found in session history"))?;
             let rewind_method = Core::rewind_method(&st);
             let can_fork = Core::can_fork_btw(&st);
             let strategy = choose_strategy(&target, rewind_method, can_fork)
@@ -569,25 +582,24 @@ impl Hub {
         let h = self.clone();
         rt::spawn("save-checkpoints", move || h.persist_checkpoints_snapshot(cp_snapshot));
 
-        Ok(obj! {
-            "ok" => true,
-            "mode" => "rewind",
-            "sessionId" => sid,
-            "newSessionId" => Value::Null,
-            "epoch" => epoch,
-            "lastSeq" => last_seq,
-            "promptText" => target.prompt_text.as_str(),
-            "filesReverted" => files_reverted,
-            "revertedFileCount" => reverted_file_count,
-        })
+        Ok(protocol::to_value(&UndoResult {
+            mode: UndoKind::Rewind,
+            session_id: sid.to_string(),
+            new_session_id: None,
+            epoch: Some(epoch),
+            last_seq: Some(last_seq),
+            prompt_text: target.prompt_text.clone(),
+            files_reverted,
+            reverted_file_count,
+        }))
     }
 
     /// Fork an existing conversation into a new independent session — either at its latest point (whole session)
     /// or after a specific assistant reply (`seq` / `messageId`), leaving the original session intact.
     pub fn fork_session(&self, client: Option<&ClientRef>, params: &Value) -> RpcResult {
-        let sid = params.get("sessionId").as_str().filter(|s| !s.is_empty())
-            .ok_or_else(|| RpcError::new(-32602, "sessionId required"))?
-            .to_string();
+        let fp: ForkParams = params_of(params)?;
+        if fp.session_id.is_empty() { return Err(RpcError::new(-32602, "sessionId required")); }
+        let sid = fp.session_id.clone();
         self.check_lock(&sid, true, self.locks_max_age_ms)?;
 
         let (agent, cwd, phone_use, cut_seq, max_cp_turn, cursor_id, air_message_id) = {
@@ -610,8 +622,8 @@ impl Hub {
                 return Err(RpcError::new(-32022, "resolve pending requests before forking"));
             }
 
-            let req_seq = params.get("seq").as_u64().filter(|&n| n > 0);
-            let req_mid = params.get("messageId").as_str().filter(|m| !m.is_empty()).map(String::from);
+            let req_seq = fp.seq.filter(|&n| n > 0);
+            let req_mid = fp.message_id.clone().filter(|m| !m.is_empty());
             let mut cut_seq: Option<u64> = None;
             let mut max_cp_turn: Option<usize> = None;
             let mut cursor_id: Option<String> = None;
@@ -652,12 +664,7 @@ impl Hub {
             air_message_id.as_deref(),
         )?;
 
-        Ok(obj! {
-            "ok" => true,
-            "sessionId" => new_sid,
-            "parentSessionId" => sid,
-            "cwd" => cwd,
-        })
+        Ok(protocol::to_value(&ForkResult { session_id: new_sid, parent_session_id: sid, cwd }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -685,15 +692,16 @@ impl Hub {
             cursor_id,
             air_message_id,
         )?;
-        Ok(obj! {
-            "ok" => true,
-            "mode" => "fork",
-            "sessionId" => sid,
-            "newSessionId" => new_sid,
-            "promptText" => target.prompt_text.as_str(),
-            "filesReverted" => files_reverted,
-            "revertedFileCount" => reverted_file_count,
-        })
+        Ok(protocol::to_value(&UndoResult {
+            mode: UndoKind::Fork,
+            session_id: sid.to_string(),
+            new_session_id: Some(new_sid),
+            epoch: None,
+            last_seq: None,
+            prompt_text: target.prompt_text.clone(),
+            files_reverted,
+            reverted_file_count,
+        }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -896,15 +904,16 @@ impl Hub {
         }
         self.sync_session_options(agent, &new_sid, &parent_cfg, &parent_modes);
 
-        Ok(obj! {
-            "ok" => true,
-            "mode" => "new_session",
-            "sessionId" => sid,
-            "newSessionId" => new_sid,
-            "promptText" => target.prompt_text.as_str(),
-            "filesReverted" => files_reverted,
-            "revertedFileCount" => reverted_file_count,
-        })
+        Ok(protocol::to_value(&UndoResult {
+            mode: UndoKind::NewSession,
+            session_id: sid.to_string(),
+            new_session_id: Some(new_sid),
+            epoch: None,
+            last_seq: None,
+            prompt_text: target.prompt_text.clone(),
+            files_reverted,
+            reverted_file_count,
+        }))
     }
 
     /// Best-effort sync of parent session's active model, thought_level, and mode onto a freshly forked/created session.

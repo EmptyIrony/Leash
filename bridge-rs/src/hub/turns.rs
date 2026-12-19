@@ -7,7 +7,7 @@ use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use super::calls::params_of;
 use crate::json::Value;
-use crate::protocol::{self, ContinueParams, OkResult, PromptHandling, PromptOutcome, PromptParams, QueuePush, RequeueParams, RequeueResult, TurnPush, UnqueueParams, UnqueueResult};
+use crate::protocol::{self, BridgeNotice, NoticeKind, NoticeSeverity, ContinueParams, OkResult, PromptHandling, PromptOutcome, PromptParams, QueuePush, RequeueParams, RequeueResult, TurnPush, UnqueueParams, UnqueueResult};
 use crate::rt;
 use crate::text::{js_slice, js_trim};
 
@@ -302,7 +302,8 @@ impl Hub {
                 if s.inflight <= 1 {
                     self.record_partial_turn_usage(&mut st, sid);
                 }
-                self.record(&mut st, sid, obj! { "sessionUpdate" => "notice", "severity" => "error", "title" => "Prompt failed", "description" => e.message.as_str(), "_meta" => synthetic() });
+                let notice = BridgeNotice { notice: NoticeKind::PromptFailed, severity: NoticeSeverity::Error, description: Some(e.message.clone()) };
+                self.record(&mut st, sid, notice.update(synthetic()));
             }
         }
         // Another prompt sent while running (agy mid-turn steer or protocol-steering fallback) shares the same turn; only the last one finishing clears it.
@@ -454,7 +455,7 @@ impl Hub {
             duration_ms,
         };
         if store.record(rec).is_some() {
-            self.broadcast(obj! { "op" => "usage_changed" });
+            self.broadcast(crate::protocol::push("usage_changed", &crate::protocol::UsageChangedPush {}));
         }
     }
 
@@ -510,7 +511,7 @@ impl Hub {
                 };
                 if let Some((cost, _)) = store.record(rec) {
                     recorded_cost = Some(cost);
-                    self.broadcast(obj! { "op" => "usage_changed" });
+                    self.broadcast(crate::protocol::push("usage_changed", &crate::protocol::UsageChangedPush {}));
                 }
             }
         }

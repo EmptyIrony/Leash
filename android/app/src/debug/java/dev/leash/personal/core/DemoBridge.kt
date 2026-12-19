@@ -1,5 +1,13 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.BrowseResult
+import dev.leash.personal.core.protocol.FileData
+import dev.leash.personal.core.protocol.FileText
+import dev.leash.personal.core.protocol.FileChunk
+import dev.leash.personal.core.protocol.UploadResult
+import dev.leash.personal.core.protocol.ShellPush
+import dev.leash.personal.core.protocol.ShellResult
+import dev.leash.personal.core.protocol.BtwAnswer
 import dev.leash.personal.core.protocol.AgentState
 import dev.leash.personal.core.protocol.AttachResult
 import dev.leash.personal.core.protocol.AgentSummary
@@ -193,8 +201,8 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
                 }
                 AgentUpdateResult(updating, alreadyUpdating = false).toProtocolJson()
             }
-            "bridge/browse" -> jsonObj("path" to (params["path"].string ?: DemoScript.HOME), "parent" to DemoScript.HOME.takeIf { params["path"].string != null },
-                "isGit" to true, "dirs" to listOf("workspace", "Documents"), "files" to listOf("notes.md"))
+            "bridge/browse" -> BrowseResult(params["path"].string ?: DemoScript.HOME, DemoScript.HOME.takeIf { params["path"].string != null },
+                isGit = true, dirs = listOf("workspace", "Documents"), files = listOf("notes.md")).toProtocolJson()
             "bridge/readFile" -> readFile(params)
             "bridge/readFileChunk" -> readFileChunk(params)
             "bridge/upload" -> upload(params)
@@ -261,11 +269,11 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         val abs = DemoFiles.absolute(path)
         if (params["mode"].string == "base64") {
             if (DemoFiles.tooLargeForDownload(path) || entry.bytes.size > (params["maxBytes"].int ?: Int.MAX_VALUE)) throw BridgeError(FileLimits.FILE_TOO_LARGE, "file too large (limit 32 MB)")
-            return jsonObj("path" to abs, "size" to entry.bytes.size, "mimeType" to entry.mime, "binary" to entry.binary, "data" to java.util.Base64.getEncoder().encodeToString(entry.bytes))
+            return FileData(abs, entry.bytes.size.toLong(), entry.mime, entry.binary, java.util.Base64.getEncoder().encodeToString(entry.bytes)).toProtocolJson()
         }
         val n = minOf(entry.bytes.size, 512 * 1024)
-        return jsonObj("path" to abs, "size" to entry.bytes.size, "truncated" to (DemoFiles.tooLargeForDownload(path) || entry.bytes.size > n), "binary" to entry.binary,
-            "text" to (if (entry.binary) null else String(entry.bytes, 0, n, Charsets.UTF_8)))
+        return FileText(abs, entry.bytes.size.toLong(), DemoFiles.tooLargeForDownload(path) || entry.bytes.size > n, entry.binary,
+            if (entry.binary) null else String(entry.bytes, 0, n, Charsets.UTF_8)).toProtocolJson()
     }
 
     private fun readFileChunk(params: JsonElement): JsonElement {
@@ -277,16 +285,16 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         if (offset < 0 || offset > entry.bytes.size) throw BridgeError(-32602, "offset out of range")
         val end = minOf(entry.bytes.size, offset + length)
         val slice = entry.bytes.copyOfRange(offset, end)
-        return jsonObj(
-            "path" to abs,
-            "size" to entry.bytes.size,
-            "offset" to offset,
-            "bytes" to slice.size,
-            "eof" to (end >= entry.bytes.size || slice.isEmpty()),
-            "mimeType" to entry.mime,
-            "binary" to (offset == 0 && entry.binary),
-            "data" to java.util.Base64.getEncoder().encodeToString(slice),
-        )
+        return FileChunk(
+            path = abs,
+            size = entry.bytes.size.toLong(),
+            offset = offset.toLong(),
+            bytes = slice.size.toLong(),
+            eof = end >= entry.bytes.size || slice.isEmpty(),
+            mimeType = entry.mime,
+            binary = offset == 0 && entry.binary,
+            data = java.util.Base64.getEncoder().encodeToString(slice),
+        ).toProtocolJson()
     }
 
     /** The phone's file lands under the host's uploads folder, and can be read back from there. */
@@ -297,7 +305,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         val path = DemoScript.HOME + "/.leash/uploads/" + (params["sessionId"].string ?: "misc") + "/" + name
         val mime = DemoFiles.mimeFor(name)
         DemoFiles.store(path, bytes, mime)
-        return jsonObj("path" to path, "uri" to "file://" + path, "name" to name, "size" to bytes.size, "mimeType" to mime)
+        return UploadResult(path, "file://" + path, name, bytes.size.toLong(), mime).toProtocolJson()
     }
 
     /** "!" shell mode: the command and its output go into the transcript the way Claude Code writes them. */
@@ -305,7 +313,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         val cmd = (params["command"].string ?: "").trim()
         if (cmd.isEmpty()) throw BridgeError(-32602, "command required")
         if (s.running) throw BridgeError(-32022, "the agent is working; run shell commands between turns")
-        emit(jsonObj("op" to "shell", "sessionId" to s.id, "running" to true))
+        emit(push("shell", ShellPush(s.agent, s.id, running = true).toProtocolJson()))
         delay(700)
         val (out, err, code) = when {
             cmd == "pwd" -> Triple(DemoScript.PROJECT + "\n", "", 0)
@@ -317,8 +325,8 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         fun esc(t: String) = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         record(s, DemoScript.user("<bash-input>" + esc(cmd) + "</bash-input>", "sh-in-" + s.seq))
         record(s, DemoScript.user("<bash-stdout>" + esc(out) + "</bash-stdout><bash-stderr>" + esc(err) + "</bash-stderr>" + (if (code != 0) "<bash-exit-code>$code</bash-exit-code>" else ""), "sh-out-" + s.seq))
-        emit(jsonObj("op" to "shell", "sessionId" to s.id, "running" to false))
-        return jsonObj("exitCode" to code, "stdout" to out, "stderr" to err)
+        emit(push("shell", ShellPush(s.agent, s.id, running = false).toProtocolJson()))
+        return ShellResult(code.toLong(), timedOut = false, truncated = false, prompted = false).toProtocolJson()
     }
 
     /** /btw: a side answer; "long" in the question makes it taller than the card, "fail" refuses. */
@@ -328,7 +336,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         if ("fail" in q) throw BridgeError(-32000, "The demo can't answer that")
         val text = if ("long" in q) (1..14).joinToString("\n\n") { "**Point $it.** The parser reads its input once, tokenises it and hands the tokens to the next stage, which is why blank input has to be rejected before it starts." }
         else "It is a **scripted** side answer from the demo bridge, with `inline code` and a list:\n\n- one\n- two"
-        return jsonObj("text" to text, "durationMs" to 800, "model" to "demo")
+        return BtwAnswer(text, 800, "demo").toProtocolJson()
     }
 
     // MARK: turns

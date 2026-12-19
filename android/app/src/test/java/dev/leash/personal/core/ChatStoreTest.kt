@@ -1,5 +1,6 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.NoticeKind
 import dev.leash.personal.core.protocol.QueuedPrompt
 import kotlinx.serialization.json.JsonElement
 import org.junit.Assert.assertEquals
@@ -260,11 +261,15 @@ class ChatStoreTest {
     @Test fun theTruncationMarkerIsFlaggedSoTheUiCanWordIt() {
         val s = ChatStore("s1")
         s.reset(listOf(
-            jsonObj("seq" to 7, "update" to jsonObj("sessionUpdate" to "notice", "severity" to "info", "title" to "Earlier history not shown",
-                "description" to "Open the conversation on the computer to see all of it.", "_meta" to jsonObj("leash" to jsonObj("synthetic" to true, "historyTruncated" to true)))),
-            jsonObj("seq" to 8, "update" to jsonObj("sessionUpdate" to "notice", "severity" to "info", "title" to "Other")),
+            jsonObj("seq" to 7, "update" to jsonObj("sessionUpdate" to "notice", "notice" to "historyTruncated", "severity" to "info",
+                "_meta" to jsonObj("leash" to jsonObj("synthetic" to true, "historyTruncated" to true)))),
+            jsonObj("seq" to 8, "update" to jsonObj("sessionUpdate" to "notice", "notice" to "subagentFailed", "severity" to "error", "description" to "gave up")),
+            jsonObj("seq" to 9, "update" to jsonObj("sessionUpdate" to "notice", "notice" to "someNewKind", "severity" to "info")),
         ))
-        assertEquals(listOf(true, false), s.entries.map { (it as ChatEntry.Notice).item.historyTruncated })
+        val items = s.entries.map { (it as ChatEntry.Notice).item }
+        assertEquals(listOf(NoticeKind.HistoryTruncated, NoticeKind.SubagentFailed, null), items.map { it.kind })
+        assertEquals(listOf(null, "gave up", null), items.map { it.detail })
+        assertEquals(listOf("info", "error", "info"), items.map { it.severity })
     }
 
     @Test fun planPlanUpdateAndRemoval() {
@@ -293,7 +298,7 @@ class ChatStoreTest {
                     "options" to listOf(jsonObj("value" to "a", "name" to "A"), jsonObj("value" to "b", "name" to "B"))),
                 jsonObj("id" to "mode", "name" to "Mode", "category" to "mode", "type" to "select", "currentValue" to "default",
                     "options" to listOf(jsonObj("group" to "Safe", "options" to listOf(jsonObj("value" to "default", "name" to "Default"))))))),
-            jsonObj("sessionUpdate" to "notice", "severity" to "error", "title" to "Prompt failed", "description" to "boom"),
+            jsonObj("sessionUpdate" to "notice", "notice" to "promptFailed", "severity" to "error", "description" to "boom"),
         )
         assertEquals("Chat: hello", s.title)
         assertEquals("plan", s.currentMode)
@@ -302,7 +307,7 @@ class ChatStoreTest {
         assertEquals("pr-number", s.commands[0].hint)
         assertEquals("B", s.modelOption!!.currentName)
         assertEquals("Safe", s.modeOption!!.choices.single().group)
-        assertEquals("Prompt failed", (s.entries.last() as ChatEntry.Notice).item.title)
+        assertEquals(NoticeKind.PromptFailed to "boom", (s.entries.last() as ChatEntry.Notice).item.let { it.kind to it.detail })
         s.setLocalConfigValue("model", j("a"))
         assertEquals("A", s.modelOption!!.currentName)
     }
@@ -486,32 +491,5 @@ class ChatStoreTest {
         assertNull(s.userTurnIndex(users[1]))
         assertNull(s.userTurnIndex(users[2]))
         assertEquals(1, s.userTurnIndex(users[3]))
-
-        val preview = UndoPreview.parse(jsonObj(
-            "supported" to true,
-            "mode" to "rewind",
-            "promptText" to "turn one",
-            "turnIndex" to 1,
-            "turnsRemoved" to 1,
-            "canRevertFiles" to true,
-            "changedFileCount" to 2,
-            "changedFiles" to listOf("a.kt", "b.kt"),
-            "headChanged" to false,
-        ))
-        assertTrue(preview.supported)
-        assertEquals("rewind", preview.mode)
-        assertEquals(listOf("a.kt", "b.kt"), preview.changedFiles)
-
-        val result = UndoResult.parse(jsonObj(
-            "mode" to "fork",
-            "sessionId" to "s1",
-            "newSessionId" to "s2",
-            "promptText" to "turn one",
-            "filesReverted" to true,
-            "revertedFileCount" to 2,
-        ))
-        assertEquals("s2", result.newSessionId)
-        assertTrue(result.filesReverted)
-        assertEquals(2, result.revertedFileCount)
     }
 }

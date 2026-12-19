@@ -107,8 +107,9 @@ extension AppModel {
         s.shellRunning = true
         Task {
             do {
-                let r = try await link.call("bridge/shell", ["sessionId": .string(s.sessionId), "command": .string(cmd), "agent": .string(s.agent)], timeout: 160)
-                if let code = r["exitCode"]?.int, code != 0 { Haptics.warning() }
+                let r = try await link.call("bridge/shell", JSON(encoding: ShellParams(sessionId: s.sessionId, command: cmd, agent: s.agent)), timeout: 160)
+                    .decoded(as: ShellResult.self, what: "bridge/shell result")
+                if r.exitCode != 0 { Haptics.warning() }
             } catch let e as BridgeError where e.code == -1 {
                 // connection dropped; the command still finishes on the host and shows up after the resync
             } catch {
@@ -130,8 +131,9 @@ extension AppModel {
         s.sideQuestions.append(item)
         Task {
             do {
-                let r = try await link.call("bridge/btw", ["sessionId": .string(s.sessionId), "question": .string(q), "agent": .string(s.agent)], timeout: 190)
-                let text = (r["text"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let r = try await link.call("bridge/btw", JSON(encoding: BtwParams(sessionId: s.sessionId, question: q, agent: s.agent)), timeout: 190)
+                    .decoded(as: BtwAnswer.self, what: "bridge/btw result")
+                let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 withAnimation(Motion.layout) {
                     s.resolveSideQuestion(item.id, answer: text.isEmpty ? nil : text, error: text.isEmpty ? String(localized: "No answer came back.") : nil)
                 }
@@ -379,16 +381,14 @@ extension AppModel {
 
     // MARK: files
     func browse(_ path: String?, agent: String = "agy") async throws -> BrowseResult {
-        var params: [String: JSON] = ["agent": .string(agent)]
-        if let path { params["path"] = .string(path) }
-        let r = try await link.call("bridge/browse", .object(params))
-        return BrowseResult(path: r["path"]?.string ?? "", parent: r["parent"]?.string, isGit: r["isGit"]?.bool ?? false,
-                            dirs: (r["dirs"]?.array ?? []).compactMap { $0.string }, files: (r["files"]?.array ?? []).compactMap { $0.string })
+        try await link.call("bridge/browse", JSON(encoding: BrowseParams(path: path, agent: agent)))
+            .decoded(as: BrowseResult.self, what: "bridge/browse result")
     }
 
     func readFile(_ path: String, agent: String = "agy") async throws -> (text: String?, truncated: Bool, binary: Bool) {
-        let r = try await link.call("bridge/readFile", ["path": .string(path), "agent": .string(agent)], timeout: 60)
-        return (r["text"]?.string, r["truncated"]?.bool ?? false, r["binary"]?.bool ?? false)
+        let params = ReadFileParams(path: path, sessionId: nil, maxBytes: nil, mode: nil, agent: agent)
+        let r = try await link.call("bridge/readFile", JSON(encoding: params), timeout: 60).decoded(as: FileText.self, what: "bridge/readFile result")
+        return (r.text, r.truncated, r.binary)
     }
 
     func restartAgent(_ id: String = "agy") {

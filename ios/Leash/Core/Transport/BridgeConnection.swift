@@ -271,10 +271,8 @@ final class BridgeConnection: NSObject {
 
     private func sendPresence() {
         guard state == .connected else { return }
-        var m: [String: JSON] = ["op": "presence", "visible": .bool(visible)]
-        if let desk { m["desk"] = .bool(desk) }
-        if let deskWhy { m["why"] = .string(deskWhy) }
-        try? sendRaw(.object(m))
+        guard let frame = try? JSON(encoding: PresenceFrame(visible: visible, desk: desk, why: deskWhy)) else { return }
+        try? sendRaw(frame.with("op", "presence"))
     }
 
     private func sendRaw(_ obj: JSON) throws {

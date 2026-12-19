@@ -47,6 +47,15 @@ struct AgentInstall: Codable, Hashable, Sendable {
     }
 }
 
+/// The `bridge/agentLog` result: the agent's last stderr lines, oldest first.
+struct AgentLogResult: Codable, Hashable, Sendable {
+    let lines: [String]
+
+    init(lines: [String]) {
+        self.lines = lines
+    }
+}
+
 /// `bridge/restartAgent` and `bridge/updateAgent` params: the agent (the bridge's default one when absent).
 struct AgentParams: Codable, Hashable, Sendable {
     let agent: String?
@@ -864,6 +873,97 @@ struct BridgeInfo: Codable, Hashable, Sendable {
     }
 }
 
+/// What a notice in a conversation's log is about. The apps word it.
+enum NoticeKind: String, Codable, Hashable, Sendable {
+    /// The start of the conversation is left out of what the app got (open it on the computer to see all of it).
+    case historyTruncated
+    /// The agent failed the prompt (`description`: its error).
+    case promptFailed
+    /// A subagent failed (`description`: what it said).
+    case subagentFailed
+}
+
+/// How a notice is shown.
+enum NoticeSeverity: String, Codable, Hashable, Sendable {
+    case info
+    case warning
+    case error
+}
+
+/// A notice the bridge puts in a conversation's log: an update `{sessionUpdate: "notice", ...these, _meta}` among the
+/// agent's ACP updates (`_meta.leash` as on the bridge's other synthetic updates).
+struct BridgeNotice: Codable, Hashable, Sendable {
+    let notice: NoticeKind
+    let severity: NoticeSeverity
+    /// The agent's own words about it (an error message), when there are any; not for every kind.
+    let description: String?
+
+    init(notice: NoticeKind, severity: NoticeSeverity, description: String?) {
+        self.notice = notice
+        self.severity = severity
+        self.description = description
+    }
+}
+
+/// `bridge/browse` params: a folder under the home folder (the home folder itself when absent).
+struct BrowseParams: Codable, Hashable, Sendable {
+    let path: String?
+    let agent: String?
+
+    init(path: String?, agent: String?) {
+        self.path = path
+        self.agent = agent
+    }
+}
+
+/// The `bridge/browse` result: the folder's visible subfolders and (at most 500) files, sorted.
+struct BrowseResult: Codable, Hashable, Sendable {
+    /// The folder, absolute.
+    let path: String
+    /// Its parent; absent at the home folder.
+    let parent: String?
+    /// It holds a `.git`.
+    let isGit: Bool
+    let dirs: [String]
+    let files: [String]
+
+    init(path: String, parent: String?, isGit: Bool, dirs: [String], files: [String]) {
+        self.path = path
+        self.parent = parent
+        self.isGit = isGit
+        self.dirs = dirs
+        self.files = files
+    }
+}
+
+/// The `bridge/btw` result.
+struct BtwAnswer: Codable, Hashable, Sendable {
+    /// The answer (empty when the agent gave none).
+    let text: String
+    let durationMs: Double
+    /// The model that answered, when known.
+    let model: String?
+
+    init(text: String, durationMs: Double, model: String?) {
+        self.text = text
+        self.durationMs = durationMs
+        self.model = model
+    }
+}
+
+/// `bridge/btw` params: a side question about the conversation, answered from its context without adding to it.
+struct BtwParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let question: String
+    let agent: String?
+
+    init(sessionId: String, question: String, agent: String?) {
+        self.sessionId = sessionId
+        self.question = question
+        self.agent = agent
+    }
+}
+
 /// `session/cancel` params: Stop. The queue stays for the user to send, edit or drop. The result is an `OkResult`.
 struct CancelParams: Codable, Hashable, Sendable {
     let sessionId: String
@@ -926,6 +1026,103 @@ struct ErrorPush: Codable, Hashable, Sendable {
     }
 }
 
+/// The `bridge/readFileChunk` result: one piece of a file of any size; the app asks on from `offset + bytes` until `eof`.
+struct FileChunk: Codable, Hashable, Sendable {
+    let path: String
+    /// The whole file's size in bytes.
+    let size: Int
+    let offset: Int
+    /// How many bytes `data` holds.
+    let bytes: Int
+    /// This piece ends the file.
+    let eof: Bool
+    let mimeType: String
+    /// The first piece has a NUL byte near the start (always false past the first piece).
+    let binary: Bool
+    /// The piece, base64.
+    let data: String
+
+    init(path: String, size: Int, offset: Int, bytes: Int, eof: Bool, mimeType: String, binary: Bool, data: String) {
+        self.path = path
+        self.size = size
+        self.offset = offset
+        self.bytes = bytes
+        self.eof = eof
+        self.mimeType = mimeType
+        self.binary = binary
+        self.data = data
+    }
+}
+
+/// The `bridge/readFile` result in base64 mode: the whole file.
+struct FileData: Codable, Hashable, Sendable {
+    let path: String
+    let size: Int
+    /// From its extension (`application/octet-stream` when unknown).
+    let mimeType: String
+    let binary: Bool
+    /// The file, base64.
+    let data: String
+
+    init(path: String, size: Int, mimeType: String, binary: Bool, data: String) {
+        self.path = path
+        self.size = size
+        self.mimeType = mimeType
+        self.binary = binary
+        self.data = data
+    }
+}
+
+/// The `bridge/readFile` result in text mode.
+struct FileText: Codable, Hashable, Sendable {
+    /// The file, absolute.
+    let path: String
+    /// Its whole size in bytes.
+    let size: Int
+    /// Only its start is in `text`.
+    let truncated: Bool
+    /// It has a NUL byte near the start: no `text`.
+    let binary: Bool
+    let text: String?
+
+    init(path: String, size: Int, truncated: Bool, binary: Bool, text: String?) {
+        self.path = path
+        self.size = size
+        self.truncated = truncated
+        self.binary = binary
+        self.text = text
+    }
+}
+
+/// `bridge/fork` params: branch the conversation off into a new one, whole or (`seq` / `messageId` of an agent
+/// reply) up to that reply.
+struct ForkParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let seq: Int?
+    let messageId: String?
+    let agent: String?
+
+    init(sessionId: String, seq: Int?, messageId: String?, agent: String?) {
+        self.sessionId = sessionId
+        self.seq = seq
+        self.messageId = messageId
+        self.agent = agent
+    }
+}
+
+/// The `bridge/fork` result: the new conversation.
+struct ForkResult: Codable, Hashable, Sendable {
+    let sessionId: String
+    let parentSessionId: String
+    let cwd: String
+
+    init(sessionId: String, parentSessionId: String, cwd: String) {
+        self.sessionId = sessionId
+        self.parentSessionId = parentSessionId
+        self.cwd = cwd
+    }
+}
+
 /// `bridge/history` params: the page before `before` (the last `oldestCursor`), at most `maxBytes` of it.
 struct HistoryParams: Codable, Hashable, Sendable {
     let sessionId: String
@@ -959,6 +1156,40 @@ struct HistoryResult: Codable, Hashable, Sendable {
     }
 }
 
+/// The `bridge/media` result: at most 128 K characters of the picture's base64 from `offset`; the app asks on until it
+/// has `total` characters.
+struct MediaChunk: Codable, Hashable, Sendable {
+    let ref: String
+    let mimeType: String
+    let offset: Int
+    let total: Int
+    let data: String
+
+    init(ref: String, mimeType: String, offset: Int, total: Int, data: String) {
+        self.ref = ref
+        self.mimeType = mimeType
+        self.offset = offset
+        self.total = total
+        self.data = data
+    }
+}
+
+/// `bridge/media` params: a slice of a picture's base64 from character `offset` (0 when absent). `ref` is the one the
+/// conversation's image content carries in place of its data.
+struct MediaParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let ref: String
+    let offset: Int?
+    let agent: String?
+
+    init(sessionId: String, ref: String, offset: Int?, agent: String?) {
+        self.sessionId = sessionId
+        self.ref = ref
+        self.offset = offset
+        self.agent = agent
+    }
+}
+
 /// `bridge/noticed` params: this device alerted the user itself, so Bark need not push it too. Either a request
 /// (`key`, which names its agent) or a conversation's finished turn (`sessionId` with `turnEnd`, and its `agent`).
 struct NoticedParams: Codable, Hashable, Sendable {
@@ -972,6 +1203,18 @@ struct NoticedParams: Codable, Hashable, Sendable {
         self.agent = agent
         self.sessionId = sessionId
         self.turnEnd = turnEnd
+    }
+}
+
+/// The `notification` push: an agent's notification the bridge does not handle itself, passed on. Its `params` (the
+/// agent's) are loose JSON beside these.
+struct NotificationPush: Codable, Hashable, Sendable {
+    let agentId: String
+    let method: String
+
+    init(agentId: String, method: String) {
+        self.agentId = agentId
+        self.method = method
     }
 }
 
@@ -1002,6 +1245,63 @@ struct OrchestratorResult: Codable, Hashable, Sendable {
 
     init(orchestrator: Bool) {
         self.orchestrator = orchestrator
+    }
+}
+
+/// The `phone` frame from the app: it can (or no longer can) reach Swipt.
+struct PhoneRelayFrame: Codable, Hashable, Sendable {
+    let available: Bool
+
+    init(available: Bool) {
+        self.available = available
+    }
+}
+
+/// The `phone_request` push, to one app: POST `body` with `headers` to Swipt and answer with a [`PhoneResponse`] of
+/// the same `id` within `timeoutMs`.
+struct PhoneRequestPush: Codable, Hashable, Sendable {
+    let id: String
+    let body: String
+    let headers: [String: String]
+    let timeoutMs: Double
+
+    init(id: String, body: String, headers: [String: String], timeoutMs: Double) {
+        self.id = id
+        self.body = body
+        self.headers = headers
+        self.timeoutMs = timeoutMs
+    }
+}
+
+/// The `phone_response` frame from the app: Swipt's answer (`status`, `headers`, `body`, whatever the status), or
+/// `error`: why no answer came.
+struct PhoneResponse: Codable, Hashable, Sendable {
+    let id: String
+    let status: Int?
+    let headers: [String: String]?
+    let body: String?
+    let error: String?
+
+    init(id: String, status: Int?, headers: [String: String]?, body: String?, error: String?) {
+        self.id = id
+        self.status = status
+        self.headers = headers
+        self.body = body
+        self.error = error
+    }
+}
+
+/// The `presence` frame from the app: whether it is on screen, and from a Mac whether someone is at it (`why` not,
+/// for the log).
+struct PresenceFrame: Codable, Hashable, Sendable {
+    let visible: Bool
+    let desk: Bool?
+    let why: String?
+
+    init(visible: Bool, desk: Bool?, why: String?) {
+        self.visible = visible
+        self.desk = desk
+        self.why = why
     }
 }
 
@@ -1054,6 +1354,17 @@ struct QueuePush: Codable, Hashable, Sendable {
         self.agentId = agentId
         self.sessionId = sessionId
         self.items = items
+    }
+}
+
+/// `bridge/quota` params: the agent's reading, read again unless the last one is under two minutes old (`force`: always).
+struct QuotaParams: Codable, Hashable, Sendable {
+    let force: Bool?
+    let agent: String?
+
+    init(force: Bool?, agent: String?) {
+        self.force = force
+        self.agent = agent
     }
 }
 
@@ -1145,6 +1456,50 @@ struct QuotaWindowTelemetry: Codable, Hashable, Sendable {
         self.observedSamples = observedSamples
         self.customCapUsd = customCapUsd
         self.firstTurnMs = firstTurnMs
+    }
+}
+
+/// `bridge/readFileChunk` params: `length` bytes (1 MB when absent, at most 4 MB) from byte `offset` (0 when absent).
+struct ReadFileChunkParams: Codable, Hashable, Sendable {
+    let path: String
+    let sessionId: String?
+    let offset: Int?
+    let length: Int?
+    let agent: String?
+
+    init(path: String, sessionId: String?, offset: Int?, length: Int?, agent: String?) {
+        self.path = path
+        self.sessionId = sessionId
+        self.offset = offset
+        self.length = length
+        self.agent = agent
+    }
+}
+
+/// How `bridge/readFile` returns the file.
+enum ReadFileMode: String, Codable, Hashable, Sendable {
+    /// The start of it as text ([`FileText`]).
+    case text
+    /// All of it as base64 ([`FileData`]), up to 32 MB.
+    case base64
+}
+
+/// `bridge/readFile` params. A relative `path` is taken from the conversation's folder (`sessionId`). `maxBytes`: text
+/// mode reads at most this much (512 KB when absent, never past 4 MB); base64 mode refuses a larger file (-32007).
+struct ReadFileParams: Codable, Hashable, Sendable {
+    let path: String
+    let sessionId: String?
+    let maxBytes: Int?
+    /// Text when absent.
+    let mode: ReadFileMode?
+    let agent: String?
+
+    init(path: String, sessionId: String?, maxBytes: Int?, mode: ReadFileMode?, agent: String?) {
+        self.path = path
+        self.sessionId = sessionId
+        self.maxBytes = maxBytes
+        self.mode = mode
+        self.agent = agent
     }
 }
 
@@ -1377,6 +1732,52 @@ struct SessionUnlockedPush: Codable, Hashable, Sendable {
     init(agentId: String, sessionId: String) {
         self.agentId = agentId
         self.sessionId = sessionId
+    }
+}
+
+/// `bridge/shell` params: run `command` in the conversation's folder on the agent's host, between turns.
+struct ShellParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let command: String
+    let agent: String?
+
+    init(sessionId: String, command: String, agent: String?) {
+        self.sessionId = sessionId
+        self.command = command
+        self.agent = agent
+    }
+}
+
+/// The `shell` push: a shell command started or ended in a conversation.
+struct ShellPush: Codable, Hashable, Sendable {
+    let agentId: String
+    let sessionId: String
+    let running: Bool
+
+    init(agentId: String, sessionId: String, running: Bool) {
+        self.agentId = agentId
+        self.sessionId = sessionId
+        self.running = running
+    }
+}
+
+/// The `bridge/shell` result. The command and its output went into the conversation's log, and (unless a turn could not
+/// start) to the model as a turn.
+struct ShellResult: Codable, Hashable, Sendable {
+    /// Absent when the command was killed (by a signal, or when it ran too long).
+    let exitCode: Int?
+    /// It ran past the time limit and was stopped.
+    let timedOut: Bool
+    /// Its output was cut to the limit.
+    let truncated: Bool
+    /// The model got it as a turn.
+    let prompted: Bool
+
+    init(exitCode: Int?, timedOut: Bool, truncated: Bool, prompted: Bool) {
+        self.exitCode = exitCode
+        self.timedOut = timedOut
+        self.truncated = truncated
+        self.prompted = prompted
     }
 }
 
@@ -1613,6 +2014,145 @@ struct TurnPush: Codable, Hashable, Sendable {
     }
 }
 
+/// `bridge/undo` params: undo to this user message, and with `revertFiles` put the workspace's files back as they were
+/// before it.
+struct UndoParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let seq: Int?
+    let messageId: String?
+    let userIndex: Int?
+    let revertFiles: Bool
+    let agent: String?
+
+    init(sessionId: String, seq: Int?, messageId: String?, userIndex: Int?, revertFiles: Bool, agent: String?) {
+        self.sessionId = sessionId
+        self.seq = seq
+        self.messageId = messageId
+        self.userIndex = userIndex
+        self.revertFiles = revertFiles
+        self.agent = agent
+    }
+}
+
+/// How an undo goes back.
+enum UndoKind: String, Codable, Hashable, Sendable {
+    /// The conversation itself loses the message and what followed (the agent rewinds it).
+    case rewind
+    /// A new conversation branched before the message; the original stays.
+    case fork
+    /// A fresh conversation in the same folder with the same settings; the original stays.
+    case newSession
+}
+
+/// Why the workspace's files cannot be put back with it (the conversation still can).
+enum FileRevertUnavailable: String, Codable, Hashable, Sendable {
+    /// The bridge took no snapshot of the files before the message.
+    case noCheckpoint
+    /// The folder is not a Git repository.
+    case notGit
+    /// The snapshot is gone from the repository.
+    case missingTree
+    /// Comparing with the snapshot failed.
+    case diffFailed
+}
+
+/// What undoing to the message would do.
+struct UndoPlan: Codable, Hashable, Sendable {
+    let mode: UndoKind
+    /// The message's text: it goes back into the composer.
+    let promptText: String
+    /// Which user message it is (0: the first).
+    let turnIndex: Int
+    /// How many turns go, the message's own included.
+    let turnsRemoved: Int
+    /// The files can be put back (there is a snapshot to compare with).
+    let canRevertFiles: Bool
+    /// How many files changed since the snapshot, and (at most 25 of) their paths in the repository.
+    let changedFileCount: Int
+    let changedFiles: [String]
+    /// Git's HEAD moved since (commits are not undone).
+    let headChanged: Bool
+    /// Why the files cannot be put back, when they cannot.
+    let fileRevertUnavailable: FileRevertUnavailable?
+
+    init(mode: UndoKind, promptText: String, turnIndex: Int, turnsRemoved: Int, canRevertFiles: Bool, changedFileCount: Int, changedFiles: [String], headChanged: Bool, fileRevertUnavailable: FileRevertUnavailable?) {
+        self.mode = mode
+        self.promptText = promptText
+        self.turnIndex = turnIndex
+        self.turnsRemoved = turnsRemoved
+        self.canRevertFiles = canRevertFiles
+        self.changedFileCount = changedFileCount
+        self.changedFiles = changedFiles
+        self.headChanged = headChanged
+        self.fileRevertUnavailable = fileRevertUnavailable
+    }
+}
+
+/// Why a conversation cannot be undone to the message.
+enum UndoUnavailable: String, Codable, Hashable, Sendable {
+    /// A turn, a shell command or a subagent is running.
+    case busy
+    /// The bridge does not have the message in the conversation's log.
+    case messageNotFound
+    /// The agent cannot go back to it.
+    case unsupported
+}
+
+/// The `bridge/undoPreview` result: the plan, or why there is none.
+struct UndoPreview: Codable, Hashable, Sendable {
+    let plan: UndoPlan?
+    let unavailable: UndoUnavailable?
+
+    init(plan: UndoPlan?, unavailable: UndoUnavailable?) {
+        self.plan = plan
+        self.unavailable = unavailable
+    }
+}
+
+/// `bridge/undoPreview` params: what undoing to this user message would do.
+struct UndoPreviewParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let seq: Int?
+    let messageId: String?
+    let userIndex: Int?
+    let agent: String?
+
+    init(sessionId: String, seq: Int?, messageId: String?, userIndex: Int?, agent: String?) {
+        self.sessionId = sessionId
+        self.seq = seq
+        self.messageId = messageId
+        self.userIndex = userIndex
+        self.agent = agent
+    }
+}
+
+/// The `bridge/undo` result.
+struct UndoResult: Codable, Hashable, Sendable {
+    let mode: UndoKind
+    /// The conversation undone in.
+    let sessionId: String
+    /// `fork`, `newSession`: the conversation to go on in.
+    let newSessionId: String?
+    /// `rewind`: the log's identity and last seq after it (the app attaches again).
+    let epoch: String?
+    let lastSeq: Int?
+    /// The message's text, for the composer.
+    let promptText: String
+    let filesReverted: Bool
+    let revertedFileCount: Int
+
+    init(mode: UndoKind, sessionId: String, newSessionId: String?, epoch: String?, lastSeq: Int?, promptText: String, filesReverted: Bool, revertedFileCount: Int) {
+        self.mode = mode
+        self.sessionId = sessionId
+        self.newSessionId = newSessionId
+        self.epoch = epoch
+        self.lastSeq = lastSeq
+        self.promptText = promptText
+        self.filesReverted = filesReverted
+        self.revertedFileCount = revertedFileCount
+    }
+}
+
 /// `bridge/unqueue` params: take a queued message back (-32024 when it went out already).
 struct UnqueueParams: Codable, Hashable, Sendable {
     let sessionId: String
@@ -1650,6 +2190,42 @@ struct UpdatePush: Codable, Hashable, Sendable {
         self.sessionId = sessionId
         self.epoch = epoch
         self.seq = seq
+    }
+}
+
+/// `bridge/upload` params: a file attached on the phone (at most 25 MB, base64 in `data`), stored on the agent's host
+/// under `~/.leash/uploads/<sessionId>/` for the prompt to link.
+struct UploadParams: Codable, Hashable, Sendable {
+    let sessionId: String?
+    /// Its name (`file` when absent); a taken name gets a number.
+    let name: String?
+    let data: String
+    let agent: String?
+
+    init(sessionId: String?, name: String?, data: String, agent: String?) {
+        self.sessionId = sessionId
+        self.name = name
+        self.data = data
+        self.agent = agent
+    }
+}
+
+/// The `bridge/upload` result: where the copy is, for the prompt's `resource_link`.
+struct UploadResult: Codable, Hashable, Sendable {
+    let path: String
+    /// `path` as a `file:` URI.
+    let uri: String
+    /// The name it was stored under.
+    let name: String
+    let size: Int
+    let mimeType: String
+
+    init(path: String, uri: String, name: String, size: Int, mimeType: String) {
+        self.path = path
+        self.uri = uri
+        self.name = name
+        self.size = size
+        self.mimeType = mimeType
     }
 }
 
@@ -1757,6 +2333,11 @@ struct UsageBudgetResult: Codable, Hashable, Sendable {
         self.mode = mode
         self.usd = usd
     }
+}
+
+/// The `usage_changed` push: new usage was recorded (or a budget changed); a usage view on screen asks again.
+struct UsageChangedPush: Codable, Hashable, Sendable {
+    init() {}
 }
 
 /// Where a model's cost comes from: the agent's own figure, the bridge's price table, both, or neither.

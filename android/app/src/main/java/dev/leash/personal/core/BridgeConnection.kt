@@ -1,5 +1,9 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.PresenceFrame
+import dev.leash.personal.core.protocol.toProtocolJson
+import dev.leash.personal.core.protocol.withField
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
@@ -216,7 +220,7 @@ class BridgeConnection(
 
     private fun sendPresence() {
         if (state != LinkState.Connected) return
-        runCatching { sendRaw(jsonObj("op" to "presence", "visible" to visible)) }
+        runCatching { sendRaw(PresenceFrame(visible).toProtocolJson().withField("op", JsonPrimitive("presence"))) }
     }
 
     private fun sendRaw(obj: JsonElement) {

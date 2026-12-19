@@ -5,7 +5,7 @@ use super::Hub;
 use crate::acp::{RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
-use crate::protocol::{self, AgentFlagsPush, AutoApproveParams, CancelParams, RequestMethod, AutoApproveResult, DetachParams, NoticedParams, OkResult, OrchestratorParams, OrchestratorResult, SessionFlagsPush};
+use crate::protocol::{self, AgentFlagsPush, AgentLogResult, AutoApproveParams, CancelParams, RequestMethod, AutoApproveResult, DetachParams, NoticedParams, OkResult, OrchestratorParams, OrchestratorResult, SessionFlagsPush};
 use crate::rt;
 use serde::de::DeserializeOwned;
 
@@ -36,7 +36,7 @@ impl Hub {
                 Ok(protocol::to_value(&OkResult { ok: true }))
             }
             "bridge/media" => self.media(&params),
-            "bridge/browse" => self.browse(params.get("path")),
+            "bridge/browse" => self.browse(&params),
             "bridge/readFile" => self.read_file(&params),
             "bridge/readFileChunk" => self.read_file_chunk(&params),
             "bridge/upload" => self.upload(&params),
@@ -48,7 +48,7 @@ impl Hub {
             "bridge/undoPreview" => self.undo_preview(&params),
             "bridge/undo" => self.undo(client, &params),
             "bridge/fork" => self.fork_session(client, &params),
-            "bridge/agentLog" => Ok(obj! { "lines" => self.stderr_tail() }),
+            "bridge/agentLog" => Ok(protocol::to_value(&AgentLogResult { lines: self.stderr_tail() })),
             "bridge/noticed" => {
                 // a phone alerted about this itself (its own notification or a Live Activity alert): Bark need not push it too
                 let p: NoticedParams = params_of(&params)?;
@@ -65,10 +65,11 @@ impl Hub {
                 Ok(protocol::to_value(&OkResult { ok }))
             }
             "bridge/quota" => {
-                use crate::protocol::QuotaResult;
+                use crate::protocol::{QuotaParams, QuotaResult};
+                let p: QuotaParams = params_of(&params)?;
                 let r = match self.quota() {
                     None => QuotaResult { quota: None, error: Some("quota disabled".into()) },
-                    Some(q) => match q.refresh(if params.get("force").truthy() { 0 } else { 120000 }) {
+                    Some(q) => match q.refresh(if p.force == Some(true) { 0 } else { 120000 }) {
                         Ok(quota) => QuotaResult { quota, error: None },
                         Err(e) => QuotaResult { quota: q.latest(), error: Some(e) },
                     },

@@ -1,5 +1,9 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.UndoPreview
+import dev.leash.personal.core.protocol.UndoResult
+import dev.leash.personal.core.protocol.MediaParams
+import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.core.protocol.AgentParams
 import dev.leash.personal.core.protocol.AgentUpdate
 import dev.leash.personal.core.protocol.AgentUpdateFailure
@@ -51,7 +55,7 @@ class AppModel(
     val demoAvailable: Boolean get() = demoLink != null
 
     val images = ImageDownloads(scope, { ref, sessionId, agent, offset ->
-        link.call("bridge/media", jsonObj("sessionId" to sessionId, "ref" to ref, "offset" to offset, "agent" to agent), ImageDownloads.CHUNK_TIMEOUT_MS)
+        link.call("bridge/media", MediaParams(sessionId, ref, offset.toLong(), agent).toProtocolJson(), ImageDownloads.CHUNK_TIMEOUT_MS)
     })
     private val _attachGeneration = MutableStateFlow(0)
     val attachGeneration: StateFlow<Int> = _attachGeneration

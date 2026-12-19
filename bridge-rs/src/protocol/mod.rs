@@ -1,5 +1,5 @@
-//! The bridge's own wire types: what it sends the apps (pushes, `bridge/*` results) and the params it takes from
-//! them, as Rust structs. typeshare generates the Swift (`ios/Leash/Core/Protocol/BridgeProtocol.swift`) and Kotlin
+//! The bridge's own wire types: what it sends the apps (pushes, `bridge/*` results) and the params and frames it takes
+//! from them, as Rust structs. typeshare generates the Swift (`ios/Leash/Core/Protocol/BridgeProtocol.swift`) and Kotlin
 //! (`android/.../core/protocol/BridgeProtocol.kt`) copies from the `#[typeshare]` items here, so a field is named
 //! and typed once. ACP content the agents send (`session/update`) is not here: it stays loose JSON on every side.
 //!
@@ -29,18 +29,26 @@
 
 pub mod agents;
 pub mod conversation;
+pub mod extras;
+pub mod files;
+pub mod phone;
 pub mod quota;
 pub mod sessions;
 pub mod team;
+pub mod undo;
 pub mod usage;
 #[cfg(test)]
 mod fixtures;
 
 pub use agents::*;
 pub use conversation::*;
+pub use extras::*;
+pub use files::*;
+pub use phone::*;
 pub use quota::*;
 pub use sessions::*;
 pub use team::*;
+pub use undo::*;
 pub use usage::*;
 
 use crate::json::{self, Value};

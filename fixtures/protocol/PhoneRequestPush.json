@@ -1,0 +1,8 @@
+{
+  "id": "9b2c",
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
+  "headers": {
+    "Accept": "application/json, text/event-stream"
+  },
+  "timeoutMs": 30000
+}

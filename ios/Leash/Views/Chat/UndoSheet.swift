@@ -44,11 +44,11 @@ struct UndoSheet: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 8)
-                    } else if let preview, preview.supported {
-                        modeSummary(preview)
-                        filesSection(preview)
+                    } else if let plan = preview?.plan {
+                        modeSummary(plan)
+                        filesSection(plan)
                     } else if let preview {
-                        unsupportedBanner(preview.reason)
+                        unsupportedBanner(preview.unavailable)
                     }
 
                     if let errorMessage {
@@ -60,8 +60,8 @@ struct UndoSheet: View {
                             .background(Theme.danger.opacity(0.1), in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
                     }
 
-                    if let preview, preview.supported {
-                        actionButtons(preview)
+                    if let plan = preview?.plan {
+                        actionButtons(plan)
                     }
                 }
                 .padding(20)
@@ -84,7 +84,7 @@ struct UndoSheet: View {
     }
 
     @ViewBuilder private var promptQuote: some View {
-        let excerpt = (preview?.promptText.isEmpty == false ? preview!.promptText : target.previewText)
+        let excerpt = preview?.plan.flatMap { $0.promptText.isEmpty ? nil : $0.promptText } ?? target.previewText
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if !excerpt.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
@@ -102,22 +102,22 @@ struct UndoSheet: View {
         }
     }
 
-    @ViewBuilder private func modeSummary(_ p: UndoPreview) -> some View {
-        let icon = p.mode == "rewind" ? "arrow.uturn.backward.circle.fill" : "arrow.triangle.branch"
+    @ViewBuilder private func modeSummary(_ p: UndoPlan) -> some View {
+        let icon = p.mode == .rewind ? "arrow.uturn.backward.circle.fill" : "arrow.triangle.branch"
         let title: String = {
             switch p.mode {
-            case "rewind": return String(localized: "Rewind conversation in place")
-            case "new_session": return String(localized: "Start a fresh conversation")
-            default: return String(localized: "Branch into a new conversation")
+            case .rewind: return String(localized: "Rewind conversation in place")
+            case .newSession: return String(localized: "Start a fresh conversation")
+            case .fork: return String(localized: "Branch into a new conversation")
             }
         }()
         let detail: String = {
             switch p.mode {
-            case "rewind":
+            case .rewind:
                 return String(localized: "Removes this message and \(max(0, p.turnsRemoved - 1)) following turn(s) from the conversation, and places the prompt back in your composer.")
-            case "new_session":
+            case .newSession:
                 return String(localized: "Starts a fresh session with the same workspace and settings, keeping the original conversation intact, and places the prompt in your composer.")
-            default:
+            case .fork:
                 return String(localized: "Creates a new branched conversation before this message, keeping the original conversation intact, and places the prompt back in your composer.")
             }
         }()
@@ -136,7 +136,7 @@ struct UndoSheet: View {
         .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
     }
 
-    @ViewBuilder private func filesSection(_ p: UndoPreview) -> some View {
+    @ViewBuilder private func filesSection(_ p: UndoPlan) -> some View {
         if p.canRevertFiles && p.changedFileCount > 0 {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
@@ -176,9 +176,9 @@ struct UndoSheet: View {
                 .foregroundStyle(Theme.textSecondary)
         } else {
             let reasonText: String = {
-                switch p.fileRevertUnavailableReason {
-                case "not_git": return String(localized: "Workspace is not a Git repository — only conversation history can be undone.")
-                case "missing_tree": return String(localized: "File snapshot is no longer available — only conversation history can be undone.")
+                switch p.fileRevertUnavailable {
+                case .notGit: return String(localized: "Workspace is not a Git repository — only conversation history can be undone.")
+                case .missingTree: return String(localized: "File snapshot is no longer available — only conversation history can be undone.")
                 default: return String(localized: "No file snapshot recorded for this turn — only conversation history can be undone.")
                 }
             }()
@@ -188,11 +188,11 @@ struct UndoSheet: View {
         }
     }
 
-    @ViewBuilder private func unsupportedBanner(_ reason: String?) -> some View {
+    @ViewBuilder private func unsupportedBanner(_ reason: UndoUnavailable?) -> some View {
         let text: String = {
             switch reason {
-            case "busy": return String(localized: "Wait for the current turn to finish before undoing.")
-            case "message_not_found": return String(localized: "Could not locate this message in the bridge's session history.")
+            case .busy: return String(localized: "Wait for the current turn to finish before undoing.")
+            case .messageNotFound: return String(localized: "Could not locate this message in the bridge's session history.")
             default: return String(localized: "This agent does not support undoing to this message.")
             }
         }()
@@ -201,7 +201,7 @@ struct UndoSheet: View {
             .foregroundStyle(Theme.textSecondary)
     }
 
-    @ViewBuilder private func actionButtons(_ p: UndoPreview) -> some View {
+    @ViewBuilder private func actionButtons(_ p: UndoPlan) -> some View {
         VStack(spacing: 10) {
             if p.canRevertFiles && p.changedFileCount > 0 {
                 Button(role: .destructive) {

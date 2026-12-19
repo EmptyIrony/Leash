@@ -1,5 +1,15 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.UploadParams
+import dev.leash.personal.core.protocol.UploadResult
+import dev.leash.personal.core.protocol.ReadFileParams
+import dev.leash.personal.core.protocol.ReadFileMode
+import dev.leash.personal.core.protocol.FileData
+import dev.leash.personal.core.protocol.FileText
+import dev.leash.personal.core.protocol.ReadFileChunkParams
+import dev.leash.personal.core.protocol.FileChunk
+import dev.leash.personal.core.protocol.decodeResult
+import dev.leash.personal.core.protocol.toProtocolJson
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -83,27 +93,19 @@ suspend fun AppModel.upload(f: PendingFile, st: ChatStore): JsonElement {
         throw BridgeError(FileLimits.FILE_TOO_LARGE, f.name + " is larger than " + FileLimits.MAX_UPLOAD_TEXT, issue = Issue.FileTooLarge, detail = f.name)
     }
     val data = withContext(Dispatchers.Default) { java.util.Base64.getEncoder().encodeToString(f.data) }
-    val r = link.call("bridge/upload", jsonObj("sessionId" to st.sessionId, "name" to f.name, "data" to data, "agent" to st.agent), 300_000)
-    val uri = r["uri"].string ?: throw BridgeError(-3, "Upload failed", issue = Issue.UploadFailed)
-    val block = linkedMapOf<String, Any?>("type" to "resource_link", "uri" to uri, "name" to (r["name"].string ?: f.name), "size" to f.size)
-    r["mimeType"].string?.let { block["mimeType"] = it }
-    return j(block)
+    val r = decodeResult<UploadResult>(link.call("bridge/upload", UploadParams(st.sessionId, f.name, data, st.agent).toProtocolJson(), 300_000), "bridge/upload result")
+    return j(linkedMapOf<String, Any?>("type" to "resource_link", "uri" to r.uri, "name" to r.name, "size" to f.size, "mimeType" to r.mimeType))
 }
 
 /** The whole file (bridge/readFile in base64 mode); a relative path is taken from the conversation's folder. */
 suspend fun AppModel.fetchFile(path: String, agent: String, sessionId: String?, maxBytes: Int = FileLimits.MAX_DOWNLOAD_BYTES): FetchedFile {
-    val p = linkedMapOf<String, Any?>("path" to path, "agent" to agent, "mode" to "base64", "maxBytes" to maxBytes)
-    if (sessionId != null) p["sessionId"] = sessionId
-    val r = link.call("bridge/readFile", j(p), 180_000)
-    val b64 = r["data"].string ?: throw BridgeError(-3, "The bridge sent no file data", issue = Issue.NoFileData)
-    val data = withContext(Dispatchers.Default) { java.util.Base64.getMimeDecoder().decode(b64) }
-    return FetchedFile(r["path"].string ?: path, data, r["mimeType"].string, r["binary"].bool ?: true)
+    val p = ReadFileParams(path, sessionId, maxBytes.toLong(), ReadFileMode.Base64, agent)
+    val r = decodeResult<FileData>(link.call("bridge/readFile", p.toProtocolJson(), 180_000), "bridge/readFile result")
+    val data = withContext(Dispatchers.Default) { java.util.Base64.getMimeDecoder().decode(r.data) }
+    return FetchedFile(r.path, data, r.mimeType, r.binary)
 }
 
-/**
- * Streams any file from the agent's host straight to a file on disk using `bridge/readFileChunk`.
- * Falls back to one-shot [fetchFile] when connected to an older bridge that returns -32601.
- */
+/** Streams any file from the agent's host straight to a file on disk using `bridge/readFileChunk`. */
 suspend fun AppModel.downloadFile(
     path: String,
     agent: String,
@@ -122,32 +124,14 @@ suspend fun AppModel.downloadFile(
     try {
         while (true) {
             currentCoroutineContext().ensureActive()
-            val p = linkedMapOf<String, Any?>(
-                "path" to path,
-                "agent" to agent,
-                "offset" to offset,
-                "length" to chunkBytes,
-            )
-            if (sessionId != null) p["sessionId"] = sessionId
-            val r = try {
-                link.call("bridge/readFileChunk", j(p), 120_000)
-            } catch (e: BridgeError) {
-                if (offset == 0L && e.code == -32601) {
-                    val f = fetchFile(path, agent, sessionId)
-                    val dest = withContext(Dispatchers.IO) { createTarget(f.name).also { it.writeBytes(f.data) } }
-                    val sz = f.data.size.toLong()
-                    onProgress(FileDownloadProgress(sz, sz))
-                    return DownloadedFile(f.path, dest, sz, f.mimeType, f.binary)
-                }
-                throw e
-            }
-            val b64 = r["data"].string ?: throw BridgeError(-3, "The bridge sent no file data", issue = Issue.NoFileData)
-            val chunk = withContext(Dispatchers.Default) { java.util.Base64.getMimeDecoder().decode(b64) }
+            val p = ReadFileChunkParams(path, sessionId, offset, chunkBytes.toLong(), agent)
+            val r = decodeResult<FileChunk>(link.call("bridge/readFileChunk", p.toProtocolJson(), 120_000), "bridge/readFileChunk result")
+            val chunk = withContext(Dispatchers.Default) { java.util.Base64.getMimeDecoder().decode(r.data) }
             if (offset == 0L) {
-                resolvedPath = r["path"].string ?: path
-                totalSize = r["size"].long ?: chunk.size.toLong()
-                mimeType = r["mimeType"].string
-                binary = r["binary"].bool ?: true
+                resolvedPath = r.path
+                totalSize = r.size
+                mimeType = r.mimeType
+                binary = r.binary
                 val fileName = lastPathComponent(resolvedPath).ifEmpty { "file" }
                 val dest = withContext(Dispatchers.IO) { createTarget(fileName) }
                 target = dest
@@ -160,8 +144,7 @@ suspend fun AppModel.downloadFile(
             }
             val reportedTotal = maxOf(totalSize, offset)
             onProgress(FileDownloadProgress(offset, reportedTotal))
-            val eof = r["eof"].bool ?: (offset >= totalSize || chunk.isEmpty())
-            if (eof || chunk.isEmpty() || offset >= totalSize) break
+            if (r.eof || chunk.isEmpty() || offset >= totalSize) break
         }
         withContext(Dispatchers.IO) { out?.flush(); out?.close() }
         out = null
@@ -177,8 +160,6 @@ suspend fun AppModel.downloadFile(
 
 /** The start of a text file (the bridge's first 512 KB). */
 suspend fun AppModel.readTextPreview(path: String, agent: String, sessionId: String?): TextPreview {
-    val p = linkedMapOf<String, Any?>("path" to path, "agent" to agent)
-    if (sessionId != null) p["sessionId"] = sessionId
-    val r = link.call("bridge/readFile", j(p), 60_000)
-    return TextPreview(r["text"].string, r["truncated"].bool ?: false, r["binary"].bool ?: false)
+    val r = decodeResult<FileText>(link.call("bridge/readFile", ReadFileParams(path = path, sessionId = sessionId, agent = agent).toProtocolJson(), 60_000), "bridge/readFile result")
+    return TextPreview(r.text, r.truncated, r.binary)
 }

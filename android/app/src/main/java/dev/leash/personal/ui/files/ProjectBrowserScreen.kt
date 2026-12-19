@@ -17,7 +17,7 @@ import dev.leash.personal.core.toProblem
 import dev.leash.personal.text.problemText
 import dev.leash.personal.text.res
 import dev.leash.personal.core.AppModel
-import dev.leash.personal.core.BrowseResult
+import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.components.LazyScreen
 import dev.leash.personal.ui.design.LeashIcons

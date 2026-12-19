@@ -1,5 +1,7 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.MediaChunk
+import dev.leash.personal.core.protocol.toProtocolJson
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,8 +25,9 @@ class ImageDownloadsTest {
     private inner class Bridge {
         inner class Asked(val ref: String, val sessionId: String, val agent: String, val offset: Int) {
             val answer = CompletableDeferred<JsonElement>()
-            fun slice(n: Int = 8) = answer.complete(jsonObj("ref" to ref, "offset" to offset, "total" to base64.length,
-                "data" to base64.substring(offset, minOf(offset + n, base64.length))))
+            fun slice(n: Int = 8) = reply(base64.substring(offset, minOf(offset + n, base64.length)))
+            fun reply(data: String) = answer.complete(
+                MediaChunk(ref, "image/png", offset.toLong(), base64.length.toLong(), data).toProtocolJson())
         }
         val asked = mutableListOf<Asked>()
         val log get() = asked.map { it.ref + "@" + it.offset }
@@ -53,7 +56,7 @@ class ImageDownloadsTest {
         val got = async { runCatching { images.load("a", "s", "claude") } }
         runCurrent()
         bridge.asked[0].slice(); runCurrent()
-        bridge.asked[1].answer.complete(jsonObj("total" to base64.length, "data" to "")); runCurrent()
+        bridge.asked[1].reply(""); runCurrent()
         assertEquals(2, bridge.asked.size)
         assertEquals(Issue.NoFileData, (got.await().exceptionOrNull() as BridgeError).issue)
     }

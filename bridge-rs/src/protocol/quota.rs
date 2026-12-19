@@ -55,6 +55,17 @@ pub struct QuotaPush {
     pub quota: QuotaInfo,
 }
 
+/// `bridge/quota` params: the agent's reading, read again unless the last one is under two minutes old (`force`: always).
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub force: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
 /// The `bridge/quota` result: the reading, and why there is no fresh one (the last one, if any, still comes).
 #[typeshare]
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

@@ -1,5 +1,10 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.ShellParams
+import dev.leash.personal.core.protocol.ShellResult
+import dev.leash.personal.core.protocol.BtwParams
+import dev.leash.personal.core.protocol.BtwAnswer
+import dev.leash.personal.core.protocol.decodeResult
 import dev.leash.personal.core.protocol.AutoApproveParams
 import dev.leash.personal.core.protocol.ContinueParams
 import dev.leash.personal.core.protocol.OrchestratorParams
@@ -121,9 +126,8 @@ internal fun AppModel.runShellImpl(st: ChatStore, command: String) {
     st.shellRunning = true
     scope.launch {
         try {
-            val r = link.call("bridge/shell", jsonObj("sessionId" to st.sessionId, "command" to cmd, "agent" to st.agent), 160_000)
-            val code = r["exitCode"].int
-            if (code != null && code != 0) hooks.haptic(Haptic.Warning)
+            val r = decodeResult<ShellResult>(link.call("bridge/shell", ShellParams(st.sessionId, cmd, st.agent).toProtocolJson(), 160_000), "bridge/shell result")
+            if (r.exitCode != 0L) hooks.haptic(Haptic.Warning)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -143,8 +147,8 @@ internal fun AppModel.askSideQuestionImpl(st: ChatStore, question: String) {
     st.sideQuestions = st.sideQuestions + item
     scope.launch {
         try {
-            val r = link.call("bridge/btw", jsonObj("sessionId" to st.sessionId, "question" to q, "agent" to st.agent), 190_000)
-            val text = (r["text"].string ?: "").trim()
+            val r = decodeResult<BtwAnswer>(link.call("bridge/btw", BtwParams(st.sessionId, q, st.agent).toProtocolJson(), 190_000), "bridge/btw result")
+            val text = r.text.trim()
             st.resolveSideQuestion(item.id, text.ifEmpty { null }, if (text.isEmpty()) Problem("No answer came back.", Issue.NoAnswer) else null)
             hooks.haptic(if (text.isEmpty()) Haptic.Error else Haptic.Success)
         } catch (e: CancellationException) {

@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.AppState
-import dev.leash.personal.core.BrowseResult
+import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.Clock
 import dev.leash.personal.core.DisplayItem

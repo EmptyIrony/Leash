@@ -1,0 +1,12 @@
+{
+  "path": "/Users/me/game",
+  "parent": "/Users/me",
+  "isGit": true,
+  "dirs": [
+    "Assets",
+    "src"
+  ],
+  "files": [
+    "README.md"
+  ]
+}

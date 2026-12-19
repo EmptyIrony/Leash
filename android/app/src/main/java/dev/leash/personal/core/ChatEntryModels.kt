@@ -155,56 +155,6 @@ class MessageItem(val role: Role, var text: String, var messageId: String?) {
     }
 }
 
-data class UndoPreview(
-    val supported: Boolean,
-    val mode: String,
-    val promptText: String,
-    val turnIndex: Int,
-    val turnsRemoved: Int,
-    val canRevertFiles: Boolean,
-    val changedFileCount: Int,
-    val changedFiles: List<String>,
-    val headChanged: Boolean,
-    val fileRevertUnavailableReason: String?,
-    val reason: String?,
-) {
-    companion object {
-        fun parse(j: JsonElement): UndoPreview = UndoPreview(
-            supported = j["supported"].bool == true,
-            mode = j["mode"].string ?: "",
-            promptText = j["promptText"].string ?: "",
-            turnIndex = j["turnIndex"].int ?: 0,
-            turnsRemoved = j["turnsRemoved"].int ?: 0,
-            canRevertFiles = j["canRevertFiles"].bool == true,
-            changedFileCount = j["changedFileCount"].int ?: 0,
-            changedFiles = (j["changedFiles"].array ?: emptyList()).mapNotNull { it.string },
-            headChanged = j["headChanged"].bool == true,
-            fileRevertUnavailableReason = j["fileRevertUnavailableReason"].string,
-            reason = j["reason"].string,
-        )
-    }
-}
-
-data class UndoResult(
-    val mode: String,
-    val sessionId: String,
-    val newSessionId: String?,
-    val promptText: String,
-    val filesReverted: Boolean,
-    val revertedFileCount: Int,
-) {
-    companion object {
-        fun parse(j: JsonElement): UndoResult = UndoResult(
-            mode = j["mode"].string ?: "",
-            sessionId = j["sessionId"].string ?: "",
-            newSessionId = j["newSessionId"].string?.takeIf { it.isNotEmpty() },
-            promptText = j["promptText"].string ?: "",
-            filesReverted = j["filesReverted"].bool == true,
-            revertedFileCount = j["revertedFileCount"].int ?: 0,
-        )
-    }
-}
-
 sealed interface ToolContent {
     data class Text(val text: String) : ToolContent
     data class Diff(val path: String, val old: String?, val new: String) : ToolContent

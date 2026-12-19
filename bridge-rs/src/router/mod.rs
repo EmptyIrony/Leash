@@ -196,7 +196,7 @@ impl Router {
                 .usage
                 .set_quota_budget(&p.key, p.mode, p.usd, rt::now_ms())
                 .map_err(|e| RpcError::new(-32602, e))?;
-            self.broadcast(&obj! { "op" => "usage_changed" });
+            self.broadcast(&crate::protocol::push("usage_changed", &crate::protocol::UsageChangedPush {}));
             return Ok(crate::protocol::to_value(&res));
         }
         if method.starts_with("team/") { return self.team.handle(method, &params); }

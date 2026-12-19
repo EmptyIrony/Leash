@@ -293,6 +293,8 @@
     <string name="image">图片</string>
     <string name="history_truncated_title">更早的记录未显示</string>
     <string name="history_truncated_detail">在电脑上打开这个对话可查看全部内容。</string>
+    <string name="notice_prompt_failed">这条消息处理失败</string>
+    <string name="notice_subagent_failed">Agent 运行失败</string>
     <string name="loading_earlier_messages">正在加载更早的消息…</string>
     <string name="load_earlier_messages">加载更早的消息</string>
     <string name="image_unavailable">这张图片已无法获取</string>

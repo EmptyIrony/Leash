@@ -488,7 +488,7 @@ fn limit_an_attach_sheds_the_oldest_history_to_fit_2mb() {
     let events = a.get("events").items();
     assert!(a.get("events").json_len() <= SNAPSHOT_BUDGET, "{} bytes", a.get("events").json_len());
     assert!(is_marker(&events[0]));
-    assert_eq!(events[0].at(&["update", "title"]).as_str(), Some("Earlier history not shown"));
+    assert_eq!(events[0].at(&["update", "notice"]).as_str(), Some("historyTruncated"));
     let s = seqs(a.get("events"));
     assert_eq!(s[0] + 1, s[1], "the notice takes the seq before the first event kept");
     assert_eq!(*s.last().unwrap(), 300, "the newest is kept");

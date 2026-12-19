@@ -1,5 +1,6 @@
 package dev.leash.personal.ui.chat
 
+import dev.leash.personal.core.protocol.NoticeKind
 import android.content.ClipData
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -231,8 +232,15 @@ fun ShellOutputView(stdout: String, stderr: String, exitCode: Int?) {
 fun NoticeView(item: NoticeItem) {
     val c = Leash.colors
     val color = when (item.severity) { "error" -> c.danger; "warning" -> c.attention; else -> c.textSecondary }
-    val title = if (item.historyTruncated) stringResource(R.string.history_truncated_title) else item.title ?: stringResource(R.string.notice)
-    val detail = if (item.historyTruncated) stringResource(R.string.history_truncated_detail) else item.detail
+    val title = stringResource(
+        when (item.kind) {
+            NoticeKind.HistoryTruncated -> R.string.history_truncated_title
+            NoticeKind.PromptFailed -> R.string.notice_prompt_failed
+            NoticeKind.SubagentFailed -> R.string.notice_subagent_failed
+            null -> R.string.notice
+        },
+    )
+    val detail = if (item.kind == NoticeKind.HistoryTruncated) stringResource(R.string.history_truncated_detail) else item.detail
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(if (item.severity == "error") LeashIcons.failed else if (item.severity == "warning") LeashIcons.warning else LeashIcons.info, null, Modifier.size(16.dp), tint = color)

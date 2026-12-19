@@ -6661,6 +6661,16 @@
         }
       }
     },
+    "Prompt failed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这条消息处理失败"
+          }
+        }
+      }
+    },
     "Put the thread back on the board": {
       "localizations": {
         "zh-Hans": {
@@ -8445,6 +8455,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "输出中…"
+          }
+        }
+      }
+    },
+    "Subagent failed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 运行失败"
           }
         }
       }

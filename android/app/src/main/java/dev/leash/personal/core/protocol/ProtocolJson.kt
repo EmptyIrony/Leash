@@ -33,6 +33,10 @@ inline fun <reified T> decodeProtocol(j: JsonElement?, what: String): T? {
     }
 }
 
+/** A call's result as a [T]: absent, null or malformed all throw [ProtocolError] naming [what]. */
+inline fun <reified T> decodeResult(j: JsonElement?, what: String): T =
+    decodeProtocol<T>(j, what) ?: throw ProtocolError(what, IllegalArgumentException("no result"))
+
 /** A params struct (or a test value) as JSON. */
 inline fun <reified T> T.toProtocolJson(): JsonElement = ProtocolJson.encodeToJsonElement(this)
 

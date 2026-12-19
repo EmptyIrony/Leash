@@ -367,28 +367,22 @@ extension AppModel {
         guard data.count <= Self.maxUpload else {
             throw BridgeError(code: Self.fileTooLarge, message: String(localized: "\(name) is larger than 25 MB"))
         }
-        var params: [String: JSON] = ["name": .string(name), "data": .string(data.base64EncodedString()), "agent": .string(agent)]
-        if let sessionId, !sessionId.isEmpty { params["sessionId"] = .string(sessionId) }
-        let r = try await link.call("bridge/upload", .object(params), timeout: 300)
-        guard let uri = r["uri"]?.string else { throw BridgeError(code: -3, message: String(localized: "Upload failed")) }
-        var b: [String: JSON] = ["type": "resource_link", "uri": .string(uri), "name": .string(r["name"]?.string ?? name), "size": JSON(data.count)]
-        if let m = r["mimeType"]?.string { b["mimeType"] = .string(m) }
-        return .object(b)
+        let params = UploadParams(sessionId: sessionId.flatMap { $0.isEmpty ? nil : $0 }, name: name, data: data.base64EncodedString(), agent: agent)
+        let r = try await link.call("bridge/upload", JSON(encoding: params), timeout: 300).decoded(as: UploadResult.self, what: "bridge/upload result")
+        return ["type": "resource_link", "uri": .string(r.uri), "name": .string(r.name), "size": JSON(data.count), "mimeType": .string(r.mimeType)]
     }
 
     /// The whole file (bridge/readFile in base64 mode); a relative path is taken from the conversation's folder.
     func fetchFile(_ path: String, agent: String, sessionId: String?, maxBytes: Int = AppModel.maxDownload) async throws -> FetchedFile {
-        var p: [String: JSON] = ["path": .string(path), "agent": .string(agent), "mode": "base64", "maxBytes": JSON(maxBytes)]
-        if let sessionId { p["sessionId"] = .string(sessionId) }
-        let r = try await link.call("bridge/readFile", .object(p), timeout: 180)
-        guard let b64 = r["data"]?.string, let data = Data(base64Encoded: b64) else {
+        let p = ReadFileParams(path: path, sessionId: sessionId, maxBytes: maxBytes, mode: .base64, agent: agent)
+        let r = try await link.call("bridge/readFile", JSON(encoding: p), timeout: 180).decoded(as: FileData.self, what: "bridge/readFile result")
+        guard let data = Data(base64Encoded: r.data) else {
             throw BridgeError(code: -3, message: String(localized: "The bridge sent no file data"))
         }
-        return FetchedFile(path: r["path"]?.string ?? path, data: data, mimeType: r["mimeType"]?.string, binary: r["binary"]?.bool ?? true)
+        return FetchedFile(path: r.path, data: data, mimeType: r.mimeType, binary: r.binary)
     }
 
     /// Streams any file from the agent's host straight to a temporary file on disk using `bridge/readFileChunk`.
-    /// Falls back to one-shot `fetchFile` if connected to an older bridge that returns -32601.
     func downloadFile(
         _ path: String,
         agent: String,
@@ -409,31 +403,17 @@ extension AppModel {
         do {
             while true {
                 try Task.checkCancellation()
-                var p: [String: JSON] = [
-                    "path": .string(path),
-                    "agent": .string(agent),
-                    "offset": .number(Double(offset)),
-                    "length": JSON(chunkBytes),
-                ]
-                if let sessionId { p["sessionId"] = .string(sessionId) }
-                let r: JSON
-                do {
-                    r = try await link.call("bridge/readFileChunk", .object(p), timeout: 120)
-                } catch let e as BridgeError where offset == 0 && e.code == -32601 {
-                    let f = try await fetchFile(path, agent: agent, sessionId: sessionId)
-                    let url = try f.temporaryURL()
-                    let sz = Int64(f.data.count)
-                    onProgress(FileDownloadProgress(receivedBytes: sz, totalBytes: sz))
-                    return DownloadedFile(path: f.path, url: url, size: sz, mimeType: f.mimeType, binary: f.binary)
-                }
-                guard let b64 = r["data"]?.string, let chunk = Data(base64Encoded: b64) else {
+                let p = ReadFileChunkParams(path: path, sessionId: sessionId, offset: Int(offset), length: chunkBytes, agent: agent)
+                let r = try await link.call("bridge/readFileChunk", JSON(encoding: p), timeout: 120)
+                    .decoded(as: FileChunk.self, what: "bridge/readFileChunk result")
+                guard let chunk = Data(base64Encoded: r.data) else {
                     throw BridgeError(code: -3, message: String(localized: "The bridge sent no file data"))
                 }
                 if offset == 0 {
-                    resolvedPath = r["path"]?.string ?? path
-                    totalSize = Int64(r["size"]?.double ?? Double(chunk.count))
-                    mimeType = r["mimeType"]?.string
-                    binary = r["binary"]?.bool ?? true
+                    resolvedPath = r.path
+                    totalSize = Int64(r.size)
+                    mimeType = r.mimeType
+                    binary = r.binary
                     let fileName = (resolvedPath as NSString).lastPathComponent
                     let safeName = fileName.isEmpty ? "file" : fileName
                     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -448,8 +428,7 @@ extension AppModel {
                 }
                 let reportedTotal = max(totalSize, offset)
                 onProgress(FileDownloadProgress(receivedBytes: offset, totalBytes: reportedTotal))
-                let eof = r["eof"]?.bool ?? (offset >= totalSize || chunk.isEmpty)
-                if eof || chunk.isEmpty || offset >= totalSize { break }
+                if r.eof || chunk.isEmpty || offset >= totalSize { break }
             }
             try handle?.close()
             handle = nil
@@ -466,9 +445,8 @@ extension AppModel {
 
     /// The start of a text file (for files too large to download whole).
     func readTextPreview(_ path: String, agent: String, sessionId: String?) async throws -> (text: String?, truncated: Bool, binary: Bool) {
-        var p: [String: JSON] = ["path": .string(path), "agent": .string(agent)]
-        if let sessionId { p["sessionId"] = .string(sessionId) }
-        let r = try await link.call("bridge/readFile", .object(p), timeout: 60)
-        return (r["text"]?.string, r["truncated"]?.bool ?? false, r["binary"]?.bool ?? false)
+        let p = ReadFileParams(path: path, sessionId: sessionId, maxBytes: nil, mode: nil, agent: agent)
+        let r = try await link.call("bridge/readFile", JSON(encoding: p), timeout: 60).decoded(as: FileText.self, what: "bridge/readFile result")
+        return (r.text, r.truncated, r.binary)
     }
 }

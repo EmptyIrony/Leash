@@ -1032,16 +1032,15 @@ fn undo_native_rewind_with_git_checkpoint_reverts_files_and_truncates_history() 
 
     // Preview undoing to Turn 1 (userIndex 1).
     let prev = h.handle_call(Some(&p.client), "bridge/undoPreview", obj! { "sessionId" => sid.as_str(), "userIndex" => 1 }).unwrap();
-    assert!(prev.get("supported").truthy(), "preview: {}", prev.to_json());
-    assert_eq!(prev.get("mode").as_str(), Some("rewind"));
-    assert_eq!(prev.get("promptText").as_str(), Some("second prompt"));
-    assert_eq!(prev.get("turnsRemoved").as_u64(), Some(1));
-    assert!(prev.get("canRevertFiles").truthy());
-    assert_eq!(prev.get("changedFileCount").as_u64(), Some(2));
+    assert!(prev.get("plan").is_object(), "preview: {}", prev.to_json());
+    assert_eq!(prev.at(&["plan", "mode"]).as_str(), Some("rewind"));
+    assert_eq!(prev.at(&["plan", "promptText"]).as_str(), Some("second prompt"));
+    assert_eq!(prev.at(&["plan", "turnsRemoved"]).as_u64(), Some(1));
+    assert!(prev.at(&["plan", "canRevertFiles"]).truthy());
+    assert_eq!(prev.at(&["plan", "changedFileCount"]).as_u64(), Some(2));
 
     // Execute undo with revertFiles: true.
     let res = h.handle_call(Some(&p.client), "bridge/undo", obj! { "sessionId" => sid.as_str(), "userIndex" => 1, "revertFiles" => true }).unwrap();
-    assert!(res.get("ok").truthy());
     assert_eq!(res.get("mode").as_str(), Some("rewind"));
     assert!(res.get("newSessionId").is_null());
     assert_eq!(res.get("promptText").as_str(), Some("second prompt"));
@@ -1099,9 +1098,9 @@ fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
 
     // 1. Undo Turn 1 via agy AIR per-turn session/fork (conversation only: files stay untouched).
     let prev1 = h.handle_call(Some(&p.client), "bridge/undoPreview", obj! { "sessionId" => sid.as_str(), "userIndex" => 1 }).unwrap();
-    assert_eq!(prev1.get("mode").as_str(), Some("fork"));
-    assert!(prev1.get("canRevertFiles").truthy());
-    assert_eq!(prev1.get("changedFileCount").as_u64(), Some(1));
+    assert_eq!(prev1.at(&["plan", "mode"]).as_str(), Some("fork"));
+    assert!(prev1.at(&["plan", "canRevertFiles"]).truthy());
+    assert_eq!(prev1.at(&["plan", "changedFileCount"]).as_u64(), Some(1));
 
     let res1 = h.handle_call(Some(&p.client), "bridge/undo", obj! { "sessionId" => sid.as_str(), "userIndex" => 1, "revertFiles" => false }).unwrap();
     assert_eq!(res1.get("mode").as_str(), Some("fork"));
@@ -1128,11 +1127,11 @@ fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
 
     // 2. Undo Turn 0 on the forked session (which inherited Turn 0's checkpoint!): starts fresh session & reverts files to "initial".
     let prev0 = h.handle_call(Some(&p.client), "bridge/undoPreview", obj! { "sessionId" => forked_sid.as_str(), "userIndex" => 0 }).unwrap();
-    assert_eq!(prev0.get("mode").as_str(), Some("new_session"));
-    assert!(prev0.get("canRevertFiles").truthy());
+    assert_eq!(prev0.at(&["plan", "mode"]).as_str(), Some("newSession"));
+    assert!(prev0.at(&["plan", "canRevertFiles"]).truthy());
 
     let res0 = h.handle_call(Some(&p.client), "bridge/undo", obj! { "sessionId" => forked_sid.as_str(), "userIndex" => 0, "revertFiles" => true }).unwrap();
-    assert_eq!(res0.get("mode").as_str(), Some("new_session"));
+    assert_eq!(res0.get("mode").as_str(), Some("newSession"));
     let fresh_sid = res0.get("newSessionId").to_js_string();
     assert!(!fresh_sid.is_empty() && fresh_sid != forked_sid);
     assert_eq!(res0.get("promptText").as_str(), Some("turn zero"));
@@ -1171,7 +1170,7 @@ fn fork_session_supports_whole_conversation_and_mid_turn_agent_message() {
 
     // 1. Whole-session fork preserves both turns and leaves parent untouched.
     let whole = h.handle_call(Some(&p.client), "bridge/fork", obj! { "sessionId" => sid.as_str() }).unwrap();
-    assert!(whole.get("ok").truthy());
+    assert_eq!(whole.get("parentSessionId").as_str(), Some(sid.as_str()));
     let whole_id = whole.get("sessionId").to_js_string();
     assert!(!whole_id.is_empty() && whole_id != sid);
     let whole_att = h.attach(Some(&p.client), &obj! { "sessionId" => whole_id.as_str() }).unwrap();
@@ -1183,7 +1182,7 @@ fn fork_session_supports_whole_conversation_and_mid_turn_agent_message() {
 
     // 2. Mid-conversation fork after Turn 0's assistant reply (messageId "m0") keeps only Turn 0.
     let mid = h.handle_call(Some(&p.client), "bridge/fork", obj! { "sessionId" => sid.as_str(), "messageId" => "m0" }).unwrap();
-    assert!(mid.get("ok").truthy());
+    assert_eq!(mid.get("parentSessionId").as_str(), Some(sid.as_str()));
     let mid_id = mid.get("sessionId").to_js_string();
     assert!(!mid_id.is_empty() && mid_id != sid && mid_id != whole_id);
     let mid_att = h.attach(Some(&p.client), &obj! { "sessionId" => mid_id.as_str() }).unwrap();

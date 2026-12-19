@@ -6,6 +6,7 @@ use super::util::{child_busy, extract_tool_text, is_obj, normalize_update, with_
 use super::{subagents_running, Hub, HubEvent, Locked, SubagentQuery, SubagentStatus};
 use crate::agylock::is_safe_conversation_id;
 use crate::json::{self, Map, Value};
+use crate::protocol::{BridgeNotice, NoticeKind, NoticeSeverity};
 use crate::rt;
 use std::collections::{HashMap, HashSet};
 
@@ -243,7 +244,7 @@ impl Hub {
                 if let Some(text) = extract_tool_text(u) {
                     st.children.get_mut(&child_id).unwrap().replied = true;
                     let rec = if failed {
-                        obj! { "sessionUpdate" => "notice", "severity" => "error", "title" => "Subagent failed", "description" => text, "_meta" => leash_meta(Some(&child_id)) }
+                        BridgeNotice { notice: NoticeKind::SubagentFailed, severity: NoticeSeverity::Error, description: Some(text.to_string()) }.update(leash_meta(Some(&child_id)))
                     } else {
                         obj! { "sessionUpdate" => "agent_message_chunk", "content" => obj! { "type" => "text", "text" => text }, "_meta" => leash_meta(Some(&child_id)) }
                     };

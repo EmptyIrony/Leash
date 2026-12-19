@@ -2,12 +2,14 @@
 //! browsing and reading files (read-only, under $HOME).
 
 use super::util::{escape_tag, shell_transcript};
+use super::calls::params_of;
 use super::{Core, Hub, MAX_UPLOAD};
 use crate::acp::{RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::crypto;
 use crate::json::Value;
 use crate::platform::{self, Platform};
+use crate::protocol::{self, BrowseParams, BrowseResult, BtwAnswer, BtwParams, FileChunk, FileData, FileText, ReadFileChunkParams, ReadFileMode, ReadFileParams, ShellParams, ShellPush, ShellResult, UploadParams, UploadResult, UsageChangedPush};
 use crate::rt;
 use crate::text::{js_slice, js_trim};
 use std::io::{Read, Seek, SeekFrom};
@@ -39,9 +41,10 @@ impl Hub {
     /// Claude Code's transcript format, and hand it straight to the model as a turn so it can respond (e.g. help resolve
     /// a failed command or git conflict).
     pub fn shell(&self, client: Option<&ClientRef>, params: &Value) -> RpcResult {
-        let cmd = js_trim(&str_arg(params.get("command"))).to_string();
+        let p: ShellParams = params_of(params)?;
+        let cmd = js_trim(&p.command).to_string();
         if cmd.is_empty() { return Err(RpcError::new(-32602, "command required")); }
-        let sid = params.get("sessionId").to_js_string();
+        let sid = p.session_id;
         {
             let st = self.lock();
             match st.sessions.get(&sid) {
@@ -74,7 +77,7 @@ impl Hub {
             st.sessions.get_mut(&sid).unwrap().shell_running = true;
             (n, meta, cwd)
         };
-        self.broadcast(obj! { "op" => "shell", "sessionId" => sid.as_str(), "running" => true });
+        self.broadcast(protocol::push("shell", &ShellPush { agent_id: self.id.clone(), session_id: sid.clone(), running: true }));
         let r = self.run_helper(&["exec".into(), cwd, cmd.clone()], 140000, Some(&self.helper_or_local()), None)
             .unwrap_or_else(|e| obj! { "stdout" => "", "stderr" => e.message, "exitCode" => 1 });
         let (input, output) = shell_transcript(&cmd, &r);
@@ -83,7 +86,7 @@ impl Hub {
             if let Some(s) = st.sessions.get_mut(&sid) { s.shell_running = false; }
             self.record(&mut st, &sid, obj! { "sessionUpdate" => "user_message_chunk", "messageId" => format!("leash-sh{}-out", n), "content" => obj! { "type" => "text", "text" => output.as_str() }, "_meta" => meta });
             if let Some(s) = st.sessions.get_mut(&sid) { s.shell_context.push(input); s.shell_context.push(output); }
-            self.broadcast(obj! { "op" => "shell", "sessionId" => sid.as_str(), "running" => false });
+            self.broadcast(protocol::push("shell", &ShellPush { agent_id: self.id.clone(), session_id: sid.clone(), running: false }));
             let can_prompt = st.sessions.get(&sid).is_some_and(|s| s.loaded && !s.running) && self.require_agent(&st).is_ok();
             if can_prompt {
                 let items = self.take_queue(&mut st, &sid);
@@ -113,7 +116,7 @@ impl Hub {
                 }
             });
         }
-        Ok(obj! { "exitCode" => r.get("exitCode").clone(), "timedOut" => r.get("timedOut").truthy(), "truncated" => r.get("truncated").truthy(), "prompted" => prompted })
+        Ok(protocol::to_value(&ShellResult { exit_code: r.get("exitCode").as_u64(), timed_out: r.get("timedOut").truthy(), truncated: r.get("truncated").truthy(), prompted }))
     }
 
     /// /btw: a side question about a conversation, answered from its context by a throwaway fork: helper.mjs btw
@@ -123,10 +126,10 @@ impl Hub {
     pub fn btw(&self, params: &Value) -> RpcResult {
         let can = { let st = self.lock(); self.side_questions(&st) && (self.helper.is_some() || Core::can_fork_btw(&st)) };
         if !can { return Err(RpcError::new(-32601, format!("{} has no side questions", self.label))); }
-        let q = js_trim(&str_arg(params.get("question"))).to_string();
+        let p: BtwParams = params_of(params)?;
+        let q = js_trim(&p.question).to_string();
         if q.is_empty() { return Err(RpcError::new(-32602, "question required")); }
-        let sid = params.get("sessionId").clone();
-        let sid_s = str_arg(&sid);
+        let sid_s = p.session_id;
         let (cwd, model) = {
             let st = self.lock();
             let s = st.sessions.get(&sid_s);
@@ -136,7 +139,7 @@ impl Hub {
         };
         if self.helper.is_none() { return self.btw_via_fork(&sid_s, &q, cwd, model); }
         let env = self.session_meta.as_ref().map(|m| m.at(&["claudeCode", "options", "settings", "env"]).clone()).unwrap_or(Value::Null);
-        let input = obj! { "sessionId" => sid, "cwd" => cwd.clone(), "question" => q, "model" => model.clone(), "env" => env }.to_json();
+        let input = obj! { "sessionId" => sid_s.as_str(), "cwd" => cwd.clone(), "question" => q, "model" => model.clone(), "env" => env }.to_json();
         let r = self.run_helper(&["btw".into()], 170000, None, Some(input))?;
         if let Some(store) = &self.usage {
             let fallback_model = model.as_str().unwrap_or("");
@@ -154,11 +157,11 @@ impl Hub {
                     duration_ms: r.get("durationMs").as_u64(),
                 };
                 if store.record(rec).is_some() {
-                    self.broadcast(obj! { "op" => "usage_changed" });
+                    self.broadcast(protocol::push("usage_changed", &UsageChangedPush {}));
                 }
             }
         }
-        Ok(obj! { "text" => str_arg(r.get("text")), "durationMs" => r.get("durationMs").clone(), "model" => r.get("model").clone() })
+        Ok(protocol::to_value(&BtwAnswer { text: str_arg(r.get("text")), duration_ms: r.get("durationMs").as_u64().unwrap_or(0), model: r.get("model").as_str().map(String::from) }))
     }
 
     /// /btw over ACP: fork the conversation (told by system prompt to only answer), ask there, collect the reply.
@@ -225,11 +228,11 @@ impl Hub {
                     duration_ms: Some(duration_ms),
                 };
                 if store.record(rec).is_some() {
-                    self.broadcast(obj! { "op" => "usage_changed" });
+                    self.broadcast(protocol::push("usage_changed", &UsageChangedPush {}));
                 }
             }
         }
-        Ok(obj! { "text" => js_trim(&text), "durationMs" => duration_ms as f64, "model" => model })
+        Ok(protocol::to_value(&BtwAnswer { text: js_trim(&text).to_string(), duration_ms, model: model.as_str().map(String::from) }))
     }
 
     fn safe_path(&self, p: &str, cwd: &str) -> RpcResult<String> {
@@ -239,18 +242,18 @@ impl Hub {
     /// A file attached on the phone: stored on the agent's host in ~/.leash/uploads/<sessionId>/ (helper.mjs upload), so
     /// the prompt can carry it as a `resource_link` the agent opens with its own tools — any type, any agent.
     pub fn upload(&self, params: &Value) -> RpcResult {
-        let data = params.get("data").as_str().filter(|d| !d.is_empty()).ok_or_else(|| RpcError::new(-32602, "data (base64) required"))?;
-        let bytes = crypto::base64_decoded_len(data);
+        let p: UploadParams = params_of(params)?;
+        if p.data.is_empty() { return Err(RpcError::new(-32602, "data (base64) required")); }
+        let bytes = crypto::base64_decoded_len(&p.data);
         if bytes > MAX_UPLOAD {
             return Err(RpcError::new(-32007, format!("file too large ({:.1} MB; limit {} MB)", bytes as f64 / 1048576.0, MAX_UPLOAD / 1048576)));
         }
-        let sid = params.get("sessionId").as_str().filter(|s| !s.is_empty()).unwrap_or("misc").to_string();
-        let name = params.get("name");
-        let name = if name.truthy() { name.to_js_string() } else { "file".into() };
-        let r = self.run_helper(&["upload".into(), sid, name, bytes.to_string()], 180000, Some(&self.helper_or_local()), Some(data.to_string()))?;
-        let mut out = super::util::spread(&Value::object(), &r);
-        out.set("uri", platform::file_uri(&str_arg(r.get("path")), Platform::current()));
-        Ok(out)
+        let sid = p.session_id.filter(|s| !s.is_empty()).unwrap_or_else(|| "misc".into());
+        let name = p.name.filter(|n| !n.is_empty()).unwrap_or_else(|| "file".into());
+        let r = self.run_helper(&["upload".into(), sid, name, bytes.to_string()], 180000, Some(&self.helper_or_local()), Some(p.data))?;
+        let stored: HelperUpload = helper_answer(&r, "upload")?;
+        let uri = platform::file_uri(&stored.path, Platform::current());
+        Ok(protocol::to_value(&UploadResult { path: stored.path, uri, name: stored.name, size: stored.size, mime_type: stored.mime_type }))
     }
 
     /// Removes expired or over-budget uploaded copies in `~/.leash/uploads/` on this agent's host.
@@ -261,12 +264,14 @@ impl Hub {
     /// Identity of the helper command used for filesystem/upload ops (for deduplicating periodic sweeps per host).
     pub fn helper_key(&self) -> Vec<String> { self.helper_or_local() }
 
-    pub fn browse(&self, p: &Value) -> RpcResult {
-        let p = if p.truthy() { p.to_js_string() } else { String::new() };
+    pub fn browse(&self, params: &Value) -> RpcResult {
+        let p: BrowseParams = params_of(params)?;
+        let p = p.path.unwrap_or_default();
         if self.helper.is_some() {
             let mut args = vec!["browse".to_string()];
             if !p.is_empty() { args.push(p); }
-            return self.run_helper(&args, 60000, None, None);
+            let r: BrowseResult = helper_answer(&self.run_helper(&args, 60000, None, None)?, "browse")?;
+            return Ok(protocol::to_value(&r));
         }
         let abs = self.safe_path(&p, "")?;
         let ents = std::fs::read_dir(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
@@ -281,13 +286,13 @@ impl Hub {
         files.truncate(500);
         let pl = Platform::current();
         let is_git = platform::exists(&platform::join(pl, &[&abs, ".git"]));
-        let parent = if platform::is_same_path(&abs, &self.home, pl) { Value::Null } else { Value::from(platform::dirname(pl, &abs)) };
-        Ok(obj! { "path" => abs.as_str(), "parent" => parent, "isGit" => is_git, "dirs" => dirs, "files" => files })
+        let parent = if platform::is_same_path(&abs, &self.home, pl) { None } else { Some(platform::dirname(pl, &abs)) };
+        Ok(protocol::to_value(&BrowseResult { path: abs, parent, is_git, dirs, files }))
     }
 
     /// The folder a relative path in this conversation is taken from (markdown images and links like `out/a.png`).
-    fn cwd_for(&self, sid: &Value) -> String {
-        let Some(sid) = sid.as_str().filter(|s| !s.is_empty()) else { return String::new() };
+    fn cwd_for(&self, sid: Option<&str>) -> String {
+        let Some(sid) = sid.filter(|s| !s.is_empty()) else { return String::new() };
         let st = self.lock();
         st.sessions.get(sid).and_then(|s| s.cwd.clone()).filter(|c| !c.is_empty()).or_else(|| st.known_cwds.get(sid).cloned()).unwrap_or_default()
     }
@@ -295,23 +300,19 @@ impl Hub {
     /// Read a file for the phone. Text mode (default) returns at most maxBytes of text; `mode: "base64"` returns the
     /// whole file as `data` (downloads, inline images, QuickLook) or fails with -32007 past the 32 MB cap.
     pub fn read_file(&self, params: &Value) -> RpcResult {
-        let p = str_arg(params.get("path"));
-        let max = if params.get("maxBytes").is_null() { 512.0 * 1024.0 } else { params.get("maxBytes").as_f64().unwrap_or(f64::NAN) };
-        let max_s = if params.get("maxBytes").is_null() { (512 * 1024).to_string() } else { params.get("maxBytes").to_js_string() };
-        let cwd = self.cwd_for(params.get("sessionId"));
-        if params.get("mode").as_str() == Some("base64") {
+        let p: ReadFileParams = params_of(params)?;
+        let cwd = self.cwd_for(p.session_id.as_deref());
+        if p.mode == Some(ReadFileMode::Base64) {
             if self.helper.is_some() {
-                let max0 = if params.get("maxBytes").is_null() { "0".to_string() } else { max_s };
-                return self.run_helper(&["read".into(), p, max0, "base64".into(), cwd], 120000, None, None);
+                let max0 = p.max_bytes.unwrap_or(0).to_string();
+                let r: FileData = helper_answer(&self.run_helper(&["read".into(), p.path, max0, "base64".into(), cwd], 120000, None, None)?, "read")?;
+                return Ok(protocol::to_value(&r));
             }
             const MAX_DOWNLOAD: u64 = 32 * 1024 * 1024;
-            let abs = self.safe_path(&p, &cwd)?;
+            let abs = self.safe_path(&p.path, &cwd)?;
             let meta = std::fs::metadata(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
             if !meta.is_file() { return Err(RpcError::new(-32006, "not a file")); }
-            let cap = match params.get("maxBytes").as_f64() {
-                Some(n) if n.is_finite() && n > 0.0 => (n as u64).min(MAX_DOWNLOAD),
-                _ => MAX_DOWNLOAD,
-            };
+            let cap = match p.max_bytes { Some(n) if n > 0 => n.min(MAX_DOWNLOAD), _ => MAX_DOWNLOAD };
             if meta.len() > cap {
                 return Err(RpcError::with_data(
                     -32007,
@@ -321,67 +322,52 @@ impl Hub {
             }
             let buf = std::fs::read(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
             let binary = buf[..buf.len().min(8000)].contains(&0);
-            return Ok(obj! {
-                "path" => abs.as_str(),
-                "size" => buf.len(),
-                "mimeType" => mime_for(&abs),
-                "binary" => binary,
-                "data" => crypto::base64(&buf),
-            });
+            let mime_type = mime_for(&abs).to_string();
+            return Ok(protocol::to_value(&FileData { path: abs, size: buf.len() as u64, mime_type, binary, data: crypto::base64(&buf) }));
         }
-        if self.helper.is_some() { return self.run_helper(&["read".into(), p, max_s, "text".into(), cwd], 60000, None, None); }
-        let abs = self.safe_path(&p, &cwd)?;
+        let max = p.max_bytes.unwrap_or(512 * 1024);
+        if self.helper.is_some() {
+            let r: FileText = helper_answer(&self.run_helper(&["read".into(), p.path, max.to_string(), "text".into(), cwd], 60000, None, None)?, "read")?;
+            return Ok(protocol::to_value(&r));
+        }
+        let abs = self.safe_path(&p.path, &cwd)?;
         let meta = std::fs::metadata(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
         if !meta.is_file() { return Err(RpcError::new(-32006, "not a file")); }
         let size = meta.len();
-        let cap = if max.is_nan() { 1.0 } else { max.min(4.0 * 1024.0 * 1024.0).max(1.0) };
-        let n = (size as f64).min(cap) as usize;
+        let cap = max.clamp(1, 4 * 1024 * 1024);
+        let n = size.min(cap) as usize;
         let mut buf = vec![0u8; n];
         let mut f = std::fs::File::open(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
         let mut got = 0;
         while got < n { match f.read(&mut buf[got..]) { Ok(0) => break, Ok(k) => got += k, Err(e) => return Err(RpcError::internal(e.to_string())) } }
         let binary = buf[..buf.len().min(8000)].contains(&0);
-        Ok(obj! { "path" => abs.as_str(), "size" => size, "truncated" => size > n as u64, "binary" => binary,
-            "text" => if binary { Value::Null } else { Value::from(String::from_utf8_lossy(&buf).into_owned()) } })
+        let text = if binary { None } else { Some(String::from_utf8_lossy(&buf).into_owned()) };
+        Ok(protocol::to_value(&FileText { path: abs, size, truncated: size > n as u64, binary, text }))
     }
 
     /// Stream a file of any size to the phone in bounded base64 chunks (no 32 MB cap).
     pub fn read_file_chunk(&self, params: &Value) -> RpcResult {
-        const DEFAULT_CHUNK: usize = 1024 * 1024;
-        const MAX_CHUNK: usize = 4 * 1024 * 1024;
-        let p = str_arg(params.get("path"));
-        if p.is_empty() { return Err(RpcError::new(-32602, "path required")); }
-        let offset = if !params.has("offset") || params.get("offset").is_null() {
-            0u64
-        } else {
-            match params.get("offset").as_f64() {
-                Some(n) if n >= 0.0 && n.fract() == 0.0 && n <= u64::MAX as f64 => n as u64,
-                _ => return Err(RpcError::new(-32602, "offset must be a non-negative integer")),
-            }
+        const DEFAULT_CHUNK: u64 = 1024 * 1024;
+        const MAX_CHUNK: u64 = 4 * 1024 * 1024;
+        let p: ReadFileChunkParams = params_of(params)?;
+        if p.path.is_empty() { return Err(RpcError::new(-32602, "path required")); }
+        let offset = p.offset.unwrap_or(0);
+        let length = match p.length {
+            None => DEFAULT_CHUNK,
+            Some(0) => return Err(RpcError::new(-32602, "length must be a positive integer")),
+            Some(n) => n.min(MAX_CHUNK),
         };
-        let length = if !params.has("length") || params.get("length").is_null() {
-            DEFAULT_CHUNK
-        } else {
-            match params.get("length").as_f64() {
-                Some(n) if n.is_finite() && n >= 1.0 => (n as usize).clamp(1, MAX_CHUNK),
-                _ => return Err(RpcError::new(-32602, "length must be a positive integer")),
-            }
-        };
-        let cwd = self.cwd_for(params.get("sessionId"));
+        let cwd = self.cwd_for(p.session_id.as_deref());
         if self.helper.is_some() {
-            return self.run_helper(
-                &["read-chunk".into(), p, offset.to_string(), length.to_string(), cwd],
-                120000,
-                None,
-                None,
-            );
+            let r: FileChunk = helper_answer(&self.run_helper(&["read-chunk".into(), p.path, offset.to_string(), length.to_string(), cwd], 120000, None, None)?, "read-chunk")?;
+            return Ok(protocol::to_value(&r));
         }
-        let abs = self.safe_path(&p, &cwd)?;
+        let abs = self.safe_path(&p.path, &cwd)?;
         let meta = std::fs::metadata(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
         if !meta.is_file() { return Err(RpcError::new(-32006, "not a file")); }
         let size = meta.len();
         if offset > size { return Err(RpcError::new(-32602, "offset out of range")); }
-        let to_read = (size - offset).min(length as u64) as usize;
+        let to_read = (size - offset).min(length) as usize;
         let mut buf = vec![0u8; to_read];
         let mut got = 0usize;
         if to_read > 0 {
@@ -400,17 +386,20 @@ impl Hub {
         }
         let binary = offset == 0 && buf[..buf.len().min(8000)].contains(&0);
         let eof = offset.saturating_add(got as u64) >= size || got == 0;
-        Ok(obj! {
-            "path" => abs.as_str(),
-            "size" => size,
-            "offset" => offset,
-            "bytes" => got,
-            "eof" => eof,
-            "mimeType" => mime_for(&abs),
-            "binary" => binary,
-            "data" => crypto::base64(&buf),
-        })
+        let mime_type = mime_for(&abs).to_string();
+        Ok(protocol::to_value(&FileChunk { path: abs, size, offset, bytes: got as u64, eof, mime_type, binary, data: crypto::base64(&buf) }))
     }
+}
+
+/// What helper.mjs upload answers (bridge/remote/helper.mjs).
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HelperUpload { path: String, name: String, size: u64, mime_type: String }
+
+/// The helper's answer (bridge/remote/helper.mjs) as the protocol type it stands for: one that does not fit is the
+/// helper's fault, an internal error, never passed on half-read.
+fn helper_answer<T: serde::de::DeserializeOwned>(r: &Value, what: &str) -> RpcResult<T> {
+    protocol::from_value(r).map_err(|e| RpcError::internal(format!("helper {}: {}", what, e)))
 }
 
 fn mime_for(path: &str) -> &'static str {

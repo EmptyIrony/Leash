@@ -2,6 +2,7 @@
 
 use super::util::{is_tool, subagent_of, CHUNK_KINDS};
 use crate::json::{Map, Value};
+use crate::protocol::{BridgeNotice, NoticeKind, NoticeSeverity};
 use crate::text::{js_len, js_slice};
 use std::collections::{HashMap, HashSet};
 
@@ -38,11 +39,8 @@ fn kb(n: usize) -> String { format!("{} KB", ((n as f64 / 1024.0).round() as i64
 
 /// The first event of a snapshot that lacks the start of the conversation.
 pub fn truncation_marker(seq: u64) -> Ev {
-    Ev { seq, update: obj! {
-        "sessionUpdate" => "notice", "severity" => "info", "title" => "Earlier history not shown",
-        "description" => "Open the conversation on the computer to see all of it.",
-        "_meta" => obj! { "leash" => obj! { "synthetic" => true, "historyTruncated" => true } },
-    } }
+    let notice = BridgeNotice { notice: NoticeKind::HistoryTruncated, severity: NoticeSeverity::Info, description: None };
+    Ev { seq, update: notice.update(obj! { "leash" => obj! { "synthetic" => true, "historyTruncated" => true } }) }
 }
 
 pub fn is_truncation_marker(e: Option<&Ev>) -> bool {
@@ -337,11 +335,21 @@ mod tests {
         for (i, c) in crate::golden::fixture("hub_compact_events").iter().enumerate() {
             crate::golden::same(&val(&compact_events(evs(c.get("in")))), c.get("out"), &format!("compact {}", i));
         }
+        // the marker's own shape is the bridge's now: LEASH_REGEN_FIXTURES=1 cargo test hub::snapshot rewrites the outputs
+        let regen = std::env::var("LEASH_REGEN_FIXTURES").as_deref() == Ok("1");
         let f = &crate::golden::fixture("hub_fit_snapshot")[0];
+        let mut cases = Vec::new();
         for (i, c) in f.get("cases").items().iter().enumerate() {
             let o = FitOpts { trimmed: c.get("trimmed").truthy(), shed: !c.get("noShed").truthy() };
             let got = fit_snapshot(evs(f.get("base")), c.get("budget").as_u64().unwrap() as usize, o);
+            if regen { let mut c = c.clone(); c.set("out", val(&got)); cases.push(c); continue; }
             crate::golden::same(&val(&got), c.get("out"), &format!("fit {}", i));
+        }
+        if regen {
+            let mut f = f.clone();
+            f.set("cases", Value::Array(cases));
+            let p = format!("{}/tests/golden/fixtures/hub_fit_snapshot.json", env!("CARGO_MANIFEST_DIR"));
+            std::fs::write(p, Value::Array(vec![f]).to_json() + "\n").unwrap();
         }
     }
 }

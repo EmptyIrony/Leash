@@ -46,6 +46,12 @@ data class AgentInstall (
     val configPath: String? = null
 )
 
+/// The `bridge/agentLog` result: the agent's last stderr lines, oldest first.
+@Serializable
+data class AgentLogResult (
+    val lines: List<String>
+)
+
 /// `bridge/restartAgent` and `bridge/updateAgent` params: the agent (the bridge's default one when absent).
 @Serializable
 data class AgentParams (
@@ -644,6 +650,79 @@ data class BridgeInfo (
     val desk: Boolean
 )
 
+/// What a notice in a conversation's log is about. The apps word it.
+@Serializable
+enum class NoticeKind(val string: String) {
+    /// The start of the conversation is left out of what the app got (open it on the computer to see all of it).
+    @SerialName("historyTruncated")
+    HistoryTruncated("historyTruncated"),
+    /// The agent failed the prompt (`description`: its error).
+    @SerialName("promptFailed")
+    PromptFailed("promptFailed"),
+    /// A subagent failed (`description`: what it said).
+    @SerialName("subagentFailed")
+    SubagentFailed("subagentFailed"),
+}
+
+/// How a notice is shown.
+@Serializable
+enum class NoticeSeverity(val string: String) {
+    @SerialName("info")
+    Info("info"),
+    @SerialName("warning")
+    Warning("warning"),
+    @SerialName("error")
+    Error("error"),
+}
+
+/// A notice the bridge puts in a conversation's log: an update `{sessionUpdate: "notice", ...these, _meta}` among the
+/// agent's ACP updates (`_meta.leash` as on the bridge's other synthetic updates).
+@Serializable
+data class BridgeNotice (
+    val notice: NoticeKind,
+    val severity: NoticeSeverity,
+    /// The agent's own words about it (an error message), when there are any; not for every kind.
+    val description: String? = null
+)
+
+/// `bridge/browse` params: a folder under the home folder (the home folder itself when absent).
+@Serializable
+data class BrowseParams (
+    val path: String? = null,
+    val agent: String? = null
+)
+
+/// The `bridge/browse` result: the folder's visible subfolders and (at most 500) files, sorted.
+@Serializable
+data class BrowseResult (
+    /// The folder, absolute.
+    val path: String,
+    /// Its parent; absent at the home folder.
+    val parent: String? = null,
+    /// It holds a `.git`.
+    val isGit: Boolean,
+    val dirs: List<String>,
+    val files: List<String>
+)
+
+/// The `bridge/btw` result.
+@Serializable
+data class BtwAnswer (
+    /// The answer (empty when the agent gave none).
+    val text: String,
+    val durationMs: Long,
+    /// The model that answered, when known.
+    val model: String? = null
+)
+
+/// `bridge/btw` params: a side question about the conversation, answered from its context without adding to it.
+@Serializable
+data class BtwParams (
+    val sessionId: String,
+    val question: String,
+    val agent: String? = null
+)
+
 /// `session/cancel` params: Stop. The queue stays for the user to send, edit or drop. The result is an `OkResult`.
 @Serializable
 data class CancelParams (
@@ -690,6 +769,68 @@ data class ErrorPush (
     val unknownOp: String? = null
 )
 
+/// The `bridge/readFileChunk` result: one piece of a file of any size; the app asks on from `offset + bytes` until `eof`.
+@Serializable
+data class FileChunk (
+    val path: String,
+    /// The whole file's size in bytes.
+    val size: Long,
+    val offset: Long,
+    /// How many bytes `data` holds.
+    val bytes: Long,
+    /// This piece ends the file.
+    val eof: Boolean,
+    val mimeType: String,
+    /// The first piece has a NUL byte near the start (always false past the first piece).
+    val binary: Boolean,
+    /// The piece, base64.
+    val data: String
+)
+
+/// The `bridge/readFile` result in base64 mode: the whole file.
+@Serializable
+data class FileData (
+    val path: String,
+    val size: Long,
+    /// From its extension (`application/octet-stream` when unknown).
+    val mimeType: String,
+    val binary: Boolean,
+    /// The file, base64.
+    val data: String
+)
+
+/// The `bridge/readFile` result in text mode.
+@Serializable
+data class FileText (
+    /// The file, absolute.
+    val path: String,
+    /// Its whole size in bytes.
+    val size: Long,
+    /// Only its start is in `text`.
+    val truncated: Boolean,
+    /// It has a NUL byte near the start: no `text`.
+    val binary: Boolean,
+    val text: String? = null
+)
+
+/// `bridge/fork` params: branch the conversation off into a new one, whole or (`seq` / `messageId` of an agent
+/// reply) up to that reply.
+@Serializable
+data class ForkParams (
+    val sessionId: String,
+    val seq: Long? = null,
+    val messageId: String? = null,
+    val agent: String? = null
+)
+
+/// The `bridge/fork` result: the new conversation.
+@Serializable
+data class ForkResult (
+    val sessionId: String,
+    val parentSessionId: String,
+    val cwd: String
+)
+
 /// `bridge/history` params: the page before `before` (the last `oldestCursor`), at most `maxBytes` of it.
 @Serializable
 data class HistoryParams (
@@ -710,6 +851,27 @@ data class HistoryResult (
     val oldestCursor: Long? = null
 )
 
+/// The `bridge/media` result: at most 128 K characters of the picture's base64 from `offset`; the app asks on until it
+/// has `total` characters.
+@Serializable
+data class MediaChunk (
+    val ref: String,
+    val mimeType: String,
+    val offset: Long,
+    val total: Long,
+    val data: String
+)
+
+/// `bridge/media` params: a slice of a picture's base64 from character `offset` (0 when absent). `ref` is the one the
+/// conversation's image content carries in place of its data.
+@Serializable
+data class MediaParams (
+    val sessionId: String,
+    val ref: String,
+    val offset: Long? = null,
+    val agent: String? = null
+)
+
 /// `bridge/noticed` params: this device alerted the user itself, so Bark need not push it too. Either a request
 /// (`key`, which names its agent) or a conversation's finished turn (`sessionId` with `turnEnd`, and its `agent`).
 @Serializable
@@ -718,6 +880,14 @@ data class NoticedParams (
     val agent: String? = null,
     val sessionId: String? = null,
     val turnEnd: Boolean? = null
+)
+
+/// The `notification` push: an agent's notification the bridge does not handle itself, passed on. Its `params` (the
+/// agent's) are loose JSON beside these.
+@Serializable
+data class NotificationPush (
+    val agentId: String,
+    val method: String
 )
 
 /// The result of a call that only does something (`bridge/restartAgent`, `bridge/detach`, `bridge/noticed`): `ok` false
@@ -738,6 +908,42 @@ data class OrchestratorParams (
 @Serializable
 data class OrchestratorResult (
     val orchestrator: Boolean
+)
+
+/// The `phone` frame from the app: it can (or no longer can) reach Swipt.
+@Serializable
+data class PhoneRelayFrame (
+    val available: Boolean
+)
+
+/// The `phone_request` push, to one app: POST `body` with `headers` to Swipt and answer with a [`PhoneResponse`] of
+/// the same `id` within `timeoutMs`.
+@Serializable
+data class PhoneRequestPush (
+    val id: String,
+    val body: String,
+    val headers: HashMap<String, String>,
+    val timeoutMs: Long
+)
+
+/// The `phone_response` frame from the app: Swipt's answer (`status`, `headers`, `body`, whatever the status), or
+/// `error`: why no answer came.
+@Serializable
+data class PhoneResponse (
+    val id: String,
+    val status: Long? = null,
+    val headers: HashMap<String, String>? = null,
+    val body: String? = null,
+    val error: String? = null
+)
+
+/// The `presence` frame from the app: whether it is on screen, and from a Mac whether someone is at it (`why` not,
+/// for the log).
+@Serializable
+data class PresenceFrame (
+    val visible: Boolean,
+    val desk: Boolean? = null,
+    val why: String? = null
 )
 
 /// What the bridge did with a message it did not run as a turn of its own.
@@ -781,6 +987,13 @@ data class QueuePush (
     val agentId: String,
     val sessionId: String,
     val items: List<QueuedPrompt>
+)
+
+/// `bridge/quota` params: the agent's reading, read again unless the last one is under two minutes old (`force`: always).
+@Serializable
+data class QuotaParams (
+    val force: Boolean? = null,
+    val agent: String? = null
 )
 
 /// The `quota` push: an agent has a new reading.
@@ -841,6 +1054,39 @@ data class QuotaWindowTelemetry (
     val customCapUsd: Double? = null,
     /// Ledger windows only: the first turn inside the window.
     val firstTurnMs: Long? = null
+)
+
+/// `bridge/readFileChunk` params: `length` bytes (1 MB when absent, at most 4 MB) from byte `offset` (0 when absent).
+@Serializable
+data class ReadFileChunkParams (
+    val path: String,
+    val sessionId: String? = null,
+    val offset: Long? = null,
+    val length: Long? = null,
+    val agent: String? = null
+)
+
+/// How `bridge/readFile` returns the file.
+@Serializable
+enum class ReadFileMode(val string: String) {
+    /// The start of it as text ([`FileText`]).
+    @SerialName("text")
+    Text("text"),
+    /// All of it as base64 ([`FileData`]), up to 32 MB.
+    @SerialName("base64")
+    Base64("base64"),
+}
+
+/// `bridge/readFile` params. A relative `path` is taken from the conversation's folder (`sessionId`). `maxBytes`: text
+/// mode reads at most this much (512 KB when absent, never past 4 MB); base64 mode refuses a larger file (-32007).
+@Serializable
+data class ReadFileParams (
+    val path: String,
+    val sessionId: String? = null,
+    val maxBytes: Long? = null,
+    /// Text when absent.
+    val mode: ReadFileMode? = null,
+    val agent: String? = null
 )
 
 /// `bridge/read` params: read now, or (`unread`) marked unread by hand.
@@ -997,6 +1243,36 @@ data class SessionUnlockedPush (
     val sessionId: String
 )
 
+/// `bridge/shell` params: run `command` in the conversation's folder on the agent's host, between turns.
+@Serializable
+data class ShellParams (
+    val sessionId: String,
+    val command: String,
+    val agent: String? = null
+)
+
+/// The `shell` push: a shell command started or ended in a conversation.
+@Serializable
+data class ShellPush (
+    val agentId: String,
+    val sessionId: String,
+    val running: Boolean
+)
+
+/// The `bridge/shell` result. The command and its output went into the conversation's log, and (unless a turn could not
+/// start) to the model as a turn.
+@Serializable
+data class ShellResult (
+    /// Absent when the command was killed (by a signal, or when it ran too long).
+    val exitCode: Long? = null,
+    /// It ran past the time limit and was stopped.
+    val timedOut: Boolean,
+    /// Its output was cut to the limit.
+    val truncated: Boolean,
+    /// The model got it as a turn.
+    val prompted: Boolean
+)
+
 /// `team/approve`: lets a waiting hand-over go ahead, to the agent it named or to `to`.
 @Serializable
 data class TeamApproveParams (
@@ -1146,6 +1422,118 @@ data class TurnPush (
     val bytesPerToken: Double
 )
 
+/// `bridge/undo` params: undo to this user message, and with `revertFiles` put the workspace's files back as they were
+/// before it.
+@Serializable
+data class UndoParams (
+    val sessionId: String,
+    val seq: Long? = null,
+    val messageId: String? = null,
+    val userIndex: Long? = null,
+    val revertFiles: Boolean,
+    val agent: String? = null
+)
+
+/// How an undo goes back.
+@Serializable
+enum class UndoKind(val string: String) {
+    /// The conversation itself loses the message and what followed (the agent rewinds it).
+    @SerialName("rewind")
+    Rewind("rewind"),
+    /// A new conversation branched before the message; the original stays.
+    @SerialName("fork")
+    Fork("fork"),
+    /// A fresh conversation in the same folder with the same settings; the original stays.
+    @SerialName("newSession")
+    NewSession("newSession"),
+}
+
+/// Why the workspace's files cannot be put back with it (the conversation still can).
+@Serializable
+enum class FileRevertUnavailable(val string: String) {
+    /// The bridge took no snapshot of the files before the message.
+    @SerialName("noCheckpoint")
+    NoCheckpoint("noCheckpoint"),
+    /// The folder is not a Git repository.
+    @SerialName("notGit")
+    NotGit("notGit"),
+    /// The snapshot is gone from the repository.
+    @SerialName("missingTree")
+    MissingTree("missingTree"),
+    /// Comparing with the snapshot failed.
+    @SerialName("diffFailed")
+    DiffFailed("diffFailed"),
+}
+
+/// What undoing to the message would do.
+@Serializable
+data class UndoPlan (
+    val mode: UndoKind,
+    /// The message's text: it goes back into the composer.
+    val promptText: String,
+    /// Which user message it is (0: the first).
+    val turnIndex: Long,
+    /// How many turns go, the message's own included.
+    val turnsRemoved: Long,
+    /// The files can be put back (there is a snapshot to compare with).
+    val canRevertFiles: Boolean,
+    /// How many files changed since the snapshot, and (at most 25 of) their paths in the repository.
+    val changedFileCount: Long,
+    val changedFiles: List<String>,
+    /// Git's HEAD moved since (commits are not undone).
+    val headChanged: Boolean,
+    /// Why the files cannot be put back, when they cannot.
+    val fileRevertUnavailable: FileRevertUnavailable? = null
+)
+
+/// Why a conversation cannot be undone to the message.
+@Serializable
+enum class UndoUnavailable(val string: String) {
+    /// A turn, a shell command or a subagent is running.
+    @SerialName("busy")
+    Busy("busy"),
+    /// The bridge does not have the message in the conversation's log.
+    @SerialName("messageNotFound")
+    MessageNotFound("messageNotFound"),
+    /// The agent cannot go back to it.
+    @SerialName("unsupported")
+    Unsupported("unsupported"),
+}
+
+/// The `bridge/undoPreview` result: the plan, or why there is none.
+@Serializable
+data class UndoPreview (
+    val plan: UndoPlan? = null,
+    val unavailable: UndoUnavailable? = null
+)
+
+/// `bridge/undoPreview` params: what undoing to this user message would do.
+@Serializable
+data class UndoPreviewParams (
+    val sessionId: String,
+    val seq: Long? = null,
+    val messageId: String? = null,
+    val userIndex: Long? = null,
+    val agent: String? = null
+)
+
+/// The `bridge/undo` result.
+@Serializable
+data class UndoResult (
+    val mode: UndoKind,
+    /// The conversation undone in.
+    val sessionId: String,
+    /// `fork`, `newSession`: the conversation to go on in.
+    val newSessionId: String? = null,
+    /// `rewind`: the log's identity and last seq after it (the app attaches again).
+    val epoch: String? = null,
+    val lastSeq: Long? = null,
+    /// The message's text, for the composer.
+    val promptText: String,
+    val filesReverted: Boolean,
+    val revertedFileCount: Long
+)
+
 /// `bridge/unqueue` params: take a queued message back (-32024 when it went out already).
 @Serializable
 data class UnqueueParams (
@@ -1170,6 +1558,29 @@ data class UpdatePush (
     /// The log's identity: another one means the bridge started it over (attach again).
     val epoch: String,
     val seq: Long
+)
+
+/// `bridge/upload` params: a file attached on the phone (at most 25 MB, base64 in `data`), stored on the agent's host
+/// under `~/.leash/uploads/<sessionId>/` for the prompt to link.
+@Serializable
+data class UploadParams (
+    val sessionId: String? = null,
+    /// Its name (`file` when absent); a taken name gets a number.
+    val name: String? = null,
+    val data: String,
+    val agent: String? = null
+)
+
+/// The `bridge/upload` result: where the copy is, for the prompt's `resource_link`.
+@Serializable
+data class UploadResult (
+    val path: String,
+    /// `path` as a `file:` URI.
+    val uri: String,
+    /// The name it was stored under.
+    val name: String,
+    val size: Long,
+    val mimeType: String
 )
 
 @Serializable
@@ -1238,6 +1649,10 @@ data class UsageBudgetResult (
     val mode: QuotaBudgetMode,
     val usd: Double? = null
 )
+
+/// The `usage_changed` push: new usage was recorded (or a budget changed); a usage view on screen asks again.
+@Serializable
+object UsageChangedPush
 
 /// Where a model's cost comes from: the agent's own figure, the bridge's price table, both, or neither.
 @Serializable

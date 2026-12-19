@@ -32,7 +32,9 @@ impl Hub {
         }
         let sid = params.get("sessionId");
         if method != "session/update" || !sid.truthy() {
-            self.broadcast(obj! { "op" => "notification", "method" => method, "params" => params });
+            let mut msg = protocol::push("notification", &protocol::NotificationPush { agent_id: self.id.clone(), method: method.to_string() });
+            msg.set("params", params);
+            self.broadcast(msg);
             return;
         }
         let sid = sid.to_js_string();

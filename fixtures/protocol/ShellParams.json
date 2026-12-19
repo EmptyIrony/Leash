@@ -1,0 +1,5 @@
+{
+  "sessionId": "s-claude-1",
+  "command": "git status",
+  "agent": "claude"
+}

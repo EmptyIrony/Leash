@@ -35,8 +35,11 @@ import dev.leash.personal.R
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.MessageItem
-import dev.leash.personal.core.UndoPreview
-import dev.leash.personal.core.UndoResult
+import dev.leash.personal.core.protocol.FileRevertUnavailable
+import dev.leash.personal.core.protocol.UndoKind
+import dev.leash.personal.core.protocol.UndoPreview
+import dev.leash.personal.core.protocol.UndoResult
+import dev.leash.personal.core.protocol.UndoUnavailable
 import dev.leash.personal.text.errorText
 import dev.leash.personal.text.res
 import dev.leash.personal.ui.design.Leash
@@ -138,7 +141,7 @@ fun UndoSheet(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            val excerpt = preview?.promptText?.takeIf { it.isNotBlank() } ?: target.previewText
+            val excerpt = preview?.plan?.promptText?.takeIf { it.isNotBlank() } ?: target.previewText
             if (excerpt.isNotBlank()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -171,30 +174,31 @@ fun UndoSheet(
                     Text(stringResource(R.string.undo_checking_files), style = Leash.type.callout, color = c.textSecondary)
                 }
             } else {
-                val p = preview
-                if (p != null && p.supported) {
+                val pv = preview
+                val p = pv?.plan
+                if (p != null) {
                     RaisedCard(Modifier.fillMaxWidth()) {
                         Row(
                             verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Icon(
-                                if (p.mode == "rewind") LeashIcons.undo else LeashIcons.subagent,
+                                if (p.mode == UndoKind.Rewind) LeashIcons.undo else LeashIcons.subagent,
                                 null,
                                 Modifier.size(18.dp).padding(top = 2.dp),
                                 tint = c.accent,
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 val titleRes = when (p.mode) {
-                                    "rewind" -> R.string.undo_mode_rewind_title
-                                    "new_session" -> R.string.undo_mode_new_title
-                                    else -> R.string.undo_mode_fork_title
+                                    UndoKind.Rewind -> R.string.undo_mode_rewind_title
+                                    UndoKind.NewSession -> R.string.undo_mode_new_title
+                                    UndoKind.Fork -> R.string.undo_mode_fork_title
                                 }
                                 Text(stringResource(titleRes), style = Leash.type.callout.semibold(), color = c.textPrimary)
                                 val desc = when (p.mode) {
-                                    "rewind" -> stringResource(R.string.undo_mode_rewind_desc, maxOf(0, p.turnsRemoved - 1))
-                                    "new_session" -> stringResource(R.string.undo_mode_new_desc)
-                                    else -> stringResource(R.string.undo_mode_fork_desc)
+                                    UndoKind.Rewind -> stringResource(R.string.undo_mode_rewind_desc, maxOf(0L, p.turnsRemoved - 1))
+                                    UndoKind.NewSession -> stringResource(R.string.undo_mode_new_desc)
+                                    UndoKind.Fork -> stringResource(R.string.undo_mode_fork_desc)
                                 }
                                 Text(desc, style = Leash.type.footnote, color = c.textSecondary)
                             }
@@ -258,9 +262,9 @@ fun UndoSheet(
                             Text(stringResource(R.string.undo_no_file_changes), style = Leash.type.footnote, color = c.textSecondary)
                         }
                     } else {
-                        val reasonRes = when (p.fileRevertUnavailableReason) {
-                            "not_git" -> R.string.undo_files_not_git
-                            "missing_tree" -> R.string.undo_files_missing_tree
+                        val reasonRes = when (p.fileRevertUnavailable) {
+                            FileRevertUnavailable.NotGit -> R.string.undo_files_not_git
+                            FileRevertUnavailable.MissingTree -> R.string.undo_files_missing_tree
                             else -> R.string.undo_files_no_checkpoint
                         }
                         Row(
@@ -314,10 +318,10 @@ fun UndoSheet(
                             )
                         }
                     }
-                } else if (p != null) {
-                    val reasonRes = when (p.reason) {
-                        "busy" -> R.string.undo_unsupported_busy
-                        "message_not_found" -> R.string.undo_unsupported_not_found
+                } else if (pv != null) {
+                    val reasonRes = when (pv.unavailable) {
+                        UndoUnavailable.Busy -> R.string.undo_unsupported_busy
+                        UndoUnavailable.MessageNotFound -> R.string.undo_unsupported_not_found
                         else -> R.string.undo_unsupported_agent
                     }
                     Text(stringResource(reasonRes), style = Leash.type.callout, color = c.textSecondary)

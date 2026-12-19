@@ -367,6 +367,65 @@ pub fn samples() -> Vec<(&'static str, Value)> {
         }),
         sample("ResolvedPush", ResolvedPush { key: "claude:r3".into(), session_id: "s-claude-1".into(), reason: ResolveReason::AgentExited }),
         sample("ErrorPush", ErrorPush { problem: FrameProblem::UnknownOp, unknown_op: Some("nope".into()) }),
+        sample("QuotaParams", QuotaParams { force: Some(true), agent: Some("claude".into()) }),
+        sample("MediaParams", MediaParams { session_id: "s-claude-1".into(), media_ref: "m_3".into(), offset: Some(131072), agent: Some("claude".into()) }),
+        sample("MediaChunk", MediaChunk { media_ref: "m_3".into(), mime_type: "image/png".into(), offset: 131072, total: 180224, data: "iVBORw0KGgo=".into() }),
+        sample("BrowseParams", BrowseParams { path: Some("/Users/me/game".into()), agent: Some("claude".into()) }),
+        sample("BrowseResult", BrowseResult {
+            path: "/Users/me/game".into(), parent: Some("/Users/me".into()), is_git: true, dirs: vec!["Assets".into(), "src".into()], files: vec!["README.md".into()],
+        }),
+        sample("ReadFileParams", ReadFileParams {
+            path: "docs/flow.png".into(), session_id: Some("s-claude-1".into()), max_bytes: Some(33554432), mode: Some(ReadFileMode::Base64), agent: Some("claude".into()),
+        }),
+        sample("FileText", FileText { path: "/Users/me/game/README.md".into(), size: 2048, truncated: false, binary: false, text: Some("# Game\n".into()) }),
+        sample("FileData", FileData { path: "/Users/me/game/docs/flow.png".into(), size: 3, mime_type: "image/png".into(), binary: true, data: "CQgH".into() }),
+        sample("ReadFileChunkParams", ReadFileChunkParams {
+            path: "build/game.zip".into(), session_id: Some("s-claude-1".into()), offset: Some(1048576), length: Some(1048576), agent: Some("claude".into()),
+        }),
+        sample("FileChunk", FileChunk {
+            path: "/Users/me/game/build/game.zip".into(), size: 1048579, offset: 1048576, bytes: 3, eof: true, mime_type: "application/zip".into(), binary: false, data: "CQgH".into(),
+        }),
+        sample("UploadParams", UploadParams { session_id: Some("s-claude-1".into()), name: Some("notes.txt".into()), data: "aGk=".into(), agent: Some("claude".into()) }),
+        sample("UploadResult", UploadResult {
+            path: "/Users/me/.leash/uploads/s-claude-1/notes.txt".into(), uri: "file:///Users/me/.leash/uploads/s-claude-1/notes.txt".into(),
+            name: "notes.txt".into(), size: 2, mime_type: "text/plain".into(),
+        }),
+        sample("ShellParams", ShellParams { session_id: "s-claude-1".into(), command: "git status".into(), agent: Some("claude".into()) }),
+        sample("ShellResult", ShellResult { exit_code: Some(1), timed_out: false, truncated: true, prompted: true }),
+        sample("ShellPush", ShellPush { agent_id: "claude".into(), session_id: "s-claude-1".into(), running: true }),
+        sample("BtwParams", BtwParams { session_id: "s-claude-1".into(), question: "Which file holds the save format?".into(), agent: Some("claude".into()) }),
+        sample("BtwAnswer", BtwAnswer { text: "src/save/format.rs".into(), duration_ms: 4200, model: Some("claude-sonnet-4".into()) }),
+        sample("AgentLogResult", AgentLogResult { lines: vec!["[acp] ready".into(), "warning: slow start".into()] }),
+        sample("UsageChangedPush", UsageChangedPush {}),
+        sample("NotificationPush", NotificationPush { agent_id: "agy".into(), method: "_agy/status".into() }),
+        sample("BridgeNotice", BridgeNotice { notice: NoticeKind::PromptFailed, severity: NoticeSeverity::Error, description: Some("model overloaded".into()) }),
+        sample("UndoPreviewParams", UndoPreviewParams { session_id: "s-claude-1".into(), seq: Some(40), message_id: Some("u-7".into()), user_index: Some(3), agent: Some("claude".into()) }),
+        sample("UndoParams", UndoParams {
+            session_id: "s-claude-1".into(), seq: Some(40), message_id: None, user_index: Some(3), revert_files: true, agent: Some("claude".into()),
+        }),
+        sample("UndoPreview", UndoPreview {
+            plan: Some(UndoPlan {
+                mode: UndoKind::Rewind, prompt_text: "Fix the save migration".into(), turn_index: 3, turns_removed: 2, can_revert_files: false,
+                changed_file_count: 0, changed_files: vec![], head_changed: false, file_revert_unavailable: Some(FileRevertUnavailable::NotGit),
+            }),
+            unavailable: None,
+        }),
+        sample("UndoResult", UndoResult {
+            mode: UndoKind::NewSession, session_id: "s-claude-1".into(), new_session_id: Some("s-claude-3".into()), epoch: None, last_seq: None,
+            prompt_text: "Fix the save migration".into(), files_reverted: true, reverted_file_count: 2,
+        }),
+        sample("ForkParams", ForkParams { session_id: "s-claude-1".into(), seq: None, message_id: Some("m-9".into()), agent: Some("claude".into()) }),
+        sample("ForkResult", ForkResult { session_id: "s-claude-4".into(), parent_session_id: "s-claude-1".into(), cwd: "/Users/me/game".into() }),
+        sample("PhoneRequestPush", PhoneRequestPush {
+            id: "9b2c".into(), body: "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}".into(),
+            headers: [("Accept".to_string(), "application/json, text/event-stream".to_string())].into_iter().collect(), timeout_ms: 30000,
+        }),
+        sample("PhoneResponse", PhoneResponse {
+            id: "9b2c".into(), status: Some(200), headers: Some([("content-type".to_string(), "application/json".to_string())].into_iter().collect()),
+            body: Some("{}".into()), error: None,
+        }),
+        sample("PhoneRelayFrame", PhoneRelayFrame { available: true }),
+        sample("PresenceFrame", PresenceFrame { visible: true, desk: Some(false), why: Some("locked".into()) }),
     ]
 }
 
@@ -435,4 +494,21 @@ fn conversation_params_are_read_strictly() {
     assert!(from_value::<PromptParams>(&json::parse(r#"{"sessionId":"s","steer":"yes"}"#).unwrap()).is_err(), "steer is a flag");
     let p: PromptParams = from_value(&json::parse(r#"{"sessionId":"s","prompt":[{"type":"text","text":"hi"}]}"#).unwrap()).unwrap();
     assert_eq!(p.steer, None, "the prompt blocks are not a field");
+}
+
+#[test]
+fn file_and_undo_params_are_read_strictly() {
+    assert!(from_value::<MediaParams>(&json::parse(r#"{"sessionId":"s","ref":"m","offset":-1}"#).unwrap()).is_err(), "a non-negative offset");
+    assert!(from_value::<ReadFileParams>(&json::parse(r#"{"path":"a","mode":"hex"}"#).unwrap()).is_err(), "unknown mode");
+    assert!(from_value::<UndoParams>(&json::parse(r#"{"sessionId":"s","userIndex":1}"#).unwrap()).is_err(), "revertFiles is required");
+    assert!(from_value::<ShellParams>(&json::parse(r#"{"sessionId":"s"}"#).unwrap()).is_err(), "command is required");
+    let p: PresenceFrame = from_value(&json::parse(r#"{"op":"presence","visible":false}"#).unwrap()).unwrap();
+    assert_eq!((p.visible, p.desk), (false, None));
+}
+
+#[test]
+fn a_notice_is_a_log_update_with_its_kind() {
+    let n = BridgeNotice { notice: NoticeKind::HistoryTruncated, severity: NoticeSeverity::Info, description: None };
+    let u = n.update(obj! { "leash" => obj! { "synthetic" => true } });
+    assert_eq!(u.to_json(), r#"{"sessionUpdate":"notice","notice":"historyTruncated","severity":"info","_meta":{"leash":{"synthetic":true}}}"#);
 }

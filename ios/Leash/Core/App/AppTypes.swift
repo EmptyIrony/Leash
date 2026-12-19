@@ -171,14 +171,6 @@ extension PendingRequest {
     }
 }
 
-struct BrowseResult {
-    let path: String
-    let parent: String?
-    let isGit: Bool
-    let dirs: [String]
-    let files: [String]
-}
-
 /// A conversation to bring on screen (a Bark tap, the Live Activity): RootView routes to it.
 struct OpenRequest: Equatable {
     let id = UUID()

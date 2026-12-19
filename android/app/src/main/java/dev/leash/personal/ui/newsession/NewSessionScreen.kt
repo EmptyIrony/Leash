@@ -34,7 +34,7 @@ import dev.leash.personal.text.res
 import dev.leash.personal.ui.files.FileKinds
 import dev.leash.personal.ui.files.icon
 import dev.leash.personal.core.AppModel
-import dev.leash.personal.core.BrowseResult
+import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.components.LazyScreen
 import dev.leash.personal.ui.design.Leash

@@ -201,22 +201,33 @@ final class PlanItem: Identifiable {
     var path: String?
 }
 
+/// A notice the bridge put in the log (`BridgeNotice`), worded here by its kind.
 @Observable
 final class NoticeItem: Identifiable {
     let id = UUID()
+    /// info | warning | error
     let severity: String
+    /// nil: one this build could not read (shown as a plain notice)
+    let kind: NoticeKind?
     let title: String
     let detail: String?
-    init(severity: String, title: String, detail: String?) { self.severity = severity; self.title = title; self.detail = detail }
+    init(severity: String, kind: NoticeKind?, title: String, detail: String?) {
+        self.severity = severity; self.kind = kind; self.title = title; self.detail = detail
+    }
 
     convenience init(update u: JSON) {
-        let severity = u["severity"]?.string ?? "info"
-        // the bridge's mark where it left older history out; its own words are English only
-        if u["_meta"]?["leash"]?["historyTruncated"]?.bool == true {
-            self.init(severity: severity, title: String(localized: "Earlier history not shown"),
+        guard let n = try? u.decoded(as: BridgeNotice.self, what: "notice") else {
+            self.init(severity: u["severity"]?.string ?? "error", kind: nil, title: String(localized: "Notice"), detail: u["description"]?.string)
+            return
+        }
+        switch n.notice {
+        case .historyTruncated:
+            self.init(severity: n.severity.rawValue, kind: n.notice, title: String(localized: "Earlier history not shown"),
                       detail: String(localized: "Open the conversation on the computer to see all of it."))
-        } else {
-            self.init(severity: severity, title: u["title"]?.string ?? String(localized: "Notice"), detail: u["description"]?.string)
+        case .promptFailed:
+            self.init(severity: n.severity.rawValue, kind: n.notice, title: String(localized: "Prompt failed"), detail: n.description)
+        case .subagentFailed:
+            self.init(severity: n.severity.rawValue, kind: n.notice, title: String(localized: "Subagent failed"), detail: n.description)
         }
     }
 }

@@ -148,7 +148,8 @@ extension AppModel {
             guard let push = decodeOrReport(m, as: QueuePush.self, what: "queue push") else { return }
             if let s = stores[push.sessionId] { s.queued = push.items.map { QueuedMessage($0) } }
         case "shell":
-            if let sid = m["sessionId"]?.string, let s = stores[sid] { s.shellRunning = m["running"]?.bool == true }
+            guard let push = decodeOrReport(m, as: ShellPush.self, what: "shell push") else { return }
+            stores[push.sessionId]?.shellRunning = push.running
         case "session_flags":
             guard let push = decodeOrReport(m, as: SessionFlagsPush.self, what: "session_flags push") else { return }
             if let s = stores[push.sessionId] { s.autoApprove = push.autoApprove }
@@ -186,7 +187,7 @@ extension AppModel {
                 quotaErrors[m["agentId"]?.string ?? "agy"] = error.localizedDescription
             }
         case "usage_changed":
-            usageVersion += 1
+            if decodeOrReport(m, as: UsageChangedPush.self, what: "usage_changed push") != nil { usageVersion += 1 }
         case "session_rewound":
             guard let sid = decodeOrReport(m, as: SessionRewoundPush.self, what: "session_rewound push")?.sessionId,
                   let store = stores[sid] else { return }

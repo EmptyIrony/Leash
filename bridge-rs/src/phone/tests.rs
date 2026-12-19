@@ -98,7 +98,7 @@ impl Phone {
                             obj! { "id" => m.get("id").clone(), "status" => status, "headers" => headers, "body" => body }
                         }
                     };
-                    if let Some(c) = me.get() { relay_answer(c, &frame); }
+                    if let Some(c) = me.get() { relay_answer(c, crate::protocol::from_value(&frame).unwrap()); }
                 });
             }
             g.lock().unwrap().push(m);
