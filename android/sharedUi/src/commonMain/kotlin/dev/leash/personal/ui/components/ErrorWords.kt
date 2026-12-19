@@ -134,11 +134,9 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
         val head = when (p.kind) {
             AgentProblemKind.NotInstalled -> s(Res.string.agent_problem_not_installed)
             AgentProblemKind.StartFailed -> s(Res.string.agent_problem_start_failed)
-            AgentProblemKind.Exited -> when {
-                p.signal != null -> s(Res.string.agent_problem_exited_signal, p.signal)
-                p.code != null -> s(Res.string.agent_problem_exited_code, p.code)
-                else -> s(Res.string.agent_problem_exited)
-            }
+            AgentProblemKind.Exited -> p.signal?.let { s(Res.string.agent_problem_exited_signal, it) }
+                ?: p.code?.let { s(Res.string.agent_problem_exited_code, it) }
+                ?: s(Res.string.agent_problem_exited)
         }
         val lines = listOf(head) + p.install.orEmpty().map { agentInstallText(it) } + listOfNotNull(p.detail?.takeIf { it.isNotEmpty() })
         return lines.joinToString("\n")
