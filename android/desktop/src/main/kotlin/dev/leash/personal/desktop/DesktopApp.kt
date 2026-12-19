@@ -11,7 +11,7 @@ import dev.leash.personal.core.SettingsStore
 import dev.leash.personal.core.ThoughtTranslator
 import dev.leash.personal.core.UnsupportedThoughtTranslationBackend
 import dev.leash.personal.desktop.settings.FileSettingsStore
-import dev.leash.personal.desktop.settings.SecretBox
+import dev.leash.personal.desktop.settings.desktopSecretBox
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,7 +40,7 @@ class DesktopApp(demo: Boolean) {
     val hooks = DesktopHooks(scope)
     val model: AppModel = desktopModel(
         scope,
-        if (demo) InMemorySettingsStore(Settings(useDemo = true)) else FileSettingsStore(FileSettingsStore.settingsFile(), SecretBox.forThisOs()),
+        if (demo) InMemorySettingsStore(Settings(useDemo = true)) else FileSettingsStore(FileSettingsStore.settingsFile(), desktopSecretBox()),
         hooks,
     )
     private val network = NetworkWatcher(scope, onChange = { model.networkChanged() })

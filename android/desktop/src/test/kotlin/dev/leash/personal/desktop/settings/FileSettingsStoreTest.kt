@@ -1,5 +1,6 @@
 package dev.leash.personal.desktop.settings
 
+import dev.leash.personal.core.SecretBox
 import dev.leash.personal.core.Settings
 import java.nio.file.Files
 import java.nio.file.Path
@@ -28,7 +29,7 @@ class FileSettingsStoreTest {
     )
 
     @Test fun roundTripsEveryFieldAndSealsTheSecrets() = runBlocking {
-        val box = SecretBox.forThisOs()
+        val box = desktopSecretBox()
         FileSettingsStore(file, box).save(full)
         assertEquals(full, FileSettingsStore(file, box).load())
         val text = file.readText()
@@ -63,8 +64,8 @@ class FileSettingsStoreTest {
     @Test fun aSecretSealedByAnotherBoxOpensEmpty() = runBlocking {
         FileSettingsStore(file, PlainSecretBox).save(full)
         val other = object : SecretBox {
-            override fun seal(plain: String) = "other:" + plain
-            override fun open(sealed: String) = if (sealed.startsWith("other:")) sealed.removePrefix("other:") else ""
+            override fun encrypt(plain: String) = "other:" + plain
+            override fun decrypt(sealed: String) = if (sealed.startsWith("other:")) sealed.removePrefix("other:") else null
         }
         val loaded = FileSettingsStore(file, other).load()
         assertEquals("", loaded.token)

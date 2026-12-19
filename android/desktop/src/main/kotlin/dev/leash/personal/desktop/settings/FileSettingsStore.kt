@@ -1,5 +1,6 @@
 package dev.leash.personal.desktop.settings
 
+import dev.leash.personal.core.SecretBox
 import dev.leash.personal.core.Settings
 import dev.leash.personal.core.SettingsStore
 import java.io.IOException
@@ -32,17 +33,22 @@ class FileSettingsStore(private val file: Path, private val secrets: SecretBox) 
             System.err.println("Leash: $file is not valid settings, starting fresh: ${e.message}")
             return@withContext Settings()
         }
-        stored.copy(token = secrets.open(stored.token), voiceApiKey = secrets.open(stored.voiceApiKey))
+        stored.copy(token = open(stored.token), voiceApiKey = open(stored.voiceApiKey))
     }
 
     override suspend fun save(settings: Settings) = withContext(Dispatchers.IO) {
-        val sealed = settings.copy(token = secrets.seal(settings.token), voiceApiKey = secrets.seal(settings.voiceApiKey))
+        val sealed = settings.copy(token = seal(settings.token), voiceApiKey = seal(settings.voiceApiKey))
         file.parent?.let { Files.createDirectories(it) }
         val tmp = file.resolveSibling(file.fileName.toString() + ".tmp")
         Files.writeString(tmp, json.encodeToString(Settings.serializer(), sealed))
         Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         Unit
     }
+
+    private fun seal(plain: String) = if (plain.isEmpty()) "" else secrets.encrypt(plain)
+
+    /** A secret that does not open is gone: the user pairs (or enters the key) again. */
+    private fun open(sealed: String) = if (sealed.isEmpty()) "" else secrets.decrypt(sealed) ?: ""
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
