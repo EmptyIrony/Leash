@@ -143,6 +143,17 @@ behaviour, reuse `:sharedUi`/`:shared`, render its screens, commit.
   (`Settings` is `@Serializable` in `:shared`; token + voice key sealed with DPAPI via JNA); `DesktopHooks` alert through
   the tray; `NetworkWatcher` polls IPv4 addresses into the shared `NetworkChange`. The demo bridge lives in `:shared`
   `jvmSharedMain` (`DemoBridge`, `DemoScript`, …; `DemoTailnetNode` in `commonMain`). `--demo` runs the window on it.
+- 2026-12-19 (S-shell): the app shell. `app/DesktopRoot` mirrors MacRootView (sidebar 204/226/300 dp, toolbar with
+  Back / Forward, Welcome / Chat / Team / Usage detail, sheets as in-window `DesktopSheet` overlays, Ctrl+K switcher, toasts,
+  cold-boot ignition after settings load). `DesktopShell` is the window's environment (`LocalDesktopShell`: model, scope,
+  `DesktopNavigation`, `TeamController`, text scale, ambient pill, `ToolbarHost`). `ShellCommand` is the one command
+  table (menu bar, switcher keycaps; every shortcut is Ctrl+…). Window prefs live in `desktop.json` beside settings.json
+  (`DesktopPrefs`). Pure logic is in `:shared` `ui/list/SidebarSections`, `QuickJump`, `RelativeAge`, `ui/IgnitionNodes`.
+  **Screen agents:** replace the named stubs (`welcome/DesktopWelcomeView`, `DesktopNewSessionSheet`,
+  `DesktopParallelRaceSheet`, `chat/DesktopChatHost`, `team/DesktopTeamView`, `usage/DesktopUsageWorkspace`,
+  `DesktopQuotaSheet`, `DesktopDailyReceiptSheet`, `settings/DesktopSettingsView`) keeping their signatures; set the
+  toolbar with `DesktopToolbarItems(title, subtitle) { actions }`; Mac tokens are `Desk.colors`, `DeskType`, `DeskRadius`;
+  sheets use `DesktopSheet` + `SheetHeader`/`SheetFooter`. Screens: `welcome`, `sidebar`, `quick-switcher`.
 - **Screenshots:** `:desktop:renderScreens` (add a screen with one line in `src/test/.../screens/ScreenRegistry.kt`; `-Pscreens=a,b`
   for a subset) writes `android/desktop/build/screens/<name>-<en|zh>-<light|dark>.png`. CJK renders fine on the worker.
 - **Real window on the worker: yes, but it is someone's live desktop.** The worker runs in an interactive session (session 1),

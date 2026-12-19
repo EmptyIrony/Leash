@@ -117,8 +117,17 @@ private fun NavPill(title: String, icon: ImageVector, tint: Color, selected: Boo
         horizontalArrangement = Arrangement.spacedBy(4.5.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(13.dp), tint = if (selected) tint else c.textSecondary)
-        Text(title, style = DeskType.of(12f, if (selected) FontWeight.SemiBold else FontWeight.Medium), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // with a badge the glyph steps aside: three pills in the 226 dp sidebar have no room for glyph, title and badge
+        if (badge == null) Icon(icon, null, Modifier.size(13.dp), tint = if (selected) tint else c.textSecondary)
+        // the title gives way first, so a narrow sidebar keeps the badge whole
+        Text(
+            title,
+            style = DeskType.of(12f, if (selected) FontWeight.SemiBold else FontWeight.Medium),
+            color = c.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
         if (badge != null) CountBadge(badge, c.attention, 9.5f)
     }
 }
