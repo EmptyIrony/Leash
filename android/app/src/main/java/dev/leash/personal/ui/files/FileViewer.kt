@@ -175,9 +175,6 @@ fun ProvideFiles(model: AppModel, agent: String, sessionId: String?, content: @C
     target?.let { FileViewerPage(it, model, agent, sessionId) { target = null } }
 }
 
-/** Opens an image the transcript holds in memory (a photo in a message) in the viewer. */
-val LocalOpenImage = androidx.compose.runtime.staticCompositionLocalOf<(String, ByteArray) -> Unit> { { _, _ -> } }
-
 /** The viewer page: text with line numbers, images that zoom, PDF pages, or a card that hands the file to another app. */
 @Composable
 fun FileViewerPage(target: ViewTarget, model: AppModel, agent: String, sessionId: String?, onClose: () -> Unit) {

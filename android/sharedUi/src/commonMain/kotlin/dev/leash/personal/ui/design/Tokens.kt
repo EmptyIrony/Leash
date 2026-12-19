@@ -191,7 +191,7 @@ data class LeashTypography(
                 fontWeight = weight,
                 letterSpacing = tracking.sp,
                 lineHeightStyle = trim,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                platformStyle = noFontPadding,
             )
 
         val Default = LeashTypography(
@@ -256,3 +256,6 @@ object Leash {
     val type: LeashTypography
         @Composable @ReadOnlyComposable get() = LocalLeashType.current
 }
+
+/** Text without Android's legacy font padding (line heights as iOS); the desktop has none to turn off. */
+internal expect val noFontPadding: PlatformTextStyle?

@@ -65,6 +65,10 @@ import dev.leash.personal.ui.markdown.InlineText
 import dev.leash.personal.ui.markdown.MarkdownStreamSanitizer
 import dev.leash.personal.ui.markdown.rememberInline
 import kotlinx.coroutines.launch
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.copied
+import dev.leash.personal.ui.res.copy
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Top-level inline thought row rendered during live turns (mirrors iOS `ThoughtRow.swift`):
@@ -85,7 +89,7 @@ fun ThoughtRow(
     val openFile = LocalOpenFile.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    val copiedLabel = stringResource(R.string.copied)
+    val copiedLabel = stringResource(Res.string.copied)
     var menu by remember { mutableStateOf(false) }
 
     val trState = translator?.state?.collectAsStateWithLifecycle()?.value ?: ThoughtTranslationState()
@@ -166,7 +170,7 @@ fun ThoughtRow(
         }
         LeashMenu(menu, { menu = false }) {
             LeashMenuItem(
-                stringResource(R.string.copy),
+                stringResource(Res.string.copy),
                 {
                     menu = false
                     scope.launch {

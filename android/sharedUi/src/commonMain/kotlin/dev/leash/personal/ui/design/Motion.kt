@@ -1,6 +1,5 @@
 package dev.leash.personal.ui.design
 
-import android.animation.ValueAnimator
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.AnimationSpec
@@ -65,8 +64,6 @@ enum class MotionCurve(val spring: SpringParams, val reducedMillis: Int) {
 
 /** True when the system has animations turned off (Developer options or Accessibility > Remove animations). */
 val LocalReduceMotion = staticCompositionLocalOf { false }
-
-fun systemReducesMotion(): Boolean = !ValueAnimator.areAnimatorsEnabled()
 
 /** Motion tokens and transitions for the current reduce-motion setting. */
 object Motion {

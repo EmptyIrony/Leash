@@ -37,6 +37,10 @@ import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.components.LeashSheet
 import dev.leash.personal.ui.markdown.MarkdownPlain
 import kotlinx.coroutines.launch
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.copied
+import dev.leash.personal.ui.res.copy
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * A long press on a message: Copy (the original text) and Select text (a sheet with the platform's own selection handles and
@@ -70,10 +74,10 @@ fun MessageMenu(
         },
     ) {
         content()
-        val copiedLabel = stringResource(R.string.copied)
+        val copiedLabel = stringResource(Res.string.copied)
         LeashMenu(menu, { menu = false }, offset = offset) {
             LeashMenuItem(
-                stringResource(R.string.copy),
+                stringResource(Res.string.copy),
                 {
                     menu = false
                     scope.launch {

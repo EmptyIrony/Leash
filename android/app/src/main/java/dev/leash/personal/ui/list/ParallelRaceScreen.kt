@@ -77,6 +77,9 @@ import dev.leash.personal.ui.design.components.TextArea
 import kotlinx.coroutines.launch
 import dev.leash.personal.text.res
 import dev.leash.personal.text.errorText
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.status_offline
+import org.jetbrains.compose.resources.stringResource
 
 internal class RaceLane(
     val agentId: String,
@@ -386,13 +389,8 @@ private fun RaceSetupContent(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(a.label, style = Leash.type.body.medium(), color = c.textPrimary)
                             Text(
-                                stringResource(
-                                    when {
-                                        !a.isReady -> R.string.status_offline
-                                        on -> R.string.race_agent_racing
-                                        else -> R.string.race_agent_ready
-                                    }
-                                ),
+                                if (!a.isReady) stringResource(Res.string.status_offline)
+                                else stringResource(if (on) R.string.race_agent_racing else R.string.race_agent_ready),
                                 style = Leash.type.caption,
                                 color = if (on) tint else c.textSecondary,
                             )

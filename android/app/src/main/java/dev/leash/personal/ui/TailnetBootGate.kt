@@ -77,6 +77,9 @@ import dev.leash.personal.ui.design.shimmer
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.retry
+import org.jetbrains.compose.resources.stringResource
 
 private const val TAILNET_CONNECTED_BEAT_MS = 900L
 private const val TAILNET_EARLY_ACTIONS_DELAY_MS = 1_500L
@@ -231,7 +234,7 @@ fun TailnetBootGate(
                         icon = LeashIcons.settings,
                     )
                     LeashButton(
-                        text = stringResource(R.string.retry),
+                        text = stringResource(Res.string.retry),
                         onClick = {
                             timedOut = false
                             attempt++

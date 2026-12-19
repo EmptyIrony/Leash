@@ -50,6 +50,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.image_failed_format
+import dev.leash.personal.ui.res.image_loading
+import dev.leash.personal.ui.res.open
+import org.jetbrains.compose.resources.stringResource
 
 /** A row that is only flung past asks the bridge for nothing. */
 private const val SETTLE_MS = 100L
@@ -107,7 +112,7 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
     val imgH = image.height
     val pixels = if (imgW != null && imgH != null) decodedSize(imgW, imgH) else null
     val res = res()
-    val unreadable = stringResource(R.string.image_failed_format)
+    val unreadable = stringResource(Res.string.image_failed_format)
     val unavailable = stringResource(R.string.image_unavailable)
 
     LaunchedEffect(image.ref, attempt) {
@@ -120,7 +125,7 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
             val entry = InlineImages.get(key) ?: run {
                 val data = m.images.load(image.ref, transcript.sessionId ?: throw BridgeError.notConnected(), transcript.agent)
                 val bitmap = withContext(Dispatchers.Default) { decodeImage(data) } ?: throw BridgeError(-3, unreadable, issue = Issue.UnsupportedImage)
-                InlineImages.Entry(bitmap, data, name, Clock.now()).also { InlineImages.put(key, it) }
+                InlineImages.Entry(bitmap.asImageBitmap(), data, name, Clock.now()).also { InlineImages.put(key, it) }
             }
             shown = entry
             if (pixels == null) grew()
@@ -145,9 +150,9 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
     when {
         entry != null -> {
             val open = LocalOpenImage.current
-            val label = stringResource(R.string.open)
+            val label = stringResource(Res.string.open)
             Image(
-                entry.bitmap.asImageBitmap(), description,
+                entry.bitmap, description,
                 bounds.pixelSize(pixels ?: (entry.bitmap.width to entry.bitmap.height)).clip(LeashShapes.card).border(1.dp, c.hairline, LeashShapes.card)
                     .pressable(scale = PressScale.Row, onClickLabel = label) { entry.data?.let { open(name, it) } },
                 contentScale = ContentScale.Fit,
@@ -157,7 +162,7 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
         pixels != null -> Box(
             bounds.pixelSize(pixels).clip(LeashShapes.card).background(c.bgSunken).semantics { contentDescription = description },
             contentAlignment = Alignment.Center,
-        ) { Spinner(size = 20.dp, label = stringResource(R.string.image_loading)) }
+        ) { Spinner(size = 20.dp, label = stringResource(Res.string.image_loading)) }
         else -> ImageLoadingBox(Modifier.widthIn(max = maxWidth))
     }
 }

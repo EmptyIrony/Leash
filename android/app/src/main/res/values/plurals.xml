@@ -43,14 +43,6 @@
         <item quantity="one">%1$d unchanged line</item>
         <item quantity="other">%1$d unchanged lines</item>
     </plurals>
-    <plurals name="status_agents_ready">
-        <item quantity="one">%1$s · %2$d agent ready</item>
-        <item quantity="other">%1$s · %2$d agents ready</item>
-    </plurals>
-    <plurals name="status_agents_some_ready">
-        <item quantity="one">%1$s · %2$d/%3$d agent ready</item>
-        <item quantity="other">%1$s · %2$d/%3$d agents ready</item>
-    </plurals>
     <plurals name="summary_agents">
         <item quantity="one">ran %1$d agent</item>
         <item quantity="other">ran %1$d agents</item>

@@ -16,3 +16,6 @@ val LocalContentGrew = staticCompositionLocalOf<() -> Unit> { {} }
 
 /** The app model, for views deep in a transcript that fetch files (provided once at the root). */
 val LocalAppModel = staticCompositionLocalOf<AppModel?> { null }
+
+/** Words a failure for the user (the app's localized error text), for views deep in a transcript that load something. Each app provides it at its root. */
+val LocalErrorText = staticCompositionLocalOf<(Throwable) -> String> { error("LocalErrorText is not provided: the app root provides its error wording") }

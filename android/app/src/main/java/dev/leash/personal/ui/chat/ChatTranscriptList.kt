@@ -74,6 +74,9 @@ import dev.leash.personal.ui.design.components.TopBar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.retry
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Scrollable conversation transcript with history pagination, pin-to-bottom tracking, and status banners.
@@ -275,7 +278,7 @@ internal fun ChatTranscriptList(
                     Icon(LeashIcons.locked, null, Modifier.size(18.dp), tint = c.textSecondary)
                     Text(lockText(lockedBy), style = Leash.type.subheadline, color = c.textPrimary)
                 }
-                LeashButton(stringResource(R.string.retry), { scope.launch { model.attach(store) } }, style = ButtonStyle.Plain)
+                LeashButton(stringResource(Res.string.retry), { scope.launch { model.attach(store) } }, style = ButtonStyle.Plain)
             }
         }
     }

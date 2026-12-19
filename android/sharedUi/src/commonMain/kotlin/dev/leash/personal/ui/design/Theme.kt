@@ -1,7 +1,5 @@
 package dev.leash.personal.ui.design
 
-import android.app.Activity
-import android.os.PowerManager
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,16 +16,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
-import androidx.lifecycle.compose.LifecycleResumeEffect
 
 /**
  * Leash's design system root (DESIGN.md). Provides the colour and type tokens, press feedback instead of ripples,
@@ -46,25 +36,11 @@ fun LeashDesignTheme(
 ) {
     val colors = remember(dark, highContrast) { LeashDesignColors.of(dark, highContrast) }
     val type = LeashTypography.Default
-    val context = LocalContext.current
-    var reduced by remember { mutableStateOf(systemReducesMotion()) }
-    var ecoPower by remember { mutableStateOf(context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
-    LifecycleResumeEffect(Unit) {
-        reduced = systemReducesMotion()
-        ecoPower = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-        onPauseOrDispose { }
-    }
+    val system = systemDisplay()
+    val reduced = system.reduceMotion
+    val ecoPower = system.powerSave
     val indication = remember(reduced, colors) { LeashIndication(PressScale.Compact.value, reduced, focusRing = colors.accent) }
-    val view = LocalView.current
-    if (systemBars && !view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as? Activity)?.window ?: return@SideEffect
-            WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !dark
-                isAppearanceLightNavigationBars = !dark
-            }
-        }
-    }
+    if (systemBars) SystemBarsEffect(dark)
     MaterialTheme(
         colorScheme = materialScheme(colors),
         typography = materialType(type),
@@ -132,3 +108,14 @@ private fun materialType(t: LeashTypography) = Typography(
     bodyLarge = t.body, bodyMedium = t.callout, bodySmall = t.footnote,
     labelLarge = t.subheadline.medium(), labelMedium = t.footnote.medium(), labelSmall = t.caption.medium(),
 )
+
+/** What the system asks of drawing: animations off ([reduceMotion]) and battery saver ([powerSave], no glass blur). */
+internal class SystemDisplay(val reduceMotion: Boolean, val powerSave: Boolean)
+
+/** The system's [SystemDisplay], read again each time the app comes back to the foreground (none of it on the desktop). */
+@Composable
+internal expect fun systemDisplay(): SystemDisplay
+
+/** Sets the status/navigation bar icon colour for [dark] (Android; the desktop has no system bars). */
+@Composable
+internal expect fun SystemBarsEffect(dark: Boolean)

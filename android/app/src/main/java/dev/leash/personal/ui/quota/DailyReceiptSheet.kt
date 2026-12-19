@@ -76,6 +76,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.copied
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Interactive 3D Holographic Obsidian Orbit Debrief sheet mirroring iOS `IOSDailyReceiptSheet.swift`
@@ -129,7 +132,7 @@ fun DailyReceiptSheet(
 
     val cardLayer = rememberGraphicsLayer()
     val activeReport = report
-    val copiedToast = stringResource(R.string.copied)
+    val copiedToast = stringResource(Res.string.copied)
 
     fun exportPng(share: Boolean) {
         val r = activeReport ?: return
@@ -294,7 +297,7 @@ fun DailyReceiptSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 LeashButton(
-                    text = stringResource(if (copied) R.string.copied else R.string.debrief_copy_image),
+                    text = if (copied) stringResource(Res.string.copied) else stringResource(R.string.debrief_copy_image),
                     onClick = { exportPng(share = false) },
                     modifier = Modifier.weight(1f),
                     style = ButtonStyle.Tinted,

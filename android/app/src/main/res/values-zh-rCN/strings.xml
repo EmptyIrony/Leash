@@ -1,14 +1,5 @@
 <resources>
     <string name="app_name">拴绳</string>
-    <string name="status_bridge">Bridge</string>
-    <string name="status_demo">演示 Bridge</string>
-    <string name="status_agent_ready">%1$s · agy 就绪</string>
-    <string name="status_agent_starting">%1$s · 正在启动 agy…</string>
-    <string name="status_agent_down">%1$s · agy 未运行</string>
-    <string name="status_connecting">正在连接…</string>
-    <string name="status_reconnecting">正在重连…</string>
-    <string name="status_not_connected">未连接</string>
-    <string name="status_offline">离线</string>
     <string name="app_name_title">拴绳</string>
     <string name="search_conversations">搜索对话</string>
     <string name="search">搜索</string>
@@ -109,7 +100,6 @@
     <string name="open_app_settings">打开应用设置</string>
     <string name="camera_unavailable">没有可用的相机。请粘贴配对链接，或手动填写地址。</string>
     <string name="camera_denied">相机权限已关闭。请在应用设置中允许，或改用粘贴配对链接。</string>
-    <string name="copy">复制</string>
     <string name="show_more">展开</string>
     <string name="show_less">收起</string>
     <string name="show_all_lines">显示全部 %1$d 行</string>
@@ -151,7 +141,6 @@
     <string name="lock_desktop">Claude 桌面 App 正在这个对话里运行任务，跑完后这里会自动重新打开。</string>
     <string name="lock_agy">Antigravity 桌面 App 正在这个对话里运行任务，跑完后这里会自动重新打开。</string>
     <string name="lock_other">另一台设备正在这个对话里运行任务，跑完后这里会自动重新打开。</string>
-    <string name="retry">重试</string>
     <string name="browse_files">浏览文件</string>
     <string name="copy_folder_path">复制文件夹路径</string>
     <string name="more_options">更多选项</string>
@@ -282,15 +271,11 @@
     <string name="file_close">关闭</string>
     <string name="pdf_page">第 %1$d / %2$d 页</string>
     <string name="image_zoomable">图片。双指缩放，双击放大</string>
-    <string name="open">打开</string>
     <string name="attachment_desc">附件 %1$s</string>
     <string name="attachment_hint">打开文件</string>
-    <string name="image_loading">正在载入图片</string>
-    <string name="image_failed_format">无法在对话中显示这种图片格式</string>
     <string name="image_too_large">图片超过 16 MB</string>
     <string name="image_unsupported">不支持的图片来源</string>
     <string name="image_invalid">图片数据无效</string>
-    <string name="image">图片</string>
     <string name="history_truncated_title">更早的记录未显示</string>
     <string name="history_truncated_detail">在电脑上打开这个对话可查看全部内容。</string>
     <string name="notice_prompt_failed">这条消息处理失败</string>
@@ -393,7 +378,6 @@
     <string name="summary_more">" 等 %1$d 项"</string>
     <string name="summary_thought">思考完毕</string>
     <string name="conversation_untitled">对话 %1$s</string>
-    <string name="code_label">代码</string>
     <string name="image_numbered">图片 %1$d</string>
     <string name="tokens_per_second">%1$.0f tok/s</string>
     <string name="duration_day">%1$d天</string>
@@ -535,7 +519,6 @@
     <string name="forked_conversation">已分叉对话</string>
 
     <!-- iOS 对齐：通用、提示与实时时间线 -->
-    <string name="copied">已复制</string>
     <string name="copied_path">已复制路径</string>
     <string name="thinking_plain">思考中</string>
     <string name="failed_count_suffix">%1$d 项失败</string>

@@ -1,6 +1,5 @@
 package dev.leash.personal.ui.markdown
 
-import android.content.ClipData
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -27,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,9 +38,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -58,15 +56,24 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import dev.leash.personal.R
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.components.CodeBlock as CodeBlockView
 import dev.leash.personal.ui.design.components.Hairline
+import dev.leash.personal.ui.design.plainTextClipEntry
 import dev.leash.personal.ui.design.semibold
-import dev.leash.personal.ui.embed.AgentEmbedView
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.code_label
+import dev.leash.personal.ui.res.copied
+import dev.leash.personal.ui.res.copy
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
+
+/** Draws an agent's embedded widget (a `Block.Embed`): a platform web view, so each app provides it at its root. */
+val LocalMarkdownEmbed = staticCompositionLocalOf<@Composable (src: String, modifier: Modifier) -> Unit> {
+    error("LocalMarkdownEmbed is not provided: the app root provides its embed view")
+}
 
 /** The annotation tag that marks inline code; [InlineText] paints its rounded background. */
 internal const val CODE_TAG = "leash.code"
@@ -272,7 +279,7 @@ private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color, 
         is Block.Code -> CodeBlock(b.code, b.lang)
         is Block.Table -> MarkdownTable(b, onOpenFile, color)
         Block.Rule -> Hairline(Modifier.padding(vertical = 8.dp))
-        is Block.Embed -> AgentEmbedView(b.src, Modifier.padding(vertical = 2.dp))
+        is Block.Embed -> LocalMarkdownEmbed.current(b.src, Modifier.padding(vertical = 2.dp))
         is Block.Image -> MarkdownImage(b.src, b.alt, modifier = Modifier.padding(vertical = 2.dp))
         is Block.MentionedImages -> b.srcs.forEach { MarkdownImage(it, quiet = true) }   // shown only when they load
     }
@@ -283,14 +290,14 @@ private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color, 
 fun CodeBlock(code: String, lang: String, modifier: Modifier = Modifier) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    val copiedLabel = stringResource(R.string.copied)
+    val copiedLabel = stringResource(Res.string.copied)
     CodeBlockView(
-        code, modifier, language = lang.ifEmpty { stringResource(R.string.code_label) },
-        copyLabel = stringResource(R.string.copy),
+        code, modifier, language = lang.ifEmpty { stringResource(Res.string.code_label) },
+        copyLabel = stringResource(Res.string.copy),
         copiedLabel = copiedLabel,
         onCopy = {
             scope.launch {
-                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("code", code)))
+                clipboard.setClipEntry(plainTextClipEntry("code", code))
                 dev.leash.personal.ui.design.ToastCenter.show(copiedLabel)
             }
         },

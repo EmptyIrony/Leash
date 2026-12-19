@@ -23,13 +23,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.util.UUID
+import dev.leash.personal.core.platform.PlatformUuid
+import dev.leash.personal.core.platform.randomUuid
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 data class ToastItem(
-    val id: UUID = UUID.randomUUID(),
+    val id: PlatformUuid = randomUuid(),
     val message: String,
     val icon: ImageVector = LeashIcons.check,
     val isError: Boolean = false,
@@ -46,7 +47,7 @@ object ToastCenter {
         _current.value = ToastItem(message = message, icon = icon, isError = isError)
     }
 
-    fun dismiss(id: UUID) {
+    fun dismiss(id: PlatformUuid) {
         if (_current.value?.id == id) _current.value = null
     }
 }

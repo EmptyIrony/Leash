@@ -1,6 +1,5 @@
 package dev.leash.personal.ui.design
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -47,11 +46,11 @@ import dev.chrisbanes.haze.rememberHazeState
  */
 val LocalGlassState = staticCompositionLocalOf<HazeState?> { null }
 
-/** Real blur needs API 31; 31 itself stays on the solid fallback (RenderNode invalidation bugs there). */
-val glassBlurSupported: Boolean get() = Build.VERSION.SDK_INT >= 32
+/** Real blur needs API 31; 31 itself stays on the solid fallback (RenderNode invalidation bugs there). Always on the desktop. */
+expect val glassBlurSupported: Boolean
 
-/** Refraction needs runtime shaders (API 33). haze-glass's own fallback has no blur, so 32 stays on [hazeBlur]. */
-val glassLensSupported: Boolean get() = Build.VERSION.SDK_INT >= 33
+/** Refraction needs runtime shaders (API 33). haze-glass's own fallback has no blur, so 32 stays on [hazeBlur]. Always on the desktop. */
+expect val glassLensSupported: Boolean
 
 /** Whether glass over a source is drawn as liquid glass here (else blurred or solid). */
 @Composable
@@ -267,8 +266,8 @@ fun Modifier.softTopEdge(): Modifier {
         blurStyle(c.bgBase, 16.dp) { progressive(HazeProgressive.verticalGradient(startIntensity = 1f, endIntensity = 0f)) }
     }
     var m = this
-    // progressive blur needs runtime shaders (API 33); below that the scrim alone
-    if (state != null && Build.VERSION.SDK_INT >= 33 && LocalGlassBlurAllowed.current) {
+    // progressive blur needs runtime shaders, like the lens (API 33); below that the scrim alone
+    if (state != null && glassLensSupported && LocalGlassBlurAllowed.current) {
         m = m.hazeBlur(HazeInput.Sources(state), style)
     }
     return m.background(scrim)

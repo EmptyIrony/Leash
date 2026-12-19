@@ -32,12 +32,6 @@
     <plurals name="unchanged_lines">
         <item quantity="other">%1$d 行未改动</item>
     </plurals>
-    <plurals name="status_agents_ready">
-        <item quantity="other">%1$s · %2$d 个 agent 就绪</item>
-    </plurals>
-    <plurals name="status_agents_some_ready">
-        <item quantity="other">%1$s · %2$d/%3$d 个 agent 就绪</item>
-    </plurals>
     <plurals name="summary_agents">
         <item quantity="other">运行了 %1$d 个 agent</item>
     </plurals>

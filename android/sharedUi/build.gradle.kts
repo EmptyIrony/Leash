@@ -1,4 +1,6 @@
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 
 // Leaf Compose UI shared by the Android app and the Windows desktop app: design system, markdown, chat entries, diffs, tool
 // cards, usage charts. Screens (phone layout vs desktop columns) stay in :app and :desktop. Strings live in composeResources
@@ -12,6 +14,10 @@ plugins {
 
 kotlin {
     jvmToolchain(17)
+
+    compilerOptions {
+        freeCompilerArgs.add("-Xexpect-actual-classes")
+    }
 
     android {
         namespace = "dev.leash.personal.sharedui"
@@ -32,6 +38,19 @@ kotlin {
         }
     }
 
+    // jvmShared: code both targets run on a JVM (OkHttp, java.io), written once; like :shared.
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    applyDefaultHierarchyTemplate {
+        common {
+            group("jvmShared") {
+                withCompilations {
+                    it.target.platformType == KotlinPlatformType.jvm ||
+                        it.target.platformType == KotlinPlatformType.androidJvm
+                }
+            }
+        }
+    }
+
     sourceSets {
         commonMain.dependencies {
             api(project(":shared"))
@@ -45,8 +64,15 @@ kotlin {
             api(libs.haze.blur)
             api(libs.haze.glass)
         }
+        androidMain.dependencies {
+            implementation(libs.androidx.core.ktx)
+        }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+        }
+        jvmTest.dependencies {
+            implementation(libs.junit)
+            implementation(compose.desktop.currentOs)
         }
     }
 }
@@ -55,4 +81,11 @@ compose.resources {
     publicResClass = true
     packageOfResClass = "dev.leash.personal.ui.res"
     generateResClass = always
+}
+
+// Keep `./gradlew testDebugUnitTest` from android/ running the sharedUi suites on both targets (like :shared).
+tasks.register("testDebugUnitTest") {
+    group = "verification"
+    description = "Runs sharedUi unit tests on both Android host and Desktop JVM targets."
+    dependsOn("testAndroidHostTest", "jvmTest")
 }

@@ -63,6 +63,10 @@ import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.tabular
 import dev.leash.personal.ui.markdown.MarkdownView
 import kotlinx.coroutines.launch
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.copied
+import dev.leash.personal.ui.res.copy
+import org.jetbrains.compose.resources.stringResource
 
 private val AnswerCap: Dp = 176.dp
 
@@ -109,9 +113,9 @@ fun SideQuestionTray(item: SideQuestion, index: Int, total: Int, collapsed: Bool
                         Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).onSizeChanged { naturalPx = it.height }) { MarkdownView(answer, open, animateEntrance = true) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val copiedLabel = stringResource(R.string.copied)
+                        val copiedLabel = stringResource(Res.string.copied)
                         LeashButton(
-                            stringResource(R.string.copy),
+                            stringResource(Res.string.copy),
                             {
                                 scope.launch {
                                     clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("answer", answer)))
@@ -152,9 +156,9 @@ private fun SideAnswerSheet(item: SideQuestion, open: (String) -> Unit, dismiss:
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(item.question, style = Leash.type.headline, color = c.textSecondary)
             MarkdownView(item.answer.orEmpty(), open)
-            val copiedLabel = stringResource(R.string.copied)
+            val copiedLabel = stringResource(Res.string.copied)
             LeashButton(
-                stringResource(R.string.copy),
+                stringResource(Res.string.copy),
                 {
                     scope.launch {
                         clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("answer", item.answer.orEmpty())))

@@ -1,14 +1,5 @@
 <resources>
     <string name="app_name">Leash</string>
-    <string name="status_bridge">Bridge</string>
-    <string name="status_demo">Demo bridge</string>
-    <string name="status_agent_ready">%1$s · agy ready</string>
-    <string name="status_agent_starting">%1$s · starting agy…</string>
-    <string name="status_agent_down">%1$s · agy down</string>
-    <string name="status_connecting">Connecting…</string>
-    <string name="status_reconnecting">Reconnecting…</string>
-    <string name="status_not_connected">Not connected</string>
-    <string name="status_offline">Offline</string>
     <string name="app_name_title">Leash</string>
     <string name="search_conversations">Search conversations</string>
     <string name="search">Search</string>
@@ -109,7 +100,6 @@
     <string name="open_app_settings">Open app settings</string>
     <string name="camera_unavailable">No camera is available. Paste the pairing link or enter the address instead.</string>
     <string name="camera_denied">Camera access is off. Allow it in the app settings, or paste the pairing link instead.</string>
-    <string name="copy">Copy</string>
     <string name="show_more">Show more</string>
     <string name="show_less">Show less</string>
     <string name="show_all_lines">Show all %1$d lines</string>
@@ -151,7 +141,6 @@
     <string name="lock_desktop">The Claude desktop app is running a task in this conversation. It reopens here when that finishes.</string>
     <string name="lock_agy">The Antigravity desktop app is running a task in this conversation. It reopens here when that finishes.</string>
     <string name="lock_other">Another device is running a task in this conversation. It reopens here when that finishes.</string>
-    <string name="retry">Retry</string>
     <string name="browse_files">Browse files</string>
     <string name="copy_folder_path">Copy folder path</string>
     <string name="more_options">More options</string>
@@ -293,15 +282,11 @@
     <string name="file_close">Close</string>
     <string name="pdf_page">Page %1$d of %2$d</string>
     <string name="image_zoomable">Image. Pinch to zoom, double tap to zoom in</string>
-    <string name="open">Open</string>
     <string name="attachment_desc">Attachment %1$s</string>
     <string name="attachment_hint">Opens the file</string>
-    <string name="image_loading">Loading image</string>
-    <string name="image_failed_format">This image format can\'t be shown inline</string>
     <string name="image_too_large">Image is larger than 16 MB</string>
     <string name="image_unsupported">Unsupported image source</string>
     <string name="image_invalid">Invalid image data</string>
-    <string name="image">Image</string>
     <string name="history_truncated_title">Earlier history not shown</string>
     <string name="history_truncated_detail">Open the conversation on the computer to see all of it.</string>
     <string name="notice_prompt_failed">Prompt failed</string>
@@ -410,7 +395,6 @@
     <string name="summary_more">" +%1$d more"</string>
     <string name="summary_thought">Thought it through</string>
     <string name="conversation_untitled">Conversation %1$s</string>
-    <string name="code_label">code</string>
     <string name="image_numbered">Image %1$d</string>
     <string name="tokens_per_second">%1$.0f tok/s</string>
     <!-- durations: the unit words and how they join -->
@@ -557,7 +541,6 @@
     <string name="forked_conversation">Forked conversation</string>
 
     <!-- iOS parity: common, toasts, live timeline -->
-    <string name="copied">Copied</string>
     <string name="copied_path">Copied path</string>
     <string name="thinking_plain">Thinking</string>
     <string name="failed_count_suffix">%1$d failed</string>

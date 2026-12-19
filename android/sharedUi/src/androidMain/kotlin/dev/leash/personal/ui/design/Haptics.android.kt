@@ -13,7 +13,6 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalView
 import dev.leash.personal.core.Haptic
 
@@ -109,22 +108,17 @@ object LeashHaptics {
         else @Suppress("DEPRECATION") ctx.getSystemService(Vibrator::class.java)
 }
 
-/** The app's Haptics setting (Settings > Haptics); the system setting applies on top. */
-val LocalHapticsEnabled = staticCompositionLocalOf { true }
-
 /** Plays Leash haptics on the current view; everything is a no-op when haptics are off. */
-class HapticsPlayer internal constructor(private val view: View, private val enabled: Boolean) {
-    /** The user just did something. */
-    fun touch(h: Haptic) { if (enabled) LeashHaptics.touch(view, h) }
-    fun toggle(on: Boolean) { if (enabled) LeashHaptics.toggle(view, on) }
-    fun impact(intensity: Float) { if (enabled) LeashHaptics.impact(view, intensity) }
-    /** The agent just did something (needs you, long task finished, async failure). */
-    fun event(h: Haptic) { if (enabled) LeashHaptics.event(view, h) }
+private class ViewHapticsPlayer(private val view: View, private val enabled: Boolean) : HapticsPlayer {
+    override fun touch(h: Haptic) { if (enabled) LeashHaptics.touch(view, h) }
+    override fun toggle(on: Boolean) { if (enabled) LeashHaptics.toggle(view, on) }
+    override fun impact(intensity: Float) { if (enabled) LeashHaptics.impact(view, intensity) }
+    override fun event(h: Haptic) { if (enabled) LeashHaptics.event(view, h) }
 }
 
 @Composable
-fun rememberHaptics(): HapticsPlayer {
+actual fun rememberHaptics(): HapticsPlayer {
     val view = LocalView.current
     val enabled = LocalHapticsEnabled.current
-    return remember(view, enabled) { HapticsPlayer(view, enabled) }
+    return remember(view, enabled) { ViewHapticsPlayer(view, enabled) }
 }

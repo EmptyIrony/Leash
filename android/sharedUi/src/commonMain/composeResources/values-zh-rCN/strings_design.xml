@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_bridge">Bridge</string>
+    <string name="status_demo">演示 Bridge</string>
+    <string name="status_agent_ready">%1$s · agy 就绪</string>
+    <string name="status_agent_starting">%1$s · 正在启动 agy…</string>
+    <string name="status_agent_down">%1$s · agy 未运行</string>
+    <string name="status_connecting">正在连接…</string>
+    <string name="status_reconnecting">正在重连…</string>
+    <string name="status_not_connected">未连接</string>
+    <string name="status_offline">离线</string>
+    <string name="image_loading">正在载入图片</string>
+    <string name="image_failed_format">无法在对话中显示这种图片格式</string>
+    <string name="image">图片</string>
+    <string name="open">打开</string>
+    <string name="retry">重试</string>
+    <string name="code_label">代码</string>
+    <string name="copy">复制</string>
+    <string name="copied">已复制</string>
+</resources>

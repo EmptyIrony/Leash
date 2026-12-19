@@ -63,6 +63,9 @@ import dev.leash.personal.ui.design.components.LeashButton
 import dev.leash.personal.ui.design.pressable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.retry
+import org.jetbrains.compose.resources.stringResource
 
 /** Loaded embed HTML and the last measured height per agent|src, so scrolling a lazy transcript doesn't refetch or jump. */
 object EmbedCache {
@@ -137,7 +140,7 @@ fun AgentEmbedView(src: String, modifier: Modifier = Modifier) {
             ) {
                 Icon(LeashIcons.warning, null, Modifier.size(18.dp), tint = c.attention)
                 Text(error!!, Modifier.weight(1f), style = Leash.type.footnote, color = c.textSecondary)
-                LeashButton(stringResource(R.string.retry), { attempt++ }, style = ButtonStyle.Plain, size = ButtonSize.Small)
+                LeashButton(stringResource(Res.string.retry), { attempt++ }, style = ButtonStyle.Plain, size = ButtonSize.Small)
             }
             else -> Box(Modifier.fillMaxWidth().height(maxOf(height, 120f).coerceAtMost(INLINE_MAX_DP).dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
         }

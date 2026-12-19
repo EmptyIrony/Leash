@@ -74,9 +74,11 @@ import dev.leash.personal.ui.design.components.StatsLine as StatsLineView
 import dev.leash.personal.ui.design.components.UserBubble as UserBubbleView
 import dev.leash.personal.ui.markdown.MarkdownView
 import kotlinx.coroutines.launch
-
-/** Opens a file of the agent's host in the viewer (tool paths, links in the markdown, attachments); [dev.leash.personal.ui.files.ProvideFiles] sets it. */
-val LocalOpenFile = staticCompositionLocalOf<(String) -> Unit> { {} }
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.copied
+import dev.leash.personal.ui.res.copy
+import dev.leash.personal.ui.res.open
+import org.jetbrains.compose.resources.stringResource
 
 /** Something to draw: tag-only messages (a slash-command caveat, ...) render nothing. */
 fun hasUserContent(m: MessageItem): Boolean {
@@ -137,7 +139,7 @@ fun ImageTile(data: ByteArray, modifier: Modifier = Modifier, description: Strin
     val bmp = remember(data) { decodeImage(data) } ?: return
     val open = LocalOpenImage.current
     val c = Leash.colors
-    val label = stringResource(R.string.open)
+    val label = stringResource(Res.string.open)
     Image(
         bmp.asImageBitmap(), description,
         modifier.clip(LeashShapes.card).border(1.dp, c.hairline, LeashShapes.card).pressable(scale = PressScale.Row, onClickLabel = label) { open(name, data) },
@@ -190,7 +192,7 @@ fun ShellOutputView(stdout: String, stderr: String, exitCode: Int?) {
     fun clip(s: String, n: Int) = if (expanded) s else s.split('\n').take(n).joinToString("\n")
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    val copyLabel = stringResource(R.string.copy)
+    val copyLabel = stringResource(Res.string.copy)
     Column(
         Modifier.fillMaxWidth().clip(LeashShapes.inset).background(c.bgSunken).border(1.dp, c.hairline, LeashShapes.inset).padding(start = 12.dp, end = 4.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -200,7 +202,7 @@ fun ShellOutputView(stdout: String, stderr: String, exitCode: Int?) {
             Text(stringResource(R.string.output), style = Leash.type.caption2, color = c.textTertiary)
             if (failed && exitCode != null) Text(stringResource(R.string.exit_code, exitCode), style = Leash.type.caption2.tabular(), color = c.danger)
             Box(Modifier.weight(1f))
-            val copiedLabel = stringResource(R.string.copied)
+            val copiedLabel = stringResource(Res.string.copied)
             Box(
                 Modifier.size(40.dp).pressable(onClickLabel = copyLabel) {
                     scope.launch {
