@@ -18,8 +18,7 @@ import dev.leash.personal.core.QuotaWindowForecast
 import dev.leash.personal.core.id
 import dev.leash.personal.core.protocol.UsagePeriod
 import dev.leash.personal.core.protocol.UsageReport
-import dev.leash.personal.text.problemText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.design.components.SegmentedControl
 import kotlinx.coroutines.launch
 
@@ -80,7 +79,7 @@ fun UsageContentView(
         if (activeReport == null && state.usageLoading) {
             UsageLoadingRow()
         } else if (activeReport == null && err != null) {
-            UsageErrorCard(res().problemText(err))
+            UsageErrorCard(errorWords().problemText(err))
         } else if (activeReport != null && activeReport.totals.turns > 0) {
             // 3a. Summary Card + Debrief button
             UsageSummaryCard(activeReport, period, onOpenDebrief)

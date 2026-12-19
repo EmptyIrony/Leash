@@ -60,8 +60,7 @@ import dev.leash.personal.core.Haptic
 import dev.leash.personal.core.Issue
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.TailnetStatus
-import dev.leash.personal.text.problemText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LocalReduceMotion
@@ -195,7 +194,7 @@ fun TailnetBootGate(
                 is TailnetBootPhase.Connected -> listOf(phase.name, phase.address).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { null }
                 is TailnetBootPhase.TimedOut -> stringResource(R.string.tailnet_boot_timed_out_detail)
                 is TailnetBootPhase.NeedsKey -> phase.reason?.takeIf { it.isNotBlank() } ?: stringResource(R.string.tailnet_needs_key_detail)
-                is TailnetBootPhase.Failed -> res().problemText(Problem(phase.message, phase.issue))
+                is TailnetBootPhase.Failed -> errorWords().problemText(Problem(phase.message, phase.issue))
             }
 
             if (detail != null) {

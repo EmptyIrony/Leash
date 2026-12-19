@@ -8,26 +8,12 @@ import androidx.compose.ui.platform.LocalContext
 import dev.leash.personal.R
 import dev.leash.personal.core.DurationPart
 import dev.leash.personal.core.DurationUnit
-import dev.leash.personal.core.FileLimits
-import dev.leash.personal.core.Issue
-import dev.leash.personal.core.LinkState
-import dev.leash.personal.core.Problem
-import dev.leash.personal.core.protocol.AgentFeature
-import dev.leash.personal.core.protocol.AgentInstall
-import dev.leash.personal.core.protocol.AgentProblem
-import dev.leash.personal.core.protocol.AgentProblemKind
 import dev.leash.personal.core.protocol.AgentUpdateFailure
-import dev.leash.personal.core.protocol.CallFailure
-import dev.leash.personal.core.protocol.CallProblem
-import dev.leash.personal.core.protocol.LockHolder
-import dev.leash.personal.core.protocol.MissingPiece
-import dev.leash.personal.core.protocol.RewindRefusal
-import dev.leash.personal.core.toProblem
 
-// The words for what core reports as data (see core/Issue.kt, durations): core has no resources, so it stays JVM-testable, and
-// everything the user reads is worded here from res/values*/ in the device language (the bridge's own failures too, by their
-// CallProblem kind). Text that came from an agent, the network stack or Tailscale is shown as it is. The transcript's activity
-// words are :sharedUi's ui/chat/ActivityText.kt.
+// The words for what core reports as data (durations, quota windows, update failures): core has no resources, so it stays
+// JVM-testable, and the Android-only wording is here from res/values*/ in the device language. Errors (Issue, the bridge's
+// CallProblem kinds, agent problems) are worded by :sharedUi's ui/components/ErrorWords.kt; the transcript's activity words
+// are :sharedUi's ui/chat/ActivityText.kt.
 
 /** The resources of the current configuration: a composable that reads them is redone when the language changes. */
 @Composable
@@ -38,30 +24,6 @@ fun res(): Resources {
 }
 
 // MARK: agents
-
-/** Why an agent is down, in words, then its own text (stderr lines, the bridge's setup hint) as it is. */
-fun Resources.agentProblemText(p: AgentProblem): String {
-    val head = when (p.kind) {
-        AgentProblemKind.NotInstalled -> getString(R.string.agent_problem_not_installed)
-        AgentProblemKind.StartFailed -> getString(R.string.agent_problem_start_failed)
-        AgentProblemKind.Exited -> when {
-            p.signal != null -> getString(R.string.agent_problem_exited_signal, p.signal)
-            p.code != null -> getString(R.string.agent_problem_exited_code, p.code)
-            else -> getString(R.string.agent_problem_exited)
-        }
-    }
-    val lines = listOf(head) + p.install.orEmpty().map { agentInstallText(it) } + listOfNotNull(p.detail?.takeIf { it.isNotEmpty() })
-    return lines.joinToString("\n")
-}
-
-/** One way to get a missing agent going; `run` (a shell command) is shown as it is. */
-fun Resources.agentInstallText(i: AgentInstall): String = when (i.missing) {
-    MissingPiece.AgyCli -> getString(R.string.agent_install_agy_cli)
-    MissingPiece.JsRuntime -> getString(R.string.agent_install_js_runtime)
-    MissingPiece.ClaudeAdapter -> getString(R.string.agent_install_claude_adapter, i.run.orEmpty())
-    MissingPiece.CodexAdapter -> getString(R.string.agent_install_codex_adapter, i.run.orEmpty())
-    MissingPiece.Command -> getString(R.string.agent_install_command, i.command.orEmpty(), i.configPath.orEmpty())
-}
 
 /** Why a native update failed (its `detail`, the CLI's own words, goes under it). */
 fun Resources.agentUpdateFailureText(f: AgentUpdateFailure?): String = getString(
@@ -100,122 +62,3 @@ fun Resources.quotaShortLabel(window: String): String = when (window) {
     "daily" -> getString(R.string.quota_short_daily)
     else -> window
 }
-
-// MARK: issues
-
-/** Leash's own wording of an [Issue]; null for a kind without a text of its own (never the case for the ones core raises). */
-private fun Resources.issue(issue: Issue, detail: String?): String = when (issue) {
-    Issue.SetAddressAndToken -> getString(R.string.issue_set_address)
-    Issue.InvalidAddress -> getString(R.string.issue_invalid_address)
-    Issue.InvalidToken -> getString(R.string.issue_invalid_token)
-    Issue.TokenRejected -> getString(R.string.issue_token_rejected)
-    Issue.NoReply -> getString(R.string.issue_no_reply)
-    Issue.Closed -> getString(R.string.issue_closed)
-    Issue.ClosedByBridge -> if (detail == null) getString(R.string.issue_closed_by_bridge) else getString(R.string.issue_closed_by_bridge_detail, detail)
-    Issue.NotConnected -> getString(R.string.issue_not_connected)
-    Issue.TimedOut -> getString(R.string.issue_timed_out)
-    Issue.EmptyResponse -> getString(R.string.issue_empty_response)
-    Issue.UnsupportedImage -> getString(R.string.image_unsupported)
-    Issue.ImageTooLarge -> getString(R.string.image_too_large)
-    Issue.FileTooLarge -> getString(R.string.issue_file_too_large, detail ?: "", FileLimits.MAX_UPLOAD_TEXT)
-    Issue.UploadFailed -> getString(R.string.issue_upload_failed)
-    Issue.NoFileData -> getString(R.string.issue_no_file_data)
-    Issue.NoSessionId -> getString(R.string.issue_no_session_id)
-    Issue.NoAnswer -> getString(R.string.issue_no_answer)
-    Issue.TailnetUnreadable -> getString(R.string.issue_tailnet_unreadable)
-    Issue.TailnetUnexpected -> getString(R.string.issue_tailnet_unexpected)
-    Issue.TailnetNoRoute -> getString(R.string.issue_tailnet_no_route)
-    Issue.TailnetLogoutFailed -> getString(R.string.issue_tailnet_logout_failed)
-    Issue.TailnetNotStarted -> getString(R.string.issue_tailnet_not_started)
-    Issue.TailnetNotConnected -> getString(R.string.issue_tailnet_not_connected)
-    Issue.TailnetStatusFailed -> getString(R.string.issue_tailnet_status_failed)
-    Issue.TailnetNeedsKey -> getString(R.string.issue_tailnet_needs_key)
-    Issue.TailnetStopped -> getString(R.string.issue_tailnet_stopped)
-    Issue.ProtocolMismatch -> getString(R.string.issue_protocol_mismatch)
-}
-
-fun Resources.problemText(p: Problem): String = p.issue?.let { issue(it, p.detail) } ?: p.call?.let { callText(it, p.agentName) } ?: p.message
-
-/** Who has a conversation open and busy (`lockedElsewhere`): the app by its entrypoint, an unknown one by its own name. */
-private fun Resources.holderText(h: LockHolder?): String = when (val e = h?.entrypoint) {
-    "cli" -> getString(R.string.call_holder_cli)
-    "claude-desktop" -> getString(R.string.call_holder_desktop)
-    null, "" -> getString(R.string.call_holder_other)
-    else -> e
-}
-
-/** The bridge's failure of a call, worded from its kind; [agentName] is the app's name for its agent. */
-fun Resources.callText(p: CallProblem, agentName: String?): String {
-    val agent = agentName ?: p.agent ?: ""
-    return when (p.kind) {
-        CallFailure.UnknownSession -> getString(R.string.call_unknown_session)
-        CallFailure.NotAttached -> getString(R.string.call_not_attached)
-        CallFailure.MessageNotFound -> getString(R.string.call_message_not_found)
-        CallFailure.ImageNotAvailable -> getString(R.string.call_image_not_available)
-        CallFailure.LockedElsewhere -> getString(R.string.call_locked_elsewhere, holderText(p.holder))
-        CallFailure.ChangedElsewhere -> getString(R.string.call_changed_elsewhere)
-        CallFailure.AgentWorking -> if (p.agent != null) getString(R.string.call_agent_working_named, agent) else getString(R.string.call_agent_working)
-        CallFailure.RequestsPending -> getString(R.string.call_requests_pending)
-        CallFailure.ShellRunning -> getString(R.string.call_shell_running)
-        CallFailure.AlreadySent -> getString(R.string.call_already_sent)
-        CallFailure.Reattach -> getString(R.string.call_reattach)
-        CallFailure.AlreadyResolved -> getString(R.string.call_already_resolved)
-        CallFailure.AgentNotReady ->
-            (listOf(getString(R.string.call_agent_not_ready, agent)) + listOfNotNull(p.agentProblem?.let { agentProblemText(it) })).joinToString("\n")
-        CallFailure.AgentRestarted -> getString(R.string.call_agent_restarted)
-        CallFailure.AgentExited -> getString(R.string.call_agent_exited)
-        CallFailure.TimedOut -> getString(R.string.call_timed_out)
-        CallFailure.BridgeStopping -> getString(R.string.call_bridge_stopping)
-        CallFailure.Unsupported -> getString(
-            when (p.feature) {
-                AgentFeature.Steering -> R.string.call_unsupported_steering
-                AgentFeature.UndoHere -> R.string.call_unsupported_undo_here
-                AgentFeature.Fork -> R.string.call_unsupported_fork
-                AgentFeature.ForkMidway -> R.string.call_unsupported_fork_midway
-                AgentFeature.Turbo -> R.string.call_unsupported_turbo
-                AgentFeature.Orchestrator -> R.string.call_unsupported_orchestrator
-                AgentFeature.SideQuestions -> R.string.call_unsupported_side_questions
-                AgentFeature.NativeUpdate -> R.string.call_unsupported_native_update
-                AgentFeature.PhoneUse, null -> R.string.call_unsupported_phone_use
-            },
-            agent,
-        )
-        CallFailure.CannotResume -> getString(R.string.call_cannot_resume, agent)
-        CallFailure.UnknownAgent -> getString(R.string.call_unknown_agent, agent)
-        CallFailure.RewindRefused -> getString(
-            when (p.rewind) {
-                RewindRefusal.Busy -> R.string.call_rewind_busy
-                RewindRefusal.BackgroundWork -> R.string.call_rewind_background
-                RewindRefusal.ProviderRefused -> R.string.call_rewind_provider
-                RewindRefusal.Refused, null -> R.string.call_rewind_refused
-            },
-        )
-        CallFailure.NoCheckpoint -> getString(R.string.call_no_checkpoint)
-        CallFailure.OutsideHome -> getString(R.string.call_outside_home)
-        CallFailure.NotAFile -> getString(R.string.call_not_a_file)
-        CallFailure.FileTooLarge -> getString(R.string.call_file_too_large, FileLimits.sizeText(p.size ?: 0), FileLimits.sizeText(p.limit ?: 0))
-        CallFailure.FileNotFound -> getString(R.string.call_file_not_found, p.path.orEmpty())
-        CallFailure.FileUnreadable -> getString(R.string.call_file_unreadable, p.path.orEmpty(), p.io.orEmpty())
-        CallFailure.UploadFailed -> getString(R.string.call_upload_failed)
-        CallFailure.NoThread -> getString(R.string.call_no_thread)
-        CallFailure.AlreadyInThread -> getString(R.string.call_already_in_thread)
-        CallFailure.NobodyHolds -> getString(R.string.call_nobody_holds)
-        CallFailure.HandOverUnderway -> getString(R.string.call_hand_over_underway)
-        CallFailure.ThreadDone -> getString(R.string.call_thread_done)
-        CallFailure.AlreadyHolds -> getString(R.string.call_already_holds, agent)
-        CallFailure.NeedsFolder -> getString(R.string.call_needs_folder, agent)
-        CallFailure.NoConversationYet -> getString(R.string.call_no_conversation_yet, agent)
-        CallFailure.NoSchedule -> getString(R.string.call_no_schedule)
-        CallFailure.ScheduleStarting -> getString(R.string.call_schedule_starting)
-        CallFailure.NothingToApprove -> getString(R.string.call_nothing_to_approve)
-    }
-}
-
-fun Resources.errorText(e: Throwable): String = problemText(e.toProblem())
-
-/** Why the link is down, in words; the system's own text when Leash did not find the problem itself. */
-fun Resources.linkText(reason: String, issue: Issue?, detail: String?): String = issue?.let { issue(it, detail) } ?: reason
-
-fun Resources.linkText(s: LinkState.Waiting): String = linkText(s.reason, s.issue, s.detail)
-
-fun Resources.linkText(s: LinkState.Failed): String = linkText(s.reason, s.issue, s.detail)

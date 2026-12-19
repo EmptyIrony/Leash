@@ -1,0 +1,43 @@
+package dev.leash.personal.ui
+
+import dev.leash.personal.core.Issue
+import dev.leash.personal.core.Problem
+import dev.leash.personal.core.protocol.CallFailure
+import dev.leash.personal.core.protocol.CallProblem
+import dev.leash.personal.core.protocol.LockHolder
+import dev.leash.personal.ui.components.ErrorWords
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.w3c.dom.Element
+
+/** The error wording reads exactly strings_errors.xml and fills its templates as stringResource does. */
+class ErrorWordsTest {
+    private fun texts(dir: String): Map<String, String> {
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(File("src/commonMain/composeResources/$dir/strings_errors.xml")).documentElement
+        return (0 until doc.childNodes.length).mapNotNull { doc.childNodes.item(it) as? Element }
+            .associate { it.getAttribute("name") to it.textContent }
+    }
+
+    private fun words(dir: String): ErrorWords {
+        val t = texts(dir)
+        return ErrorWords(ErrorWords.keys.associateWith { t.getValue(it.key) })
+    }
+
+    @Test fun keysAreTheWholeFile() {
+        assertEquals(texts("values").keys, ErrorWords.keys.map { it.key }.toSet())
+    }
+
+    @Test fun issuesAndCallsAreWordedWithTheirDetails() {
+        val en = words("values")
+        assertEquals("Connection closed by the bridge (1006)", en.problemText(Problem("closed", Issue.ClosedByBridge, "1006")))
+        assertEquals("This conversation is busy in Claude Code in a terminal. Wait until it finishes.",
+            en.problemText(Problem("locked", call = CallProblem(CallFailure.LockedElsewhere, holder = LockHolder(entrypoint = "cli")))))
+        assertEquals("Codex is not running.", en.problemText(Problem("x", call = CallProblem(CallFailure.AgentNotReady, agent = "codex"), agentName = "Codex")))
+        assertEquals("plain words", en.problemText(Problem("plain words")))
+        assertEquals(texts("values-zh-rCN").getValue("issue_closed_by_bridge"), words("values-zh-rCN").linkText("closed", Issue.ClosedByBridge, null))
+        assertEquals("a system reason", en.linkText("a system reason", null, null))
+    }
+}

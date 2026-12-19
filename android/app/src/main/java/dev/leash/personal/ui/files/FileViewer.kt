@@ -17,8 +17,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.toProblem
-import dev.leash.personal.text.problemText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.FileDownloadProgress
 import dev.leash.personal.core.splitLineSuffix
@@ -75,7 +74,7 @@ fun ProvideFiles(model: AppModel, agent: String, sessionId: String?, content: @C
 fun FileViewerPage(target: ViewTarget, model: AppModel, agent: String, sessionId: String?, onClose: () -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { FileCache.store(context) }
-    val res = res()
+    val errors = errorWords()
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
     var attempt by remember { mutableIntStateOf(0) }
@@ -146,7 +145,7 @@ fun FileViewerPage(target: ViewTarget, model: AppModel, agent: String, sessionId
     ) { top ->
         FileViewerBody(
             target, l, error, progress, wrap, top,
-            problemText = { res.problemText(it) },
+            problemText = { errors.problemText(it) },
             onRetry = { attempt++ },
             onCopyPath = { path -> scope.launch { clipboard.setClipEntry(plainTextClipEntry("path", path)) } },
             onShare = { o -> FileCache.share(context, o.file, o.mime, shareTitle) },

@@ -29,8 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.R
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.toProblem
-import dev.leash.personal.text.problemText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.files.FileKinds
 import dev.leash.personal.ui.files.icon
 import dev.leash.personal.core.AppModel
@@ -111,7 +110,7 @@ fun NewSessionScreen(model: AppModel, controller: NewSessionController, onBack: 
                 Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp).fillMaxWidth(),
             )
         }
-        controller.error?.let { e -> item("error") { Notice(LeashIcons.failed, stringResource(R.string.couldnt_start), res().problemText(e), c.danger) } }
+        controller.error?.let { e -> item("error") { Notice(LeashIcons.failed, stringResource(R.string.couldnt_start), errorWords().problemText(e), c.danger) } }
         val ready = state.isReady(agent)
         if (!ready) item("not-ready") { Notice(LeashIcons.warning, stringResource(R.string.agent_not_running, state.agentLabel(agent)), null, c.attention) }
         val recent = state.recentFolders(agent)
@@ -227,8 +226,8 @@ fun FolderBrowserScreen(model: AppModel, controller: NewSessionController, path:
         },
         overlay = { if (controller.creating != null) StartingCapsule(Modifier.align(Alignment.Center)) },
     ) {
-        error?.let { e -> item("err") { Notice(LeashIcons.failed, stringResource(R.string.cant_open_folder), res().problemText(e), c.danger) } }
-        controller.error?.let { e -> item("err2") { Notice(LeashIcons.failed, stringResource(R.string.couldnt_start), res().problemText(e), c.danger) } }
+        error?.let { e -> item("err") { Notice(LeashIcons.failed, stringResource(R.string.cant_open_folder), errorWords().problemText(e), c.danger) } }
+        controller.error?.let { e -> item("err2") { Notice(LeashIcons.failed, stringResource(R.string.couldnt_start), errorWords().problemText(e), c.danger) } }
         if (r != null) {
             item("start") {
                 LeashButton(

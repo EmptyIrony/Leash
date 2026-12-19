@@ -14,8 +14,7 @@ import androidx.compose.ui.unit.dp
 import dev.leash.personal.R
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.toProblem
-import dev.leash.personal.text.problemText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.ui.chat.LocalOpenFile
@@ -44,7 +43,7 @@ fun ProjectFolderScreen(model: AppModel, agent: String, path: String, onBack: ()
 private fun ProjectRows(path: String, r: BrowseResult?, error: Problem?, onBack: () -> Unit, onOpenFolder: (String) -> Unit, onOpenFile: (String) -> Unit) {
     LazyScreen(path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }, onBack) {
         when {
-            error != null -> item("err") { EmptyState(LeashIcons.folder, stringResource(R.string.cant_open_folder), Modifier.fillMaxWidth().padding(top = 96.dp), message = res().problemText(error)) }
+            error != null -> item("err") { EmptyState(LeashIcons.folder, stringResource(R.string.cant_open_folder), Modifier.fillMaxWidth().padding(top = 96.dp), message = errorWords().problemText(error)) }
             r == null -> item("spin") { LoadingState(stringResource(R.string.loading), Modifier.fillMaxWidth().padding(top = 96.dp)) }
             r.dirs.isEmpty() && r.files.isEmpty() -> item("empty") { EmptyState(LeashIcons.folder, stringResource(R.string.empty_folder), Modifier.fillMaxWidth().padding(top = 96.dp)) }
             else -> browseRows(r.copy(path = path), onOpenFolder, filesHeader = false, onOpenFile = onOpenFile)

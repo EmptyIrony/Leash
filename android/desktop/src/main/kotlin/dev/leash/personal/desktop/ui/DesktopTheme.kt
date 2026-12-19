@@ -3,7 +3,6 @@ package dev.leash.personal.desktop.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import dev.leash.personal.ui.components.LocalErrorText
 import dev.leash.personal.ui.design.LeashDesignTheme
 import dev.leash.personal.ui.markdown.LocalMarkdownEmbed
 
@@ -18,9 +17,7 @@ fun DesktopTheme(dark: Boolean, content: @Composable () -> Unit) {
         val desk = remember(dark) { DeskColors.of(dark) }
         CompositionLocalProvider(
             LocalDeskColors provides desk,
-            LocalErrorText provides ::desktopErrorText,
             LocalMarkdownEmbed provides { src, modifier -> DesktopEmbedLink(src, modifier) },
-            content = content,
-        )
+        ) { ProvideDesktopErrorWords(content) }
     }
 }

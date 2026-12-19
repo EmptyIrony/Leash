@@ -40,8 +40,7 @@ import dev.leash.personal.core.protocol.UndoKind
 import dev.leash.personal.core.protocol.UndoPreview
 import dev.leash.personal.core.protocol.UndoResult
 import dev.leash.personal.core.protocol.UndoUnavailable
-import dev.leash.personal.text.errorText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
@@ -83,7 +82,7 @@ fun UndoSheet(
     onCompleted: (UndoResult) -> Unit,
 ) {
     val c = Leash.colors
-    val res = res()
+    val errors = errorWords()
     val scope = rememberCoroutineScope()
     var preview by remember(target) { mutableStateOf<UndoPreview?>(null) }
     var loading by remember(target) { mutableStateOf(true) }
@@ -102,7 +101,7 @@ fun UndoSheet(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            errorMessage = res.errorText(e)
+            errorMessage = errors.errorText(e)
         } finally {
             loading = false
         }
@@ -120,7 +119,7 @@ fun UndoSheet(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errorMessage = res.errorText(e)
+                errorMessage = errors.errorText(e)
                 executing = false
             }
         }

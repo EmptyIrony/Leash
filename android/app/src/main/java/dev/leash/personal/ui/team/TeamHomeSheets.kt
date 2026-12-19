@@ -39,6 +39,7 @@ import dev.leash.personal.core.SessionSummary
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.team.TeamMember
 import dev.leash.personal.core.team.TeamPresence
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -56,8 +57,6 @@ import dev.leash.personal.ui.design.components.SegmentedControl
 import dev.leash.personal.ui.design.components.TextArea
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import dev.leash.personal.text.res
-import dev.leash.personal.text.errorText
 
 private enum class NewThreadSource { New, Existing }
 
@@ -75,7 +74,7 @@ fun TeamNewThreadSheet(
     onDismiss: () -> Unit,
     onCreated: (String) -> Unit,
 ) {
-    val words = res()
+    val words = errorWords()
     val state by model.state.collectAsStateWithLifecycle()
     val sample by team.sampleState.collectAsStateWithLifecycle()
     val board = remember(state, sample) { team.board(state, sample) }
@@ -297,7 +296,7 @@ fun TeamRemoteFolderSheet(
     onDismiss: () -> Unit,
     onConfirm: suspend (String) -> Unit,
 ) {
-    val words = res()
+    val words = errorWords()
     val state by model.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
@@ -376,7 +375,7 @@ fun TeamStandingSheet(
     standing: Map<String, String>,
     onDismiss: () -> Unit,
 ) {
-    val words = res()
+    val words = errorWords()
     val limit = 4000
     val drafts = remember(members, standing) {
         mutableStateMapOf<String, String>().apply {

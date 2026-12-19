@@ -12,16 +12,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.LeashLink
 import dev.leash.personal.core.TailnetDebug
-import dev.leash.personal.text.errorText
-import dev.leash.personal.text.res
 import dev.leash.personal.ui.LeashRoot
-import dev.leash.personal.ui.components.LocalErrorText
+import dev.leash.personal.ui.components.ProvideErrorWords
 import dev.leash.personal.ui.design.LeashDesignTheme
 import dev.leash.personal.ui.embed.AgentEmbedView
 import dev.leash.personal.ui.markdown.LocalMarkdownEmbed
@@ -54,14 +51,11 @@ class MainActivity : ComponentActivity() {
                 dark = forceDark ?: androidx.compose.foundation.isSystemInDarkTheme(),
                 hapticsEnabled = state.hapticsEnabled,
             ) {
-                // the Android pieces the shared leaf UI draws through: error wording from res/values*, embeds in a WebView
-                val res = res()
-                val errorText = remember(res) { { e: Throwable -> res.errorText(e) } }
-                CompositionLocalProvider(
-                    LocalErrorText provides errorText,
-                    LocalMarkdownEmbed provides embedView,
-                ) {
-                    LeashRoot(model)
+                // the Android pieces the shared leaf UI draws through: error wording (:sharedUi), embeds in a WebView
+                ProvideErrorWords {
+                    CompositionLocalProvider(LocalMarkdownEmbed provides embedView) {
+                        LeashRoot(model)
+                    }
                 }
             }
         }

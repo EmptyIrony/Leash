@@ -52,8 +52,7 @@ import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.team.TeamMember
 import dev.leash.personal.core.team.TeamThread
-import dev.leash.personal.text.errorText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.chat.AttachmentLoading
 import dev.leash.personal.ui.chat.AttachmentPolicy
 import dev.leash.personal.ui.chat.ComposerAttachments
@@ -138,7 +137,7 @@ fun TeamThreadDock(
     onHeightChanged: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val words = res()
+    val words = errorWords()
     val state by model.state.collectAsStateWithLifecycle()
     val isSample = team.isSample(state)
     val c = Leash.colors

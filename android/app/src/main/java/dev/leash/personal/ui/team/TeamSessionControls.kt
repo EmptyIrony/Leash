@@ -32,8 +32,8 @@ import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.team.TeamController
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.chat.liveText
-import dev.leash.personal.text.res
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
@@ -43,7 +43,6 @@ import dev.leash.personal.ui.design.components.GroupRow
 import dev.leash.personal.ui.design.components.LeashButton
 import dev.leash.personal.ui.design.components.LeashSheet
 import dev.leash.personal.ui.design.components.LoadingState
-import dev.leash.personal.text.errorText
 
 /** Extracts the current live step line from a running [ChatStore]. */
 @Composable
@@ -86,7 +85,7 @@ internal fun TeamFolderBrowserSheet(
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val words = res()
+    val words = errorWords()
     val state by model.state.collectAsStateWithLifecycle()
     val c = Leash.colors
     var path by remember { mutableStateOf<String?>(null) }

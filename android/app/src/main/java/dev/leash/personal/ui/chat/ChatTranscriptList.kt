@@ -49,8 +49,7 @@ import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.Haptic
-import dev.leash.personal.text.problemText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.components.topBarSpace
 import dev.leash.personal.ui.design.Leash
@@ -110,12 +109,12 @@ internal fun ChatTranscriptList(
     buzz: (Haptic) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val res = res()
+    val errors = errorWords()
     val loading = store.loading
     val hasMoreHistory = store.hasMoreHistory
     val loadingMoreHistory = store.loadingMoreHistory
     val showHistoryLoader = !loading && (hasMoreHistory || loadingMoreHistory)
-    val loadError = store.loadError?.let(res::problemText)
+    val loadError = store.loadError?.let(errors::problemText)
     val lockedBy = store.lockedBy
     val running = store.running
     val stopReason = store.lastStopReason

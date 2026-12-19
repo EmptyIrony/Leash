@@ -39,6 +39,7 @@ import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.team.TeamSchedule
 import dev.leash.personal.core.team.TeamScheduleEditor
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -59,8 +60,6 @@ import dev.leash.personal.ui.design.components.SectionHeader
 import dev.leash.personal.ui.design.components.groupItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import dev.leash.personal.text.res
-import dev.leash.personal.text.errorText
 
 /**
  * Schedules tab list: schedules grouped by agent, with pause/resume switch, swipe for Run Now & Delete,
@@ -77,7 +76,7 @@ fun TeamSchedulesList(
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val words = res()
+    val words = errorWords()
     val c = Leash.colors
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()

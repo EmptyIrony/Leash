@@ -35,6 +35,7 @@ import dev.leash.personal.core.team.TeamMember
 import dev.leash.personal.core.team.TeamRepeat
 import dev.leash.personal.core.team.TeamSchedule
 import dev.leash.personal.core.team.TeamScheduleEditor
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.Spinner
@@ -57,8 +58,6 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import dev.leash.personal.text.res
-import dev.leash.personal.text.errorText
 
 /** Create or edit a Team schedule. Mirrors `IOSTeamScheduleSheet`. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,7 +69,7 @@ fun TeamScheduleSheet(
     members: List<TeamMember>,
     onDismiss: () -> Unit,
 ) {
-    val words = res()
+    val words = errorWords()
     val state by model.state.collectAsStateWithLifecycle()
     val sample by team.sampleState.collectAsStateWithLifecycle()
     val board = remember(state, sample) { team.board(state, sample) }

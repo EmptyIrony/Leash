@@ -30,6 +30,7 @@ import dev.leash.personal.core.BridgeError
 import dev.leash.personal.core.Haptic
 import dev.leash.personal.core.team.TEAM_NEEDS_FOLDER_CODE
 import dev.leash.personal.core.team.TeamController
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.rememberHaptics
@@ -42,8 +43,6 @@ import dev.leash.personal.ui.design.components.SectionHeader
 import dev.leash.personal.ui.design.components.TextArea
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import dev.leash.personal.text.res
-import dev.leash.personal.text.errorText
 
 /** What the unified hand-over sheet does (mirrors `IOSTeamHandoverMode`). */
 sealed interface TeamHandoverMode {
@@ -74,7 +73,7 @@ fun TeamHandoverSheet(
     onDismiss: () -> Unit,
     onDone: (String) -> Unit = {},
 ) {
-    val words = res()
+    val words = errorWords()
     val state by model.state.collectAsStateWithLifecycle()
     val sample by team.sampleState.collectAsStateWithLifecycle()
     val board = remember(state, sample) { team.board(state, sample) }

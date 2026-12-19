@@ -53,6 +53,7 @@ import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.Clock
 import dev.leash.personal.core.Haptic
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -75,8 +76,6 @@ import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.components.TextArea
 import kotlinx.coroutines.launch
-import dev.leash.personal.text.res
-import dev.leash.personal.text.errorText
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.status_offline
 import org.jetbrains.compose.resources.stringResource
@@ -104,7 +103,7 @@ fun ParallelRaceScreen(
     onClose: () -> Unit,
     onAdoptChat: (String) -> Unit,
 ) {
-    val words = res()
+    val words = errorWords()
     val state by model.state.collectAsStateWithLifecycle()
     val c = Leash.colors
     val context = LocalContext.current

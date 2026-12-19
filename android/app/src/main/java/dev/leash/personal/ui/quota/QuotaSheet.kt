@@ -26,8 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.R
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.protocol.UsagePeriod
-import dev.leash.personal.text.problemText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.Spinner
@@ -89,7 +88,7 @@ fun QuotaSheet(model: AppModel, onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
             if (tabIndex == 0) {
-                ids.forEach { id -> AgentQuotaSection(id, ids.size > 1, state.agentLabel(id), state.quotas[id], state.quotaErrors[id]?.let { res().problemText(it) }) }
+                ids.forEach { id -> AgentQuotaSection(id, ids.size > 1, state.agentLabel(id), state.quotas[id], state.quotaErrors[id]?.let { errorWords().problemText(it) }) }
             } else {
                 UsageContentView(
                     model = model,

@@ -41,8 +41,7 @@ import dev.leash.personal.core.Haptic
 import dev.leash.personal.core.MessageItem
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.toProblem
-import dev.leash.personal.text.problemText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -331,7 +330,7 @@ fun SecondOpinionSheet(
             error?.let { e ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(LeashIcons.failed, null, Modifier.size(16.dp), tint = c.danger)
-                    Text(res().problemText(e), style = Leash.type.footnote, color = c.danger)
+                    Text(errorWords().problemText(e), style = Leash.type.footnote, color = c.danger)
                 }
             }
 

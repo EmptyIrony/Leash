@@ -33,9 +33,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.R
-import dev.leash.personal.text.agentProblemText
 import dev.leash.personal.text.agentUpdateFailureText
-import dev.leash.personal.text.linkText
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.text.res
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.LinkState
@@ -166,15 +165,15 @@ fun SettingsScreen(
                         trailing = { tailnetStatusLabel(ts.status).let { (text, kind) -> StatusPill(text, kind.color(), Modifier.padding(start = 8.dp)) } },
                     )
                 }
-                (state.connection as? LinkState.Waiting)?.let { NoteRow(res().linkText(it), c.textSecondary) }
-                (state.connection as? LinkState.Failed)?.let { NoteRow(res().linkText(it), c.danger) }
+                (state.connection as? LinkState.Waiting)?.let { NoteRow(errorWords().linkText(it), c.textSecondary) }
+                (state.connection as? LinkState.Failed)?.let { NoteRow(errorWords().linkText(it), c.danger) }
                 state.agents.forEach { a ->
                     GroupRow {
                         AgentIcon(a.id, 18.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(a.label, style = Leash.type.body, color = c.textPrimary)
                             a.name?.let { Text(it, style = Leash.type.footnote, color = c.textSecondary) }
-                            a.error?.let { Text(res().agentProblemText(it), style = Leash.type.footnote, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                            a.error?.let { Text(errorWords().agentProblemText(it), style = Leash.type.footnote, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                             a.update?.let { AgentUpdateStatusNote(it) }
                         }
                         Text(a.state, style = Leash.type.subheadline, color = if (a.isReady) c.success else c.attention)
@@ -194,7 +193,7 @@ fun SettingsScreen(
                 }
                 if (state.agents.isEmpty() && state.isConnected) {
                     ValueRow(stringResource(R.string.agent_none), value = state.agentState)
-                    state.agentError?.let { NoteRow(res().agentProblemText(it), c.textSecondary) }
+                    state.agentError?.let { NoteRow(errorWords().agentProblemText(it), c.textSecondary) }
                 }
                 ValueRow(stringResource(R.string.reconnect), labelColor = c.accent, onClick = { model.reconfigure() }, last = state.agents.isEmpty())
                 state.agents.forEachIndexed { i, a ->

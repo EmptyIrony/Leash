@@ -53,8 +53,7 @@ import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.Clock
 import dev.leash.personal.core.Haptic
 import dev.leash.personal.core.protocol.UsagePeriod
-import dev.leash.personal.text.problemText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.design.ContinuousShape
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -208,7 +207,7 @@ fun DailyReceiptSheet(
                         Text(stringResource(R.string.debrief_syncing), style = Leash.type.subheadline, color = c.textSecondary)
                     }
                 } else if (activeReport == null && state.usageError != null) {
-                    Text(res().problemText(state.usageError!!), style = Leash.type.footnote, color = c.attention, modifier = Modifier.padding(24.dp))
+                    Text(errorWords().problemText(state.usageError!!), style = Leash.type.footnote, color = c.attention, modifier = Modifier.padding(24.dp))
                 } else {
                     Box(
                         Modifier

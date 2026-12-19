@@ -52,9 +52,7 @@ import dev.leash.personal.core.toProblem
 import dev.leash.personal.core.upload
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.voice.AndroidVoiceInput
-import dev.leash.personal.text.errorText
-import dev.leash.personal.text.problemText
-import dev.leash.personal.text.res
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.components.LocalChatVersion
 import dev.leash.personal.ui.components.LocalContentGrew
 import dev.leash.personal.ui.design.GlassScope
@@ -117,7 +115,7 @@ fun ChatScreen(
     val pending = state.pendingFor(sessionId)
     val blocked = pending.any { it.isPermission }
     val trayVisible = pending.isNotEmpty()
-    val res = res()
+    val errors = errorWords()
     val lockedBy = store.lockedBy
     val running = store.running
     val stopReason = store.lastStopReason
@@ -125,7 +123,7 @@ fun ChatScreen(
     val queued = store.queued
     val removedQueued = store.removedQueued
     val subagents = store.runningSubagents
-    val composerError = store.composerError?.let(res::problemText)
+    val composerError = store.composerError?.let(errors::problemText)
     val agentReady = state.isReady(agent)
     val composerEnabled = ComposerLogic.enabled(agentReady, attached)
 
@@ -339,7 +337,7 @@ fun ChatScreen(
             } catch (e: Exception) {
                 startingNew = false
                 buzz(Haptic.Error)
-                snackbar.showSnackbar(startFailed + ": " + res.errorText(e))
+                snackbar.showSnackbar(startFailed + ": " + errors.errorText(e))
             }
         }
     }
@@ -358,7 +356,7 @@ fun ChatScreen(
             } catch (e: Exception) {
                 startingNew = false
                 buzz(Haptic.Error)
-                snackbar.showSnackbar(res.errorText(e))
+                snackbar.showSnackbar(errors.errorText(e))
             }
         }
     }

@@ -52,6 +52,7 @@ import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.team.TeamMember
 import dev.leash.personal.core.team.TeamScheduleEditor
 import dev.leash.personal.core.team.TeamThread
+import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.components.color
 import dev.leash.personal.ui.components.connectionStatus
 import dev.leash.personal.ui.design.GlassScope
@@ -83,8 +84,6 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import dev.leash.personal.text.res
-import dev.leash.personal.text.errorText
 
 enum class TeamSegment { Board, Schedules, Done }
 
@@ -105,7 +104,7 @@ fun TeamHomeScreen(
     inTabBar: Boolean = false,
     onSearchOpenChange: (Boolean) -> Unit = {},
 ) {
-    val words = res()
+    val words = errorWords()
     val state by model.state.collectAsStateWithLifecycle()
     val sample by team.sampleState.collectAsStateWithLifecycle()
     val board = remember(state, sample) { team.board(state, sample) }
