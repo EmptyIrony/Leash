@@ -12,8 +12,10 @@ import dev.leash.personal.core.DataStoreTailnetPrefs
 import dev.leash.personal.core.DemoTailnet
 import dev.leash.personal.core.DemoTransport
 import dev.leash.personal.core.KeystoreSecretBox
+import dev.leash.personal.core.MlKitTranslationBackend
 import dev.leash.personal.core.NativeTailnet
 import dev.leash.personal.core.TailnetController
+import dev.leash.personal.core.ThoughtTranslator
 import dev.leash.personal.core.NetworkChange
 import dev.leash.personal.core.OkHttpTransport
 import dev.leash.personal.notify.BackgroundController
@@ -42,8 +44,21 @@ class LeashApplication : Application() {
         super.onCreate()
         notifier.createChannels()
         // the node's identity must not move to another device: no-backup storage
-        val tailnet = TailnetController(appScope, NativeTailnet.create() ?: DemoTailnet.create(), DataStoreTailnetPrefs(this, KeystoreSecretBox()), File(noBackupFilesDir, "tailnet").absolutePath)
-        model = AppModel(appScope, DataStoreSettings(this), BridgeConnection(appScope, OkHttpTransport()), DemoTransport.factory(appScope), tailnet = tailnet)
+        val tailnet = TailnetController(
+            scope = appScope,
+            node = NativeTailnet.create() ?: DemoTailnet.create(),
+            prefs = DataStoreTailnetPrefs(this, KeystoreSecretBox()),
+            stateDir = File(noBackupFilesDir, "tailnet").absolutePath,
+            defaultHostname = TailnetController.ANDROID_DEFAULT_HOSTNAME,
+        )
+        model = AppModel(
+            scope = appScope,
+            settings = DataStoreSettings(this),
+            realLink = BridgeConnection(appScope, OkHttpTransport(clientName = OkHttpTransport.CLIENT_ANDROID)),
+            demoLink = DemoTransport.factory(appScope),
+            tailnet = tailnet,
+            thoughtTranslator = ThoughtTranslator(appScope, MlKitTranslationBackend()),
+        )
         model.hooks = hooks
         model.start()
         background.start()

@@ -123,7 +123,7 @@ fun SubagentScreen(model: AppModel, rootId: String, childId: String, onBack: () 
                                 if (checklist.isNotEmpty()) ChecklistView(checklist)
                                 if (steps.isNotEmpty()) StepList(steps, store, onOpenSubagent, translateThoughts = store.isGeminiSubagent(item))
                             }
-                            is DisplayItem.Thought -> ThoughtRow(d.item, live = item.isRunning && d.id == rows.lastOrNull()?.id, translateToTarget = store.isGeminiSubagent(item), onUpdated = { store.touch() })
+                            is DisplayItem.Thought -> ThoughtRow(d.item, live = item.isRunning && d.id == rows.lastOrNull()?.id, translateToTarget = store.isGeminiSubagent(item), translator = store.thoughtTranslator, onUpdated = { store.touch() })
                             is DisplayItem.Answer -> AnswerView(d.item, live = item.isRunning && d.id == rows.lastOrNull()?.id)
                             is DisplayItem.Notice -> NoticeView(d.notice)
                             is DisplayItem.PlanDoc -> PlanCard(d.plan)

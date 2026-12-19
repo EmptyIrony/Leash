@@ -497,7 +497,8 @@ fun ChatScreen(
                                 else context.getString(R.string.undo_toast_branched)
                             }
                             ToastCenter.show(msg, icon = LeashIcons.undo)
-                            if (result.newSessionId != null) onOpenChat(result.newSessionId)
+                            val newSessionId = result.newSessionId
+                            if (newSessionId != null) onOpenChat(newSessionId)
                             else focusRequester.requestFocus()
                         },
                     )

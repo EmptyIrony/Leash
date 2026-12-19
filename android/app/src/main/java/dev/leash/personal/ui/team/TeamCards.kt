@@ -143,10 +143,11 @@ fun TeamThreadCard(
 
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (thread.ref != null) {
+                        val ref = thread.ref
+                        if (ref != null) {
                             val tint = thread.holder?.let { c.agentTint(it) } ?: c.textSecondary
                             Text(
-                                thread.ref,
+                                ref,
                                 style = Leash.type.caption.semibold().tabular(),
                                 color = tint,
                                 modifier = Modifier.clip(LeashShapes.capsule).background(tint.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 1.dp),
@@ -281,13 +282,16 @@ private fun ThreadCardStepLine(
             }
         }
         thread.running && thread.holder != null -> {
-            TeamCardLiveLine(
-                model = model,
-                team = team,
-                sessionId = thread.sessions[thread.holder],
-                agent = thread.holder,
-                fallback = thread.step.ifEmpty { TeamStrings.workingEllipsis },
-            )
+            val holder = thread.holder
+            if (holder != null) {
+                TeamCardLiveLine(
+                    model = model,
+                    team = team,
+                    sessionId = thread.sessions[holder],
+                    agent = holder,
+                    fallback = thread.step.ifEmpty { TeamStrings.workingEllipsis },
+                )
+            }
         }
         next is TeamNext.HandOver -> {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

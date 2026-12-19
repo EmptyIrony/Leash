@@ -256,7 +256,8 @@ private fun QuestionSheet(spec: ElicitationSpec, answers: ElicitationAnswers, on
                 spec.questions.forEach { q ->
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(q.title, style = Leash.type.subheadline.semibold(), color = c.textPrimary)
-                        if (!q.detail.isNullOrEmpty() && spec.questions.size > 1) Text(q.detail, style = Leash.type.footnote, color = c.textSecondary)
+                        val detail = q.detail
+                        if (!detail.isNullOrEmpty() && spec.questions.size > 1) Text(detail, style = Leash.type.footnote, color = c.textSecondary)
                         when (val k = q.kind) {
                             is FieldKind.Single -> OptionList(q, k.choices, answers, onChange)
                             is FieldKind.Multi -> OptionList(q, k.choices, answers, onChange)

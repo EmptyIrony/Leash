@@ -233,7 +233,7 @@ internal fun TeamEmbeddedSessionView(
                         is DisplayItem.Activity -> ActivityRow(item.group, store, blocked) { onOpenStandalone() }
                         is DisplayItem.Segment -> SegmentRow(item.segment, store, blocked) { onOpenStandalone() }
                         is DisplayItem.Checklist -> LiveChecklistRow(item.checklist, store)
-                        is DisplayItem.Thought -> ThoughtRow(item.item, live = store.running && item == items.lastOrNull(), translateToTarget = state.translateThoughts)
+                        is DisplayItem.Thought -> ThoughtRow(item.item, live = store.running && item == items.lastOrNull(), translateToTarget = state.translateThoughts, translator = store.thoughtTranslator)
                         is DisplayItem.Answer -> AnswerView(item.item, live = store.running && item == items.lastOrNull())
                         is DisplayItem.Stats -> StatsLine(item.stats)
                         is DisplayItem.Notice -> NoticeView(item.notice)

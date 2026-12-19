@@ -131,9 +131,10 @@ internal fun TeamBoardList(
         contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (!isSample && state.connection is LinkState.Failed) {
+        val failedConn = state.connection as? LinkState.Failed
+        if (!isSample && failedConn != null) {
             item("conn-err") {
-                val msg = res().linkText(state.connection)
+                val msg = res().linkText(failedConn)
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp).teamCard().padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -190,8 +191,10 @@ internal fun TeamBoardList(
                         board = board,
                         team = team,
                         onOpen = {
-                            if (p.thread != null) onOpenThread(p.thread)
-                            else if (p.sessionId != null) onOpenSession(p.sessionId)
+                            val promptThread = p.thread
+                            val promptSession = p.sessionId
+                            if (promptThread != null) onOpenThread(promptThread)
+                            else if (promptSession != null) onOpenSession(promptSession)
                         },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )

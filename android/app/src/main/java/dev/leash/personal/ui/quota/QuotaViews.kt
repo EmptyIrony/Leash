@@ -219,7 +219,7 @@ private fun BucketRow(b: QuotaBucket) {
         }
         CapacityBar(f ?: 0.0, if (QuotaFormat.isTight(f)) quotaTint(f) else c.accent)
         b.resetAtMs?.let { at ->
-            val r = QuotaFormat.reset(at, Clock.now(), locale = res().locale)
+            val r = QuotaFormat.reset(at, Clock.now(), localeTag = res().locale.toLanguageTag())
             Text(
                 if (r == null) stringResource(R.string.quota_resetting) else stringResource(R.string.quota_resets, r.day, res().durationText(r.left)),
                 style = Leash.type.caption, color = c.textSecondary,

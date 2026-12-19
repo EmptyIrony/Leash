@@ -45,8 +45,9 @@ import dev.leash.personal.core.LineDiff
 import dev.leash.personal.core.StepRowModel
 import dev.leash.personal.core.StepSegment
 import dev.leash.personal.core.SubagentItem
-import dev.leash.personal.core.ThoughtTranslator
+import dev.leash.personal.core.ThoughtTranslationState
 import dev.leash.personal.core.ThoughtTranslatorText
+import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.ToolItem
 import dev.leash.personal.text.durationText
 import dev.leash.personal.text.liveText
@@ -77,8 +78,8 @@ import dev.leash.personal.ui.design.components.DiffBlock as DiffBlockView
 import dev.leash.personal.ui.design.components.StepRow as StepRowView
 import dev.leash.personal.ui.markdown.rememberInline
 
-private fun ChatStore.toggleGroup(id: java.util.UUID) { expandedGroups = if (id in expandedGroups) expandedGroups - id else expandedGroups + id }
-private fun ChatStore.toggleStep(id: java.util.UUID) { expandedSteps = if (id in expandedSteps) expandedSteps - id else expandedSteps + id }
+private fun ChatStore.toggleGroup(id: PlatformUuid) { expandedGroups = if (id in expandedGroups) expandedGroups - id else expandedGroups + id }
+private fun ChatStore.toggleStep(id: PlatformUuid) { expandedSteps = if (id in expandedSteps) expandedSteps - id else expandedSteps + id }
 
 /** One collapsible row per agent turn: "Worked for 2m 14s" with "Explored 12 files, ran 6 commands" under it (ios ActivityRow). */
 @Composable
@@ -260,11 +261,12 @@ fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Uni
     val open = row.id in store.expandedSteps
     val openFile = LocalOpenFile.current
     val textRow = kind is StepRowModel.Kind.Thought || kind is StepRowModel.Kind.Note
-    val trState by ThoughtTranslator.shared.state.collectAsStateWithLifecycle()
+    val translator = store.thoughtTranslator
+    val trState = translator?.state?.collectAsStateWithLifecycle()?.value ?: ThoughtTranslationState()
     val shouldTranslate = translateThoughts && trState.enabled && kind is StepRowModel.Kind.Thought
-    if (kind is StepRowModel.Kind.Thought) {
+    if (kind is StepRowModel.Kind.Thought && translator != null) {
         LaunchedEffect(kind.item.id, shouldTranslate, trState.readinessVersion, trState.targetLanguage) {
-            if (shouldTranslate) ThoughtTranslator.shared.translateIfNeeded(kind.item, live = false) { store.touch() }
+            if (shouldTranslate) translator.translateIfNeeded(kind.item, live = false) { store.touch() }
         }
     }
     val thoughtTranslating = if (kind is StepRowModel.Kind.Thought && shouldTranslate) {

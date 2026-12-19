@@ -215,9 +215,10 @@ private fun WindowRunwayRow(
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SmallTag(w.shortWindowLabel(), c.textSecondary, c.hairline)
+            val remainingFraction = w.remainingFraction
             Text(
-                text = if (w.hasLiveQuota && w.remainingFraction != null) {
-                    stringResource(R.string.quota_left, (w.remainingFraction * 100.0).roundToInt())
+                text = if (w.hasLiveQuota && remainingFraction != null) {
+                    stringResource(R.string.quota_left, (remainingFraction * 100.0).roundToInt())
                 } else {
                     UsageFormat.usd(w.windowSpendUsd)
                 },

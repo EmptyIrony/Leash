@@ -99,9 +99,10 @@ fun TeamThreadTimeline(
         buildList<TimelineRow> {
             for (e in thread.entries) add(TimelineRow.Entry(e))
             val h = thread.handoff
+            val holder = thread.holder
             when {
                 h is TeamHandoff.Writing -> add(TimelineRow.Writing(h.from))
-                thread.running && thread.holder != null -> add(TimelineRow.Working(thread.holder))
+                thread.running && holder != null -> add(TimelineRow.Working(holder))
             }
         }
     }
@@ -250,7 +251,8 @@ private fun TimelineEntryView(entry: TeamEntry, board: TeamBoard) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (k.agent != null) AgentIcon(k.agent, size = 13.dp)
+                val eventAgent = k.agent
+                if (eventAgent != null) AgentIcon(eventAgent, size = 13.dp)
                 else Icon(Icons.Rounded.Person, null, Modifier.size(13.dp), tint = c.textSecondary)
                 Text(k.text, style = Leash.type.footnote, color = c.textSecondary)
                 Text(formatShortTime(entry.atMs), style = Leash.type.caption2, color = c.textTertiary)
@@ -380,7 +382,7 @@ private fun TeamWorkingCard(
     val c = Leash.colors
     val store = sessionId?.let { model.existingStore(it) }
     val live = rememberLiveStepLine(store)
-    val started = sessionId?.let { model.turnStarts[it] } ?: store?.turnStartedAtMs
+    val started = sessionId?.let { model.turnStartedAtMs(it) } ?: store?.turnStartedAtMs
     val now = rememberNowTick(started != null, 1_000L)
     val phase = rememberLivePhase(true)
     val tint = c.agentTint(agent)

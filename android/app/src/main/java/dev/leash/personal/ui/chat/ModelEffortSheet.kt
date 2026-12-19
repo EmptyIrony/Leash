@@ -402,7 +402,8 @@ private fun ModelListPanel(
                         ProviderIcon(p, 20.dp)
                         Column(Modifier.weight(1f).padding(start = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(ch.name, style = Leash.type.body, color = c.textPrimary)
-                            if (!ch.description.isNullOrEmpty()) Text(ch.description, style = Leash.type.footnote, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val desc = ch.description
+                            if (!desc.isNullOrEmpty()) Text(desc, style = Leash.type.footnote, color = c.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         if (selected) Icon(LeashIcons.check, null, Modifier.size(20.dp), tint = c.accent)
                     }

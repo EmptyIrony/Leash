@@ -155,9 +155,10 @@ fun TeamThreadScreen(
         return
     }
 
+    val handoff = thread.handoff
     val subtitle = when {
         thread.merged -> TeamStrings.markedAsDone
-        thread.handoff is TeamHandoff.Writing -> TeamStrings.writingNoteCard(board.name(thread.handoff.from))
+        handoff is TeamHandoff.Writing -> TeamStrings.writingNoteCard(board.name(handoff.from))
         thread.holder == null -> TeamStrings.unassigned
         thread.running -> TeamStrings.isWorking(board.name(thread.holder))
         else -> TeamStrings.heldBy(board.name(thread.holder))

@@ -99,7 +99,8 @@ class TeamComposerState {
         handOverNeedsFolder = false
         handOverError = null
         handOverFolder = board.member(to)?.home.orEmpty()
-        if (draft.isEmpty() && !thread.ask.isNullOrEmpty()) draft = thread.ask
+        val ask = thread.ask
+        if (draft.isEmpty() && !ask.isNullOrEmpty()) draft = ask
         focusTick += 1
     }
 

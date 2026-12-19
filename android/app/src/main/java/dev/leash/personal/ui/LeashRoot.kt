@@ -145,8 +145,11 @@ fun LeashRoot(model: AppModel) {
             model.openHandled(request)
             when {
                 request.threadId != null -> {
-                    rootTab = "team"
-                    nav.openTeamThread(request.threadId)
+                    val threadId = request.threadId
+                    if (threadId != null) {
+                        rootTab = "team"
+                        nav.openTeamThread(threadId)
+                    }
                 }
                 request.sessionId.isNotEmpty() && model.visibleSessionId != request.sessionId -> {
                     nav.openChat(request.sessionId)

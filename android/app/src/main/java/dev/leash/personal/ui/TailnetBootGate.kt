@@ -78,25 +78,8 @@ import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 
-internal const val TAILNET_BOOT_TIMEOUT_MS = 15_000L
 private const val TAILNET_CONNECTED_BEAT_MS = 900L
 private const val TAILNET_EARLY_ACTIONS_DELAY_MS = 1_500L
-
-internal sealed interface TailnetBootPhase {
-    data object Connecting : TailnetBootPhase
-    data class Connected(val name: String, val address: String) : TailnetBootPhase
-    data class NeedsKey(val reason: String?) : TailnetBootPhase
-    data class Failed(val message: String, val issue: Issue?) : TailnetBootPhase
-    data object TimedOut : TailnetBootPhase
-}
-
-internal fun resolveTailnetBootPhase(status: TailnetStatus, timedOut: Boolean): TailnetBootPhase = when (status) {
-    is TailnetStatus.Connected -> TailnetBootPhase.Connected(status.name, status.address)
-    is TailnetStatus.NeedsKey -> TailnetBootPhase.NeedsKey(status.reason)
-    is TailnetStatus.Failed -> TailnetBootPhase.Failed(status.message, status.issue)
-    TailnetStatus.Off, TailnetStatus.Stopped, TailnetStatus.Connecting ->
-        if (timedOut) TailnetBootPhase.TimedOut else TailnetBootPhase.Connecting
-}
 
 /**
  * Cold-start gate shown while built-in Tailscale joins the tailnet (ios TailnetBootView).

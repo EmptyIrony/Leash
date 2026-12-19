@@ -480,9 +480,9 @@ class AndroidVoiceInput(
     companion object {
         val shared = AndroidVoiceInput()
 
-        const val SAMPLE_RATE_HZ = 16000
+        const val SAMPLE_RATE_HZ = VoiceAudioConstants.PCM_SAMPLE_RATE
         /** 100 ms of 16 kHz mono Int16 PCM = 1600 samples * 2 bytes = 3200 bytes. */
-        const val PCM_CHUNK_BYTES = 3200
+        const val PCM_CHUNK_BYTES = VoiceAudioConstants.PCM_CHUNK_BYTES
         const val EXPLICITLY_CLEARED_VOCAB = VoiceVocabulary.EXPLICITLY_CLEARED
         private const val AUDIO_LEVEL_INTERVAL_MS = 40L
         private const val POLISH_COMPLETION_HOLD_MS = 520L

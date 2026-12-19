@@ -46,6 +46,7 @@ import dev.leash.personal.R
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.ChatStore
+import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.Haptic
 import dev.leash.personal.text.problemText
@@ -134,7 +135,7 @@ internal fun ChatTranscriptList(
 
     fun requestOlderHistory() {
         if (!store.hasMoreHistory || store.loadingMoreHistory) return
-        listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key is java.util.UUID }?.let {
+        listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key is PlatformUuid }?.let {
             pendingHistoryAnchor = it.key to it.offset
         }
         scope.launch {

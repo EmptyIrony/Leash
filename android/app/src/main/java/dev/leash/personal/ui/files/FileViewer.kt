@@ -147,7 +147,8 @@ internal suspend fun loadTarget(
             if (e.code != FileLimits.FILE_TOO_LARGE) throw e
             // fallback when connected to an older bridge without chunked downloads
             val r = runCatching { model.readTextPreview(path, agent, sessionId) }.getOrNull()
-            if (r?.text != null && !r.binary) Loaded.Text(textLines(r.text), r.text, null, true, line) else Loaded.TooLarge(e.toProblem())
+            val previewText = r?.text
+            if (previewText != null && !r.binary) Loaded.Text(textLines(previewText), previewText, null, true, line) else Loaded.TooLarge(e.toProblem())
         }
     }
 }

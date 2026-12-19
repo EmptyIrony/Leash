@@ -103,7 +103,9 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
     var failure by remember(image.ref) { mutableStateOf(ImageFailures.get(image.ref, generation)) }
     var attempt by remember(image.ref) { mutableIntStateOf(0) }
     // with the size known, the placeholder and the picture are laid out from the same numbers: nothing moves
-    val pixels = if (image.width != null && image.height != null) decodedSize(image.width, image.height) else null
+    val imgW = image.width
+    val imgH = image.height
+    val pixels = if (imgW != null && imgH != null) decodedSize(imgW, imgH) else null
     val res = res()
     val unreadable = stringResource(R.string.image_failed_format)
     val unavailable = stringResource(R.string.image_unavailable)

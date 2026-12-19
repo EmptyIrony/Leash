@@ -165,7 +165,8 @@ class LeashNotifier(private val context: Context) {
             .setCategory(if (content.phase == OngoingPhase.Working) NotificationCompat.CATEGORY_PROGRESS else NotificationCompat.CATEGORY_STATUS)
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        if (content.sinceMs != null) b.setWhen(content.sinceMs).setShowWhen(true).setUsesChronometer(true) else b.setShowWhen(false)
+        val sinceMs = content.sinceMs
+        if (sinceMs != null) b.setWhen(sinceMs).setShowWhen(true).setUsesChronometer(true) else b.setShowWhen(false)
         if (content.phase == OngoingPhase.Working) b.setProgress(0, 0, true)
         if (Build.VERSION.SDK_INT >= 36) {
             // Android 16 Live Update: shown in the status bar chip and on the lock screen (the user can turn it off per app)

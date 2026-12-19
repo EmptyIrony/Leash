@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -16,8 +17,25 @@ import org.junit.Test
 /** The demo bridge driven through the real AppModel: the scripted frames must be ones the reducers understand. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DemoBridgeTest {
+    private class UnusedRealLink : BridgeLink {
+        override var state: LinkState = LinkState.Idle
+        override var onMessage: ((JsonElement) -> Unit)? = null
+        override var onState: ((LinkState) -> Unit)? = null
+        override var visible: Boolean = false
+        override fun configure(host: String, port: Int, token: String) {}
+        override fun connect() = error("realLink must not connect in demo mode")
+        override fun ensureConnected() = error("realLink must not connect in demo mode")
+        override fun reconnect() = error("realLink must not reconnect in demo mode")
+        override fun disconnect() { state = LinkState.Idle }
+        override suspend fun call(method: String, params: JsonElement, timeoutMs: Long?): JsonElement =
+            error("realLink.call($method) must not be called in demo mode")
+        override suspend fun replyConfirmed(key: String, result: JsonElement, timeoutMs: Long): JsonElement =
+            error("realLink.replyConfirmed($key) must not be called in demo mode")
+        override fun reply(key: String, result: JsonElement) = error("realLink.reply($key) must not be called in demo mode")
+    }
+
     private fun TestScope.model(): AppModel {
-        val m = AppModel(backgroundScope, InMemorySettingsStore(Settings(useDemo = true)), FakeLink(), { DemoBridge(backgroundScope) })
+        val m = AppModel(backgroundScope, InMemorySettingsStore(Settings(useDemo = true)), UnusedRealLink(), { DemoBridge(backgroundScope) })
         m.start()
         advanceTimeBy(1_000); runCurrent()
         return m

@@ -216,7 +216,8 @@ fun CommandPalette(items: List<AgentCommand>, compact: Boolean, pick: (AgentComm
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("/" + cmd.name, style = Leash.type.callout.semibold(), color = c.textPrimary, maxLines = 1)
-                            if (!cmd.hint.isNullOrEmpty()) Text(cmd.hint, style = Leash.type.callout, color = c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val hint = cmd.hint
+                            if (!hint.isNullOrEmpty()) Text(hint, style = Leash.type.callout, color = c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (cmd.description.isNotEmpty()) Text(cmd.description, style = Leash.type.footnote, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }

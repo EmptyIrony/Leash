@@ -42,12 +42,13 @@ import dev.leash.personal.ui.design.components.ValueRow
  */
 @Composable
 internal fun ThoughtTranslationSettingsSection(model: AppModel) {
-    val trState by ThoughtTranslator.shared.state.collectAsStateWithLifecycle()
+    val translator = model.thoughtTranslator
+    val trState by translator.state.collectAsStateWithLifecycle()
     val c = Leash.colors
     var langMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(trState.enabled, trState.targetLanguage) {
-        if (trState.enabled) ThoughtTranslator.shared.refreshAvailability()
+        if (trState.enabled) translator.refreshAvailability()
     }
 
     val targetLabel = ThoughtTranslatorText.languageLabel(trState.targetLanguage)
@@ -119,7 +120,7 @@ internal fun ThoughtTranslationSettingsSection(model: AppModel) {
                     else stringResource(R.string.thought_translation_download_pack, targetLabel),
                     labelColor = if (trState.isDownloading) c.textTertiary else c.accent,
                     last = trState.downloadError == null,
-                    onClick = if (trState.isDownloading) null else ({ ThoughtTranslator.shared.requestDownload(userInitiated = true) }),
+                    onClick = if (trState.isDownloading) null else ({ translator.requestDownload(userInitiated = true) }),
                     trailing = if (trState.isDownloading) ({ Spinner(size = 14.dp, modifier = Modifier.padding(start = 6.dp)) }) else null,
                 )
             }

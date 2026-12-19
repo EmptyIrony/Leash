@@ -42,6 +42,7 @@ import dev.leash.personal.R
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.LiveChecklist
 import dev.leash.personal.core.MessageItem
+import dev.leash.personal.core.ThoughtTranslationState
 import dev.leash.personal.core.ThoughtTranslator
 import dev.leash.personal.core.ThoughtTranslatorText
 import dev.leash.personal.ui.components.ObserveChat
@@ -75,6 +76,7 @@ fun ThoughtRow(
     live: Boolean,
     modifier: Modifier = Modifier,
     translateToTarget: Boolean = false,
+    translator: ThoughtTranslator? = null,
     onUpdated: () -> Unit = {},
 ) {
     ObserveChat()
@@ -86,14 +88,14 @@ fun ThoughtRow(
     val copiedLabel = stringResource(R.string.copied)
     var menu by remember { mutableStateOf(false) }
 
-    val trState by ThoughtTranslator.shared.state.collectAsStateWithLifecycle()
-    val shouldTranslate = translateToTarget && trState.enabled
+    val trState = translator?.state?.collectAsStateWithLifecycle()?.value ?: ThoughtTranslationState()
+    val shouldTranslate = translator != null && translateToTarget && trState.enabled
     val raw = item.text.trim()
 
-    LaunchedEffect(item.id, live, shouldTranslate, trState.readinessVersion, trState.targetLanguage) {
+    LaunchedEffect(item.id, live, shouldTranslate, trState.readinessVersion, trState.targetLanguage, translator) {
         if (!shouldTranslate) return@LaunchedEffect
-        if (live) ThoughtTranslator.shared.translateCompletedParagraphsIfNeeded(item, onUpdated)
-        else ThoughtTranslator.shared.translateIfNeeded(item, live = false, onUpdated = onUpdated)
+        if (live) translator.translateCompletedParagraphsIfNeeded(item, onUpdated)
+        else translator.translateIfNeeded(item, live = false, onUpdated = onUpdated)
     }
 
     val preparing = shouldTranslate && trState.isDownloading && item.translatedText == null &&

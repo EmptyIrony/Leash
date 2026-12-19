@@ -46,7 +46,6 @@ import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.Clock
 import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.Haptic
-import dev.leash.personal.core.ThoughtTranslator
 import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.team.TeamMember
@@ -92,7 +91,7 @@ internal fun rememberLiveStepLine(store: ChatStore?): String? {
                     if (!line.isNullOrEmpty()) return@remember line
                 }
                 is DisplayItem.Thought -> {
-                    val src = item.item.displayedThoughtText(ThoughtTranslator.shared.state.value.enabled)
+                    val src = item.item.displayedThoughtText(store.thoughtTranslator?.state?.value?.enabled == true)
                     val line = src.lineSequence().lastOrNull { it.isNotBlank() }?.trim()
                     if (!line.isNullOrEmpty()) return@remember line
                 }
@@ -153,7 +152,7 @@ internal fun TeamCardLiveLine(
     val c = Leash.colors
     val store = sessionId?.let { model.existingStore(it) }
     val live = rememberLiveStepLine(store)
-    val started = sessionId?.let { model.turnStarts[it] } ?: store?.turnStartedAtMs
+    val started = sessionId?.let { model.turnStartedAtMs(it) } ?: store?.turnStartedAtMs
     val now = rememberNowTick(started != null, 1_000L)
     val phase = rememberLivePhase(true)
     Row(

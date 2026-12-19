@@ -92,9 +92,10 @@ fun rememberInline(text: String, onOpenFile: (String) -> Unit, baseColor: Color 
                     if (s.code) withAnnotation(CODE_TAG, "") { withStyle(style) { append(s.text) } } else withStyle(style) { append(s.text) }
                 }
                 val path = s.filePath
+                val href = s.href
                 when {
                     path != null -> withLink(LinkAnnotation.Clickable("file", linkStyle) { onOpenFile(path) }) { emit() }
-                    s.href != null -> withLink(LinkAnnotation.Url(s.href, linkStyle)) { emit() }
+                    href != null -> withLink(LinkAnnotation.Url(href, linkStyle)) { emit() }
                     else -> emit()
                 }
             }

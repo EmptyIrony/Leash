@@ -292,8 +292,9 @@ private fun AgentUpdateStatusNote(u: AgentUpdate) {
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(LeashIcons.check, contentDescription = null, modifier = Modifier.size(13.dp), tint = c.success)
+            val version = u.version
             Text(
-                if (!u.version.isNullOrEmpty()) stringResource(R.string.agent_update_updated_version, u.version)
+                if (!version.isNullOrEmpty()) stringResource(R.string.agent_update_updated_version, version)
                 else stringResource(R.string.agent_update_updated),
                 style = Leash.type.footnote,
                 color = c.success,
@@ -304,8 +305,9 @@ private fun AgentUpdateStatusNote(u: AgentUpdate) {
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(LeashIcons.check, contentDescription = null, modifier = Modifier.size(13.dp), tint = c.success)
+            val version = u.version
             Text(
-                if (!u.version.isNullOrEmpty()) stringResource(R.string.agent_update_up_to_date_version, u.version)
+                if (!version.isNullOrEmpty()) stringResource(R.string.agent_update_up_to_date_version, version)
                 else stringResource(R.string.agent_update_up_to_date),
                 style = Leash.type.footnote,
                 color = c.textSecondary,
@@ -319,9 +321,10 @@ private fun AgentUpdateStatusNote(u: AgentUpdate) {
                 Icon(LeashIcons.warning, contentDescription = null, modifier = Modifier.size(13.dp), tint = c.danger)
                 Text(res().agentUpdateFailureText(u.failure), style = Leash.type.footnote, color = c.danger)
             }
-            if (!u.detail.isNullOrEmpty()) {
+            val detail = u.detail
+            if (!detail.isNullOrEmpty()) {
                 Text(
-                    u.detail,
+                    detail,
                     style = Leash.type.caption,
                     color = c.textSecondary,
                     maxLines = 3,

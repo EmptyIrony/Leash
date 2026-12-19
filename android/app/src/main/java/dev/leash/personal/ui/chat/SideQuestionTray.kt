@@ -94,8 +94,10 @@ fun SideQuestionTray(item: SideQuestion, index: Int, total: Int, collapsed: Bool
                     Icon(LeashIcons.close, closeLabel, Modifier.size(14.dp), tint = c.textSecondary)
                 }
             }
+            val answer = item.answer
+            val itemError = item.error
             if (!collapsed) when {
-                item.answer != null -> Column(Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                answer != null -> Column(Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     // the card shows the top of the answer; the natural height says whether there is more
                     Box(
                         Modifier.heightIn(max = AnswerCap).clipToBounds()
@@ -104,7 +106,7 @@ fun SideQuestionTray(item: SideQuestion, index: Int, total: Int, collapsed: Bool
                                 drawRect(Brush.verticalGradient(0.72f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                             } else Modifier),
                     ) {
-                        Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).onSizeChanged { naturalPx = it.height }) { MarkdownView(item.answer, open, animateEntrance = true) }
+                        Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).onSizeChanged { naturalPx = it.height }) { MarkdownView(answer, open, animateEntrance = true) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val copiedLabel = stringResource(R.string.copied)
@@ -112,7 +114,7 @@ fun SideQuestionTray(item: SideQuestion, index: Int, total: Int, collapsed: Bool
                             stringResource(R.string.copy),
                             {
                                 scope.launch {
-                                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("answer", item.answer)))
+                                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("answer", answer)))
                                     ToastCenter.show(copiedLabel)
                                 }
                             },
@@ -123,9 +125,9 @@ fun SideQuestionTray(item: SideQuestion, index: Int, total: Int, collapsed: Bool
                         if (overflows) LeashButton(stringResource(R.string.sq_show_all), { showFull = true }, style = ButtonStyle.Tinted, size = ButtonSize.Small, icon = LeashIcons.fullscreen)
                     }
                 }
-                item.error != null -> Row(Modifier.padding(end = 8.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                itemError != null -> Row(Modifier.padding(end = 8.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                     Icon(LeashIcons.failed, null, Modifier.size(18.dp), tint = c.danger)
-                    Text(res().problemText(item.error), style = Leash.type.callout, color = c.danger)
+                    Text(res().problemText(itemError), style = Leash.type.callout, color = c.danger)
                 }
                 else -> Row(Modifier.heightIn(min = 32.dp).padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoseWaitView(label = stringResource(R.string.thinking_plain), graceMs = 0L)
