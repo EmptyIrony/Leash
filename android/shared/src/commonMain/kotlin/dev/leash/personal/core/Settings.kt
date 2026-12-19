@@ -1,6 +1,13 @@
 package dev.leash.personal.core
 
-/** What survives a restart. The token is a secret: it lives in the app's private storage and is excluded from backups. */
+import kotlinx.serialization.Serializable
+
+/**
+ * What survives a restart. Serializable so a platform without a preferences store (the desktop's settings.json) writes the
+ * whole thing and never drops a field added later.
+ * The token is a secret: it lives in the app's private storage and is excluded from backups.
+ */
+@Serializable
 data class Settings(
     val host: String = "",
     val port: Int = LeashLink.DEFAULT_PORT,

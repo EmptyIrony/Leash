@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">拴绳</string>
+    <string name="tray_show">显示拴绳</string>
+    <string name="tray_quit">退出拴绳</string>
+
+    <string name="status_not_paired">未配对</string>
+    <string name="status_demo">演示 Bridge</string>
+    <string name="status_connected">已连接到 %1$s</string>
+    <string name="status_connecting">正在连接…</string>
+    <string name="status_reconnecting">正在重连…</string>
+    <string name="status_not_connected">未连接</string>
+    <string name="status_offline">离线</string>
+    <string name="conversation_untitled">对话 %1$s</string>
+
+    <string name="notif_title_question">%1$s 有问题要问你</string>
+    <string name="notif_title_approval">%1$s 需要批准</string>
+    <string name="notif_needs_input">需要你的输入</string>
+    <string name="notif_title_finished">%1$s 完成了</string>
+    <string name="notif_title_error">%1$s 出错了</string>
+    <string name="notif_title_stopped">%1$s 停下了</string>
+</resources>

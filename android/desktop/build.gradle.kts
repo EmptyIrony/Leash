@@ -20,6 +20,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.jna)
+    implementation(libs.jna.platform)
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit)
@@ -39,6 +41,13 @@ compose.desktop {
             }
         }
     }
+}
+
+// `./gradlew testDebugUnitTest` from android/ runs every module's unit tests: include the desktop's.
+tasks.register("testDebugUnitTest") {
+    group = "verification"
+    description = "Runs the desktop JVM unit tests (alias of test)."
+    dependsOn("test")
 }
 
 compose.resources {
