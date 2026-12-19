@@ -139,8 +139,13 @@ behaviour, reuse `:sharedUi`/`:shared`, render its screens, commit.
 
 **Where it stands (2026-12-19, paused by the owner):** Phases 1 and 2 and S-shell are merged on main and gated
 (job 20261219-194604-e408a0: testDebugUnitTest, :app:assembleDebug, :desktop:classes, :desktop:renderScreens). Phase 3
-S-chat, S-team and S-welcome were stopped mid-way; their work is in worktree branches (see the coordinator's report), not
-on main. Not started: S-usage-settings, S-voice-ambient. Open follow-ups: Ctrl+Alt shortcuts collide with AltGr on many
+S-chat, S-team and S-welcome were stopped mid-way; their work is committed in worktree branches (worktrees under
+`.claude/worktrees/`), not on main, and needs the merge gate before it lands:
+- S-chat `worktree-agent-a9ca460380b791797`: shared logic + sharedUi hooks + PDFBox compile and test green; the desktop
+  chat/inspector WIP commit 4f3bbf3 does not compile yet (16 errors listed in its message), screens not rendered.
+- S-team `worktree-agent-a16ef717e5699f023`: :desktop:classes and renderScreens green; PNGs not reviewed, full gate not run.
+- S-welcome `worktree-agent-a39314b2c70fba7ab`: shared error wording (ErrorWords) and welcome logic tested; desktop welcome
+  compiles (two tiny edits after the last compile), screens not rendered, full gate not run. Not started: S-usage-settings, S-voice-ambient. Open follow-ups: Ctrl+Alt shortcuts collide with AltGr on many
 layouts (and Ctrl+Shift+0 with an IME hotkey); the Team pill drops its glyph when it has a badge; ~20 string keys exist in
 both :app and :sharedUi; the Android look after the moves is unverified (the emulator was off).
 
