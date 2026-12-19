@@ -42,4 +42,7 @@
     <plurals name="agents_running">
         <item quantity="other">%1$d 个 agent 仍在运行</item>
     </plurals>
+    <plurals name="queued_count">
+        <item quantity="other">%1$d 条已排队</item>
+    </plurals>
 </resources>

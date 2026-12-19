@@ -99,11 +99,8 @@
     <string name="open_app_settings">Open app settings</string>
     <string name="camera_unavailable">No camera is available. Paste the pairing link or enter the address instead.</string>
     <string name="camera_denied">Camera access is off. Allow it in the app settings, or paste the pairing link instead.</string>
-    <string name="show_more">Show more</string>
-    <string name="show_less">Show less</string>
     <string name="working">Working</string>
     <string name="working_for">Working · %1$s</string>
-    <string name="waiting_approval">Waiting for your approval</string>
     <string name="needs_approval">Needs approval</string>
     <string name="conversation">Conversation</string>
     <string name="loading_conversation">Loading conversation…</string>
@@ -116,8 +113,6 @@
     <string name="more_options">More options</string>
     <string name="scroll_to_bottom">Scroll to bottom</string>
     <string name="subagent">Agent</string>
-    <string name="agent_not_loaded">Agent not loaded</string>
-    <string name="prompt_label">Prompt</string>
 
     <!-- composer -->
     <string name="placeholder_claude">Ask Claude…</string>
@@ -127,25 +122,11 @@
     <string name="placeholder_queue">Queue a message…</string>
     <string name="placeholder_agent_down">%1$s is not running</string>
     <string name="placeholder_offline">Bridge offline…</string>
-    <string name="send">Send</string>
-    <string name="stop">Stop</string>
-    <string name="send_next">Send next</string>
-    <string name="dismiss">Dismiss</string>
     <string name="sending">Sending…</string>
     <string name="message_field">Message</string>
-    <string name="command_insert">Insert the command</string>
-    <string name="command_status">/%1$s · %2$s</string>
     <!-- queue tray -->
-    <string name="send_now">Send now</string>
-    <string name="removed">Removed</string>
-    <string name="undo">Undo</string>
-    <string name="more_count">+%1$d more</string>
-    <string name="queued_photo">Photo</string>
     <string name="queued_file">File</string>
     <string name="remove_queued">Remove queued message</string>
-    <string name="edit_queued_hint">Moves it back to the message field to edit</string>
-    <string name="edit">Edit</string>
-    <string name="delete">Delete</string>
     <!-- requests -->
     <string name="allow">Allow</string>
     <string name="deny">Deny</string>
@@ -214,13 +195,7 @@
     <string name="embed_reload">Reload</string>
     <string name="commit_message">Commit the changes from your last turn: %1$s</string>
     <!-- composer: attachments, shell, side questions -->
-    <string name="add_menu">Add</string>
-    <string name="photo_library">Photo library</string>
-    <string name="choose_files">Choose files</string>
-    <string name="ask_side_question">Ask a side question</string>
     <string name="run_shell_command">Run a shell command</string>
-    <string name="leave_shell">Leave shell mode</string>
-    <string name="leave_side_question">Leave side question</string>
     <string name="files_too_large">Files over %1$s can\'t be attached: %2$s</string>
     <string name="files_unreadable">Couldn\'t read: %1$s</string>
     <string name="photo_unreadable">Couldn\'t read that photo</string>
@@ -231,7 +206,6 @@
     <string name="btw_full">Close a side question to ask another</string>
     <string name="btw_command_desc">Side question · not added to the conversation</string>
     <string name="btw_command_hint">question</string>
-    <string name="run">Run</string>
     <string name="sq_answering">Answering from this conversation…</string>
     <!-- quota -->
     <string name="quota_title">Quota</string>

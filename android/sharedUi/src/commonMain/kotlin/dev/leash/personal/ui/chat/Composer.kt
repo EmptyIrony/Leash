@@ -29,15 +29,12 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.R
 import dev.leash.personal.core.AgentCommand
 import dev.leash.personal.core.QueuedMessage
 import dev.leash.personal.ui.design.Leash
@@ -59,6 +56,33 @@ import dev.leash.personal.ui.design.components.SecondaryStopButton
 import dev.leash.personal.ui.design.components.SendButton
 import dev.leash.personal.ui.design.components.SendGlyph
 import dev.leash.personal.ui.design.components.ComposerSlab as DesignComposerSlab
+import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.pluralStringResource
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.add_menu
+import dev.leash.personal.ui.res.ask_side_question
+import dev.leash.personal.ui.res.choose_files
+import dev.leash.personal.ui.res.command_insert
+import dev.leash.personal.ui.res.command_status
+import dev.leash.personal.ui.res.delete
+import dev.leash.personal.ui.res.dismiss
+import dev.leash.personal.ui.res.edit
+import dev.leash.personal.ui.res.edit_queued_hint
+import dev.leash.personal.ui.res.leave_shell
+import dev.leash.personal.ui.res.leave_side_question
+import dev.leash.personal.ui.res.more_count
+import dev.leash.personal.ui.res.photo_library
+import dev.leash.personal.ui.res.queued_count
+import dev.leash.personal.ui.res.queued_file
+import dev.leash.personal.ui.res.queued_photo
+import dev.leash.personal.ui.res.removed
+import dev.leash.personal.ui.res.run
+import dev.leash.personal.ui.res.second_opinion
+import dev.leash.personal.ui.res.send
+import dev.leash.personal.ui.res.send_next
+import dev.leash.personal.ui.res.send_now
+import dev.leash.personal.ui.res.stop
+import dev.leash.personal.ui.res.undo
 
 /** What the composer's "+" offers; null entries are left out (matches iOS: Photos, Files, /btw, Second Opinion). */
 class ComposerAddActions(
@@ -110,7 +134,7 @@ fun ComposerSlab(
     val glyph = ComposerLogic.glyph(running, value.text, canSend, hasAttachments, kind)
     val secondaryStop = ComposerLogic.showsSecondaryStop(running, value.text, hasAttachments)
     val steerable = ComposerLogic.offersSteer(running, value.text, hasAttachments, kind, canSteer)
-    val dismissLabel = stringResource(R.string.dismiss)
+    val dismissLabel = stringResource(Res.string.dismiss)
     var addMenu by remember { mutableStateOf(false) }
     val mode = when (kind) { DraftKind.Shell -> ComposerMode.Shell; DraftKind.SideQuestion -> ComposerMode.SideQuestion; DraftKind.Message -> ComposerMode.Normal }
     DesignComposerSlab(
@@ -120,19 +144,19 @@ fun ComposerSlab(
         enabled = enabled,
         mode = mode,
         blur = true,
-        leadingLabel = stringResource(when (kind) { DraftKind.Shell -> R.string.leave_shell; DraftKind.SideQuestion -> R.string.leave_side_question; DraftKind.Message -> R.string.add_menu }),
+        leadingLabel = stringResource(when (kind) { DraftKind.Shell -> Res.string.leave_shell; DraftKind.SideQuestion -> Res.string.leave_side_question; DraftKind.Message -> Res.string.add_menu }),
         onLeading = { if (kind == DraftKind.Message) addMenu = true else onLeaveMode() },
         leadingMenu = if (kind != DraftKind.Message) null else ({
             LeashMenu(addMenu, { addMenu = false }) {
-                add.onPhoto?.let { LeashMenuItem(stringResource(R.string.photo_library), { addMenu = false; it() }, icon = LeashIcons.photo) }
-                LeashMenuItem(stringResource(R.string.choose_files), { addMenu = false; add.onFile() }, icon = LeashIcons.folder)
+                add.onPhoto?.let { LeashMenuItem(stringResource(Res.string.photo_library), { addMenu = false; it() }, icon = LeashIcons.photo) }
+                LeashMenuItem(stringResource(Res.string.choose_files), { addMenu = false; add.onFile() }, icon = LeashIcons.folder)
                 if (add.onSideQuestion != null || add.onSecondOpinion != null) {
                     LeashMenuDivider()
                     add.onSideQuestion?.let {
-                        LeashMenuItem(stringResource(R.string.ask_side_question), { addMenu = false; it() }, icon = LeashIcons.sideQuestion)
+                        LeashMenuItem(stringResource(Res.string.ask_side_question), { addMenu = false; it() }, icon = LeashIcons.sideQuestion)
                     }
                     add.onSecondOpinion?.let {
-                        LeashMenuItem(stringResource(R.string.second_opinion), { addMenu = false; it() }, icon = LeashIcons.secondOpinion)
+                        LeashMenuItem(stringResource(Res.string.second_opinion), { addMenu = false; it() }, icon = LeashIcons.secondOpinion)
                     }
                 }
             }
@@ -152,14 +176,14 @@ fun ComposerSlab(
             voiceStatus?.invoke()
             if (modeStatus != null) ComposerStatus(modeStatus.text, modeStatus.icon, modeStatus.color, busy = modeStatus.busy)
             if (commandStatus != null && modeStatus == null) ComposerStatus(
-                stringResource(R.string.command_status, commandStatus.name, commandStatus.hint.orEmpty()), LeashIcons.command, c.textSecondary,
+                stringResource(Res.string.command_status, commandStatus.name, commandStatus.hint.orEmpty()), LeashIcons.command, c.textSecondary,
             )
             attachments?.let { a -> Box(Modifier.padding(start = 4.dp)) { a() } }
         }),
     ) {
         voiceAction?.invoke()
         AnimatedVisibility(secondaryStop, enter = Motion.trailingPopEnter(reduced), exit = Motion.trailingPopExit(reduced)) {
-            SecondaryStopButton(stringResource(R.string.stop), onStop)
+            SecondaryStopButton(stringResource(Res.string.stop), onStop)
         }
         PrimaryAction(glyph, steerable, launchTick, onSend, onStop, onSendNext)
     }
@@ -169,16 +193,16 @@ fun ComposerSlab(
 @Composable
 private fun PrimaryAction(glyph: ActionGlyph, steerable: Boolean, launchTick: Int, onSend: () -> Unit, onStop: () -> Unit, onSendNext: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    val sendLabel = stringResource(R.string.send)
-    val stopLabel = stringResource(R.string.stop)
-    val sendNextLabel = stringResource(R.string.send_next)
+    val sendLabel = stringResource(Res.string.send)
+    val stopLabel = stringResource(Res.string.stop)
+    val sendNextLabel = stringResource(Res.string.send_next)
     Box {
         SendButton(
             when (glyph) {
                 ActionGlyph.Stop -> SendGlyph.Stop; ActionGlyph.Send -> SendGlyph.Send; ActionGlyph.Disabled -> SendGlyph.Disabled
                 ActionGlyph.Run -> SendGlyph.ShellRun; ActionGlyph.RunDisabled -> SendGlyph.ShellDisabled
             },
-            when (glyph) { ActionGlyph.Stop -> stopLabel; ActionGlyph.Run, ActionGlyph.RunDisabled -> stringResource(R.string.run); else -> sendLabel },
+            when (glyph) { ActionGlyph.Stop -> stopLabel; ActionGlyph.Run, ActionGlyph.RunDisabled -> stringResource(Res.string.run); else -> sendLabel },
             onClick = { if (glyph == ActionGlyph.Stop) onStop() else onSend() },
             onLongClick = if (steerable) ({ menu = true }) else null,
             launchTick = launchTick,
@@ -203,7 +227,7 @@ fun CommandPalette(items: List<AgentCommand>, compact: Boolean, pick: (AgentComm
                 Column(Modifier.fillMaxWidth()) {
                     Column(
                         Modifier.fillMaxWidth().height(rowHeight)
-                            .pressable(scale = PressScale.Row, highlight = true, onClickLabel = stringResource(R.string.command_insert)) { pick(cmd) }
+                            .pressable(scale = PressScale.Row, highlight = true, onClickLabel = stringResource(Res.string.command_insert)) { pick(cmd) }
                             .padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.Center,
                     ) {
@@ -245,14 +269,14 @@ fun QueueTray(
     val visible = rows.take(shown)
     val more = items.size - visible.count { it is QueueRow.Queued }
     val actionLabel = when {
-        !running -> stringResource(R.string.send_now)
-        canSteer -> stringResource(R.string.send_next)
+        !running -> stringResource(Res.string.send_now)
+        canSteer -> stringResource(Res.string.send_next)
         else -> null
     }
     TrayShell(contentPadding = PaddingValues(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (items.isNotEmpty()) QueueHeader(
-                pluralStringResource(R.plurals.queued_count, items.size, items.size),
+                pluralStringResource(Res.plurals.queued_count, items.size, items.size),
                 actionLabel,
                 sendNow, enabled = enabled,
             )
@@ -261,10 +285,10 @@ fun QueueTray(
                 visible.forEach { r ->
                     when (r) {
                         is QueueRow.Queued -> QueuedRow(r.message, enabled, edit, delete)
-                        is QueueRow.Removed -> RemovedRow(stringResource(R.string.removed), stringResource(R.string.undo), undo)
+                        is QueueRow.Removed -> RemovedRow(stringResource(Res.string.removed), stringResource(Res.string.undo), undo)
                     }
                 }
-                if (more > 0) Text(stringResource(R.string.more_count, more), Modifier.padding(vertical = 4.dp), style = Leash.type.footnote, color = Leash.colors.textSecondary)
+                if (more > 0) Text(stringResource(Res.string.more_count, more), Modifier.padding(vertical = 4.dp), style = Leash.type.footnote, color = Leash.colors.textSecondary)
             }
         }
     }
@@ -274,18 +298,18 @@ fun QueueTray(
 private fun QueuedRow(q: QueuedMessage, enabled: Boolean, edit: (QueuedMessage) -> Unit, delete: (QueuedMessage) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     QueueRowView(
-        q.text.ifEmpty { stringResource(if (q.imageCount == 0 && q.fileCount > 0) R.string.queued_file else R.string.queued_photo) },
+        q.text.ifEmpty { stringResource(if (q.imageCount == 0 && q.fileCount > 0) Res.string.queued_file else Res.string.queued_photo) },
         onEdit = { edit(q) },
         onRemove = { edit(q) },
-        removeLabel = stringResource(R.string.edit_queued_hint),
+        removeLabel = stringResource(Res.string.edit_queued_hint),
         icons = listOfNotNull(if (q.imageCount > 0) LeashIcons.photo else null, if (q.fileCount > 0) LeashIcons.file else null),
         enabled = enabled,
-        editLabel = stringResource(R.string.edit_queued_hint),
+        editLabel = stringResource(Res.string.edit_queued_hint),
         onLongClick = { menu = true },
         menu = {
             LeashMenu(menu, { menu = false }) {
-                LeashMenuItem(stringResource(R.string.edit), { menu = false; edit(q) }, icon = LeashIcons.edit)
-                LeashMenuItem(stringResource(R.string.delete), { menu = false; delete(q) }, icon = LeashIcons.delete, destructive = true)
+                LeashMenuItem(stringResource(Res.string.edit), { menu = false; edit(q) }, icon = LeashIcons.edit)
+                LeashMenuItem(stringResource(Res.string.delete), { menu = false; delete(q) }, icon = LeashIcons.delete, destructive = true)
             }
         },
     )

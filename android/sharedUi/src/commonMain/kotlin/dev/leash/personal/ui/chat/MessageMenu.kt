@@ -18,8 +18,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.ui.design.LeashIcons
@@ -56,7 +54,7 @@ fun MessageMenu(
     var offset by remember { mutableStateOf(DpOffset.Zero) }
     var heightPx by remember { mutableStateOf(0) }
     val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
+    val longPressFeedback = rememberLongPressFeedback()
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     Box(
@@ -64,7 +62,7 @@ fun MessageMenu(
             // the menu opens where the finger is (a menu anchored to the whole row would sit at its corner)
             detectTapGestures(onLongPress = { p ->
                 offset = with(density) { DpOffset(p.x.toDp(), p.y.toDp() - heightPx.toDp()) }
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                longPressFeedback()
                 menu = true
             })
         },
@@ -115,3 +113,7 @@ fun SelectTextSheet(text: String, onDismiss: () -> Unit) {
  */
 @Composable
 internal expect fun SelectableText(text: String, modifier: Modifier)
+
+/** The platform's long-press feedback (the view's LONG_PRESS haptic on Android, nothing on the desktop). */
+@Composable
+internal expect fun rememberLongPressFeedback(): () -> Unit

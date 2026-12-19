@@ -7,10 +7,6 @@
         <item quantity="one">%1$d conversation</item>
         <item quantity="other">%1$d conversations</item>
     </plurals>
-    <plurals name="queued_count">
-        <item quantity="one">%1$d queued</item>
-        <item quantity="other">%1$d queued</item>
-    </plurals>
     <plurals name="others_need_you">
         <item quantity="one">%1$d other conversation needs you</item>
         <item quantity="other">%1$d other conversations need you</item>

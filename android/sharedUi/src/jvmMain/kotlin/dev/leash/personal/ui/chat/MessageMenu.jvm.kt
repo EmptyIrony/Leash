@@ -19,3 +19,7 @@ internal actual fun SelectableText(text: String, modifier: Modifier) {
         )
     }
 }
+
+// a desktop has no haptics
+@Composable
+internal actual fun rememberLongPressFeedback(): () -> Unit = {}

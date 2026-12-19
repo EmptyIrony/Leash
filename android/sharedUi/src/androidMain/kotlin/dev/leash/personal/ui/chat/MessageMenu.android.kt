@@ -1,10 +1,13 @@
 package dev.leash.personal.ui.chat
 
+import android.view.HapticFeedbackConstants
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.leash.personal.ui.design.Leash
 
@@ -32,4 +35,10 @@ internal actual fun SelectableText(text: String, modifier: Modifier) {
         },
         modifier = modifier,
     )
+}
+
+@Composable
+internal actual fun rememberLongPressFeedback(): () -> Unit {
+    val view = LocalView.current
+    return remember(view) { { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) } }
 }
