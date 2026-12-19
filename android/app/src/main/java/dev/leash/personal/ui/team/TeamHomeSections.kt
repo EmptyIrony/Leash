@@ -58,22 +58,23 @@ import dev.leash.personal.core.team.TeamThread
 import dev.leash.personal.text.linkText
 import dev.leash.personal.text.problemText
 import dev.leash.personal.text.res
+import dev.leash.personal.ui.chat.MessageMenu
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.bold
-import dev.leash.personal.ui.design.pressable
-import dev.leash.personal.ui.design.rememberHaptics
-import dev.leash.personal.ui.design.semibold
-import dev.leash.personal.ui.design.tabular
 import dev.leash.personal.ui.design.components.ButtonSize
 import dev.leash.personal.ui.design.components.ButtonStyle
 import dev.leash.personal.ui.design.components.EmptyState
 import dev.leash.personal.ui.design.components.LeashButton
 import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
+import dev.leash.personal.ui.design.pressable
+import dev.leash.personal.ui.design.rememberHaptics
+import dev.leash.personal.ui.design.semibold
+import dev.leash.personal.ui.design.tabular
 
 private fun matchesThread(t: TeamThread, board: TeamBoard, search: String): Boolean =
     search.isBlank() || t.title.contains(search, ignoreCase = true) ||
@@ -203,10 +204,10 @@ internal fun TeamBoardList(
                     TeamApprovalCard(
                         thread = t,
                         board = board,
-                        model = model,
                         team = team,
-                        onOpenThread = { onOpenThread(t.id) },
                         onRequestRemoteFolder = onRequestRemoteFolder,
+                        textMenu = { text, markdown, content -> MessageMenu(text, markdown = markdown) { content() } },
+                        onOpenThread = { onOpenThread(t.id) },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }

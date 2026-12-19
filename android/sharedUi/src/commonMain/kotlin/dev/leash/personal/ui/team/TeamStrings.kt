@@ -76,6 +76,7 @@ import dev.leash.personal.ui.res.team_held
 import dev.leash.personal.ui.res.team_held_by
 import dev.leash.personal.ui.res.team_holds_no_open_thread
 import dev.leash.personal.ui.res.team_idle
+import dev.leash.personal.ui.res.team_image_count
 import dev.leash.personal.ui.res.team_inspect
 import dev.leash.personal.ui.res.team_instruction
 import dev.leash.personal.ui.res.team_instruction_placeholder
@@ -139,6 +140,7 @@ import dev.leash.personal.ui.res.team_return_to
 import dev.leash.personal.ui.res.team_role_footer
 import dev.leash.personal.ui.res.team_role_placeholder
 import dev.leash.personal.ui.res.team_round_badge
+import dev.leash.personal.ui.res.team_round_short
 import dev.leash.personal.ui.res.team_run_now
 import dev.leash.personal.ui.res.team_running_count
 import dev.leash.personal.ui.res.team_sample
@@ -194,7 +196,6 @@ import dev.leash.personal.ui.res.team_working_ellipsis
 import dev.leash.personal.ui.res.team_writing_note_card
 import dev.leash.personal.ui.res.team_writing_note_chip
 import dev.leash.personal.ui.res.team_writing_note_line
-import dev.leash.personal.ui.res.team_image_count
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -389,6 +390,9 @@ object TeamStrings {
 
     @Composable fun reasonLimit(limit: Int): String =
         if (limit == 0) stringResource(Res.string.team_reason_limit_zero) else stringResource(Res.string.team_reason_limit, limit)
+
+    /** "↻ R3" on a thread card. */
+    @Composable fun roundShort(n: Int): String = stringResource(Res.string.team_round_short, n)
 
     @Composable fun imageCount(n: Int): String = pluralStringResource(Res.plurals.team_image_count, n, n)
 

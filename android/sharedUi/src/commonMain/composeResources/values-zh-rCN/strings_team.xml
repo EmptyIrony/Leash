@@ -188,6 +188,7 @@
     <string name="team_delete_confirm_title">删除“%1$s”？</string>
     <string name="team_reason_limit_zero">你设置了每次自动交接均需批准</string>
     <string name="team_reason_limit">已连续自动交接 %1$d 次</string>
+    <string name="team_round_short">↻ R%1$d</string>
     <string name="team_next">下次 %1$s</string>
     <string name="team_last">上次 %1$s</string>
 </resources>

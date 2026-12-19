@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -30,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.Clock
 import dev.leash.personal.core.Haptic
@@ -55,6 +58,27 @@ import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.shimmer
 import dev.leash.personal.ui.design.tabular
 import kotlinx.coroutines.delay
+
+/** Watches & attaches a holder's session while visible on screen. */
+@Composable
+fun FollowLiveSession(model: AppModel, team: TeamController, sessionId: String?, agent: String) {
+    val state by model.state.collectAsStateWithLifecycle()
+    val sample = team.isSample(state)
+    DisposableEffect(sessionId, sample) {
+        if (sessionId == null || sample) return@DisposableEffect onDispose {}
+        val store = model.store(sessionId)
+        if (!store.attached && store.entries.isEmpty() && state.sessions.none { it.id == sessionId }) {
+            store.agent = agent
+        }
+        model.watch(store)
+        onDispose { model.unwatch(store) }
+    }
+    LaunchedEffect(sessionId, sample) {
+        if (sessionId == null || sample) return@LaunchedEffect
+        val store = model.store(sessionId)
+        if (!store.attached) model.attach(store)
+    }
+}
 
 /** Ticking wall-clock timestamp while [active] is true. */
 @Composable

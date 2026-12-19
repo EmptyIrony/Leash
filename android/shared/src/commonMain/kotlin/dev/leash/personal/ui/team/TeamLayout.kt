@@ -1,12 +1,14 @@
 package dev.leash.personal.ui.team
 
+import dev.leash.personal.core.DisplayItem
+import dev.leash.personal.core.LiveAction
 import dev.leash.personal.core.platform.padTwoDigits
 import dev.leash.personal.core.team.TeamEntry
 import dev.leash.personal.core.team.TeamHandoff
 import dev.leash.personal.core.team.TeamThread
 
 // What the Team cards and the thread timeline decide before they draw (ios Team views): the relay chain's order, the rows of a
-// thread's timeline, and the turn timer.
+// thread's timeline, the turn timer, and the live step a running holder shows.
 
 /** "4:05" under an hour, "1:02:03" past it: how long the holder's turn has run. */
 fun teamElapsedTimer(startedMs: Long, nowMs: Long): String {
@@ -50,3 +52,31 @@ fun teamTimelineRows(thread: TeamThread): List<TeamTimelineRow> = buildList {
         thread.running && holder != null -> add(TeamTimelineRow.Working(holder))
     }
 }
+
+/** What a running holder is doing now: an action the screen words ("Running npm test…"), or a line of its own text. */
+sealed interface TeamLiveStep {
+    data class Action(val action: LiveAction) : TeamLiveStep
+
+    data class Line(val text: String) : TeamLiveStep
+}
+
+/**
+ * The live step of a running conversation, read from the end of its transcript back to your last message: the live action of
+ * the latest steps, else the last line of the answer or of the thought (translated when [translateThoughts]); null when
+ * nothing after your message says anything yet.
+ */
+fun teamLiveStep(items: List<DisplayItem>, translateThoughts: Boolean): TeamLiveStep? {
+    for (item in items.asReversed()) {
+        when (item) {
+            is DisplayItem.Segment -> item.segment.liveLine?.let { return TeamLiveStep.Action(it) }
+            is DisplayItem.Activity -> if (item.group.live) return TeamLiveStep.Action(item.group.liveAction)
+            is DisplayItem.Answer -> lastLine(item.item.text)?.let { return TeamLiveStep.Line(it) }
+            is DisplayItem.Thought -> lastLine(item.item.displayedThoughtText(translateThoughts))?.let { return TeamLiveStep.Line(it) }
+            is DisplayItem.User -> return null
+            else -> continue
+        }
+    }
+    return null
+}
+
+private fun lastLine(text: String): String? = text.lineSequence().lastOrNull { it.isNotBlank() }?.trim()?.ifEmpty { null }

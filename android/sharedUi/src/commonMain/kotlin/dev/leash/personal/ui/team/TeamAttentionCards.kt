@@ -1,41 +1,65 @@
 package dev.leash.personal.ui.team
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.leash.personal.core.BridgeError
 import dev.leash.personal.core.Haptic
+import dev.leash.personal.core.team.TEAM_NEEDS_FOLDER_CODE
+import dev.leash.personal.core.team.TeamApproval
 import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamController
+import dev.leash.personal.core.team.TeamMember
 import dev.leash.personal.core.team.TeamPrompt
 import dev.leash.personal.core.team.TeamThread
 import dev.leash.personal.core.team.heldText
+import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.components.AgentIcon
+import dev.leash.personal.ui.components.LocalErrorText
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.PressScale
-import dev.leash.personal.ui.design.pressable
-import dev.leash.personal.ui.design.rememberHaptics
-import dev.leash.personal.ui.design.semibold
+import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.components.ButtonSize
 import dev.leash.personal.ui.design.components.ButtonStyle
 import dev.leash.personal.ui.design.components.LeashButton
+import dev.leash.personal.ui.design.components.LeashMenu
+import dev.leash.personal.ui.design.components.LeashMenuItem
+import dev.leash.personal.ui.design.medium
+import dev.leash.personal.ui.design.pressable
+import dev.leash.personal.ui.design.rememberHaptics
+import dev.leash.personal.ui.design.semibold
+import dev.leash.personal.ui.markdown.MarkdownView
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** Attention card for a permission prompt or elicitation waiting on the user. */
 @Composable
@@ -95,6 +119,148 @@ fun TeamPromptCard(
             }
         } else {
             LeashButton(TeamStrings.open, onOpen, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Remote folder request hoisted out of a LazyColumn row so recycling never drops the sheet. */
+data class TeamApprovalFolderRequest(
+    val threadId: String,
+    val member: TeamMember,
+    val overrideTarget: String?,
+)
+
+/**
+ * Attention card for an automatic hand-over waiting for user approval: Keep, Approve, or hand to someone else. A first hand-over
+ * to a remote member needs its folder: [onRequestRemoteFolder] asks the screen to show the folder sheet. [textMenu] wraps the
+ * handoff note in the screen's copy and select menu.
+ */
+@Composable
+fun TeamApprovalCard(
+    thread: TeamThread,
+    board: TeamBoard,
+    team: TeamController,
+    onRequestRemoteFolder: (TeamApprovalFolderRequest) -> Unit,
+    textMenu: @Composable (text: String, markdown: Boolean, content: @Composable () -> Unit) -> Unit,
+    onOpenThread: (() -> Unit)? = null,
+    docked: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val errorText = LocalErrorText.current
+    val approval = thread.approval ?: return
+    val c = Leash.colors
+    val scope = rememberCoroutineScope()
+    val haptics = rememberHaptics()
+    val openFile = LocalOpenFile.current
+    var busy by remember(thread.id) { mutableStateOf(false) }
+    var error by remember(thread.id) { mutableStateOf<String?>(null) }
+    var showNote by remember(thread.id) { mutableStateOf(false) }
+    var otherMenu by remember(thread.id) { mutableStateOf(false) }
+
+    fun runAction(work: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                work()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = errorText(e)
+                haptics.touch(Haptic.Error)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun approveFor(agentId: String) {
+        val overrideTarget = if (agentId == approval.to) null else agentId
+        runAction {
+            try {
+                team.approve(thread.id, to = overrideTarget)
+                haptics.touch(Haptic.Success)
+            } catch (e: BridgeError) {
+                if (e.code == TEAM_NEEDS_FOLDER_CODE) {
+                    val member = board.member(agentId)
+                    if (member != null) onRequestRemoteFolder(TeamApprovalFolderRequest(thread.id, member, overrideTarget))
+                } else throw e
+            }
+        }
+    }
+
+    val reasonText = when (approval.reason) {
+        TeamApproval.Reason.Limit -> TeamStrings.reasonLimit(board.autoLimit)
+        TeamApproval.Reason.Offline -> TeamStrings.reasonOffline(board.name(approval.to))
+        TeamApproval.Reason.Folder -> TeamStrings.reasonFolder(board.name(approval.to))
+    }
+    val others = remember(board.members, approval.to) { board.members.filter { it.id != approval.to } }
+    val surface = if (docked) Modifier.teamDockedTray(border = c.attention.copy(alpha = 0.45f)) else Modifier.teamCard(attention = true)
+
+    Column(modifier.fillMaxWidth().then(surface).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+            Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                AgentIcon(approval.from, size = 18.dp)
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(12.dp), tint = c.attention)
+                AgentIcon(approval.to, size = 18.dp)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val titleMod = if (onOpenThread != null) Modifier.pressable(scale = PressScale.Row, onClick = onOpenThread) else Modifier
+                Text(thread.label, style = Leash.type.subheadline.semibold(), color = c.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = titleMod)
+                Text(reasonText, style = Leash.type.caption, color = c.textSecondary, maxLines = 2)
+            }
+        }
+
+        if (approval.question.isNotEmpty()) {
+            Text(approval.question, style = Leash.type.subheadline, color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+
+        if (approval.note.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().pressable(scale = PressScale.Text) { showNote = !showNote }.heightIn(min = 32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(TeamStrings.handoffNote, style = Leash.type.footnote.medium(), color = c.textSecondary, modifier = Modifier.weight(1f))
+                    Icon(LeashIcons.chevronDown, null, Modifier.size(16.dp).rotate(if (showNote) 0f else -90f), tint = c.textSecondary)
+                }
+                AnimatedVisibility(showNote) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp)
+                            .clip(LeashShapes.inset)
+                            .background(c.bgSunken)
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp),
+                    ) {
+                        textMenu(approval.note, true) { MarkdownView(approval.note, onOpenFile = openFile) }
+                    }
+                }
+            }
+        }
+
+        error?.let { TeamFormError(it) }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            LeashButton(TeamStrings.keep, { runAction { team.decline(thread.id) } }, Modifier.weight(1f), style = ButtonStyle.Tinted, enabled = !busy)
+            if (busy) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Spinner(size = 18.dp, color = c.accent) }
+            } else {
+                LeashButton(TeamStrings.approve, { approveFor(approval.to) }, Modifier.weight(1f), enabled = !busy)
+            }
+            if (others.isNotEmpty()) {
+                Box {
+                    LeashButton("⋯", { otherMenu = true }, style = ButtonStyle.Tinted, enabled = !busy)
+                    LeashMenu(otherMenu, { otherMenu = false }) {
+                        others.forEach { m ->
+                            LeashMenuItem(TeamStrings.handToInstead(m.name), { otherMenu = false; approveFor(m.id) }, icon = Icons.Rounded.SwapHoriz)
+                        }
+                    }
+                }
+            }
         }
     }
 }

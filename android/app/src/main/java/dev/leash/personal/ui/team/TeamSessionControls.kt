@@ -18,7 +18,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +31,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.core.ChatStore
-import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.text.liveText
 import dev.leash.personal.text.res
@@ -54,45 +52,11 @@ internal fun rememberLiveStepLine(store: ChatStore?): String? {
     val resources = res()
     return remember(store, version) {
         if (store == null || !store.running) return@remember null
-        for (item in store.displayItems().asReversed()) {
-            when (item) {
-                is DisplayItem.Segment -> item.segment.liveLine?.let { return@remember resources.liveText(it) }
-                is DisplayItem.Activity -> if (item.group.live) return@remember resources.liveText(item.group.liveAction)
-                is DisplayItem.Answer -> {
-                    val line = item.item.text.lineSequence().lastOrNull { it.isNotBlank() }?.trim()
-                    if (!line.isNullOrEmpty()) return@remember line
-                }
-                is DisplayItem.Thought -> {
-                    val src = item.item.displayedThoughtText(store.thoughtTranslator?.state?.value?.enabled == true)
-                    val line = src.lineSequence().lastOrNull { it.isNotBlank() }?.trim()
-                    if (!line.isNullOrEmpty()) return@remember line
-                }
-                is DisplayItem.User -> return@remember null
-                else -> continue
-            }
+        when (val step = teamLiveStep(store.displayItems(), store.thoughtTranslator?.state?.value?.enabled == true)) {
+            is TeamLiveStep.Action -> resources.liveText(step.action)
+            is TeamLiveStep.Line -> step.text
+            null -> null
         }
-        null
-    }
-}
-
-/** Watches & attaches a holder's session while visible on screen. */
-@Composable
-internal fun FollowLiveSession(model: AppModel, team: TeamController, sessionId: String?, agent: String) {
-    val state by model.state.collectAsStateWithLifecycle()
-    val sample = team.isSample(state)
-    DisposableEffect(sessionId, sample) {
-        if (sessionId == null || sample) return@DisposableEffect onDispose {}
-        val store = model.store(sessionId)
-        if (!store.attached && store.entries.isEmpty() && state.sessions.none { it.id == sessionId }) {
-            store.agent = agent
-        }
-        model.watch(store)
-        onDispose { model.unwatch(store) }
-    }
-    LaunchedEffect(sessionId, sample) {
-        if (sessionId == null || sample) return@LaunchedEffect
-        val store = model.store(sessionId)
-        if (!store.attached) model.attach(store)
     }
 }
 

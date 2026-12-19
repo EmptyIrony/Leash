@@ -52,30 +52,31 @@ import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.team.TeamMember
 import dev.leash.personal.core.team.TeamThread
+import dev.leash.personal.text.errorText
+import dev.leash.personal.text.res
 import dev.leash.personal.ui.chat.AttachmentLoading
 import dev.leash.personal.ui.chat.AttachmentPolicy
 import dev.leash.personal.ui.chat.ComposerAttachments
+import dev.leash.personal.ui.chat.MessageMenu
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.LocalReduceMotion
 import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.design.Spinner
-import dev.leash.personal.ui.design.glass
-import dev.leash.personal.ui.design.medium
-import dev.leash.personal.ui.design.pressable
-import dev.leash.personal.ui.design.rememberHaptics
-import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.components.DockFade
 import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuDivider
 import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.components.dockInsets
+import dev.leash.personal.ui.design.glass
+import dev.leash.personal.ui.design.medium
+import dev.leash.personal.ui.design.pressable
+import dev.leash.personal.ui.design.rememberHaptics
+import dev.leash.personal.ui.design.semibold
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
-import dev.leash.personal.text.res
-import dev.leash.personal.text.errorText
 
 /** Isolated composer & hand-over state so typing never recomposes the timeline. */
 class TeamComposerState {
@@ -151,6 +152,7 @@ fun TeamThreadDock(
     var addMenuOpen by remember { mutableStateOf(false) }
     var targetMenuOpen by remember { mutableStateOf(false) }
     var browsingFolder by remember { mutableStateOf(false) }
+    var approvalFolder by remember { mutableStateOf<TeamApprovalFolderRequest?>(null) }
 
     LaunchedEffect(composer.focusTick) {
         if (composer.focusTick > 0) runCatching { focusRequester.requestFocus() }
@@ -278,7 +280,14 @@ fun TeamThreadDock(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             AnimatedVisibility(thread.approval != null, enter = Motion.materializeEnter(reduced), exit = Motion.materializeExit(reduced)) {
-                TeamApprovalCard(thread = thread, board = board, model = model, team = team, docked = true)
+                TeamApprovalCard(
+                    thread = thread,
+                    board = board,
+                    team = team,
+                    onRequestRemoteFolder = { approvalFolder = it },
+                    textMenu = { text, markdown, content -> MessageMenu(text, markdown = markdown) { content() } },
+                    docked = true,
+                )
             }
             for (p in prompts) {
                 TeamPromptCard(prompt = p, board = board, team = team, onOpen = { p.sessionId?.let { onOpenSessionMode(p.agent, it) } }, docked = true)
@@ -438,5 +447,10 @@ fun TeamThreadDock(
             onPick = { composer.handOverFolder = it; browsingFolder = false },
             onDismiss = { browsingFolder = false },
         )
+    }
+    approvalFolder?.let { req ->
+        TeamRemoteFolderSheet(model = model, team = team, member = req.member, confirmTitle = TeamStrings.approve, onDismiss = { approvalFolder = null }) { folder ->
+            team.approve(req.threadId, to = req.overrideTarget, folder = folder)
+        }
     }
 }

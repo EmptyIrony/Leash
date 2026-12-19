@@ -172,7 +172,7 @@ fun TeamRelayChain(
                 val fg = if (warn) c.attention else c.textSecondary
                 val bg = if (warn) c.attention.copy(alpha = 0.14f) else c.textTertiary.copy(alpha = 0.14f)
                 Text(
-                    "↻ R${thread.round}",
+                    TeamStrings.roundShort(thread.round),
                     style = Leash.type.caption2.semibold().tabular(),
                     color = fg,
                     modifier = Modifier.clip(LeashShapes.capsule).background(bg).padding(horizontal = 6.dp, vertical = 2.dp),
