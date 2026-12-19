@@ -1,20 +1,25 @@
 package dev.leash.personal.desktop.screens
 
 import androidx.compose.runtime.Composable
-import dev.leash.personal.core.AppModel
-import dev.leash.personal.desktop.ui.PlaceholderScreen
+import dev.leash.personal.desktop.app.DesktopRoot
+import dev.leash.personal.desktop.app.DesktopShell
 
 /**
- * A screen `:desktop:renderScreens` draws, on an [AppModel] connected to the demo bridge. [name] names the PNGs
- * (`<name>-<en|zh>-<light|dark>.png`); [prepare] drives the model first (attach a conversation, open a sheet…).
+ * A screen `:desktop:renderScreens` draws, on a [DesktopShell] whose model is connected to the demo bridge. [name] names the
+ * PNGs (`<name>-<en|zh>-<light|dark>.png`); [prepare] drives the shell first (select a conversation, open a sheet…).
  */
 class ScreenSpec(
     val name: String,
-    val prepare: suspend (AppModel) -> Unit = {},
-    val content: @Composable (AppModel) -> Unit,
+    val prepare: suspend (DesktopShell) -> Unit = {},
+    val content: @Composable (DesktopShell) -> Unit = { DesktopRoot(it) },
 )
 
 /** Every rendered screen: add yours with one line. */
 val screens: List<ScreenSpec> = listOf(
-    ScreenSpec("placeholder") { PlaceholderScreen(it) },
+    // nothing selected: the sidebar on the demo conversations beside the welcome stub
+    ScreenSpec("welcome"),
+    // a conversation selected in the sidebar (the chat area is a stub)
+    ScreenSpec("sidebar", prepare = { shell -> shell.model.state.value.sessions.firstOrNull()?.let { shell.navigation.openConversation(it.id) } }),
+    // Ctrl+K over the welcome screen
+    ScreenSpec("quick-switcher", prepare = { it.navigation.showQuickSwitcher = true }),
 )

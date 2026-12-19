@@ -4,9 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
-import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.InMemorySettingsStore
 import dev.leash.personal.core.Settings
+import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.desktopModel
 import dev.leash.personal.desktop.ui.DesktopTheme
 import java.io.File
@@ -25,7 +25,8 @@ import org.jetbrains.skia.EncodedImageFormat
 
 private const val WIDTH = 1100
 private const val HEIGHT = 860
-private const val FRAMES = 10
+// enough frames for the overlays' enter animations to settle
+private const val FRAMES = 40
 private const val FRAME_NANOS = 16_000_000L
 
 private val locales = listOf("en" to Locale.US, "zh" to Locale.SIMPLIFIED_CHINESE)
@@ -44,12 +45,12 @@ fun main(args: Array<String>) {
     val modelThread = Executors.newSingleThreadExecutor { r -> Thread(r, "demo-model").apply { isDaemon = true } }.asCoroutineDispatcher()
     for (spec in picked) {
         val scope = CoroutineScope(SupervisorJob() + modelThread)
-        val model = runBlocking(modelThread) { demoModel(scope, spec) }
+        val shell = runBlocking(modelThread) { demoShell(scope, spec) }
         for ((tag, locale) in locales) {
             Locale.setDefault(locale)
             for (dark in listOf(false, true)) {
                 val file = File(out, "${spec.name}-$tag-${if (dark) "dark" else "light"}.png")
-                file.writeBytes(renderPng(dark) { spec.content(model) })
+                file.writeBytes(renderPng(dark) { spec.content(shell) })
                 println("rendered ${file.absolutePath}")
             }
         }
@@ -59,14 +60,18 @@ fun main(args: Array<String>) {
     exitProcess(0)
 }
 
-/** A model on the demo bridge, connected with the conversations listed, then driven by the screen's [ScreenSpec.prepare]. */
-private suspend fun demoModel(scope: CoroutineScope, spec: ScreenSpec): AppModel {
+/**
+ * A shell on a model on the demo bridge, connected with the conversations listed, then driven by the screen's
+ * [ScreenSpec.prepare]. No cold-boot ignition and no window preferences on disk.
+ */
+private suspend fun demoShell(scope: CoroutineScope, spec: ScreenSpec): DesktopShell {
     val model = desktopModel(scope, InMemorySettingsStore(Settings(useDemo = true)))
     model.start()
     withTimeout(15_000) { model.state.first { it.agentReady && it.sessions.isNotEmpty() } }
     delay(500)   // the quota and agent calls that follow ready
-    spec.prepare(model)
-    return model
+    val shell = DesktopShell(model, scope, coldIgnition = false)
+    spec.prepare(shell)
+    return shell
 }
 
 @OptIn(ExperimentalComposeUiApi::class)

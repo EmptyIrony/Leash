@@ -4,13 +4,6 @@
     <string name="tray_show">Show Leash</string>
     <string name="tray_quit">Quit Leash</string>
 
-    <string name="status_not_paired">Not paired</string>
-    <string name="status_demo">Demo bridge</string>
-    <string name="status_connected">Connected to %1$s</string>
-    <string name="status_connecting">Connecting…</string>
-    <string name="status_reconnecting">Reconnecting…</string>
-    <string name="status_not_connected">Not connected</string>
-    <string name="status_offline">Offline</string>
     <string name="conversation_untitled">Conversation %1$s</string>
 
     <string name="notif_title_question">%1$s has a question</string>

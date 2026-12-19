@@ -1,20 +1,26 @@
 package dev.leash.personal.desktop.ui
 
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import dev.leash.personal.ui.components.LocalErrorText
+import dev.leash.personal.ui.design.LeashDesignTheme
+import dev.leash.personal.ui.markdown.LocalMarkdownEmbed
 
 /**
- * The window's theme. [dark] is passed in (the window reads the system setting, the screenshot renderer sets it), so every
- * screen renders in both. Stand-in until :sharedUi has the Leash design system.
+ * The window's theme: the shared Leash design system (colours, type, press feedback, reduced motion), the Mac's own surfaces
+ * ([LocalDeskColors]), and the desktop's answers to the shared screens' seams (error wording, agent widgets). [dark] is passed
+ * in (the window reads the system setting, the screenshot renderer sets it), so every screen renders in both.
  */
 @Composable
 fun DesktopTheme(dark: Boolean, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
-        Surface(Modifier.fillMaxSize()) { content() }
+    LeashDesignTheme(dark = dark, systemBars = false) {
+        val desk = remember(dark) { DeskColors.of(dark) }
+        CompositionLocalProvider(
+            LocalDeskColors provides desk,
+            LocalErrorText provides ::desktopErrorText,
+            LocalMarkdownEmbed provides { src, modifier -> DesktopEmbedLink(src, modifier) },
+            content = content,
+        )
     }
 }

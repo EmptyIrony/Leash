@@ -1,0 +1,67 @@
+package dev.leash.personal.desktop.app
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import dev.leash.personal.core.AppModel
+import dev.leash.personal.core.team.TeamController
+import dev.leash.personal.desktop.ambient.AmbientPill
+import dev.leash.personal.desktop.ambient.DesktopAmbientPill
+import dev.leash.personal.desktop.ui.DesktopTextScale
+import dev.leash.personal.desktop.ui.ToolbarHost
+import kotlinx.coroutines.CoroutineScope
+
+/**
+ * Everything the window's screens share (the Mac app's environment: AppModel, MacNavigation, TeamModel.shared …): one per
+ * window, provided as [LocalDesktopShell]. [scope] runs on the model's thread; [coldIgnition] is off for screenshots.
+ */
+class DesktopShell(
+    val model: AppModel,
+    val scope: CoroutineScope,
+    val prefs: DesktopPrefs = DesktopPrefs(null),
+    val team: TeamController = TeamController(model),
+    val navigation: DesktopNavigation = DesktopNavigation(prefs),
+    val textScale: DesktopTextScale = DesktopTextScale(prefs),
+    val ambientPill: AmbientPill = DesktopAmbientPill(),
+    val coldIgnition: Boolean = true,
+) {
+    val toolbar = ToolbarHost()
+
+    /** Brings the window back from the tray (the Mac's openWindow(id: "main")). */
+    var showWindow: () -> Unit = {}
+    /** Opens the Settings window (Ctrl+,). */
+    var openSettings: () -> Unit = {}
+    /** Quits the app (Ctrl+Q, the tray's Quit). */
+    var quit: () -> Unit = {}
+
+    private var _sidebarWidth by mutableFloatStateOf(prefs.double(DesktopPrefs.SIDEBAR_WIDTH)?.toFloat()?.coerceIn(SIDEBAR_MIN, SIDEBAR_MAX) ?: SIDEBAR_IDEAL)
+
+    /** The sidebar column's width in dp (204…300, 226 at first); remembered. */
+    var sidebarWidth: Float
+        get() = _sidebarWidth
+        set(value) {
+            _sidebarWidth = value.coerceIn(SIDEBAR_MIN, SIDEBAR_MAX)
+        }
+
+    fun saveSidebarWidth() = prefs.set(DesktopPrefs.SIDEBAR_WIDTH, _sidebarWidth)
+
+    private var _sidebarHidden by mutableStateOf(prefs.string(DesktopPrefs.SIDEBAR_HIDDEN) == "true")
+
+    /** The sidebar column collapsed (View > Hide Sidebar, or automatically for a trailing inspector in a narrow window). */
+    var sidebarHidden: Boolean
+        get() = _sidebarHidden
+        set(value) {
+            _sidebarHidden = value
+            prefs.set(DesktopPrefs.SIDEBAR_HIDDEN, value)
+        }
+
+    companion object {
+        const val SIDEBAR_MIN = 204f
+        const val SIDEBAR_IDEAL = 226f
+        const val SIDEBAR_MAX = 300f
+    }
+}
+
+val LocalDesktopShell = staticCompositionLocalOf<DesktopShell> { error("LocalDesktopShell is not provided: DesktopRoot provides it") }

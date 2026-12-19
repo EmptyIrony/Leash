@@ -2,6 +2,11 @@ package dev.leash.personal.desktop
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -12,47 +17,117 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.rememberWindowState
+import dev.leash.personal.desktop.app.DesktopMenuBar
+import dev.leash.personal.desktop.app.DesktopPrefs
+import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.app_name
+import dev.leash.personal.desktop.res.cmd_settings
 import dev.leash.personal.desktop.res.tray_quit
 import dev.leash.personal.desktop.res.tray_show
+import dev.leash.personal.desktop.settings.DesktopSettingsView
 import dev.leash.personal.desktop.ui.DesktopTheme
-import dev.leash.personal.desktop.ui.PlaceholderScreen
 import dev.leash.personal.ui.design.LeashPalette
 import java.awt.Dimension
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
 import org.jetbrains.compose.resources.stringResource
 
 /** `--demo`: run on the scripted demo bridge (settings in memory, the real settings.json untouched). */
+@OptIn(FlowPreview::class)
 fun main(args: Array<String>) {
     // for scripts that start the app and must stop exactly this process
     System.err.println("Leash desktop pid=" + ProcessHandle.current().pid())
     val app = DesktopApp(demo = "--demo" in args)
+    val shell = app.shell
     app.start()
     application {
-        val windowState = rememberWindowState(size = DpSize(1100.dp, 860.dp))
+        val windowState = rememberWindowState(size = savedSize(app.prefs), position = savedPosition(app.prefs))
+        // closing the window hides it to the tray (the Mac keeps running with no window); without a tray it quits
+        var visible by remember { mutableStateOf(true) }
+        var settingsOpen by remember { mutableStateOf(false) }
+        val show = {
+            visible = true
+            windowState.isMinimized = false
+        }
+        LaunchedEffect(Unit) {
+            shell.showWindow = show
+            shell.openSettings = { settingsOpen = true }
+            shell.quit = ::exitApplication
+        }
         if (isTraySupported) {
             Tray(
                 icon = TrayIcon,
                 state = app.hooks.tray,
                 tooltip = stringResource(Res.string.app_name),
-                onAction = { windowState.isMinimized = false },
+                onAction = show,
                 menu = {
-                    Item(stringResource(Res.string.tray_show), onClick = { windowState.isMinimized = false })
+                    Item(stringResource(Res.string.tray_show), onClick = show)
                     Item(stringResource(Res.string.tray_quit), onClick = ::exitApplication)
                 },
             )
         }
-        Window(onCloseRequest = ::exitApplication, state = windowState, title = stringResource(Res.string.app_name)) {
-            LaunchedEffect(Unit) { window.minimumSize = Dimension(520, 560) }
-            // the model's "scene active": the window is in front, so alerts stay quiet and open conversations count as seen
+        Window(
+            onCloseRequest = { if (isTraySupported) visible = false else exitApplication() },
+            state = windowState,
+            visible = visible,
+            title = stringResource(Res.string.app_name),
+        ) {
+            LaunchedEffect(Unit) { window.minimumSize = Dimension(MIN_WIDTH, MIN_HEIGHT) }
+            // the model's "scene active": the window is shown and in front, so alerts stay quiet and open conversations count as seen
             val focused = LocalWindowInfo.current.isWindowFocused
-            LaunchedEffect(focused, windowState.isMinimized) { app.model.sceneChanged(focused && !windowState.isMinimized) }
-            DesktopTheme(dark = isSystemInDarkTheme()) { PlaceholderScreen(app.model) }
+            LaunchedEffect(focused, visible, windowState.isMinimized) { app.model.sceneChanged(focused && visible && !windowState.isMinimized) }
+            LaunchedEffect(windowState) {
+                snapshotFlow { windowState.position to windowState.size }.debounce(BOUNDS_SAVE_DELAY_MS).collect { saveBounds(app.prefs, windowState) }
+            }
+            DesktopMenuBar(shell)
+            DesktopTheme(dark = isSystemInDarkTheme()) { DesktopRoot(shell) }
+        }
+        if (settingsOpen) {
+            Window(
+                onCloseRequest = { settingsOpen = false },
+                state = rememberWindowState(size = DpSize(640.dp, 560.dp)),
+                title = stringResource(Res.string.cmd_settings).removeSuffix("…"),
+                resizable = false,
+            ) {
+                DesktopTheme(dark = isSystemInDarkTheme()) { DesktopSettingsView() }
+            }
         }
     }
+}
+
+private const val MIN_WIDTH = 760
+private const val MIN_HEIGHT = 560
+private const val BOUNDS_SAVE_DELAY_MS = 500L
+
+/** The window's last size (1100 x 860 the first time), as the Mac's frame autosave. */
+private fun savedSize(prefs: DesktopPrefs): DpSize {
+    val w = prefs.double(DesktopPrefs.WINDOW_W) ?: return DpSize(1100.dp, 860.dp)
+    val h = prefs.double(DesktopPrefs.WINDOW_H) ?: return DpSize(1100.dp, 860.dp)
+    return DpSize(w.coerceAtLeast(MIN_WIDTH.toDouble()).dp, h.coerceAtLeast(MIN_HEIGHT.toDouble()).dp)
+}
+
+/** The window's last place, or centred the first time. */
+private fun savedPosition(prefs: DesktopPrefs): WindowPosition {
+    val x = prefs.double(DesktopPrefs.WINDOW_X) ?: return WindowPosition.PlatformDefault
+    val y = prefs.double(DesktopPrefs.WINDOW_Y) ?: return WindowPosition.PlatformDefault
+    return WindowPosition(x.dp, y.dp)
+}
+
+private fun saveBounds(prefs: DesktopPrefs, state: WindowState) {
+    if (state.isMinimized) return
+    val p = state.position
+    if (p is WindowPosition.Absolute) {
+        prefs.set(DesktopPrefs.WINDOW_X, p.x.value)
+        prefs.set(DesktopPrefs.WINDOW_Y, p.y.value)
+    }
+    prefs.set(DesktopPrefs.WINDOW_W, state.size.width.value)
+    prefs.set(DesktopPrefs.WINDOW_H, state.size.height.value)
 }
 
 /** The tray mark: a dot in Leash's accent. */

@@ -10,6 +10,8 @@ import dev.leash.personal.core.Settings
 import dev.leash.personal.core.SettingsStore
 import dev.leash.personal.core.ThoughtTranslator
 import dev.leash.personal.core.UnsupportedThoughtTranslationBackend
+import dev.leash.personal.desktop.app.DesktopPrefs
+import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.settings.FileSettingsStore
 import dev.leash.personal.desktop.settings.desktopSecretBox
 import kotlinx.coroutines.CoroutineScope
@@ -32,8 +34,8 @@ fun desktopModel(scope: CoroutineScope, settings: SettingsStore, hooks: AppHooks
 )
 
 /**
- * Owns the one app-scoped model, on the Swing thread. [demo] (`--demo`) runs on the demo bridge with settings kept in memory,
- * so a demo session never touches the real settings.json.
+ * Owns the one app-scoped model and the window's [shell], on the Swing thread. [demo] (`--demo`) runs on the demo bridge with
+ * settings and window preferences kept in memory, so a demo session never touches the real settings.json or desktop.json.
  */
 class DesktopApp(demo: Boolean) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -43,6 +45,8 @@ class DesktopApp(demo: Boolean) {
         if (demo) InMemorySettingsStore(Settings(useDemo = true)) else FileSettingsStore(FileSettingsStore.settingsFile(), desktopSecretBox()),
         hooks,
     )
+    val prefs = DesktopPrefs(if (demo) null else DesktopPrefs.beside(FileSettingsStore.settingsFile()))
+    val shell = DesktopShell(model, scope, prefs)
     private val network = NetworkWatcher(scope, onChange = { model.networkChanged() })
 
     fun start() {
