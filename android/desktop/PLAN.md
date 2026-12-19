@@ -138,3 +138,17 @@ behaviour, reuse `:sharedUi`/`:shared`, render its screens, commit.
 ## Status
 
 - 2026-12-19: `:sharedUi` and `:desktop` modules created (a958ab6); empty window compiles.
+- 2026-12-19 (D0): desktop platform layer. `DesktopApp`/`desktopModel` wire one `AppModel` (Swing thread, `CLIENT_WINDOWS`,
+  demo link always available, no Tailscale, no thought translation); `FileSettingsStore` writes `%APPDATA%\Leash\settings.json`
+  (`Settings` is `@Serializable` in `:shared`; token + voice key sealed with DPAPI via JNA); `DesktopHooks` alert through
+  the tray; `NetworkWatcher` polls IPv4 addresses into the shared `NetworkChange`. The demo bridge lives in `:shared`
+  `jvmSharedMain` (`DemoBridge`, `DemoScript`, …; `DemoTailnetNode` in `commonMain`). `--demo` runs the window on it.
+- **Screenshots:** `:desktop:renderScreens` (add a screen with one line in `src/test/.../screens/ScreenRegistry.kt`; `-Pscreens=a,b`
+  for a subset) writes `android/desktop/build/screens/<name>-<en|zh>-<light|dark>.png`. CJK renders fine on the worker.
+- **Real window on the worker: yes, but it is someone's live desktop.** The worker runs in an interactive session (session 1),
+  so `:desktop:run --args="--demo"` (own `win_run` project, background) opens a real window there — on top of whatever the owner
+  is doing. A full-screen `System.Drawing` `CopyFromScreen` captures that whole desktop (private, and Leash may be covered), so
+  do not use it. Capture only the app's window instead: the app prints `Leash desktop pid=<pid>`; in `pwsh` find that pid's
+  visible window with `EnumWindows`/`GetWindowThreadProcessId` and `PrintWindow(hwnd, hdc, 2)` (PW_RENDERFULLCONTENT) into a
+  `Bitmap`, pull the PNG, then `taskkill /PID <pid> /F` (never by image name: other agents' JVMs run there). Prefer
+  `renderScreens`; open a real window only when a behaviour (focus, tray, resizing) needs it, and keep it short.
