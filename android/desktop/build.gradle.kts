@@ -43,6 +43,24 @@ compose.desktop {
     }
 }
 
+// Off-screen screenshots of the desktop screens on the demo bridge (light/dark, en/zh) into build/screens/*.png. The renderer
+// lives in src/test (not shipped); screens are listed in its ScreenRegistry. -Pscreens=a,b renders only those.
+tasks.register<JavaExec>("renderScreens") {
+    group = "verification"
+    description = "Renders the registered desktop screens to build/screens/*.png."
+    val test = sourceSets["test"]
+    dependsOn(test.classesTaskName)
+    classpath = test.runtimeClasspath
+    mainClass.set("dev.leash.personal.desktop.screens.RenderScreensKt")
+    val out = layout.buildDirectory.dir("screens")
+    outputs.dir(out)
+    outputs.upToDateWhen { false }
+    systemProperty("java.awt.headless", "true")
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) })
+    val only = providers.gradleProperty("screens").orElse("")
+    argumentProviders.add(CommandLineArgumentProvider { listOf(out.get().asFile.absolutePath, only.get()) })
+}
+
 // `./gradlew testDebugUnitTest` from android/ runs every module's unit tests: include the desktop's.
 tasks.register("testDebugUnitTest") {
     group = "verification"

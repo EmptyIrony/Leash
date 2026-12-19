@@ -1,0 +1,83 @@
+package dev.leash.personal.desktop.screens
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.unit.Density
+import dev.leash.personal.core.AppModel
+import dev.leash.personal.core.InMemorySettingsStore
+import dev.leash.personal.core.Settings
+import dev.leash.personal.desktop.desktopModel
+import dev.leash.personal.desktop.ui.DesktopTheme
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.system.exitProcess
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.jetbrains.skia.EncodedImageFormat
+
+private const val WIDTH = 1100
+private const val HEIGHT = 860
+private const val FRAMES = 10
+private const val FRAME_NANOS = 16_000_000L
+
+private val locales = listOf("en" to Locale.US, "zh" to Locale.SIMPLIFIED_CHINESE)
+
+/**
+ * `:desktop:renderScreens`: every [screens] entry off-screen at 1100x860, light and dark, en and zh, each on a fresh model
+ * connected to the demo bridge. Args: the output directory, then an optional comma-separated list of screen names.
+ */
+fun main(args: Array<String>) {
+    val out = File(args.getOrElse(0) { "build/screens" }).apply { mkdirs() }
+    val only = args.getOrElse(1) { "" }.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    val picked = screens.filter { only.isEmpty() || it.name in only }
+    require(picked.isNotEmpty()) { "no registered screen is named $only" }
+
+    // the model is confined to one thread, as on the Swing thread in the app
+    val modelThread = Executors.newSingleThreadExecutor { r -> Thread(r, "demo-model").apply { isDaemon = true } }.asCoroutineDispatcher()
+    for (spec in picked) {
+        val scope = CoroutineScope(SupervisorJob() + modelThread)
+        val model = runBlocking(modelThread) { demoModel(scope, spec) }
+        for ((tag, locale) in locales) {
+            Locale.setDefault(locale)
+            for (dark in listOf(false, true)) {
+                val file = File(out, "${spec.name}-$tag-${if (dark) "dark" else "light"}.png")
+                file.writeBytes(renderPng(dark) { spec.content(model) })
+                println("rendered ${file.absolutePath}")
+            }
+        }
+        scope.cancel()
+    }
+    modelThread.close()
+    exitProcess(0)
+}
+
+/** A model on the demo bridge, connected with the conversations listed, then driven by the screen's [ScreenSpec.prepare]. */
+private suspend fun demoModel(scope: CoroutineScope, spec: ScreenSpec): AppModel {
+    val model = desktopModel(scope, InMemorySettingsStore(Settings(useDemo = true)))
+    model.start()
+    withTimeout(15_000) { model.state.first { it.agentReady && it.sessions.isNotEmpty() } }
+    delay(500)   // the quota and agent calls that follow ready
+    spec.prepare(model)
+    return model
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+private fun renderPng(dark: Boolean, content: @Composable () -> Unit): ByteArray {
+    val scene = ImageComposeScene(width = WIDTH, height = HEIGHT, density = Density(1f), content = { DesktopTheme(dark) { content() } })
+    try {
+        var t = 0L
+        repeat(FRAMES) { scene.render(t); t += FRAME_NANOS }
+        val png = scene.render(t).encodeToData(EncodedImageFormat.PNG) ?: error("PNG encoding failed")
+        return png.bytes
+    } finally {
+        scene.close()
+    }
+}
