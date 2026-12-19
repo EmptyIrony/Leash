@@ -336,14 +336,7 @@
     <!-- quota -->
     <string name="quota_title">Quota</string>
     <string name="quota_refresh">Refresh quota</string>
-    <string name="quota_reading">Reading quota…</string>
-    <string name="quota_updated">Updated %1$s</string>
-    <string name="quota_left">%1$d%% left</string>
-    <string name="quota_resets">Resets %1$s (in %2$s)</string>
-    <string name="quota_resetting">Resetting now</string>
-    <string name="quota_unknown">Quota unknown</string>
     <string name="quota_rings_desc">%1$s quota, %2$d percent left</string>
-    <string name="quota_bucket_desc">%1$s, %2$d percent left</string>
     <string name="quota_chip">Quota</string>
     <string name="select_text">Select text</string>
 
@@ -579,78 +572,24 @@
     <!-- Usage dashboard -->
     <string name="usage_title">Usage</string>
     <string name="usage_period_today">Today</string>
-    <string name="usage_period_7d">7D</string>
-    <string name="usage_period_30d">30D</string>
-    <string name="usage_period_month">Month</string>
-    <string name="usage_period_all">All</string>
-    <string name="usage_vs_yesterday">vs yesterday</string>
-    <string name="usage_vs_7d">vs prior 7d</string>
-    <string name="usage_vs_30d">vs prior 30d</string>
-    <string name="usage_vs_window">vs prior window</string>
-    <string name="usage_all_agents">All Agents</string>
-    <string name="usage_loading">Loading usage…</string>
-    <string name="usage_tokens_turns">%1$s tok · %2$d turns</string>
-    <string name="usage_external_cli">incl. %1$s external CLI · %2$d turns</string>
-    <string name="usage_exact_and_est">SDK exact %1$s · Est. %2$s</string>
-    <string name="usage_api_equiv_note">API-equivalent estimate from per-model token rates</string>
     <string name="usage_input">Input</string>
     <string name="usage_cache_read">Cache Read</string>
     <string name="usage_cache_write">Cache Write</string>
     <string name="usage_output">Output</string>
-    <string name="usage_chart_title">Equivalent USD by period</string>
-    <string name="usage_chart_peak">Peak %1$s</string>
-    <string name="usage_by_agent">By Agent</string>
-    <string name="usage_by_model">By Model</string>
-    <string name="usage_model_sub">↑%1$s · cache %2$s · ↓%3$s · %4$d turns</string>
-    <string name="usage_source_exact">Exact</string>
-    <string name="usage_source_mixed">Mixed</string>
-    <string name="usage_source_unpriced">Unpriced</string>
-    <string name="usage_source_est">Est.</string>
-    <string name="usage_unpriced_notice">Unpriced models (%1$s). Add custom rates in ~/.leash/pricing.json.</string>
-    <string name="usage_empty_title">No usage recorded yet</string>
-    <string name="usage_empty_detail">Token and equivalent API value appear here as your agents complete turns.</string>
 
     <!-- Quota Value & Runway -->
-    <string name="runway_title">Quota Value &amp; Runway</string>
-    <string name="runway_5h_summary">5H ≈ %1$s</string>
-    <string name="runway_win_5h">5H</string>
-    <string name="runway_win_1w">1W</string>
-    <string name="runway_win_1d">1D</string>
-    <string name="runway_win_1m">1M</string>
-    <string name="runway_ledger_badge">Ledger</string>
     <string name="runway_cap_custom">Custom</string>
     <string name="runway_cap_auto">Auto</string>
-    <string name="runway_cap_est">Est.</string>
     <string name="runway_use_auto">Use Auto</string>
-    <string name="runway_tomorrow">Tomorrow %1$s</string>
-    <string name="runway_exhausted">Exhausted</string>
-    <string name="runway_full_capacity">Full capacity</string>
-    <string name="runway_warming_up">Measuring pace · %1$d%% used</string>
-    <string name="runway_est_empty">Est. empty %1$s (in %2$s)</string>
-    <string name="runway_est_surviving">Est. %1$d%% left at reset (≈ %2$s)</string>
-    <string name="runway_ledger_idle">No spend in rolling window</string>
-    <string name="runway_ledger_spend">%1$s of ≈ %2$s reference budget</string>
-    <string name="runway_rolling_5h">Rolling 5h</string>
-    <string name="runway_rolling_7d">Rolling 7d</string>
-    <string name="runway_resets_in">Resets in %1$s</string>
-    <string name="runway_unit_hour">/h</string>
-    <string name="runway_unit_day">/d</string>
     <string name="runway_evidence_ledger">Window ledger: %1$s (%2$d turns) · %3$d%% used</string>
     <string name="runway_implied_cap">Implied 100%% value: ≈ %1$s</string>
     <string name="runway_no_live_feed">No live quota feed for this agent; runway uses your reference budget.</string>
     <string name="runway_auto_warmup_note">Auto refines from recorded spend once ≥5%% of the window is used.</string>
-    <string name="dur_d">%1$dd</string>
-    <string name="dur_h">%1$dh</string>
-    <string name="dur_m">%1$dm</string>
-    <string name="dur_s">%1$ds</string>
 
     <!-- Orbit Debrief card -->
-    <string name="debrief_button">Debrief</string>
     <string name="debrief_sheet_title">Orbit Debrief</string>
     <string name="debrief_7_days">7 Days</string>
     <string name="debrief_syncing">Syncing orbital telemetry…</string>
-    <string name="debrief_est_api_value">ESTIMATED API VALUE</string>
-    <string name="debrief_awaiting">Awaiting orbital telemetry</string>
     <string name="debrief_tilt_hint">Hold &amp; drag card to inspect holographic sheen</string>
     <string name="debrief_copy_image">Copy Image</string>
     <string name="debrief_share_png">Share PNG</string>

@@ -35,13 +35,11 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.leash.personal.R
 import dev.leash.personal.core.Clock
 import dev.leash.personal.core.UsageFormat
 import dev.leash.personal.core.cacheHitRate
@@ -57,10 +55,27 @@ import dev.leash.personal.ui.design.LocalReduceMotion
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.tabular
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.debrief_active
+import dev.leash.personal.ui.res.debrief_awaiting
+import dev.leash.personal.ui.res.debrief_cache_pct
+import dev.leash.personal.ui.res.debrief_cache_saved
+import dev.leash.personal.ui.res.debrief_energy_mix
+import dev.leash.personal.ui.res.debrief_est_api_value
+import dev.leash.personal.ui.res.debrief_footer
+import dev.leash.personal.ui.res.debrief_header
+import dev.leash.personal.ui.res.debrief_input_output
+import dev.leash.personal.ui.res.debrief_log_24h
+import dev.leash.personal.ui.res.debrief_log_7d
+import dev.leash.personal.ui.res.debrief_mvp_agent
+import dev.leash.personal.ui.res.debrief_share
+import dev.leash.personal.ui.res.debrief_standby
+import dev.leash.personal.ui.res.debrief_tok
+import dev.leash.personal.ui.res.debrief_tokens
+import dev.leash.personal.ui.res.debrief_top_model
+import dev.leash.personal.ui.res.debrief_turns
 import kotlin.math.roundToInt
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Always-dark Holographic Obsidian Orbit Debrief Card (mirrors iOS `IOSDailyReceiptCard.swift`).
@@ -84,21 +99,13 @@ fun OrbitDebriefCard(
     val emerald = Color(0xFF3DDC84)
     val amber = Color(0xFFFFB340)
 
-    val mvp = report?.byAgent?.maxByOrNull { it.costUsd }
+    val mvp = OrbitDebrief.mvp(report)
     val mvpAccent = agentDarkAccent(mvp?.id ?: "agy")
     val mvpSecondary = agentDarkSecondary(mvp?.id ?: "agy")
 
     val now = Clock.now()
-    val missionDate = SimpleDateFormat("yyMMdd", Locale.US).format(Date(now))
-    val missionCode = "ORB-$missionDate·${if (period == UsagePeriod.Today) "D1" else "7D"}"
-    val dateWindow = remember(period, now) {
-        val fmt = SimpleDateFormat("MMM d, yyyy", Locale.US)
-        if (period == UsagePeriod.Today) "${fmt.format(Date(now)).uppercase(Locale.US)} · 24H"
-        else {
-            val start = SimpleDateFormat("MMM d", Locale.US).format(Date(now - 6L * 86_400_000L))
-            "${start.uppercase(Locale.US)} – ${fmt.format(Date(now)).uppercase(Locale.US)} · 7D"
-        }
-    }
+    val missionCode = remember(period, now) { OrbitDebrief.missionCode(period, civilDate(now)) }
+    val dateWindow = remember(period, now) { OrbitDebrief.dateWindow(period, civilDate(now), civilDate(now - 6L * 86_400_000L)) }
 
     val breathe = if (!reduced) {
         val inf = rememberInfiniteTransition(label = "orbBreathe")
@@ -196,7 +203,7 @@ fun OrbitDebriefCard(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.size(6.5.dp).clip(CircleShape).background(mvpAccent))
                     Text(
-                        "LEASH // ORBIT DEBRIEF",
+                        stringResource(Res.string.debrief_header),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -225,7 +232,7 @@ fun OrbitDebriefCard(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        stringResource(R.string.debrief_est_api_value),
+                        stringResource(Res.string.debrief_est_api_value),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -251,7 +258,7 @@ fun OrbitDebriefCard(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "${UsageFormat.compactTokens(totals?.totalTokens ?: 0)} TOKENS",
+                        stringResource(Res.string.debrief_tokens, UsageFormat.compactTokens(totals?.totalTokens ?: 0)),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
@@ -270,11 +277,11 @@ fun OrbitDebriefCard(
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Icon(LeashIcons.turbo, null, Modifier.size(10.dp), tint = if (good) emerald else inkSecondary)
-                            Text("Cache $pct%", fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = if (good) emerald else inkSecondary)
+                            Text(stringResource(Res.string.debrief_cache_pct, pct), fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = if (good) emerald else inkSecondary)
                         }
                     } else {
                         Box(Modifier.clip(LeashShapes.capsule).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 7.dp, vertical = 2.dp)) {
-                            Text("STANDBY", fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = inkMuted)
+                            Text(stringResource(Res.string.debrief_standby), fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = inkMuted)
                         }
                     }
                 }
@@ -310,37 +317,36 @@ fun OrbitDebriefCard(
                     }
                 }
                 if (mvp != null) {
-                    val totalCost = (totals?.costUsd ?: 0.0).coerceAtLeast(0.0001)
-                    val share = ((mvp.costUsd / totalCost) * 100.0).roundToInt().coerceIn(0, 100)
+                    val share = OrbitDebrief.sharePercent(mvp.costUsd, totals?.costUsd ?: 0.0)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text("MVP AGENT", fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, letterSpacing = 1.sp, color = inkMuted)
+                        Text(stringResource(Res.string.debrief_mvp_agent), fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, letterSpacing = 1.sp, color = inkMuted)
                         Text(mvp.label, style = Leash.type.subheadline.semibold(), color = inkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Box(Modifier.clip(LeashShapes.capsule).background(mvpAccent.copy(alpha = 0.20f)).padding(horizontal = 6.dp, vertical = 1.dp)) {
-                            Text("$share% SHARE", fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = mvpAccent)
+                            Text(stringResource(Res.string.debrief_share, share), fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = mvpAccent)
                         }
-                        Text("${UsageFormat.compactTokens(mvp.totalTokens)} tok", fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, color = inkSecondary)
+                        Text(stringResource(Res.string.debrief_tok, UsageFormat.compactTokens(mvp.totalTokens)), fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, color = inkSecondary)
                     }
                 } else {
-                    Text(stringResource(R.string.debrief_awaiting), style = Leash.type.footnote, color = inkMuted, modifier = Modifier.weight(1f))
+                    Text(stringResource(Res.string.debrief_awaiting), style = Leash.type.footnote, color = inkMuted, modifier = Modifier.weight(1f))
                 }
             }
 
             // 4. Agent Energy Mix
-            val topAgents = (report?.byAgent ?: emptyList()).filter { it.turns > 0 || it.costUsd > 0.0 }.take(4)
+            val topAgents = OrbitDebrief.mix(report)
             if (topAgents.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("AGENT ENERGY MIX", fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.sp, color = inkMuted, modifier = Modifier.weight(1f))
-                        Text("${topAgents.size} ACTIVE", fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = inkSecondary)
+                        Text(stringResource(Res.string.debrief_energy_mix), fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.sp, color = inkMuted, modifier = Modifier.weight(1f))
+                        Text(stringResource(Res.string.debrief_active, topAgents.size), fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = inkSecondary)
                     }
-                    val mixTotal = topAgents.sumOf { if (it.costUsd > 0) it.costUsd else it.totalTokens.toDouble() }.coerceAtLeast(0.0001)
+                    val mixTotal = topAgents.sumOf { OrbitDebrief.mixWeight(it) }.coerceAtLeast(0.0001)
                     Canvas(Modifier.fillMaxWidth().height(7.dp).clip(LeashShapes.capsule).background(Color.White.copy(alpha = 0.08f))) {
                         var x = 0f
                         val gap = 2.dp.toPx()
                         topAgents.forEachIndexed { idx, row ->
-                            val v = if (row.costUsd > 0) row.costUsd else row.totalTokens.toDouble()
+                            val v = OrbitDebrief.mixWeight(row)
                             val segW = ((v / mixTotal).toFloat() * size.width - if (idx < topAgents.lastIndex) gap else 0f).coerceAtLeast(3.dp.toPx())
                             drawRoundRect(
                                 agentDarkAccent(row.id),
@@ -363,7 +369,7 @@ fun OrbitDebriefCard(
             }
 
             // 5. 2x2 Telemetry Grid
-            val topModel = report?.byModel?.maxByOrNull { it.costUsd }?.model ?: "—"
+            val topModel = OrbitDebrief.topModel(report) ?: "—"
             val gridShape = RoundedCornerShape(12.dp)
             Column(
                 Modifier
@@ -373,10 +379,10 @@ fun OrbitDebriefCard(
                     .border(0.75.dp, Color.White.copy(alpha = 0.10f), gridShape),
             ) {
                 Row(Modifier.fillMaxWidth()) {
-                    GridCell("TURNS", (totals?.turns ?: 0).toString(), inkPrimary, inkMuted, Modifier.weight(1f))
+                    GridCell(stringResource(Res.string.debrief_turns), (totals?.turns ?: 0).toString(), inkPrimary, inkMuted, Modifier.weight(1f))
                     Box(Modifier.width(0.75.dp).height(46.dp).background(Color.White.copy(alpha = 0.10f)))
                     GridCell(
-                        "INPUT / OUTPUT",
+                        stringResource(Res.string.debrief_input_output),
                         "↑${UsageFormat.compactTokens(totals?.inputTokens ?: 0)} ↓${UsageFormat.compactTokens(totals?.outputTokens ?: 0)}",
                         inkPrimary,
                         inkMuted,
@@ -385,12 +391,12 @@ fun OrbitDebriefCard(
                 }
                 Box(Modifier.fillMaxWidth().height(0.75.dp).background(Color.White.copy(alpha = 0.10f)))
                 Row(Modifier.fillMaxWidth()) {
-                    GridCell("TOP MODEL", topModel, inkPrimary, inkMuted, Modifier.weight(1f), middleEllipsis = true)
+                    GridCell(stringResource(Res.string.debrief_top_model), topModel, inkPrimary, inkMuted, Modifier.weight(1f), middleEllipsis = true)
                     Box(Modifier.width(0.75.dp).height(46.dp).background(Color.White.copy(alpha = 0.10f)))
                     val saved = totals?.cachedReadTokens ?: 0
                     GridCell(
-                        "CACHE SAVED",
-                        "${UsageFormat.compactTokens(saved)} tok",
+                        stringResource(Res.string.debrief_cache_saved),
+                        stringResource(Res.string.debrief_tok, UsageFormat.compactTokens(saved)),
                         if (saved > 0) emerald else inkSecondary,
                         inkMuted,
                         Modifier.weight(1f),
@@ -411,8 +417,8 @@ fun OrbitDebriefCard(
 
             // 7. Debrief Footer + 8-bar decorative barcode
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("ORBIT TELEMETRY · LEASH", fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, letterSpacing = 1.1.sp, color = inkMuted, modifier = Modifier.weight(1f))
-                Text(if (period == UsagePeriod.Today) "24H LOG" else "7D LOG", fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, color = inkSecondary)
+                Text(stringResource(Res.string.debrief_footer), fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, letterSpacing = 1.1.sp, color = inkMuted, modifier = Modifier.weight(1f))
+                Text(stringResource(if (period == UsagePeriod.Today) Res.string.debrief_log_24h else Res.string.debrief_log_7d), fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, color = inkSecondary)
                 Spacer(Modifier.width(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(1.5.dp), verticalAlignment = Alignment.CenterVertically) {
                     val weights = floatArrayOf(1.5f, 0.9f, 2.0f, 1.0f, 1.6f, 0.8f, 1.8f, 1.1f)

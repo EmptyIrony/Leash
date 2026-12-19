@@ -26,11 +26,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.R
 import dev.leash.personal.core.AgentInfo
 import dev.leash.personal.core.Clock
 import dev.leash.personal.core.DurationUnit
@@ -56,8 +54,43 @@ import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.tabular
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.quota_left
+import dev.leash.personal.ui.res.quota_resetting
+import dev.leash.personal.ui.res.quota_window_5h
+import dev.leash.personal.ui.res.quota_window_daily
+import dev.leash.personal.ui.res.quota_window_monthly
+import dev.leash.personal.ui.res.quota_window_weekly
+import dev.leash.personal.ui.res.runway_5h_summary
+import dev.leash.personal.ui.res.runway_cap_auto
+import dev.leash.personal.ui.res.runway_cap_custom
+import dev.leash.personal.ui.res.runway_cap_est
+import dev.leash.personal.ui.res.runway_dur_d
+import dev.leash.personal.ui.res.runway_dur_h
+import dev.leash.personal.ui.res.runway_dur_m
+import dev.leash.personal.ui.res.runway_dur_s
+import dev.leash.personal.ui.res.runway_est_empty
+import dev.leash.personal.ui.res.runway_est_surviving
+import dev.leash.personal.ui.res.runway_exhausted
+import dev.leash.personal.ui.res.runway_full_capacity
+import dev.leash.personal.ui.res.runway_ledger_badge
+import dev.leash.personal.ui.res.runway_ledger_idle
+import dev.leash.personal.ui.res.runway_ledger_spend
+import dev.leash.personal.ui.res.runway_resets_in
+import dev.leash.personal.ui.res.runway_rolling_5h
+import dev.leash.personal.ui.res.runway_rolling_7d
+import dev.leash.personal.ui.res.runway_title
+import dev.leash.personal.ui.res.runway_tomorrow
+import dev.leash.personal.ui.res.runway_unit_day
+import dev.leash.personal.ui.res.runway_unit_hour
+import dev.leash.personal.ui.res.runway_warming_up
+import dev.leash.personal.ui.res.runway_win_1d
+import dev.leash.personal.ui.res.runway_win_1m
+import dev.leash.personal.ui.res.runway_win_1w
+import dev.leash.personal.ui.res.runway_win_5h
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 private fun QuotaForecastSeverity.tint(): Color {
@@ -72,28 +105,28 @@ private fun QuotaForecastSeverity.tint(): Color {
 }
 
 @Composable
-internal fun QuotaWindowForecast.shortWindowLabel(): String = when (window) {
-    "5h" -> stringResource(R.string.runway_win_5h)
-    "weekly" -> stringResource(R.string.runway_win_1w)
-    "daily" -> stringResource(R.string.runway_win_1d)
-    "monthly" -> stringResource(R.string.runway_win_1m)
+fun QuotaWindowForecast.shortWindowLabel(): String = when (window) {
+    "5h" -> stringResource(Res.string.runway_win_5h)
+    "weekly" -> stringResource(Res.string.runway_win_1w)
+    "daily" -> stringResource(Res.string.runway_win_1d)
+    "monthly" -> stringResource(Res.string.runway_win_1m)
     else -> window.uppercase()
 }
 
 @Composable
 private fun QuotaWindowForecast.fullWindowLabel(): String = when (window) {
-    "5h" -> stringResource(R.string.quota_window_5h)
-    "weekly" -> stringResource(R.string.quota_window_weekly)
-    "daily" -> stringResource(R.string.quota_window_daily)
-    "monthly" -> stringResource(R.string.quota_window_monthly)
+    "5h" -> stringResource(Res.string.quota_window_5h)
+    "weekly" -> stringResource(Res.string.quota_window_weekly)
+    "daily" -> stringResource(Res.string.quota_window_daily)
+    "monthly" -> stringResource(Res.string.quota_window_monthly)
     else -> window
 }
 
 @Composable
 private fun QuotaCapSource.badgeText(): String = when (this) {
-    QuotaCapSource.Custom -> stringResource(R.string.runway_cap_custom)
-    QuotaCapSource.Observed -> stringResource(R.string.runway_cap_auto)
-    QuotaCapSource.Baseline -> stringResource(R.string.runway_cap_est)
+    QuotaCapSource.Custom -> stringResource(Res.string.runway_cap_custom)
+    QuotaCapSource.Observed -> stringResource(Res.string.runway_cap_auto)
+    QuotaCapSource.Baseline -> stringResource(Res.string.runway_cap_est)
 }
 
 @Composable
@@ -102,10 +135,10 @@ private fun formatForecastDuration(seconds: Double): String {
     val labels = mutableListOf<String>()
     for (p in parts) {
         labels += when (p.unit) {
-            DurationUnit.Day -> stringResource(R.string.dur_d, p.value)
-            DurationUnit.Hour -> stringResource(R.string.dur_h, p.value)
-            DurationUnit.Minute -> stringResource(R.string.dur_m, p.value)
-            DurationUnit.Second -> stringResource(R.string.dur_s, p.value)
+            DurationUnit.Day -> stringResource(Res.string.runway_dur_d, p.value)
+            DurationUnit.Hour -> stringResource(Res.string.runway_dur_h, p.value)
+            DurationUnit.Minute -> stringResource(Res.string.runway_dur_m, p.value)
+            DurationUnit.Second -> stringResource(Res.string.runway_dur_s, p.value)
         }
     }
     return labels.joinToString(" ")
@@ -114,7 +147,7 @@ private fun formatForecastDuration(seconds: Double): String {
 @Composable
 private fun formatClockRelative(targetMs: Long, nowMs: Long): String = when {
     ForecastFormat.isSameDay(targetMs, nowMs) -> ForecastFormat.shortTime(targetMs)
-    ForecastFormat.isTomorrow(targetMs, nowMs) -> stringResource(R.string.runway_tomorrow, ForecastFormat.shortTime(targetMs))
+    ForecastFormat.isTomorrow(targetMs, nowMs) -> stringResource(Res.string.runway_tomorrow, ForecastFormat.shortTime(targetMs))
     else -> ForecastFormat.weekdayTime(targetMs)
 }
 
@@ -146,7 +179,7 @@ fun QuotaRunwayCard(
     RaisedCard(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                stringResource(R.string.runway_title),
+                stringResource(Res.string.runway_title),
                 style = Leash.type.subheadline.semibold(),
                 color = c.textPrimary,
                 modifier = Modifier.weight(1f),
@@ -159,7 +192,7 @@ fun QuotaRunwayCard(
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
                     Text(
-                        stringResource(R.string.runway_5h_summary, ForecastFormat.capUsd(summary.fiveHourRemainingUsd)),
+                        stringResource(Res.string.runway_5h_summary, ForecastFormat.capUsd(summary.fiveHourRemainingUsd)),
                         style = Leash.type.caption2.semibold().tabular(),
                         color = c.accent,
                     )
@@ -189,7 +222,7 @@ private fun HarnessRunwaySection(
                 SmallTag(tier, c.textSecondary, c.hairline)
             }
             if (!harness.hasLiveQuota) {
-                SmallTag(stringResource(R.string.runway_ledger_badge), c.textSecondary, c.hairline)
+                SmallTag(stringResource(Res.string.runway_ledger_badge), c.textSecondary, c.hairline)
             }
         }
         harness.pools.forEach { pool ->
@@ -218,7 +251,7 @@ private fun WindowRunwayRow(
             val remainingFraction = w.remainingFraction
             Text(
                 text = if (w.hasLiveQuota && remainingFraction != null) {
-                    stringResource(R.string.quota_left, (remainingFraction * 100.0).roundToInt())
+                    stringResource(Res.string.quota_left, (remainingFraction * 100.0).roundToInt())
                 } else {
                     UsageFormat.usd(w.windowSpendUsd)
                 },
@@ -355,23 +388,23 @@ fun QuotaRunwayBar(
 
 @Composable
 private fun outcomeText(w: QuotaWindowForecast, nowMs: Long): String = when (val o = w.outcome) {
-    QuotaForecastOutcome.Resetting -> stringResource(R.string.quota_resetting)
-    is QuotaForecastOutcome.Exhausted -> stringResource(R.string.runway_exhausted)
-    is QuotaForecastOutcome.Idle -> stringResource(R.string.runway_full_capacity)
-    is QuotaForecastOutcome.WarmingUp -> stringResource(R.string.runway_warming_up, (o.usedFraction * 100.0).roundToInt())
+    QuotaForecastOutcome.Resetting -> stringResource(Res.string.quota_resetting)
+    is QuotaForecastOutcome.Exhausted -> stringResource(Res.string.runway_exhausted)
+    is QuotaForecastOutcome.Idle -> stringResource(Res.string.runway_full_capacity)
+    is QuotaForecastOutcome.WarmingUp -> stringResource(Res.string.runway_warming_up, (o.usedFraction * 100.0).roundToInt())
     is QuotaForecastOutcome.Depleting -> stringResource(
-        R.string.runway_est_empty,
+        Res.string.runway_est_empty,
         formatClockRelative(o.atMs, nowMs),
         formatForecastDuration(o.inSeconds),
     )
     is QuotaForecastOutcome.Surviving -> stringResource(
-        R.string.runway_est_surviving,
+        Res.string.runway_est_surviving,
         (o.remainingFraction * 100.0).roundToInt(),
         ForecastFormat.capUsd(o.remainingUsd),
     )
     is QuotaForecastOutcome.LedgerOnly -> {
-        if (o.windowSpendUsd <= 0.001) stringResource(R.string.runway_ledger_idle)
-        else stringResource(R.string.runway_ledger_spend, UsageFormat.usd(o.windowSpendUsd), ForecastFormat.capUsd(o.capUsd))
+        if (o.windowSpendUsd <= 0.001) stringResource(Res.string.runway_ledger_idle)
+        else stringResource(Res.string.runway_ledger_spend, UsageFormat.usd(o.windowSpendUsd), ForecastFormat.capUsd(o.capUsd))
     }
 }
 
@@ -379,13 +412,13 @@ private fun outcomeText(w: QuotaWindowForecast, nowMs: Long): String = when (val
 private fun resetCaption(w: QuotaWindowForecast): String {
     if (!w.hasLiveQuota) {
         return when (w.window) {
-            "5h" -> stringResource(R.string.runway_rolling_5h)
-            "weekly" -> stringResource(R.string.runway_rolling_7d)
+            "5h" -> stringResource(Res.string.runway_rolling_5h)
+            "weekly" -> stringResource(Res.string.runway_rolling_7d)
             else -> w.fullWindowLabel()
         }
     }
     val rem = w.timeRemainingSeconds
-    return if (rem != null && rem > 0.0) stringResource(R.string.runway_resets_in, formatForecastDuration(rem))
+    return if (rem != null && rem > 0.0) stringResource(Res.string.runway_resets_in, formatForecastDuration(rem))
     else ""
 }
 
@@ -393,15 +426,16 @@ private fun resetCaption(w: QuotaWindowForecast): String {
 private fun velocityLine(w: QuotaWindowForecast): String? {
     val usdRate = w.burnUsdPerUnit ?: return null
     if (usdRate <= 0.001) return null
-    val unit = stringResource(if (w.isDailyUnit) R.string.runway_unit_day else R.string.runway_unit_hour)
+    val unit = stringResource(if (w.isDailyUnit) Res.string.runway_unit_day else Res.string.runway_unit_hour)
     val parts = mutableListOf(UsageFormat.usd(usdRate) + unit)
     w.burnPctPerUnit?.takeIf { it > 0.05 }?.let { parts += ForecastFormat.pctRate(it, unit) }
     w.paceRatio?.takeIf { it > 0.01 }?.let { parts += ForecastFormat.pace(it) }
     return parts.joinToString(" · ")
 }
 
+/** A small capsule tag ("Pro", "Ledger", "CLI"). */
 @Composable
-internal fun SmallTag(text: String, ink: Color, bg: Color) {
+fun SmallTag(text: String, ink: Color, bg: Color) {
     Box(Modifier.clip(LeashShapes.capsule).background(bg).padding(horizontal = 6.dp, vertical = 2.dp)) {
         Text(text, style = Leash.type.caption2.medium(), color = ink, maxLines = 1)
     }

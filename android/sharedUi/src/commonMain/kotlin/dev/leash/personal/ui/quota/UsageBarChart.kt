@@ -29,10 +29,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.R
 import dev.leash.personal.core.Haptic
 import dev.leash.personal.core.UsageFormat
 import dev.leash.personal.core.protocol.UsageBucket
@@ -45,10 +43,16 @@ import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.rememberHaptics
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.tabular
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.usage_chart_peak
+import dev.leash.personal.ui.res.usage_chart_selected
+import dev.leash.personal.ui.res.usage_chart_title
 import kotlin.math.max
+import org.jetbrains.compose.resources.stringResource
 
+/** An agent filter chip above the usage cards: tinted with the agent's colour when selected. */
 @Composable
-internal fun UsageAgentChip(
+fun UsageAgentChip(
     label: String,
     selected: Boolean,
     tint: Color,
@@ -72,8 +76,9 @@ internal fun UsageAgentChip(
     }
 }
 
+/** A token count under its label ("Input", "Cache Read"). */
 @Composable
-internal fun TokenStatColumn(label: String, value: String, modifier: Modifier = Modifier) {
+fun TokenStatColumn(label: String, value: String, modifier: Modifier = Modifier) {
     val c = Leash.colors
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, style = Leash.type.caption2, color = c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -86,7 +91,7 @@ internal fun TokenStatColumn(label: String, value: String, modifier: Modifier = 
  * Tap toggles selection; long-press + drag scrubs smoothly across columns without fighting vertical scrolling.
  */
 @Composable
-internal fun UsageBarChartCard(
+fun UsageBarChartCard(
     buckets: List<UsageBucket>,
     agentOrder: List<String>,
     agentLabels: Map<String, String>,
@@ -97,17 +102,14 @@ internal fun UsageBarChartCard(
     var selectedIdx by remember(buckets) { mutableIntStateOf(-1) }
     val peak = remember(buckets) { buckets.maxOfOrNull { it.costUsd } ?: 0.0 }
     val active = buckets.getOrNull(selectedIdx)
-    val order = remember(agentOrder, buckets) {
-        val base = agentOrder.ifEmpty { buckets.flatMap { it.byAgent.keys }.distinct() }
-        base.ifEmpty { listOf("agy") }
-    }
+    val order = remember(agentOrder, buckets) { usageChartAgents(agentOrder, buckets) }
     val tintMap = order.associateWith { c.agentTint(it) }
 
     RaisedCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (active != null) {
                 Text(
-                    "${active.label}  ${UsageFormat.usd(active.costUsd)} · ${UsageFormat.compactTokens(active.totalTokens)} tok · ${active.turns}t",
+                    stringResource(Res.string.usage_chart_selected, active.label, UsageFormat.usd(active.costUsd), UsageFormat.compactTokens(active.totalTokens), active.turns),
                     style = Leash.type.caption.medium().tabular(),
                     color = c.accent,
                     maxLines = 1,
@@ -116,13 +118,13 @@ internal fun UsageBarChartCard(
                 )
             } else {
                 Text(
-                    stringResource(R.string.usage_chart_title),
+                    stringResource(Res.string.usage_chart_title),
                     style = Leash.type.footnote.semibold(),
                     color = c.textPrimary,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    stringResource(R.string.usage_chart_peak, UsageFormat.usd(peak)),
+                    stringResource(Res.string.usage_chart_peak, UsageFormat.usd(peak)),
                     style = Leash.type.caption2.tabular(),
                     color = c.textTertiary,
                 )
@@ -136,7 +138,7 @@ internal fun UsageBarChartCard(
                 .pointerInput(buckets) {
                     detectTapGestures { offset ->
                         if (buckets.isEmpty()) return@detectTapGestures
-                        val idx = ((offset.x / size.width.toFloat()) * buckets.size).toInt().coerceIn(0, buckets.lastIndex)
+                        val idx = usageChartColumn(offset.x, size.width.toFloat(), buckets.size)
                         selectedIdx = if (selectedIdx == idx) -1 else idx
                         haptics.touch(Haptic.Selection)
                     }
@@ -145,13 +147,13 @@ internal fun UsageBarChartCard(
                     detectDragGesturesAfterLongPress(
                         onDragStart = { offset ->
                             if (buckets.isEmpty()) return@detectDragGesturesAfterLongPress
-                            val idx = ((offset.x / size.width.toFloat()) * buckets.size).toInt().coerceIn(0, buckets.lastIndex)
+                            val idx = usageChartColumn(offset.x, size.width.toFloat(), buckets.size)
                             selectedIdx = idx
                             haptics.touch(Haptic.Selection)
                         },
                         onDrag = { change, _ ->
                             if (buckets.isEmpty()) return@detectDragGesturesAfterLongPress
-                            val idx = ((change.position.x / size.width.toFloat()) * buckets.size).toInt().coerceIn(0, buckets.lastIndex)
+                            val idx = usageChartColumn(change.position.x, size.width.toFloat(), buckets.size)
                             if (idx != selectedIdx) {
                                 selectedIdx = idx
                                 haptics.touch(Haptic.Selection)
@@ -200,20 +202,7 @@ internal fun UsageBarChartCard(
         }
 
         // Sparse X-axis labels (up to 5 ticks)
-        val tickIndices = remember(buckets.size) {
-            val n = buckets.size
-            when {
-                n <= 5 -> (0 until n).toList()
-                else -> {
-                    val stride = max(1, (n - 1) / 4)
-                    val list = mutableListOf<Int>()
-                    var i = 0
-                    while (i < n - 1) { list += i; i += stride }
-                    if (list.lastOrNull() != n - 1) list += n - 1
-                    list
-                }
-            }
-        }
+        val tickIndices = remember(buckets.size) { usageChartTicks(buckets.size) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             tickIndices.forEach { idx ->
                 Text(buckets[idx].label, style = Leash.type.caption2.tabular(), color = c.textTertiary, maxLines = 1)
