@@ -1,0 +1,47 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+// Leash for Windows: Compose Desktop on the JVM, laid out like the Mac app (ios/LeashMac). Logic comes from :shared, leaf UI
+// from :sharedUi; this module holds the desktop screens and the Windows platform pieces only.
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+kotlin {
+    jvmToolchain(17)
+}
+
+dependencies {
+    implementation(project(":shared"))
+    implementation(project(":sharedUi"))
+    implementation(compose.desktop.currentOs)
+    implementation(libs.kotlinx.coroutines.swing)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
+
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+}
+
+compose.desktop {
+    application {
+        mainClass = "dev.leash.personal.desktop.MainKt"
+        nativeDistributions {
+            targetFormats(TargetFormat.Msi)
+            packageName = "Leash"
+            packageVersion = "1.0.0"
+            windows {
+                menuGroup = "Leash"
+                upgradeUuid = "6f6c2a0e-6b1f-4a57-9d43-2f3c6c1e5a11"
+            }
+        }
+    }
+}
+
+compose.resources {
+    packageOfResClass = "dev.leash.personal.desktop.res"
+    generateResClass = always
+}

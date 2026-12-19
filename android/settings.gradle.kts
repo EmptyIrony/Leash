@@ -22,5 +22,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "Leash"
 include(":shared")
+include(":sharedUi")
+include(":desktop")
 include(":app")
 include(":tailnet")
