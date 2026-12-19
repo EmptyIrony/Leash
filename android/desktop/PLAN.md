@@ -1,0 +1,115 @@
+# Leash for Windows — build plan
+
+A Windows desktop client for the Leash bridge, written in Kotlin with Compose Multiplatform, **laid out like the Mac app**
+(`ios/LeashMac`, the reference) at full feature parity. Decisions the owner made (2026-12-19):
+
+- Full parity with `ios/LeashMac` (not a cut-down first version).
+- Logic is shared through KMP so the project stays cheap to maintain: anything that is not UI or a Windows platform API lives
+  in `:shared` (with tests), never copied into `:desktop`. If the desktop needs logic that today sits in `android/app` or only
+  in Swift, move or port it into `:shared` and make Android use the shared copy.
+- Leaf Compose UI is shared too: the design system, markdown, chat entries, code blocks, diffs, tool cards, quota/usage
+  cards and charts, Team cards move from `android/app` into `:sharedUi` (Compose Multiplatform, Android + JVM) and both apps
+  use them. Screens stay per platform: the phone layout in `:app`, the Mac-style columns in `:desktop`.
+- Look: the Mac layout with Leash's own design tokens (`LeashPalette`, `ui/design`), not Windows Fluent/Mica.
+- Build, test and launch on the Windows worker with what is installed there. No installer (MSI) yet, nothing new installed
+  on the worker without asking the owner.
+
+Read the repo-root `AGENTS.md` first: ship together, fat bridge / thin clients, kinds not text, generated protocol,
+fixture parity. They apply here unchanged.
+
+## Modules (all under `android/`)
+
+| module | what | targets |
+|---|---|---|
+| `:shared` | core: `AppModel`, `ChatStore`, transport, protocol, quota, team, voice helpers, pure UI logic | Android + JVM |
+| `:sharedUi` | leaf Compose UI + its strings (`composeResources/values`, `values-zh-rCN`) | Android + JVM |
+| `:app` | Android screens and Android platform code | Android |
+| `:desktop` | Windows screens (Mac layout) and Windows platform code + its strings | JVM (Compose Desktop) |
+
+Package names do not change when a file moves between modules (e.g. `dev.leash.personal.ui.design` stays that package in
+`:sharedUi`), so callers' imports keep working. Desktop code lives in `dev.leash.personal.desktop.*`.
+
+## Rules
+
+- **Strings.** No user-facing literal in Kotlin. `:sharedUi` strings go in `android/sharedUi/src/commonMain/composeResources/
+  values*/strings_<area>.xml` (one file per area — `strings_design.xml`, `strings_chat.xml`, `strings_quota.xml`,
+  `strings_team.xml` … — so parallel work does not collide); plurals likewise. Every key in `values` must exist in
+  `values-zh-rCN`. Desktop strings go in `android/desktop/src/main/composeResources/values*/strings_<area>.xml`. When a
+  component moves to `:sharedUi`, its strings move with it (delete the Android `R.string` copy once nothing in `:app` uses it;
+  Android code may call `org.jetbrains.compose.resources.stringResource(Res.string.x)` directly). Wording: copy the Mac app's
+  (`Localizable.xcstrings`, en + zh-Hans) for desktop-only strings; Windows conventions: Ctrl instead of ⌘, "Settings", "File
+  Explorer" instead of Finder. The bridge is "the bridge", never "the Mac".
+- **Platform code.** Android-only APIs (Vibrator, `LocalContext`, `android.*`) in a moved file go behind an `expect`/`actual` in
+  `:sharedUi` (`androidMain` / `jvmMain`) or a small interface passed in by the screen. Never `if (isAndroid)`.
+- **Bridge JSON** only through the generated `dev.leash.personal.core.protocol` types. Do not change the bridge or the wire
+  for the desktop; if parity truly needs a bridge change, stop and report it.
+- **No compatibility shims, no dead code.** A moved file is deleted from `:app`.
+- **Tests.** New logic in `:shared` gets tests in `jvmSharedTest` (or `commonTest`). Desktop-only logic (navigation history,
+  shortcuts) gets tests in `android/desktop/src/test`.
+- **Commits.** Small commits per coherent step, subject prefixed `android:` / `desktop:`, English, ending with
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Stage explicit paths, never `git add -A`. Never push.
+
+## Building on the Windows worker
+
+Never run Gradle in this container (no Android SDK). Use the `win-worker` MCP tools (`searchTools("win-worker")`):
+
+- `win_run` with `project: "<your own name>"` (one per agent/worktree, e.g. `leash-desk-chat`), `project_dir: <repo root of
+  your checkout>`, `shell: "cmd"`, `background: true`, `timeout: 3000`, `env: {GRADLE_OPTS: "-Xmx3g -Dfile.encoding=UTF-8"}`,
+  `command: "cd android && gradlew.bat --no-daemon --console=plain <tasks> 2>&1"`. Then poll `win_job` (`status`, `logs`
+  with `offset`). **Always `--no-daemon`**: a daemon keeps the job's output pipe open and the job never ends.
+- Jobs of one `project` run one at a time; a non-background `win_run` waits behind a running job of the same project. Use
+  another project name for a quick side command.
+- A cold build takes ~10 min (the first `:app` build also builds the Go Tailscale AAR). Batch tasks into one run.
+- Useful tasks: `:desktop:classes`, `:desktop:test`, `:sharedUi:compileKotlinJvm`, `:sharedUi:compileAndroidMain`,
+  `:app:compileDebugKotlin`, `:app:assembleDebug`, `:shared:jvmTest`, `testDebugUnitTest` (all unit tests).
+- Screenshots: `:desktop:renderScreens` (see Phase 1) renders screens with the demo bridge to PNGs off-screen; pull them
+  with `win_file` (`action: "pull"`) into your scratchpad and `Read` them. Compare with the Mac screenshots/code.
+
+## Phases
+
+### Phase 1 (two agents in parallel)
+
+**F1 — design system to `:sharedUi`.** Move `android/app/.../ui/design/**` (tokens, theme, glass, motion, icons, live,
+horizon bar, rose wait, toast, indication, haptics, `design/components/*`), `ui/markdown/*` and the reusable parts of
+`ui/components/Common.kt` (provider marks, connection status) into `:sharedUi` `commonMain`; drawables they use go to
+`composeResources/drawable`. Android-specific pieces (haptics, system bars, `PowerManager` reduced motion, bitmap cache)
+become `expect`/`actual`. `:app` depends on `:sharedUi` and builds; the Android app looks the same (assembleDebug).
+
+**D0 — desktop platform layer.** `DesktopApp` wiring an `AppModel` (like `LeashApplication`): file-backed `SettingsStore`
+(`%APPDATA%\\Leash\\settings.json`; the token encrypted with Windows DPAPI via JNA `Crypt32Util`), `OkHttpTransport` with
+`CLIENT_WINDOWS`, no embedded Tailscale (the user runs the Tailscale Windows client; say so in Settings later),
+`AppHooks` (notifications via Compose `Tray` + `TrayState.sendNotification`, opening files/URLs with `java.awt.Desktop`),
+network-change reconnect if cheap. Move the demo bridge (`android/app/src/debug/.../core/Demo*.kt`) into `:shared` so both
+apps use it (Android release keeps `DemoTransport.factory = null` behaviour). Add `:desktop:renderScreens`: a JavaExec that
+renders composables with `ImageComposeScene` (or `runDesktopComposeUiTest` + `captureToImage`) at 1100x860, light + dark,
+to `android/desktop/build/screens/*.png`, using the demo bridge. Also check whether the worker can open a real window
+(`:desktop:run` in the background, screenshot with a PowerShell `System.Drawing` capture) and record the answer here.
+
+### Phase 2 (parallel, after Phase 1 is merged): leaf UI to `:sharedUi`
+
+- **L-chat:** chat entries, activity/tool rows, live timeline, code blocks, diff/changes views, message images, file viewer
+  pieces, subagent fold rows, request trays (`android/app/.../ui/chat`, `ui/files`).
+- **L-quota:** quota/usage cards and charts, daily receipt card (`ui/quota`).
+- **L-team:** Team cards and shared controls (`ui/team` leaf pieces).
+
+### Phase 3 (parallel, after Phase 2): desktop screens, one agent per area, Mac file → desktop file
+
+- **S-shell:** `App/` + `Sidebar/` + `Overlays/MacQuickSwitcher*`, `MacToast`, `Welcome/MacIgnitionOverlay`: window, menu
+  bar + shortcuts (`LeashCommands` → Compose `MenuBar`, ⌘ → Ctrl), `MacNavigation` (selection, back/forward history,
+  inspector placement), sidebar (deck, agent filter, needs-you/working/folders sections, rows, hover actions), toolbar.
+- **S-chat:** `Chat/` + `Inspector/`: chat host, transcript list, composer + attachments (drag & drop, paste), question
+  sheet/tray, second opinion, inspector panel (changes, files, split deck).
+- **S-welcome:** `Welcome/` (minus ignition) + `MacNewSessionSheet`, `MacFolderBrowserSheet`, `MacParallelRace*`.
+- **S-usage-settings:** `Usage/`, `MacQuotaSheet`, `MacQuotaPoolRow`, `MacDailyReceipt*`, `Settings/` (incl. pairing by pasted
+  link, Tailscale note, notifications, voice keys).
+- **S-team:** `Team/` (board/orbit/deck, thread view + timeline + composer, approvals, schedules, standing, new thread).
+- **S-voice-ambient:** `Voice/` (audio capture via `javax.sound`, the Gemini backend from `:shared`; on-device SenseVoice via
+  sherpa-onnx's Java bindings only if they ship Windows natives — otherwise report), `MacAmbientPill*` (always-on-top
+  undecorated window), `DeskPresence`.
+
+Each area agent: read the Mac files for its area, write the desktop equivalent with the same structure, numbers and
+behaviour, reuse `:sharedUi`/`:shared`, render its screens, commit.
+
+## Status
+
+- 2026-12-19: `:sharedUi` and `:desktop` modules created (a958ab6); empty window compiles.
