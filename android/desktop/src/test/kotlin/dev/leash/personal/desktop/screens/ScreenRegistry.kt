@@ -1,8 +1,15 @@
 package dev.leash.personal.desktop.screens
 
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import dev.leash.personal.desktop.app.DesktopRoot
+import dev.leash.personal.desktop.app.DesktopSettingsRoot
 import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.ui.DesktopToasts
+import dev.leash.personal.desktop.welcome.DesktopIgnitionOverlay
+import dev.leash.personal.ui.design.LeashIcons
 
 /**
  * A screen `:desktop:renderScreens` draws, on a [DesktopShell] whose model is connected to the demo bridge. [name] names the
@@ -22,4 +29,19 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("sidebar", prepare = { shell -> shell.model.state.value.sessions.firstOrNull()?.let { shell.navigation.openConversation(it.id) } }),
     // Ctrl+K over the welcome screen
     ScreenSpec("quick-switcher", prepare = { it.navigation.showQuickSwitcher = true }),
+    // the cold-boot ignition held at its peak
+    ScreenSpec("ignition") { shell ->
+        val state by shell.model.state.collectAsState()
+        Box {
+            DesktopRoot(shell)
+            DesktopIgnitionOverlay(state.agents, freezeAtPeak = true) {}
+        }
+    },
+    // the Settings window's content, provided as Main does
+    ScreenSpec("settings", content = { DesktopSettingsRoot(it) }),
+    // the sheet chrome (a stub sheet) with a toast over it; last, as the toast outlives its screen
+    ScreenSpec("sheet-toast", prepare = { shell ->
+        shell.navigation.showQuota = true
+        DesktopToasts.show("Synced with bridge", LeashIcons.refresh)
+    }),
 )

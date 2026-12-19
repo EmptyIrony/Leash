@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ManageSearch
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material3.Icon
@@ -167,7 +168,7 @@ fun DesktopSidebar(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit) {
         Row(Modifier.fillMaxWidth().height(TOOLBAR_HEIGHT).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             ToolbarIconButton(Icons.AutoMirrored.Outlined.ViewSidebar, stringResource(Res.string.shell_toggle_sidebar_help)) { shell.run(ShellCommand.ToggleSidebar) }
             Spacer(Modifier.weight(1f))
-            ToolbarIconButton(LeashIcons.command, stringResource(Res.string.sidebar_quick_jump_help), onClick = onOpenSwitcher)
+            ToolbarIconButton(Icons.AutoMirrored.Rounded.ManageSearch, stringResource(Res.string.sidebar_quick_jump_help), onClick = onOpenSwitcher)
             ToolbarIconButton(LeashIcons.squareAndPencil, stringResource(Res.string.sidebar_new_help), enabled = state.agentReady) { nav.showNew = true }
         }
         SidebarSearchField(search, { search = it })

@@ -72,10 +72,11 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * The cold-boot ignition (ios MacIgnitionOverlay), about 0.95 s: an orbital ring, a 36-tick dial and the emblem bloom (0–0.28 s),
  * the agents' capsules light one by one 85 ms apart with ORBIT ONLINE (0.20–0.62 s), then it grows to 1.04 and fades (0.62–0.95 s).
- * A click or any key ends it at once; with reduced motion it only fades. The nodes are fixed when it starts.
+ * A click or any key ends it at once; with reduced motion it only fades. The nodes are fixed when it starts. [freezeAtPeak] holds
+ * the lit frame (screenshots).
  */
 @Composable
-fun DesktopIgnitionOverlay(agents: List<AgentInfo>, onFinish: () -> Unit) {
+fun DesktopIgnitionOverlay(agents: List<AgentInfo>, freezeAtPeak: Boolean = false, onFinish: () -> Unit) {
     val reduced = LocalReduceMotion.current
     val dark = Leash.colors.dark
     val nodes = remember { IgnitionNodes.resolve(agents) }
@@ -112,6 +113,13 @@ fun DesktopIgnitionOverlay(agents: List<AgentInfo>, onFinish: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
+        if (freezeAtPeak) {
+            // screenshots: hold the fully lit frame
+            ringScale.snapTo(1f); ringTrim.snapTo(1f); ringOpacity.snapTo(1f); glowOpacity.snapTo(1f)
+            emblemScale.snapTo(1f); emblemOpacity.snapTo(1f); status.snapTo(1f)
+            ignited = nodes.size
+            return@LaunchedEffect
+        }
         runCatching { focus.requestFocus() }
         if (reduced) {
             ringScale.snapTo(1f); ringTrim.snapTo(1f); ringOpacity.snapTo(1f); glowOpacity.snapTo(0.85f)

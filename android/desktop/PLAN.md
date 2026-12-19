@@ -153,7 +153,9 @@ behaviour, reuse `:sharedUi`/`:shared`, render its screens, commit.
   `DesktopParallelRaceSheet`, `chat/DesktopChatHost`, `team/DesktopTeamView`, `usage/DesktopUsageWorkspace`,
   `DesktopQuotaSheet`, `DesktopDailyReceiptSheet`, `settings/DesktopSettingsView`) keeping their signatures; set the
   toolbar with `DesktopToolbarItems(title, subtitle) { actions }`; Mac tokens are `Desk.colors`, `DeskType`, `DeskRadius`;
-  sheets use `DesktopSheet` + `SheetHeader`/`SheetFooter`. Screens: `welcome`, `sidebar`, `quick-switcher`.
+  sheets use `DesktopSheet` + `SheetHeader`/`SheetFooter`. `ScreenSpec.prepare` / `content` now take the
+  `DesktopShell` (content defaults to `DesktopRoot`). Screens: `welcome`, `sidebar`, `quick-switcher`, `ignition`, `settings`,
+  `sheet-toast`.
 - **Screenshots:** `:desktop:renderScreens` (add a screen with one line in `src/test/.../screens/ScreenRegistry.kt`; `-Pscreens=a,b`
   for a subset) writes `android/desktop/build/screens/<name>-<en|zh>-<light|dark>.png`. CJK renders fine on the worker.
 - **Real window on the worker: yes, but it is someone's live desktop.** The worker runs in an interactive session (session 1),

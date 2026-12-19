@@ -57,6 +57,11 @@ class DesktopShell(
             prefs.set(DesktopPrefs.SIDEBAR_HIDDEN, value)
         }
 
+    /** Hides the sidebar for this run only (a trailing inspector in a narrow window); the remembered choice stays. */
+    fun autoHideSidebar() {
+        _sidebarHidden = true
+    }
+
     companion object {
         const val SIDEBAR_MIN = 204f
         const val SIDEBAR_IDEAL = 226f

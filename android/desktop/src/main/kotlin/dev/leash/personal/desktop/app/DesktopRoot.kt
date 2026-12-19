@@ -178,7 +178,7 @@ fun DesktopRoot(shell: DesktopShell) {
     // a trailing inspector in a narrow window takes the sidebar's room; a bottom deck sits with it
     LaunchedEffect(nav.showInspector) {
         if (nav.showInspector && nav.effectiveInspectorPlacement == InspectorPlacement.Trailing && nav.windowWidth < 1080f && !shell.sidebarHidden) {
-            shell.sidebarHidden = true
+            shell.autoHideSidebar()
         }
     }
     // a notification click or a leash:// link: that conversation (Team thread), with the window back

@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
@@ -25,17 +26,19 @@ import androidx.compose.ui.window.rememberWindowState
 import dev.leash.personal.desktop.app.DesktopMenuBar
 import dev.leash.personal.desktop.app.DesktopPrefs
 import dev.leash.personal.desktop.app.DesktopRoot
+import dev.leash.personal.desktop.app.DesktopSettingsRoot
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.app_name
 import dev.leash.personal.desktop.res.cmd_settings
 import dev.leash.personal.desktop.res.tray_quit
 import dev.leash.personal.desktop.res.tray_show
-import dev.leash.personal.desktop.settings.DesktopSettingsView
 import dev.leash.personal.desktop.ui.DesktopTheme
 import dev.leash.personal.ui.design.LeashPalette
 import java.awt.Dimension
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.stringResource
 
 /** `--demo`: run on the scripted demo bridge (settings in memory, the real settings.json untouched). */
@@ -51,9 +54,20 @@ fun main(args: Array<String>) {
         // closing the window hides it to the tray (the Mac keeps running with no window); without a tray it quits
         var visible by remember { mutableStateOf(true) }
         var settingsOpen by remember { mutableStateOf(false) }
-        val show = {
+        // the AWT window, for bringing it to the front from the tray or an open request
+        val frame = remember { arrayOfNulls<ComposeWindow>(1) }
+        val show: () -> Unit = {
             visible = true
             windowState.isMinimized = false
+            frame[0]?.let { w ->
+                w.toFront()
+                w.requestFocus()
+            }
+        }
+        // a notification click or a leash:// link brings the window back even from the tray, where its content does not
+        // recompose; DesktopRoot then opens the conversation
+        LaunchedEffect(Unit) {
+            app.model.state.map { it.openRequest }.distinctUntilChanged().collect { if (it != null) show() }
         }
         LaunchedEffect(Unit) {
             shell.showWindow = show
@@ -73,12 +87,23 @@ fun main(args: Array<String>) {
             )
         }
         Window(
-            onCloseRequest = { if (isTraySupported) visible = false else exitApplication() },
+            onCloseRequest = {
+                if (isTraySupported) {
+                    visible = false
+                    // a hidden window may not recompose, so tell the model here that nothing is on screen
+                    app.model.sceneChanged(false)
+                } else {
+                    exitApplication()
+                }
+            },
             state = windowState,
             visible = visible,
             title = stringResource(Res.string.app_name),
         ) {
-            LaunchedEffect(Unit) { window.minimumSize = Dimension(MIN_WIDTH, MIN_HEIGHT) }
+            LaunchedEffect(Unit) {
+                window.minimumSize = Dimension(MIN_WIDTH, MIN_HEIGHT)
+                frame[0] = window
+            }
             // the model's "scene active": the window is shown and in front, so alerts stay quiet and open conversations count as seen
             val focused = LocalWindowInfo.current.isWindowFocused
             LaunchedEffect(focused, visible, windowState.isMinimized) { app.model.sceneChanged(focused && visible && !windowState.isMinimized) }
@@ -95,7 +120,7 @@ fun main(args: Array<String>) {
                 title = stringResource(Res.string.cmd_settings).removeSuffix("…"),
                 resizable = false,
             ) {
-                DesktopTheme(dark = isSystemInDarkTheme()) { DesktopSettingsView() }
+                DesktopTheme(dark = isSystemInDarkTheme()) { DesktopSettingsRoot(shell) }
             }
         }
     }
