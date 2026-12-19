@@ -83,6 +83,14 @@ compose.resources {
     generateResClass = always
 }
 
+// ChatRowsRenderTest draws a recorded stream from the shared golden fixtures (repo-root fixtures/chat): an edited fixture must
+// rerun the tests, not leave them up to date.
+tasks.withType<Test>().configureEach {
+    inputs.files(rootProject.fileTree("../fixtures/chat"))
+        .withPropertyName("sharedFixtures")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 // Keep `./gradlew testDebugUnitTest` from android/ running the sharedUi suites on both targets (like :shared).
 tasks.register("testDebugUnitTest") {
     group = "verification"
