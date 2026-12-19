@@ -43,6 +43,10 @@ val screens: List<ScreenSpec> = listOf(
     },
     // the Settings window's content, provided as Main does
     ScreenSpec("settings", content = { DesktopSettingsRoot(it) }),
+    ScreenSpec("team-board", prepare = { it.navigation.openTeam() }),
+    ScreenSpec("team-thread", prepare = { it.navigation.openThread("44") }),
+    ScreenSpec("team-schedules", prepare = { it.navigation.openTeam(dev.leash.personal.desktop.app.TeamTab.Schedules) }),
+    ScreenSpec("team-new-thread", prepare = { it.navigation.openTeamNew(dev.leash.personal.desktop.app.TeamNewRequest.Thread) }),
     // the sheet chrome (a stub sheet) with a toast over it; last, as the toast outlives its screen
     ScreenSpec("sheet-toast", prepare = { shell ->
         shell.navigation.showQuota = true

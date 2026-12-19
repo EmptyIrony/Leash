@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The desktop Team workspace (ios LeashMac Team). Wording from ios/Leash/Localizable.xcstrings, Windows keys. -->
+<resources>
+    <string name="team_desk_done_today_title">Done Today</string>
+    <string name="team_desk_new_thread_ellipsis">New Thread…</string>
+    <string name="team_desk_new_help">Start a new thread, schedule a run, or adjust automatic hand-overs and standing instructions</string>
+    <string name="team_desk_back_help">Return to Team board</string>
+    <string name="team_desk_problem_title">Couldn’t Do That</string>
+    <string name="team_desk_ok">OK</string>
+    <string name="team_desk_holds_baton">%1$s holds the baton</string>
+    <string name="team_desk_holds_baton_borrowed">%1$s holds the baton · handed over by you</string>
+    <string name="team_desk_done_today_count">Done Today: %1$d</string>
+    <string name="team_desk_done_restart_bridge">Restart the bridge to list and reopen threads completed today.</string>
+    <string name="team_desk_done_empty_desc">Threads marked as done today appear here and can be reopened anytime.</string>
+    <string name="team_desk_needs_you_expand">Click to expand pending approvals &amp; prompts</string>
+    <string name="team_desk_active_missions">Active Missions</string>
+    <string name="team_desk_standing_by">All agents are standing by</string>
+    <string name="team_desk_no_threads_for">No active threads for %1$s</string>
+    <string name="team_desk_started_by_schedule">Started by a schedule</string>
+    <string name="team_desk_hand_to">Hand to</string>
+    <string name="team_desk_hand_over_to_help">Hand over to %1$s</string>
+    <string name="team_desk_open_standalone_of">Open %1$s’s Standalone Chat</string>
+    <string name="team_desk_orbit_title">Team Orbit</string>
+    <string name="team_desk_orbit_filtered">Filtered: %1$s</string>
+    <string name="team_desk_orbit_hint_active">%1$d active · Drag a card onto any node to hand over</string>
+    <string name="team_desk_orbit_hint">Drag a card onto any node to hand over · Click a node to filter</string>
+    <string name="team_desk_link_handing_off">Handing Off…</string>
+    <string name="team_desk_link_next">Next</string>
+    <string name="team_desk_runs_elsewhere">%1$s runs on another computer</string>
+    <string name="team_desk_new_thread_for_help">New thread for %1$s</string>
+    <string name="team_desk_release_to_hand_over">Release to hand over</string>
+    <string name="team_desk_new_thread_for">New Thread for %1$s…</string>
+    <string name="team_desk_new_schedule_for">New Schedule for %1$s…</string>
+    <string name="team_desk_edit_role_label">Edit Role Label…</string>
+    <string name="team_desk_role_for">Role for %1$s</string>
+    <string name="team_desk_continue_in_new_of">Continue %1$s in a new conversation of %2$s</string>
+    <string name="team_desk_give_to">Give %1$s to %2$s</string>
+    <string name="team_desk_hand_to_title">Hand %1$s to %2$s</string>
+    <string name="team_desk_remote_folder_hint">%1$s works on another computer. Name the folder there that has this project; Leash remembers it.</string>
+    <string name="team_desk_continue_fresh_help">Continue in a fresh conversation of %1$s</string>
+    <string name="team_desk_reopen_help">Put the thread back on the board</string>
+    <string name="team_desk_timeline_help">Switch back to collaborative timeline</string>
+    <string name="team_desk_live_help">Watch %1$s’s live session here</string>
+    <string name="team_desk_chip_live_help">Click to view %1$s’s live session in place</string>
+    <string name="team_desk_open_standalone_conv">Open Standalone Conversation</string>
+    <string name="team_desk_hand_over_to_name">Hand Over to %1$s</string>
+    <string name="team_desk_scroll_bottom">Scroll to bottom</string>
+    <string name="team_desk_menu_hand_over_to">Hand over to %1$s</string>
+    <string name="team_desk_menu_hand_over_to_usual">Hand over to %1$s (usual)</string>
+    <string name="team_desk_hand_over_help">Hand over this thread to another agent</string>
+    <string name="team_desk_who_gets_it">Who gets it</string>
+    <string name="team_desk_no_runs_for">No scheduled runs for %1$s</string>
+    <string name="team_desk_schedules_empty_desc">Schedules start a new thread on the bridge computer’s clock—like a daily code audit or morning status check.</string>
+    <string name="team_desk_last_dot">· Last %1$s</string>
+    <string name="team_desk_last_thread">Last Thread</string>
+    <string name="team_desk_edit_ellipsis">Edit…</string>
+    <string name="team_desk_delete_ellipsis">Delete…</string>
+    <string name="team_desk_title_hint">Its message’s first line</string>
+    <string name="team_desk_schedule_footer">Runs on the bridge computer’s clock, whether or not Leash is open. If that computer is asleep then, it runs when it wakes, the same day.</string>
+    <string name="team_desk_never">Never</string>
+    <string name="team_desk_schedule_action">Schedule</string>
+    <string name="team_desk_standing_for">Standing instructions for %1$s</string>
+    <string name="team_desk_standing_footer_more">Sent as your words when a thread starts with an agent and with every hand-over to it. Use it for what you allow once and for all, such as “You may merge pull requests you approved.” Some agents only act on permissions that come from you, not from their system prompt.</string>
+    <string name="team_desk_new_sub">Launch a fresh agent session on the Team board</string>
+    <string name="team_desk_existing_sub">Bring a standalone conversation onto the Team board</string>
+    <string name="team_desk_enter_hint">Enter starts · Shift+Enter adds a line</string>
+    <string name="team_desk_start_thread">Start Thread</string>
+    <string name="team_desk_add_to_board">Add to Board</string>
+    <string name="team_desk_existing_conv">Existing Conversation</string>
+    <string name="team_desk_locked_help">Open in another app right now</string>
+    <string name="team_desk_no_standalone">No standalone conversations</string>
+    <string name="team_desk_ahead_now">now</string>
+    <string name="team_desk_ahead_tomorrow">tomorrow</string>
+    <string name="team_desk_file_too_large">%1$s is larger than 11 MB</string>
+    <plurals name="team_desk_ahead_minutes">
+        <item quantity="one">in %1$d min</item>
+        <item quantity="other">in %1$d min</item>
+    </plurals>
+    <plurals name="team_desk_ahead_hours">
+        <item quantity="one">in %1$d hour</item>
+        <item quantity="other">in %1$d hours</item>
+    </plurals>
+    <plurals name="team_desk_ahead_days">
+        <item quantity="one">in %1$d day</item>
+        <item quantity="other">in %1$d days</item>
+    </plurals>
+    <plurals name="team_desk_ahead_weeks">
+        <item quantity="one">in %1$d week</item>
+        <item quantity="other">in %1$d weeks</item>
+    </plurals>
+</resources>

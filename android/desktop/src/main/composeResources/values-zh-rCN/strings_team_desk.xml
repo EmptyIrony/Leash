@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The desktop Team workspace (ios LeashMac Team). Wording from ios/Leash/Localizable.xcstrings, Windows keys. -->
+<resources>
+    <string name="team_desk_done_today_title">今日完成</string>
+    <string name="team_desk_new_thread_ellipsis">新建线程…</string>
+    <string name="team_desk_new_help">新建线程、定时任务，或调整自动交接上限与常驻指令</string>
+    <string name="team_desk_back_help">返回 Team 看板</string>
+    <string name="team_desk_problem_title">没能完成</string>
+    <string name="team_desk_ok">好</string>
+    <string name="team_desk_holds_baton">%1$s 持棒中</string>
+    <string name="team_desk_holds_baton_borrowed">%1$s 持棒中 · 由你手动交接</string>
+    <string name="team_desk_done_today_count">今日完成：%1$d</string>
+    <string name="team_desk_done_restart_bridge">重启 Bridge 即可查看并重新打开今天完成的线程。</string>
+    <string name="team_desk_done_empty_desc">今天标记完成的线程会显示在这里，随时可以重新打开。</string>
+    <string name="team_desk_needs_you_expand">点击展开待批准的交接与权限请求</string>
+    <string name="team_desk_active_missions">进行中的协同</string>
+    <string name="team_desk_standing_by">全体 Agent 待命中</string>
+    <string name="team_desk_no_threads_for">%1$s 暂无进行中的线程</string>
+    <string name="team_desk_started_by_schedule">由定时任务发起</string>
+    <string name="team_desk_hand_to">交给</string>
+    <string name="team_desk_hand_over_to_help">转交给 %1$s</string>
+    <string name="team_desk_open_standalone_of">打开 %1$s 的独立会话</string>
+    <string name="team_desk_orbit_title">协同星图</string>
+    <string name="team_desk_orbit_filtered">仅看：%1$s</string>
+    <string name="team_desk_orbit_hint_active">%1$d 个运行中 · 拖动卡片到节点即可交接</string>
+    <string name="team_desk_orbit_hint">拖动卡片到节点可交接 · 点击节点筛选</string>
+    <string name="team_desk_link_handing_off">交接中…</string>
+    <string name="team_desk_link_next">下一跳</string>
+    <string name="team_desk_runs_elsewhere">%1$s 运行在另一台电脑上</string>
+    <string name="team_desk_new_thread_for_help">为 %1$s 新建线程</string>
+    <string name="team_desk_release_to_hand_over">松开即交接</string>
+    <string name="team_desk_new_thread_for">为 %1$s 新建线程…</string>
+    <string name="team_desk_new_schedule_for">为 %1$s 新建定时任务…</string>
+    <string name="team_desk_edit_role_label">编辑分工标签…</string>
+    <string name="team_desk_role_for">%1$s 的分工标签</string>
+    <string name="team_desk_continue_in_new_of">在 %2$s 的新会话里继续 %1$s</string>
+    <string name="team_desk_give_to">把 %1$s 派给 %2$s</string>
+    <string name="team_desk_hand_to_title">把 %1$s 转交给 %2$s</string>
+    <string name="team_desk_remote_folder_hint">%1$s 在另一台电脑上工作。填上那边放这个项目的文件夹，Leash 会记住。</string>
+    <string name="team_desk_continue_fresh_help">在 %1$s 的新会话中继续</string>
+    <string name="team_desk_reopen_help">将线程放回看板</string>
+    <string name="team_desk_timeline_help">切回协作时间线</string>
+    <string name="team_desk_live_help">在此查看 %1$s 的实时会话</string>
+    <string name="team_desk_chip_live_help">点击原位查看 %1$s 的实时会话</string>
+    <string name="team_desk_open_standalone_conv">打开独立会话</string>
+    <string name="team_desk_hand_over_to_name">交接给 %1$s</string>
+    <string name="team_desk_scroll_bottom">滚动到底部</string>
+    <string name="team_desk_menu_hand_over_to">转交给 %1$s</string>
+    <string name="team_desk_menu_hand_over_to_usual">交接给 %1$s（常用）</string>
+    <string name="team_desk_hand_over_help">将此线程交接给其他 Agent</string>
+    <string name="team_desk_who_gets_it">接收方</string>
+    <string name="team_desk_no_runs_for">%1$s 暂无定时任务</string>
+    <string name="team_desk_schedules_empty_desc">定时任务按 Bridge 所在电脑的时钟自动发起新线程，例如每日代码审计或晨间巡检。</string>
+    <string name="team_desk_last_dot">· 上次 %1$s</string>
+    <string name="team_desk_last_thread">上次线程</string>
+    <string name="team_desk_edit_ellipsis">编辑…</string>
+    <string name="team_desk_delete_ellipsis">删除…</string>
+    <string name="team_desk_title_hint">消息的第一行</string>
+    <string name="team_desk_schedule_footer">按 bridge 所在电脑的时间运行，Leash 开没开都会运行。如果那台电脑到时正在睡眠，会在它当天醒来后补跑。</string>
+    <string name="team_desk_never">从未</string>
+    <string name="team_desk_schedule_action">创建</string>
+    <string name="team_desk_standing_for">给 %1$s 的常驻指令</string>
+    <string name="team_desk_standing_footer_more">在线程交给某个 agent 时、以及每次转交给它时，作为你的话发送。用来写一次性授权的事，比如“你可以合并你已批准的 pull request。”有些 agent 只认来自你的授权，不认 system prompt 里的。</string>
+    <string name="team_desk_new_sub">在 Team 看板上开一个全新的 agent 会话</string>
+    <string name="team_desk_existing_sub">把一个独立对话放到 Team 看板上</string>
+    <string name="team_desk_enter_hint">Enter 开始 · Shift+Enter 换行</string>
+    <string name="team_desk_start_thread">开始线程</string>
+    <string name="team_desk_add_to_board">添加到看板</string>
+    <string name="team_desk_existing_conv">已有对话</string>
+    <string name="team_desk_locked_help">当前正在其他应用中打开</string>
+    <string name="team_desk_no_standalone">没有独立对话</string>
+    <string name="team_desk_ahead_now">现在</string>
+    <string name="team_desk_ahead_tomorrow">明天</string>
+    <string name="team_desk_file_too_large">%1$s 超过 11 MB</string>
+    <plurals name="team_desk_ahead_minutes">
+        <item quantity="other">%1$d 分钟后</item>
+    </plurals>
+    <plurals name="team_desk_ahead_hours">
+        <item quantity="other">%1$d 小时后</item>
+    </plurals>
+    <plurals name="team_desk_ahead_days">
+        <item quantity="other">%1$d 天后</item>
+    </plurals>
+    <plurals name="team_desk_ahead_weeks">
+        <item quantity="other">%1$d 周后</item>
+    </plurals>
+</resources>
