@@ -2,6 +2,7 @@ package dev.leash.personal.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -40,7 +41,7 @@ import org.junit.Test
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class QuotaTeamRenderTest {
-    private class Drawn(val words: List<String>, val accent: Color, val pixels: Bitmap)
+    private class Drawn(val words: List<String>, val accent: Color, val quota: Bitmap, val team: Bitmap)
 
     private val pool = QuotaPool(
         id = "pro",
@@ -58,7 +59,9 @@ class QuotaTeamRenderTest {
         try {
             var words = emptyList<String>()
             var accent = Color.Unspecified
-            val scene = ImageComposeScene(width = WIDTH, height = HEIGHT, density = Density(1f)) {
+            val quota = render { QuotaPoolCard(pool) }
+            val team = render { TeamStoppedCard(stopped, board, onOpen = {}) }
+            val scene = ImageComposeScene(width = 1, height = 1, density = Density(1f)) {
                 LeashDesignTheme(dark = false) {
                     accent = Leash.colors.accent
                     words = listOf(
@@ -71,19 +74,30 @@ class QuotaTeamRenderTest {
                         TeamStrings.imageCount(3),
                         TeamStrings.reasonLimit(0),
                     )
-                    Column(Modifier.width(WIDTH.dp)) {
-                        QuotaPoolCard(pool)
-                        TeamStoppedCard(stopped, board, onOpen = {})
-                    }
                 }
             }
             try {
-                return Drawn(words, accent, Bitmap.makeFromImage(scene.render()))
+                scene.render()
+                return Drawn(words, accent, quota, team)
             } finally {
                 scene.close()
             }
         } finally {
             Locale.setDefault(saved)
+        }
+    }
+
+    /** [content] alone in the light theme, drawn off-screen. */
+    private fun render(content: @Composable () -> Unit): Bitmap {
+        val scene = ImageComposeScene(width = WIDTH, height = HEIGHT, density = Density(1f)) {
+            LeashDesignTheme(dark = false) {
+                Column(Modifier.width(WIDTH.dp)) { content() }
+            }
+        }
+        try {
+            return Bitmap.makeFromImage(scene.render())
+        } finally {
+            scene.close()
         }
     }
 
@@ -103,9 +117,9 @@ class QuotaTeamRenderTest {
             listOf("5-hour", "62% left", "2h 10m", "5 min ago", "Claude stopped and waits for you", "1 image", "3 images", "You approve every automatic hand-over"),
             d.words,
         )
-        assertTrue("the quota bar fills with the accent", d.pixels.paints(d.accent))
+        assertTrue("the quota bar fills with the accent", d.quota.paints(d.accent))
         // the stopped card's holder: Claude's terracotta mark (#D97757)
-        assertTrue("the stopped card's Claude mark", d.pixels.paints(Color(0xFFD97757)))
+        assertTrue("the stopped card's Claude mark", d.team.paints(Color(0xFFD97757)))
     }
 
     @Test fun chineseWords() {
