@@ -255,9 +255,10 @@ internal fun TeamBoardList(
             TeamThreadCard(
                 thread = t,
                 board = board,
-                model = model,
-                team = team,
                 isSample = isSample,
+                liveLine = { fallback ->
+                    t.holder?.let { h -> TeamCardLiveLine(model = model, team = team, sessionId = t.sessions[h], agent = h, fallback = fallback) }
+                },
                 actionError = cardErrors[t.id],
                 onClick = { onOpenThread(t.id) },
                 onHandOver = { to -> onHandOver(TeamHandoverMode.HandOver(t.id, to)) },

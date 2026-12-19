@@ -33,13 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.Haptic
 import dev.leash.personal.core.team.TeamBoard
-import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.team.TeamHandoff
 import dev.leash.personal.core.team.TeamNext
 import dev.leash.personal.core.team.TeamThread
@@ -67,13 +64,16 @@ import dev.leash.personal.ui.design.components.LeashMenuItem
  * inline error, footer with held timer, auto dots, and one-tap Hand Over.
  * Supports swipe EndToStart (Mark as Done) and StartToEnd (Hand Over), plus long-press context menu.
  */
+/**
+ * A thread on the board: its ref and title, the relay chain, what the holder is doing ([liveLine] draws the running step, the
+ * screen following the holder's session), how long it has been held, and the hand-over and mark-done actions (swipe or menu).
+ */
 @Composable
 fun TeamThreadCard(
     thread: TeamThread,
     board: TeamBoard,
-    model: AppModel,
-    team: TeamController,
     isSample: Boolean,
+    liveLine: @Composable (fallback: String) -> Unit,
     actionError: String? = null,
     onClick: () -> Unit,
     onHandOver: (to: String?) -> Unit,
@@ -160,7 +160,7 @@ fun TeamThreadCard(
 
                     TeamRelayChain(thread = thread, board = board, modifier = Modifier.fillMaxWidth())
 
-                    ThreadCardStepLine(thread, board, model, team, onStopHandOver)
+                    ThreadCardStepLine(thread, board, liveLine, onStopHandOver)
 
                     val displayedError = actionError ?: if (thread.handoff == null) thread.error else null
                     AnimatedVisibility(displayedError != null) {
@@ -243,8 +243,7 @@ fun TeamThreadCard(
 private fun ThreadCardStepLine(
     thread: TeamThread,
     board: TeamBoard,
-    model: AppModel,
-    team: TeamController,
+    liveLine: @Composable (fallback: String) -> Unit,
     onStopHandOver: () -> Unit,
 ) {
     val c = Leash.colors
@@ -281,18 +280,7 @@ private fun ThreadCardStepLine(
                 Text(TeamStrings.awaitsApproval(board.name(approval.to)), style = Leash.type.footnote.medium(), color = c.attention)
             }
         }
-        thread.running && thread.holder != null -> {
-            val holder = thread.holder
-            if (holder != null) {
-                TeamCardLiveLine(
-                    model = model,
-                    team = team,
-                    sessionId = thread.sessions[holder],
-                    agent = holder,
-                    fallback = thread.step.ifEmpty { TeamStrings.workingEllipsis },
-                )
-            }
-        }
+        thread.running && thread.holder != null -> liveLine(thread.step.ifEmpty { TeamStrings.workingEllipsis })
         next is TeamNext.HandOver -> {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(15.dp), tint = c.textSecondary)

@@ -242,7 +242,7 @@ fun TeamNewThreadSheet(
                                         if (s.running) Box(Modifier.size(6.dp).clip(CircleShape).background(c.running))
                                         Text(state.shortPath(s.cwd, s.agent), style = Leash.type.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f, fill = false))
                                         s.updatedAtMs?.let { ts ->
-                                            Text("· ${TeamStrings.relativeTime(ts)}", style = Leash.type.caption, color = c.textSecondary, maxLines = 1)
+                                            Text("· ${TeamScheduleText.relativeTime(ts)}", style = Leash.type.caption, color = c.textSecondary, maxLines = 1)
                                         }
                                     }
                                 }

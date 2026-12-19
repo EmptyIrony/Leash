@@ -189,10 +189,12 @@ fun TeamThreadDock(
     val takesImages = state.agent(target)?.imageInput ?: state.imageInput
     val prompts = remember(board.prompts, thread.id) { board.prompts.filter { it.thread == thread.id } }
 
+    val usualWord = TeamStrings.usual
+    val presenceWord = TeamStrings.presenceWords()
     fun handOverOptionLabel(m: TeamMember): String {
         val tags = buildList {
-            if (thread.usual == m.id) add(TeamStrings.usual)
-            add(TeamStrings.presenceWord(board.presence(m.id)))
+            if (thread.usual == m.id) add(usualWord)
+            add(presenceWord(board.presence(m.id)))
         }
         return "${m.name} · ${tags.joinToString(" · ")}"
     }

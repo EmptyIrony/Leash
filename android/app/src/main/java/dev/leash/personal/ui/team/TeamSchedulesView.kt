@@ -243,7 +243,7 @@ private fun ScheduleRowItem(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(schedule.title.ifEmpty { schedule.text }, style = Leash.type.body.semibold(), color = c.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        TeamStrings.whenText(schedule),
+                        TeamScheduleText.whenText(schedule),
                         style = Leash.type.caption.medium(),
                         color = c.textSecondary,
                         modifier = Modifier.clip(LeashShapes.capsule).background(c.bgSunken).padding(horizontal = 8.dp, vertical = 2.dp),
@@ -252,8 +252,8 @@ private fun ScheduleRowItem(
                         Text(schedule.text, style = Leash.type.subheadline, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     val parts = listOfNotNull(
-                        schedule.nextMs?.let { TeamStrings.nextRelative(it) },
-                        schedule.lastRunMs?.let { TeamStrings.lastRelative(it) },
+                        schedule.nextMs?.let { TeamStrings.nextRelative(TeamScheduleText.relativeTime(it)) },
+                        schedule.lastRunMs?.let { TeamStrings.lastRelative(TeamScheduleText.relativeTime(it)) },
                     )
                     val meta = when {
                         parts.isNotEmpty() -> parts.joinToString(" · ")

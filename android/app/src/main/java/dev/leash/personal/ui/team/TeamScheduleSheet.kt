@@ -197,14 +197,14 @@ fun TeamScheduleSheet(
                 Box {
                     ValueRow(
                         label = TeamStrings.repeat,
-                        value = TeamStrings.repeatText(rule),
+                        value = TeamScheduleText.repeatText(rule),
                         chevron = true,
                         last = existing == null,
                         onClick = { repeatMenu = true },
                     )
                     LeashMenu(repeatMenu, { repeatMenu = false }) {
                         rules.forEach { r ->
-                            LeashMenuItem(TeamStrings.repeatText(r), { repeatMenu = false; rule = r }, checkable = true, checked = rule == r)
+                            LeashMenuItem(TeamScheduleText.repeatText(r), { repeatMenu = false; rule = r }, checkable = true, checked = rule == r)
                         }
                     }
                 }
@@ -228,8 +228,8 @@ fun TeamScheduleSheet(
 
             if (existing != null) {
                 GroupCard {
-                    existing.nextMs?.let { ValueRow(TeamStrings.nextRun, value = TeamStrings.weekdayTime(it)) }
-                    existing.lastRunMs?.let { ValueRow(TeamStrings.lastRun, value = TeamStrings.weekdayTime(it)) }
+                    existing.nextMs?.let { ValueRow(TeamStrings.nextRun, value = TeamScheduleText.weekdayTime(it)) }
+                    existing.lastRunMs?.let { ValueRow(TeamStrings.lastRun, value = TeamScheduleText.weekdayTime(it)) }
                     existing.error?.let { GroupRow { TeamFormError(it) } }
                     ValueRow(
                         label = TeamStrings.runNow,
