@@ -24,14 +24,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import dev.leash.personal.ui.markdown.decodeImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.R
 import dev.leash.personal.core.FileLimits
 import dev.leash.personal.core.PendingFile
 import dev.leash.personal.ui.design.Leash
@@ -42,6 +40,10 @@ import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.files.FileKinds
 import dev.leash.personal.ui.files.icon
+import org.jetbrains.compose.resources.stringResource
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.remove_file
+import dev.leash.personal.ui.res.remove_photo
 
 /**
  * What waits in the composer: photo thumbnails (56 dp) and picked files (ios ComposerFileChip, 168 x 56), each with a remove
@@ -61,10 +63,10 @@ fun ComposerAttachments(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         images.forEachIndexed { i, data ->
-            val bmp = remember(data) { decodeImage(data, 256) }
+            val bmp = remember(data) { decodeImageBitmap(data, 256) }
             if (bmp != null) Box(Modifier.size(56.dp)) {
-                Image(bmp.asImageBitmap(), null, Modifier.size(56.dp).clip(LeashShapes.row), contentScale = ContentScale.Crop)
-                RemoveCross(stringResource(R.string.remove_photo), uploading = false) { onRemoveImage(i) }
+                Image(bmp, null, Modifier.size(56.dp).clip(LeashShapes.row), contentScale = ContentScale.Crop)
+                RemoveCross(stringResource(Res.string.remove_photo), uploading = false) { onRemoveImage(i) }
             }
         }
         files.forEach { f -> FileTile(f, uploading) { onRemoveFile(f) } }
@@ -86,7 +88,7 @@ private fun FileTile(file: PendingFile, uploading: Boolean, remove: () -> Unit) 
             }
         }
         if (uploading) Box(Modifier.width(168.dp).height(56.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
-        else RemoveCross(stringResource(R.string.remove_file, file.name), uploading = false, onClick = remove)
+        else RemoveCross(stringResource(Res.string.remove_file, file.name), uploading = false, onClick = remove)
     }
 }
 

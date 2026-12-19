@@ -28,7 +28,6 @@
     <string name="collapse_all">Collapse all</string>
     <string name="expand_all">Expand all</string>
     <string name="general">General</string>
-    <string name="try_again">Try again</string>
     <string name="start_conversation_here">Start conversation here</string>
     <string name="folders">Folders</string>
     <string name="no_subfolders">No subfolders</string>
@@ -102,45 +101,16 @@
     <string name="camera_denied">Camera access is off. Allow it in the app settings, or paste the pairing link instead.</string>
     <string name="show_more">Show more</string>
     <string name="show_less">Show less</string>
-    <string name="show_all_lines">Show all %1$d lines</string>
-    <string name="shell_command_desc">Shell command %1$s</string>
-    <string name="output">Output</string>
-    <string name="exit_code">exit %1$d</string>
-    <string name="no_output">No output</string>
-    <string name="plan">Plan</string>
-    <string name="stats_first_token">First token</string>
-    <string name="stats_duration">Duration</string>
-    <string name="stats_thinking">Thinking</string>
-    <string name="stats_cached">Cached</string>
-    <string name="stats_stop">Stop</string>
-    <string name="tokens_unit">%1$s tok</string>
     <string name="working">Working</string>
     <string name="working_for">Working · %1$s</string>
-    <string name="worked_for">Worked for %1$s</string>
-    <string name="worked_failed">Worked for %1$s · %2$d failed</string>
     <string name="waiting_approval">Waiting for your approval</string>
-    <string name="steps_progress">%1$d/%2$d steps</string>
-    <string name="failed">Failed</string>
-    <string name="stopped">Stopped</string>
     <string name="needs_approval">Needs approval</string>
-    <string name="show_all_diff">Show all %1$d lines</string>
     <string name="conversation">Conversation</string>
     <string name="loading_conversation">Loading conversation…</string>
-    <string name="couldnt_load_conversation">Couldn’t load the conversation</string>
     <string name="ask_claude">Ask Claude anything</string>
     <string name="ask_codex">Ask Codex anything</string>
     <string name="ask_agent">Ask Antigravity anything</string>
-    <string name="stop_interrupted">Interrupted by restart</string>
-    <string name="stop_max_tokens">Stopped: the reply hit its length limit</string>
-    <string name="stop_max_turn">Stopped: too many steps in one turn</string>
-    <string name="stop_refusal">The agent declined to continue</string>
-    <string name="stop_generic">Stopped</string>
     <string name="continue_turn">Continue</string>
-    <string name="continued">Continued</string>
-    <string name="lock_cli">Claude Code in a terminal on your computer is running a task in this conversation. It reopens here when that finishes.</string>
-    <string name="lock_desktop">The Claude desktop app is running a task in this conversation. It reopens here when that finishes.</string>
-    <string name="lock_agy">The Antigravity desktop app is running a task in this conversation. It reopens here when that finishes.</string>
-    <string name="lock_other">Another device is running a task in this conversation. It reopens here when that finishes.</string>
     <string name="browse_files">Browse files</string>
     <string name="copy_folder_path">Copy folder path</string>
     <string name="more_options">More options</string>
@@ -170,8 +140,6 @@
     <string name="removed">Removed</string>
     <string name="undo">Undo</string>
     <string name="more_count">+%1$d more</string>
-    <string name="more_agents">+%1$d more</string>
-    <string name="notice">Notice</string>
     <string name="queued_photo">Photo</string>
     <string name="queued_file">File</string>
     <string name="remove_queued">Remove queued message</string>
@@ -180,20 +148,8 @@
     <string name="delete">Delete</string>
     <!-- requests -->
     <string name="allow">Allow</string>
-    <string name="always_allow">Always allow</string>
     <string name="deny">Deny</string>
-    <string name="always_deny">Always deny</string>
-    <string name="view_diff">View diff</string>
-    <string name="request_of">%1$d of %2$d</string>
-    <string name="agent_asks">Agent asks</string>
-    <string name="skip">Skip</string>
-    <string name="submit">Submit</string>
-    <string name="answer_ellipsis">Answer…</string>
-    <string name="other_answer">Other answer…</string>
-    <string name="other_answer_optional">Other answer (optional)</string>
-    <string name="decline">Decline</string>
     <string name="done">Done</string>
-    <string name="open_link">Open link</string>
     <string name="subagent_unnamed">Agent</string>
     <!-- chips -->
     <string name="model">Model</string>
@@ -201,26 +157,8 @@
     <string name="mode">Mode</string>
     <string name="context_usage">Context: %1$s of %2$s tokens</string>
     <string name="context_usage_desc">Context %1$s of %2$s tokens</string>
-    <string name="mode_manual">Manual</string>
-    <string name="mode_default">Default</string>
-    <string name="mode_accept_edits">Accept edits</string>
-    <string name="mode_plan">Plan</string>
-    <string name="mode_auto">Auto</string>
-    <string name="mode_dont_ask">Don’t ask</string>
-    <string name="mode_bypass">Bypass permissions</string>
-    <string name="mode_read_only">Read-only</string>
-    <string name="mode_workspace_access">Workspace access</string>
-    <string name="mode_auto_review">Auto review</string>
-    <string name="mode_full_access">Full access</string>
-    <string name="mode_turbo">Turbo</string>
     <string name="mode_turbo_all">Turbo · approve all</string>
     <string name="provider_other">Other</string>
-    <string name="effort_low">Low</string>
-    <string name="effort_medium">Medium</string>
-    <string name="effort_high">High</string>
-    <string name="effort_extra">Extra</string>
-    <string name="effort_max">Max</string>
-    <string name="effort_default">Default</string>
     <string name="effort_blurb_default">Use the model’s own default.</string>
     <string name="effort_blurb_low">Fastest answers, light reasoning.</string>
     <string name="effort_blurb_medium">Balanced speed and depth.</string>
@@ -263,50 +201,18 @@
     <string name="keep_alive_detail">If something is still running when you leave the app, shows an ongoing notification and stays connected to the bridge until all of it is done, so approvals and results reach you.</string>
 
     <!-- file viewer -->
-    <string name="file_wrap">Wrap lines</string>
-    <string name="file_no_wrap">Don\'t wrap lines</string>
-    <string name="file_share">Share</string>
-    <string name="file_more">More</string>
-    <string name="file_save">Save to device</string>
-    <string name="file_open_with">Open with…</string>
-    <string name="file_copy_path">Copy path</string>
-    <string name="file_cant_open">Can\'t open file</string>
-    <string name="file_too_large">File too large</string>
-    <string name="file_too_large_note">Showing the first 512 KB · too large to download</string>
-    <string name="file_no_preview">No preview for this file type</string>
-    <string name="file_no_preview_detail">Open it in another app, share it or save a copy.</string>
-    <string name="file_no_app">No app can open this file</string>
-    <string name="file_saved">Saved</string>
-    <string name="file_save_failed">Couldn\'t save the file</string>
-    <string name="file_loading">Loading file…</string>
     <string name="file_close">Close</string>
-    <string name="pdf_page">Page %1$d of %2$d</string>
-    <string name="image_zoomable">Image. Pinch to zoom, double tap to zoom in</string>
-    <string name="attachment_desc">Attachment %1$s</string>
-    <string name="attachment_hint">Opens the file</string>
     <string name="image_too_large">Image is larger than 16 MB</string>
     <string name="image_unsupported">Unsupported image source</string>
     <string name="image_invalid">Invalid image data</string>
-    <string name="history_truncated_title">Earlier history not shown</string>
-    <string name="history_truncated_detail">Open the conversation on the computer to see all of it.</string>
-    <string name="notice_prompt_failed">Prompt failed</string>
-    <string name="notice_subagent_failed">Subagent failed</string>
     <string name="loading_earlier_messages">Loading earlier messages…</string>
     <string name="load_earlier_messages">Load earlier messages</string>
-    <string name="image_unavailable">This image is no longer available</string>
     <string name="embed_too_large">This embed is larger than 512 KB</string>
     <string name="embed_not_html">This embed isn\'t an HTML file</string>
     <string name="embed_unsupported">Unsupported embed source</string>
     <string name="embed_fullscreen">Full screen</string>
     <string name="embed_reload">Reload</string>
-    <string name="changes_title">Changes</string>
-    <string name="commit">Commit</string>
     <string name="commit_message">Commit the changes from your last turn: %1$s</string>
-    <string name="change_deleted">Deleted</string>
-    <string name="change_new">New file</string>
-    <string name="change_no_diff">No diff for this change</string>
-    <string name="show_whole_file">Show whole file</string>
-    <string name="show_changes_only">Show changes only</string>
     <!-- composer: attachments, shell, side questions -->
     <string name="add_menu">Add</string>
     <string name="photo_library">Photo library</string>
@@ -315,8 +221,6 @@
     <string name="run_shell_command">Run a shell command</string>
     <string name="leave_shell">Leave shell mode</string>
     <string name="leave_side_question">Leave side question</string>
-    <string name="remove_photo">Remove photo</string>
-    <string name="remove_file">Remove %1$s</string>
     <string name="files_too_large">Files over %1$s can\'t be attached: %2$s</string>
     <string name="files_unreadable">Couldn\'t read: %1$s</string>
     <string name="photo_unreadable">Couldn\'t read that photo</string>
@@ -328,17 +232,12 @@
     <string name="btw_command_desc">Side question · not added to the conversation</string>
     <string name="btw_command_hint">question</string>
     <string name="run">Run</string>
-    <string name="sq_header">Side question: %1$s</string>
     <string name="sq_answering">Answering from this conversation…</string>
-    <string name="sq_close">Close side question</string>
-    <string name="sq_show_all">Show all</string>
-    <string name="sq_sheet_title">Side question</string>
     <!-- quota -->
     <string name="quota_title">Quota</string>
     <string name="quota_refresh">Refresh quota</string>
     <string name="quota_rings_desc">%1$s quota, %2$d percent left</string>
     <string name="quota_chip">Quota</string>
-    <string name="select_text">Select text</string>
 
     <!-- Built-in Tailscale -->
     <string name="tailnet_section">Built-in Tailscale</string>
@@ -388,8 +287,6 @@
     <string name="summary_more">" +%1$d more"</string>
     <string name="summary_thought">Thought it through</string>
     <string name="conversation_untitled">Conversation %1$s</string>
-    <string name="image_numbered">Image %1$d</string>
-    <string name="tokens_per_second">%1$.0f tok/s</string>
     <!-- durations: the unit words and how they join -->
     <string name="duration_day">%1$dd</string>
     <string name="duration_hour">%1$dh</string>
@@ -530,14 +427,11 @@
     <string name="undo_toast_rewound">Rewound to this point</string>
     <string name="undo_toast_branched">Branched before message</string>
     <string name="fork_conversation">Fork conversation</string>
-    <string name="fork_from_here">Fork from here</string>
     <string name="forked_conversation">Forked conversation</string>
 
     <!-- iOS parity: common, toasts, live timeline -->
     <string name="copied_path">Copied path</string>
     <string name="thinking_plain">Thinking</string>
-    <string name="failed_count_suffix">%1$d failed</string>
-    <string name="plan_steps_progress">Plan · %1$d/%2$d steps</string>
     <string name="scan_not_leash_qr">That QR code is not a Leash pairing code</string>
 
     <!-- Feel & Ritual settings -->
@@ -548,26 +442,7 @@
     <string name="feel_ritual_footer">Tactile haptics and cold-boot avionics ignition. Respects Reduce Motion.</string>
 
     <!-- Live telemetry HUD & popover -->
-    <string name="telemetry_title">Telemetry</string>
-    <string name="telemetry_this_turn">This Turn</string>
-    <string name="telemetry_last_turn">Last Turn</string>
-    <string name="telemetry_this_session">This Session</string>
-    <string name="telemetry_live_speed">Live Speed</string>
-    <string name="telemetry_peak_speed">Peak Speed</string>
-    <string name="telemetry_speed">Speed</string>
-    <string name="telemetry_ttft">First Token</string>
-    <string name="telemetry_elapsed">Elapsed</string>
-    <string name="telemetry_duration">Duration</string>
-    <string name="telemetry_generation">Generation</string>
-    <string name="telemetry_generated">Generated</string>
-    <string name="telemetry_cache_hit">Cache Hit</string>
     <string name="telemetry_cache_pct">Cache %1$d%%</string>
-    <string name="telemetry_est_cost">Est. Cost</string>
-    <string name="telemetry_context">Context</string>
-    <string name="telemetry_turns">Turns</string>
-    <string name="telemetry_total_tokens">Total Tokens</string>
-    <string name="telemetry_running_tools">Running tools</string>
-    <string name="telemetry_streaming">Streaming</string>
 
     <!-- Usage dashboard -->
     <string name="usage_title">Usage</string>
@@ -620,7 +495,6 @@
     <string name="race_start_cta">Start Race</string>
     <string name="race_brains_pill">%1$d Brains</string>
     <string name="race_folder_not_mounted">Folder %1$s is not mounted inside %2$s.</string>
-    <string name="file_is_directory">This path is a folder</string>
     <string name="race_stop_all">Stop All</string>
     <string name="race_status_racing">Racing…</string>
     <string name="race_status_partial">%1$d of %2$d finished</string>
@@ -645,6 +519,5 @@
     <string name="thought_translation_unsupported">Not supported on this device</string>
     <string name="thought_translation_download_pack">Download English → %1$s pack</string>
     <string name="thought_translation_downloading_pack">Downloading offline translation pack…</string>
-    <string name="thought_translation_in_progress">Translating…</string>
     <string name="thought_translation_footer">Translates Gemini’s English reasoning on-device with Google ML Kit. Enabling downloads the offline language pack (English → target language) once, with no external translation service.</string>
 </resources>

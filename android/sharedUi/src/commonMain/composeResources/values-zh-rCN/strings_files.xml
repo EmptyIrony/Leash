@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="file_saved">已存储</string>
+    <string name="file_save_failed">无法存储文件</string>
+    <string name="file_no_app">没有可以打开这个文件的应用</string>
+    <string name="file_share">分享</string>
+    <string name="file_open_with">用其他应用打开…</string>
+    <string name="file_no_wrap">不自动换行</string>
+    <string name="file_wrap">自动换行</string>
+    <string name="file_more">更多</string>
+    <string name="file_save">存储到设备</string>
+    <string name="file_copy_path">拷贝路径</string>
+    <string name="file_too_large_note">仅显示前 512 KB · 文件过大，无法下载</string>
+    <string name="file_no_preview">无法预览这种文件</string>
+    <string name="file_no_preview_detail">请用其他应用打开、分享，或另存一份。</string>
+    <string name="image_zoomable">图片。双指缩放，双击放大</string>
+    <string name="file_cant_open">无法打开文件</string>
+    <string name="file_loading">正在加载文件…</string>
+    <string name="file_too_large">文件过大</string>
+    <string name="file_is_directory">此路径是一个文件夹</string>
+    <string name="pdf_page">第 %1$d / %2$d 页</string>
+</resources>

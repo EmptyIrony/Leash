@@ -1,7 +1,6 @@
 package dev.leash.personal.ui.chat
 
 import dev.leash.personal.core.protocol.NoticeKind
-import android.content.ClipData
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,18 +31,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
+import dev.leash.personal.ui.markdown.decodeImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.R
 import dev.leash.personal.core.FileLimits
 import dev.leash.personal.core.FileRef
 import dev.leash.personal.ui.files.FileKinds
@@ -54,8 +49,7 @@ import dev.leash.personal.core.NoticeItem
 import dev.leash.personal.core.PlanItem
 import dev.leash.personal.core.TurnChanges
 import dev.leash.personal.core.TurnStats
-import dev.leash.personal.text.durationText
-import dev.leash.personal.text.res
+import dev.leash.personal.core.platform.formatFixed
 import dev.leash.personal.ui.components.ObserveChat
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -79,6 +73,32 @@ import dev.leash.personal.ui.res.copied
 import dev.leash.personal.ui.res.copy
 import dev.leash.personal.ui.res.open
 import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.pluralStringResource
+import dev.leash.personal.ui.design.plainTextClipEntry
+import dev.leash.personal.ui.res.attachment_desc
+import dev.leash.personal.ui.res.attachment_hint
+import dev.leash.personal.ui.res.continued
+import dev.leash.personal.ui.res.copied_path
+import dev.leash.personal.ui.res.exit_code
+import dev.leash.personal.ui.res.files_changed
+import dev.leash.personal.ui.res.history_truncated_detail
+import dev.leash.personal.ui.res.history_truncated_title
+import dev.leash.personal.ui.res.no_output
+import dev.leash.personal.ui.res.notice
+import dev.leash.personal.ui.res.notice_prompt_failed
+import dev.leash.personal.ui.res.notice_subagent_failed
+import dev.leash.personal.ui.res.output
+import dev.leash.personal.ui.res.plan
+import dev.leash.personal.ui.res.shell_command_desc
+import dev.leash.personal.ui.res.show_all_lines
+import dev.leash.personal.ui.res.show_less
+import dev.leash.personal.ui.res.stats_cached
+import dev.leash.personal.ui.res.stats_duration
+import dev.leash.personal.ui.res.stats_first_token
+import dev.leash.personal.ui.res.stats_stop
+import dev.leash.personal.ui.res.stats_thinking
+import dev.leash.personal.ui.res.tokens_per_second
+import dev.leash.personal.ui.res.tokens_unit
 
 /** Something to draw: tag-only messages (a slash-command caveat, ...) render nothing. */
 fun hasUserContent(m: MessageItem): Boolean {
@@ -103,7 +123,7 @@ fun UserBubble(item: MessageItem, modifier: Modifier = Modifier, onUndo: (() -> 
             when (s) {
                 is UserSegment.Text -> MessageMenu(s.text, markdown = false, onUndo = onUndo) { UserBubbleView(s.text) }
                 is UserSegment.ShellInput -> {
-                    val desc = stringResource(R.string.shell_command_desc, s.command)
+                    val desc = stringResource(Res.string.shell_command_desc, s.command)
                     MessageMenu(s.command, markdown = false) {
                         ShellBubble(s.command, Modifier.semantics { contentDescription = desc })
                     }
@@ -127,7 +147,7 @@ private fun ContinuedDivider() {
         Box(Modifier.weight(1f).height(1.dp).background(c.hairline))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(LeashIcons.refresh, null, Modifier.size(12.dp), tint = c.textTertiary)
-            Text(stringResource(R.string.continued), style = Leash.type.caption, color = c.textTertiary)
+            Text(stringResource(Res.string.continued), style = Leash.type.caption, color = c.textTertiary)
         }
         Box(Modifier.weight(1f).height(1.dp).background(c.hairline))
     }
@@ -136,12 +156,12 @@ private fun ContinuedDivider() {
 /** A photo of a message: never upscaled; tap opens it in the viewer (zoom, share, save). */
 @Composable
 fun ImageTile(data: ByteArray, modifier: Modifier = Modifier, description: String, name: String = "image.png") {
-    val bmp = remember(data) { decodeImage(data) } ?: return
+    val bmp = remember(data) { decodeImageBitmap(data, TILE_DECODE_PX) } ?: return
     val open = LocalOpenImage.current
     val c = Leash.colors
     val label = stringResource(Res.string.open)
     Image(
-        bmp.asImageBitmap(), description,
+        bmp, description,
         modifier.clip(LeashShapes.card).border(1.dp, c.hairline, LeashShapes.card).pressable(scale = PressScale.Row, onClickLabel = label) { open(name, data) },
         contentScale = ContentScale.Fit,
     )
@@ -154,16 +174,16 @@ fun FileChip(ref: FileRef, modifier: Modifier = Modifier) {
     val c = Leash.colors
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    val desc = stringResource(R.string.attachment_desc, ref.name)
-    val hint = stringResource(R.string.attachment_hint)
-    val copiedPathLabel = stringResource(R.string.copied_path)
+    val desc = stringResource(Res.string.attachment_desc, ref.name)
+    val hint = stringResource(Res.string.attachment_hint)
+    val copiedPathLabel = stringResource(Res.string.copied_path)
     val haptics = dev.leash.personal.ui.design.rememberHaptics()
     Row(
         modifier.widthIn(max = 260.dp).heightIn(min = 48.dp).clip(LeashShapes.row).background(c.accent.copy(alpha = 0.16f))
             .pressable(scale = PressScale.Compact, onClickLabel = hint, onLongClick = {
                 haptics.touch(dev.leash.personal.core.Haptic.Light)
                 scope.launch {
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("path", ref.path)))
+                    clipboard.setClipEntry(plainTextClipEntry("path", ref.path))
                     dev.leash.personal.ui.design.ToastCenter.show(copiedPathLabel)
                 }
             }) { open(ref.path) }
@@ -199,21 +219,21 @@ fun ShellOutputView(stdout: String, stderr: String, exitCode: Int?) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(LeashIcons.terminal, null, Modifier.size(13.dp), tint = c.textTertiary)
-            Text(stringResource(R.string.output), style = Leash.type.caption2, color = c.textTertiary)
-            if (failed && exitCode != null) Text(stringResource(R.string.exit_code, exitCode), style = Leash.type.caption2.tabular(), color = c.danger)
+            Text(stringResource(Res.string.output), style = Leash.type.caption2, color = c.textTertiary)
+            if (failed && exitCode != null) Text(stringResource(Res.string.exit_code, exitCode), style = Leash.type.caption2.tabular(), color = c.danger)
             Box(Modifier.weight(1f))
             val copiedLabel = stringResource(Res.string.copied)
             Box(
                 Modifier.size(40.dp).pressable(onClickLabel = copyLabel) {
                     scope.launch {
-                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("output", listOf(out, err).filter { it.isNotEmpty() }.joinToString("\n"))))
+                        clipboard.setClipEntry(plainTextClipEntry("output", listOf(out, err).filter { it.isNotEmpty() }.joinToString("\n")))
                         dev.leash.personal.ui.design.ToastCenter.show(copiedLabel)
                     }
                 },
                 contentAlignment = Alignment.Center,
             ) { Icon(LeashIcons.copy, copyLabel, Modifier.size(15.dp), tint = c.textTertiary) }
         }
-        if (out.isEmpty() && err.isEmpty()) Text(stringResource(R.string.no_output), style = Leash.type.mono, color = c.textTertiary)
+        if (out.isEmpty() && err.isEmpty()) Text(stringResource(Res.string.no_output), style = Leash.type.mono, color = c.textTertiary)
         else {
             SelectionContainer {
                 Column(Modifier.horizontalScroll(rememberScrollState()).padding(end = 8.dp)) {
@@ -223,7 +243,7 @@ fun ShellOutputView(stdout: String, stderr: String, exitCode: Int?) {
                 }
             }
             if (lines > budget) Text(
-                if (expanded) stringResource(R.string.show_less) else stringResource(R.string.show_all_lines, lines),
+                if (expanded) stringResource(Res.string.show_less) else stringResource(Res.string.show_all_lines, lines),
                 Modifier.pressable(scale = PressScale.Text) { expanded = !expanded }.padding(vertical = 4.dp), style = Leash.type.caption.medium(), color = c.accent,
             )
         }
@@ -236,13 +256,13 @@ fun NoticeView(item: NoticeItem) {
     val color = when (item.severity) { "error" -> c.danger; "warning" -> c.attention; else -> c.textSecondary }
     val title = stringResource(
         when (item.kind) {
-            NoticeKind.HistoryTruncated -> R.string.history_truncated_title
-            NoticeKind.PromptFailed -> R.string.notice_prompt_failed
-            NoticeKind.SubagentFailed -> R.string.notice_subagent_failed
-            null -> R.string.notice
+            NoticeKind.HistoryTruncated -> Res.string.history_truncated_title
+            NoticeKind.PromptFailed -> Res.string.notice_prompt_failed
+            NoticeKind.SubagentFailed -> Res.string.notice_subagent_failed
+            null -> Res.string.notice
         },
     )
-    val detail = if (item.kind == NoticeKind.HistoryTruncated) stringResource(R.string.history_truncated_detail) else item.detail
+    val detail = if (item.kind == NoticeKind.HistoryTruncated) stringResource(Res.string.history_truncated_detail) else item.detail
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(if (item.severity == "error") LeashIcons.failed else if (item.severity == "warning") LeashIcons.warning else LeashIcons.info, null, Modifier.size(16.dp), tint = color)
@@ -266,7 +286,7 @@ fun CodeText(text: String, maxLines: Int = 200) {
             }
         }
         if (lines.size > maxLines && !expanded) Text(
-            stringResource(R.string.show_all_lines, lines.size), Modifier.pressable(scale = PressScale.Text) { expanded = true }.padding(vertical = 4.dp),
+            stringResource(Res.string.show_all_lines, lines.size), Modifier.pressable(scale = PressScale.Text) { expanded = true }.padding(vertical = 4.dp),
             style = Leash.type.caption.medium(), color = c.accent,
         )
     }
@@ -280,7 +300,7 @@ fun PlanCard(item: PlanItem) {
     val onOpen = LocalOpenFile.current
     RaisedCard {
         CardHeader(
-            stringResource(R.string.plan), LeashIcons.modePlan,
+            stringResource(Res.string.plan), LeashIcons.modePlan,
             count = if (item.entries.isNotEmpty()) item.entries.count { it.status == "completed" }.toString() + "/" + item.entries.size else null,
             open = open, onClick = { open = !open },
         )
@@ -326,7 +346,7 @@ fun AnswerView(item: MessageItem, live: Boolean = false, onFork: (() -> Unit)? =
 /** "Sonnet 5.5 · High · ↑12.4k ↓1.8k · 62 tok/s" under the final answer; tap for the details. */
 @Composable
 fun StatsLine(stats: TurnStats) {
-    val res = res()
+    val speed = stats.tokensPerSecond?.let { stringResource(Res.string.tokens_per_second, formatFixed(it, 0)) }
     var open by rememberSaveable(stats.id.toString()) { mutableStateOf(false) }
     val summary = buildList {
         stats.model?.let { add(it.replace("Gemini 4 ", "").replace("Claude ", "")) }
@@ -335,7 +355,7 @@ fun StatsLine(stats: TurnStats) {
         stats.inputTokens?.let { tok += "↑" + compactNumber(it) }
         stats.outputTokens?.let { tok += (if (tok.isEmpty()) "" else " ") + "↓" + compactNumber(it + (stats.thoughtTokens ?: 0)) }
         if (tok.isNotEmpty()) add(tok)
-        stats.tokensPerSecond?.let { add(res.getString(R.string.tokens_per_second, it)) }
+        speed?.let { add(it) }
     }.joinToString(" · ")
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         StatsLineView(summary, onClick = { open = !open })
@@ -347,11 +367,11 @@ fun StatsLine(stats: TurnStats) {
             exit = Motion.revealExit(reduced),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                stats.ttftMs?.let { StatRow(stringResource(R.string.stats_first_token), res.durationText(it / 1000.0)) }
-                stats.durationMs?.let { StatRow(stringResource(R.string.stats_duration), res.durationText(it / 1000.0)) }
-                stats.thoughtTokens?.let { StatRow(stringResource(R.string.stats_thinking), stringResource(R.string.tokens_unit, compactNumber(it))) }
-                stats.cachedTokens?.takeIf { it > 0 }?.let { StatRow(stringResource(R.string.stats_cached), stringResource(R.string.tokens_unit, compactNumber(it))) }
-                stats.stopReason?.let { StatRow(stringResource(R.string.stats_stop), it) }
+                stats.ttftMs?.let { StatRow(stringResource(Res.string.stats_first_token), durationText(it / 1000.0)) }
+                stats.durationMs?.let { StatRow(stringResource(Res.string.stats_duration), durationText(it / 1000.0)) }
+                stats.thoughtTokens?.let { StatRow(stringResource(Res.string.stats_thinking), stringResource(Res.string.tokens_unit, compactNumber(it))) }
+                stats.cachedTokens?.takeIf { it > 0 }?.let { StatRow(stringResource(Res.string.stats_cached), stringResource(Res.string.tokens_unit, compactNumber(it))) }
+                stats.stopReason?.let { StatRow(stringResource(Res.string.stats_stop), it) }
             }
         }
     }
@@ -374,7 +394,7 @@ fun ChangesRow(changes: TurnChanges) {
     val n = changes.files.size
     val open = LocalOpenChanges.current
     ChangesRowView(
-        pluralStringResource(R.plurals.files_changed, n, n),
+        pluralStringResource(Res.plurals.files_changed, n, n),
         changes.adds, changes.dels, onClick = { open(changes) },
     )
 }

@@ -15,7 +15,6 @@ import dev.leash.personal.core.LinkState
 import dev.leash.personal.core.LiveAction
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.QuotaFormat
-import dev.leash.personal.core.SubagentLine
 import dev.leash.personal.core.SummaryKind
 import dev.leash.personal.core.protocol.AgentFeature
 import dev.leash.personal.core.protocol.AgentInstall
@@ -288,15 +287,3 @@ fun Resources.liveText(a: LiveAction): String = when (a) {
 }
 
 fun Resources.toolTitle(title: String, asked: Boolean): String = if (asked) getString(R.string.asked_prefix, title) else title
-
-/** "Explore · Fable 5.2 · Running git status…" while a subagent runs, "Explore · 42 steps · 1m 3s" once done. */
-fun Resources.subagentLineText(l: SubagentLine): String {
-    val parts = mutableListOf<String>()
-    l.agentType?.let { parts += it }
-    l.model?.let { parts += it }
-    l.action?.let { parts += liveText(it) }
-    l.steps?.let { parts += getQuantityString(R.plurals.steps_count, it, it) }
-    l.durationSeconds?.let { parts += durationText(it) }
-    if (l.stopped) parts += getString(R.string.stopped)
-    return parts.joinToString(" · ")
-}

@@ -8,7 +8,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,63 +40,6 @@ import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.quota.QuotaSheet
 import dev.leash.personal.ui.quota.quotaRingTint
 import dev.leash.personal.ui.quota.quotaTint
-
-/** Each CLI's own names for its permission modes (the agents send English names). */
-@Composable
-fun modeName(id: String, agent: String, fallback: String): String {
-    val res = if (agent == "codex") when (id) {
-        "read-only" -> R.string.mode_read_only
-        "workspace-write" -> R.string.mode_workspace_access
-        "agent" -> R.string.mode_auto_review
-        "agent-full-access" -> R.string.mode_full_access
-        else -> null
-    } else if (agent == "claude") when (id) {
-        "default" -> R.string.mode_manual
-        "acceptEdits" -> R.string.mode_accept_edits
-        "plan" -> R.string.mode_plan
-        "auto" -> R.string.mode_auto
-        "dontAsk" -> R.string.mode_dont_ask
-        "bypassPermissions" -> R.string.mode_bypass
-        else -> null
-    } else when (id) {
-        "default" -> R.string.mode_default
-        "accept-edits" -> R.string.mode_accept_edits
-        "auto" -> R.string.mode_auto
-        "plan" -> R.string.mode_plan
-        "turbo" -> R.string.mode_turbo
-        else -> null
-    }
-    return res?.let { stringResource(it) } ?: fallback
-}
-
-@Composable
-fun effortName(id: String, fallback: String): String = when (id) {
-    "low" -> stringResource(R.string.effort_low)
-    "medium" -> stringResource(R.string.effort_medium)
-    "high" -> stringResource(R.string.effort_high)
-    "xhigh" -> stringResource(R.string.effort_extra)
-    "max" -> stringResource(R.string.effort_max)
-    "default" -> stringResource(R.string.effort_default)
-    else -> fallback
-}
-
-private fun modeIcon(v: String): ImageVector = when (v) {
-    "accept-edits", "acceptEdits" -> LeashIcons.modeEdits
-    "bypassPermissions", "dontAsk" -> LeashIcons.modeBypass
-    "auto" -> LeashIcons.modeAuto
-    "plan" -> LeashIcons.modePlan
-    "turbo" -> LeashIcons.turbo
-    else -> LeashIcons.modeAsk
-}
-
-private fun shortModel(n: String): String {
-    var s = n.replace("Gemini 4 ", "").replace("Claude ", "").replace("Gemini ", "").trim()
-    if (s.endsWith(")")) {
-        val open = s.lastIndexOf('(')
-        if (open > 0) s = s.substring(0, open).trim()
-    }
-    return s
-}
 
 /**
  * The selectors under the composer (mirrors iOS `IOSChatDock+ActionsAndChips`):

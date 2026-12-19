@@ -18,7 +18,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -59,13 +58,7 @@ import dev.leash.personal.ui.design.components.RemovedRow
 import dev.leash.personal.ui.design.components.SecondaryStopButton
 import dev.leash.personal.ui.design.components.SendButton
 import dev.leash.personal.ui.design.components.SendGlyph
-import dev.leash.personal.ui.design.components.TrayShell as DesignTrayShell
 import dev.leash.personal.ui.design.components.ComposerSlab as DesignComposerSlab
-
-/** A glass tray above the composer (the design system's TrayShell with the chat's padding parameter). */
-@Composable
-fun TrayShell(modifier: Modifier = Modifier, contentPadding: PaddingValues = PaddingValues(14.dp), content: @Composable () -> Unit) =
-    DesignTrayShell(modifier, contentPadding) { content() }
 
 /** What the composer's "+" offers; null entries are left out (matches iOS: Photos, Files, /btw, Second Opinion). */
 class ComposerAddActions(

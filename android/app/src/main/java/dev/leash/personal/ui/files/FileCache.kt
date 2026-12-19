@@ -32,6 +32,12 @@ object FileCache {
         return f
     }
 
+    /** The cache directory as the viewer's [FileStore]. */
+    fun store(context: Context): FileStore = object : FileStore {
+        override fun createTarget(name: String): File = createTarget(context, name)
+        override fun write(name: String, data: ByteArray): File = write(context, name, data)
+    }
+
     fun uri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
 
     /** Deletes what is older than a day. */

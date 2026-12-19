@@ -1,14 +1,10 @@
 package dev.leash.personal.ui.chat
 
-import android.content.ClipData
-import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -18,19 +14,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import dev.leash.personal.R
-import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
@@ -41,6 +32,11 @@ import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.copied
 import dev.leash.personal.ui.res.copy
 import org.jetbrains.compose.resources.stringResource
+import dev.leash.personal.ui.design.plainTextClipEntry
+import dev.leash.personal.ui.res.done
+import dev.leash.personal.ui.res.fork_from_here
+import dev.leash.personal.ui.res.select_text
+import dev.leash.personal.ui.res.undo_to_this_point
 
 /**
  * A long press on a message: Copy (the original text) and Select text (a sheet with the platform's own selection handles and
@@ -60,7 +56,7 @@ fun MessageMenu(
     var offset by remember { mutableStateOf(DpOffset.Zero) }
     var heightPx by remember { mutableStateOf(0) }
     val density = LocalDensity.current
-    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     Box(
@@ -68,7 +64,7 @@ fun MessageMenu(
             // the menu opens where the finger is (a menu anchored to the whole row would sit at its corner)
             detectTapGestures(onLongPress = { p ->
                 offset = with(density) { DpOffset(p.x.toDp(), p.y.toDp() - heightPx.toDp()) }
-                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 menu = true
             })
         },
@@ -81,18 +77,18 @@ fun MessageMenu(
                 {
                     menu = false
                     scope.launch {
-                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("message", text)))
+                        clipboard.setClipEntry(plainTextClipEntry("message", text))
                         dev.leash.personal.ui.design.ToastCenter.show(copiedLabel)
                     }
                 },
                 icon = LeashIcons.copy,
             )
-            LeashMenuItem(stringResource(R.string.select_text), { menu = false; selecting = true }, icon = LeashIcons.selectText)
+            LeashMenuItem(stringResource(Res.string.select_text), { menu = false; selecting = true }, icon = LeashIcons.selectText)
             if (onFork != null) {
-                LeashMenuItem(stringResource(R.string.fork_from_here), { menu = false; onFork() }, icon = LeashIcons.subagent)
+                LeashMenuItem(stringResource(Res.string.fork_from_here), { menu = false; onFork() }, icon = LeashIcons.subagent)
             }
             if (onUndo != null) {
-                LeashMenuItem(stringResource(R.string.undo_to_this_point), { menu = false; onUndo() }, icon = LeashIcons.undo)
+                LeashMenuItem(stringResource(Res.string.undo_to_this_point), { menu = false; onUndo() }, icon = LeashIcons.undo)
             }
         }
     }
@@ -103,32 +99,19 @@ fun MessageMenu(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SelectTextSheet(text: String, onDismiss: () -> Unit) {
-    val ink = Leash.colors.textPrimary
-    val size = Leash.type.body.fontSize.value
     LeashSheet(
-        onDismiss = onDismiss, title = stringResource(R.string.select_text), doneLabel = stringResource(R.string.done), onDone = onDismiss,
+        onDismiss = onDismiss, title = stringResource(Res.string.select_text), doneLabel = stringResource(Res.string.done), onDone = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),   // at half height, dragging a selection handle would fight the sheet
     ) {
         Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
-            AndroidView(
-                factory = { ctx ->
-                    android.widget.ScrollView(ctx).apply {
-                        addView(android.widget.TextView(ctx).apply {
-                            setTextIsSelectable(true)
-                            textSize = size
-                            setLineSpacing(0f, 1.15f)
-                            val pad = (16 * ctx.resources.displayMetrics.density).toInt()
-                            setPadding(pad, pad / 2, pad, pad * 2)
-                        })
-                    }
-                },
-                update = { sv ->
-                    val tv = sv.getChildAt(0) as android.widget.TextView
-                    if (tv.text.toString() != text) tv.text = text
-                    tv.setTextColor(ink.toArgb())
-                },
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            )
+            SelectableText(text, Modifier.fillMaxWidth().padding(bottom = 8.dp))
         }
     }
 }
+
+/**
+ * [text] in the body style, selectable as a whole with the platform's own selection: a TextView on Android (handles, loupe,
+ * toolbar across the whole text), Compose selection on the desktop.
+ */
+@Composable
+internal expect fun SelectableText(text: String, modifier: Modifier)

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="summary_agents">
+        <item quantity="one">ran %1$d agent</item>
+        <item quantity="other">ran %1$d agents</item>
+    </plurals>
+    <plurals name="summary_explored">
+        <item quantity="one">explored %1$d file</item>
+        <item quantity="other">explored %1$d files</item>
+    </plurals>
+    <plurals name="summary_ran">
+        <item quantity="one">ran %1$d command</item>
+        <item quantity="other">ran %1$d commands</item>
+    </plurals>
+    <plurals name="summary_edited">
+        <item quantity="one">edited %1$d file</item>
+        <item quantity="other">edited %1$d files</item>
+    </plurals>
+    <plurals name="summary_browsed">
+        <item quantity="one">browsed %1$d page</item>
+        <item quantity="other">browsed %1$d pages</item>
+    </plurals>
+    <plurals name="summary_tools">
+        <item quantity="one">used %1$d tool</item>
+        <item quantity="other">used %1$d tools</item>
+    </plurals>
+    <plurals name="steps_count">
+        <item quantity="one">%1$d step</item>
+        <item quantity="other">%1$d steps</item>
+    </plurals>
+    <plurals name="files_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="show_earlier_steps">
+        <item quantity="one">Show %1$d earlier step</item>
+        <item quantity="other">Show %1$d earlier steps</item>
+    </plurals>
+    <plurals name="read_files">
+        <item quantity="one">Read %1$d file</item>
+        <item quantity="other">Read %1$d files</item>
+    </plurals>
+    <plurals name="unchanged_lines">
+        <item quantity="one">%1$d unchanged line</item>
+        <item quantity="other">%1$d unchanged lines</item>
+    </plurals>
+    <plurals name="files_changed">
+        <item quantity="one">%1$d file changed</item>
+        <item quantity="other">%1$d files changed</item>
+    </plurals>
+    <plurals name="questions_count">
+        <item quantity="one">%1$d question</item>
+        <item quantity="other">%1$d questions</item>
+    </plurals>
+    <plurals name="agents_running">
+        <item quantity="one">%1$d agent still running</item>
+        <item quantity="other">%1$d agents still running</item>
+    </plurals>
+</resources>

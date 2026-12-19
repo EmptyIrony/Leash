@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="file_saved">Saved</string>
+    <string name="file_save_failed">Couldn't save the file</string>
+    <string name="file_no_app">No app can open this file</string>
+    <string name="file_share">Share</string>
+    <string name="file_open_with">Open with…</string>
+    <string name="file_no_wrap">Don't wrap lines</string>
+    <string name="file_wrap">Wrap lines</string>
+    <string name="file_more">More</string>
+    <string name="file_save">Save to device</string>
+    <string name="file_copy_path">Copy path</string>
+    <string name="file_too_large_note">Showing the first 512 KB · too large to download</string>
+    <string name="file_no_preview">No preview for this file type</string>
+    <string name="file_no_preview_detail">Open it in another app, share it or save a copy.</string>
+    <string name="image_zoomable">Image. Pinch to zoom, double tap to zoom in</string>
+    <string name="file_cant_open">Can't open file</string>
+    <string name="file_loading">Loading file…</string>
+    <string name="file_too_large">File too large</string>
+    <string name="file_is_directory">This path is a folder</string>
+    <string name="pdf_page">Page %1$d of %2$d</string>
+</resources>

@@ -5,9 +5,8 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
@@ -19,74 +18,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.R
-import dev.leash.personal.ui.design.LeashShapes
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.pdf_page
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
 
-/** A bitmap that pinches to 6x, pans inside its bounds and toggles 2.5x on a double tap. */
-@Composable
-fun ZoomableImage(bitmap: Bitmap, description: String, modifier: Modifier = Modifier) {
-    var scale by remember(bitmap) { mutableFloatStateOf(1f) }
-    var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
-    var box by remember { mutableStateOf(IntSize.Zero) }
-    fun clamp(o: Offset, s: Float): Offset {
-        val mx = box.width * (s - 1f) / 2f
-        val my = box.height * (s - 1f) / 2f
-        return Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
-    }
-    val hint = stringResource(R.string.image_zoomable)
-    androidx.compose.foundation.layout.Box(
-        modifier.fillMaxSize().clipToBounds().onSizeChanged { box = it }
-            .pointerInput(bitmap) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val s = (scale * zoom).coerceIn(1f, 6f)
-                    scale = s
-                    offset = if (s <= 1f) Offset.Zero else clamp(offset + pan, s)
-                }
-            }
-            .pointerInput(bitmap) {
-                detectTapGestures(onDoubleTap = {
-                    if (scale > 1.01f) { scale = 1f; offset = Offset.Zero } else scale = 2.5f
-                })
-            }
-            .semantics { contentDescription = description + ". " + hint },
-    ) {
-        Image(
-            bitmap.asImageBitmap(), null,
-            Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
-            contentScale = ContentScale.Fit,
-        )
-    }
-}
+internal actual val pdfPagesSupported: Boolean get() = true
 
-/** A PDF as a column of pages, each rendered when it scrolls into view (PdfRenderer allows one open page at a time). */
+/** Each page is rendered when it scrolls into view (PdfRenderer allows one open page at a time). */
 @Composable
-fun PdfPages(file: File, top: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+actual fun PdfPages(file: File, top: Dp, modifier: Modifier) {
     val renderer = remember(file) { runCatching { PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)) }.getOrNull() }
     DisposableEffect(renderer) { onDispose { runCatching { renderer?.close() } } }
     val lock = remember(file) { Mutex() }
@@ -100,7 +55,7 @@ fun PdfPages(file: File, top: androidx.compose.ui.unit.Dp, modifier: Modifier = 
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items((0 until total).toList(), key = { it }) { i ->
-                val pageDesc = stringResource(R.string.pdf_page, i + 1, total)
+                val pageDesc = stringResource(Res.string.pdf_page, i + 1, total)
                 val page by produceState<Bitmap?>(null, renderer, i, widthPx) {
                     value = withContext(Dispatchers.IO) {
                         lock.withLock {
@@ -120,8 +75,11 @@ fun PdfPages(file: File, top: androidx.compose.ui.unit.Dp, modifier: Modifier = 
                 val b = page
                 val shape = RoundedCornerShape(4.dp)
                 if (b != null) Image(b.asImageBitmap(), pageDesc, Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height).clip(shape), contentScale = ContentScale.FillWidth)
-                else androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().aspectRatio(0.72f).clip(shape).background(Color.White.copy(alpha = 0.08f)))
+                else Box(Modifier.fillMaxWidth().aspectRatio(0.72f).clip(shape).background(Color.White.copy(alpha = 0.08f)))
             }
         }
     }
 }
+
+internal actual fun decodeImageFileBitmap(file: File, maxPx: Int): androidx.compose.ui.graphics.ImageBitmap? =
+    dev.leash.personal.ui.chat.decodeImageFile(file, maxPx)?.asImageBitmap()

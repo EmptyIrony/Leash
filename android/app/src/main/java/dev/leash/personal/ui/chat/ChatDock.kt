@@ -30,6 +30,8 @@ import dev.leash.personal.core.SideQuestion
 import dev.leash.personal.core.SubagentItem
 import dev.leash.personal.core.liveTelemetrySnapshot
 import dev.leash.personal.core.voice.AndroidVoiceInput
+import dev.leash.personal.text.problemText
+import dev.leash.personal.text.res
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LivingHorizonBar
 import dev.leash.personal.ui.design.LocalReduceMotion
@@ -96,6 +98,7 @@ internal fun ChatDock(
 ) {
     val reduced = LocalReduceMotion.current
     val context = LocalContext.current
+    val res = res()
     val voiceSnap by AndroidVoiceInput.shared.state.collectAsStateWithLifecycle()
     val voiceOwner = "chat.$sessionId"
     val voiceActive = voiceSnap.isRecording(voiceOwner)
@@ -136,6 +139,7 @@ internal fun ChatDock(
                     sideQuestions.firstOrNull()?.let { sq ->
                         SideQuestionTray(
                             sq, 1, sideQuestions.size, collapsed = trayVisible,
+                            problemText = { res.problemText(it) },
                             close = { model.closeSideQuestion(store, sq.id); buzz(Haptic.Selection) },
                         )
                     }

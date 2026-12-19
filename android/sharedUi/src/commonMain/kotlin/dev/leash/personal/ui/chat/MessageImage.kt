@@ -17,22 +17,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
+import dev.leash.personal.ui.components.LocalErrorText
+import dev.leash.personal.ui.markdown.decodeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.R
 import dev.leash.personal.core.BridgeError
 import dev.leash.personal.core.ChatImage
 import dev.leash.personal.core.Clock
 import dev.leash.personal.core.Issue
-import dev.leash.personal.text.errorText
-import dev.leash.personal.text.res
 import dev.leash.personal.ui.components.LocalAppModel
 import dev.leash.personal.ui.components.LocalContentGrew
 import dev.leash.personal.ui.components.LocalTranscript
@@ -55,6 +52,8 @@ import dev.leash.personal.ui.res.image_failed_format
 import dev.leash.personal.ui.res.image_loading
 import dev.leash.personal.ui.res.open
 import org.jetbrains.compose.resources.stringResource
+import dev.leash.personal.ui.res.image_numbered
+import dev.leash.personal.ui.res.image_unavailable
 
 /** A row that is only flung past asks the bridge for nothing. */
 private const val SETTLE_MS = 100L
@@ -85,7 +84,7 @@ private val noAttaches = MutableStateFlow(0)
  */
 @Composable
 fun MessageImage(image: ChatImage, number: Int, maxWidth: Dp, maxHeight: Dp = Dp.Unspecified) {
-    val description = stringResource(R.string.image_numbered, number)
+    val description = stringResource(Res.string.image_numbered, number)
     val bounds = Modifier.widthIn(max = maxWidth).heightIn(max = maxHeight)
     when (image) {
         is ChatImage.Local -> ImageTile(image.data, bounds, description, "image-$number.png")
@@ -111,9 +110,9 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
     val imgW = image.width
     val imgH = image.height
     val pixels = if (imgW != null && imgH != null) decodedSize(imgW, imgH) else null
-    val res = res()
+    val errorText = LocalErrorText.current
     val unreadable = stringResource(Res.string.image_failed_format)
-    val unavailable = stringResource(R.string.image_unavailable)
+    val unavailable = stringResource(Res.string.image_unavailable)
 
     LaunchedEffect(image.ref, attempt) {
         if (shown != null || failure != null) return@LaunchedEffect
@@ -124,14 +123,14 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
             val m = model ?: throw BridgeError.notConnected()
             val entry = InlineImages.get(key) ?: run {
                 val data = m.images.load(image.ref, transcript.sessionId ?: throw BridgeError.notConnected(), transcript.agent)
-                val bitmap = withContext(Dispatchers.Default) { decodeImage(data) } ?: throw BridgeError(-3, unreadable, issue = Issue.UnsupportedImage)
-                InlineImages.Entry(bitmap.asImageBitmap(), data, name, Clock.now()).also { InlineImages.put(key, it) }
+                val bitmap = withContext(Dispatchers.Default) { decodeImageBitmap(data, TILE_DECODE_PX) } ?: throw BridgeError(-3, unreadable, issue = Issue.UnsupportedImage)
+                InlineImages.Entry(bitmap, data, name, Clock.now()).also { InlineImages.put(key, it) }
             }
             shown = entry
             if (pixels == null) grew()
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            val reason = if (e is BridgeError && e.code == IMAGE_NOT_AVAILABLE) unavailable else res.errorText(e)
+            val reason = if (e is BridgeError && e.code == IMAGE_NOT_AVAILABLE) unavailable else errorText(e)
             val f = ImageFailure(reason, started, Clock.now())
             if (!isLinkFailure(e)) ImageFailures.put(image.ref, f)
             failure = f

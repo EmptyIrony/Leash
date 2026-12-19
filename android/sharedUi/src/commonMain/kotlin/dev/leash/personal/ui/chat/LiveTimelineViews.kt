@@ -1,6 +1,5 @@
 package dev.leash.personal.ui.chat
 
-import android.content.ClipData
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -33,12 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.leash.personal.R
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.LiveChecklist
 import dev.leash.personal.core.MessageItem
@@ -69,6 +65,10 @@ import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.copied
 import dev.leash.personal.ui.res.copy
 import org.jetbrains.compose.resources.stringResource
+import dev.leash.personal.ui.design.plainTextClipEntry
+import dev.leash.personal.ui.res.plan_steps_progress
+import dev.leash.personal.ui.res.thought_translation_downloading_pack
+import dev.leash.personal.ui.res.thought_translation_in_progress
 
 /**
  * Top-level inline thought row rendered during live turns (mirrors iOS `ThoughtRow.swift`):
@@ -155,7 +155,7 @@ fun ThoughtRow(
                     ) {
                         Spinner(size = 11.dp)
                         Text(
-                            stringResource(if (trState.isDownloading) R.string.thought_translation_downloading_pack else R.string.thought_translation_in_progress),
+                            stringResource(if (trState.isDownloading) Res.string.thought_translation_downloading_pack else Res.string.thought_translation_in_progress),
                             style = Leash.type.caption,
                             color = c.textTertiary,
                         )
@@ -174,7 +174,7 @@ fun ThoughtRow(
                 {
                     menu = false
                     scope.launch {
-                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("thought", displayed)))
+                        clipboard.setClipEntry(plainTextClipEntry("thought", displayed))
                         ToastCenter.show(copiedLabel)
                     }
                 },
@@ -222,7 +222,7 @@ fun LiveChecklistRow(checklist: LiveChecklist, store: ChatStore, modifier: Modif
                 tint = if (done == total && total > 0) c.success else c.accent,
             )
             Text(
-                text = stringResource(R.string.plan_steps_progress, done, total),
+                text = stringResource(Res.string.plan_steps_progress, done, total),
                 style = Leash.type.footnote.medium().tabular(),
                 color = if (checklist.isLatest) c.textPrimary else c.textSecondary,
                 modifier = Modifier.weight(1f),

@@ -29,21 +29,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.R
-import dev.leash.personal.text.res
-import dev.leash.personal.text.toolTitle
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.PendingRequest
 import dev.leash.personal.core.SubagentItem
 import dev.leash.personal.core.ToolItem
 import dev.leash.personal.core.bool
 import dev.leash.personal.core.double
-import dev.leash.personal.core.get
 import dev.leash.personal.core.string
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -67,6 +61,29 @@ import dev.leash.personal.ui.markdown.InlineText
 import dev.leash.personal.ui.markdown.rememberInline
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.pluralStringResource
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.agent_asks
+import dev.leash.personal.ui.res.agents_running
+import dev.leash.personal.ui.res.allow
+import dev.leash.personal.ui.res.always_allow
+import dev.leash.personal.ui.res.always_deny
+import dev.leash.personal.ui.res.answer_ellipsis
+import dev.leash.personal.ui.res.decline
+import dev.leash.personal.ui.res.deny
+import dev.leash.personal.ui.res.done
+import dev.leash.personal.ui.res.more_agents
+import dev.leash.personal.ui.res.open_link
+import dev.leash.personal.ui.res.other_answer
+import dev.leash.personal.ui.res.other_answer_optional
+import dev.leash.personal.ui.res.questions_count
+import dev.leash.personal.ui.res.request_of
+import dev.leash.personal.ui.res.skip
+import dev.leash.personal.ui.res.subagent_unnamed
+import dev.leash.personal.ui.res.submit
+import dev.leash.personal.ui.res.view_diff
+import dev.leash.personal.core.get
 
 /** The oldest permission request, else the oldest question, with its "1 of 3" counter. */
 @Composable
@@ -116,20 +133,20 @@ private fun SubagentAttribution(label: String, open: (() -> Unit)?) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(LeashIcons.subagent, null, Modifier.size(14.dp), tint = c.textSecondary)
-        Text(label.ifEmpty { stringResource(R.string.subagent_unnamed) }, style = Leash.type.caption.medium(), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+        Text(label.ifEmpty { stringResource(Res.string.subagent_unnamed) }, style = Leash.type.caption.medium(), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         if (open != null) Icon(LeashIcons.chevronRight, null, Modifier.size(12.dp), tint = c.textTertiary)
     }
 }
 
 @Composable
-private fun counter(index: Int, total: Int): String? = if (total > 1) stringResource(R.string.request_of, index, total) else null
+private fun counter(index: Int, total: Int): String? = if (total > 1) stringResource(Res.string.request_of, index, total) else null
 
 @Composable
 private fun permissionName(o: PermOption): String = when (o.kind) {
-    "allow_once" -> stringResource(R.string.allow)
-    "allow_always" -> stringResource(R.string.always_allow)
-    "reject_once" -> stringResource(R.string.deny)
-    "reject_always" -> stringResource(R.string.always_deny)
+    "allow_once" -> stringResource(Res.string.allow)
+    "allow_always" -> stringResource(Res.string.always_allow)
+    "reject_once" -> stringResource(Res.string.deny)
+    "reject_always" -> stringResource(Res.string.always_deny)
     else -> o.name
 }
 
@@ -144,7 +161,7 @@ private fun ApprovalBody(model: AppModel, request: PendingRequest, index: Int, t
     var showDiff by remember(request.key) { mutableStateOf(false) }
     val diff = tool.firstDiff
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        TrayHeader(res().toolTitle(tool.title, tool.asked), LeashIcons.needsYou, c.attention, counter = counter(index, total))
+        TrayHeader(toolTitle(tool.title, tool.asked), LeashIcons.needsYou, c.attention, counter = counter(index, total))
         val cmd = tool.commandPreview
         if (cmd != null && (cmd != tool.title || tool.kind == "execute")) CommandPreview(cmd)
         if (diff != null) Row(
@@ -155,7 +172,7 @@ private fun ApprovalBody(model: AppModel, request: PendingRequest, index: Int, t
             Text(diff.path.substringAfterLast('/'), style = Leash.type.mono, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Text("+" + tool.diffAdds, style = Leash.type.monoSmall.tabular(), color = c.success)
             Text("−" + tool.diffDels, style = Leash.type.monoSmall.tabular(), color = c.danger)
-            Text("· " + stringResource(R.string.view_diff), style = Leash.type.footnote.medium(), color = c.accent)
+            Text("· " + stringResource(Res.string.view_diff), style = Leash.type.footnote.medium(), color = c.accent)
         }
         // side by side when they fit (at most two across); at large text sizes or with more they stack, the primary action first
         PermissionButtonsRow(buttons, stacked = LocalDensity.current.fontScale > 1.15f || buttons.all.size > 2) { o -> model.answerPermission(request, o.id, o.kind) }
@@ -196,7 +213,7 @@ private fun QuestionBody(model: AppModel, request: PendingRequest, index: Int, t
     val skip = { showSheet = false; model.answerElicitation(request, "decline") }
     val submit = { showSheet = false; model.answerElicitation(request, "accept", answers.content(spec)) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TrayHeader(stringResource(R.string.agent_asks), LeashIcons.question, c.accent, counter = counter(index, total))
+        TrayHeader(stringResource(Res.string.agent_asks), LeashIcons.question, c.accent, counter = counter(index, total))
         Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             spec.message?.let { InlineText(rememberInline(it, open), Leash.type.callout, c.textPrimary) }
             val url = spec.url
@@ -206,27 +223,27 @@ private fun QuestionBody(model: AppModel, request: PendingRequest, index: Int, t
                     Modifier.pressable(scale = PressScale.Text) { uri.openUri(url) }.heightIn(min = 40.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(LeashIcons.openExternal, stringResource(R.string.open_link), Modifier.size(16.dp), tint = c.accent)
+                    Icon(LeashIcons.openExternal, stringResource(Res.string.open_link), Modifier.size(16.dp), tint = c.accent)
                     Text(url, style = Leash.type.footnote, color = c.accent, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 }
             } else if (spec.fitsTray && q != null) {
                 val kind = q.kind
                 if (kind is FieldKind.Single) OptionList(q, kind.choices, answers) { answers = it }
                 if (kind is FieldKind.Multi) OptionList(q, kind.choices, answers) { answers = it }
-                if (spec.custom(q) != null) LeashButton(stringResource(R.string.other_answer), { showSheet = true }, style = ButtonStyle.Plain, size = ButtonSize.Small)
+                if (spec.custom(q) != null) LeashButton(stringResource(Res.string.other_answer), { showSheet = true }, style = ButtonStyle.Plain, size = ButtonSize.Small)
             } else {
                 val n = spec.questions.size
-                Text(pluralStringResource(R.plurals.questions_count, n, n), style = Leash.type.subheadline, color = c.textSecondary)
+                Text(pluralStringResource(Res.plurals.questions_count, n, n), style = Leash.type.subheadline, color = c.textSecondary)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (spec.url != null) {
-                LeashButton(stringResource(R.string.decline), { model.answerElicitation(request, "decline") }, Modifier.weight(1f).heightIn(min = 48.dp), style = ButtonStyle.Tinted)
-                LeashButton(stringResource(R.string.done), { model.answerElicitation(request, "accept") }, Modifier.weight(1f))
+                LeashButton(stringResource(Res.string.decline), { model.answerElicitation(request, "decline") }, Modifier.weight(1f).heightIn(min = 48.dp), style = ButtonStyle.Tinted)
+                LeashButton(stringResource(Res.string.done), { model.answerElicitation(request, "accept") }, Modifier.weight(1f))
             } else {
-                LeashButton(stringResource(R.string.skip), skip, Modifier.weight(1f).heightIn(min = 48.dp), style = ButtonStyle.Tinted)
-                if (spec.fitsTray) LeashButton(stringResource(R.string.submit), submit, Modifier.weight(1f), enabled = answers.hasAnswer)
-                else LeashButton(stringResource(R.string.answer_ellipsis), { showSheet = true }, Modifier.weight(1f))
+                LeashButton(stringResource(Res.string.skip), skip, Modifier.weight(1f).heightIn(min = 48.dp), style = ButtonStyle.Tinted)
+                if (spec.fitsTray) LeashButton(stringResource(Res.string.submit), submit, Modifier.weight(1f), enabled = answers.hasAnswer)
+                else LeashButton(stringResource(Res.string.answer_ellipsis), { showSheet = true }, Modifier.weight(1f))
             }
         }
     }
@@ -248,7 +265,7 @@ private fun OptionList(q: ElicitField, choices: List<Choice>, answers: Elicitati
 private fun QuestionSheet(spec: ElicitationSpec, answers: ElicitationAnswers, onChange: (ElicitationAnswers) -> Unit, submit: () -> Unit, skip: () -> Unit, dismiss: () -> Unit) {
     val c = Leash.colors
     val open = LocalOpenFile.current
-    LeashSheet(onDismiss = dismiss, title = stringResource(R.string.agent_asks), sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    LeashSheet(onDismiss = dismiss, title = stringResource(Res.string.agent_asks), sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             // the answers scroll; Skip and Submit stay in reach
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -276,14 +293,14 @@ private fun QuestionSheet(spec: ElicitationSpec, answers: ElicitationAnswers, on
                             FieldKind.Text -> TextArea(answers.text(q), { onChange(answers.with(q.name, JsonPrimitive(it))) }, q.detail ?: q.title)
                         }
                         spec.custom(q)?.let { cf ->
-                            TextArea(answers.text(cf), { onChange(answers.with(cf.name, JsonPrimitive(it))) }, stringResource(R.string.other_answer_optional))
+                            TextArea(answers.text(cf), { onChange(answers.with(cf.name, JsonPrimitive(it))) }, stringResource(Res.string.other_answer_optional))
                         }
                     }
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LeashButton(stringResource(R.string.skip), skip, Modifier.weight(1f).heightIn(min = 48.dp), style = ButtonStyle.Tinted)
-                LeashButton(stringResource(R.string.submit), submit, Modifier.weight(1f))
+                LeashButton(stringResource(Res.string.skip), skip, Modifier.weight(1f).heightIn(min = 48.dp), style = ButtonStyle.Tinted)
+                LeashButton(stringResource(Res.string.submit), submit, Modifier.weight(1f))
             }
         }
     }
@@ -300,11 +317,11 @@ fun SubagentsTray(agents: List<SubagentItem>, collapsed: Boolean, onOpen: (Strin
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.heightIn(min = 32.dp).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.width(16.dp), contentAlignment = Alignment.Center) { Spinner(size = 11.dp) }
-                Text(pluralStringResource(R.plurals.agents_running, agents.size, agents.size), style = Leash.type.subheadline.semibold(), color = c.textPrimary)
+                Text(pluralStringResource(Res.plurals.agents_running, agents.size, agents.size), style = Leash.type.subheadline.semibold(), color = c.textPrimary)
             }
             if (!collapsed) {
                 agents.take(shown).forEach { SubagentStepRow(it, onOpen) }
-                if (agents.size > shown) Text(stringResource(R.string.more_agents, agents.size - shown), Modifier.padding(start = 30.dp, top = 4.dp, bottom = 4.dp), style = Leash.type.footnote, color = c.textSecondary)
+                if (agents.size > shown) Text(stringResource(Res.string.more_agents, agents.size - shown), Modifier.padding(start = 30.dp, top = 4.dp, bottom = 4.dp), style = Leash.type.footnote, color = c.textSecondary)
             }
         }
     }

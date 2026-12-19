@@ -11,9 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.R
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.ui.design.Leash
@@ -23,20 +21,33 @@ import dev.leash.personal.ui.design.components.ButtonSize
 import dev.leash.personal.ui.design.components.ButtonStyle
 import dev.leash.personal.ui.design.components.LeashButton
 import dev.leash.personal.ui.design.components.RaisedCard
+import org.jetbrains.compose.resources.stringResource
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.couldnt_load_conversation
+import dev.leash.personal.ui.res.lock_agy
+import dev.leash.personal.ui.res.lock_cli
+import dev.leash.personal.ui.res.lock_desktop
+import dev.leash.personal.ui.res.lock_other
+import dev.leash.personal.ui.res.stop_generic
+import dev.leash.personal.ui.res.stop_interrupted
+import dev.leash.personal.ui.res.stop_max_tokens
+import dev.leash.personal.ui.res.stop_max_turn
+import dev.leash.personal.ui.res.stop_refusal
+import dev.leash.personal.ui.res.try_again
 
 /** Couldn't load the transcript: a raised card with the reason and Try again. */
 @Composable
-internal fun LoadError(message: String, enabled: Boolean, onRetry: () -> Unit) {
+fun LoadError(message: String, enabled: Boolean, onRetry: () -> Unit) {
     val c = Leash.colors
     RaisedCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(LeashIcons.failed, null, Modifier.size(18.dp), tint = c.danger)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(R.string.couldnt_load_conversation), style = Leash.type.subheadline.semibold(), color = c.textPrimary)
+                Text(stringResource(Res.string.couldnt_load_conversation), style = Leash.type.subheadline.semibold(), color = c.textPrimary)
                 Text(message, style = Leash.type.footnote, color = c.textSecondary)
             }
         }
-        LeashButton(stringResource(R.string.try_again), onRetry, style = ButtonStyle.Tinted, size = ButtonSize.Small, enabled = enabled)
+        LeashButton(stringResource(Res.string.try_again), onRetry, style = ButtonStyle.Tinted, size = ButtonSize.Small, enabled = enabled)
     }
 }
 
@@ -70,25 +81,25 @@ fun DisplayRow(
 }
 
 @Composable
-internal fun stopText(reason: String) = stringResource(
+fun stopText(reason: String) = stringResource(
     when (reason) {
-        "agent_exited" -> R.string.stop_interrupted
-        "max_tokens" -> R.string.stop_max_tokens
-        "max_turn_requests" -> R.string.stop_max_turn
-        "refusal" -> R.string.stop_refusal
-        else -> R.string.stop_generic
+        "agent_exited" -> Res.string.stop_interrupted
+        "max_tokens" -> Res.string.stop_max_tokens
+        "max_turn_requests" -> Res.string.stop_max_turn
+        "refusal" -> Res.string.stop_refusal
+        else -> Res.string.stop_generic
     },
 )
 
-internal fun canContinueStop(reason: String) =
+fun canContinueStop(reason: String) =
     reason == "agent_exited" || reason == "max_tokens" || reason == "max_turn_requests" || reason == "error"
 
 @Composable
-internal fun lockText(by: String) = stringResource(
+fun lockText(by: String) = stringResource(
     when (by) {
-        "cli" -> R.string.lock_cli
-        "claude-desktop" -> R.string.lock_desktop
-        "antigravity" -> R.string.lock_agy
-        else -> R.string.lock_other
+        "cli" -> Res.string.lock_cli
+        "claude-desktop" -> Res.string.lock_desktop
+        "antigravity" -> Res.string.lock_agy
+        else -> Res.string.lock_other
     },
 )
