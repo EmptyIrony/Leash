@@ -49,6 +49,25 @@ Package names do not change when a file moves between modules (e.g. `dev.leash.p
 - **Commits.** Small commits per coherent step, subject prefixed `android:` / `desktop:`, English, ending with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Stage explicit paths, never `git add -A`. Never push.
 
+## Working as an agent
+
+- **Start by fast-forwarding.** Isolation worktrees branch from `origin/main`, which lags the local `main` (main is never
+  pushed). First command: `git merge --ff-only main`, then check `git log --oneline -3` contains the latest main commit.
+- **Stay inside your file list.** Each agent prompt names the paths it owns; touching others means a merge conflict with a
+  parallel agent. If you must, say so in your report instead.
+- **Shared infrastructure.** Never change the worker's settings, the emulator's network/device state, or the bridge and its
+  config. If something needs that, stop and report it as a question for the owner.
+- **Merge gate.** Your branch is merged to main only if `testDebugUnitTest`, `:app:assembleDebug` and `:desktop:classes`
+  pass on the worker (the Android app is the owner's daily app). Report the job ids and results.
+
+## Strings in composeResources
+
+Compose resources are not Android resources: `stringResource(Res.string.x, args)` only replaces `%N$s` / `%N$d`, so
+- `%1$.0f`-style formats become `%1$s` with the number formatted in Kotlin (shared `FormatMath` helpers);
+- `%%` becomes a plain `%`; Android escapes (`\\'`, `\\"`) become plain characters;
+- `:sharedUi` and `:desktop` each have a JVM test that every `values` key exists in `values-zh-rCN` (and the reverse) and that
+  no string keeps an Android-only format or escape. Keep it green.
+
 ## Building on the Windows worker
 
 Never run Gradle in this container (no Android SDK). Use the `win-worker` MCP tools (`searchTools("win-worker")`):
@@ -62,7 +81,13 @@ Never run Gradle in this container (no Android SDK). Use the `win-worker` MCP to
 - A cold build takes ~10 min (the first `:app` build also builds the Go Tailscale AAR). Batch tasks into one run.
 - Useful tasks: `:desktop:classes`, `:desktop:test`, `:sharedUi:compileKotlinJvm`, `:sharedUi:compileAndroidMain`,
   `:app:compileDebugKotlin`, `:app:assembleDebug`, `:shared:jvmTest`, `testDebugUnitTest` (all unit tests).
-- Screenshots: `:desktop:renderScreens` (see Phase 1) renders screens with the demo bridge to PNGs off-screen; pull them
+- Android regression check (phases that touch `:app` UI): the shared MuMu emulator (`adb -s 127.0.0.1:16384` through
+  `win_run`) runs the owner's real paired app `dev.leash.personal`. Never install over it: build with
+  `-PleashIdSuffix=.desk` (`:app:assembleDebug -PleashIdSuffix=.desk`, then `adb install -r` that APK), launch it, and check
+  `dumpsys activity activities | findstr mResumedActivity` shows the `.desk` package before any tap. Screenshot with
+  `adb exec-out screencap -p > shot.png`, pull it with `win_file`. Compare against the same screen of
+  `dev.leash.personal` only by reading, never by tapping it. If adb is not reachable, say the Android look is unverified.
+- Desktop screenshots: `:desktop:renderScreens` (see Phase 1) renders screens with the demo bridge to PNGs off-screen; pull them
   with `win_file` (`action: "pull"`) into your scratchpad and `Read` them. Compare with the Mac screenshots/code.
 
 ## Phases
