@@ -5,7 +5,7 @@ use crate::acp::{RpcError, RpcResult};
 use crate::client::{ClientRef, Clients};
 use crate::hub::{Hub, HubEvent, LogFn};
 use crate::json::{Map, Value};
-use crate::protocol::{self, AgentsResult, BridgeHost, BridgeInfo, DeskPush, ReadParams, SessionList};
+use crate::protocol::{self, CallFailure, CallProblem, AgentsResult, BridgeHost, BridgeInfo, DeskPush, ReadParams, SessionList};
 use crate::rt::{self, TimerId};
 use crate::server::Front;
 use crate::team::{Team, TeamOptions, NOTE_TIMEOUT_MS};
@@ -168,7 +168,7 @@ impl Router {
         }
         let agent = params.get("agent");
         if agent.truthy() {
-            return self.hubs.get(&agent.to_js_string()).cloned().ok_or_else(|| RpcError::new(-32010, format!("unknown agent {}", agent.to_js_string())));
+            return self.hubs.get(&agent.to_js_string()).cloned().ok_or_else(|| RpcError::of(-32010, CallProblem::new(CallFailure::UnknownAgent).agent(&agent.to_js_string()), format!("unknown agent {}", agent.to_js_string())));
         }
         Ok(self.default_hub().clone())
     }

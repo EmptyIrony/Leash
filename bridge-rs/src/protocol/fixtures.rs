@@ -426,7 +426,52 @@ pub fn samples() -> Vec<(&'static str, Value)> {
         }),
         sample("PhoneRelayFrame", PhoneRelayFrame { available: true }),
         sample("PresenceFrame", PresenceFrame { visible: true, desk: Some(false), why: Some("locked".into()) }),
+        sample("LeashMeta", leash_meta()),
+        sample("CallProblem", CallProblem {
+            kind: CallFailure::AgentNotReady, agent: Some("codex".into()),
+            agent_problem: Some(AgentProblem { kind: AgentProblemKind::Exited, code: Some(1), signal: None, detail: Some("panic: config".into()), install: None }),
+            holder: Some(LockHolder { entrypoint: Some("cli".into()), pid: Some(4242) }), feature: Some(AgentFeature::ForkMidway),
+            rewind: Some(RewindRefusal::BackgroundWork), size: Some(40_000_000), limit: Some(33_554_432),
+            path: Some("/Users/me/game/build".into()), io: Some("EACCES".into()),
+        }),
     ]
+}
+
+/// Every field set, so the apps' hand-written reader is held to the generated decoder on each.
+fn leash_meta() -> LeashMeta {
+    LeashMeta {
+        synthetic: Some(true), shell: Some(true), history_truncated: Some(true), subagent: Some("s-claude-sub-1".into()), client_id: Some("3".into()),
+        tool: Some(ToolNote { edited_path: Some("/Users/me/game/src/save.rs".into()), adds: 12, dels: 3, created: false, commit: true }),
+    }
+}
+
+#[test]
+fn leash_meta_is_written_as_serde_writes_it() {
+    for m in [leash_meta(), LeashMeta::synthetic(), LeashMeta { tool: Some(ToolNote::default()), ..Default::default() }, LeashMeta::default()] {
+        assert_eq!(m.to_value().to_json(), to_value(&m).to_json(), "same keys in the same order");
+    }
+    // merged into an update: the agent's own _meta keys and the bridge's earlier ones stay where they were
+    let u = json::parse(r#"{"sessionUpdate":"tool_call","toolCallId":"t","_meta":{"claudeCode":{"x":1},"leash":{"subagent":"c1"}}}"#).unwrap();
+    let note = ToolNote { edited_path: None, adds: 2, dels: 0, created: true, commit: false };
+    let out = LeashMeta { tool: Some(note), ..Default::default() }.merged_into(u);
+    assert_eq!(out.to_json(), r#"{"sessionUpdate":"tool_call","toolCallId":"t","_meta":{"claudeCode":{"x":1},"leash":{"subagent":"c1","tool":{"adds":2,"dels":0,"created":true,"commit":false}}}}"#);
+    let bare = LeashMeta { subagent: Some("c2".into()), ..Default::default() }.merged_into(json::parse(r#"{"sessionUpdate":"plan"}"#).unwrap());
+    assert_eq!(bare.to_json(), r#"{"sessionUpdate":"plan","_meta":{"leash":{"subagent":"c2"}}}"#);
+    let read: LeashMeta = from_value(out.get("_meta").get("leash")).unwrap();
+    assert_eq!(read.subagent.as_deref(), Some("c1"));
+    assert!(from_value::<LeashMeta>(&json::parse(r#"{"synthetic":"yes"}"#).unwrap()).is_err(), "a flag");
+    assert!(from_value::<ToolNote>(&json::parse(r#"{"adds":1,"dels":0,"created":false}"#).unwrap()).is_err(), "commit is required");
+}
+
+#[test]
+fn a_bridge_error_names_its_kind_and_an_agents_does_not() {
+    let e = crate::acp::RpcError::of(-32007, CallProblem { size: Some(40), limit: Some(32), ..CallFailure::FileTooLarge.into() }, "file too large");
+    assert_eq!(e.to_json().to_json(), r#"{"code":-32007,"message":"file too large","problem":{"kind":"fileTooLarge","size":40,"limit":32}}"#);
+    let agent = crate::acp::RpcError::from_json(&json::parse(r#"{"code":-32000,"message":"overloaded","data":{"kind":"x"},"problem":{"kind":"timedOut"}}"#).unwrap());
+    assert_eq!(agent.problem, None, "only the bridge's own errors carry a problem");
+    assert_eq!(agent.to_json().to_json(), r#"{"code":-32000,"message":"overloaded","data":{"kind":"x"}}"#);
+    let u = CallProblem::unsupported("codex", AgentFeature::Steering);
+    assert_eq!(to_value(&u).to_json(), r#"{"kind":"unsupported","agent":"codex","feature":"steering"}"#);
 }
 
 #[test]

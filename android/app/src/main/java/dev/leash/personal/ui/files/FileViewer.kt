@@ -61,6 +61,7 @@ import dev.leash.personal.core.FileLimits
 import dev.leash.personal.core.downloadFile
 import dev.leash.personal.core.readTextPreview
 import dev.leash.personal.core.splitLineSuffix
+import dev.leash.personal.core.protocol.CallFailure
 import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.chat.decodeImage
 import dev.leash.personal.ui.chat.decodeImageFile
@@ -102,7 +103,7 @@ internal sealed interface Loaded {
     class Image(val bitmap: Bitmap, val file: File?, val name: String, val data: ByteArray?) : Loaded
     class Pdf(val file: File) : Loaded
     class Other(val file: File, val size: Long, val mime: String) : Loaded
-    class TooLarge(val message: String) : Loaded
+    class TooLarge(val problem: Problem) : Loaded
     class Directory(val path: String) : Loaded
 }
 
@@ -142,13 +143,11 @@ internal suspend fun loadTarget(
                 }
             }
         } catch (e: BridgeError) {
-            if (e.code == -32006 && (e.message.contains("EISDIR", ignoreCase = true) || e.message.contains("directory", ignoreCase = true))) {
-                return Loaded.Directory(path)
-            }
+            if (e.problem?.kind == CallFailure.NotAFile) return Loaded.Directory(path)
             if (e.code != FileLimits.FILE_TOO_LARGE) throw e
             // fallback when connected to an older bridge without chunked downloads
             val r = runCatching { model.readTextPreview(path, agent, sessionId) }.getOrNull()
-            if (r?.text != null && !r.binary) Loaded.Text(textLines(r.text), r.text, null, true, line) else Loaded.TooLarge(e.message)
+            if (r?.text != null && !r.binary) Loaded.Text(textLines(r.text), r.text, null, true, line) else Loaded.TooLarge(e.toProblem())
         }
     }
 }
@@ -285,7 +284,7 @@ fun FileViewerPage(target: ViewTarget, model: AppModel, agent: String, sessionId
             }
             l is Loaded.TooLarge -> EmptyState(
                 LeashIcons.file, stringResource(R.string.file_too_large), Modifier.fillMaxSize().padding(top = top + 80.dp),
-                message = l.message,
+                message = res().problemText(l.problem),
                 actionLabel = stringResource(R.string.file_copy_path),
                 onAction = { (target as? ViewTarget.Path)?.let { t -> scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("path", splitLineSuffix(t.path).first))) } } },
             )

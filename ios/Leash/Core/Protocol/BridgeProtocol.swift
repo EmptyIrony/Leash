@@ -964,6 +964,167 @@ struct BtwParams: Codable, Hashable, Sendable {
     }
 }
 
+/// What went wrong.
+enum CallFailure: String, Codable, Hashable, Sendable {
+    /// The bridge has no such conversation (any more).
+    case unknownSession
+    /// The conversation is not open on the bridge: attach to it first.
+    case notAttached
+    /// The message to undo or fork from is not in the conversation.
+    case messageNotFound
+    /// A picture of the conversation is no longer kept.
+    case imageNotAvailable
+    /// Another app has the conversation open and busy (`holder`).
+    case lockedElsewhere
+    /// The conversation moved on on another device: reload it, then try again.
+    case changedElsewhere
+    /// The agent is working (in this conversation, or with `agent` in any of its conversations): wait for it.
+    case agentWorking
+    /// Requests are waiting for an answer: answer them first.
+    case requestsPending
+    /// A "!" shell command is already running in the conversation.
+    case shellRunning
+    /// The queued message went out already.
+    case alreadySent
+    /// The conversation's log started over on the bridge: attach again.
+    case reattach
+    /// The request was answered already.
+    case alreadyResolved
+    /// The agent (`agent`, when the call did not name it) is not running; `agentProblem` says why when it is down.
+    case agentNotReady
+    /// The agent restarted while the call ran.
+    case agentRestarted
+    /// The agent's process ended while the call ran.
+    case agentExited
+    /// The agent or the agent's host did not answer in time.
+    case timedOut
+    /// The bridge is shutting down.
+    case bridgeStopping
+    /// The agent (`agent`) cannot do this (`feature`).
+    case unsupported
+    /// The agent cannot open earlier conversations.
+    case cannotResume
+    /// No agent of that id (`agent`) on the bridge.
+    case unknownAgent
+    /// The agent would not rewind the conversation (`rewind` says why).
+    case rewindRefused
+    /// No snapshot of the files was kept for the message, so its file changes cannot be reverted.
+    case noCheckpoint
+    /// The path is outside the home folder.
+    case outsideHome
+    /// The path is a folder (or something else that is not a file).
+    case notAFile
+    /// The file is over the limit (`size`, `limit`, bytes).
+    case fileTooLarge
+    /// No file at `path`.
+    case fileNotFound
+    /// `path` could not be read or listed (`io`: the system's code, `EACCES` style).
+    case fileUnreadable
+    /// An attached file did not arrive whole on the agent's host, or could not be stored.
+    case uploadFailed
+    /// Team: no such thread.
+    case noThread
+    /// Team: the conversation is already in a thread.
+    case alreadyInThread
+    /// Team: nobody holds the thread; hand it to an agent.
+    case nobodyHolds
+    /// Team: a hand-over of the thread is under way.
+    case handOverUnderway
+    /// Team: the thread is done; reopen it first.
+    case threadDone
+    /// Team: `agent` holds the thread already.
+    case alreadyHolds
+    /// Team: `agent` works on another computer; say which folder there has the project.
+    case needsFolder
+    /// Team: `agent` has no conversation in the thread yet.
+    case noConversationYet
+    /// Team: no such schedule.
+    case noSchedule
+    /// Team: the schedule is starting already.
+    case scheduleStarting
+    /// Team: nothing in the thread waits for approval.
+    case nothingToApprove
+}
+
+/// Who holds a conversation (`lockedElsewhere`), as the agent's session lock says.
+struct LockHolder: Codable, Hashable, Sendable {
+    /// The app: `cli` (Claude Code in a terminal), `claude-desktop`, or another name.
+    let entrypoint: String?
+    let pid: Int?
+
+    init(entrypoint: String?, pid: Int?) {
+        self.entrypoint = entrypoint
+        self.pid = pid
+    }
+}
+
+/// What an agent cannot do (`unsupported`).
+enum AgentFeature: String, Codable, Hashable, Sendable {
+    /// Steer a running turn.
+    case steering
+    /// Undo to this message.
+    case undoHere
+    /// Fork a conversation.
+    case fork
+    /// Fork from a message before the end.
+    case forkMidway
+    case turbo
+    case orchestrator
+    /// Side questions (`bridge/btw`).
+    case sideQuestions
+    /// Update itself (`bridge/updateAgent`).
+    case nativeUpdate
+    /// Use an MCP server Leash serves (Phone Use).
+    case phoneUse
+}
+
+/// Why the agent would not rewind (`rewindRefused`).
+enum RewindRefusal: String, Codable, Hashable, Sendable {
+    /// It is in the middle of a turn.
+    case busy
+    /// Background tasks or subagents are still running.
+    case backgroundWork
+    /// Its provider refused.
+    case providerRefused
+    /// It gave no reason.
+    case refused
+}
+
+/// `error.problem` on a call the bridge failed itself: the kind, and what its words need.
+struct CallProblem: Codable, Hashable, Sendable {
+    let kind: CallFailure
+    /// The agent it is about, an id from `agents` (the apps show its name).
+    let agent: String?
+    /// `agentNotReady`: why the agent is down (absent while it starts).
+    let agentProblem: AgentProblem?
+    /// `lockedElsewhere`: who holds the conversation.
+    let holder: LockHolder?
+    /// `unsupported`: what the agent cannot do.
+    let feature: AgentFeature?
+    /// `rewindRefused`: why.
+    let rewind: RewindRefusal?
+    /// `fileTooLarge`: the file's size and the limit, in bytes.
+    let size: Int?
+    let limit: Int?
+    /// `fileNotFound`, `fileUnreadable`: the path (absolute when the bridge got that far).
+    let path: String?
+    /// `fileUnreadable`: the system's error code (`EACCES`, `EISDIR`, …), shown as it is.
+    let io: String?
+
+    init(kind: CallFailure, agent: String?, agentProblem: AgentProblem?, holder: LockHolder?, feature: AgentFeature?, rewind: RewindRefusal?, size: Int?, limit: Int?, path: String?, io: String?) {
+        self.kind = kind
+        self.agent = agent
+        self.agentProblem = agentProblem
+        self.holder = holder
+        self.feature = feature
+        self.rewind = rewind
+        self.size = size
+        self.limit = limit
+        self.path = path
+        self.io = io
+    }
+}
+
 /// `session/cancel` params: Stop. The queue stays for the user to send, edit or drop. The result is an `OkResult`.
 struct CancelParams: Codable, Hashable, Sendable {
     let sessionId: String
@@ -1153,6 +1314,53 @@ struct HistoryResult: Codable, Hashable, Sendable {
         self.epoch = epoch
         self.hasMore = hasMore
         self.oldestCursor = oldestCursor
+    }
+}
+
+/// What the bridge works out once about a tool call (hub/toolnotes.rs), so the apps need not: numbers and kinds.
+struct ToolNote: Codable, Hashable, Sendable {
+    /// The file it changed.
+    let editedPath: String?
+    /// Its diffs' added and removed lines.
+    let adds: Int
+    let dels: Int
+    /// It wrote that file from nothing.
+    let created: Bool
+    /// It ran a git commit (and finished).
+    let commit: Bool
+
+    init(editedPath: String?, adds: Int, dels: Int, created: Bool, commit: Bool) {
+        self.editedPath = editedPath
+        self.adds = adds
+        self.dels = dels
+        self.created = created
+        self.commit = commit
+    }
+}
+
+/// `_meta.leash` on an ACP update: what the bridge knows about it that the agent did not say. Every field is absent
+/// unless it applies (flags are never `false`).
+struct LeashMeta: Codable, Hashable, Sendable {
+    /// The bridge made this update, not the agent: its echo of a prompt, a "!" shell command, a notice, a subagent's start.
+    let synthetic: Bool?
+    /// A "!" shell command (with `synthetic`): not the user's message to the agent.
+    let shell: Bool?
+    /// The notice that the start of the conversation (or of a subagent's, with `subagent`) is not in this snapshot.
+    let historyTruncated: Bool?
+    /// The subagent (child session) whose conversation this belongs to; the update is filed under its root conversation.
+    let subagent: String?
+    /// The connection that sent the prompt this echoes (`team` for the Team board).
+    let clientId: String?
+    /// A tool event's notes, over everything the agent sent for that tool call.
+    let tool: ToolNote?
+
+    init(synthetic: Bool?, shell: Bool?, historyTruncated: Bool?, subagent: String?, clientId: String?, tool: ToolNote?) {
+        self.synthetic = synthetic
+        self.shell = shell
+        self.historyTruncated = historyTruncated
+        self.subagent = subagent
+        self.clientId = clientId
+        self.tool = tool
     }
 }
 
@@ -1823,7 +2031,7 @@ struct TeamImage: Codable, Hashable, Sendable {
 }
 
 /// `team/handOver`: gives a thread to `to`; its holder writes a handoff note first. `cwd`: the folder on `to`'s
-/// computer when it is another one and the bridge does not know it yet (the call fails with -32047, data.needsFolder).
+/// computer when it is another one and the bridge does not know it yet (the call fails with -32047, problem kind `needsFolder`).
 struct TeamHandOverParams: Codable, Hashable, Sendable {
     let threadId: String
     let to: String

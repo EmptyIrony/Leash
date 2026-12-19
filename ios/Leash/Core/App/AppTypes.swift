@@ -65,6 +65,84 @@ extension AgentProblem {
     }
 }
 
+extension CallProblem {
+    /// The bridge's failure of a call, worded from its kind; `agentName` is the app's name for its agent.
+    func text(agentName: String?) -> String {
+        let agent = agentName ?? self.agent ?? ""
+        switch kind {
+        case .unknownSession: return String(localized: "This conversation is no longer on the computer.")
+        case .notAttached: return String(localized: "This conversation is not open on the bridge. Open it again and retry.")
+        case .messageNotFound: return String(localized: "That message is no longer in the conversation.")
+        case .imageNotAvailable: return String(localized: "This image is no longer available.")
+        case .lockedElsewhere:
+            let holder: String
+            let e = self.holder?.entrypoint ?? ""
+            switch e {
+            case "cli": holder = String(localized: "Claude Code in a terminal")
+            case "claude-desktop": holder = String(localized: "the Claude desktop app")
+            case "": holder = String(localized: "another app")
+            default: holder = e
+            }
+            return String(localized: "This conversation is busy in \(holder). Wait until it finishes.")
+        case .changedElsewhere: return String(localized: "This conversation changed on another device. Reload it and try again.")
+        case .agentWorking:
+            if self.agent != nil { return String(localized: "\(agent) has a conversation running. Try again when it finishes.") }
+            return String(localized: "The agent is working. Try again when the turn ends.")
+        case .requestsPending: return String(localized: "Answer the waiting requests first.")
+        case .shellRunning: return String(localized: "A shell command is already running in this conversation.")
+        case .alreadySent: return String(localized: "The message was already sent.")
+        case .reattach: return String(localized: "The conversation started over on the bridge. Open it again.")
+        case .alreadyResolved: return String(localized: "This request was already answered.")
+        case .agentNotReady:
+            return ([String(localized: "\(agent) is not running.")] + [agentProblem?.text].compactMap { $0 }).joined(separator: "\n")
+        case .agentRestarted: return String(localized: "The agent restarted. Try again.")
+        case .agentExited: return String(localized: "The agent stopped. Try again once it is running.")
+        case .timedOut: return String(localized: "The computer took too long to answer.")
+        case .bridgeStopping: return String(localized: "The bridge is shutting down.")
+        case .unsupported:
+            switch feature {
+            case .steering: return String(localized: "\(agent) cannot be steered while it works.")
+            case .undoHere: return String(localized: "\(agent) cannot undo to this message.")
+            case .fork: return String(localized: "\(agent) cannot fork conversations.")
+            case .forkMidway: return String(localized: "\(agent) can only fork from the end of this conversation.")
+            case .turbo: return String(localized: "\(agent) has no Turbo. Use its own permission modes.")
+            case .orchestrator: return String(localized: "\(agent) has no Orchestrator setting.")
+            case .sideQuestions: return String(localized: "\(agent) cannot answer side questions.")
+            case .nativeUpdate: return String(localized: "\(agent) cannot update itself.")
+            case .phoneUse, nil: return String(localized: "\(agent) cannot use Phone Use.")
+            }
+        case .cannotResume: return String(localized: "\(agent) cannot open earlier conversations.")
+        case .unknownAgent: return String(localized: "The bridge has no agent called \(agent).")
+        case .rewindRefused:
+            switch rewind {
+            case .busy: return String(localized: "The agent is busy. Wait until the turn finishes.")
+            case .backgroundWork: return String(localized: "Background tasks or subagents are still running.")
+            case .providerRefused: return String(localized: "The agent refused to rewind this conversation.")
+            case .refused, nil: return String(localized: "The agent would not rewind.")
+            }
+        case .noCheckpoint: return String(localized: "No snapshot of the files was kept for this message, so its file changes cannot be undone.")
+        case .outsideHome: return String(localized: "Only files in the home folder can be opened.")
+        case .notAFile: return String(localized: "This is a folder, not a file.")
+        case .fileTooLarge:
+            return String(localized: "The file is too large (\(FileRef.sizeText(size ?? 0)); the limit is \(FileRef.sizeText(limit ?? 0))).")
+        case .fileNotFound: return String(localized: "No such file: \(path ?? "")")
+        case .fileUnreadable: return String(localized: "Could not read \(path ?? "") (\(io ?? "")).")
+        case .uploadFailed: return String(localized: "The file did not arrive on the computer. Try again.")
+        case .noThread: return String(localized: "This thread no longer exists.")
+        case .alreadyInThread: return String(localized: "That conversation is already in a thread.")
+        case .nobodyHolds: return String(localized: "Nobody holds this thread. Hand it to an agent.")
+        case .handOverUnderway: return String(localized: "A hand-over of this thread is under way. Wait for it to finish.")
+        case .threadDone: return String(localized: "This thread is done. Reopen it first.")
+        case .alreadyHolds: return String(localized: "\(agent) holds it already.")
+        case .needsFolder: return String(localized: "\(agent) works on another computer: say which folder there has this project.")
+        case .noConversationYet: return String(localized: "\(agent) has no conversation in this thread yet.")
+        case .noSchedule: return String(localized: "This schedule no longer exists.")
+        case .scheduleStarting: return String(localized: "It is starting already.")
+        case .nothingToApprove: return String(localized: "Nothing in this thread waits for approval.")
+        }
+    }
+}
+
 extension AgentInstall {
     /// One way to get a missing agent going; `run` (a shell command) is shown as it is.
     var text: String {

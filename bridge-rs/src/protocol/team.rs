@@ -414,7 +414,7 @@ pub struct TeamSendParams {
 }
 
 /// `team/handOver`: gives a thread to `to`; its holder writes a handoff note first. `cwd`: the folder on `to`'s
-/// computer when it is another one and the bridge does not know it yet (the call fails with -32047, data.needsFolder).
+/// computer when it is another one and the bridge does not know it yet (the call fails with -32047, problem kind `needsFolder`).
 #[typeshare]
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]

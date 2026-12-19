@@ -5,7 +5,7 @@ use super::util::*;
 use super::{params, Team};
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
-use crate::protocol::{self, BoardThread, TeamScheduleIdParams, TeamRenameParams, TeamSendParams, TeamSettingsParams, TeamSettingsResult, TeamStartParams, TeamThreadParams, TeamThreadResult};
+use crate::protocol::{self, CallFailure, CallProblem, BoardThread, TeamScheduleIdParams, TeamRenameParams, TeamSendParams, TeamSettingsParams, TeamSettingsResult, TeamStartParams, TeamThreadParams, TeamThreadResult};
 use crate::rt;
 use crate::text::{js_len, js_trim};
 
@@ -30,7 +30,7 @@ impl Team {
             "team/unschedule" => {
                 let p: TeamScheduleIdParams = params(p)?;
                 let mut st = self.lock();
-                if st.schedules.remove(&p.id).is_none() { return Err(RpcError::new(-32049, format!("no schedule {}", p.id))); }
+                if st.schedules.remove(&p.id).is_none() { return Err(RpcError::of(-32049, CallFailure::NoSchedule, format!("no schedule {}", p.id))); }
                 self.changed(&mut st, None);
                 Ok(Value::object())
             }
@@ -38,10 +38,10 @@ impl Team {
                 let p: TeamScheduleIdParams = params(p)?;
                 {
                     let mut st = self.lock();
-                    if !st.schedules.has(&p.id) { return Err(RpcError::new(-32049, format!("no schedule {}", p.id))); }
-                    if !st.firing.insert(p.id.clone()) { return Err(RpcError::new(-32050, "it is starting already")); }
+                    if !st.schedules.has(&p.id) { return Err(RpcError::of(-32049, CallFailure::NoSchedule, format!("no schedule {}", p.id))); }
+                    if !st.firing.insert(p.id.clone()) { return Err(RpcError::of(-32050, CallFailure::ScheduleStarting, "it is starting already")); }
                 }
-                let Some(thread) = self.fire(&p.id, true)? else { return Err(RpcError::new(-32049, format!("no schedule {}", p.id))) };
+                let Some(thread) = self.fire(&p.id, true)? else { return Err(RpcError::of(-32049, CallFailure::NoSchedule, format!("no schedule {}", p.id))) };
                 Ok(protocol::to_value(&TeamThreadResult { thread }))
             }
             "team/rename" => {
@@ -67,7 +67,7 @@ impl Team {
         if let Some(m) = &p.standing {
             // {agentId: text}: only the agents named change; empty text removes theirs
             for (id, text) in m {
-                if !self.hubs.contains_key(id) { return Err(RpcError::new(-32010, format!("unknown agent {}", id))); }
+                if !self.hubs.contains_key(id) { return Err(RpcError::of(-32010, CallProblem::new(CallFailure::UnknownAgent).agent(id), format!("unknown agent {}", id))); }
                 if js_len(js_trim(text)) > MAX_STANDING { return Err(RpcError::new(-32602, format!("standing instructions are at most {} characters", MAX_STANDING))); }
             }
             for (id, text) in m {
@@ -92,7 +92,7 @@ impl Team {
         let agent = p.agent;
         let h = self.hub(&agent)?;
         let session_id = p.session_id.filter(|x| !x.is_empty());
-        if let Some(sid) = &session_id { if self.lock().by_session.contains_key(&key(&agent, sid)) { return Err(RpcError::new(-32042, "that conversation is already in a thread")); } }
+        if let Some(sid) = &session_id { if self.lock().by_session.contains_key(&key(&agent, sid)) { return Err(RpcError::of(-32042, CallFailure::AlreadyInThread, "that conversation is already in a thread")); } }
         let words = js_trim(p.text.as_deref().unwrap_or("")).to_string();
         if session_id.is_none() && words.is_empty() { return Err(RpcError::new(-32602, "text required")); }
         let mut title = p.title.filter(|t| !t.is_empty());
@@ -155,8 +155,8 @@ impl Team {
         if words.is_empty() && extra.blocks.is_empty() { return Err(RpcError::new(-32602, "text or attachment required")); }
         let t = st.threads.get(&tid).unwrap();
         let holder = super::s(t, "holder").to_string();
-        if holder.is_empty() { return Err(RpcError::new(-32043, "nobody holds this thread: hand it to an agent")); }
-        if t.get("handoff").truthy() { return Err(RpcError::new(-32044, "wait for the hand-over to finish")); }
+        if holder.is_empty() { return Err(RpcError::of(-32043, CallFailure::NobodyHolds, "nobody holds this thread: hand it to an agent")); }
+        if t.get("handoff").truthy() { return Err(RpcError::of(-32044, CallFailure::HandOverUnderway, "wait for the hand-over to finish")); }
         self.hub(&holder)?;
         let t = st.threads.get_mut(&tid).unwrap();
         self.touched(t);

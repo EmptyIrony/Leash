@@ -6,7 +6,7 @@ use super::util::describe_holder;
 use super::{busy, busy_id, Core, Hub};
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
-use crate::protocol::{self, SessionLockedPush, SessionUnlockedPush};
+use crate::protocol::{self, CallFailure, CallProblem, LockHolder, SessionLockedPush, SessionUnlockedPush};
 use crate::rt::{self, Deferred};
 use std::collections::HashMap;
 
@@ -71,11 +71,12 @@ impl Hub {
             if loaded_idle { self.release_session(sid); }
             let by = if h.get("entrypoint").truthy() { h.get("entrypoint").to_js_string() } else { "other".into() };
             self.lock().locked_notified.insert(sid.to_string(), by);
-            return Err(RpcError::with_data(-32020, format!("conversation is busy in {}; wait until it finishes", describe_holder(&h)), obj! { "locked" => true, "holders" => vec![h] }));
+            let holder = LockHolder { entrypoint: h.get("entrypoint").as_str().filter(|e| !e.is_empty()).map(String::from), pid: h.get("pid").as_u64() };
+            return Err(RpcError::of(-32020, CallProblem { holder: Some(holder), ..CallFailure::LockedElsewhere.into() }, format!("conversation is busy in {}; wait until it finishes", describe_holder(&h))));
         }
         if stale {
             self.release_session(sid);
-            if for_prompt { return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before sending", obj! { "stale" => true })); }
+            if for_prompt { return Err(RpcError::of(-32021, CallFailure::ChangedElsewhere, "conversation changed on another device; reload it before sending")); }
         }
         Ok(Some(lk))
     }

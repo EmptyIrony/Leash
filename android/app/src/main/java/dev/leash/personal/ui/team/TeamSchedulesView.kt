@@ -59,6 +59,8 @@ import dev.leash.personal.ui.design.components.SectionHeader
 import dev.leash.personal.ui.design.components.groupItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import dev.leash.personal.text.res
+import dev.leash.personal.text.errorText
 
 /**
  * Schedules tab list: schedules grouped by agent, with pause/resume switch, swipe for Run Now & Delete,
@@ -75,6 +77,7 @@ fun TeamSchedulesList(
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val words = res()
     val c = Leash.colors
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
@@ -93,7 +96,7 @@ fun TeamSchedulesList(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errors[id] = e.message ?: e.toString()
+                errors[id] = words.errorText(e)
                 haptics.touch(Haptic.Error)
             }
         }

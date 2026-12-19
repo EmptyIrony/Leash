@@ -128,11 +128,15 @@ let argv = process.argv.slice(2);
 if (argv[0] === '--b64') argv = JSON.parse(Buffer.from(argv[1] ?? '', 'base64url').toString('utf8'));
 const [cmd, arg, arg2] = argv;
 const out = v => { process.stdout.write(JSON.stringify(v)); };
-const fail = (code, message, data) => { out({ error: { code, message, ...(data ? { data } : {}) } }); process.exitCode = 1; };
+// problem: the kind the apps word (bridge-rs/src/protocol/errors.rs CallProblem); message is English for logs
+const fail = (code, message, problem) => { out({ error: { code, message, ...(problem ? { problem } : {}) } }); process.exitCode = 1; };
+/** A file system error as a CallProblem: not there, or the system's code. */
+const fsProblem = e => e?.code === 'ENOENT' ? { kind: 'fileNotFound', ...(e.path ? { path: e.path } : {}) }
+  : typeof e?.code === 'string' && e.syscall ? { kind: 'fileUnreadable', ...(e.path ? { path: e.path } : {}), io: e.code } : undefined;
 
 function safe(p, cwd) {
   const abs = safePath(p, { cwd, home });
-  if (!abs) throw Object.assign(new Error('path outside home directory'), { code: -32005 });
+  if (!abs) throw Object.assign(new Error('path outside home directory'), { code: -32005, problem: { kind: 'outsideHome', path: String(p ?? '') } });
   return abs;
 }
 
@@ -161,10 +165,10 @@ const MAX_DOWNLOAD = 32 * 1024 * 1024;   // base64 grows it by 4/3; the phone ac
 async function read(p, maxBytes = 512 * 1024, mode = 'text', cwd = '') {
   const abs = safe(p, cwd);
   const st = await fs.stat(abs);
-  if (!st.isFile()) throw Object.assign(new Error('not a file'), { code: -32006 });
+  if (!st.isFile()) throw Object.assign(new Error('not a file'), { code: -32006, problem: { kind: 'notAFile', path: abs } });
   if (mode === 'base64') {
     const cap = Math.min(Number(maxBytes) || MAX_DOWNLOAD, MAX_DOWNLOAD);
-    if (st.size > cap) throw Object.assign(new Error(`file too large (${(st.size / 1048576).toFixed(1)} MB; limit ${Math.round(cap / 1048576)} MB)`), { code: -32007, data: { size: st.size, limit: cap } });
+    if (st.size > cap) throw Object.assign(new Error(`file too large (${(st.size / 1048576).toFixed(1)} MB; limit ${Math.round(cap / 1048576)} MB)`), { code: -32007, problem: { kind: 'fileTooLarge', size: st.size, limit: cap } });
     const buf = await fs.readFile(abs);
     return { path: abs, size: buf.length, mimeType: mimeFor(abs), binary: buf.subarray(0, 8000).includes(0), data: buf.toString('base64') };
   }
@@ -183,7 +187,7 @@ const MAX_READ_CHUNK = 4 * 1024 * 1024;
 async function readChunk(p, offsetArg = 0, lengthArg = DEFAULT_READ_CHUNK, cwd = '') {
   const abs = safe(p, cwd);
   const st = await fs.stat(abs);
-  if (!st.isFile()) throw Object.assign(new Error('not a file'), { code: -32006 });
+  if (!st.isFile()) throw Object.assign(new Error('not a file'), { code: -32006, problem: { kind: 'notAFile', path: abs } });
   const offset = Number(offsetArg);
   if (!Number.isInteger(offset) || offset < 0) throw Object.assign(new Error('offset must be a non-negative integer'), { code: -32602 });
   if (offset > st.size) throw Object.assign(new Error('offset out of range'), { code: -32602 });
@@ -421,7 +425,7 @@ async function upload(sessionId, name, bytes) {
   process.stdin.setEncoding('utf8');
   for await (const chunk of process.stdin) b64 += chunk;
   const buf = Buffer.from(b64.replace(/\s+/g, ''), 'base64');
-  if (!Number.isFinite(want) || buf.length !== want) throw Object.assign(new Error(`upload arrived incomplete (${buf.length} of ${want} bytes); the host transport may not forward stdin`), { code: -32008 });
+  if (!Number.isFinite(want) || buf.length !== want) throw Object.assign(new Error(`upload arrived incomplete (${buf.length} of ${want} bytes); the host transport may not forward stdin`), { code: -32008, problem: { kind: 'uploadFailed' } });
   const sid = String(sessionId ?? '').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '') || 'misc';
   const root = uploadsRoot();
   const dir = path.join(root, sid);
@@ -437,7 +441,7 @@ async function upload(sessionId, name, bytes) {
     }
     catch (e) { if (e.code !== 'EEXIST') throw e; }
   }
-  throw Object.assign(new Error('too many files with this name'), { code: -32008 });
+  throw Object.assign(new Error('too many files with this name'), { code: -32008, problem: { kind: 'uploadFailed' } });
 }
 
 const BTW_TIMEOUT_MS = 150000;   // under the bridge's own limit: its kill only reaches the local ssh
@@ -983,14 +987,14 @@ async function pruneEmptyParents(absFile, root) {
 
 async function checkpointRestore(cwd, targetTree) {
   const root = await resolveCheckpointRoot(cwd);
-  if (!root) fail(-32030, 'workspace is not a git repository');
+  if (!root) fail(-32030, 'workspace is not a git repository', { kind: 'noCheckpoint' });
   if (!CHECKPOINT_SHA_RE.test(String(targetTree || ''))) fail(-32602, 'invalid checkpoint tree');
   try {
     const kind = (await runGit(root, ['cat-file', '-t', targetTree])).trim();
-    if (kind !== 'tree') fail(-32031, 'checkpoint snapshot is no longer available');
+    if (kind !== 'tree') fail(-32031, 'checkpoint snapshot is no longer available', { kind: 'noCheckpoint' });
   } catch (e) {
     if (typeof e.code === 'number') throw e;
-    fail(-32031, 'checkpoint snapshot is no longer available');
+    fail(-32031, 'checkpoint snapshot is no longer available', { kind: 'noCheckpoint' });
   }
   const { tree: curTree } = await captureWorktreeTree(root);
   const raw = await runGit(root, ['diff-tree', '-r', '--raw', '-z', '--no-renames', curTree, targetTree], { binary: true });
@@ -1141,4 +1145,4 @@ try {
   else if (cmd === 'checkpoint-restore') out(await checkpointRestore(arg, arg2));
   else if (cmd === 'update') out(await updateHarness(arg));
   else fail(-32601, 'unknown helper command ' + cmd);
-} catch (e) { fail(typeof e.code === 'number' ? e.code : -32603, e.message, e.data); }
+} catch (e) { fail(typeof e.code === 'number' ? e.code : -32603, e.message, e.problem ?? fsProblem(e)); }

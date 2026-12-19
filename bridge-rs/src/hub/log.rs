@@ -61,7 +61,7 @@ impl Hub {
         let wait = { let st = self.lock(); st.sessions.get(sid).and_then(|s| if s.media.contains_key(r) { None } else { s.loading.clone() }) };
         if let Some(d) = wait { let _ = d.wait(); }
         let st = self.lock();
-        let m = st.sessions.get(sid).and_then(|s| s.media.get(r)).ok_or_else(|| RpcError::new(-32004, "image not available"))?;
+        let m = st.sessions.get(sid).and_then(|s| s.media.get(r)).ok_or_else(|| RpcError::of(-32004, protocol::CallFailure::ImageNotAvailable, "image not available"))?;
         let total = js_len(&m.data);
         if offset >= total { return Err(RpcError::new(-32602, "offset out of range")); }
         Ok(protocol::to_value(&MediaChunk {

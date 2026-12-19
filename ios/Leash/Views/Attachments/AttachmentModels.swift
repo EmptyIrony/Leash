@@ -375,11 +375,9 @@ extension AppModel {
     /// The whole file (bridge/readFile in base64 mode); a relative path is taken from the conversation's folder.
     func fetchFile(_ path: String, agent: String, sessionId: String?, maxBytes: Int = AppModel.maxDownload) async throws -> FetchedFile {
         let p = ReadFileParams(path: path, sessionId: sessionId, maxBytes: maxBytes, mode: .base64, agent: agent)
-        let r = try await link.call("bridge/readFile", JSON(encoding: p), timeout: 180).decoded(as: FileData.self, what: "bridge/readFile result")
-        guard let data = Data(base64Encoded: r.data) else {
-            throw BridgeError(code: -3, message: String(localized: "The bridge sent no file data"))
-        }
-        return FetchedFile(path: r.path, data: data, mimeType: r.mimeType, binary: r.binary)
+        // read by hand, not decoded(as:): that would copy the base64 (up to 43 MB) twice more on the way
+        let r = try FileData(result: try await link.call("bridge/readFile", JSON(encoding: p), timeout: 180))
+        return FetchedFile(path: r.path, data: try decodeBase64(r.data, what: "bridge/readFile result"), mimeType: r.mimeType, binary: r.binary)
     }
 
     /// Streams any file from the agent's host straight to a temporary file on disk using `bridge/readFileChunk`.
@@ -404,11 +402,8 @@ extension AppModel {
             while true {
                 try Task.checkCancellation()
                 let p = ReadFileChunkParams(path: path, sessionId: sessionId, offset: Int(offset), length: chunkBytes, agent: agent)
-                let r = try await link.call("bridge/readFileChunk", JSON(encoding: p), timeout: 120)
-                    .decoded(as: FileChunk.self, what: "bridge/readFileChunk result")
-                guard let chunk = Data(base64Encoded: r.data) else {
-                    throw BridgeError(code: -3, message: String(localized: "The bridge sent no file data"))
-                }
+                let r = try FileChunk(result: try await link.call("bridge/readFileChunk", JSON(encoding: p), timeout: 120))
+                let chunk = try decodeBase64(r.data, what: "bridge/readFileChunk result")
                 if offset == 0 {
                     resolvedPath = r.path
                     totalSize = Int64(r.size)

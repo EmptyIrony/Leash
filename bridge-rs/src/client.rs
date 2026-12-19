@@ -31,7 +31,7 @@ impl Client {
         Arc::new(Client { id: 0, tag: Some(tag.to_string()), send: Box::new(|_| {}), subs: Mutex::new(HashSet::new()), props: Mutex::new(Map::new()), relay_waits: Mutex::new(HashMap::new()) })
     }
     /// The id its messages carry (clientId in the log).
-    pub fn wire_id(&self) -> Value { match &self.tag { Some(t) => Value::from(t.as_str()), None => Value::from(self.id) } }
+    pub fn wire_id(&self) -> String { match &self.tag { Some(t) => t.clone(), None => self.id.to_string() } }
     /// Never blocks: the connection queues the frame.
     pub fn send(&self, msg: Value) { (self.send)(msg) }
     pub fn prop(&self, k: &str) -> Value { self.props.lock().unwrap().get(k).cloned().unwrap_or(Value::Null) }

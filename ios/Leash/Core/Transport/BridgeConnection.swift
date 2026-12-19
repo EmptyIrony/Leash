@@ -2,11 +2,15 @@ import Foundation
 
 struct BridgeError: LocalizedError {
     let code: Int
+    /// With `problem`: the bridge's English, for logs only; the app words the problem itself.
     let message: String
+    /// A call the bridge failed itself, as a kind (bridge-rs protocol/errors.rs); nil for an agent's own error.
+    var problem: CallProblem? = nil
+    /// The name this app shows for `problem`'s agent.
+    var agentName: String? = nil
     /// -32020 (conversation open elsewhere): who holds it ("cli", "claude-desktop", …)
-    var holder: String? = nil
-    var errorDescription: String? { message }
-    static let lockedElsewhere = -32020
+    var holder: String? { problem?.holder?.entrypoint }
+    var errorDescription: String? { problem.map { $0.text(agentName: agentName) } ?? message }    static let lockedElsewhere = -32020
     static let changedElsewhere = -32021
     /// bridge/unqueue: the queued message already went out
     static let alreadySent = -32024
@@ -34,6 +38,8 @@ final class BridgeConnection: NSObject {
     }
 
     var onMessage: (@MainActor (JSON) -> Void)?
+    /// The app's name for an agent id, for the bridge's errors about one.
+    var agentLabel: @MainActor (String) -> String = { $0 }
     var onState: (@MainActor (State) -> Void)?
 
     private(set) var state: State = .idle { didSet { if state != oldValue { onState?(state) } } }
@@ -224,8 +230,10 @@ final class BridgeConnection: NSObject {
         }
         if op == "result", let id = m["id"]?.int, let c = pending.removeValue(forKey: id) {
             if let e = m["error"], !e.isNull {
+                let problem: CallProblem?
+                do { problem = try e["problem"].decodedIfPresent(as: CallProblem.self, what: "error") } catch { c.resume(throwing: error); return }
                 c.resume(throwing: BridgeError(code: e["code"]?.int ?? -32603, message: e["message"]?.string ?? "error",
-                                               holder: e["data"]?["holders"]?.array?.first?["entrypoint"]?.string))
+                                               problem: problem, agentName: problem?.agent.map { agentLabel($0) }))
             } else {
                 c.resume(returning: m["result"] ?? .null)
             }

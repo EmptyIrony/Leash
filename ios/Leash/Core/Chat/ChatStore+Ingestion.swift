@@ -287,8 +287,11 @@ extension ChatStore {
 
     @discardableResult
     func apply(_ u: JSON, seq: Int? = nil, live: Bool = false) -> Bool {
-        if let child = u["_meta"]?["leash"]?["subagent"]?.string { applyChild(child, u, live: live); return true }
-        let synthetic = u["_meta"]?["leash"]?["synthetic"]?.bool == true
+        // the bridge's own part of the update, read once: a malformed one is not shown as something else (Android does the same)
+        let leash: LeashMeta?
+        do { leash = try LeashMeta.of(u) } catch { loadError = error.localizedDescription; return false }
+        if let leash, let child = leash.subagent { applyChild(child, u, leash: leash, live: live); return true }
+        let synthetic = leash?.synthetic == true
         switch u["sessionUpdate"]?.string {
         case "subagent_update":
             announce(u, in: nil, live: live)
@@ -296,7 +299,7 @@ extension ChatStore {
         case "user_message_chunk":
             // The bridge records its own echo of every prompt as synthetic (hub.mjs #echo); only "!" shell entries
             // (synthetic + shell) are not the user's message.
-            let shell = u["_meta"]?["leash"]?["shell"]?.bool == true
+            let shell = leash?.shell == true
             if !shell { resetTurnPlans() }
             appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, seq: seq, synthetic: synthetic, echo: !shell, live: live)
             return false
@@ -308,16 +311,16 @@ extension ChatStore {
             return appendText(role: .thought, block: u["content"] ?? .null, messageId: u["messageId"]?.string, seq: seq, synthetic: false)
         case "tool_call":
             guard let id = u["toolCallId"]?.string else { return false }
-            if let existing = toolIndex[id] { existing.apply(u); return true }
+            if let existing = toolIndex[id] { existing.apply(u, leash: leash); return true }
             let t = ToolItem(toolCallId: id)
-            t.apply(u)
+            t.apply(u, leash: leash)
             toolIndex[id] = t
             entries.append(.tool(t))
             return true
         case "tool_call_update":
             guard let id = u["toolCallId"]?.string else { return false }
-            if let t = toolIndex[id] { t.apply(u) } else {
-                let t = ToolItem(toolCallId: id); t.apply(u); toolIndex[id] = t; entries.append(.tool(t))
+            if let t = toolIndex[id] { t.apply(u, leash: leash) } else {
+                let t = ToolItem(toolCallId: id); t.apply(u, leash: leash); toolIndex[id] = t; entries.append(.tool(t))
             }
             return true
         case "plan":
@@ -394,7 +397,7 @@ extension ChatStore {
     }
 
     /// An update from a subagent's own session goes into its transcript, never the root's state.
-    private func applyChild(_ cid: String, _ u: JSON, live: Bool) {
+    private func applyChild(_ cid: String, _ u: JSON, leash: LeashMeta, live: Bool) {
         let s: SubagentItem
         if let known = subIndex[cid] { s = known } else {
             // a trimmed log can start after the announcement: the first update places it here
@@ -434,9 +437,9 @@ extension ChatStore {
         case "session_message_chunk": s.applySessionMessageChunk(u)
         case "tool_call", "tool_call_update":
             guard let id = u["toolCallId"]?.string else { return }
-            if let t = s.toolIndex[id] { t.apply(u); return }
+            if let t = s.toolIndex[id] { t.apply(u, leash: leash); return }
             let t = ToolItem(toolCallId: id)
-            t.apply(u)
+            t.apply(u, leash: leash)
             s.toolIndex[id] = t
             s.entries.append(.tool(t))
         case "leash_auto_approved":

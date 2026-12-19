@@ -31,7 +31,10 @@ bridge sets the content key after encoding (`update` on `UpdatePush`, `events` o
 attach's `configOptions`, `modes`, `availableCommands`, `pending`, `prompt` on `PromptParams`/`RequeueParams`/
 `UnqueueResult`, `params` on `AgentRequest` and `NotificationPush`, `result` on `ResolvedPush`). Clients decode the typed part
 and read the content key as JSON. `BridgeNotice` is the other way round: a typed update inside the log's loose ACP content
-(`{sessionUpdate: "notice", ...BridgeNotice, _meta}`); the clients word it by its `notice` kind.
+(`{sessionUpdate: "notice", ...BridgeNotice, _meta}`); the clients word it by its `notice` kind. So is `LeashMeta`, the
+bridge's `_meta.leash` on any ACP update: the clients read it with hand-written fast paths (`LeashMeta.of`,
+`leashMetaOf`) that their tests hold to the generated decoder on the sample. `CallProblem` is a failed call's
+`error.problem` (the bridge's own failures, by kind; an agent's error has none and keeps its `data` as it is).
 
 The chat streams' `session` (below) is the hub's own list item (the agent's fields plus `_leash`); the bridge sends it to
 the clients flattened, as `SessionEntry` (bridge-rs `router/list.rs`; the fake bridge does the same).
@@ -43,7 +46,7 @@ the clients flattened, as `SessionEntry` (bridge-rs `router/list.rs`; the fake b
   The Apple tests (`ios/LeashMacTests`, via `TestFixtures`) and the replay fake bridge (`ios/Tests/FakeBridge/fake-bridge.mjs`)
   use them too.
 - `raw/<name>.json`: the same stream before the bridge's per-tool work (bridge-rs `hub/toolnotes.rs`): agy's command-output
-  preamble still in the text and no `_meta.leash.tool` notes (`{editedPath?, adds, dels, created, commit}`) on the tool
+  preamble still in the text and no `_meta.leash.tool` notes (`ToolNote`) on the tool
   events. `<name>.json` is generated from it; a stream with no tool events needs no raw copy.
 - `<name>.expected.json`: parity cases for that stream. Each case has `steps` that drive a fresh `ChatStore` and an
   `expect`: a platform-neutral projection of `displayItems()` (item kinds, texts, tool ids/kinds/statuses, checklists,

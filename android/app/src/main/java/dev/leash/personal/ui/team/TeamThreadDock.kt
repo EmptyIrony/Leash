@@ -74,6 +74,8 @@ import dev.leash.personal.ui.design.components.dockInsets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
+import dev.leash.personal.text.res
+import dev.leash.personal.text.errorText
 
 /** Isolated composer & hand-over state so typing never recomposes the timeline. */
 class TeamComposerState {
@@ -135,6 +137,7 @@ fun TeamThreadDock(
     onHeightChanged: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val words = res()
     val state by model.state.collectAsStateWithLifecycle()
     val isSample = team.isSample(state)
     val c = Leash.colors
@@ -251,11 +254,11 @@ fun TeamThreadDock(
                     composer.handOverNeedsFolder = true
                     haptics.touch(Haptic.Warning)
                 } else {
-                    if (handing) composer.handOverError = e.message else composer.composerError = e.message
+                    if (handing) composer.handOverError = words.errorText(e) else composer.composerError = words.errorText(e)
                     haptics.touch(Haptic.Error)
                 }
             } catch (e: Exception) {
-                val msg = e.message ?: e.toString()
+                val msg = words.errorText(e)
                 if (handing) composer.handOverError = msg else composer.composerError = msg
                 haptics.touch(Haptic.Error)
             } finally {

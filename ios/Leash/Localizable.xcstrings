@@ -10613,6 +10613,546 @@
           }
         }
       }
+    },
+    "This conversation is no longer on the computer.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个对话已经不在电脑上了。"
+          }
+        }
+      }
+    },
+    "This conversation is not open on the bridge. Open it again and retry.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个对话没有在 Bridge 上打开。请重新打开后再试。"
+          }
+        }
+      }
+    },
+    "That message is no longer in the conversation.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这条消息已经不在对话里了。"
+          }
+        }
+      }
+    },
+    "This image is no longer available.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这张图片已经拿不到了。"
+          }
+        }
+      }
+    },
+    "Claude Code in a terminal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端里的 Claude Code"
+          }
+        }
+      }
+    },
+    "the Claude desktop app": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude 桌面 App"
+          }
+        }
+      }
+    },
+    "another app": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一个 App"
+          }
+        }
+      }
+    },
+    "This conversation is busy in %@. Wait until it finishes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个对话正在%@里忙，请等它结束。"
+          }
+        }
+      }
+    },
+    "This conversation changed on another device. Reload it and try again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个对话在另一台设备上有了变化。请重新加载后再试。"
+          }
+        }
+      }
+    },
+    "%@ has a conversation running. Try again when it finishes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 有对话正在运行，等它结束后再试。"
+          }
+        }
+      }
+    },
+    "The agent is working. Try again when the turn ends.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 正在工作，等这一轮结束后再试。"
+          }
+        }
+      }
+    },
+    "Answer the waiting requests first.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先回应等待中的请求。"
+          }
+        }
+      }
+    },
+    "A shell command is already running in this conversation.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个对话里已经有一条 shell 命令在运行。"
+          }
+        }
+      }
+    },
+    "The message was already sent.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这条消息已经发出去了。"
+          }
+        }
+      }
+    },
+    "The conversation started over on the bridge. Open it again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个对话在 Bridge 上重新开始了，请重新打开。"
+          }
+        }
+      }
+    },
+    "This request was already answered.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个请求已经有人回应了。"
+          }
+        }
+      }
+    },
+    "%@ is not running.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 没有运行。"
+          }
+        }
+      }
+    },
+    "The agent restarted. Try again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 重启了，请再试一次。"
+          }
+        }
+      }
+    },
+    "The agent stopped. Try again once it is running.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 已停止，等它运行后再试。"
+          }
+        }
+      }
+    },
+    "The computer took too long to answer.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑太久没有回应。"
+          }
+        }
+      }
+    },
+    "The bridge is shutting down.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bridge 正在关闭。"
+          }
+        }
+      }
+    },
+    "%@ cannot be steered while it works.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 工作时不能引导。"
+          }
+        }
+      }
+    },
+    "%@ cannot undo to this message.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不能撤销到这条消息。"
+          }
+        }
+      }
+    },
+    "%@ cannot fork conversations.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不能分叉对话。"
+          }
+        }
+      }
+    },
+    "%@ can only fork from the end of this conversation.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 只能从这个对话的末尾分叉。"
+          }
+        }
+      }
+    },
+    "%@ has no Turbo. Use its own permission modes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 没有 Turbo，请用它自己的权限模式。"
+          }
+        }
+      }
+    },
+    "%@ has no Orchestrator setting.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 没有 Orchestrator 设置。"
+          }
+        }
+      }
+    },
+    "%@ cannot answer side questions.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不支持旁路提问。"
+          }
+        }
+      }
+    },
+    "%@ cannot update itself.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不支持自行更新。"
+          }
+        }
+      }
+    },
+    "%@ cannot use Phone Use.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不能使用 Phone Use。"
+          }
+        }
+      }
+    },
+    "%@ cannot open earlier conversations.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 无法打开之前的对话。"
+          }
+        }
+      }
+    },
+    "The bridge has no agent called %@.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bridge 上没有叫 %@ 的 agent。"
+          }
+        }
+      }
+    },
+    "The agent is busy. Wait until the turn finishes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 正忙，请等这一轮结束。"
+          }
+        }
+      }
+    },
+    "Background tasks or subagents are still running.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台任务或子 agent 还在运行。"
+          }
+        }
+      }
+    },
+    "The agent refused to rewind this conversation.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 拒绝回退这个对话。"
+          }
+        }
+      }
+    },
+    "The agent would not rewind.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 没有回退。"
+          }
+        }
+      }
+    },
+    "No snapshot of the files was kept for this message, so its file changes cannot be undone.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这条消息没有保存文件快照，无法撤销它的文件改动。"
+          }
+        }
+      }
+    },
+    "Only files in the home folder can be opened.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只能打开主目录里的文件。"
+          }
+        }
+      }
+    },
+    "This is a folder, not a file.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这是文件夹，不是文件。"
+          }
+        }
+      }
+    },
+    "The file is too large (%@; the limit is %@).": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件太大（%1$@，上限 %2$@）。"
+          }
+        }
+      }
+    },
+    "No such file: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有这个文件：%@"
+          }
+        }
+      }
+    },
+    "Could not read %@ (%@).": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取 %1$@（%2$@）。"
+          }
+        }
+      }
+    },
+    "The file did not arrive on the computer. Try again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件没能传到电脑上，请再试一次。"
+          }
+        }
+      }
+    },
+    "This thread no longer exists.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 thread 已经不存在了。"
+          }
+        }
+      }
+    },
+    "That conversation is already in a thread.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个对话已经在一个 thread 里了。"
+          }
+        }
+      }
+    },
+    "Nobody holds this thread. Hand it to an agent.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 thread 没人负责，请交给一个 agent。"
+          }
+        }
+      }
+    },
+    "A hand-over of this thread is under way. Wait for it to finish.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 thread 正在交接，请等交接完成。"
+          }
+        }
+      }
+    },
+    "This thread is done. Reopen it first.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 thread 已经完成，请先重新打开。"
+          }
+        }
+      }
+    },
+    "%@ holds it already.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已经在负责了。"
+          }
+        }
+      }
+    },
+    "%@ works on another computer: say which folder there has this project.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 在另一台电脑上工作：请说明那台电脑上哪个文件夹是这个项目。"
+          }
+        }
+      }
+    },
+    "%@ has no conversation in this thread yet.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 在这个 thread 里还没有对话。"
+          }
+        }
+      }
+    },
+    "This schedule no longer exists.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个定时任务已经不存在了。"
+          }
+        }
+      }
+    },
+    "It is starting already.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它已经在启动了。"
+          }
+        }
+      }
+    },
+    "Nothing in this thread waits for approval.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 thread 里没有等待批准的内容。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

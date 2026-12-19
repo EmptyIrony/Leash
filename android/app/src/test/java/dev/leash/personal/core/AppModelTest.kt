@@ -559,7 +559,7 @@ class AppModelTest {
     @Test fun anAttachLockedElsewhereRecordsTheHolder() = runTest {
         val r = Rig(this)
         r.link.on("session/list") { sessionList(session("a")) }
-        r.link.on("bridge/attach") { throw BridgeError(BridgeError.LOCKED_ELSEWHERE, "open elsewhere", "claude-desktop") }
+        r.link.on("bridge/attach") { throw BridgeError.lockedElsewhere("claude-desktop") }
         connect(r)
         val st = r.model.store("a")
         r.model.attach(st)
@@ -693,7 +693,7 @@ class AppModelTest {
         val r = Rig(this)
         connect(r)
         val st = r.model.store("a")
-        r.link.on("session/prompt") { throw BridgeError(BridgeError.LOCKED_ELSEWHERE, "locked", "cli") }
+        r.link.on("session/prompt") { throw BridgeError.lockedElsewhere("cli") }
         r.model.send(st, "hello", attachments = listOf(jsonObj("type" to "resource_link", "uri" to "file:///x/a.txt", "name" to "a.txt")))
         runCurrent()
         assertNull(st.pendingEcho)

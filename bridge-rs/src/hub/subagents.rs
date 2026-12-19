@@ -2,20 +2,18 @@
 //! made up from agy's invoke_subagent tool calls, since `agy acp` has no subagent_update yet.
 
 use super::state::*;
-use super::util::{child_busy, extract_tool_text, is_obj, normalize_update, with_leash, CHILD_DROPPED};
+use super::util::{child_busy, extract_tool_text, is_obj, normalize_update, CHILD_DROPPED};
 use super::{subagents_running, Hub, HubEvent, Locked, SubagentQuery, SubagentStatus};
 use crate::agylock::is_safe_conversation_id;
-use crate::json::{self, Map, Value};
-use crate::protocol::{BridgeNotice, NoticeKind, NoticeSeverity};
+use crate::json::{self, Value};
+use crate::protocol::{BridgeNotice, LeashMeta, NoticeKind, NoticeSeverity};
 use crate::rt;
 use std::collections::{HashMap, HashSet};
 
 fn first_truthy<'a>(vs: &[&'a Value]) -> &'a Value { vs.iter().find(|v| v.truthy()).copied().unwrap_or(&crate::json::NULL) }
 
 fn leash_meta(child: Option<&str>) -> Value {
-    let mut l = obj! { "synthetic" => true };
-    if let Some(c) = child { l.set("subagent", c); }
-    obj! { "leash" => l }
+    LeashMeta { synthetic: Some(true), subagent: child.map(String::from), ..Default::default() }.meta()
 }
 
 const CID_KEYS: [&str; 4] = ["conversationId", "conversation_id", "ConversationId", "ConversationID"];
@@ -473,9 +471,7 @@ impl Hub {
         let u = if u.is_null() { Value::object() } else { u };
         if u.get("sessionUpdate").as_str().is_some_and(|k| CHILD_DROPPED.contains(&k)) { return; }
         self.track_subagent(st, child_id, &u, None);
-        let mut extra = Map::new();
-        extra.insert("subagent", child_id);
-        let rec = with_leash(&u, extra);
+        let rec = LeashMeta { subagent: Some(child_id.to_string()), ..Default::default() }.merged_into(u);
         self.record(st, root, rec);
     }
 }

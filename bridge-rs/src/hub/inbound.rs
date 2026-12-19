@@ -263,7 +263,7 @@ impl Hub {
     }
 
     pub(crate) fn reply_locked(&self, st: &mut Locked<'_>, _client: Option<&ClientRef>, key: &str, result: Value, error: Value) -> RpcResult {
-        let Some(p) = st.pending.get(key).cloned() else { return Err(RpcError::new(-32002, "request already resolved")) };
+        let Some(p) = st.pending.get(key).cloned() else { return Err(RpcError::of(-32002, crate::protocol::CallFailure::AlreadyResolved, "request already resolved")) };
         if let Some(a) = st.agent.clone() {
             if error.truthy() { a.respond_error(&p.rpc_id, error)?; } else { a.respond(&p.rpc_id, result.clone())?; }
         }

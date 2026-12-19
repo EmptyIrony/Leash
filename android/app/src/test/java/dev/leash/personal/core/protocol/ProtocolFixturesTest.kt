@@ -124,6 +124,8 @@ class ProtocolFixturesTest {
         "PhoneResponse" to serializer<PhoneResponse>(),
         "PhoneRelayFrame" to serializer<PhoneRelayFrame>(),
         "PresenceFrame" to serializer<PresenceFrame>(),
+        "LeashMeta" to serializer<LeashMeta>(),
+        "CallProblem" to serializer<CallProblem>(),
     )
 
     @Test
@@ -158,6 +160,38 @@ class ProtocolFixturesTest {
         assertEquals(null, decodeProtocol<QuotaInfo>(JsonNull, "quota"))
         val extra = ProtocolJson.parseToJsonElement("""{"op":"quota","agentId":"agy","quota":{"pools":[],"fetchedAt":1,"later":true}}""")
         assertEquals("agy", decodeProtocol<QuotaPush>(extra, "push")!!.agentId)
+    }
+
+    /** The hot-path reader of `_meta.leash` reads what the generated decoder reads, and refuses what it refuses. */
+    @Test
+    fun leashMetaIsReadLikeTheGeneratedDecoderReadsIt() {
+        val sample = ProtocolJson.parseToJsonElement(File(protocolFixturesDir(), "LeashMeta.json").readText())
+        val update = JsonObject(mapOf("sessionUpdate" to JsonPrimitive("tool_call"), "_meta" to JsonObject(mapOf("leash" to sample))))
+        assertEquals(decodeProtocol<LeashMeta>(sample, "leash"), leashMetaOf(update))
+        assertEquals(null, leashMetaOf(JsonObject(mapOf("sessionUpdate" to JsonPrimitive("agent_message_chunk")))))
+        assertEquals(null, leashMetaOf(ProtocolJson.parseToJsonElement("""{"_meta":{"other":1}}""")))
+        assertEquals(LeashMeta(synthetic = true), leashMetaOf(ProtocolJson.parseToJsonElement("""{"_meta":{"leash":{"synthetic":true,"later":1}}}""")))
+        for (bad in listOf(
+            """{"leash":"yes"}""", """{"leash":{"synthetic":"true"}}""", """{"leash":{"clientId":3}}""",
+            """{"leash":{"tool":{"adds":1,"dels":0,"created":false}}}""", """{"leash":{"tool":{"adds":-1,"dels":0,"created":false,"commit":false}}}""",
+            """{"leash":{"tool":{"adds":1.5,"dels":0,"created":false,"commit":false}}}""",
+        )) {
+            val u = ProtocolJson.parseToJsonElement("""{"_meta":$bad}""")
+            assertTrue(bad, runCatching { leashMetaOf(u) }.exceptionOrNull() is ProtocolError)
+            assertEquals(null, leashMetaOrNull(u))
+        }
+    }
+
+    @Test
+    fun base64IsDecodedStrictlyASliceAtATime() {
+        val bytes = ByteArray(200_003) { (it * 31 + 7).toByte() }
+        val text = java.util.Base64.getEncoder().encodeToString(bytes)
+        assertTrue(bytes.contentEquals(decodeBase64(text, "file")))
+        assertEquals(0, decodeBase64("", "file").size)
+        assertTrue("hi".toByteArray().contentEquals(decodeBase64("aGk=", "file")))
+        for (bad in listOf("aGk", "aG=k", "aGk=\n", "aé==", "aGk-", "YWJjZGVm\n\n\n\n")) {
+            assertTrue(bad, runCatching { decodeBase64(bad, "file") }.exceptionOrNull() is ProtocolError)
+        }
     }
 
     @Test

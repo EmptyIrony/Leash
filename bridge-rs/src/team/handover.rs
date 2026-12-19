@@ -6,7 +6,7 @@ use super::util::*;
 use super::{params, s, Team, TeamState};
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
-use crate::protocol::{TeamHandOverParams, TeamThreadParams};
+use crate::protocol::{CallFailure, CallProblem, TeamHandOverParams, TeamThreadParams};
 use crate::rt;
 
 /// What an agent taking a thread gets.
@@ -24,11 +24,11 @@ impl Team {
         let to = p.to.clone();
         let fresh = p.fresh == Some(true);
         let t = st.threads.get(&tid).unwrap();
-        if t.get("handoff").truthy() { return Err(RpcError::new(-32044, "a hand-over of this thread is already under way")); }
-        if t.get("doneAt").truthy() { return Err(RpcError::new(-32045, "the thread is done; reopen it first")); }
+        if t.get("handoff").truthy() { return Err(RpcError::of(-32044, CallFailure::HandOverUnderway, "a hand-over of this thread is already under way")); }
+        if t.get("doneAt").truthy() { return Err(RpcError::of(-32045, CallFailure::ThreadDone, "the thread is done; reopen it first")); }
         let holder = t.get("holder").as_str().map(String::from);
-        if holder.as_deref() == Some(to.as_str()) && !fresh { return Err(RpcError::new(-32046, format!("{} holds it already", self.label(&to)))); }
-        if holder.as_deref() == Some(to.as_str()) && !t.at(&["sessions", &to]).truthy() { return Err(RpcError::new(-32048, format!("{} has no conversation in this thread yet", self.label(&to)))); }
+        if holder.as_deref() == Some(to.as_str()) && !fresh { return Err(RpcError::of(-32046, CallProblem::new(CallFailure::AlreadyHolds).agent(&to), format!("{} holds it already", self.label(&to)))); }
+        if holder.as_deref() == Some(to.as_str()) && !t.at(&["sessions", &to]).truthy() { return Err(RpcError::of(-32048, CallProblem::new(CallFailure::NoConversationYet).agent(&to), format!("{} has no conversation in this thread yet", self.label(&to)))); }
         self.hub(&to)?;
         let q = clip_str(p.question.as_deref().unwrap_or(""), 2000);
         let Some(dir) = self.place_for(&st.places, t, &to, p.cwd.as_deref()) else { return Err(self.needs_folder(&to)) };
@@ -77,7 +77,7 @@ impl Team {
     }
 
     pub(crate) fn needs_folder(&self, agent: &str) -> RpcError {
-        RpcError::with_data(-32047, format!("{} works on another computer: say which folder there has this project", self.label(agent)), obj! { "needsFolder" => true, "agent" => agent })
+        RpcError::of(-32047, CallProblem::new(CallFailure::NeedsFolder).agent(agent), format!("{} works on another computer: say which folder there has this project", self.label(agent)))
     }
 
     /// The note, then the hand-over (on a thread of its own).

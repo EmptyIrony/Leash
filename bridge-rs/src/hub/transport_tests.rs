@@ -659,6 +659,9 @@ fn limit_an_upload_is_one_call_of_at_most_25mb() {
     let e = h.handle_call(None, "bridge/upload", obj! { "sessionId" => "s", "name" => "big.bin", "data" => over.as_str() }).unwrap_err();
     assert_eq!(e.code, -32007);
     assert!(e.message.contains("limit 25 MB"), "{}", e.message);
+    let p = e.problem.expect("the apps word it");
+    assert_eq!((p.kind, p.limit), (crate::protocol::CallFailure::FileTooLarge, Some(MAX_UPLOAD as u64)));
+    assert!(p.size.unwrap() > MAX_UPLOAD as u64);
     assert_eq!(h.handle_call(None, "bridge/upload", obj! { "name" => "x" }).unwrap_err().code, -32602);
     h.stop();
 }
@@ -696,6 +699,11 @@ fn limit_read_file_text_is_512k_by_default_and_4mb_at_most() {
     std::fs::write(&bin, [1u8, 0, 2, 3]).unwrap();
     let r = read(obj! { "path" => bin.as_str() });
     assert!(r.get("binary").truthy() && r.get("text").is_null());
+    // what goes wrong is a kind with the path, for the apps to word
+    let e = h.handle_call(None, "bridge/readFile", obj! { "path" => format!("{}/missing.txt", dir) }).unwrap_err();
+    assert_eq!(e.problem.as_ref().map(|p| p.kind), Some(crate::protocol::CallFailure::FileNotFound), "{}", e.message);
+    let e = h.handle_call(None, "bridge/readFile", obj! { "path" => dir.as_str(), "mode" => "base64" }).unwrap_err();
+    assert_eq!((e.code, e.problem.as_ref().map(|p| p.kind)), (-32006, Some(crate::protocol::CallFailure::NotAFile)));
     let _ = std::fs::remove_dir_all(&dir);
     h.stop();
 }

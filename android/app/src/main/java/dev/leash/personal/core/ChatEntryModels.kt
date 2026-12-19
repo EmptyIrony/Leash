@@ -1,5 +1,7 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.LeashMeta
+import dev.leash.personal.core.protocol.leashMetaOrNull
 import java.util.UUID
 import kotlinx.serialization.json.JsonElement
 
@@ -231,7 +233,11 @@ class ToolItem(val toolCallId: String) {
             return out
         }
 
-    fun apply(u: JsonElement) {
+    /** A request's `toolCall` on its own (approval trays, notifications): its notes read from it. */
+    fun apply(u: JsonElement) = apply(u, leashMetaOrNull(u))
+
+    /** One of the tool's events, with the `_meta.leash` its store already read ([leashMetaOf]). */
+    fun apply(u: JsonElement, leash: LeashMeta?) {
         u["name"].string?.let { name = it }
         u["title"].string?.takeIf { it.isNotEmpty() }?.let { title = it; asked = false }
         val q = (u["args"] ?: u["rawInput"])["questions"][0]["question"].string
@@ -243,12 +249,12 @@ class ToolItem(val toolCallId: String) {
         u["kind"].string?.let { kind = it }
         u["status"].string?.let { status = it }
         u["content"].array?.let { c -> content = c.mapNotNull(::parseContent) }
-        u["_meta"]["leash"]["tool"].obj?.let { n ->
-            diffAdds = n["adds"].int ?: 0
-            diffDels = n["dels"].int ?: 0
-            editedPath = n["editedPath"].string
-            created = n["created"].bool == true
-            commit = n["commit"].bool == true
+        leash?.tool?.let { n ->
+            diffAdds = n.adds.toInt()
+            diffDels = n.dels.toInt()
+            editedPath = n.editedPath
+            created = n.created
+            commit = n.commit
         }
         u["locations"].array?.let { l ->
             locations = l.mapNotNull { loc ->

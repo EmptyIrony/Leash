@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "shell": true,
+  "historyTruncated": true,
+  "subagent": "s-claude-sub-1",
+  "clientId": "3",
+  "tool": {
+    "editedPath": "/Users/me/game/src/save.rs",
+    "adds": 12,
+    "dels": 3,
+    "created": false,
+    "commit": true
+  }
+}

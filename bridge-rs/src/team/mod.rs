@@ -35,7 +35,7 @@ use crate::client::{Client, ClientRef};
 use crate::hub::state::OMap;
 use crate::hub::{Hub, HubEvent, LogFn};
 use crate::json::{self, Value};
-use crate::protocol::{self, BoardMember, BoardSnapshot, BoardThread, Count, TeamPush, TeamThreadResult};
+use crate::protocol::{self, CallFailure, CallProblem, BoardMember, BoardSnapshot, BoardThread, Count, TeamPush, TeamThreadResult};
 use crate::rt::{self, TimerId};
 use crate::text::js_trim;
 use std::collections::{HashMap, HashSet};
@@ -335,7 +335,7 @@ impl Team {
 
     /// A call's result: the thread as it is now.
     pub(crate) fn thread_result(&self, st: &TeamState, tid: &str) -> RpcResult {
-        let Some(t) = st.threads.get(tid) else { return Err(RpcError::new(-32040, format!("no thread {}", tid))) };
+        let Some(t) = st.threads.get(tid) else { return Err(RpcError::of(-32040, CallFailure::NoThread, format!("no thread {}", tid))) };
         Ok(protocol::to_value(&TeamThreadResult { thread: self.view(t) }))
     }
 
@@ -359,15 +359,17 @@ impl Team {
     // ------------------------------------------------------------------ lookups
 
     pub(crate) fn thread_id(st: &TeamState, id: &str) -> RpcResult<String> {
-        if st.threads.has(id) { Ok(id.to_string()) } else { Err(RpcError::new(-32040, format!("no thread {}", id))) }
+        if st.threads.has(id) { Ok(id.to_string()) } else { Err(RpcError::of(-32040, CallFailure::NoThread, format!("no thread {}", id))) }
     }
 
     /// The hub of a running agent.
     pub(crate) fn hub(&self, id: &str) -> RpcResult<Hub> {
-        let Some(h) = self.hubs.get(id) else { return Err(RpcError::new(-32010, format!("unknown agent {}", id))) };
+        let Some(h) = self.hubs.get(id) else { return Err(RpcError::of(-32010, CallProblem::new(CallFailure::UnknownAgent).agent(id), format!("unknown agent {}", id))) };
         if h.agent_state() != "ready" {
             let e = h.agent_error();
-            return Err(RpcError::new(-32041, format!("{} is not running{}", h.label, e.map(|e| format!(": {}", crate::hub::problem_text(&e))).unwrap_or_default())));
+            let text = e.as_ref().map(|e| format!(": {}", crate::hub::problem_text(e))).unwrap_or_default();
+            let problem = CallProblem { agent_problem: e, ..CallProblem::new(CallFailure::AgentNotReady).agent(id) };
+            return Err(RpcError::of(-32041, problem, format!("{} is not running{}", h.label, text)));
         }
         Ok(h.clone())
     }

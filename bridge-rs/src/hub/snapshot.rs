@@ -2,7 +2,7 @@
 
 use super::util::{is_tool, subagent_of, CHUNK_KINDS};
 use crate::json::{Map, Value};
-use crate::protocol::{BridgeNotice, NoticeKind, NoticeSeverity};
+use crate::protocol::{BridgeNotice, LeashMeta, NoticeKind, NoticeSeverity};
 use crate::text::{js_len, js_slice};
 use std::collections::{HashMap, HashSet};
 
@@ -37,10 +37,15 @@ impl Ev {
 
 fn kb(n: usize) -> String { format!("{} KB", ((n as f64 / 1024.0).round() as i64).max(1)) }
 
+/// The notice's `_meta.leash`: the start of the conversation (or of the subagent's) is cut off.
+fn truncated(subagent: Option<&str>) -> LeashMeta {
+    LeashMeta { synthetic: Some(true), history_truncated: Some(true), subagent: subagent.map(String::from), ..Default::default() }
+}
+
 /// The first event of a snapshot that lacks the start of the conversation.
 pub fn truncation_marker(seq: u64) -> Ev {
     let notice = BridgeNotice { notice: NoticeKind::HistoryTruncated, severity: NoticeSeverity::Info, description: None };
-    Ev { seq, update: notice.update(obj! { "leash" => obj! { "synthetic" => true, "historyTruncated" => true } }) }
+    Ev { seq, update: notice.update(truncated(None).meta()) }
 }
 
 pub fn is_truncation_marker(e: Option<&Ev>) -> bool {
@@ -302,16 +307,12 @@ pub fn fit_snapshot(events: Vec<Ev>, budget: usize, o: FitOpts) -> Vec<Ev> {
     if o.shed {
         step(&mut out, &mut |u, _| if subagent_of(u).truthy() { short_tool(u).map(Some) } else { None });
         let mut noted: HashSet<String> = HashSet::new();
-        step(&mut out, &mut |u, seq| {
+        step(&mut out, &mut |u, _| {
             let child = subagent_of(u);
             if !child.truthy() || u.get("sessionUpdate").as_str() == Some("subagent_update") { return None; }
             if !noted.insert(child.to_json()) { return Some(None); }
-            let note = truncation_marker(seq).update;
-            let mut leash = note.get("_meta").get("leash").clone();
-            leash.set("subagent", child.clone());
-            let mut n = note;
-            n.set("_meta", obj! { "leash" => leash });
-            Some(Some(n))
+            let notice = BridgeNotice { notice: NoticeKind::HistoryTruncated, severity: NoticeSeverity::Info, description: None };
+            Some(Some(notice.update(truncated(child.as_str()).meta())))
         });
         step(&mut out, &mut |u, _| if subagent_of(u).truthy() { None } else { short_tool(u).map(Some) });
     }

@@ -233,7 +233,8 @@ function sessionListPayload() {
 
 async function handleCall(client, state, id, method, params) {
   const ok = result => client.sendJson({ op: 'result', id, result });
-  const err = (code, message, data) => client.sendJson({ op: 'result', id, error: { code, message, ...(data ? { data } : {}) } });
+  // like the bridge: its own failures name a kind (bridge-rs protocol/errors.rs CallProblem), the message is for logs
+  const err = (code, message, problem) => client.sendJson({ op: 'result', id, error: { code, message, ...(problem ? { problem } : {}) } });
 
   switch (method) {
     case 'session/list':
@@ -388,7 +389,7 @@ async function handleCall(client, state, id, method, params) {
         });
       }
 
-      return err(-32004, `unknown session ${sid}`);
+      return err(-32004, `unknown session ${sid}`, { kind: 'unknownSession' });
     }
 
     case 'session/prompt': {
@@ -397,7 +398,7 @@ async function handleCall(client, state, id, method, params) {
       const promptText = blocks.filter(b => b.type === 'text').map(b => b.text ?? '').join('\n');
 
       if (sid === 'midturn-error') {
-        return err(-32601, 'Antigravity does not support steering mid-turn');
+        return err(-32601, 'Antigravity does not support steering mid-turn', { kind: 'unsupported', agent: 'agy', feature: 'steering' });
       }
 
       if (sid === 'full-turn-tools-diff') {

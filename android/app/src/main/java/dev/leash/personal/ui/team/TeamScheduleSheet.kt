@@ -57,6 +57,8 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import dev.leash.personal.text.res
+import dev.leash.personal.text.errorText
 
 /** Create or edit a Team schedule. Mirrors `IOSTeamScheduleSheet`. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +70,7 @@ fun TeamScheduleSheet(
     members: List<TeamMember>,
     onDismiss: () -> Unit,
 ) {
+    val words = res()
     val state by model.state.collectAsStateWithLifecycle()
     val sample by team.sampleState.collectAsStateWithLifecycle()
     val board = remember(state, sample) { team.board(state, sample) }
@@ -151,7 +154,7 @@ fun TeamScheduleSheet(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
+                error = words.errorText(e)
                 haptics.touch(Haptic.Error)
             } finally {
                 busy = false
@@ -237,7 +240,7 @@ fun TeamScheduleSheet(
                             scope.launch {
                                 try { team.runSchedule(existing.id); haptics.touch(Haptic.Success) }
                                 catch (e: CancellationException) { throw e }
-                                catch (e: Exception) { error = e.message ?: e.toString(); haptics.touch(Haptic.Error) }
+                                catch (e: Exception) { error = words.errorText(e); haptics.touch(Haptic.Error) }
                                 finally { busy = false }
                             }
                         }) else null,
@@ -273,7 +276,7 @@ fun TeamScheduleSheet(
                 scope.launch {
                     try { team.deleteSchedule(existing.id); onDismiss() }
                     catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { error = e.message ?: e.toString(); haptics.touch(Haptic.Error) }
+                    catch (e: Exception) { error = words.errorText(e); haptics.touch(Haptic.Error) }
                     finally { busy = false }
                 }
             },

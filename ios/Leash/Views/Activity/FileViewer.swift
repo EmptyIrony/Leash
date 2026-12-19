@@ -198,7 +198,7 @@ struct FileViewer: View {
             }
         } catch is CancellationError {
             return
-        } catch let e as BridgeError where e.code == -32006 {
+        } catch let e as BridgeError where e.problem?.kind == .notAFile {
             isDirectory = true
         } catch let e as BridgeError where e.code == AppModel.fileTooLarge {
             // fallback when connected to an older bridge without chunked downloads

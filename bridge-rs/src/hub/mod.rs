@@ -286,7 +286,7 @@ impl PhoneApi for NoPhone {
     fn drop_server(&self, _: &str) {}
     fn has(&self, _: &str) -> bool { false }
     fn declarations(&self, _: &str) -> Vec<Value> { Vec::new() }
-    fn handle(&self, _: Value, _: Cancel) -> RpcResult { Err(RpcError::new(-32601, "phone use is not available")) }
+    fn handle(&self, _: Value, _: Cancel) -> RpcResult { Err(RpcError::of(-32601, crate::protocol::CallProblem { feature: Some(crate::protocol::AgentFeature::PhoneUse), ..crate::protocol::CallFailure::Unsupported.into() }, "phone use is not available")) }
 }
 
 impl Core {

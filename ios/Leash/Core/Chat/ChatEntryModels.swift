@@ -107,7 +107,10 @@ final class ToolItem: Identifiable {
         }
     }
 
-    func apply(_ u: JSON) {
+    func apply(_ u: JSON) { apply(u, leash: LeashMeta.orNil(u)) }
+
+    /// One of the tool's events, with the `_meta.leash` its store already read (`LeashMeta.of`).
+    func apply(_ u: JSON, leash: LeashMeta?) {
         if let n = u["name"]?.string { name = n }
         if let t = u["title"]?.string, !t.isEmpty { title = t }
         if name == "ask_question", let q = (u["args"] ?? u["rawInput"])?["questions"]?[0]?["question"]?.string { title = String(localized: "Asked: \(q)") }
@@ -117,12 +120,12 @@ final class ToolItem: Identifiable {
         if let k = u["kind"]?.string { kind = k }
         if let s = u["status"]?.string { status = s }
         if let c = u["content"]?.array { content = c.compactMap(ToolItem.parseContent) }
-        if let n = u["_meta"]?["leash"]?["tool"], n.object != nil {
-            diffAdds = n["adds"]?.int ?? 0
-            diffDels = n["dels"]?.int ?? 0
-            editedPath = n["editedPath"]?.string
-            created = n["created"]?.bool == true
-            commit = n["commit"]?.bool == true
+        if let n = leash?.tool {
+            diffAdds = n.adds
+            diffDels = n.dels
+            editedPath = n.editedPath
+            created = n.created
+            commit = n.commit
         }
         if let l = u["locations"]?.array {
             locations = l.compactMap { loc in

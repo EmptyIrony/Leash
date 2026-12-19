@@ -10,7 +10,7 @@ use super::{busy, subagents_running, Core, Hub};
 use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
-use crate::protocol::{self, AttachParams, AttachResult, HistoryParams, HistoryResult, SessionCreatedPush};
+use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, AttachParams, AttachResult, HistoryParams, HistoryResult, SessionCreatedPush};
 use super::calls::params_of;
 use crate::rt::{self, Deferred};
 use std::collections::HashSet;
@@ -85,7 +85,7 @@ impl Hub {
         rest.remove("phoneUse");
         rest.remove("teamThread");
         let cwd = if rest.get("cwd").truthy() { rest.get("cwd").to_js_string() } else { self.home.clone() };
-        if phone_use && !phone_use_ok { return Err(RpcError::new(-32601, format!("{} cannot use an MCP server that Leash serves (it has no MCP over ACP)", self.label))); }
+        if phone_use && !phone_use_ok { return Err(RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::PhoneUse), format!("{} cannot use an MCP server that Leash serves (it has no MCP over ACP)", self.label))); }
         let phone = if phone_use { Some(self.phone.declare()) } else { None };
         let ext = self.extensions_for(&cwd, None, team_thread)?;
         let drop_all = |phone: &Option<Value>, ext: &Value| {
@@ -114,7 +114,7 @@ impl Hub {
         self.apply_orchestrator_policy(&agent, &sid, false, false);
         let view = {
             let mut st = self.lock();
-            if !Self::same_agent(&st, &agent) { return Err(RpcError::new(-32099, "agent restarted during session/new")); }
+            if !Self::same_agent(&st, &agent) { return Err(RpcError::of(-32099, CallFailure::AgentRestarted, "agent restarted during session/new")); }
             let s = st.sessions.get_mut(&sid).unwrap();
             s.loaded = true;
             s.unlisted = Some(Unlisted { at: rt::iso_now(), title: Value::Null, prompted: false });
@@ -216,7 +216,7 @@ impl Hub {
                 }
                 if record && !s.config_options.is_null() {
                     let opts = s.config_options.clone();
-                    self.record(&mut st, sid, obj! { "sessionUpdate" => "config_option_update", "configOptions" => opts, "_meta" => obj! { "leash" => obj! { "synthetic" => true } } });
+                    self.record(&mut st, sid, obj! { "sessionUpdate" => "config_option_update", "configOptions" => opts, "_meta" => crate::protocol::LeashMeta::synthetic().meta() });
                 }
             }
         }
@@ -363,7 +363,7 @@ impl Hub {
         let mut mcp: Vec<Value> = if phone_use { self.phone.declarations(sid) } else { vec![] };
         mcp.extend(ext.get("mcpServers").items().iter().cloned());
         let method = if caps.get("loadSession").truthy() { "session/load" } else if caps.at(&["sessionCapabilities", "resume"]).truthy() { "session/resume" } else { "" };
-        if method.is_empty() { return Err(RpcError::new(-32003, "agent cannot load or resume sessions")); }
+        if method.is_empty() { return Err(RpcError::of(-32003, CallProblem::new(CallFailure::CannotResume).agent(&self.id), "agent cannot load or resume sessions")); }
         let params = self.with_session_meta(obj! { "sessionId" => sid, "cwd" => cwd, "mcpServers" => mcp });
         let drop_ext = || if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } };
         let with = { let st = self.lock(); self.with_prompts(&st, params.clone(), ext.get("prompts")) };
@@ -380,7 +380,7 @@ impl Hub {
         if let Some(e) = &self.extensions { if !ext.is_null() { e.retire(&self.id, sid, ext.get("ids")); } }
         {
             let mut st = self.lock();
-            if !Self::same_agent(&st, agent) { return Err(RpcError::new(-32099, "agent restarted during load")); }
+            if !Self::same_agent(&st, agent) { return Err(RpcError::of(-32099, CallFailure::AgentRestarted, "agent restarted during load")); }
             let s = st.sessions.get_mut(sid).unwrap();
             if r.get("configOptions").truthy() { s.config_options = r.get("configOptions").clone(); }
             if r.get("modes").truthy() { s.modes = r.get("modes").clone(); }
@@ -390,7 +390,7 @@ impl Hub {
         }
         self.apply_default_mode(agent, sid);
         let mut st = self.lock();
-        if !Self::same_agent(&st, agent) { return Err(RpcError::new(-32099, "agent restarted during load")); }
+        if !Self::same_agent(&st, agent) { return Err(RpcError::of(-32099, CallFailure::AgentRestarted, "agent restarted during load")); }
         let s = st.sessions.get_mut(sid).unwrap();
         s.loaded = true;
         s.released_elsewhere = false;
@@ -489,13 +489,13 @@ impl Hub {
         let req_epoch = p.epoch.as_deref().unwrap_or("");
         let st = self.lock();
         let Some(s) = st.sessions.get(sid) else {
-            return Err(RpcError::new(-32004, "unknown session"));
+            return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session"));
         };
         if !s.loaded {
-            return Err(RpcError::with_data(-32024, "session not loaded; re-attach first", obj! { "reset" => true }));
+            return Err(RpcError::of(-32024, CallFailure::Reattach, "session not loaded; re-attach first"));
         }
         if !req_epoch.is_empty() && req_epoch != s.epoch {
-            return Err(RpcError::with_data(-32024, "session epoch changed; re-attach first", obj! { "reset" => true }));
+            return Err(RpcError::of(-32024, CallFailure::Reattach, "session epoch changed; re-attach first"));
         }
         let compacted = full_compacted(s);
         let page = slice_history_page(&compacted, Some(before), budget, s.archive_trimmed);

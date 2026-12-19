@@ -74,6 +74,7 @@ import dev.leash.personal.ui.design.components.LeashSheet
 import dev.leash.personal.ui.design.components.LoadingState
 import dev.leash.personal.ui.design.components.TextArea
 import kotlinx.coroutines.delay
+import dev.leash.personal.text.errorText
 
 /** Extracts the current live step line from a running [ChatStore]. */
 @Composable
@@ -290,6 +291,7 @@ internal fun TeamFolderBrowserSheet(
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val words = res()
     val state by model.state.collectAsStateWithLifecycle()
     val c = Leash.colors
     var path by remember { mutableStateOf<String?>(null) }
@@ -303,7 +305,7 @@ internal fun TeamFolderBrowserSheet(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = e.message ?: e.toString()
+            error = words.errorText(e)
         }
     }
     LeashSheet(

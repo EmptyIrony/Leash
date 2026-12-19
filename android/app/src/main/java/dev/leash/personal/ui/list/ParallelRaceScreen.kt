@@ -75,6 +75,8 @@ import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.components.TextArea
 import kotlinx.coroutines.launch
+import dev.leash.personal.text.res
+import dev.leash.personal.text.errorText
 
 internal class RaceLane(
     val agentId: String,
@@ -99,6 +101,7 @@ fun ParallelRaceScreen(
     onClose: () -> Unit,
     onAdoptChat: (String) -> Unit,
 ) {
+    val words = res()
     val state by model.state.collectAsStateWithLifecycle()
     val c = Leash.colors
     val context = LocalContext.current
@@ -186,7 +189,7 @@ fun ParallelRaceScreen(
                     lane.startedAtMs = Clock.now()
                     model.send(st, text)
                 } catch (e: Exception) {
-                    lane.error = e.message ?: "Failed to start"
+                    lane.error = words.errorText(e)
                 }
             }
         }

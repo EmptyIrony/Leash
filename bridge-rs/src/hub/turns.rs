@@ -7,14 +7,14 @@ use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use super::calls::params_of;
 use crate::json::Value;
-use crate::protocol::{self, BridgeNotice, NoticeKind, NoticeSeverity, ContinueParams, OkResult, PromptHandling, PromptOutcome, PromptParams, QueuePush, RequeueParams, RequeueResult, TurnPush, UnqueueParams, UnqueueResult};
+use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, LeashMeta, BridgeNotice, NoticeKind, NoticeSeverity, ContinueParams, OkResult, PromptHandling, PromptOutcome, PromptParams, QueuePush, RequeueParams, RequeueResult, TurnPush, UnqueueParams, UnqueueResult};
 use crate::rt;
 use crate::text::{js_slice, js_trim};
 
 /// A block's text as Array.join writes it (null and undefined are empty).
 fn join_text(v: &Value) -> String { if v.is_null() { String::new() } else { v.to_js_string() } }
 
-fn synthetic() -> Value { obj! { "leash" => obj! { "synthetic" => true } } }
+fn synthetic() -> Value { LeashMeta::synthetic().meta() }
 
 fn steered() -> Value { protocol::to_value(&PromptHandling { outcome: PromptOutcome::Steered, id: None }) }
 
@@ -68,9 +68,9 @@ impl Hub {
         let mut st = self.lock();
         st.interrupted_on_restart.remove(&sid);
         match st.sessions.get(&sid) {
-            Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before sending", obj! { "stale" => true })),
+            Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::of(-32021, CallFailure::ChangedElsewhere, "conversation changed on another device; reload it before sending")),
             Some(s) if s.loaded => {}
-            _ => return Err(RpcError::new(-32004, "attach to the session before prompting")),
+            _ => return Err(RpcError::of(-32004, CallFailure::NotAttached, "attach to the session before prompting")),
         }
         let item = if blocks.is_empty() { None } else { Some(self.queue_item(&mut st, blocks, client)) };
         let s = st.sessions.get_mut(&sid).unwrap();
@@ -108,7 +108,7 @@ impl Hub {
                 if items.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
                 return self.steer_via_prompt_locked(&mut st, &sid, items, rest, 0);
             }
-            return Err(RpcError::new(-32601, format!("{} does not support steering mid-turn", self.label)));
+            return Err(RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::Steering), format!("{} does not support steering mid-turn", self.label)));
         }
         let Some(item) = item else { return Err(RpcError::new(-32602, "prompt required")) };
         let id = item.id.clone();
@@ -127,9 +127,9 @@ impl Hub {
         let mut st = self.lock();
         st.interrupted_on_restart.remove(&sid);
         match st.sessions.get(&sid) {
-            Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before sending", obj! { "stale" => true })),
+            Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::of(-32021, CallFailure::ChangedElsewhere, "conversation changed on another device; reload it before sending")),
             Some(s) if s.loaded => {}
-            _ => return Err(RpcError::new(-32004, "attach to the session before prompting")),
+            _ => return Err(RpcError::of(-32004, CallFailure::NotAttached, "attach to the session before prompting")),
         }
         if st.sessions.get(&sid).is_some_and(|s| s.running) {
             return Ok(protocol::to_value(&PromptHandling { outcome: PromptOutcome::AlreadyRunning, id: None }));
@@ -190,7 +190,7 @@ impl Hub {
             image_count: blocks.iter().filter(|b| b.get("type").as_str() == Some("image")).count(),
             file_count: links.len(),
             echo_text: echo.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"),
-            text, blocks, client_id: client.map(|c| c.wire_id()).unwrap_or(Value::Null), at: rt::now_ms(), echoed: false,
+            text, blocks, client_id: client.map(|c| c.wire_id()), at: rt::now_ms(), echoed: false,
         }
     }
 
@@ -224,7 +224,7 @@ impl Hub {
             if it.echoed { continue; }
             it.echoed = true;
             for block in &it.blocks {
-                let u = obj! { "sessionUpdate" => "user_message_chunk", "content" => block.clone(), "_meta" => obj! { "leash" => obj! { "synthetic" => true, "clientId" => it.client_id.clone() } } };
+                let u = obj! { "sessionUpdate" => "user_message_chunk", "content" => block.clone(), "_meta" => LeashMeta { synthetic: Some(true), client_id: it.client_id.clone(), ..Default::default() }.meta() };
                 self.record(st, sid, u);
             }
         }
@@ -232,7 +232,7 @@ impl Hub {
 
     pub(crate) fn prepare_turn_locked(&self, st: &mut Locked<'_>, sid: &str, mut items: Vec<QueueItem>, continued: bool) -> RpcResult<(AcpProcess, Vec<Value>)> {
         let agent = self.require_agent(st)?;
-        let Some(s) = st.sessions.get_mut(sid) else { return Err(RpcError::new(-32004, "unknown session")) };
+        let Some(s) = st.sessions.get_mut(sid) else { return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session")) };
         let was_running = s.running && !continued;
         if !was_running {
             s.synth_user_text.clear();
@@ -383,7 +383,7 @@ impl Hub {
         let mut st = self.lock();
         let s = st.sessions.get_mut(&sid);
         let i = s.as_ref().and_then(|s| s.queue.iter().position(|q| q.id == p.id));
-        let (Some(s), Some(i)) = (s, i) else { return Err(RpcError::new(-32024, "message already sent")) };
+        let (Some(s), Some(i)) = (s, i) else { return Err(RpcError::of(-32024, CallFailure::AlreadySent, "message already sent")) };
         let it = s.queue.remove(i);
         if s.queue.is_empty() { s.steer_after_pending = false; }
         self.broadcast_queue(&st, &sid);
@@ -399,7 +399,7 @@ impl Hub {
         let p: RequeueParams = params_of(params)?;
         let sid = p.session_id;
         let mut st = self.lock();
-        if !st.sessions.has(&sid) { return Err(RpcError::new(-32004, "attach to the session before queueing")); }
+        if !st.sessions.has(&sid) { return Err(RpcError::of(-32004, CallFailure::NotAttached, "attach to the session before queueing")); }
         let blocks: Vec<Value> = params.get("prompt").as_array().cloned().unwrap_or_default();
         if blocks.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
         let mut item = self.queue_item(&mut st, blocks, client);

@@ -1,5 +1,8 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.LeashMeta
+import dev.leash.personal.core.protocol.ProtocolError
+import dev.leash.personal.core.protocol.leashMetaOf
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 
@@ -23,6 +26,7 @@ internal fun ChatStore.prependHistoryEntries(events: List<JsonElement>): Int {
         it.configOptions = configOptions
     }
     for (e in events) temp.applyUpdate(e["update"] ?: JsonNull, seq = e["seq"].int)
+    temp.loadError?.let { loadError = it }
     if (temp.entries.isEmpty()) return 0
 
     val toInsert = mutableListOf<ChatEntry>()
@@ -155,13 +159,15 @@ private fun ChatStore.adopt(item: MessageItem, block: JsonElement, type: String?
 }
 
 internal fun ChatStore.applyUpdate(u: JsonElement, live: Boolean = false, seq: Int? = null): Boolean {
-    val child = u["_meta"]["leash"]["subagent"].string
-    if (child != null) { applyChild(child, u, live); return true }
-    val synthetic = u["_meta"]["leash"]["synthetic"].bool == true
+    // the bridge's own part of the update, read once: a malformed one is not shown as something else (Apple does the same)
+    val leash = try { leashMetaOf(u) } catch (e: ProtocolError) { loadError = e.toProblem(); return false }
+    val child = leash?.subagent
+    if (child != null) { applyChild(child, u, leash, live); return true }
+    val synthetic = leash?.synthetic == true
     return when (u["sessionUpdate"].string) {
         "subagent_update" -> { announce(u, null, live); true }
         "user_message_chunk" -> {
-            val shell = u["_meta"]["leash"]["shell"].bool == true
+            val shell = leash?.shell == true
             if (!shell) resetTurnPlans()
             appendText(MessageItem.Role.User, u["content"] ?: JsonNull, u["messageId"].string, seq, synthetic, echo = !shell)
         }
@@ -175,9 +181,9 @@ internal fun ChatStore.applyUpdate(u: JsonElement, live: Boolean = false, seq: I
         }
         "tool_call" -> {
             val id = u["toolCallId"].string ?: return false
-            toolIndex[id]?.let { it.apply(u); return true }
+            toolIndex[id]?.let { it.apply(u, leash); return true }
             val t = ToolItem(id)
-            t.apply(u)
+            t.apply(u, leash)
             toolIndex[id] = t
             entries += ChatEntry.Tool(t)
             true
@@ -185,8 +191,8 @@ internal fun ChatStore.applyUpdate(u: JsonElement, live: Boolean = false, seq: I
         "tool_call_update" -> {
             val id = u["toolCallId"].string ?: return false
             val t = toolIndex[id]
-            if (t != null) t.apply(u) else {
-                val n = ToolItem(id); n.apply(u); toolIndex[id] = n; entries += ChatEntry.Tool(n)
+            if (t != null) t.apply(u, leash) else {
+                val n = ToolItem(id); n.apply(u, leash); toolIndex[id] = n; entries += ChatEntry.Tool(n)
             }
             true
         }
@@ -245,7 +251,7 @@ private fun ChatStore.announce(u: JsonElement, parent: SubagentItem?, live: Bool
     s.applyAnnouncement(u, live)
 }
 
-private fun ChatStore.applyChild(cid: String, u: JsonElement, live: Boolean) {
+private fun ChatStore.applyChild(cid: String, u: JsonElement, leash: LeashMeta, live: Boolean) {
     val s = subIndex[cid] ?: SubagentItem(cid).also {
         subIndex[cid] = it
         entries += ChatEntry.Subagent(it)
@@ -258,9 +264,9 @@ private fun ChatStore.applyChild(cid: String, u: JsonElement, live: Boolean) {
         "session_message_chunk" -> s.applySessionMessageChunk(u)
         "tool_call", "tool_call_update" -> {
             val id = u["toolCallId"].string ?: return
-            s.toolIndex[id]?.let { it.apply(u); return }
+            s.toolIndex[id]?.let { it.apply(u, leash); return }
             val t = ToolItem(id)
-            t.apply(u)
+            t.apply(u, leash)
             s.toolIndex[id] = t
             s.entries += ChatEntry.Tool(t)
         }

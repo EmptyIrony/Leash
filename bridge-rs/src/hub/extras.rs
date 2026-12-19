@@ -9,7 +9,7 @@ use crate::client::ClientRef;
 use crate::crypto;
 use crate::json::Value;
 use crate::platform::{self, Platform};
-use crate::protocol::{self, BrowseParams, BrowseResult, BtwAnswer, BtwParams, FileChunk, FileData, FileText, ReadFileChunkParams, ReadFileMode, ReadFileParams, ShellParams, ShellPush, ShellResult, UploadParams, UploadResult, UsageChangedPush};
+use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, LeashMeta, BrowseParams, BrowseResult, BtwAnswer, BtwParams, FileChunk, FileData, FileText, ReadFileChunkParams, ReadFileMode, ReadFileParams, ShellParams, ShellPush, ShellResult, UploadParams, UploadResult, UsageChangedPush};
 use crate::rt;
 use crate::text::{js_slice, js_trim};
 use std::io::{Read, Seek, SeekFrom};
@@ -48,12 +48,12 @@ impl Hub {
         {
             let st = self.lock();
             match st.sessions.get(&sid) {
-                Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before running commands", obj! { "stale" => true })),
+                Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::of(-32021, CallFailure::ChangedElsewhere, "conversation changed on another device; reload it before running commands")),
                 Some(s) if s.loaded => {
-                    if s.running { return Err(RpcError::new(-32022, "the agent is working; run shell commands between turns")); }
-                    if s.shell_running { return Err(RpcError::new(-32023, "a shell command is already running in this conversation")); }
+                    if s.running { return Err(RpcError::of(-32022, CallFailure::AgentWorking, "the agent is working; run shell commands between turns")); }
+                    if s.shell_running { return Err(RpcError::of(-32023, CallFailure::ShellRunning, "a shell command is already running in this conversation")); }
                 }
-                _ => return Err(RpcError::new(-32004, "attach to the session before running commands")),
+                _ => return Err(RpcError::of(-32004, CallFailure::NotAttached, "attach to the session before running commands")),
             }
         }
         self.check_lock(&sid, true, self.locks_max_age_ms)?;
@@ -61,17 +61,17 @@ impl Hub {
             let mut st = self.lock();
             st.interrupted_on_restart.remove(&sid);
             match st.sessions.get(&sid) {
-                Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before running commands", obj! { "stale" => true })),
+                Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::of(-32021, CallFailure::ChangedElsewhere, "conversation changed on another device; reload it before running commands")),
                 Some(s) if s.loaded => {
-                    if s.running { return Err(RpcError::new(-32022, "the agent is working; run shell commands between turns")); }
-                    if s.shell_running { return Err(RpcError::new(-32023, "a shell command is already running in this conversation")); }
+                    if s.running { return Err(RpcError::of(-32022, CallFailure::AgentWorking, "the agent is working; run shell commands between turns")); }
+                    if s.shell_running { return Err(RpcError::of(-32023, CallFailure::ShellRunning, "a shell command is already running in this conversation")); }
                 }
-                _ => return Err(RpcError::new(-32004, "attach to the session before running commands")),
+                _ => return Err(RpcError::of(-32004, CallFailure::NotAttached, "attach to the session before running commands")),
             }
             let cwd = st.sessions.get(&sid).unwrap().cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone());
             let n = st.next_key;
             st.next_key += 1;
-            let meta = obj! { "leash" => obj! { "synthetic" => true, "shell" => true, "clientId" => client.map(|c| c.wire_id()).unwrap_or(Value::Null) } };
+            let meta = LeashMeta { synthetic: Some(true), shell: Some(true), client_id: client.map(|c| c.wire_id()), ..Default::default() }.meta();
             let input = format!("<bash-input>{}</bash-input>", escape_tag(&cmd));
             self.record(&mut st, &sid, obj! { "sessionUpdate" => "user_message_chunk", "messageId" => format!("leash-sh{}-in", n), "content" => obj! { "type" => "text", "text" => input }, "_meta" => meta.clone() });
             st.sessions.get_mut(&sid).unwrap().shell_running = true;
@@ -125,7 +125,7 @@ impl Hub {
     /// never touched.
     pub fn btw(&self, params: &Value) -> RpcResult {
         let can = { let st = self.lock(); self.side_questions(&st) && (self.helper.is_some() || Core::can_fork_btw(&st)) };
-        if !can { return Err(RpcError::new(-32601, format!("{} has no side questions", self.label))); }
+        if !can { return Err(RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::SideQuestions), format!("{} has no side questions", self.label))); }
         let p: BtwParams = params_of(params)?;
         let q = js_trim(&p.question).to_string();
         if q.is_empty() { return Err(RpcError::new(-32602, "question required")); }
@@ -134,7 +134,7 @@ impl Hub {
             let st = self.lock();
             let s = st.sessions.get(&sid_s);
             let cwd = s.and_then(|s| s.cwd.clone()).or_else(|| st.known_cwds.get(&sid_s).cloned());
-            if s.is_none() && cwd.is_none() { return Err(RpcError::new(-32004, "unknown session")); }
+            if s.is_none() && cwd.is_none() { return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session")); }
             (cwd, s.map(|s| model_of(&s.config_options)).unwrap_or(Value::Null))
         };
         if self.helper.is_none() { return self.btw_via_fork(&sid_s, &q, cwd, model); }
@@ -236,7 +236,7 @@ impl Hub {
     }
 
     fn safe_path(&self, p: &str, cwd: &str) -> RpcResult<String> {
-        platform::safe_path(p, cwd, &self.home, Platform::current()).ok_or_else(|| RpcError::new(-32005, "path outside home directory"))
+        platform::safe_path(p, cwd, &self.home, Platform::current()).ok_or_else(|| RpcError::of(-32005, CallProblem { path: Some(p.to_string()), ..CallFailure::OutsideHome.into() }, "path outside home directory"))
     }
 
     /// A file attached on the phone: stored on the agent's host in ~/.leash/uploads/<sessionId>/ (helper.mjs upload), so
@@ -246,7 +246,7 @@ impl Hub {
         if p.data.is_empty() { return Err(RpcError::new(-32602, "data (base64) required")); }
         let bytes = crypto::base64_decoded_len(&p.data);
         if bytes > MAX_UPLOAD {
-            return Err(RpcError::new(-32007, format!("file too large ({:.1} MB; limit {} MB)", bytes as f64 / 1048576.0, MAX_UPLOAD / 1048576)));
+            return Err(too_large(bytes as u64, MAX_UPLOAD as u64, MAX_UPLOAD as u64 / 1048576));
         }
         let sid = p.session_id.filter(|s| !s.is_empty()).unwrap_or_else(|| "misc".into());
         let name = p.name.filter(|n| !n.is_empty()).unwrap_or_else(|| "file".into());
@@ -274,7 +274,7 @@ impl Hub {
             return Ok(protocol::to_value(&r));
         }
         let abs = self.safe_path(&p, "")?;
-        let ents = std::fs::read_dir(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
+        let ents = std::fs::read_dir(&abs).map_err(|e| io_err(&e, &abs))?;
         let (mut dirs, mut files) = (Vec::new(), Vec::new());
         for e in ents.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -310,17 +310,13 @@ impl Hub {
             }
             const MAX_DOWNLOAD: u64 = 32 * 1024 * 1024;
             let abs = self.safe_path(&p.path, &cwd)?;
-            let meta = std::fs::metadata(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
-            if !meta.is_file() { return Err(RpcError::new(-32006, "not a file")); }
+            let meta = std::fs::metadata(&abs).map_err(|e| io_err(&e, &abs))?;
+            if !meta.is_file() { return Err(not_a_file(&abs)); }
             let cap = match p.max_bytes { Some(n) if n > 0 => n.min(MAX_DOWNLOAD), _ => MAX_DOWNLOAD };
             if meta.len() > cap {
-                return Err(RpcError::with_data(
-                    -32007,
-                    format!("file too large ({:.1} MB; limit {} MB)", meta.len() as f64 / 1048576.0, ((cap as f64 / 1048576.0).round() as u64).max(1)),
-                    obj! { "size" => meta.len(), "limit" => cap },
-                ));
+                return Err(too_large(meta.len(), cap, ((cap as f64 / 1048576.0).round() as u64).max(1)));
             }
-            let buf = std::fs::read(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
+            let buf = std::fs::read(&abs).map_err(|e| io_err(&e, &abs))?;
             let binary = buf[..buf.len().min(8000)].contains(&0);
             let mime_type = mime_for(&abs).to_string();
             return Ok(protocol::to_value(&FileData { path: abs, size: buf.len() as u64, mime_type, binary, data: crypto::base64(&buf) }));
@@ -331,15 +327,15 @@ impl Hub {
             return Ok(protocol::to_value(&r));
         }
         let abs = self.safe_path(&p.path, &cwd)?;
-        let meta = std::fs::metadata(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
-        if !meta.is_file() { return Err(RpcError::new(-32006, "not a file")); }
+        let meta = std::fs::metadata(&abs).map_err(|e| io_err(&e, &abs))?;
+        if !meta.is_file() { return Err(not_a_file(&abs)); }
         let size = meta.len();
         let cap = max.clamp(1, 4 * 1024 * 1024);
         let n = size.min(cap) as usize;
         let mut buf = vec![0u8; n];
-        let mut f = std::fs::File::open(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
+        let mut f = std::fs::File::open(&abs).map_err(|e| io_err(&e, &abs))?;
         let mut got = 0;
-        while got < n { match f.read(&mut buf[got..]) { Ok(0) => break, Ok(k) => got += k, Err(e) => return Err(RpcError::internal(e.to_string())) } }
+        while got < n { match f.read(&mut buf[got..]) { Ok(0) => break, Ok(k) => got += k, Err(e) => return Err(io_err(&e, &abs)) } }
         let binary = buf[..buf.len().min(8000)].contains(&0);
         let text = if binary { None } else { Some(String::from_utf8_lossy(&buf).into_owned()) };
         Ok(protocol::to_value(&FileText { path: abs, size, truncated: size > n as u64, binary, text }))
@@ -363,23 +359,23 @@ impl Hub {
             return Ok(protocol::to_value(&r));
         }
         let abs = self.safe_path(&p.path, &cwd)?;
-        let meta = std::fs::metadata(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
-        if !meta.is_file() { return Err(RpcError::new(-32006, "not a file")); }
+        let meta = std::fs::metadata(&abs).map_err(|e| io_err(&e, &abs))?;
+        if !meta.is_file() { return Err(not_a_file(&abs)); }
         let size = meta.len();
         if offset > size { return Err(RpcError::new(-32602, "offset out of range")); }
         let to_read = (size - offset).min(length) as usize;
         let mut buf = vec![0u8; to_read];
         let mut got = 0usize;
         if to_read > 0 {
-            let mut f = std::fs::File::open(&abs).map_err(|e| RpcError::internal(format!("{}: {}", crate::acp::io_code(&e), abs)))?;
+            let mut f = std::fs::File::open(&abs).map_err(|e| io_err(&e, &abs))?;
             if offset > 0 {
-                f.seek(SeekFrom::Start(offset)).map_err(|e| RpcError::internal(e.to_string()))?;
+                f.seek(SeekFrom::Start(offset)).map_err(|e| io_err(&e, &abs))?;
             }
             while got < to_read {
                 match f.read(&mut buf[got..]) {
                     Ok(0) => break,
                     Ok(k) => got += k,
-                    Err(e) => return Err(RpcError::internal(e.to_string())),
+                    Err(e) => return Err(io_err(&e, &abs)),
                 }
             }
             buf.truncate(got);
@@ -398,6 +394,29 @@ struct HelperUpload { path: String, name: String, size: u64, mime_type: String }
 
 /// The helper's answer (bridge/remote/helper.mjs) as the protocol type it stands for: one that does not fit is the
 /// helper's fault, an internal error, never passed on half-read.
+/// -32007: `bytes` is over `limit` (both in the problem; `mb`, the limit rounded, only in the log message).
+fn too_large(bytes: u64, limit: u64, mb: u64) -> RpcError {
+    let p = CallProblem { size: Some(bytes), limit: Some(limit), ..CallFailure::FileTooLarge.into() };
+    RpcError::of(-32007, p, format!("file too large ({:.1} MB; limit {} MB)", bytes as f64 / 1048576.0, mb))
+}
+
+/// -32006: `path` is a folder or something else that is not a file.
+fn not_a_file(path: &str) -> RpcError {
+    RpcError::of(-32006, CallProblem { path: Some(path.to_string()), ..CallFailure::NotAFile.into() }, "not a file")
+}
+
+/// A file the bridge could not stat, open, read or list: not there, or the system's code (`EACCES`, …).
+fn io_err(e: &std::io::Error, path: &str) -> RpcError {
+    let code = crate::acp::io_code(e);
+    let p = if e.kind() == std::io::ErrorKind::NotFound {
+        CallProblem { path: Some(path.to_string()), ..CallFailure::FileNotFound.into() }
+    } else {
+        let io = if e.kind() == std::io::ErrorKind::PermissionDenied { code.clone() } else { format!("{:?}", e.kind()) };
+        CallProblem { path: Some(path.to_string()), io: Some(io), ..CallFailure::FileUnreadable.into() }
+    };
+    RpcError::of(-32603, p, format!("{}: {}", code, path))
+}
+
 fn helper_answer<T: serde::de::DeserializeOwned>(r: &Value, what: &str) -> RpcResult<T> {
     protocol::from_value(r).map_err(|e| RpcError::internal(format!("helper {}: {}", what, e)))
 }

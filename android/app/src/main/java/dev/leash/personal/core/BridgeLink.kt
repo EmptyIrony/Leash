@@ -1,5 +1,8 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.CallFailure
+import dev.leash.personal.core.protocol.CallProblem
+import dev.leash.personal.core.protocol.LockHolder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
@@ -17,17 +20,22 @@ sealed interface LinkState {
 }
 
 /**
- * [message] is for logs (and the bridge's own words for a protocol error); [issue] with its [detail] is what the UI words in the
- * device language when Leash found the problem itself.
+ * [message] is for logs (and an agent's own words for an error it sent); [issue] with its [detail] is what the UI words in the
+ * device language when Leash found the problem itself, [problem] (with [agentName]) when the bridge did.
  */
 class BridgeError(
     val code: Int,
     override val message: String,
-    /** -32020: who holds the conversation ("cli", "claude-desktop", …) */
-    val holder: String? = null,
     val issue: Issue? = null,
     val detail: String? = null,
+    /** A call the bridge failed itself, as a kind (bridge-rs protocol/errors.rs); [message] is then English for logs. */
+    val problem: CallProblem? = null,
+    /** The name this app shows for [problem]'s agent. */
+    val agentName: String? = null,
 ) : Exception(message) {
+    /** -32020: who holds the conversation ("cli", "claude-desktop", …) */
+    val holder: String? get() = problem?.holder?.entrypoint
+
     companion object {
         /** the conversation is open in another client (Claude Code terminal / desktop app) */
         const val LOCKED_ELSEWHERE = -32020
@@ -42,6 +50,9 @@ class BridgeError(
         const val NO_REPLY = -4
 
         fun notConnected() = BridgeError(CLOSED, "Not connected to the bridge", issue = Issue.NotConnected)
+        /** -32020 as the bridge sends it (the demo bridge and tests). */
+        fun lockedElsewhere(by: String, message: String = "conversation is busy in $by") =
+            BridgeError(LOCKED_ELSEWHERE, message, problem = CallProblem(CallFailure.LockedElsewhere, holder = LockHolder(entrypoint = by)))
         fun timeout() = BridgeError(TIMEOUT, "Request timed out", issue = Issue.TimedOut)
     }
 }
@@ -61,6 +72,11 @@ interface BridgeLink {
      */
     var route: TunnelRoute?
         get() = null
+        set(_) {}
+
+    /** The name this app shows for an agent id, for the bridge's errors that name an agent ([BridgeError.agentName]). */
+    var agentLabel: (String) -> String
+        get() = { it }
         set(_) {}
 
     fun configure(host: String, port: Int, token: String)

@@ -55,6 +55,8 @@ import dev.leash.personal.ui.design.components.TopBar
 import dev.leash.personal.ui.files.ProvideFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import dev.leash.personal.text.res
+import dev.leash.personal.text.errorText
 
 sealed interface TeamThreadContentMode {
     data object Timeline : TeamThreadContentMode
@@ -74,6 +76,7 @@ fun TeamThreadScreen(
     onBack: () -> Unit,
     onOpenSession: (String) -> Unit,
 ) {
+    val words = res()
     val state by model.state.collectAsStateWithLifecycle()
     val sample by team.sampleState.collectAsStateWithLifecycle()
     val board = remember(state, sample) { team.board(state, sample) }
@@ -119,7 +122,7 @@ fun TeamThreadScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                actionError = e.message ?: e.toString()
+                actionError = words.errorText(e)
                 haptics.touch(Haptic.Error)
             }
         }

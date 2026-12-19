@@ -1,6 +1,9 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.CallProblem
 import dev.leash.personal.core.protocol.PresenceFrame
+import dev.leash.personal.core.protocol.ProtocolError
+import dev.leash.personal.core.protocol.decodeProtocol
 import dev.leash.personal.core.protocol.toProtocolJson
 import dev.leash.personal.core.protocol.withField
 import kotlinx.serialization.json.JsonPrimitive
@@ -48,6 +51,7 @@ class BridgeConnection(
     private var targetPort = 0
     private var routeJob: Job? = null
     override var route: TunnelRoute? = null
+    override var agentLabel: (String) -> String = { it }
 
     override fun configure(host: String, port: Int, token: String) {
         val h = host.trim()
@@ -208,7 +212,14 @@ class BridgeConnection(
             if (c != null) {
                 val e = m["error"]
                 if (e != null && !e.isJsonNull) {
-                    c.completeExceptionally(BridgeError(e["code"].int ?: -32603, e["message"].string ?: "error", e["data"]["holders"][0]["entrypoint"].string))
+                    // the bridge's own failures carry a kind (protocol/errors.rs), read strictly; an agent's error is shown as it came
+                    val err = try {
+                        val problem = decodeProtocol<CallProblem>(e["problem"], "error")
+                        BridgeError(e["code"].int ?: -32603, e["message"].string ?: "error", problem = problem, agentName = problem?.agent?.let(agentLabel))
+                    } catch (pe: ProtocolError) {
+                        pe
+                    }
+                    c.completeExceptionally(err)
                 } else {
                     c.complete(m["result"] ?: kotlinx.serialization.json.JsonNull)
                 }

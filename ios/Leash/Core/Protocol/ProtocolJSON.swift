@@ -79,3 +79,98 @@ extension UpdatePush {
                   epoch: try field("epoch") { $0.string }, seq: Int(seq))
     }
 }
+
+/// A protocol object's fields read straight off a parsed message, for the hand-written fast paths below: as strict as
+/// the generated decoder (a missing required field or a wrong type throws `ProtocolError`; unknown keys are skipped).
+struct ProtocolFields {
+    let fields: [String: JSON]
+    let what: String
+
+    init(_ j: JSON?, what: String) throws {
+        guard case .object(let o)? = j else { throw ProtocolError(what: what, underlying: ProtocolFieldError(field: "(object)")) }
+        fields = o
+        self.what = what
+    }
+
+    func failure(_ field: String) -> ProtocolError { ProtocolError(what: what, underlying: ProtocolFieldError(field: field)) }
+
+    /// A key's value: nil when absent or JSON null, else read by `read` or `ProtocolError`.
+    func ifPresent<T>(_ key: String, _ read: (JSON) -> T?) throws -> T? {
+        guard let v = fields[key], !v.isNull else { return nil }
+        guard let t = read(v) else { throw failure(key) }
+        return t
+    }
+
+    func need<T>(_ key: String, _ read: (JSON) -> T?) throws -> T {
+        guard let t = try ifPresent(key, read) else { throw failure(key) }
+        return t
+    }
+
+    /// A whole number (JSON has only doubles here); `atLeastZero` for counts.
+    static func integer(_ j: JSON, atLeastZero: Bool = false) -> Int? {
+        guard let d = j.double, d.rounded() == d, abs(d) < 9.0e15, !atLeastZero || d >= 0 else { return nil }
+        return Int(d)
+    }
+}
+
+extension LeashMeta {
+    /// An ACP update's `_meta.leash` (bridge-rs protocol/meta.rs); nil when it has none. Every update comes through here
+    /// (the streaming hot path), so an update without `_meta` costs one dictionary lookup, and one with `_meta.leash` has its
+    /// few keys read off the parsed tree instead of going through Codable (which would write the value out and parse it
+    /// again). As strict as the generated decoder, which ProtocolFixturesTests holds it to: a malformed one throws.
+    static func of(_ update: JSON) throws -> LeashMeta? {
+        guard case .object(let meta)? = update["_meta"], let l = meta["leash"], !l.isNull else { return nil }
+        let o = try ProtocolFields(l, what: "_meta.leash")
+        let tool: ToolNote? = try o.ifPresent("tool") { $0.object != nil ? $0 : nil }.map { t in
+            let n = try ProtocolFields(t, what: "_meta.leash.tool")
+            return ToolNote(editedPath: try n.ifPresent("editedPath") { $0.string },
+                            adds: try n.need("adds") { ProtocolFields.integer($0, atLeastZero: true) },
+                            dels: try n.need("dels") { ProtocolFields.integer($0, atLeastZero: true) },
+                            created: try n.need("created") { $0.bool }, commit: try n.need("commit") { $0.bool })
+        }
+        return LeashMeta(synthetic: try o.ifPresent("synthetic") { $0.bool }, shell: try o.ifPresent("shell") { $0.bool },
+                         historyTruncated: try o.ifPresent("historyTruncated") { $0.bool },
+                         subagent: try o.ifPresent("subagent") { $0.string }, clientId: try o.ifPresent("clientId") { $0.string },
+                         tool: tool)
+    }
+
+    /// `of` for a request's `toolCall` shown on its own: one that does not read has no notes.
+    static func orNil(_ update: JSON) -> LeashMeta? { (try? of(update)) ?? nil }
+}
+
+/// A large base64 payload (a file from bridge/readFile, a chunk of one) as bytes. Strict: standard alphabet, padded,
+/// nothing else; a bad payload throws `ProtocolError` naming `what`.
+func decodeBase64(_ s: String, what: String) throws -> Data {
+    guard let d = Data(base64Encoded: s) else { throw ProtocolError(what: what, underlying: ProtocolFieldError(field: "data")) }
+    return d
+}
+
+// The bridge/readFile results are read off the parsed frame by hand: `decoded(as:)` writes its value out and parses it
+// again, which for a file of up to 32 MB in base64 means two more copies of the payload. ProtocolFixturesTests holds
+// these to the generated decoder on the shared samples.
+
+extension FileData {
+    init(result j: JSON) throws {
+        let f = try ProtocolFields(j, what: "bridge/readFile result")
+        self.init(path: try f.need("path") { $0.string }, size: try f.need("size") { ProtocolFields.integer($0) },
+                  mimeType: try f.need("mimeType") { $0.string }, binary: try f.need("binary") { $0.bool },
+                  data: try f.need("data") { $0.string })
+    }
+}
+
+extension FileChunk {
+    init(result j: JSON) throws {
+        let f = try ProtocolFields(j, what: "bridge/readFileChunk result")
+        self.init(path: try f.need("path") { $0.string }, size: try f.need("size") { ProtocolFields.integer($0) },
+                  offset: try f.need("offset") { ProtocolFields.integer($0) }, bytes: try f.need("bytes") { ProtocolFields.integer($0) },
+                  eof: try f.need("eof") { $0.bool }, mimeType: try f.need("mimeType") { $0.string },
+                  binary: try f.need("binary") { $0.bool }, data: try f.need("data") { $0.string })
+    }
+}
+
+extension CallProblem {
+    /// A problem of `kind` with only the agent set (the sample team board's own errors).
+    init(_ kind: CallFailure, agent: String? = nil) {
+        self.init(kind: kind, agent: agent, agentProblem: nil, holder: nil, feature: nil, rewind: nil, size: nil, limit: nil, path: nil, io: nil)
+    }
+}

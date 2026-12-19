@@ -8,6 +8,7 @@ import dev.leash.personal.core.protocol.FileData
 import dev.leash.personal.core.protocol.FileText
 import dev.leash.personal.core.protocol.ReadFileChunkParams
 import dev.leash.personal.core.protocol.FileChunk
+import dev.leash.personal.core.protocol.decodeBase64
 import dev.leash.personal.core.protocol.decodeResult
 import dev.leash.personal.core.protocol.toProtocolJson
 import java.io.File
@@ -100,8 +101,9 @@ suspend fun AppModel.upload(f: PendingFile, st: ChatStore): JsonElement {
 /** The whole file (bridge/readFile in base64 mode); a relative path is taken from the conversation's folder. */
 suspend fun AppModel.fetchFile(path: String, agent: String, sessionId: String?, maxBytes: Int = FileLimits.MAX_DOWNLOAD_BYTES): FetchedFile {
     val p = ReadFileParams(path, sessionId, maxBytes.toLong(), ReadFileMode.Base64, agent)
+    // the tree decoder hands over the frame's own `data` string (no copy); decodeBase64 does not copy it whole either
     val r = decodeResult<FileData>(link.call("bridge/readFile", p.toProtocolJson(), 180_000), "bridge/readFile result")
-    val data = withContext(Dispatchers.Default) { java.util.Base64.getMimeDecoder().decode(r.data) }
+    val data = withContext(Dispatchers.Default) { decodeBase64(r.data, "bridge/readFile result") }
     return FetchedFile(r.path, data, r.mimeType, r.binary)
 }
 
@@ -126,7 +128,7 @@ suspend fun AppModel.downloadFile(
             currentCoroutineContext().ensureActive()
             val p = ReadFileChunkParams(path, sessionId, offset, chunkBytes.toLong(), agent)
             val r = decodeResult<FileChunk>(link.call("bridge/readFileChunk", p.toProtocolJson(), 120_000), "bridge/readFileChunk result")
-            val chunk = withContext(Dispatchers.Default) { java.util.Base64.getMimeDecoder().decode(r.data) }
+            val chunk = withContext(Dispatchers.Default) { decodeBase64(r.data, "bridge/readFileChunk result") }
             if (offset == 0L) {
                 resolvedPath = r.path
                 totalSize = r.size

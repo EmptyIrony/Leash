@@ -1,6 +1,6 @@
 //! Small pure helpers of the hub: transcript texts, agy tool-call normalizing, names.
 
-use crate::json::{Map, Value};
+use crate::json::Value;
 use crate::text::{js_trim, upper_first};
 
 pub const CHUNK_KINDS: [&str; 3] = ["agent_message_chunk", "agent_thought_chunk", "user_message_chunk"];
@@ -131,17 +131,6 @@ pub fn spread(a: &Value, b: &Value) -> Value {
     Value::Object(m)
 }
 
-/// _meta.leash merged with `extra` keys, as `{...u, _meta: {...meta, leash: {...meta.leash, ...extra}}}`.
-pub fn with_leash(u: &Value, extra: Map) -> Value {
-    let meta = if u.get("_meta").is_object() { u.get("_meta").clone() } else { Value::object() };
-    let leash = spread(meta.get("leash"), &Value::Object(extra));
-    let mut meta = meta;
-    meta.set("leash", leash);
-    let mut out = u.clone();
-    if !out.is_object() { out = Value::object(); }
-    out.set("_meta", meta);
-    out
-}
 
 #[cfg(test)]
 mod tests {

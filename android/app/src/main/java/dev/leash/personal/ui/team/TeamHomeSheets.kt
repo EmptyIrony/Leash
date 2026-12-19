@@ -56,6 +56,8 @@ import dev.leash.personal.ui.design.components.SegmentedControl
 import dev.leash.personal.ui.design.components.TextArea
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import dev.leash.personal.text.res
+import dev.leash.personal.text.errorText
 
 private enum class NewThreadSource { New, Existing }
 
@@ -73,6 +75,7 @@ fun TeamNewThreadSheet(
     onDismiss: () -> Unit,
     onCreated: (String) -> Unit,
 ) {
+    val words = res()
     val state by model.state.collectAsStateWithLifecycle()
     val sample by team.sampleState.collectAsStateWithLifecycle()
     val board = remember(state, sample) { team.board(state, sample) }
@@ -141,7 +144,7 @@ fun TeamNewThreadSheet(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
+                error = words.errorText(e)
                 haptics.touch(Haptic.Error)
             } finally {
                 busy = false
@@ -294,6 +297,7 @@ fun TeamRemoteFolderSheet(
     onDismiss: () -> Unit,
     onConfirm: suspend (String) -> Unit,
 ) {
+    val words = res()
     val state by model.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
@@ -315,7 +319,7 @@ fun TeamRemoteFolderSheet(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
+                error = words.errorText(e)
                 haptics.touch(Haptic.Error)
             } finally {
                 busy = false
@@ -372,6 +376,7 @@ fun TeamStandingSheet(
     standing: Map<String, String>,
     onDismiss: () -> Unit,
 ) {
+    val words = res()
     val limit = 4000
     val drafts = remember(members, standing) {
         mutableStateMapOf<String, String>().apply {
@@ -402,7 +407,7 @@ fun TeamStandingSheet(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
+                error = words.errorText(e)
                 haptics.touch(Haptic.Error)
             } finally {
                 busy = false

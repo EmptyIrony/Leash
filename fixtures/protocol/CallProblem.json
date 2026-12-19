@@ -1,0 +1,19 @@
+{
+  "kind": "agentNotReady",
+  "agent": "codex",
+  "agentProblem": {
+    "kind": "exited",
+    "code": 1,
+    "detail": "panic: config"
+  },
+  "holder": {
+    "entrypoint": "cli",
+    "pid": 4242
+  },
+  "feature": "forkMidway",
+  "rewind": "backgroundWork",
+  "size": 40000000,
+  "limit": 33554432,
+  "path": "/Users/me/game/build",
+  "io": "EACCES"
+}

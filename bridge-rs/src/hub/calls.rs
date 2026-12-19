@@ -5,7 +5,7 @@ use super::Hub;
 use crate::acp::{RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
-use crate::protocol::{self, AgentFlagsPush, AgentLogResult, AutoApproveParams, CancelParams, RequestMethod, AutoApproveResult, DetachParams, NoticedParams, OkResult, OrchestratorParams, OrchestratorResult, SessionFlagsPush};
+use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, LeashMeta, AgentFlagsPush, AgentLogResult, AutoApproveParams, CancelParams, RequestMethod, AutoApproveResult, DetachParams, NoticedParams, OkResult, OrchestratorParams, OrchestratorResult, SessionFlagsPush};
 use crate::rt;
 use serde::de::DeserializeOwned;
 
@@ -14,7 +14,7 @@ pub(crate) fn params_of<T: DeserializeOwned>(params: &Value) -> Result<T, RpcErr
     protocol::from_value(params).map_err(|e| RpcError::new(-32602, e))
 }
 
-fn synthetic() -> Value { obj! { "leash" => obj! { "synthetic" => true } } }
+fn synthetic() -> Value { LeashMeta::synthetic().meta() }
 
 fn is_mode(o: &Value) -> bool { o.get("category").as_str() == Some("mode") || o.get("id").as_str() == Some("mode") }
 
@@ -97,8 +97,8 @@ impl Hub {
 
     fn set_auto_approve(&self, sid: &str, enabled: bool) -> RpcResult {
         let mut st = self.lock();
-        if !st.sessions.has(sid) { return Err(RpcError::new(-32004, "unknown session")); }
-        if !self.turbo && enabled { return Err(RpcError::new(-32601, format!("{} has no Turbo; use its own permission modes", self.label))); }
+        if !st.sessions.has(sid) { return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session")); }
+        if !self.turbo && enabled { return Err(RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::Turbo), format!("{} has no Turbo; use its own permission modes", self.label))); }
         st.sessions.get_mut(sid).unwrap().auto_approve = enabled;
         self.broadcast(protocol::push("session_flags", &SessionFlagsPush { agent_id: self.id.clone(), session_id: sid.into(), auto_approve: enabled }));
         // approve anything already waiting
@@ -121,7 +121,7 @@ impl Hub {
     fn set_orchestrator(&self, enabled: bool) -> RpcResult {
         {
             let mut st = self.lock();
-            if st.orchestrator.is_none() { return Err(RpcError::new(-32601, format!("{} has no Orchestrator setting", self.label))); }
+            if st.orchestrator.is_none() { return Err(RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::Orchestrator), format!("{} has no Orchestrator setting", self.label))); }
             st.orchestrator = Some(enabled);
         }
         if let Some(cb) = &self.on_orchestrator_change { cb(enabled); }

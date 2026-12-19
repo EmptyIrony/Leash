@@ -1,6 +1,8 @@
 package dev.leash.personal.core
 
 import dev.leash.personal.core.protocol.BrowseResult
+import dev.leash.personal.core.protocol.CallFailure
+import dev.leash.personal.core.protocol.CallProblem
 import dev.leash.personal.core.protocol.FileData
 import dev.leash.personal.core.protocol.FileText
 import dev.leash.personal.core.protocol.FileChunk
@@ -237,7 +239,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
     )
 
     private fun attach(s: Sess, params: JsonElement): JsonElement {
-        s.lockedBy?.let { throw BridgeError(BridgeError.LOCKED_ELSEWHERE, "this conversation is open in another client", it) }
+        s.lockedBy?.let { throw BridgeError.lockedElsewhere(it) }
         s.subscribed = true
         val since = params["sinceSeq"].int ?: 0
         val delta = params["epoch"].string == DemoScript.EPOCH && since > 0 && since <= s.seq
@@ -265,10 +267,10 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
 
     private fun readFile(params: JsonElement): JsonElement {
         val path = params["path"].string ?: throw BridgeError(-32602, "path required")
-        val entry = DemoFiles.find(path) ?: throw BridgeError(-32006, "ENOENT: no such file or directory, open '" + path + "'")
+        val entry = DemoFiles.find(path) ?: throw BridgeError(-32006, "ENOENT: no such file or directory, open '" + path + "'", problem = CallProblem(CallFailure.FileNotFound, path = path))
         val abs = DemoFiles.absolute(path)
         if (params["mode"].string == "base64") {
-            if (DemoFiles.tooLargeForDownload(path) || entry.bytes.size > (params["maxBytes"].int ?: Int.MAX_VALUE)) throw BridgeError(FileLimits.FILE_TOO_LARGE, "file too large (limit 32 MB)")
+            if (DemoFiles.tooLargeForDownload(path) || entry.bytes.size > (params["maxBytes"].int ?: Int.MAX_VALUE)) throw BridgeError(FileLimits.FILE_TOO_LARGE, "file too large (limit 32 MB)", problem = CallProblem(CallFailure.FileTooLarge, size = entry.bytes.size.toLong(), limit = FileLimits.MAX_DOWNLOAD_BYTES.toLong()))
             return FileData(abs, entry.bytes.size.toLong(), entry.mime, entry.binary, java.util.Base64.getEncoder().encodeToString(entry.bytes)).toProtocolJson()
         }
         val n = minOf(entry.bytes.size, 512 * 1024)
@@ -278,7 +280,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
 
     private fun readFileChunk(params: JsonElement): JsonElement {
         val path = params["path"].string ?: throw BridgeError(-32602, "path required")
-        val entry = DemoFiles.find(path) ?: throw BridgeError(-32006, "ENOENT: no such file or directory, open '" + path + "'")
+        val entry = DemoFiles.find(path) ?: throw BridgeError(-32006, "ENOENT: no such file or directory, open '" + path + "'", problem = CallProblem(CallFailure.FileNotFound, path = path))
         val abs = DemoFiles.absolute(path)
         val offset = params["offset"].int ?: 0
         val length = (params["length"].int ?: (1024 * 1024)).coerceIn(1, 4 * 1024 * 1024)
@@ -300,7 +302,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
     /** The phone's file lands under the host's uploads folder, and can be read back from there. */
     private fun upload(params: JsonElement): JsonElement {
         val bytes = try { java.util.Base64.getDecoder().decode(params["data"].string ?: "") } catch (e: IllegalArgumentException) { throw BridgeError(-32602, "data (base64) required") }
-        if (bytes.size > MAX_UPLOAD) throw BridgeError(FileLimits.FILE_TOO_LARGE, "file too large")
+        if (bytes.size > MAX_UPLOAD) throw BridgeError(FileLimits.FILE_TOO_LARGE, "file too large", problem = CallProblem(CallFailure.FileTooLarge, size = bytes.size.toLong(), limit = MAX_UPLOAD.toLong()))
         val name = (params["name"].string ?: "file").replace(Regex("[\\s\\[\\]]+"), "_")
         val path = DemoScript.HOME + "/.leash/uploads/" + (params["sessionId"].string ?: "misc") + "/" + name
         val mime = DemoFiles.mimeFor(name)
@@ -363,7 +365,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         val blocks = params["prompt"].array ?: emptyList()
         // error states for UI checks: the words in the message pick what the demo answers with
         val low = text.lowercase()
-        if ("locked elsewhere" in low) throw BridgeError(BridgeError.LOCKED_ELSEWHERE, "Open in another client", "cli")
+        if ("locked elsewhere" in low) throw BridgeError.lockedElsewhere("cli")
         if ("changed elsewhere" in low && !s.changedOnce) { s.changedOnce = true; throw BridgeError(BridgeError.CHANGED_ELSEWHERE, "The conversation changed elsewhere") }
         if ("refuse" in low) throw BridgeError(-32000, "The demo agent refuses this message")
         if (!s.running) {

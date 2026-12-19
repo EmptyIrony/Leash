@@ -7,7 +7,7 @@ use super::Hub;
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
 use crate::platform::{self, Env, Platform};
-use crate::protocol::{self, AgentUpdate, AgentUpdateFailure, AgentUpdatePush, AgentUpdateResult, AgentUpdateStage};
+use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, AgentUpdate, AgentUpdateFailure, AgentUpdatePush, AgentUpdateResult, AgentUpdateStage};
 use crate::rt::{self, Deferred};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -85,12 +85,12 @@ impl Hub {
 
     pub fn update_agent_rpc(&self) -> RpcResult {
         let Some(updater) = self.update_agent.clone() else {
-            return Err(RpcError::new(-32601, format!("{} does not support native update", self.label)));
+            return Err(RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::NativeUpdate), format!("{} does not support native update", self.label)));
         };
         let started = {
             let mut st = self.lock();
             if st.stopping {
-                return Err(RpcError::new(-32001, "bridge is stopping"));
+                return Err(RpcError::of(-32001, CallFailure::BridgeStopping, "bridge is stopping"));
             }
             if let Some(cur) = st.agent_update.as_ref() {
                 if cur.state == AgentUpdateStage::Updating || cur.state == AgentUpdateStage::Restarting {
@@ -98,8 +98,9 @@ impl Hub {
                 }
             }
             if st.sessions.values().any(|s| super::busy(&st, s)) {
-                return Err(RpcError::new(
+                return Err(RpcError::of(
                     -32009,
+                    CallProblem::new(CallFailure::AgentWorking).agent(&self.id),
                     format!("{} has an active conversation; wait for it to finish before updating", self.label),
                 ));
             }

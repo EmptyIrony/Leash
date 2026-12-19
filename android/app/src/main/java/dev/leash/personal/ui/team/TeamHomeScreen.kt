@@ -83,6 +83,8 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import dev.leash.personal.text.res
+import dev.leash.personal.text.errorText
 
 enum class TeamSegment { Board, Schedules, Done }
 
@@ -103,6 +105,7 @@ fun TeamHomeScreen(
     inTabBar: Boolean = false,
     onSearchOpenChange: (Boolean) -> Unit = {},
 ) {
+    val words = res()
     val state by model.state.collectAsStateWithLifecycle()
     val sample by team.sampleState.collectAsStateWithLifecycle()
     val board = remember(state, sample) { team.board(state, sample) }
@@ -149,7 +152,7 @@ fun TeamHomeScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                cardErrors[id] = e.message ?: e.toString()
+                cardErrors[id] = words.errorText(e)
                 haptics.touch(Haptic.Error)
             }
         }
@@ -165,7 +168,7 @@ fun TeamHomeScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                cardErrors[id] = e.message ?: e.toString()
+                cardErrors[id] = words.errorText(e)
                 haptics.touch(Haptic.Error)
                 return@launch
             }
@@ -329,7 +332,7 @@ fun TeamHomeScreen(
                                         scope.launch {
                                             try { team.setAutoLimit(n) }
                                             catch (e: CancellationException) { throw e }
-                                            catch (e: Exception) { menuError = e.message ?: e.toString(); haptics.touch(Haptic.Error) }
+                                            catch (e: Exception) { menuError = words.errorText(e); haptics.touch(Haptic.Error) }
                                         }
                                     },
                                     checkable = true,

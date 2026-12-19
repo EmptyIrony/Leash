@@ -190,6 +190,7 @@ final class AppModel {
             self.connection = s
         }
         link.onMessage = { [weak self] m in self?.handle(m) }
+        link.agentLabel = { [weak self] id in self?.agentLabel(id) ?? id }
         if isConfigured { reconfigure() }
     }
 

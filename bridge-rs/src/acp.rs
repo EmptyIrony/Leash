@@ -2,6 +2,7 @@
 
 use crate::json::{self, Value};
 use crate::platform::{self, Env, Platform};
+use crate::protocol::{CallFailure, CallProblem};
 use crate::rt::{self, Cancel, Deferred};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -10,14 +11,21 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct RpcError { pub code: i64, pub message: String, pub data: Option<Value> }
+/// A JSON-RPC error. `problem`: one the bridge made itself, as a kind the apps word (protocol/errors.rs); `message` is
+/// then English for logs. `data`: an agent's own, passed on as it came.
+pub struct RpcError { pub code: i64, pub message: String, pub data: Option<Value>, pub problem: Option<CallProblem> }
 
 impl RpcError {
-    pub fn new(code: i64, message: impl Into<String>) -> Self { RpcError { code, message: message.into(), data: None } }
-    pub fn with_data(code: i64, message: impl Into<String>, data: Value) -> Self { RpcError { code, message: message.into(), data: Some(data) } }
+    /// An error with no kind the apps know (bad params, the bridge's own bugs, an agent's error): they show `message`.
+    pub fn new(code: i64, message: impl Into<String>) -> Self { RpcError { code, message: message.into(), data: None, problem: None } }
+    /// A call the bridge failed itself, for the apps to word by `problem`; `message` is for logs.
+    pub fn of(code: i64, problem: impl Into<CallProblem>, message: impl Into<String>) -> Self {
+        RpcError { code, message: message.into(), data: None, problem: Some(problem.into()) }
+    }
     pub fn internal(message: impl Into<String>) -> Self { Self::new(-32603, message) }
     pub fn to_json(&self) -> Value {
         let mut v = obj! { "code" => self.code, "message" => self.message.as_str() };
+        if let Some(p) = &self.problem { v.set("problem", crate::protocol::to_value(p)); }
         if let Some(d) = &self.data { v.set("data", d.clone()); }
         v
     }
@@ -27,6 +35,7 @@ impl RpcError {
             code: e.get("code").as_i64().unwrap_or(-32603),
             message: e.get("message").as_str().map(String::from).unwrap_or_else(|| e.get("message").to_js_string()),
             data: if e.has("data") { Some(e.get("data").clone()) } else { None },
+            problem: None,
         }
     }
 }
@@ -168,7 +177,7 @@ impl AcpProcess {
         *self.inner.stdin.lock().unwrap() = None;
         let pending: Vec<_> = self.inner.pending.lock().unwrap().drain().map(|(_, d)| d).collect();
         let msg = format!("agent process exited{}", err.as_ref().map(|e| format!(": {}", e)).unwrap_or_default());
-        for d in pending { d.resolve(Err(RpcError::new(-32099, msg.clone()))); }
+        for d in pending { d.resolve(Err(RpcError::of(-32099, CallFailure::AgentExited, msg.clone()))); }
         sink(AcpEvent::Exit { code, signal, error: err });
     }
 
@@ -194,9 +203,9 @@ impl AcpProcess {
     }
 
     fn write(&self, msg: &Value) -> RpcResult<()> {
-        if !self.is_alive() { return Err(RpcError::new(-32099, "agent process not running")); }
+        if !self.is_alive() { return Err(RpcError::of(-32099, CallFailure::AgentExited, "agent process not running")); }
         let mut g = self.inner.stdin.lock().unwrap();
-        let Some(w) = g.as_mut() else { return Err(RpcError::new(-32099, "agent process not running")) };
+        let Some(w) = g.as_mut() else { return Err(RpcError::of(-32099, CallFailure::AgentExited, "agent process not running")) };
         let mut line = msg.to_json();
         line.push('\n');
         if let Err(e) = w.write_all(line.as_bytes()).and_then(|_| w.flush()) {
@@ -227,7 +236,7 @@ impl AcpProcess {
             None => {
                 self.inner.pending.lock().unwrap().remove(&id);
                 // it may have arrived in between
-                d.peek().unwrap_or_else(|| Err(RpcError::new(-32098, format!("timeout calling {}", method))))
+                d.peek().unwrap_or_else(|| Err(RpcError::of(-32098, CallFailure::TimedOut, format!("timeout calling {}", method))))
             }
         }
     }

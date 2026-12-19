@@ -125,7 +125,8 @@ extension TeamModel {
         // like the bridge: an agent on another computer needs the folder there the first time
         if SampleTeam.remote.contains(agent), !t.participants.contains(agent), !sampleFolders.contains(agent) {
             guard let folder, !folder.isEmpty else {
-                throw BridgeError(code: BridgeError.needsFolder, message: sample.name(agent) + " works on another computer: say which folder there has this project")
+                throw BridgeError(code: BridgeError.needsFolder, message: "works on another computer: say which folder there has this project",
+                                  problem: CallProblem(.needsFolder, agent: agent), agentName: sample.name(agent))
             }
             sampleFolders.insert(agent)
         }

@@ -29,8 +29,10 @@
 
 pub mod agents;
 pub mod conversation;
+pub mod errors;
 pub mod extras;
 pub mod files;
+pub mod meta;
 pub mod phone;
 pub mod quota;
 pub mod sessions;
@@ -42,8 +44,10 @@ mod fixtures;
 
 pub use agents::*;
 pub use conversation::*;
+pub use errors::*;
 pub use extras::*;
 pub use files::*;
+pub use meta::*;
 pub use phone::*;
 pub use quota::*;
 pub use sessions::*;

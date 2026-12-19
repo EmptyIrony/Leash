@@ -1,8 +1,10 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.LeashMeta
 import dev.leash.personal.core.protocol.QuotaBucket
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPool
+import dev.leash.personal.core.protocol.ToolNote
 import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -14,7 +16,7 @@ object DemoScript {
     const val PROJECT = "/Users/demo/workspace/leash"
 
     private fun text(t: String) = jsonObj("type" to "text", "text" to t)
-    private val synthetic = jsonObj("leash" to jsonObj("synthetic" to true))
+    private val synthetic = jsonObj("leash" to LeashMeta(synthetic = true).toProtocolJson())
 
     fun user(t: String, id: String) = jsonObj("sessionUpdate" to "user_message_chunk", "content" to text(t), "messageId" to id, "_meta" to synthetic)
     /** A non-text block of a user message (an image or an attached file), echoed like the real bridge does. */
@@ -39,10 +41,10 @@ object DemoScript {
         }
         val path = diffs.firstOrNull()["path"].string?.takeIf { it.isNotEmpty() } ?: u["locations"][0]["path"].string
         val created = u["kind"].string == "edit" && diffs.isNotEmpty() && diffs.all { it["oldText"].string.isNullOrEmpty() }
-        val note = jsonObj("editedPath" to path, "adds" to adds, "dels" to dels, "created" to created, "commit" to false)
+        val note = ToolNote(editedPath = path, adds = adds.toLong(), dels = dels.toLong(), created = created, commit = false)
         val meta = (u["_meta"] as? JsonObject).orEmpty()
         val leash = (meta["leash"] as? JsonObject).orEmpty()
-        return JsonObject(u + ("_meta" to JsonObject(meta + ("leash" to JsonObject(leash + ("tool" to note))))))
+        return JsonObject(u + ("_meta" to JsonObject(meta + ("leash" to JsonObject(leash + ("tool" to note.toProtocolJson()))))))
     }
     fun toolUpdate(id: String, status: String) = jsonObj("sessionUpdate" to "tool_call_update", "toolCallId" to id, "status" to status)
     fun stats(model: String = "demo-model") = jsonObj("sessionUpdate" to "leash_turn_stats", "usage" to jsonObj("inputTokens" to 12400, "outputTokens" to 860, "thoughtTokens" to 240, "cachedReadTokens" to 9000),

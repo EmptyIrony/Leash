@@ -7,7 +7,7 @@ use super::util::*;
 use super::{Team, TeamState, SCHEDULE_RETRY_MS};
 use crate::acp::{RpcError, RpcResult};
 use crate::json::Value;
-use crate::protocol::{self, BoardSchedule, BoardThread, TeamScheduleParams, TeamScheduleResult, TeamStartParams};
+use crate::protocol::{self, CallFailure, CallProblem, BoardSchedule, BoardThread, TeamScheduleParams, TeamScheduleResult, TeamStartParams};
 use crate::localtime;
 use crate::text::js_trim;
 
@@ -22,13 +22,13 @@ impl Team {
         let now = self.now();
         let id = p.id.as_deref().filter(|id| !id.is_empty());
         let old = id.and_then(|id| st.schedules.get(id).cloned());
-        if let (Some(id), None) = (id, &old) { return Err(RpcError::new(-32049, format!("no schedule {}", id))); }
+        if let (Some(id), None) = (id, &old) { return Err(RpcError::of(-32049, CallFailure::NoSchedule, format!("no schedule {}", id))); }
         let mut s = old.clone().unwrap_or_else(|| obj! {
             "id" => crate::crypto::random_hex(6), "createdAt" => now, "enabled" => true, "lastRunDay" => Value::Null, "lastRunAt" => Value::Null,
             "lastThreadId" => Value::Null, "error" => Value::Null,
         });
         if let Some(a) = &p.agent {
-            if !self.hubs.contains_key(a) { return Err(RpcError::new(-32010, format!("unknown agent {}", a))); }
+            if !self.hubs.contains_key(a) { return Err(RpcError::of(-32010, CallProblem::new(CallFailure::UnknownAgent).agent(a), format!("unknown agent {}", a))); }
             s.set("agent", a.as_str());
         }
         if !s.get("agent").truthy() { return Err(RpcError::new(-32602, "agent required")); }

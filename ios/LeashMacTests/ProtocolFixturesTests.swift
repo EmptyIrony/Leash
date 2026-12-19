@@ -101,6 +101,8 @@ final class ProtocolFixturesTests: XCTestCase {
         "AgentRequest": roundTrip(AgentRequest.self),
         "ResolvedPush": roundTrip(ResolvedPush.self),
         "ErrorPush": roundTrip(ErrorPush.self),
+        "LeashMeta": roundTrip(LeashMeta.self),
+        "CallProblem": roundTrip(CallProblem.self),
     ]
 
     private static func roundTrip<T: Codable>(_ type: T.Type) -> (Data) throws -> Data {
@@ -203,6 +205,57 @@ final class ProtocolFixturesTests: XCTestCase {
         }
         XCTAssertThrowsError(try UpdatePush(frame: frame.with("seq", 1.5)), "a whole seq")
         XCTAssertThrowsError(try UpdatePush(frame: frame.with("seq", "58")), "a number")
+    }
+
+    /// The hot-path reader of `_meta.leash` reads what the generated decoder reads, and refuses what it refuses.
+    func testTheLeashMetaFastPathMatchesTheGeneratedDecoder() throws {
+        let sample = try JSON.decode(Data(contentsOf: TestFixtures.protocolDirectory.appendingPathComponent("LeashMeta.json")))
+        let update: JSON = ["sessionUpdate": "tool_call", "_meta": ["leash": sample]]
+        XCTAssertEqual(try LeashMeta.of(update), try sample.decoded(as: LeashMeta.self, what: "leash"))
+        XCTAssertNil(try LeashMeta.of(["sessionUpdate": "agent_message_chunk"]))
+        XCTAssertNil(try LeashMeta.of(["_meta": ["other": 1]]))
+        XCTAssertEqual(try LeashMeta.of(["_meta": ["leash": ["synthetic": true, "later": 1]]])?.synthetic, true)
+        let bad: [JSON] = [
+            "yes", ["synthetic": "true"], ["clientId": 3],
+            ["tool": ["adds": 1, "dels": 0, "created": false]],
+            ["tool": ["adds": -1, "dels": 0, "created": false, "commit": false]],
+            ["tool": ["adds": 1.5, "dels": 0, "created": false, "commit": false]],
+        ]
+        for l in bad {
+            let u: JSON = ["_meta": ["leash": l]]
+            XCTAssertThrowsError(try LeashMeta.of(u), "\(l)") { XCTAssertTrue($0 is ProtocolError) }
+            XCTAssertNil(LeashMeta.orNil(u))
+        }
+    }
+
+    /// The bridge/readFile results are read by hand (no Codable round trip of the payload), as the generated decoder reads
+    /// them; their base64 is decoded strictly.
+    func testTheFileResultsAreReadLikeTheGeneratedDecoderReadsThem() throws {
+        let dir = TestFixtures.protocolDirectory
+        let data = try JSON.decode(Data(contentsOf: dir.appendingPathComponent("FileData.json")))
+        XCTAssertEqual(try FileData(result: data), try data.decoded(as: FileData.self, what: "file"))
+        let chunk = try JSON.decode(Data(contentsOf: dir.appendingPathComponent("FileChunk.json")))
+        XCTAssertEqual(try FileChunk(result: chunk), try chunk.decoded(as: FileChunk.self, what: "chunk"))
+        for key in ["path", "size", "mimeType", "binary", "data"] {
+            XCTAssertThrowsError(try FileData(result: data.without([key])), key) { XCTAssertTrue($0 is ProtocolError) }
+        }
+        XCTAssertThrowsError(try FileChunk(result: chunk.with("eof", 1)), "a bool")
+        XCTAssertThrowsError(try FileChunk(result: chunk.with("offset", 0.5)), "a whole offset")
+
+        XCTAssertEqual(try decodeBase64("aGk=", what: "file"), Data("hi".utf8))
+        for bad in ["aGk", "aG=k", "aGk=\n", "aGk-", "YWJjZGVm\n\n\n\n"] {
+            XCTAssertThrowsError(try decodeBase64(bad, what: "file"), bad) { XCTAssertTrue($0 is ProtocolError) }
+        }
+    }
+
+    /// A bridge error names its kind; the app words it, and its agent by the app's name for it.
+    func testABridgeErrorIsWordedFromItsKind() throws {
+        let sample = try JSON.decode(Data(contentsOf: TestFixtures.protocolDirectory.appendingPathComponent("CallProblem.json")))
+        let p = try sample.decoded(as: CallProblem.self, what: "error")
+        let e = BridgeError(code: -32041, message: "codex is not running", problem: p, agentName: "Codex")
+        XCTAssertEqual(e.holder, "cli")
+        XCTAssertTrue(e.localizedDescription.contains("Codex"), e.localizedDescription)
+        XCTAssertEqual(BridgeError(code: -32602, message: "invalid params").localizedDescription, "invalid params", "an agent's own error stays as it is")
     }
 
     /// Messages with ACP content beside their typed fields decode without it, and the content stays as it came.

@@ -61,6 +61,8 @@ import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.markdown.MarkdownView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import dev.leash.personal.text.res
+import dev.leash.personal.text.errorText
 
 /** Remote folder request hoisted out of a LazyColumn row so recycling never drops the sheet. */
 data class TeamApprovalFolderRequest(
@@ -143,6 +145,7 @@ fun TeamApprovalCard(
     onRequestRemoteFolder: ((TeamApprovalFolderRequest) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val words = res()
     val approval = thread.approval ?: return
     val c = Leash.colors
     val scope = rememberCoroutineScope()
@@ -164,7 +167,7 @@ fun TeamApprovalCard(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
+                error = words.errorText(e)
                 haptics.touch(Haptic.Error)
             } finally {
                 busy = false

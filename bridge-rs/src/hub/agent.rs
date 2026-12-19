@@ -6,7 +6,7 @@ use crate::acp::{self, AcpEvent, AcpProcess, AcpSpawn, EventSink, RpcError, RpcR
 use crate::crypto;
 use crate::json::Value;
 use crate::platform::Env;
-use crate::protocol::{self, AgentProblem, AgentProblemKind, AgentPush, AgentUpdateFailure, OkResult, ResolveReason};
+use crate::protocol::{self, CallFailure, CallProblem, AgentProblem, AgentProblemKind, AgentPush, AgentUpdateFailure, OkResult, ResolveReason};
 use crate::rt::{self, Deferred};
 use crate::text::{js_tail, js_trim};
 use std::io::{Read, Write};
@@ -204,7 +204,8 @@ impl Hub {
             Some(a) if st.agent_state == "ready" => Ok(a.clone()),
             _ => {
                 let err = st.agent_error.as_ref().map(|e| format!(": {}", super::problem_text(e))).unwrap_or_default();
-                Err(RpcError::new(-32001, format!("agent not ready ({}){}", st.agent_state, err)))
+                let problem = CallProblem { agent_problem: st.agent_error.clone(), ..CallProblem::new(CallFailure::AgentNotReady).agent(&self.id) };
+                Err(RpcError::of(-32001, problem, format!("agent not ready ({}){}", st.agent_state, err)))
             }
         }
     }
@@ -323,7 +324,7 @@ impl Hub {
         { let c = child.clone(); let d = done.clone(); rt::spawn("helper-wait", move || { loop { if let Ok(Some(_)) = c.lock().unwrap().try_wait() { break; } rt::sleep_ms(5); } d.resolve(true); }); }
         if done.wait_timeout(timeout_ms).is_none() {
             let _ = child.lock().unwrap().kill();
-            return Err(RpcError::new(-32098, "helper timed out"));
+            return Err(RpcError::of(-32098, CallFailure::TimedOut, "helper timed out"));
         }
         let out = String::from_utf8_lossy(&out.wait()).into_owned();
         let err = String::from_utf8_lossy(&err.wait()).into_owned();
@@ -337,7 +338,12 @@ impl Hub {
         };
         if j.get("error").truthy() {
             let e = j.get("error");
-            return Err(RpcError::new(e.get("code").as_i64().unwrap_or(-32603), if e.get("message").is_null() { String::new() } else { e.get("message").to_js_string() }));
+            // helper.mjs names the kind of the failures it knows (protocol/errors.rs) as the bridge does
+            let mut err = RpcError::new(e.get("code").as_i64().unwrap_or(-32603), if e.get("message").is_null() { String::new() } else { e.get("message").to_js_string() });
+            if e.has_val("problem") {
+                err.problem = Some(protocol::from_value(e.get("problem")).map_err(|why| RpcError::internal(format!("helper error: {}", why)))?);
+            }
+            return Err(err);
         }
         Ok(j)
     }

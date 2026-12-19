@@ -146,6 +146,7 @@ final class ChatStore {
         temp.agent = agent
         temp.configOptions = configOptions
         for e in events { temp.apply(e["update"] ?? .null, seq: e["seq"]?.int) }
+        if let e = temp.loadError { loadError = e }
         guard !temp.entries.isEmpty else { return }
 
         var toInsert: [ChatEntry] = []

@@ -48,7 +48,8 @@ pub struct QueueItem {
     pub image_count: usize,
     pub file_count: usize,
     pub echo_text: String,
-    pub client_id: Value,
+    /// The connection that sent it (`LeashMeta.clientId` on its echo).
+    pub client_id: Option<String>,
     pub at: u64,
     pub echoed: bool,
 }

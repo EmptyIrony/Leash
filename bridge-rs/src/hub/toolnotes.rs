@@ -6,8 +6,9 @@
 //!
 //! agy's command-output preamble is cleaned out of a tool's text here too, once, so every client and replay sees clean text.
 
-use super::util::{is_tool, subagent_of, with_leash};
-use crate::json::{Map, Value};
+use super::util::{is_tool, subagent_of};
+use crate::json::Value;
+use crate::protocol::{LeashMeta, ToolNote};
 use std::collections::{HashMap, HashSet};
 
 /// Above this many cells of the LCS table the middle of a diff counts as a full replace (as in the clients' LineDiff).
@@ -26,7 +27,7 @@ impl ToolNotes {
         let fold = self.tools.entry(key).or_default();
         fold.apply(&u);
         let note = fold.note();
-        with_note(&u, note)
+        with_note(u, note)
     }
 }
 
@@ -36,13 +37,12 @@ pub fn annotate_tool_call(tc: &Value) -> Value {
     let tc = strip_preambles(tc.clone());
     let mut fold = ToolFold::default();
     fold.apply(&tc);
-    with_note(&tc, fold.note())
+    let note = fold.note();
+    with_note(tc, note)
 }
 
-fn with_note(u: &Value, note: Value) -> Value {
-    let mut extra = Map::new();
-    extra.insert("tool", note);
-    with_leash(u, extra)
+fn with_note(u: Value, note: ToolNote) -> Value {
+    LeashMeta { tool: Some(note), ..Default::default() }.merged_into(u)
 }
 
 /// What the notes need of a tool, kept small: the facts, not the texts.
@@ -138,16 +138,15 @@ impl ToolFold {
         self.location.as_deref().map(|l| strip_line_suffix(l).to_string())
     }
 
-    fn note(&self) -> Value {
+    fn note(&self) -> ToolNote {
         let finished = !matches!(self.status.as_str(), "failed" | "pending" | "in_progress");
-        let commit = self.kind == "execute" && finished && self.command_commits.unwrap_or(self.title_commits);
-        let mut n = Map::new();
-        if let Some(p) = self.edited_path() { n.insert("editedPath", p); }
-        n.insert("adds", self.adds);
-        n.insert("dels", self.dels);
-        n.insert("created", self.kind == "edit" && self.has_diffs && self.all_old_empty);
-        n.insert("commit", commit);
-        Value::Object(n)
+        ToolNote {
+            edited_path: self.edited_path(),
+            adds: self.adds as u64,
+            dels: self.dels as u64,
+            created: self.kind == "edit" && self.has_diffs && self.all_old_empty,
+            commit: self.kind == "execute" && finished && self.command_commits.unwrap_or(self.title_commits),
+        }
     }
 }
 

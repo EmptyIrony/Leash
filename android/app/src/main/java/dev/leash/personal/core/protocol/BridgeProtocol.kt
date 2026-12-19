@@ -723,6 +723,206 @@ data class BtwParams (
     val agent: String? = null
 )
 
+/// What went wrong.
+@Serializable
+enum class CallFailure(val string: String) {
+    /// The bridge has no such conversation (any more).
+    @SerialName("unknownSession")
+    UnknownSession("unknownSession"),
+    /// The conversation is not open on the bridge: attach to it first.
+    @SerialName("notAttached")
+    NotAttached("notAttached"),
+    /// The message to undo or fork from is not in the conversation.
+    @SerialName("messageNotFound")
+    MessageNotFound("messageNotFound"),
+    /// A picture of the conversation is no longer kept.
+    @SerialName("imageNotAvailable")
+    ImageNotAvailable("imageNotAvailable"),
+    /// Another app has the conversation open and busy (`holder`).
+    @SerialName("lockedElsewhere")
+    LockedElsewhere("lockedElsewhere"),
+    /// The conversation moved on on another device: reload it, then try again.
+    @SerialName("changedElsewhere")
+    ChangedElsewhere("changedElsewhere"),
+    /// The agent is working (in this conversation, or with `agent` in any of its conversations): wait for it.
+    @SerialName("agentWorking")
+    AgentWorking("agentWorking"),
+    /// Requests are waiting for an answer: answer them first.
+    @SerialName("requestsPending")
+    RequestsPending("requestsPending"),
+    /// A "!" shell command is already running in the conversation.
+    @SerialName("shellRunning")
+    ShellRunning("shellRunning"),
+    /// The queued message went out already.
+    @SerialName("alreadySent")
+    AlreadySent("alreadySent"),
+    /// The conversation's log started over on the bridge: attach again.
+    @SerialName("reattach")
+    Reattach("reattach"),
+    /// The request was answered already.
+    @SerialName("alreadyResolved")
+    AlreadyResolved("alreadyResolved"),
+    /// The agent (`agent`, when the call did not name it) is not running; `agentProblem` says why when it is down.
+    @SerialName("agentNotReady")
+    AgentNotReady("agentNotReady"),
+    /// The agent restarted while the call ran.
+    @SerialName("agentRestarted")
+    AgentRestarted("agentRestarted"),
+    /// The agent's process ended while the call ran.
+    @SerialName("agentExited")
+    AgentExited("agentExited"),
+    /// The agent or the agent's host did not answer in time.
+    @SerialName("timedOut")
+    TimedOut("timedOut"),
+    /// The bridge is shutting down.
+    @SerialName("bridgeStopping")
+    BridgeStopping("bridgeStopping"),
+    /// The agent (`agent`) cannot do this (`feature`).
+    @SerialName("unsupported")
+    Unsupported("unsupported"),
+    /// The agent cannot open earlier conversations.
+    @SerialName("cannotResume")
+    CannotResume("cannotResume"),
+    /// No agent of that id (`agent`) on the bridge.
+    @SerialName("unknownAgent")
+    UnknownAgent("unknownAgent"),
+    /// The agent would not rewind the conversation (`rewind` says why).
+    @SerialName("rewindRefused")
+    RewindRefused("rewindRefused"),
+    /// No snapshot of the files was kept for the message, so its file changes cannot be reverted.
+    @SerialName("noCheckpoint")
+    NoCheckpoint("noCheckpoint"),
+    /// The path is outside the home folder.
+    @SerialName("outsideHome")
+    OutsideHome("outsideHome"),
+    /// The path is a folder (or something else that is not a file).
+    @SerialName("notAFile")
+    NotAFile("notAFile"),
+    /// The file is over the limit (`size`, `limit`, bytes).
+    @SerialName("fileTooLarge")
+    FileTooLarge("fileTooLarge"),
+    /// No file at `path`.
+    @SerialName("fileNotFound")
+    FileNotFound("fileNotFound"),
+    /// `path` could not be read or listed (`io`: the system's code, `EACCES` style).
+    @SerialName("fileUnreadable")
+    FileUnreadable("fileUnreadable"),
+    /// An attached file did not arrive whole on the agent's host, or could not be stored.
+    @SerialName("uploadFailed")
+    UploadFailed("uploadFailed"),
+    /// Team: no such thread.
+    @SerialName("noThread")
+    NoThread("noThread"),
+    /// Team: the conversation is already in a thread.
+    @SerialName("alreadyInThread")
+    AlreadyInThread("alreadyInThread"),
+    /// Team: nobody holds the thread; hand it to an agent.
+    @SerialName("nobodyHolds")
+    NobodyHolds("nobodyHolds"),
+    /// Team: a hand-over of the thread is under way.
+    @SerialName("handOverUnderway")
+    HandOverUnderway("handOverUnderway"),
+    /// Team: the thread is done; reopen it first.
+    @SerialName("threadDone")
+    ThreadDone("threadDone"),
+    /// Team: `agent` holds the thread already.
+    @SerialName("alreadyHolds")
+    AlreadyHolds("alreadyHolds"),
+    /// Team: `agent` works on another computer; say which folder there has the project.
+    @SerialName("needsFolder")
+    NeedsFolder("needsFolder"),
+    /// Team: `agent` has no conversation in the thread yet.
+    @SerialName("noConversationYet")
+    NoConversationYet("noConversationYet"),
+    /// Team: no such schedule.
+    @SerialName("noSchedule")
+    NoSchedule("noSchedule"),
+    /// Team: the schedule is starting already.
+    @SerialName("scheduleStarting")
+    ScheduleStarting("scheduleStarting"),
+    /// Team: nothing in the thread waits for approval.
+    @SerialName("nothingToApprove")
+    NothingToApprove("nothingToApprove"),
+}
+
+/// Who holds a conversation (`lockedElsewhere`), as the agent's session lock says.
+@Serializable
+data class LockHolder (
+    /// The app: `cli` (Claude Code in a terminal), `claude-desktop`, or another name.
+    val entrypoint: String? = null,
+    val pid: Long? = null
+)
+
+/// What an agent cannot do (`unsupported`).
+@Serializable
+enum class AgentFeature(val string: String) {
+    /// Steer a running turn.
+    @SerialName("steering")
+    Steering("steering"),
+    /// Undo to this message.
+    @SerialName("undoHere")
+    UndoHere("undoHere"),
+    /// Fork a conversation.
+    @SerialName("fork")
+    Fork("fork"),
+    /// Fork from a message before the end.
+    @SerialName("forkMidway")
+    ForkMidway("forkMidway"),
+    @SerialName("turbo")
+    Turbo("turbo"),
+    @SerialName("orchestrator")
+    Orchestrator("orchestrator"),
+    /// Side questions (`bridge/btw`).
+    @SerialName("sideQuestions")
+    SideQuestions("sideQuestions"),
+    /// Update itself (`bridge/updateAgent`).
+    @SerialName("nativeUpdate")
+    NativeUpdate("nativeUpdate"),
+    /// Use an MCP server Leash serves (Phone Use).
+    @SerialName("phoneUse")
+    PhoneUse("phoneUse"),
+}
+
+/// Why the agent would not rewind (`rewindRefused`).
+@Serializable
+enum class RewindRefusal(val string: String) {
+    /// It is in the middle of a turn.
+    @SerialName("busy")
+    Busy("busy"),
+    /// Background tasks or subagents are still running.
+    @SerialName("backgroundWork")
+    BackgroundWork("backgroundWork"),
+    /// Its provider refused.
+    @SerialName("providerRefused")
+    ProviderRefused("providerRefused"),
+    /// It gave no reason.
+    @SerialName("refused")
+    Refused("refused"),
+}
+
+/// `error.problem` on a call the bridge failed itself: the kind, and what its words need.
+@Serializable
+data class CallProblem (
+    val kind: CallFailure,
+    /// The agent it is about, an id from `agents` (the apps show its name).
+    val agent: String? = null,
+    /// `agentNotReady`: why the agent is down (absent while it starts).
+    val agentProblem: AgentProblem? = null,
+    /// `lockedElsewhere`: who holds the conversation.
+    val holder: LockHolder? = null,
+    /// `unsupported`: what the agent cannot do.
+    val feature: AgentFeature? = null,
+    /// `rewindRefused`: why.
+    val rewind: RewindRefusal? = null,
+    /// `fileTooLarge`: the file's size and the limit, in bytes.
+    val size: Long? = null,
+    val limit: Long? = null,
+    /// `fileNotFound`, `fileUnreadable`: the path (absolute when the bridge got that far).
+    val path: String? = null,
+    /// `fileUnreadable`: the system's error code (`EACCES`, `EISDIR`, …), shown as it is.
+    val io: String? = null
+)
+
 /// `session/cancel` params: Stop. The queue stays for the user to send, edit or drop. The result is an `OkResult`.
 @Serializable
 data class CancelParams (
@@ -849,6 +1049,38 @@ data class HistoryResult (
     val epoch: String,
     val hasMore: Boolean,
     val oldestCursor: Long? = null
+)
+
+/// What the bridge works out once about a tool call (hub/toolnotes.rs), so the apps need not: numbers and kinds.
+@Serializable
+data class ToolNote (
+    /// The file it changed.
+    val editedPath: String? = null,
+    /// Its diffs' added and removed lines.
+    val adds: Long,
+    val dels: Long,
+    /// It wrote that file from nothing.
+    val created: Boolean,
+    /// It ran a git commit (and finished).
+    val commit: Boolean
+)
+
+/// `_meta.leash` on an ACP update: what the bridge knows about it that the agent did not say. Every field is absent
+/// unless it applies (flags are never `false`).
+@Serializable
+data class LeashMeta (
+    /// The bridge made this update, not the agent: its echo of a prompt, a "!" shell command, a notice, a subagent's start.
+    val synthetic: Boolean? = null,
+    /// A "!" shell command (with `synthetic`): not the user's message to the agent.
+    val shell: Boolean? = null,
+    /// The notice that the start of the conversation (or of a subagent's, with `subagent`) is not in this snapshot.
+    val historyTruncated: Boolean? = null,
+    /// The subagent (child session) whose conversation this belongs to; the update is filed under its root conversation.
+    val subagent: String? = null,
+    /// The connection that sent the prompt this echoes (`team` for the Team board).
+    val clientId: String? = null,
+    /// A tool event's notes, over everything the agent sent for that tool call.
+    val tool: ToolNote? = null
 )
 
 /// The `bridge/media` result: at most 128 K characters of the picture's base64 from `offset`; the app asks on until it
@@ -1300,7 +1532,7 @@ data class TeamImage (
 )
 
 /// `team/handOver`: gives a thread to `to`; its holder writes a handoff note first. `cwd`: the folder on `to`'s
-/// computer when it is another one and the bridge does not know it yet (the call fails with -32047, data.needsFolder).
+/// computer when it is another one and the bridge does not know it yet (the call fails with -32047, problem kind `needsFolder`).
 @Serializable
 data class TeamHandOverParams (
     val threadId: String,

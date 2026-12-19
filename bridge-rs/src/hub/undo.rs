@@ -10,7 +10,7 @@ use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
 use crate::platform;
-use crate::protocol::{self, FileRevertUnavailable, ForkParams, ForkResult, SessionCreatedPush, SessionRewoundPush, UndoKind, UndoParams, UndoPlan, UndoPreview, UndoPreviewParams, UndoResult, UndoUnavailable};
+use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, RewindRefusal, FileRevertUnavailable, ForkParams, ForkResult, SessionCreatedPush, SessionRewoundPush, UndoKind, UndoParams, UndoPlan, UndoPreview, UndoPreviewParams, UndoResult, UndoUnavailable};
 use crate::rt;
 use crate::text::js_trim;
 use std::collections::{HashMap, HashSet};
@@ -394,9 +394,9 @@ impl Hub {
         let (turn, turns_removed, strategy, checkpoint) = {
             let st = self.lock();
             self.require_agent(&st)?;
-            let s = st.sessions.get(sid).ok_or_else(|| RpcError::new(-32004, "unknown session"))?;
+            let s = st.sessions.get(sid).ok_or_else(|| RpcError::of(-32004, CallFailure::UnknownSession, "unknown session"))?;
             if !s.loaded {
-                return Err(RpcError::new(-32004, "attach to the session before undoing"));
+                return Err(RpcError::of(-32004, CallFailure::NotAttached, "attach to the session before undoing"));
             }
             if s.running || s.shell_running || subagents_running(&st, sid) > 0 {
                 return unavailable(UndoUnavailable::Busy);
@@ -474,25 +474,25 @@ impl Hub {
         let (agent, target, strategy, checkpoint, cwd, phone_use) = {
             let st = self.lock();
             let agent = self.require_agent(&st)?;
-            let s = st.sessions.get(&sid).ok_or_else(|| RpcError::new(-32004, "unknown session"))?;
+            let s = st.sessions.get(&sid).ok_or_else(|| RpcError::of(-32004, CallFailure::UnknownSession, "unknown session"))?;
             if !s.loaded {
                 if s.released_elsewhere {
-                    return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before undoing", obj! { "stale" => true }));
+                    return Err(RpcError::of(-32021, CallFailure::ChangedElsewhere, "conversation changed on another device; reload it before undoing"));
                 }
-                return Err(RpcError::new(-32004, "attach to the session before undoing"));
+                return Err(RpcError::of(-32004, CallFailure::NotAttached, "attach to the session before undoing"));
             }
             if s.running || s.shell_running || subagents_running(&st, &sid) > 0 {
-                return Err(RpcError::new(-32022, "wait until the current turn finishes before undoing"));
+                return Err(RpcError::of(-32022, CallFailure::AgentWorking, "wait until the current turn finishes before undoing"));
             }
             if st.pending.values().any(|p| p.session_id == sid) {
-                return Err(RpcError::new(-32022, "resolve pending requests before undoing"));
+                return Err(RpcError::of(-32022, CallFailure::RequestsPending, "resolve pending requests before undoing"));
             }
             let turns = extract_turns(s);
-            let target = find_target_turn(&turns, p.seq, p.message_id.as_deref(), p.user_index).cloned().ok_or_else(|| RpcError::new(-32004, "message not found in session history"))?;
+            let target = find_target_turn(&turns, p.seq, p.message_id.as_deref(), p.user_index).cloned().ok_or_else(|| RpcError::of(-32004, CallFailure::MessageNotFound, "message not found in session history"))?;
             let rewind_method = Core::rewind_method(&st);
             let can_fork = Core::can_fork_btw(&st);
             let strategy = choose_strategy(&target, rewind_method, can_fork)
-                .ok_or_else(|| RpcError::new(-32601, format!("{} does not support undoing to this message", self.label)))?;
+                .ok_or_else(|| RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::UndoHere), format!("{} does not support undoing to this message", self.label)))?;
             let cp = st.checkpoints.get(&sid).and_then(|l| match_checkpoint(l, &target)).cloned();
             let cwd = s.cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone());
             (agent, target, strategy, cp, cwd, self.phone.has(&sid))
@@ -502,7 +502,7 @@ impl Hub {
         let mut files_reverted = false;
         let mut reverted_file_count: u64 = 0;
         if revert_files {
-            let cp = checkpoint.ok_or_else(|| RpcError::new(-32031, "no file checkpoint recorded for this message"))?;
+            let cp = checkpoint.ok_or_else(|| RpcError::of(-32031, CallFailure::NoCheckpoint, "no file checkpoint recorded for this message"))?;
             let helper = self.helper_or_local();
             let restored = self.run_helper(
                 &["checkpoint-restore".into(), cp.root.clone(), cp.tree.clone()],
@@ -551,22 +551,22 @@ impl Hub {
         };
         if res.get("rewound").as_bool() == Some(false) {
             let reason = res.get("reason").as_str().unwrap_or("refused");
-            let msg = match reason {
-                "busy" => "the agent is busy; wait until the turn finishes",
-                "backgroundWork" => "background tasks or subagents are still running",
-                "providerRefused" => "the agent refused to rewind this conversation",
-                _ => "rewind refused by agent",
+            let (why, msg) = match reason {
+                "busy" => (RewindRefusal::Busy, "the agent is busy; wait until the turn finishes"),
+                "backgroundWork" => (RewindRefusal::BackgroundWork, "background tasks or subagents are still running"),
+                "providerRefused" => (RewindRefusal::ProviderRefused, "the agent refused to rewind this conversation"),
+                _ => (RewindRefusal::Refused, "rewind refused by agent"),
             };
-            return Err(RpcError::new(-32025, msg));
+            return Err(RpcError::of(-32025, CallProblem { rewind: Some(why), ..CallFailure::RewindRefused.into() }, msg));
         }
 
         let (epoch, last_seq, cp_snapshot) = {
             let mut st = self.lock();
             if !Self::same_agent(&st, agent) {
-                return Err(RpcError::new(-32099, "agent restarted during undo"));
+                return Err(RpcError::of(-32099, CallFailure::AgentRestarted, "agent restarted during undo"));
             }
             let Some(s) = st.sessions.get_mut(sid) else {
-                return Err(RpcError::new(-32004, "unknown session"));
+                return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session"));
             };
             truncate_session_before(s, target.first_seq);
             let epoch = s.epoch.clone();
@@ -606,20 +606,20 @@ impl Hub {
             let st = self.lock();
             let agent = self.require_agent(&st)?;
             if !Core::can_fork_btw(&st) {
-                return Err(RpcError::new(-32601, format!("{} does not support forking conversations", self.label)));
+                return Err(RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::Fork), format!("{} does not support forking conversations", self.label)));
             }
-            let s = st.sessions.get(&sid).ok_or_else(|| RpcError::new(-32004, "unknown session"))?;
+            let s = st.sessions.get(&sid).ok_or_else(|| RpcError::of(-32004, CallFailure::UnknownSession, "unknown session"))?;
             if !s.loaded {
                 if s.released_elsewhere {
-                    return Err(RpcError::with_data(-32021, "conversation changed on another device; reload it before forking", obj! { "stale" => true }));
+                    return Err(RpcError::of(-32021, CallFailure::ChangedElsewhere, "conversation changed on another device; reload it before forking"));
                 }
-                return Err(RpcError::new(-32004, "attach to the session before forking"));
+                return Err(RpcError::of(-32004, CallFailure::NotAttached, "attach to the session before forking"));
             }
             if s.running || s.shell_running || subagents_running(&st, &sid) > 0 {
-                return Err(RpcError::new(-32022, "wait until the current turn finishes before forking"));
+                return Err(RpcError::of(-32022, CallFailure::AgentWorking, "wait until the current turn finishes before forking"));
             }
             if st.pending.values().any(|p| p.session_id == sid) {
-                return Err(RpcError::new(-32022, "resolve pending requests before forking"));
+                return Err(RpcError::of(-32022, CallFailure::RequestsPending, "resolve pending requests before forking"));
             }
 
             let req_seq = fp.seq.filter(|&n| n > 0);
@@ -632,7 +632,7 @@ impl Hub {
             if req_seq.is_some() || req_mid.is_some() {
                 let turns = extract_turns(s);
                 let anchor_seq = find_agent_message_seq(s, req_seq, req_mid.as_deref())
-                    .ok_or_else(|| RpcError::new(-32004, "message not found in session history"))?;
+                    .ok_or_else(|| RpcError::of(-32004, CallFailure::MessageNotFound, "message not found in session history"))?;
                 if let Some(turn_idx) = turns.iter().rposition(|t| t.first_seq <= anchor_seq) {
                     if let Some(next_turn) = turns.get(turn_idx + 1) {
                         cut_seq = Some(next_turn.first_seq);
@@ -642,7 +642,7 @@ impl Hub {
                         } else if let Some(mid) = req_mid.or_else(|| next_turn.prev_agent_message_id.clone()) {
                             air_message_id = Some(mid);
                         } else {
-                            return Err(RpcError::new(-32601, format!("{} only supports forking from the end of this conversation", self.label)));
+                            return Err(RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::ForkMidway), format!("{} only supports forking from the end of this conversation", self.label)));
                         }
                     }
                 }
@@ -767,7 +767,7 @@ impl Hub {
         let (parent_config_options, parent_modes, cp_snapshot) = {
             let mut st = self.lock();
             if !Self::same_agent(&st, agent) {
-                return Err(RpcError::new(-32099, "agent restarted during fork"));
+                return Err(RpcError::of(-32099, CallFailure::AgentRestarted, "agent restarted during fork"));
             }
             let (
                 copied_archive,

@@ -159,6 +159,7 @@ class AppModel(
             set { copy(connection = st) }
         }
         link.onMessage = { m -> handleMessage(m) }
+        link.agentLabel = { id -> s.agentLabel(id) }
         link.visible = sceneActive
     }
 

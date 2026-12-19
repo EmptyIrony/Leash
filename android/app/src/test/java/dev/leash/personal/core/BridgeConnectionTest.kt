@@ -1,5 +1,7 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.CallFailure
+import dev.leash.personal.core.protocol.ProtocolError
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -72,18 +74,35 @@ class BridgeConnectionTest {
         assertEquals(listOf("ready"), r.messages.map { it["op"].string })
     }
 
-    @Test fun errorsMapToBridgeErrorWithTheHolder() = runTest {
+    @Test fun errorsMapToBridgeErrorWithTheirProblem() = runTest {
         val r = rig()
+        r.link.agentLabel = { if (it == "codex") "Codex" else it }
         r.link.connect(); r.transport.last.ready(); runCurrent()
-        val d = async { runCatching { r.link.call("bridge/attach") } }
-        runCurrent()
-        val id = r.transport.last.sent.last()["id"].int!!
-        r.transport.last.receive(jsonObj("op" to "result", "id" to id,
-            "error" to jsonObj("code" to -32020, "message" to "open elsewhere", "data" to jsonObj("holders" to listOf(jsonObj("entrypoint" to "cli"))))))
-        val e = d.await().exceptionOrNull() as BridgeError
-        assertEquals(BridgeError.LOCKED_ELSEWHERE, e.code)
-        assertEquals("cli", e.holder)
-        assertEquals("open elsewhere", e.message)
+        suspend fun fail(error: JsonElement): Throwable? {
+            val d = async { runCatching { r.link.call("bridge/attach") } }
+            runCurrent()
+            val id = r.transport.last.sent.last()["id"].int!!
+            r.transport.last.receive(jsonObj("op" to "result", "id" to id, "error" to error))
+            return d.await().exceptionOrNull()
+        }
+        val locked = fail(jsonObj("code" to -32020, "message" to "open elsewhere",
+            "problem" to jsonObj("kind" to "lockedElsewhere", "holder" to jsonObj("entrypoint" to "cli", "pid" to 42)))) as BridgeError
+        assertEquals(BridgeError.LOCKED_ELSEWHERE, locked.code)
+        assertEquals("cli", locked.holder)
+        assertEquals("open elsewhere", locked.message)
+        assertEquals(CallFailure.LockedElsewhere, locked.toProblem().call?.kind)
+
+        val needs = fail(jsonObj("code" to -32047, "message" to "codex works on another computer", "problem" to jsonObj("kind" to "needsFolder", "agent" to "codex"))) as BridgeError
+        assertEquals("Codex", needs.agentName)
+
+        // an agent's own error: no kind, its data is not the bridge's, its message is what the UI shows
+        val agent = fail(jsonObj("code" to -32000, "message" to "overloaded", "data" to jsonObj("kind" to 3))) as BridgeError
+        assertNull(agent.problem)
+        assertEquals(Problem("overloaded"), agent.toProblem())
+
+        // a problem that does not read is the bridge and the app out of step, not something to guess at
+        val bad = fail(jsonObj("code" to -32007, "message" to "file too large", "problem" to jsonObj("kind" to "tooBig")))
+        assertTrue("$bad", bad is ProtocolError)
     }
 
     @Test fun aCallTimesOutAndALateResultIsIgnored() = runTest {

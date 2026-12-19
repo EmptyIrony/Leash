@@ -124,7 +124,7 @@ impl Team {
         let tid = Self::thread_id(&st, &p.thread_id)?;
         let t = st.threads.get(&tid).unwrap();
         let a = t.get("approval").clone();
-        if !a.truthy() { return Err(RpcError::new(-32051, "nothing waits for approval in this thread")); }
+        if !a.truthy() { return Err(RpcError::of(-32051, crate::protocol::CallFailure::NothingToApprove, "nothing waits for approval in this thread")); }
         let target = p.to.filter(|t| !t.is_empty()).unwrap_or_else(|| a.get("to").to_js_string());
         self.hub(&target)?;
         let Some(dir) = self.place_for(&st.places, t, &target, p.cwd.as_deref()) else { return Err(self.needs_folder(&target)) };
@@ -145,7 +145,7 @@ impl Team {
         let tid = Self::thread_id(&st, &p.thread_id)?;
         let t = st.threads.get_mut(&tid).unwrap();
         let a = t.get("approval").clone();
-        if !a.truthy() { return Err(RpcError::new(-32051, "nothing waits for approval in this thread")); }
+        if !a.truthy() { return Err(RpcError::of(-32051, crate::protocol::CallFailure::NothingToApprove, "nothing waits for approval in this thread")); }
         t.set("approval", Value::Null);
         self.touched(t);
         Self::entry(t, "event", obj! { "agent" => Value::Null, "text" => "declined", "detail" => self.label(a.get("to").str_or_empty()) });
