@@ -41,6 +41,14 @@ val screens: List<ScreenSpec> = listOf(
             DesktopIgnitionOverlay(state.agents, freezeAtPeak = true) {}
         }
     },
+    // a conversation: toolbar, transcript and composer card
+    ScreenSpec("chat-demo", prepare = { ChatScreens.open(it, "demo-refactor") }),
+    // the agent asks several questions: the compact question tray
+    ScreenSpec("chat-question", prepare = { ChatScreens.question(it) }),
+    // the workspace panel's Changes tab
+    ScreenSpec("inspector-changes", prepare = { ChatScreens.changes(it) }),
+    // two conversations in Split View
+    ScreenSpec("inspector-split", prepare = { ChatScreens.split(it) }),
     // the Settings window's content, provided as Main does
     ScreenSpec("settings", content = { DesktopSettingsRoot(it) }),
     ScreenSpec("team-board", prepare = { it.navigation.openTeam() }),
