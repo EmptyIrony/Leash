@@ -22,10 +22,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import org.jetbrains.compose.resources.stringResource
 import dev.leash.personal.ui.res.Res
-import dev.leash.personal.ui.res.image_zoomable
 import androidx.compose.ui.graphics.ImageBitmap
 
-/** An image that pinches to 6x, pans inside its bounds and toggles 2.5x on a double tap. */
+/** An image that pinches (or, with a mouse, wheels) to 6x, pans inside its bounds and toggles 2.5x on a double tap or click. */
 @Composable
 fun ZoomableImage(bitmap: ImageBitmap, description: String, modifier: Modifier = Modifier) {
     var scale by remember(bitmap) { mutableFloatStateOf(1f) }
@@ -36,7 +35,7 @@ fun ZoomableImage(bitmap: ImageBitmap, description: String, modifier: Modifier =
         val my = box.height * (s - 1f) / 2f
         return Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
     }
-    val hint = stringResource(Res.string.image_zoomable)
+    val hint = stringResource(zoomHint)
     androidx.compose.foundation.layout.Box(
         modifier.fillMaxSize().clipToBounds().onSizeChanged { box = it }
             .pointerInput(bitmap) {
@@ -45,6 +44,11 @@ fun ZoomableImage(bitmap: ImageBitmap, description: String, modifier: Modifier =
                     scale = s
                     offset = if (s <= 1f) Offset.Zero else clamp(offset + pan, s)
                 }
+            }
+            .wheelZoom(bitmap) { factor ->
+                val s = (scale * factor).coerceIn(1f, 6f)
+                scale = s
+                offset = if (s <= 1f) Offset.Zero else clamp(offset, s)
             }
             .pointerInput(bitmap) {
                 detectTapGestures(onDoubleTap = {
@@ -60,3 +64,9 @@ fun ZoomableImage(bitmap: ImageBitmap, description: String, modifier: Modifier =
         )
     }
 }
+
+/** How the image says it zooms: pinch and double tap on a phone, the wheel and a double-click on a desktop. */
+internal expect val zoomHint: org.jetbrains.compose.resources.StringResource
+
+/** Mouse-wheel zoom where there is a mouse; [onZoom] gets the factor to multiply the scale by. Nothing on a phone. */
+internal expect fun Modifier.wheelZoom(key: Any?, onZoom: (Float) -> Unit): Modifier

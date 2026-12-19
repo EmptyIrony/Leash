@@ -38,7 +38,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -78,6 +83,23 @@ val LocalMarkdownEmbed = staticCompositionLocalOf<@Composable (src: String, modi
 /** The annotation tag that marks inline code; [InlineText] paints its rounded background. */
 internal const val CODE_TAG = "leash.code"
 
+/** The annotation tag that carries a file link's path, so a [LinkMenu] can name the file under the pointer. */
+internal const val FILE_TAG = "leash.file"
+
+/** What a link in markdown text points at: a web link ([url]) or a file on the agent's host ([filePath]). */
+data class LinkTarget(val url: String?, val filePath: String?)
+
+/**
+ * The menu a secondary click (right-click) on a link in markdown text opens, drawn at [offset] from the text's top left.
+ * Null (the phone, where a long press is the message's own menu) keeps links to a plain tap.
+ */
+interface LinkMenu {
+    @Composable
+    fun Menu(target: LinkTarget, offset: DpOffset, onDismiss: () -> Unit)
+}
+
+val LocalLinkMenu = staticCompositionLocalOf<LinkMenu?> { null }
+
 /** Inline markdown as styled text; links open in the browser, file paths call [onOpenFile]. Inline code is tagged [CODE_TAG]. */
 @Composable
 fun rememberInline(text: String, onOpenFile: (String) -> Unit, baseColor: Color = Color.Unspecified): AnnotatedString {
@@ -101,7 +123,7 @@ fun rememberInline(text: String, onOpenFile: (String) -> Unit, baseColor: Color 
                 val path = s.filePath
                 val href = s.href
                 when {
-                    path != null -> withLink(LinkAnnotation.Clickable("file", linkStyle) { onOpenFile(path) }) { emit() }
+                    path != null -> withAnnotation(FILE_TAG, path) { withLink(LinkAnnotation.Clickable("file", linkStyle) { onOpenFile(path) }) { emit() } }
                     href != null -> withLink(LinkAnnotation.Url(href, linkStyle)) { emit() }
                     else -> emit()
                 }
@@ -119,7 +141,7 @@ fun InlineText(text: AnnotatedString, style: TextStyle, color: Color, modifier: 
     val codeBg = Leash.colors.codeBg
     val ranges = remember(text) { text.getStringAnnotations(CODE_TAG, 0, text.length).map { it.start to it.end } }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val m = if (ranges.isEmpty()) modifier else modifier.drawBehind {
+    val deco = if (ranges.isEmpty()) Modifier else Modifier.drawBehind {
         val l = layout ?: return@drawBehind
         val r = 4.dp.toPx()
         val vInset = 2.dp.toPx()
@@ -142,7 +164,47 @@ fun InlineText(text: AnnotatedString, style: TextStyle, color: Color, modifier: 
             }
         }
     }
-    Text(text, m, style = style, color = color, textAlign = textAlign, onTextLayout = { layout = it })
+    val linkMenu = LocalLinkMenu.current
+    if (linkMenu == null) {
+        Text(text, modifier.then(deco), style = style, color = color, textAlign = textAlign, onTextLayout = { layout = it })
+        return
+    }
+    // a secondary click on a link opens the link menu there; anywhere else it goes on to the row's own menu
+    var menu by remember { mutableStateOf<Pair<LinkTarget, DpOffset>?>(null) }
+    val density = LocalDensity.current
+    Box(modifier) {
+        Text(
+            text,
+            deco.pointerInput(text) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        if (ev.type != PointerEventType.Press || !ev.buttons.isSecondaryPressed) continue
+                        val change = ev.changes.firstOrNull() ?: continue
+                        val target = layout?.let { linkAt(text, it, change.position) } ?: continue
+                        change.consume()
+                        menu = target to with(density) { DpOffset(change.position.x.toDp(), change.position.y.toDp()) }
+                    }
+                }
+            },
+            style = style, color = color, textAlign = textAlign, onTextLayout = { layout = it },
+        )
+        menu?.let { (target, at) -> linkMenu.Menu(target, at) { menu = null } }
+    }
+}
+
+/** The link under [position] in [text] laid out as [layout], if any. */
+private fun linkAt(text: AnnotatedString, layout: TextLayoutResult, position: Offset): LinkTarget? {
+    val offset = layout.getOffsetForPosition(position)
+    // only on the glyphs themselves, not the empty end of a line
+    val line = layout.getLineForOffset(offset)
+    if (position.x > layout.getLineRight(line) || position.x < layout.getLineLeft(line)) return null
+    for (at in listOf(offset, offset - 1)) {
+        if (at < 0 || at >= text.length) continue
+        text.getStringAnnotations(FILE_TAG, at, at + 1).firstOrNull()?.let { return LinkTarget(null, it.item) }
+        text.getLinkAnnotations(at, at + 1).firstNotNullOfOrNull { (it.item as? LinkAnnotation.Url)?.url }?.let { return LinkTarget(it, null) }
+    }
+    return null
 }
 
 /** An agent's markdown: headings, lists, quotes, code, tables, rules, images and widgets (ios MarkdownView + StreamPacer). */

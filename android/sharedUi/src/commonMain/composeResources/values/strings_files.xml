@@ -14,6 +14,7 @@
     <string name="file_no_preview">No preview for this file type</string>
     <string name="file_no_preview_detail">Open it in another app, share it or save a copy.</string>
     <string name="image_zoomable">Image. Pinch to zoom, double tap to zoom in</string>
+    <string name="image_zoomable_desktop">Image. Scroll to zoom, double-click to zoom in</string>
     <string name="file_cant_open">Can't open file</string>
     <string name="file_loading">Loading file…</string>
     <string name="file_too_large">File too large</string>

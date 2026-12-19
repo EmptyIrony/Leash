@@ -14,6 +14,7 @@
     <string name="file_no_preview">无法预览这种文件</string>
     <string name="file_no_preview_detail">请用其他应用打开、分享，或另存一份。</string>
     <string name="image_zoomable">图片。双指缩放，双击放大</string>
+    <string name="image_zoomable_desktop">图片。滚动滚轮缩放，双击放大</string>
     <string name="file_cant_open">无法打开文件</string>
     <string name="file_loading">正在加载文件…</string>
     <string name="file_too_large">文件过大</string>

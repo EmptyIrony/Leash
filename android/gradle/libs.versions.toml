@@ -21,6 +21,8 @@ composeMultiplatformMaterial3 = "1.9.0"
 composeMultiplatformIcons = "1.7.3"
 # Windows DPAPI for the desktop's sealed settings (Crypt32Util)
 jna = "5.19.1"
+# PDF pages in the desktop file viewer (Apache PDFBox, :sharedUi jvmMain only)
+pdfbox = "3.0.8"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -61,6 +63,7 @@ cmp-icons-extended = { module = "org.jetbrains.compose.material:material-icons-e
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
+pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

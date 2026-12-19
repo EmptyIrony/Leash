@@ -1,6 +1,5 @@
 package dev.leash.personal.ui.chat
 
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -14,7 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
@@ -58,13 +57,11 @@ fun MessageMenu(
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     Box(
-        modifier.onSizeChanged { heightPx = it.height }.pointerInput(text) {
-            // the menu opens where the finger is (a menu anchored to the whole row would sit at its corner)
-            detectTapGestures(onLongPress = { p ->
-                offset = with(density) { DpOffset(p.x.toDp(), p.y.toDp() - heightPx.toDp()) }
-                longPressFeedback()
-                menu = true
-            })
+        // the menu opens where the finger (or pointer) is: a menu anchored to the whole row would sit at its corner
+        modifier.onSizeChanged { heightPx = it.height }.messageMenuGesture(text) { p ->
+            offset = with(density) { DpOffset(p.x.toDp(), p.y.toDp() - heightPx.toDp()) }
+            longPressFeedback()
+            menu = true
         },
     ) {
         content()
@@ -113,6 +110,12 @@ fun SelectTextSheet(text: String, onDismiss: () -> Unit) {
  */
 @Composable
 internal expect fun SelectableText(text: String, modifier: Modifier)
+
+/**
+ * What opens a message's menu at the point [onOpen] gets: a long press on a phone, a secondary click (right-click) on a
+ * desktop, where a press-and-hold would fight text selection.
+ */
+internal expect fun Modifier.messageMenuGesture(key: Any?, onOpen: (Offset) -> Unit): Modifier
 
 /** The platform's long-press feedback (the view's LONG_PRESS haptic on Android, nothing on the desktop). */
 @Composable

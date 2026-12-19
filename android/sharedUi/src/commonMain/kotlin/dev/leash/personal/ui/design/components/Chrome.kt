@@ -331,6 +331,24 @@ fun ScrollToBottomButton(
 }
 
 /**
+ * How [LeashSheet]s are shown where a bottom sheet is not the platform's way: the desktop provides one that draws its
+ * centred sheet. Null (the phone) is the Material bottom sheet below.
+ */
+interface SheetPresenter {
+    @Composable
+    fun Present(
+        onDismiss: () -> Unit,
+        title: String?,
+        doneLabel: String?,
+        onDone: (() -> Unit)?,
+        leadingAction: (@Composable () -> Unit)?,
+        content: @Composable ColumnScope.() -> Unit,
+    )
+}
+
+val LocalSheetPresenter = androidx.compose.runtime.staticCompositionLocalOf<SheetPresenter?> { null }
+
+/**
  * A bottom sheet in Leash's material: page colour (with an edge in dark mode), 32 dp continuous top corners, a small
  * grabber, no tonal elevation; optional centred [title] with a glass "Done" capsule when [onDone] is given. Back and
  * drag dismiss it (predictive back shrinks it, the platform's behaviour).
@@ -348,6 +366,10 @@ fun LeashSheet(
     leadingAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    LocalSheetPresenter.current?.let { presenter ->
+        presenter.Present(onDismiss, title, doneLabel, onDone, leadingAction, content)
+        return
+    }
     val c = Leash.colors
     // dark: the 1 px white edge follows the sheet's rounded top (sides and bottom fall on the screen edges)
     val onePx = with(androidx.compose.ui.platform.LocalDensity.current) { 1f.toDp() }

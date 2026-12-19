@@ -3,7 +3,10 @@ package dev.leash.personal.ui.chat
 import android.view.HapticFeedbackConstants
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -36,6 +39,9 @@ internal actual fun SelectableText(text: String, modifier: Modifier) {
         modifier = modifier,
     )
 }
+
+internal actual fun Modifier.messageMenuGesture(key: Any?, onOpen: (Offset) -> Unit): Modifier =
+    pointerInput(key) { detectTapGestures(onLongPress = onOpen) }
 
 @Composable
 internal actual fun rememberLongPressFeedback(): () -> Unit {

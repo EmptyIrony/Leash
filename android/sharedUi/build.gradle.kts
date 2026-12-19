@@ -67,6 +67,10 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.androidx.core.ktx)
         }
+        jvmMain.dependencies {
+            // the desktop's PdfPages (Android has PdfRenderer)
+            implementation(libs.pdfbox)
+        }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
