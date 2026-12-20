@@ -151,13 +151,19 @@ the markdown image loading; now 0).
   model is not bundled (`%APPDATA%\Leash\Models\sensevoice-small`), and loading the natives / decoding never ran. The three
   commits sit on branch `worktree-agent-a4019eab09bdf529a` (017b61e, 9538adb, 111c688; pick them in that order). Until then
   Windows offers the Gemini backend only, and Settings has no engine choice.
-- **Follow-ups:** in a narrow pane the composer's leading chips clip (model name cut; the Mac may collapse them); Settings
-  window is 640x560 fixed (Mac 560x600, Main.kt); the usage period picker sits with the trailing toolbar actions (no centre
-  slot); `sceneChanged` runs `foreground()` on every unlock (the Mac only when the app becomes active); DeskPresence ignores
-  a sleeping display; the pill counts "main window active" by main-window focus (the Mac: app focus); Java Sound never names
-  the input device, so the device-name voice strings are unused; the "update failed" wording exists in :app and :desktop;
-  Ctrl+Alt shortcuts collide with AltGr on many layouts (and Ctrl+Shift+0 with an IME hotkey); the Team pill drops its glyph
-  when it has a badge; ~20 string keys exist in both :app and :sharedUi; Android's VoiceInPlaceField could move to :sharedUi.
+- **Follow-ups closed (2026-12-20, gate 20261220-144320-47a687: every screen, 35 x en/zh x light/dark, 0 exceptions):**
+  the composer bar folds its chips to the widest variant that fits (`ui/FirstFit`, gauges go first as on the Mac); the
+  toolbar has a centre slot and the usage period picker sits there (a menu when narrow); Settings is the Mac's 560x600;
+  `AppModel.activityChanged` runs `foreground()` when the app becomes active, not on every unlock; a sleeping display
+  counts as away (`GUID_SESSION_DISPLAY_STATUS`); the pill steps aside while any Leash window has focus; no shortcut holds
+  Ctrl+Alt (AltGr) or takes Ctrl+Shift+0 / Ctrl+Shift+F (IME hotkeys): Ctrl+B sidebar, Ctrl+Shift+B panel, Ctrl+Shift+L dock,
+  Ctrl+Shift+O new schedule, Ctrl+Shift+T Team, Ctrl+P browse files (`ShellCommandTest` holds these back); the Team pill
+  keeps its glyph beside the badge; narrow orbit nodes stack (screen `team-board-narrow`); device-named voice wording is
+  gone on both platforms (Java Sound only sees DirectSound's "Primary Sound Capture Driver"); "update failed" wording and
+  14 duplicated keys live once in `:sharedUi`; `VoiceInPlaceField` is shared (`ui/voice`).
+- **Open questions for the owner:** whether Android should show the Mac's microphone-handshake states in the shared voice
+  field (it passes none today); naming the input device through WASAPI (JNA) instead of Java Sound; `queued_file` stays in
+  `:app` because it is read off the main thread.
 - **Unverified:** the Android app after the moves (no emulator attached on 2026-12-20): its look, and its behaviour where
   shared code replaced app code (voice dictation now runs the shared state machine, the quota calibration sheet wraps the
   shared one; both compile and pass unit tests only); everything only a real window shows (tray, shortcuts incl. Ctrl+.,
