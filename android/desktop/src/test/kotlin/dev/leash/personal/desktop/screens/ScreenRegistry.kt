@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import dev.leash.personal.desktop.app.DesktopRoot
-import dev.leash.personal.desktop.app.DesktopSettingsRoot
 import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.settings.SettingsTab
 import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.welcome.DesktopIgnitionOverlay
 import dev.leash.personal.ui.design.LeashIcons
@@ -49,13 +49,24 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("inspector-changes", prepare = { ChatScreens.changes(it) }),
     // two conversations in Split View
     ScreenSpec("inspector-split", prepare = { ChatScreens.split(it) }),
-    // the Settings window's content, provided as Main does
-    ScreenSpec("settings", content = { DesktopSettingsRoot(it) }),
+    // the Settings window's content at its window size, one screen per tab
+    ScreenSpec("settings", prepare = { UsageScreens.settings(it) }, content = { SettingsScreen(it, SettingsTab.General) }),
+    ScreenSpec("settings-agents", prepare = { UsageScreens.settings(it) }, content = { SettingsScreen(it, SettingsTab.Agents) }),
+    ScreenSpec("settings-connection", prepare = { UsageScreens.settings(it) }, content = { SettingsScreen(it, SettingsTab.Connection) }),
+    // what is below the window's fold on General and Connection
+    ScreenSpec("settings-general-end", content = { SettingsScreen(it, SettingsTab.General, scrolledToEnd = true) }),
+    ScreenSpec("settings-connection-end", content = { SettingsScreen(it, SettingsTab.Connection, scrolledToEnd = true) }),
+    ScreenSpec("settings-shortcuts", content = { SettingsScreen(it, SettingsTab.Shortcuts) }),
     ScreenSpec("team-board", prepare = { it.navigation.openTeam() }),
     ScreenSpec("team-thread", prepare = { it.navigation.openThread("44") }),
     ScreenSpec("team-schedules", prepare = { it.navigation.openTeam(dev.leash.personal.desktop.app.TeamTab.Schedules) }),
     ScreenSpec("team-new-thread", prepare = { it.navigation.openTeamNew(dev.leash.personal.desktop.app.TeamNewRequest.Thread) }),
-    // the sheet chrome (a stub sheet) with a toast over it; last, as the toast outlives its screen
+    // the Usage workspace, the Quota sheet and the Orbit Debrief on demo usage
+    ScreenSpec("usage", prepare = { UsageScreens.usage(it) }),
+    ScreenSpec("usage-detail", prepare = { UsageScreens.usage(it) }, content = { UsageDetailScreen(it) }),
+    ScreenSpec("quota-sheet", prepare = { UsageScreens.quota(it) }),
+    ScreenSpec("daily-receipt", prepare = { UsageScreens.receipt(it) }),
+    // the Quota sheet with a toast over it; last, as the toast outlives its screen
     ScreenSpec("sheet-toast", prepare = { shell ->
         shell.navigation.showQuota = true
         DesktopToasts.show("Synced with bridge", LeashIcons.refresh)
