@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -105,27 +105,32 @@ internal fun RowScope.DesktopComposerBar(
 ) {
     val c = Leash.colors
     val text = cs.draft.text
-    when (kind) {
-        DraftKind.SideQuestion -> BarIcon(LeashIcons.sideQuestion, c.accent, stringResource(Res.string.chatd_leave_btw)) {
-            cs.setText(text.drop(4).trim()); cs.requestFocus()
+    // the leading controls take what the trailing ones leave and clip in a narrow pane, so Send never gets squeezed
+    Row(
+        Modifier.weight(1f).clipToBounds(),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        when (kind) {
+            DraftKind.SideQuestion -> BarIcon(LeashIcons.sideQuestion, c.accent, stringResource(Res.string.chatd_leave_btw)) {
+                cs.setText(text.drop(4).trim()); cs.requestFocus()
+            }
+            DraftKind.Shell -> BarIcon(LeashIcons.terminal, c.shell, stringResource(Res.string.chatd_leave_shell)) {
+                cs.setText(text.drop(1)); cs.requestFocus()
+            }
+            DraftKind.Message -> AddMenu(state, store, cs, enabled, onPickPhotos, onPickFiles, onSecondOpinion, onCustomSecondOpinion)
         }
-        DraftKind.Shell -> BarIcon(LeashIcons.terminal, c.shell, stringResource(Res.string.chatd_leave_shell)) {
-            cs.setText(text.drop(1)); cs.requestFocus()
+        // the explicit shell and slash toggles, so nobody has to guess the "!" and "/" syntax
+        val shellOn = kind == DraftKind.Shell
+        BarToggle(LeashIcons.terminal, shellOn, c.shell, stringResource(Res.string.chatd_shell_toggle), enabled) {
+            cs.setText(if (shellOn) text.drop(1) else "!" + text); cs.requestFocus()
         }
-        DraftKind.Message -> AddMenu(state, store, cs, enabled, onPickPhotos, onPickFiles, onSecondOpinion, onCustomSecondOpinion)
+        val slashOn = text.startsWith("/")
+        BarToggle(LeashIcons.command, slashOn, c.accent, stringResource(Res.string.chatd_slash_toggle), enabled) {
+            if (!slashOn) cs.setText("/" + text); cs.requestFocus()
+        }
+        ModelEffortMenu(model, state, store)
+        ModeMenu(model, state, store)
     }
-    // the explicit shell and slash toggles, so nobody has to guess the "!" and "/" syntax
-    val shellOn = kind == DraftKind.Shell
-    BarToggle(LeashIcons.terminal, shellOn, c.shell, stringResource(Res.string.chatd_shell_toggle), enabled) {
-        cs.setText(if (shellOn) text.drop(1) else "!" + text); cs.requestFocus()
-    }
-    val slashOn = text.startsWith("/")
-    BarToggle(LeashIcons.command, slashOn, c.accent, stringResource(Res.string.chatd_slash_toggle), enabled) {
-        if (!slashOn) cs.setText("/" + text); cs.requestFocus()
-    }
-    ModelEffortMenu(model, state, store)
-    ModeMenu(model, state, store)
-    Spacer(Modifier.weight(1f))
     QuotaButton(state, store, onOpenQuota)
     ContextIndicator(store)
     if (kind == DraftKind.Message) DesktopVoiceButton("chat." + store.sessionId, { cs.draft.text }, cs::setText, enabled, onFocus = cs::requestFocus)
