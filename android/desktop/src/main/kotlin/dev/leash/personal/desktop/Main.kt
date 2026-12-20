@@ -79,7 +79,10 @@ fun main(args: Array<String>) {
         var settingsFocused by remember { mutableStateOf(false) }
         var activity by remember { mutableStateOf(WindowActivity(appActive = false, mainShown = true)) }
         LaunchedEffect(Unit) {
-            snapshotFlow { WindowActivity(appActive = (mainFocused && visible) || settingsFocused, mainShown = visible && !windowState.isMinimized) }
+            snapshotFlow {
+                val mainShown = visible && !windowState.isMinimized
+                WindowActivity(appActive = (mainFocused && mainShown) || settingsFocused, mainShown = mainShown)
+            }
                 // focus moving between the main window and Settings passes through a moment with neither: let it settle first
                 .debounce { if (it.appActive) 0L else FOCUS_SETTLE_MS }
                 .distinctUntilChanged()
@@ -91,7 +94,8 @@ fun main(args: Array<String>) {
         LaunchedEffect(activity, present) {
             // the main window shown with Leash in front (ios refreshActivity: the app active with a main window on screen)
             val inFront = activity.appActive && activity.mainShown
-            pill?.isMainWindowActive = inFront
+            // the pill steps aside while any Leash window has the keyboard, Settings too (ios MacAmbientPillController)
+            pill?.isAppActive = activity.appActive
             // only the app coming forward reconnects; someone back at an unlocked PC only makes the open chat count as seen
             app.model.activityChanged(activity.appActive, inView = inFront && present)
             // ios refreshActivity: someone at this PC who sees Leash or its tray alerts, so the phones hold back

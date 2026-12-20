@@ -16,7 +16,7 @@ interface AmbientPill {
 
 /**
  * The floating status pill's state (ios MacAmbientPillController): whether it is on, pinned, expanded by the pointer, and
- * whether the main window is in front (then an auto pill hides). The window itself is [DesktopAmbientPillWindow]; the two
+ * whether a Leash window is in front (then an auto pill hides). The window itself is [DesktopAmbientPillWindow]; the two
  * switches are remembered in desktop.json.
  */
 class DesktopAmbientPill(private val prefs: DesktopPrefs) : AmbientPill {
@@ -38,8 +38,8 @@ class DesktopAmbientPill(private val prefs: DesktopPrefs) : AmbientPill {
             prefs.set(ALWAYS_SHOW_KEY, value)
         }
 
-    /** The main window is shown, focused and not minimized (fed by the window). */
-    var isMainWindowActive by mutableStateOf(true)
+    /** A Leash window (main or Settings, not the pill) has the keyboard: the Mac's isMainWindowActive (fed by the window host). */
+    var isAppActive by mutableStateOf(true)
 
     /** The pointer is over the pill: the hover card shows. */
     var isExpanded by mutableStateOf(false)
@@ -61,7 +61,7 @@ class DesktopAmbientPill(private val prefs: DesktopPrefs) : AmbientPill {
 
     /** Whether the pill should be on screen for [state] now. */
     fun shouldShow(state: AppState): Boolean =
-        shouldShow(isEnabled, alwaysShow, state.pending.isNotEmpty() || state.running.isNotEmpty(), isMainWindowActive)
+        shouldShow(isEnabled, alwaysShow, state.pending.isNotEmpty() || state.running.isNotEmpty(), isAppActive)
 
     companion object {
         const val ENABLED_KEY = "ambientPillEnabled"
@@ -82,9 +82,9 @@ class DesktopAmbientPill(private val prefs: DesktopPrefs) : AmbientPill {
         const val SHRINK_DELAY_MS = 480L
         const val SHRINK_DELAY_REDUCED_MS = 140L
 
-        /** On, and pinned or (agents need you or work) with the main window not in front. */
-        fun shouldShow(enabled: Boolean, alwaysShow: Boolean, activity: Boolean, mainWindowActive: Boolean): Boolean =
-            enabled && (alwaysShow || (activity && !mainWindowActive))
+        /** On, and pinned or (agents need you or work) with no Leash window in front. */
+        fun shouldShow(enabled: Boolean, alwaysShow: Boolean, activity: Boolean, appActive: Boolean): Boolean =
+            enabled && (alwaysShow || (activity && !appActive))
 
         /** The window's size in dp: the compact pill, or the card (taller with the request's buttons) with room for its shadow. */
         fun panelSize(expanded: Boolean, pending: Boolean): Pair<Int, Int> =

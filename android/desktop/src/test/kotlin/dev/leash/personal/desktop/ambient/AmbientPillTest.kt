@@ -13,12 +13,12 @@ import org.junit.Test
 
 /** The floating pill's rules without a window (ios MacAmbientPillController), and the presence decision (ios DeskPresence). */
 class AmbientPillTest {
-    @Test fun autoShowsOnlyWithActivityAndTheMainWindowAway() {
-        assertFalse("nothing happening", DesktopAmbientPill.shouldShow(enabled = true, alwaysShow = false, activity = false, mainWindowActive = false))
-        assertFalse("the window shows it already", DesktopAmbientPill.shouldShow(true, false, activity = true, mainWindowActive = true))
-        assertTrue(DesktopAmbientPill.shouldShow(true, false, activity = true, mainWindowActive = false))
-        assertTrue("pinned", DesktopAmbientPill.shouldShow(true, alwaysShow = true, activity = false, mainWindowActive = true))
-        assertFalse("off", DesktopAmbientPill.shouldShow(enabled = false, alwaysShow = true, activity = true, mainWindowActive = false))
+    @Test fun autoShowsOnlyWithActivityAndNoLeashWindowInFront() {
+        assertFalse("nothing happening", DesktopAmbientPill.shouldShow(enabled = true, alwaysShow = false, activity = false, appActive = false))
+        assertFalse("the window shows it already", DesktopAmbientPill.shouldShow(true, false, activity = true, appActive = true))
+        assertTrue(DesktopAmbientPill.shouldShow(true, false, activity = true, appActive = false))
+        assertTrue("pinned", DesktopAmbientPill.shouldShow(true, alwaysShow = true, activity = false, appActive = true))
+        assertFalse("off", DesktopAmbientPill.shouldShow(enabled = false, alwaysShow = true, activity = true, appActive = false))
     }
 
     @Test fun togglePinnedTurnsADisabledPillOnPinnedAndRemembers() {
