@@ -31,7 +31,7 @@ enum class TeamNewRequest { Thread, Schedule }
 enum class PendingJump { Conversation, Thread, Nothing }
 
 /**
- * What the window shows, shared with the menu bar's commands, with browser-style Back / Forward history (ios MacNavigation).
+ * What the window shows, shared with the shell's commands, with browser-style Back / Forward history (ios MacNavigation).
  * Plain Compose state, so it is tested without a window; [prefs] keeps the inspector placement and the split ratio.
  */
 class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {

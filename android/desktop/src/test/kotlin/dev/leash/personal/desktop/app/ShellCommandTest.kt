@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The command table behind the menu bar and the quick switcher. */
+/** The command table behind the window's shortcuts, the "…" menu and the quick switcher. */
 class ShellCommandTest {
     /** Every command with a shortcut, as (key, Shift); Ctrl is always held. */
     private val shortcuts = ShellCommand.entries.mapNotNull { c -> c.key?.let { c to (it to c.shift) } }
@@ -53,5 +53,14 @@ class ShellCommandTest {
         assertEquals("Ctrl+Q", ShellCommand.Quit.shortcutLabel)
         assertEquals("Ctrl+Shift+Q", ShellCommand.Quota.shortcutLabel)
         assertTrue(ShellCommand.entries.all { (it.key == null) == (it.shortcut == null) })
+    }
+
+    @Test fun aKeyFindsItsCommandWithCtrlAndNeverWithAlt() {
+        assertEquals(ShellCommand.BrowseFiles, ShellCommand.forShortcut(Key.P, ctrl = true, shift = false, alt = false))
+        assertEquals(ShellCommand.AmbientPill, ShellCommand.forShortcut(Key.P, ctrl = true, shift = true, alt = false))
+        assertEquals(null, ShellCommand.forShortcut(Key.P, ctrl = false, shift = false, alt = false))
+        // AltGr arrives as Ctrl+Alt
+        assertEquals(null, ShellCommand.forShortcut(Key.P, ctrl = true, shift = false, alt = true))
+        for (c in ShellCommand.entries) c.key?.let { assertEquals(c, ShellCommand.forShortcut(it, ctrl = true, shift = c.shift, alt = false)) }
     }
 }

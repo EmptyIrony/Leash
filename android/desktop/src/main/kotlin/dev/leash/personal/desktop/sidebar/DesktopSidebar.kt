@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.SessionSummary
 import dev.leash.personal.core.team.TeamThread
+import dev.leash.personal.desktop.app.DesktopAppMenuButton
 import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.app.ShellCommand
@@ -170,6 +171,7 @@ fun DesktopSidebar(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit) {
             Spacer(Modifier.weight(1f))
             ToolbarIconButton(Icons.AutoMirrored.Rounded.ManageSearch, stringResource(Res.string.sidebar_quick_jump_help), onClick = onOpenSwitcher)
             ToolbarIconButton(LeashIcons.squareAndPencil, stringResource(Res.string.sidebar_new_help), enabled = state.agentReady) { nav.showNew = true }
+            DesktopAppMenuButton(shell)
         }
         SidebarSearchField(search, { search = it })
         Box(Modifier.weight(1f).fillMaxWidth()) {

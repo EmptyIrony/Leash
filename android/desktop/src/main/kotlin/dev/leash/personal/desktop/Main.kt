@@ -11,11 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -30,17 +25,20 @@ import androidx.compose.ui.window.rememberWindowState
 import dev.leash.personal.desktop.ambient.DeskPresence
 import dev.leash.personal.desktop.ambient.DesktopAmbientPill
 import dev.leash.personal.desktop.ambient.DesktopAmbientPillWindow
-import dev.leash.personal.desktop.app.DesktopMenuBar
+import dev.leash.personal.desktop.app.AppIcon
 import dev.leash.personal.desktop.app.DesktopPrefs
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopSettingsRoot
+import dev.leash.personal.desktop.app.WindowChrome
+import dev.leash.personal.desktop.app.runShortcut
+import dev.leash.personal.desktop.ui.Desk
+import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.app_name
 import dev.leash.personal.desktop.res.cmd_settings
 import dev.leash.personal.desktop.res.tray_quit
 import dev.leash.personal.desktop.res.tray_show
 import dev.leash.personal.desktop.ui.DesktopTheme
-import dev.leash.personal.ui.design.LeashPalette
 import java.awt.Dimension
 import java.awt.EventQueue
 import kotlinx.coroutines.FlowPreview
@@ -125,7 +123,7 @@ fun main(args: Array<String>) {
         }
         if (isTraySupported) {
             Tray(
-                icon = TrayIcon,
+                icon = AppIcon.tray,
                 state = app.hooks.tray,
                 tooltip = stringResource(Res.string.app_name),
                 onAction = show,
@@ -147,6 +145,8 @@ fun main(args: Array<String>) {
             state = windowState,
             visible = visible,
             title = stringResource(Res.string.app_name),
+            // after the focused view: a field or list that takes the key keeps it
+            onKeyEvent = { shell.runShortcut(it) },
         ) {
             LaunchedEffect(Unit) {
                 window.minimumSize = Dimension(MIN_WIDTH, MIN_HEIGHT)
@@ -157,8 +157,12 @@ fun main(args: Array<String>) {
             LaunchedEffect(windowState) {
                 snapshotFlow { windowState.position to windowState.size }.debounce(BOUNDS_SAVE_DELAY_MS).collect { saveBounds(app.prefs, windowState) }
             }
-            DesktopMenuBar(shell)
-            DesktopTheme(dark = isSystemInDarkTheme()) { DesktopRoot(shell) }
+            val dark = isSystemInDarkTheme()
+            DesktopTheme(dark = dark) {
+                // the title bar in the sidebar's colour, so the frame and the sidebar read as one column
+                WindowChrome(window, Desk.colors.sunkenBg, Leash.colors.textPrimary, dark)
+                DesktopRoot(shell)
+            }
         }
         // the floating status pill (ios MacAmbientPillController): its own always-on-top window
         if (pill != null) DesktopAmbientPillWindow(shell, pill)
@@ -174,7 +178,11 @@ fun main(args: Array<String>) {
                 LaunchedEffect(focused) { settingsFocused = focused }
                 // a window closed while it has the keyboard never says it lost it
                 DisposableEffect(Unit) { onDispose { settingsFocused = false } }
-                DesktopTheme(dark = isSystemInDarkTheme()) { Box(Modifier.size(SettingsWindowSize)) { DesktopSettingsRoot(shell) } }
+                val dark = isSystemInDarkTheme()
+                DesktopTheme(dark = dark) {
+                    WindowChrome(window, Desk.colors.canvas, Leash.colors.textPrimary, dark)
+                    Box(Modifier.size(SettingsWindowSize)) { DesktopSettingsRoot(shell) }
+                }
             }
         }
     }
@@ -217,12 +225,4 @@ private fun saveBounds(prefs: DesktopPrefs, state: WindowState) {
     }
     prefs.set(DesktopPrefs.WINDOW_W, state.size.width.value)
     prefs.set(DesktopPrefs.WINDOW_H, state.size.height.value)
-}
-
-/** The tray mark: a dot in Leash's accent. */
-private object TrayIcon : Painter() {
-    override val intrinsicSize = Size(256f, 256f)
-    override fun DrawScope.onDraw() {
-        drawCircle(Color(0xFF000000 or LeashPalette.accent.light), radius = size.minDimension * 0.4f, center = Offset(size.width / 2, size.height / 2))
-    }
 }

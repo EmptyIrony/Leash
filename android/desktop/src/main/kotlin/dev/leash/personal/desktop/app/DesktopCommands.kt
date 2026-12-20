@@ -1,46 +1,46 @@
 package dev.leash.personal.desktop.app
 
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
+import dev.leash.personal.desktop.res.shell_more_help
+import dev.leash.personal.desktop.ui.DeskType
+import dev.leash.personal.desktop.ui.ToolbarIconButton
+import dev.leash.personal.ui.design.Leash
+import dev.leash.personal.ui.design.components.LeashMenu
+import dev.leash.personal.ui.design.components.LeashMenuDivider
+import dev.leash.personal.ui.design.components.LeashMenuItem
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.window.FrameWindowScope
-import androidx.compose.ui.window.MenuBar
-import androidx.compose.ui.window.MenuScope
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.cmd_actual_size
-import dev.leash.personal.desktop.res.cmd_back
 import dev.leash.personal.desktop.res.cmd_bigger_text
-import dev.leash.personal.desktop.res.cmd_browse_files
-import dev.leash.personal.desktop.res.cmd_daily_receipt
-import dev.leash.personal.desktop.res.cmd_dock_bottom
-import dev.leash.personal.desktop.res.cmd_dock_right
-import dev.leash.personal.desktop.res.cmd_forward
-import dev.leash.personal.desktop.res.cmd_hide_sidebar
-import dev.leash.personal.desktop.res.cmd_hide_split_panel
-import dev.leash.personal.desktop.res.cmd_home
 import dev.leash.personal.desktop.res.cmd_new_conversation
 import dev.leash.personal.desktop.res.cmd_new_schedule
 import dev.leash.personal.desktop.res.cmd_new_thread
-import dev.leash.personal.desktop.res.cmd_next_pending
 import dev.leash.personal.desktop.res.cmd_parallel_race
-import dev.leash.personal.desktop.res.cmd_pin_pill
 import dev.leash.personal.desktop.res.cmd_quick_jump
 import dev.leash.personal.desktop.res.cmd_quit
-import dev.leash.personal.desktop.res.cmd_quota
-import dev.leash.personal.desktop.res.cmd_refresh
 import dev.leash.personal.desktop.res.cmd_sample_team
-import dev.leash.personal.desktop.res.cmd_schedules
 import dev.leash.personal.desktop.res.cmd_settings
-import dev.leash.personal.desktop.res.cmd_show_sidebar
-import dev.leash.personal.desktop.res.cmd_show_split_panel
 import dev.leash.personal.desktop.res.cmd_smaller_text
-import dev.leash.personal.desktop.res.cmd_split_view
-import dev.leash.personal.desktop.res.cmd_team
-import dev.leash.personal.desktop.res.cmd_usage
-import dev.leash.personal.desktop.res.cmd_voice_input
-import dev.leash.personal.desktop.res.menu_file
-import dev.leash.personal.desktop.res.menu_view
 import dev.leash.personal.desktop.res.toast_all_caught_up
 import dev.leash.personal.desktop.res.toast_pill_auto
 import dev.leash.personal.desktop.res.toast_pill_pinned
@@ -55,8 +55,8 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The app's commands and their shortcuts (ios LeashCommands, ⌘ → Ctrl): one table for the menu bar, the quick switcher's
- * action rows and the keycaps that teach them. [key] null: no shortcut. No Ctrl+Alt: on Windows that is AltGr, which types
+ * The app's commands and their shortcuts (ios LeashCommands, ⌘ → Ctrl): one table for the window's shortcuts, the "…"
+ * menu, the quick switcher's action rows and the keycaps that teach them. [key] null: no shortcut. No Ctrl+Alt: on Windows that is AltGr, which types
  * letters on many layouts, so the Mac's ⌥⌘ shortcuts take Windows' own conventions instead (Ctrl+B for the sidebar).
  */
 enum class ShellCommand(val key: Key?, val keyLabel: String = "", val shift: Boolean = false) {
@@ -103,9 +103,18 @@ enum class ShellCommand(val key: Key?, val keyLabel: String = "", val shift: Boo
             if (shift) append("Shift+")
             append(keyLabel)
         }
+
+    companion object {
+        /**
+         * The command a shortcut names: Ctrl held, Shift as the table says, never Alt (Ctrl+Alt is AltGr, which types
+         * letters). Null when no command takes it.
+         */
+        fun forShortcut(key: Key, ctrl: Boolean, shift: Boolean, alt: Boolean): ShellCommand? =
+            if (!ctrl || alt) null else entries.firstOrNull { it.key == key && it.shift == shift }
+    }
 }
 
-/** Runs [cmd] as the menu bar and the quick switcher do. */
+/** Runs [cmd] for a shortcut, the "…" menu and the quick switcher. */
 fun DesktopShell.run(cmd: ShellCommand) {
     val nav = navigation
     when (cmd) {
@@ -163,54 +172,57 @@ fun DesktopShell.run(cmd: ShellCommand) {
     }
 }
 
-/** The window's menu bar (ios LeashCommands): File, and View with the workspace, navigation and text size. */
+/**
+ * The main window's shortcuts (ios LeashCommands' key equivalents): it runs after the focused view, so a field or list
+ * that handles the key keeps it. Back and Forward only when there is somewhere to go.
+ */
+fun DesktopShell.runShortcut(e: KeyEvent): Boolean {
+    if (e.type != KeyEventType.KeyDown || e.isMetaPressed) return false
+    val cmd = ShellCommand.forShortcut(e.key, e.isCtrlPressed, e.isShiftPressed, e.isAltPressed) ?: return false
+    if (cmd == ShellCommand.Back && !navigation.canGoBack || cmd == ShellCommand.Forward && !navigation.canGoForward) return false
+    run(cmd)
+    return true
+}
+
+/**
+ * The sidebar's "…" menu, where a Windows app keeps what the Mac's menu bar holds: creating, the switcher, Settings, the
+ * sample board, text size and Quit. Every other command is in the quick switcher (Ctrl+K) and has its keycap there.
+ */
 @Composable
-fun FrameWindowScope.DesktopMenuBar(shell: DesktopShell) {
-    val nav = shell.navigation
+fun DesktopAppMenuButton(shell: DesktopShell) {
     val state by shell.model.state.collectAsState()
-    MenuBar {
-        Menu(stringResource(Res.string.menu_file), mnemonic = 'F') {
-            item(shell, ShellCommand.NewConversation, stringResource(Res.string.cmd_new_conversation))
-            item(shell, ShellCommand.ParallelRace, stringResource(Res.string.cmd_parallel_race))
-            item(shell, ShellCommand.NewThread, stringResource(Res.string.cmd_new_thread))
-            item(shell, ShellCommand.NewSchedule, stringResource(Res.string.cmd_new_schedule))
-            Separator()
-            item(shell, ShellCommand.QuickJump, stringResource(Res.string.cmd_quick_jump))
-            item(shell, ShellCommand.VoiceInput, stringResource(Res.string.cmd_voice_input))
-            Separator()
-            item(shell, ShellCommand.Settings, stringResource(Res.string.cmd_settings))
-            Separator()
-            item(shell, ShellCommand.Quit, stringResource(Res.string.cmd_quit))
-        }
-        Menu(stringResource(Res.string.menu_view), mnemonic = 'V') {
-            item(shell, ShellCommand.ToggleSidebar, stringResource(if (shell.sidebarHidden) Res.string.cmd_show_sidebar else Res.string.cmd_hide_sidebar))
-            item(shell, ShellCommand.ToggleInspector, stringResource(if (nav.showInspector) Res.string.cmd_hide_split_panel else Res.string.cmd_show_split_panel))
-            item(shell, ShellCommand.DockPanel, stringResource(if (nav.effectiveInspectorPlacement == InspectorPlacement.Bottom) Res.string.cmd_dock_right else Res.string.cmd_dock_bottom))
-            item(shell, ShellCommand.SplitView, stringResource(Res.string.cmd_split_view))
-            item(shell, ShellCommand.BrowseFiles, stringResource(Res.string.cmd_browse_files))
-            Separator()
-            item(shell, ShellCommand.Back, stringResource(Res.string.cmd_back), enabled = nav.canGoBack)
-            item(shell, ShellCommand.Forward, stringResource(Res.string.cmd_forward), enabled = nav.canGoForward)
-            Separator()
-            item(shell, ShellCommand.NextPending, stringResource(Res.string.cmd_next_pending))
-            item(shell, ShellCommand.Quota, stringResource(Res.string.cmd_quota))
-            item(shell, ShellCommand.Usage, stringResource(Res.string.cmd_usage))
-            item(shell, ShellCommand.DailyReceipt, stringResource(Res.string.cmd_daily_receipt))
-            item(shell, ShellCommand.AmbientPill, stringResource(Res.string.cmd_pin_pill))
-            item(shell, ShellCommand.Refresh, stringResource(Res.string.cmd_refresh))
-            Separator()
-            item(shell, ShellCommand.Team, stringResource(Res.string.cmd_team))
-            item(shell, ShellCommand.Schedules, stringResource(Res.string.cmd_schedules))
-            item(shell, ShellCommand.Home, stringResource(Res.string.cmd_home))
-            CheckboxItem(stringResource(Res.string.cmd_sample_team), checked = state.teamSampleBoard, onCheckedChange = { shell.run(ShellCommand.SampleTeamBoard) })
-            Separator()
-            item(shell, ShellCommand.BiggerText, stringResource(Res.string.cmd_bigger_text))
-            item(shell, ShellCommand.SmallerText, stringResource(Res.string.cmd_smaller_text))
-            item(shell, ShellCommand.ActualSize, stringResource(Res.string.cmd_actual_size))
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ToolbarIconButton(Icons.Rounded.MoreHoriz, stringResource(Res.string.shell_more_help)) { open = true }
+        LeashMenu(open, { open = false }) {
+            val run = { cmd: ShellCommand -> open = false; shell.run(cmd) }
+            CommandItem(ShellCommand.NewConversation, stringResource(Res.string.cmd_new_conversation), run)
+            CommandItem(ShellCommand.ParallelRace, stringResource(Res.string.cmd_parallel_race), run)
+            CommandItem(ShellCommand.NewThread, stringResource(Res.string.cmd_new_thread), run)
+            CommandItem(ShellCommand.NewSchedule, stringResource(Res.string.cmd_new_schedule), run)
+            LeashMenuDivider()
+            CommandItem(ShellCommand.QuickJump, stringResource(Res.string.cmd_quick_jump), run)
+            CommandItem(ShellCommand.Settings, stringResource(Res.string.cmd_settings), run)
+            LeashMenuDivider()
+            LeashMenuItem(stringResource(Res.string.cmd_sample_team), { run(ShellCommand.SampleTeamBoard) }, checkable = true, checked = state.teamSampleBoard)
+            LeashMenuDivider()
+            CommandItem(ShellCommand.BiggerText, stringResource(Res.string.cmd_bigger_text), run)
+            CommandItem(ShellCommand.SmallerText, stringResource(Res.string.cmd_smaller_text), run)
+            CommandItem(ShellCommand.ActualSize, stringResource(Res.string.cmd_actual_size), run)
+            LeashMenuDivider()
+            CommandItem(ShellCommand.Quit, stringResource(Res.string.cmd_quit), run)
         }
     }
 }
 
+/** A menu row with the command's keycap at its end, as a Windows menu prints it. */
 @Composable
-private fun MenuScope.item(shell: DesktopShell, cmd: ShellCommand, text: String, enabled: Boolean = true) =
-    Item(text, enabled = enabled, shortcut = cmd.shortcut, onClick = { shell.run(cmd) })
+private fun CommandItem(cmd: ShellCommand, text: String, run: (ShellCommand) -> Unit) {
+    val c = Leash.colors
+    DropdownMenuItem(
+        text = { Text(text, style = Leash.type.body, color = c.textPrimary) },
+        onClick = { run(cmd) },
+        trailingIcon = cmd.shortcutLabel?.let { label -> { Text(label, style = DeskType.of(11.5f), color = c.textTertiary, maxLines = 1) } },
+        modifier = Modifier.padding(horizontal = 4.dp),
+    )
+}
