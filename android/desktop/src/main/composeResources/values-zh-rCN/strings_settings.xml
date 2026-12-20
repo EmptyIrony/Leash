@@ -14,7 +14,9 @@
     <string name="set_reading_sample">敏捷的棕色狐狸跳过了那只懒狗。随时可用 Ctrl+= / Ctrl+- 调整阅读字号。</string>
     <string name="set_feel">动效与仪式感</string>
     <string name="set_ignition">启动点火动画</string>
-    <string name="set_feel_footer">Leash 启动时播放一段简短的轨道点火动画。</string>
+    <string name="set_feel_footer">轻盈的轨道启动仪式，以及切去其他应用时可一键审批的非抢焦悬浮胶囊。</string>
+    <string name="set_pill">悬浮灵动胶囊</string>
+    <string name="set_pill_always">常驻显示灵动胶囊 (%1$s)</string>
     <string name="set_notifications">通知</string>
     <string name="set_status">状态</string>
     <string name="set_notif_on">开</string>
@@ -85,6 +87,7 @@
     <string name="set_sc_send">发送消息</string>
     <string name="set_sc_newline">换行</string>
     <string name="set_sc_voice">开始 / 停止语音输入</string>
+    <string name="set_sc_stop">停止正在运行的 Agent 回合</string>
     <string name="set_sc_paste">粘贴文件或截图</string>
     <string name="set_sc_text_size">调整阅读字号</string>
 </resources>

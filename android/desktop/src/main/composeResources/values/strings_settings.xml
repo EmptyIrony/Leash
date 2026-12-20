@@ -14,7 +14,9 @@
     <string name="set_reading_sample">The quick brown fox jumps over the lazy dog. Ctrl+= / Ctrl+- adjusts reading size anytime.</string>
     <string name="set_feel">Feel &amp; Ritual</string>
     <string name="set_ignition">Launch Ignition Sequence</string>
-    <string name="set_feel_footer">A brief Orbit launch sequence when Leash starts.</string>
+    <string name="set_feel_footer">A brief Orbit launch sequence and a non-activating floating pill with 1-click approvals while working in other apps.</string>
+    <string name="set_pill">Ambient Floating Pill</string>
+    <string name="set_pill_always">Always Keep Pill Visible (%1$s)</string>
     <string name="set_notifications">Notifications</string>
     <string name="set_status">Status</string>
     <string name="set_notif_on">On</string>
@@ -85,6 +87,7 @@
     <string name="set_sc_send">Send Message</string>
     <string name="set_sc_newline">Insert New Line</string>
     <string name="set_sc_voice">Start / Stop Voice Input</string>
+    <string name="set_sc_stop">Stop Running Agent Turn</string>
     <string name="set_sc_paste">Paste Files or Screenshots</string>
     <string name="set_sc_text_size">Adjust Reading Text Size</string>
 </resources>

@@ -36,10 +36,14 @@ import dev.leash.personal.core.voice.VoiceLocaleChoice
 import dev.leash.personal.core.voice.VoiceStrings
 import dev.leash.personal.core.voice.VoiceVocabulary
 import dev.leash.personal.desktop.DesktopOpener
+import dev.leash.personal.desktop.ambient.DesktopAmbientPill
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.app.ShellCommand
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.set_feel
 import dev.leash.personal.desktop.res.set_feel_footer
+import dev.leash.personal.desktop.res.set_pill
+import dev.leash.personal.desktop.res.set_pill_always
 import dev.leash.personal.desktop.res.set_ignition
 import dev.leash.personal.desktop.res.set_notif_footer
 import dev.leash.personal.desktop.res.set_notif_on
@@ -82,7 +86,7 @@ private const val WINDOWS_NOTIFICATION_SETTINGS = "ms-settings:notifications"
 
 /**
  * General (ios MacGeneralSettingsTab): reading size, voice input (AI Studio live transcription), the launch ignition and
- * notifications. The Mac's local SenseVoice engine, thought translation, ambient pill and sidebar thread toggle are not here.
+ * the ambient pill, notifications. The Mac's local SenseVoice engine, thought translation and sidebar thread toggle are not here.
  */
 @Composable
 internal fun GeneralSettingsTab() {
@@ -271,6 +275,15 @@ private fun FeelSection() {
     val state by model.state.collectAsState()
     FormSection(stringResource(Res.string.set_feel), footer = stringResource(Res.string.set_feel_footer)) {
         FormRow(stringResource(Res.string.set_ignition)) { LeashSwitch(state.ignitionEnabled, model::setIgnitionEnabled) }
+        val pill = LocalDesktopShell.current.ambientPill as? DesktopAmbientPill ?: return@FormSection
+        FormDivider()
+        FormRow(stringResource(Res.string.set_pill)) { LeashSwitch(pill.isEnabled, onCheckedChange = { pill.isEnabled = it }) }
+        if (pill.isEnabled) {
+            FormDivider()
+            FormRow(stringResource(Res.string.set_pill_always, ShellCommand.AmbientPill.shortcutLabel.orEmpty())) {
+                LeashSwitch(pill.alwaysShow, onCheckedChange = { pill.alwaysShow = it })
+            }
+        }
     }
 }
 
