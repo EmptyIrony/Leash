@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.welcome.DesktopFolderBrowserSheet
 import dev.leash.personal.desktop.welcome.LocalWelcomeEnvironment
 import dev.leash.personal.desktop.welcome.WelcomeEnvironment
@@ -30,6 +31,9 @@ fun WelcomeRoot(shell: DesktopShell, content: @Composable () -> Unit = { Desktop
 fun FolderBrowserScreen(shell: DesktopShell) = WelcomeRoot(shell) {
     Box {
         DesktopRoot(shell)
-        DesktopFolderBrowserSheet(visible = true, initialPath = null, agent = "agy", onPick = {}, onDismiss = {})
+        // DesktopRoot provides the shell only inside itself; the sheet sits beside it here
+        CompositionLocalProvider(LocalDesktopShell provides shell) {
+            DesktopFolderBrowserSheet(visible = true, initialPath = null, agent = "agy", onPick = {}, onDismiss = {})
+        }
     }
 }
