@@ -40,6 +40,10 @@ class BridgeConnection(
 
     override var visible: Boolean = false
         set(value) { if (field != value) { field = value; sendPresence() } }
+    override var desk: Boolean? = null
+        set(value) { if (field != value) { field = value; sendPresence() } }
+    override var deskWhy: String? = null
+        set(value) { if (field != value) { field = value; sendPresence() } }
 
     private var socket: FrameSocket? = null
     private val pendingLock = PlatformLock()
@@ -237,7 +241,7 @@ class BridgeConnection(
 
     private fun sendPresence() {
         if (state != LinkState.Connected) return
-        runCatching { sendRaw(PresenceFrame(visible).toProtocolJson().withField("op", JsonPrimitive("presence"))) }
+        runCatching { sendRaw(PresenceFrame(visible, desk, deskWhy).toProtocolJson().withField("op", JsonPrimitive("presence"))) }
     }
 
     private fun sendRaw(obj: JsonElement) {

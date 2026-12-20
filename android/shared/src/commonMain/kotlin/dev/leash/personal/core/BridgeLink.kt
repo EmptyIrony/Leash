@@ -67,6 +67,17 @@ interface BridgeLink {
     var visible: Boolean
 
     /**
+     * A desktop app with someone at it that can show alerts (ios link.desk): the bridge alerts there and the phones hold
+     * back. Null from a phone. [deskWhy] says why it does not count (locked, notifications off…), for the bridge's log.
+     */
+    var desk: Boolean?
+        get() = null
+        set(_) {}
+    var deskWhy: String?
+        get() = null
+        set(_) {}
+
+    /**
      * Built-in Tailscale: the loopback port that reaches host:port through the tailnet, or null to connect to the bridge
      * directly. Asked on every attempt, because the port changes whenever the node restarts. May throw [TunnelError].
      */

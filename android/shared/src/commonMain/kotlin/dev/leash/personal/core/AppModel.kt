@@ -51,6 +51,9 @@ class AppModel(
     internal inline fun set(f: AppState.() -> AppState) { _state.update { it.f() } }
 
     var link: BridgeLink = realLink
+    // a desktop's attendance (deskChanged), handed to whichever link is current
+    private var desk: Boolean? = null
+    private var deskWhy: String? = null
         private set
 
     val demoAvailable: Boolean get() = demoLink != null
@@ -163,6 +166,8 @@ class AppModel(
         link.onMessage = { m -> handleMessage(m) }
         link.agentLabel = { id -> s.agentLabel(id) }
         link.visible = sceneActive
+        link.desk = desk
+        link.deskWhy = deskWhy
     }
 
     fun reconfigure() {
@@ -233,6 +238,17 @@ class AppModel(
     }
 
     fun openHandled(request: OpenRequest) { if (s.openRequest == request) set { copy(openRequest = null) } }
+
+    /**
+     * A desktop app: someone is at it and can see Leash or its alerts ([attended]), else [why] not (for the bridge's log).
+     * Sent with the presence, so the bridge alerts here and holds the phones back (ios AppModel+Mac refreshActivity).
+     */
+    fun deskChanged(attended: Boolean, why: String?) {
+        desk = attended
+        deskWhy = why
+        link.desk = attended
+        link.deskWhy = why
+    }
 
     fun sceneChanged(active: Boolean) {
         sceneActive = active

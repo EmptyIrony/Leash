@@ -56,6 +56,21 @@ class BridgeConnectionTest {
         assertEquals(2, r.transport.last.sent.size)
     }
 
+    @Test fun aDesktopSaysWhetherSomeoneIsAtItWithThePresence() = runTest {
+        val r = rig()
+        r.link.visible = true
+        r.link.connect(); r.transport.last.ready(); runCurrent()
+        // a phone says nothing about a desk
+        assertNull(r.transport.last.sent.last()["desk"])
+        r.link.desk = true
+        assertEquals(true, r.transport.last.sent.last()["desk"].bool)
+        assertNull(r.transport.last.sent.last()["why"])
+        r.link.deskWhy = "locked"
+        r.link.desk = false
+        val last = r.transport.last.sent.last()
+        assertEquals(false to "locked", last["desk"].bool to last["why"].string)
+    }
+
     @Test fun callsAreCorrelatedByIdAndResolveInAnyOrder() = runTest {
         val r = rig()
         r.link.connect(); r.transport.last.ready(); runCurrent()

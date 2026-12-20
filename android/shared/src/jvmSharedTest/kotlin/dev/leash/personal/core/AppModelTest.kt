@@ -208,6 +208,16 @@ class AppModelTest {
         assertFalse(r.link.visible)
     }
 
+    @Test fun theDeskFollowsTheDesktopAndMovesToANewLink() = runTest {
+        val demo = FakeLink()
+        val r = Rig(this, demo = demo)
+        r.model.start(); runCurrent()
+        r.model.deskChanged(false, "locked")
+        assertEquals(false to "locked", r.link.desk to r.link.deskWhy)
+        r.model.setUseDemo(true); runCurrent()
+        assertEquals(false to "locked", demo.desk to demo.deskWhy)
+    }
+
     @Test fun demoSwitchSwapsTheLinkAndResetsLiveState() = runTest {
         val demo = FakeLink()
         demo.on("session/list") { sessionList() }

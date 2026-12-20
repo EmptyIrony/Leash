@@ -8,6 +8,8 @@ class FakeLink : BridgeLink {
     override var onMessage: ((JsonElement) -> Unit)? = null
     override var onState: ((LinkState) -> Unit)? = null
     override var visible: Boolean = false
+    override var desk: Boolean? = null
+    override var deskWhy: String? = null
     val configured = mutableListOf<Triple<String, Int, String>>()
     var connects = 0
     var disconnects = 0
