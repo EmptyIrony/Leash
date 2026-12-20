@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Groups
@@ -34,6 +36,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.leash.personal.core.AgentInfo
 import dev.leash.personal.core.LinkState
 import dev.leash.personal.desktop.app.DesktopNavigation
@@ -99,7 +102,8 @@ internal fun WorkspaceDeck(ctx: SidebarContext, modifier: Modifier = Modifier) {
     val alerts = ctx.board.needsYouCount
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         NavPill(stringResource(Res.string.sidebar_home), LeashIcons.sparkles, c.accent, sel == null, null, Modifier.weight(1f)) { ctx.nav.select(null) }
-        NavPill(stringResource(Res.string.sidebar_team), Icons.Rounded.Groups, c.agentAgy, DesktopNavigation.isTeam(sel), alerts.takeIf { it > 0 }, Modifier.weight(1f)) {
+        // with a badge Team takes a little of its neighbours' slack, so its title still reads beside the glyph and the badge
+        NavPill(stringResource(Res.string.sidebar_team), Icons.Rounded.Groups, c.agentAgy, DesktopNavigation.isTeam(sel), alerts.takeIf { it > 0 }, Modifier.weight(if (alerts > 0) 1.2f else 1f)) {
             ctx.select(DesktopNavigation.TEAM_TAG)
         }
         NavPill(stringResource(Res.string.sidebar_usage), Icons.Rounded.BarChart, c.success, DesktopNavigation.isUsage(sel), null, Modifier.weight(1f)) { ctx.nav.openUsage() }
@@ -113,19 +117,19 @@ private fun NavPill(title: String, icon: ImageVector, tint: Color, selected: Boo
         modifier.height(32.dp)
             .pressable(onClickLabel = title, onClick = onClick)
             .glass(LeashShapes.capsule, tint = if (selected) tint.copy(alpha = 0.18f) else Color.Unspecified, shadow = false, blur = false, interactive = true)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.5.dp, Alignment.CenterHorizontally),
+            // a badge shares the pill with the glyph and the title: everything sits a little closer
+            .padding(horizontal = if (badge == null) 4.dp else 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (badge == null) 4.5.dp else 3.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // with a badge the glyph steps aside: three pills in the 226 dp sidebar have no room for glyph, title and badge
-        if (badge == null) Icon(icon, null, Modifier.size(13.dp), tint = if (selected) tint else c.textSecondary)
-        // the title gives way first, so a narrow sidebar keeps the badge whole
-        Text(
+        Icon(icon, null, Modifier.size(if (badge == null) 13.dp else 12.dp), tint = if (selected) tint else c.textSecondary)
+        // the title gives way first (shrinking as the Mac's minimumScaleFactor does, then cut), so the glyph and badge stay whole
+        BasicText(
             title,
-            style = DeskType.of(12f, if (selected) FontWeight.SemiBold else FontWeight.Medium),
-            color = c.textPrimary,
+            style = DeskType.of(12f, if (selected) FontWeight.SemiBold else FontWeight.Medium).copy(color = c.textPrimary),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(minFontSize = 9.6.sp, maxFontSize = 12.sp, stepSize = 0.3.sp),
             modifier = Modifier.weight(1f, fill = false),
         )
         if (badge != null) CountBadge(badge, c.attention, 9.5f)
