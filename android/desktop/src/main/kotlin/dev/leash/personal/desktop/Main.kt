@@ -23,6 +23,9 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.rememberWindowState
+import dev.leash.personal.desktop.ambient.DeskPresence
+import dev.leash.personal.desktop.ambient.DesktopAmbientPill
+import dev.leash.personal.desktop.ambient.DesktopAmbientPillWindow
 import dev.leash.personal.desktop.app.DesktopMenuBar
 import dev.leash.personal.desktop.app.DesktopPrefs
 import dev.leash.personal.desktop.app.DesktopRoot
@@ -36,6 +39,7 @@ import dev.leash.personal.desktop.ui.DesktopTheme
 import dev.leash.personal.ui.design.LeashPalette
 import java.awt.Dimension
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -54,6 +58,16 @@ fun main(args: Array<String>) {
         // closing the window hides it to the tray (the Mac keeps running with no window); without a tray it quits
         var visible by remember { mutableStateOf(true) }
         var settingsOpen by remember { mutableStateOf(false) }
+        val pill = shell.ambientPill as? DesktopAmbientPill
+        // someone at this PC (unlocked, this session connected, no screen saver; ios DeskPresence): a locked PC with Leash
+        // in front must not count as reading the chat. Nothing announces a lock here, so look every 15 s
+        var present by remember { mutableStateOf(DeskPresence.isPresent) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(PRESENCE_CLOCK_MS)
+                present = DeskPresence.isPresent
+            }
+        }
         // the AWT window, for bringing it to the front from the tray or an open request
         val frame = remember { arrayOfNulls<ComposeWindow>(1) }
         val show: () -> Unit = {
@@ -92,6 +106,7 @@ fun main(args: Array<String>) {
                     visible = false
                     // a hidden window may not recompose, so tell the model here that nothing is on screen
                     app.model.sceneChanged(false)
+                    pill?.isMainWindowActive = false
                 } else {
                     exitApplication()
                 }
@@ -106,13 +121,20 @@ fun main(args: Array<String>) {
             }
             // the model's "scene active": the window is shown and in front, so alerts stay quiet and open conversations count as seen
             val focused = LocalWindowInfo.current.isWindowFocused
-            LaunchedEffect(focused, visible, windowState.isMinimized) { app.model.sceneChanged(focused && visible && !windowState.isMinimized) }
+            LaunchedEffect(focused, visible, windowState.isMinimized) { present = DeskPresence.isPresent }
+            LaunchedEffect(focused, visible, windowState.isMinimized, present) {
+                val active = focused && visible && !windowState.isMinimized
+                pill?.isMainWindowActive = active
+                app.model.sceneChanged(active && present)
+            }
             LaunchedEffect(windowState) {
                 snapshotFlow { windowState.position to windowState.size }.debounce(BOUNDS_SAVE_DELAY_MS).collect { saveBounds(app.prefs, windowState) }
             }
             DesktopMenuBar(shell)
             DesktopTheme(dark = isSystemInDarkTheme()) { DesktopRoot(shell) }
         }
+        // the floating status pill (ios MacAmbientPillController): its own always-on-top window
+        if (pill != null) DesktopAmbientPillWindow(shell, pill)
         if (settingsOpen) {
             Window(
                 onCloseRequest = { settingsOpen = false },
@@ -129,6 +151,7 @@ fun main(args: Array<String>) {
 private const val MIN_WIDTH = 760
 private const val MIN_HEIGHT = 560
 private const val BOUNDS_SAVE_DELAY_MS = 500L
+private const val PRESENCE_CLOCK_MS = 15_000L
 
 /** The window's last size (1100 x 860 the first time), as the Mac's frame autosave. */
 private fun savedSize(prefs: DesktopPrefs): DpSize {

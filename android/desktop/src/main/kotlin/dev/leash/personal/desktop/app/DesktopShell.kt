@@ -24,7 +24,7 @@ class DesktopShell(
     val team: TeamController = TeamController(model),
     val navigation: DesktopNavigation = DesktopNavigation(prefs),
     val textScale: DesktopTextScale = DesktopTextScale(prefs),
-    val ambientPill: AmbientPill = DesktopAmbientPill(),
+    val ambientPill: AmbientPill = DesktopAmbientPill(prefs),
     val coldIgnition: Boolean = true,
 ) {
     val toolbar = ToolbarHost()
