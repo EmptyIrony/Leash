@@ -139,8 +139,8 @@ behaviour, reuse `:sharedUi`/`:shared`, render its screens, commit.
 
 **Where it stands (2026-12-20):** every Phase 3 area is on main: S-shell, S-chat, S-team, S-welcome, S-usage-settings and
 S-voice-ambient (minus on-device SenseVoice, below). Gates on the worker: job 20261220-110641-5bae35 (chat, team,
-welcome), 20261220-121529-32e624 (usage, settings), 20261220-125222-4a39ab (voice, pill), and on the final main
-20261220-132011-633a14 (every screen, 29 x en/zh x light/dark); each ran testDebugUnitTest, :app:assembleDebug,
+welcome), 20261220-121529-32e624 (usage, settings), 20261220-125222-4a39ab (voice, pill), 20261220-132011-633a14 (every
+screen after the merges) and, after the follow-ups below, 20261220-144320-47a687 (35 screens x en/zh x light/dark); each ran testDebugUnitTest, :app:assembleDebug,
 :desktop:classes, :desktop:test and :desktop:renderScreens, and the PNGs were reviewed. Seams closed after the merges: the
 desktop tells the bridge someone is at the PC (presence `desk`/`why`, as the Mac), Settings has the ambient pill's two
 switches, Ctrl+. stops the running turn, the composer bar keeps Send whole in Split View, and renders run effects on the
@@ -167,7 +167,9 @@ the markdown image loading; now 0).
 - **Unverified:** the Android app after the moves (no emulator attached on 2026-12-20): its look, and its behaviour where
   shared code replaced app code (voice dictation now runs the shared state machine, the quota calibration sheet wraps the
   shared one; both compile and pass unit tests only); everything only a real window shows (tray, shortcuts incl. Ctrl+.,
-  drag and drop, resizing, microphone capture, the pill window's transparency / focus / DPI placement, lock detection,
+  drag and drop, resizing, microphone capture, the pill window's transparency / focus / DPI placement, lock detection, the
+  sleeping-display callback (`PowerSettingRegisterNotification` through JNA: compiles, never ran in a process), app focus
+  across windows, the remapped shortcuts (Ctrl+P, Ctrl+B, Ctrl+Shift+B / L / O / T),
   debrief clipboard and save dialog, the bridge holding phone alerts back while someone is at the PC). Off-screen renders only.
 
 - 2026-12-19: `:sharedUi` and `:desktop` modules created (a958ab6); empty window compiles.
