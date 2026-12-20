@@ -72,7 +72,8 @@ enum class ShellCommand(val key: Key?, val keyLabel: String = "", val shift: Boo
     ToggleInspector(Key.B, "B", shift = true),
     DockPanel(Key.L, "L", shift = true),
     SplitView(Key.Backslash, "\\", shift = true),
-    BrowseFiles(Key.F, "F", shift = true),
+    // not Ctrl+Shift+F: Microsoft Pinyin keeps that for its simplified/traditional switch
+    BrowseFiles(Key.P, "P"),
     Back(Key.LeftBracket, "["),
     Forward(Key.RightBracket, "]"),
     NextPending(Key.U, "U", shift = true),

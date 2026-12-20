@@ -27,14 +27,14 @@ class ShellCommandTest {
     /**
      * Keys that already mean something while typing (text editing, the composer's own keys, the Debrief's Ctrl+C / Ctrl+S
      * with or without Shift), that type a control character (Ctrl+H / I / J / M), or that Windows keeps for itself
-     * (Ctrl+Shift+0 switches keyboard layouts).
+     * (Ctrl+Shift+0 switches keyboard layouts; Microsoft Pinyin, an IME, takes Ctrl+Shift+F for simplified/traditional).
      */
     @Test fun noShortcutTakesAKeyThatTypingOrWindowsUses() {
         val taken = buildList {
             for (key in listOf(Key.A, Key.C, Key.V, Key.X, Key.Z, Key.Y, Key.H, Key.I, Key.J, Key.M, Key.S, Key.Enter, Key.Spacebar,
                 Key.Period, Key.Backspace, Key.Delete, Key.Insert, Key.MoveHome, Key.MoveEnd, Key.DirectionLeft, Key.DirectionRight,
                 Key.DirectionUp, Key.DirectionDown)) add(key to false)
-            for (key in listOf(Key.Z, Key.V, Key.C, Key.S, Key.Zero, Key.Enter, Key.DirectionLeft, Key.DirectionRight, Key.MoveHome,
+            for (key in listOf(Key.Z, Key.V, Key.C, Key.S, Key.Zero, Key.F, Key.Enter, Key.DirectionLeft, Key.DirectionRight, Key.MoveHome,
                 Key.MoveEnd)) add(key to true)
         }
         for ((c, s) in shortcuts) assertFalse("$c: ${c.shortcutLabel}", s in taken)
