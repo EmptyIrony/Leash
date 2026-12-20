@@ -67,6 +67,10 @@ import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.rememberHaptics
 import dev.leash.personal.ui.design.semibold
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.voice_status_connecting_ai
+import dev.leash.personal.ui.res.voice_status_polishing
+import org.jetbrains.compose.resources.stringResource
 
 // MARK: - Composer Voice Status Strip
 
@@ -116,7 +120,7 @@ fun VoiceStatusBar(
                 snap.isFinalizing -> {
                     Spinner(size = 12.dp, color = tint)
                     Text(
-                        text = VoiceStrings.statusPolishing(),
+                        text = stringResource(Res.string.voice_status_polishing),
                         style = Leash.type.caption.medium(),
                         color = tint,
                         maxLines = 1,
@@ -126,7 +130,7 @@ fun VoiceStatusBar(
                 snap.isConnecting -> {
                     Spinner(size = 12.dp, color = c.danger)
                     Text(
-                        text = VoiceStrings.statusConnecting(),
+                        text = stringResource(Res.string.voice_status_connecting_ai),
                         style = Leash.type.caption.medium(),
                         color = c.textSecondary,
                         maxLines = 1,

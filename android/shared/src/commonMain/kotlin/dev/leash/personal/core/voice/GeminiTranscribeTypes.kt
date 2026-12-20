@@ -155,9 +155,6 @@ object VoiceStrings {
     fun audioDeviceUnavailable(): String = t("无法初始化麦克风输入设备", "Could not initialize microphone audio input")
     fun audioCaptureFailed(detail: String): String = t("无法启动麦克风录音：$detail", "Could not start microphone capture: $detail")
 
-    fun statusPolishing(): String = t("正在整理标点…", "Polishing punctuation…")
-    fun statusConnecting(): String = t("正在连接 AI Studio…", "Connecting to AI Studio…")
-    fun statusListening(): String = t("正在聆听，请说话…", "Listening, speak now…")
     fun statusSmartBadge(): String = t("AI Studio · 智能整理", "AI Studio · Smart")
     fun statusVerbatimBadge(): String = t("AI Studio · 逐字转写", "AI Studio · Verbatim")
     fun switchLocaleLabel(): String = t("切换语音识别语言", "Switch voice recognition language")
