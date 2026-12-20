@@ -124,9 +124,17 @@ fun DesktopRoot(shell: DesktopShell) {
                     }
                     SidebarResizeHandle(shell)
                 }
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    DetailToolbar(shell)
-                    Box(Modifier.weight(1f).fillMaxWidth()) { Detail(shell) }
+                if (nav.selection == null) {
+                    // the home's aura runs up under the toolbar (the Mac's toolbar is transparent over it)
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        Detail(shell)
+                        DetailToolbar(shell)
+                    }
+                } else {
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        DetailToolbar(shell)
+                        Box(Modifier.weight(1f).fillMaxWidth()) { Detail(shell) }
+                    }
                 }
             }
 
@@ -194,7 +202,7 @@ private fun Detail(shell: DesktopShell) {
         DesktopNavigation.isUsage(sel) -> DesktopUsageWorkspace()
         // one chat host across the selection: a switch hands it the next conversation
         sel != null -> DesktopChatHost(sessionId = sel, openSession = { nav.select(it) })
-        else -> DesktopWelcomeView(onOpenSwitcher = { nav.showQuickSwitcher = true }, onOpenQuota = { nav.showQuota = true })
+        else -> DesktopWelcomeView(onOpenSwitcher = { nav.showQuickSwitcher = true }, onOpenQuota = { nav.showQuota = true }, topInset = TOOLBAR_HEIGHT)
     }
 }
 

@@ -43,6 +43,7 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.ExperimentalComposeUiApi
 import dev.leash.personal.core.minFraction
@@ -110,10 +111,10 @@ import java.awt.datatransfer.StringSelection
 /**
  * The detail pane with nothing selected (ios MacWelcomeView): the pairing guide before a bridge is set, then the home
  * canvas: a slogan, the instant composer that starts a conversation on any agent, pending approvals, starters and recent
- * projects.
+ * projects. [topInset]: the toolbar's height, which floats over the page here.
  */
 @Composable
-fun DesktopWelcomeView(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit) {
+fun DesktopWelcomeView(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit, topInset: Dp) {
     val shell = LocalDesktopShell.current
     val state by shell.model.state.collectAsState()
     val composer = remember { WelcomeComposerState() }
@@ -126,7 +127,8 @@ fun DesktopWelcomeView(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (compact) 16.dp else 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(if (compact) 20.dp else 32.dp))
+            // the toolbar floats over the aura; the page starts below it
+            Spacer(Modifier.height(topInset + if (compact) 20.dp else 32.dp))
             Box(Modifier.widthIn(max = 680.dp).fillMaxWidth()) {
                 if (!state.isConfigured) OnboardingCanvas() else HomeCanvas(composer, compact, onOpenQuota)
             }
