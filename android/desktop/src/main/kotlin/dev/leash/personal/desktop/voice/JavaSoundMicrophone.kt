@@ -15,9 +15,9 @@ import javax.sound.sampled.TargetDataLine
  * Bluetooth headset can take seconds to wake, at 16 kHz mono when the device offers it, else at 48 / 44.1 kHz (mono or
  * stereo) converted to 16 kHz mono ([Pcm16Converter]). Nothing touches the audio system before [start].
  *
- * It never names the input ([VoiceMicrophone.Listener.onDevice]): Java Sound takes the default line from DirectSound's
- * "Primary Sound Capture Driver", an alias of the system default whose Mixer.Info carries no device name, and nothing in
- * javax.sound.sampled maps it to the named capture mixer behind it.
+ * Its notices never name the input: Java Sound takes the default line from DirectSound's "Primary Sound Capture Driver",
+ * an alias of the system default whose Mixer.Info carries no device name, and nothing in javax.sound.sampled maps it to the
+ * named capture mixer behind it.
  */
 internal class JavaSoundMicrophone : VoiceMicrophone {
     @Volatile private var line: TargetDataLine? = null
@@ -42,14 +42,14 @@ internal class JavaSoundMicrophone : VoiceMicrophone {
             listener.onFailure(MicrophoneFailure.PermissionDenied)
             return
         } catch (e: LineUnavailableException) {
-            listener.onFailure(MicrophoneFailure.StartFailed(null, e.message ?: e.javaClass.simpleName))
+            listener.onFailure(MicrophoneFailure.StartFailed(e.message ?: e.javaClass.simpleName))
             return
         } catch (e: IllegalArgumentException) {
-            listener.onFailure(MicrophoneFailure.StartFailed(null, e.message ?: e.javaClass.simpleName))
+            listener.onFailure(MicrophoneFailure.StartFailed(e.message ?: e.javaClass.simpleName))
             return
         }
         if (opened == null) {
-            listener.onFailure(if (AudioSystem.getTargetLineInfo(DataLine.Info(TargetDataLine::class.java, null)).isEmpty()) MicrophoneFailure.NoInputDevice else MicrophoneFailure.InvalidFormat(null))
+            listener.onFailure(if (AudioSystem.getTargetLineInfo(DataLine.Info(TargetDataLine::class.java, null)).isEmpty()) MicrophoneFailure.NoInputDevice else MicrophoneFailure.InvalidFormat)
             return
         }
         val (l, format) = opened

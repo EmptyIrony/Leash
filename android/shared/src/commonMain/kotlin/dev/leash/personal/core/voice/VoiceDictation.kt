@@ -130,10 +130,9 @@ class VoiceDictation(
             _state.update { it.copy(isSlowMicrophoneHandshake = true) }
             delay(HANDSHAKE_TIMEOUT_MS - SLOW_HANDSHAKE_MS)
             if (generation != gen || !_state.value.isPreparingMicrophone) return@launch
-            val device = _state.value.connectingDeviceName
             val notify = this@VoiceDictation.onNotice
             stop(skipFinalDecode = true)
-            notify?.invoke(VoiceNotice.MicrophoneTimeout(device))
+            notify?.invoke(VoiceNotice.MicrophoneTimeout)
         }
 
         val m = microphone()
@@ -165,7 +164,6 @@ class VoiceDictation(
                 it.copy(
                     isPreparingMicrophone = false,
                     isSlowMicrophoneHandshake = false,
-                    connectingDeviceName = null,
                     isRecording = false,
                     isConnecting = false,
                     isFinalizing = true,
@@ -195,12 +193,6 @@ class VoiceDictation(
     }
 
     private inner class MicListener(private val gen: Long, private val config: GeminiTranscribeConfig) : VoiceMicrophone.Listener {
-        override fun onDevice(name: String?) {
-            scope.launch {
-                if (generation == gen && _state.value.isPreparingMicrophone) _state.update { it.copy(connectingDeviceName = name) }
-            }
-        }
-
         override fun onReady() {
             scope.launch {
                 if (generation != gen) return@launch
@@ -210,7 +202,7 @@ class VoiceDictation(
                 client = t
                 _state.update {
                     it.copy(
-                        isPreparingMicrophone = false, isSlowMicrophoneHandshake = false, connectingDeviceName = null,
+                        isPreparingMicrophone = false, isSlowMicrophoneHandshake = false,
                         isRecording = true, isConnecting = true,
                     )
                 }

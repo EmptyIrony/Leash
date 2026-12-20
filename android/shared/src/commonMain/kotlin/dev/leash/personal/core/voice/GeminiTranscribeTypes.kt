@@ -99,8 +99,6 @@ data class VoiceInputSnapshot(
     val isPreparingMicrophone: Boolean = false,
     /** Still opening after 2.5 s: the field says it is waiting and that a click cancels. */
     val isSlowMicrophoneHandshake: Boolean = false,
-    /** The input being opened, once the platform names it. */
-    val connectingDeviceName: String? = null,
     val isRecording: Boolean = false,
     val isConnecting: Boolean = false,
     val isFinalizing: Boolean = false,

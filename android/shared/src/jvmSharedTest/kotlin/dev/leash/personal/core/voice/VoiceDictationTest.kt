@@ -86,12 +86,10 @@ class VoiceDictationTest {
     @Test fun aSlowMicrophoneSaysSoThenGivesUp() = runTest {
         val r = rig()
         r.toggle()
-        r.mic.listener!!.onDevice("Headset")
         advanceTimeBy(VoiceDictation.SLOW_HANDSHAKE_MS + 10)
         assertTrue(r.snap.isSlowMicrophoneHandshake)
-        assertEquals("Headset", r.snap.connectingDeviceName)
         advanceTimeBy(VoiceDictation.HANDSHAKE_TIMEOUT_MS)
-        assertEquals(listOf<VoiceNotice>(VoiceNotice.MicrophoneTimeout("Headset")), r.notices)
+        assertEquals(listOf<VoiceNotice>(VoiceNotice.MicrophoneTimeout), r.notices)
         assertEquals(VoiceInputSnapshot(), r.snap)
         assertEquals(1, r.mic.stops)
     }

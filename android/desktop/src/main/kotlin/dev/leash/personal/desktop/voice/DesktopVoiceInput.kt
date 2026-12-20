@@ -89,11 +89,11 @@ class DesktopVoiceInput(
             when (notice) {
                 VoiceNotice.MissingApiKey -> DesktopToasts.show(getString(Res.string.voice_missing_key), Icons.Rounded.Key, ToastTint.Attention)
                 is VoiceNotice.Transcription -> DesktopToasts.show(notice.message, LeashIcons.warning, ToastTint.Danger)
-                is VoiceNotice.MicrophoneTimeout -> DesktopToasts.show(getString(Res.string.voice_mic_timeout), mic, ToastTint.Attention)
+                VoiceNotice.MicrophoneTimeout -> DesktopToasts.show(getString(Res.string.voice_mic_timeout), mic, ToastTint.Attention)
                 is VoiceNotice.Microphone -> when (val f = notice.failure) {
                     MicrophoneFailure.PermissionDenied -> DesktopToasts.show(getString(Res.string.voice_mic_denied), mic, ToastTint.Attention)
                     MicrophoneFailure.NoInputDevice -> DesktopToasts.show(getString(Res.string.voice_no_mic), mic, ToastTint.Attention)
-                    is MicrophoneFailure.InvalidFormat -> DesktopToasts.show(getString(Res.string.voice_mic_format), mic, ToastTint.Attention)
+                    MicrophoneFailure.InvalidFormat -> DesktopToasts.show(getString(Res.string.voice_mic_format), mic, ToastTint.Attention)
                     is MicrophoneFailure.StartFailed -> DesktopToasts.show(getString(Res.string.voice_mic_failed, f.detail), mic, ToastTint.Danger)
                     is MicrophoneFailure.CaptureFailed -> DesktopToasts.show(
                         f.detail?.let { getString(Res.string.voice_capture_failed, it) } ?: getString(Res.string.voice_capture_lost),

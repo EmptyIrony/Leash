@@ -94,13 +94,13 @@ class AndroidVoiceInput(
         when (notice) {
             VoiceNotice.MissingApiKey -> onMissingApiKey()
             is VoiceNotice.Transcription -> onError(notice.message)
-            is VoiceNotice.MicrophoneTimeout -> onError(VoiceStrings.audioDeviceUnavailable())
+            VoiceNotice.MicrophoneTimeout -> onError(VoiceStrings.audioDeviceUnavailable())
             is VoiceNotice.Microphone -> onError(
                 when (val f = notice.failure) {
                     MicrophoneFailure.PermissionDenied -> VoiceStrings.micPermissionDenied()
                     is MicrophoneFailure.StartFailed -> VoiceStrings.audioCaptureFailed(f.detail)
                     is MicrophoneFailure.CaptureFailed -> f.detail?.let(VoiceStrings::audioCaptureFailed) ?: VoiceStrings.audioDeviceUnavailable()
-                    MicrophoneFailure.NoInputDevice, is MicrophoneFailure.InvalidFormat, MicrophoneFailure.DeviceChanged ->
+                    MicrophoneFailure.NoInputDevice, MicrophoneFailure.InvalidFormat, MicrophoneFailure.DeviceChanged ->
                         VoiceStrings.audioDeviceUnavailable()
                 },
             )
@@ -142,7 +142,7 @@ private class AudioRecordMicrophone(private val scope: CoroutineScope) : VoiceMi
             listener.onFailure(MicrophoneFailure.PermissionDenied)
             return
         } catch (e: IllegalArgumentException) {
-            listener.onFailure(MicrophoneFailure.StartFailed(null, e.localizedMessage ?: e.javaClass.simpleName))
+            listener.onFailure(MicrophoneFailure.StartFailed(e.localizedMessage ?: e.javaClass.simpleName))
             return
         }
         if (rec == null) {
@@ -157,7 +157,7 @@ private class AudioRecordMicrophone(private val scope: CoroutineScope) : VoiceMi
             return
         } catch (e: IllegalStateException) {
             rec.release()
-            listener.onFailure(MicrophoneFailure.StartFailed(null, e.localizedMessage ?: e.javaClass.simpleName))
+            listener.onFailure(MicrophoneFailure.StartFailed(e.localizedMessage ?: e.javaClass.simpleName))
             return
         }
         recorder = rec

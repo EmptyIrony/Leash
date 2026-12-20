@@ -7,8 +7,8 @@ package dev.leash.personal.core.voice
 interface VoiceMicrophone {
     /**
      * Opens the default input, off the caller's thread when that can block (a Bluetooth input waking up). The listener may be
-     * called on any thread: first [Listener.onDevice] when the input has a name, then [Listener.onReady] or
-     * [Listener.onFailure], then [Listener.onAudio] until [stop] or [Listener.onInterrupted].
+     * called on any thread: [Listener.onReady] or [Listener.onFailure], then [Listener.onAudio] until [stop] or
+     * [Listener.onInterrupted].
      */
     fun start(listener: Listener)
 
@@ -16,7 +16,6 @@ interface VoiceMicrophone {
     fun stop()
 
     interface Listener {
-        fun onDevice(name: String?)
         fun onReady()
         fun onFailure(failure: MicrophoneFailure)
         /** [length] bytes of [pcm]; the buffer may be reused once this returns. */
@@ -33,9 +32,9 @@ sealed interface MicrophoneFailure {
     /** No input device. */
     data object NoInputDevice : MicrophoneFailure
     /** The input offers no format Leash can record. */
-    data class InvalidFormat(val deviceName: String?) : MicrophoneFailure
+    data object InvalidFormat : MicrophoneFailure
     /** Opening the input failed ([detail]: the platform's own message, for the user). */
-    data class StartFailed(val deviceName: String?, val detail: String) : MicrophoneFailure
+    data class StartFailed(val detail: String) : MicrophoneFailure
     /** Reading from the input failed mid-capture ([detail] null: the device went away). */
     data class CaptureFailed(val detail: String?) : MicrophoneFailure
     /** The input or its format changed mid-capture. */
@@ -48,7 +47,7 @@ sealed interface VoiceNotice {
     data object MissingApiKey : VoiceNotice
     data class Microphone(val failure: MicrophoneFailure) : VoiceNotice
     /** The input did not open within 15 s. */
-    data class MicrophoneTimeout(val deviceName: String?) : VoiceNotice
+    data object MicrophoneTimeout : VoiceNotice
     /** The transcription service failed ([message]: already worded by [GeminiTranscribeClient]). */
     data class Transcription(val message: String) : VoiceNotice
 }
