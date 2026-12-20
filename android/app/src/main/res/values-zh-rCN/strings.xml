@@ -266,13 +266,6 @@
     <string name="usage_period_today">今日</string>
 
     <!-- 额度估值与续航预测 -->
-    <string name="runway_cap_custom">自定义</string>
-    <string name="runway_cap_auto">自动</string>
-    <string name="runway_use_auto">使用自动</string>
-    <string name="runway_evidence_ledger">窗口账本：%1$s（%2$d 轮）· 已用 %3$d%%</string>
-    <string name="runway_implied_cap">推算满额估值：≈ %1$s</string>
-    <string name="runway_no_live_feed">该 Agent 无实时额度接口，续航基于参考预算估算。</string>
-    <string name="runway_auto_warmup_note">当窗口消耗达到 ≥5%% 后，自动估值会根据实测支出持续校准。</string>
 
     <!-- Orbit 战报卡片 -->
     <string name="debrief_sheet_title">Orbit 战报</string>

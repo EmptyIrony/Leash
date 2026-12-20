@@ -288,13 +288,6 @@
     <string name="usage_period_today">Today</string>
 
     <!-- Quota Value & Runway -->
-    <string name="runway_cap_custom">Custom</string>
-    <string name="runway_cap_auto">Auto</string>
-    <string name="runway_use_auto">Use Auto</string>
-    <string name="runway_evidence_ledger">Window ledger: %1$s (%2$d turns) · %3$d%% used</string>
-    <string name="runway_implied_cap">Implied 100%% value: ≈ %1$s</string>
-    <string name="runway_no_live_feed">No live quota feed for this agent; runway uses your reference budget.</string>
-    <string name="runway_auto_warmup_note">Auto refines from recorded spend once ≥5%% of the window is used.</string>
 
     <!-- Orbit Debrief card -->
     <string name="debrief_sheet_title">Orbit Debrief</string>

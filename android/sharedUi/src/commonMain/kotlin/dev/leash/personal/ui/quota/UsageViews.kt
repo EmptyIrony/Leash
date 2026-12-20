@@ -91,8 +91,9 @@ fun UsagePeriod.shortLabel(): String = when (this) {
     UsagePeriod.All -> stringResource(Res.string.usage_period_all)
 }
 
+/** "vs yesterday", "vs prior 7d" beside a change in cost; empty for All. */
 @Composable
-private fun UsagePeriod.comparisonCaption(): String = when (this) {
+fun UsagePeriod.comparisonCaption(): String = when (this) {
     UsagePeriod.Today -> stringResource(Res.string.usage_vs_yesterday)
     UsagePeriod.Days7 -> stringResource(Res.string.usage_vs_7d)
     UsagePeriod.Days30 -> stringResource(Res.string.usage_vs_30d)
@@ -100,8 +101,9 @@ private fun UsagePeriod.comparisonCaption(): String = when (this) {
     UsagePeriod.All -> ""
 }
 
+/** Where a model's cost comes from: "Exact", "Est.", "Mixed", "Unpriced". */
 @Composable
-private fun costSourceBadge(source: UsageCostSource): String = when (source) {
+fun costSourceBadge(source: UsageCostSource): String = when (source) {
     UsageCostSource.Reported -> stringResource(Res.string.usage_source_exact)
     UsageCostSource.Mixed -> stringResource(Res.string.usage_source_mixed)
     UsageCostSource.Unpriced -> stringResource(Res.string.usage_source_unpriced)

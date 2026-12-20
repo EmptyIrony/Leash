@@ -92,8 +92,9 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
+/** A forecast's dot and bar colour by how it looks. */
 @Composable
-private fun QuotaForecastSeverity.tint(): Color {
+fun QuotaForecastSeverity.tint(): Color {
     val c = Leash.colors
     return when (this) {
         QuotaForecastSeverity.Healthy -> c.success
@@ -114,7 +115,7 @@ fun QuotaWindowForecast.shortWindowLabel(): String = when (window) {
 }
 
 @Composable
-private fun QuotaWindowForecast.fullWindowLabel(): String = when (window) {
+fun QuotaWindowForecast.fullWindowLabel(): String = when (window) {
     "5h" -> stringResource(Res.string.quota_window_5h)
     "weekly" -> stringResource(Res.string.quota_window_weekly)
     "daily" -> stringResource(Res.string.quota_window_daily)
@@ -122,8 +123,9 @@ private fun QuotaWindowForecast.fullWindowLabel(): String = when (window) {
     else -> window
 }
 
+/** Where a window's USD value comes from: "Custom", "Auto", "Est.". */
 @Composable
-private fun QuotaCapSource.badgeText(): String = when (this) {
+fun QuotaCapSource.badgeText(): String = when (this) {
     QuotaCapSource.Custom -> stringResource(Res.string.runway_cap_custom)
     QuotaCapSource.Observed -> stringResource(Res.string.runway_cap_auto)
     QuotaCapSource.Baseline -> stringResource(Res.string.runway_cap_est)
@@ -290,7 +292,7 @@ private fun WindowRunwayRow(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(5.dp).clip(CircleShape).background(sevTint))
             Text(
-                text = outcomeText(w, nowMs),
+                text = runwayOutcomeText(w, nowMs),
                 style = Leash.type.caption,
                 color = c.textSecondary,
                 maxLines = 1,
@@ -298,14 +300,14 @@ private fun WindowRunwayRow(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = resetCaption(w),
+                text = runwayResetCaption(w),
                 style = Leash.type.caption2.tabular(),
                 color = c.textTertiary,
                 maxLines = 1,
             )
         }
 
-        val vel = velocityLine(w)
+        val vel = runwayVelocityLine(w)
         if (vel != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(vel, style = Leash.type.caption2.tabular(), color = c.textTertiary, modifier = Modifier.weight(1f))
@@ -386,8 +388,9 @@ fun QuotaRunwayBar(
     }
 }
 
+/** What the window is heading for: "Est. empty 16:40 (in 2h 5m)", "Est. 31% left at reset (≈ $6.2)" … */
 @Composable
-private fun outcomeText(w: QuotaWindowForecast, nowMs: Long): String = when (val o = w.outcome) {
+fun runwayOutcomeText(w: QuotaWindowForecast, nowMs: Long): String = when (val o = w.outcome) {
     QuotaForecastOutcome.Resetting -> stringResource(Res.string.quota_resetting)
     is QuotaForecastOutcome.Exhausted -> stringResource(Res.string.runway_exhausted)
     is QuotaForecastOutcome.Idle -> stringResource(Res.string.runway_full_capacity)
@@ -408,8 +411,9 @@ private fun outcomeText(w: QuotaWindowForecast, nowMs: Long): String = when (val
     }
 }
 
+/** "Resets in 2h 5m", or the rolling window a ledger-only one covers. */
 @Composable
-private fun resetCaption(w: QuotaWindowForecast): String {
+fun runwayResetCaption(w: QuotaWindowForecast): String {
     if (!w.hasLiveQuota) {
         return when (w.window) {
             "5h" -> stringResource(Res.string.runway_rolling_5h)
@@ -422,8 +426,9 @@ private fun resetCaption(w: QuotaWindowForecast): String {
     else ""
 }
 
+/** The window's burn: "$2.40/h · 12%/h · 1.30×", or null while nothing burns. */
 @Composable
-private fun velocityLine(w: QuotaWindowForecast): String? {
+fun runwayVelocityLine(w: QuotaWindowForecast): String? {
     val usdRate = w.burnUsdPerUnit ?: return null
     if (usdRate <= 0.001) return null
     val unit = stringResource(if (w.isDailyUnit) Res.string.runway_unit_day else Res.string.runway_unit_hour)
