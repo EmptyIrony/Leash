@@ -26,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,8 +50,14 @@ import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.components.LeashButton
 import dev.leash.personal.ui.design.components.LeashSheet
 import dev.leash.personal.ui.design.components.TextArea
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.cancel
+import dev.leash.personal.ui.res.files_changed
+import dev.leash.personal.ui.res.second_opinion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Cross-agent peer review modal sheet mirroring iOS `IOSSecondOpinionSheet.swift`.
@@ -106,8 +111,8 @@ fun SecondOpinionSheet(
 
     LeashSheet(
         onDismiss = onDismiss,
-        title = stringResource(R.string.second_opinion),
-        doneLabel = stringResource(R.string.cancel),
+        title = stringResource(Res.string.second_opinion),
+        doneLabel = stringResource(Res.string.cancel),
         onDone = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
@@ -192,7 +197,7 @@ fun SecondOpinionSheet(
                         Text(stringResource(R.string.second_opinion_excerpt), style = Leash.type.caption.semibold(), color = c.textSecondary, modifier = Modifier.weight(1f))
                         if (ex.changedFiles.isNotEmpty()) {
                             Text(
-                                pluralStringResource(R.plurals.files_changed, ex.changedFiles.size, ex.changedFiles.size),
+                                pluralStringResource(Res.plurals.files_changed, ex.changedFiles.size, ex.changedFiles.size),
                                 style = Leash.type.caption2.medium(),
                                 color = c.accent,
                             )

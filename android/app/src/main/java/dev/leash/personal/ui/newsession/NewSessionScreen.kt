@@ -21,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,8 +47,11 @@ import dev.leash.personal.ui.design.components.LoadingState
 import dev.leash.personal.ui.design.components.SectionHeader
 import dev.leash.personal.ui.design.components.SegmentedControl
 import dev.leash.personal.ui.design.components.groupItem
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.files_count
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.pluralStringResource
 
 /** Starting a conversation is shared by the new-conversation screen and the folder browser it pushes. */
 class NewSessionController(private val model: AppModel, private val scope: CoroutineScope) {
@@ -185,7 +187,7 @@ internal fun LazyListScope.browseRows(
     }
     val files = r.files.take(filesLimit)
     if (files.isNotEmpty()) {
-        if (filesHeader) item("files-h") { SectionHeader(pluralStringResource(R.plurals.files_count, r.files.size, r.files.size), Modifier.padding(top = 12.dp)) }
+        if (filesHeader) item("files-h") { SectionHeader(pluralStringResource(Res.plurals.files_count, r.files.size, r.files.size), Modifier.padding(top = 12.dp)) }
         else item("files-gap") { Box(Modifier.padding(top = 20.dp)) }
         itemsIndexed(files, key = { _, f -> "x:$f" }) { i, f ->
             val last = i == files.lastIndex

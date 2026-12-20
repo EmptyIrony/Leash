@@ -75,6 +75,7 @@ import dev.leash.personal.ui.design.components.LeashDialog
 import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.components.TextArea
+import dev.leash.personal.ui.res.back
 import kotlinx.coroutines.launch
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.status_offline
@@ -230,7 +231,7 @@ fun ParallelRaceScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                BackButton(stringResource(R.string.back), onClick = {
+                BackButton(stringResource(Res.string.back), onClick = {
                     if (anyActive) confirmClose = true else onClose()
                 })
                 Column(Modifier.weight(1f)) {

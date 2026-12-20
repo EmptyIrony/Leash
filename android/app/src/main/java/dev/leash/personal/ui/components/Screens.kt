@@ -17,14 +17,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.R
 import dev.leash.personal.ui.design.GlassScope
 import dev.leash.personal.ui.design.GlassSource
 import dev.leash.personal.ui.design.SpaceBackground
 import dev.leash.personal.ui.design.components.BackButton
 import dev.leash.personal.ui.design.components.TopBar
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.back
+import org.jetbrains.compose.resources.stringResource
 
 /** Space for the floating top bar above a screen's content (status bar + the 48 dp bar + a little air). */
 @Composable
@@ -60,7 +61,7 @@ fun ScrollScreen(
             title = title,
             subtitle = subtitle,
             edgeVisible = scroll.value > 0,
-            navigation = { BackButton(stringResource(R.string.back), onBack) },
+            navigation = { BackButton(stringResource(Res.string.back), onBack) },
             actions = actions,
         )
     }
@@ -94,7 +95,7 @@ fun LazyScreen(
             title = title,
             subtitle = subtitle,
             edgeVisible = scrolled,
-            navigation = { BackButton(stringResource(R.string.back), onBack) },
+            navigation = { BackButton(stringResource(Res.string.back), onBack) },
             actions = actions,
         )
         overlay()

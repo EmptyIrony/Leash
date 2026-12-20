@@ -47,7 +47,10 @@ import dev.leash.personal.ui.design.components.LeashRefreshBox
 import dev.leash.personal.ui.design.components.SearchField
 import dev.leash.personal.ui.design.components.TopBar
 import dev.leash.personal.ui.design.softBottomEdge
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.back
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 /** Every conversation of one folder, newest first (the "Show all" destination). */
 @Composable
@@ -83,7 +86,7 @@ fun FolderSessionsScreen(model: AppModel, agent: String, folder: String, onBack:
             title = title,
             subtitle = pluralStringResource(R.plurals.conversations_count, all.size, all.size),
             edgeVisible = scrolled,
-            navigation = { BackButton(stringResource(R.string.back), onBack) },
+            navigation = { BackButton(stringResource(Res.string.back), onBack) },
         )
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottom + 80.dp).softBottomEdge(blur = true))
         AnimatedVisibility(!searchOpen, Modifier.align(Alignment.BottomCenter), enter = Motion.popEnter(reduced), exit = Motion.popExit(reduced)) {

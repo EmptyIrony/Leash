@@ -66,6 +66,8 @@ import dev.leash.personal.ui.design.components.LeashButton
 import dev.leash.personal.ui.design.components.LeashSheet
 import dev.leash.personal.ui.design.components.SegmentedControl
 import dev.leash.personal.ui.design.rememberHaptics
+import dev.leash.personal.ui.res.done
+import dev.leash.personal.ui.res.usage_period_today
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -176,7 +178,7 @@ fun DailyReceiptSheet(
     LeashSheet(
         onDismiss = onDismiss,
         title = stringResource(R.string.debrief_sheet_title),
-        doneLabel = stringResource(R.string.done),
+        doneLabel = stringResource(Res.string.done),
         onDone = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
@@ -195,7 +197,7 @@ fun DailyReceiptSheet(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 SegmentedControl(
-                    options = listOf(stringResource(R.string.usage_period_today), stringResource(R.string.debrief_7_days)),
+                    options = listOf(stringResource(Res.string.usage_period_today), stringResource(R.string.debrief_7_days)),
                     selected = if (period == UsagePeriod.Today) 0 else 1,
                     onSelect = { idx -> period = if (idx == 0) UsagePeriod.Today else UsagePeriod.Days7 },
                     modifier = Modifier.fillMaxWidth(),

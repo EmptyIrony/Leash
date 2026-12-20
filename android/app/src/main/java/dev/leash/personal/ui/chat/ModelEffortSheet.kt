@@ -55,7 +55,6 @@ import dev.leash.personal.core.limiting
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.string
 import dev.leash.personal.text.quotaShortLabel
-import dev.leash.personal.text.res
 import dev.leash.personal.ui.components.Provider
 import dev.leash.personal.ui.components.ProviderIcon
 import dev.leash.personal.ui.design.Leash
@@ -74,7 +73,11 @@ import dev.leash.personal.ui.design.rememberHaptics
 import dev.leash.personal.ui.design.tabular
 import dev.leash.personal.ui.quota.quotaRingTint
 import dev.leash.personal.ui.quota.quotaTint
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.back
+import dev.leash.personal.ui.res.model
 import kotlin.math.roundToInt
+import org.jetbrains.compose.resources.stringResource
 
 private fun isOrchestratorChoice(ch: ConfigChoice) =
     ch.value.contains("orchestrator", ignoreCase = true) || ch.name.contains("orchestrator", ignoreCase = true)
@@ -116,7 +119,7 @@ internal fun ModelEffortSheet(
     dismiss: () -> Unit,
 ) {
     var pickingModel by remember { mutableStateOf(effortOption == null) }
-    val title = if (pickingModel) stringResource(R.string.model) else stringResource(R.string.thinking)
+    val title = if (pickingModel) stringResource(Res.string.model) else stringResource(R.string.thinking)
 
     LeashSheet(
         onDismiss = dismiss,
@@ -124,7 +127,7 @@ internal fun ModelEffortSheet(
         leadingAction = if (pickingModel && effortOption != null) ({
             GlassCircleButton(
                 LeashIcons.back,
-                stringResource(R.string.back),
+                stringResource(Res.string.back),
                 { pickingModel = false },
                 size = 36.dp,
             )
@@ -202,7 +205,7 @@ private fun EffortPanel(
                 GroupRow(last = true, onClick = onOpenModelPicker) {
                     ProviderIcon(if (agent == "claude") Provider.Anthropic else Provider.of(opt.current.string), 20.dp)
                     Column(Modifier.weight(1f).padding(start = 2.dp)) {
-                        Text(stringResource(R.string.model), style = Leash.type.caption, color = c.textSecondary)
+                        Text(stringResource(Res.string.model), style = Leash.type.caption, color = c.textSecondary)
                         Text(opt.currentName, style = Leash.type.body.medium(), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Icon(LeashIcons.chevronRight, null, Modifier.size(18.dp), tint = c.textTertiary)
@@ -390,7 +393,7 @@ private fun ModelListPanel(
                     if (f == null) null else ({
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             RingGauge(f.toFloat(), size = 11.dp, stroke = 1.6.dp, tint = quotaRingTint(f))
-                            Text(res().quotaShortLabel(b.window) + " " + QuotaFormat.percent(f) + "%", style = Leash.type.caption2.tabular(), color = if (QuotaFormat.isTight(f)) quotaTint(f) else c.textTertiary)
+                            Text(quotaShortLabel(b.window) + " " + QuotaFormat.percent(f) + "%", style = Leash.type.caption2.tabular(), color = if (QuotaFormat.isTight(f)) quotaTint(f) else c.textTertiary)
                         }
                     })
                 },

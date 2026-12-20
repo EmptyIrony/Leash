@@ -58,9 +58,12 @@ import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.components.BackButton
 import dev.leash.personal.ui.design.components.LeashButton
 import dev.leash.personal.ui.design.components.TopBar
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.back
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.stringResource
 
 /** Reads the pairing QR code with CameraX and ML Kit's bundled barcode model (no Google Play services involved). */
 @Composable
@@ -135,7 +138,7 @@ fun ScannerScreen(onResult: (PairingInfo) -> Unit, onBack: () -> Unit) {
             }
         }
         LeashDesignTheme(dark = true, systemBars = false) {
-            TopBar(title = stringResource(R.string.scan_title), navigation = { BackButton(stringResource(R.string.back), onBack) }, edgeVisible = false)
+            TopBar(title = stringResource(R.string.scan_title), navigation = { BackButton(stringResource(Res.string.back), onBack) }, edgeVisible = false)
         }
     }
 }

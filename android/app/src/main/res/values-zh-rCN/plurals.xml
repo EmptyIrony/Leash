@@ -1,14 +1,8 @@
 <resources>
-    <plurals name="files_count">
-        <item quantity="other">%1$d 个文件</item>
-    </plurals>
     <plurals name="conversations_count">
         <item quantity="other">%1$d 个对话</item>
     </plurals>
     <plurals name="others_need_you">
         <item quantity="other">另有 %1$d 个对话需要你处理</item>
-    </plurals>
-    <plurals name="files_changed">
-        <item quantity="other">改了 %1$d 个文件</item>
     </plurals>
 </resources>

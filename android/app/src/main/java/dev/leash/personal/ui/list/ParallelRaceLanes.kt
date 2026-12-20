@@ -60,9 +60,12 @@ import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.tabular
 import dev.leash.personal.ui.markdown.MarkdownView
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.thinking_plain
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun RaceArenaContent(
@@ -345,7 +348,7 @@ private fun RaceLaneCard(
                 if (answerText.isNotEmpty()) {
                     MarkdownView(answerText, onOpenFile = {}, live = running)
                 } else if (latestThought.isNullOrEmpty()) {
-                    RoseWaitView(label = stringResource(R.string.thinking_plain))
+                    RoseWaitView(label = stringResource(Res.string.thinking_plain))
                 }
             }
         }

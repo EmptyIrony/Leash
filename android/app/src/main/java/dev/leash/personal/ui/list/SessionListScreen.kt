@@ -68,7 +68,10 @@ import dev.leash.personal.ui.design.components.groupItem
 import dev.leash.personal.ui.quota.QuotaRings
 import dev.leash.personal.ui.quota.QuotaSheet
 import dev.leash.personal.ui.quota.quotaRingsDescription
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.working
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 /** The conversation list (ios SessionListView): Needs you and Working promoted first, then one collapsible section per folder. */
 @Composable
@@ -165,7 +168,7 @@ fun SessionListScreen(
                     if (working.isNotEmpty()) {
                         item("working-header") {
                             SectionHeader(
-                                stringResource(R.string.working),
+                                stringResource(Res.string.working),
                                 Modifier.padding(top = 12.dp),
                                 leading = { Box(Modifier.size(7.dp).clip(CircleShape).background(c.running)) },
                                 titleColor = c.running,

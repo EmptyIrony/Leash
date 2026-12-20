@@ -5,7 +5,6 @@
     <string name="search">搜索</string>
     <string name="close_search">关闭搜索</string>
     <string name="clear">清除</string>
-    <string name="back">返回</string>
     <string name="settings">设置</string>
     <string name="new_conversation">新对话</string>
     <string name="all">全部</string>
@@ -39,7 +38,6 @@
     <string name="empty_folder">空文件夹</string>
     <string name="cant_open_folder">无法打开文件夹</string>
     <string name="new_conversation_title">新对话</string>
-    <string name="cancel">取消</string>
     <string name="couldnt_start">无法新建对话</string>
     <string name="settings_title">设置</string>
     <string name="pair_section">配对</string>
@@ -83,7 +81,6 @@
     <string name="open_app_settings">打开应用设置</string>
     <string name="camera_unavailable">没有可用的相机。请粘贴配对链接，或手动填写地址。</string>
     <string name="camera_denied">相机权限已关闭。请在应用设置中允许，或改用粘贴配对链接。</string>
-    <string name="working">工作中</string>
     <string name="conversation">对话</string>
     <string name="loading_conversation">正在加载对话…</string>
     <string name="ask_claude">问 Claude 任何问题</string>
@@ -105,8 +102,6 @@
     <string name="queued_file">文件</string>
     <string name="allow">允许</string>
     <string name="deny">拒绝</string>
-    <string name="done">完成</string>
-    <string name="model">模型</string>
     <string name="thinking">思考强度</string>
     <string name="provider_other">其他</string>
     <string name="effort_blurb_default">使用模型自己的默认档位。</string>
@@ -198,7 +193,6 @@
     <string name="duration_minute">%1$d分钟</string>
     <string name="duration_second">%1$d秒</string>
     <string name="duration_separator"></string>
-    <string name="quota_short_5h">5h</string>
     <string name="quota_short_weekly">周</string>
     <string name="quota_short_daily">日</string>
     <!-- bridge call failures (CallProblem kinds, bridge-rs protocol/errors.rs) -->
@@ -214,7 +208,6 @@
     <string name="orchestrator_on_desc">规划执行模式</string>
     <string name="orchestrator_off_desc">单模型 · 可调思考深度</string>
     <string name="orchestrator_fixed_effort">Orchestrator 模式下思考深度固定</string>
-    <string name="undo_to_this_point">撤回到此处</string>
     <string name="undo_prompt_restore_label">将回填到输入框的消息</string>
     <string name="undo_checking_files">正在检查工作区文件改动…</string>
     <string name="undo_mode_rewind_title">原地回滚对话</string>
@@ -243,8 +236,6 @@
     <string name="forked_conversation">已分叉对话</string>
 
     <!-- iOS 对齐：通用、提示与实时时间线 -->
-    <string name="copied_path">已复制路径</string>
-    <string name="thinking_plain">思考中</string>
     <string name="scan_not_leash_qr">此二维码不是 Leash 配对码</string>
 
     <!-- 手感与仪式感设置 -->
@@ -258,7 +249,6 @@
 
     <!-- 用量仪表盘 -->
     <string name="usage_title">用量</string>
-    <string name="usage_period_today">今日</string>
 
     <!-- 额度估值与续航预测 -->
 
@@ -271,7 +261,6 @@
     <string name="debrief_share_png">分享 PNG</string>
 
     <!-- Second Opinion 交叉评审 -->
-    <string name="second_opinion">交叉评审</string>
     <string name="second_opinion_subtitle">请另一位 Agent 独立审阅 %1$s 的最新回复。</string>
     <string name="second_opinion_reviewer">评审 Agent</string>
     <string name="second_opinion_focus">评审侧重点</string>
@@ -319,6 +308,5 @@
     <string name="thought_translation_checking">检测中…</string>
     <string name="thought_translation_unsupported">当前设备暂不支持</string>
     <string name="thought_translation_download_pack">下载 英文 → %1$s 离线语言包</string>
-    <string name="thought_translation_downloading_pack">正在下载本地翻译语言包…</string>
     <string name="thought_translation_footer">使用 Google ML Kit 在设备端离线翻译 Gemini 的英文思考过程。首次启用将自动下载「英文 → 目标语言」离线语言包，不调用任何外部翻译服务。</string>
 </resources>

@@ -70,6 +70,8 @@ import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.components.LoadingState
 import dev.leash.personal.ui.design.components.RaisedCard
 import dev.leash.personal.ui.design.components.TopBar
+import dev.leash.personal.ui.res.back
+import dev.leash.personal.ui.res.copied_path
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -324,10 +326,10 @@ internal fun ChatTopBar(
                 title = title,
                 subtitle = subtitle.ifEmpty { null },
                 edgeVisible = edgeVisible,
-                navigation = { BackButton(stringResource(R.string.back), onBack) },
+                navigation = { BackButton(stringResource(Res.string.back), onBack) },
                 actions = {
                     Box {
-                        val copiedPathLabel = stringResource(R.string.copied_path)
+                        val copiedPathLabel = stringResource(Res.string.copied_path)
                         GlassCircleButton(LeashIcons.more, stringResource(R.string.more_options), { menu = true }, tint = c.accentControl)
                         LeashMenu(menu, { menu = false }) {
                             LeashMenuItem(stringResource(R.string.new_conversation_here), { menu = false; onStartNewHere() }, icon = LeashIcons.squareAndPencil, enabled = cwd != null && !startingNew && agentReady)

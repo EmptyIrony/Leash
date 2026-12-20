@@ -35,6 +35,9 @@ import dev.leash.personal.ui.design.components.SectionFooter
 import dev.leash.personal.ui.design.components.SectionHeader
 import dev.leash.personal.ui.design.components.ToggleRow
 import dev.leash.personal.ui.design.components.ValueRow
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.thought_translation_downloading_pack
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * On-device Gemini thought translation settings powered by Google ML Kit (English -> target language).
@@ -116,7 +119,7 @@ internal fun ThoughtTranslationSettingsSection(model: AppModel) {
             )
             if (showDownloadRow) {
                 ValueRow(
-                    if (trState.isDownloading) stringResource(R.string.thought_translation_downloading_pack)
+                    if (trState.isDownloading) stringResource(Res.string.thought_translation_downloading_pack)
                     else stringResource(R.string.thought_translation_download_pack, targetLabel),
                     labelColor = if (trState.isDownloading) c.textTertiary else c.accent,
                     last = trState.downloadError == null,

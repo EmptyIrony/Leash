@@ -33,7 +33,10 @@ import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.components.LeashSheet
 import dev.leash.personal.ui.design.components.SegmentedControl
 import dev.leash.personal.ui.design.pressable
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.done
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Unified Quota & Usage sheet mirroring iOS `QuotaSheet`:
@@ -54,7 +57,7 @@ fun QuotaSheet(model: AppModel, onDismiss: () -> Unit) {
     LeashSheet(
         onDismiss = onDismiss,
         title = stringResource(if (tabIndex == 0) R.string.quota_title else R.string.usage_title),
-        doneLabel = stringResource(R.string.done),
+        doneLabel = stringResource(Res.string.done),
         onDone = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         leadingAction = {

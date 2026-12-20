@@ -1,8 +1,4 @@
 <resources>
-    <plurals name="files_count">
-        <item quantity="one">%1$d file</item>
-        <item quantity="other">%1$d files</item>
-    </plurals>
     <plurals name="conversations_count">
         <item quantity="one">%1$d conversation</item>
         <item quantity="other">%1$d conversations</item>
@@ -10,9 +6,5 @@
     <plurals name="others_need_you">
         <item quantity="one">%1$d other conversation needs you</item>
         <item quantity="other">%1$d other conversations need you</item>
-    </plurals>
-    <plurals name="files_changed">
-        <item quantity="one">%1$d file changed</item>
-        <item quantity="other">%1$d files changed</item>
     </plurals>
 </resources>

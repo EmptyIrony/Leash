@@ -7,12 +7,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import dev.leash.personal.R
 import dev.leash.personal.core.QuotaBudgetAdjustment
 import dev.leash.personal.core.QuotaWindowForecast
 import dev.leash.personal.ui.design.components.LeashSheet
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.done
+import org.jetbrains.compose.resources.stringResource
 
 /** The phone's sheet around the shared [QuotaCapCalibrationContent] (ios QuotaCapCalibrationView). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -26,7 +27,7 @@ fun QuotaCapCalibrationSheet(
     LeashSheet(
         onDismiss = onDismiss,
         title = "${window.agentLabel} · ${window.shortWindowLabel()}",
-        doneLabel = stringResource(R.string.done),
+        doneLabel = stringResource(Res.string.done),
         onDone = onDismiss,
     ) {
         QuotaCapCalibrationContent(

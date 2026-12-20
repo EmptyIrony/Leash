@@ -60,9 +60,12 @@ import dev.leash.personal.ui.design.components.SectionHeader
 import dev.leash.personal.ui.design.components.StatusPill
 import dev.leash.personal.ui.design.components.ToggleRow
 import dev.leash.personal.ui.design.components.ValueRow
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.cancel
 import dev.leash.personal.ui.team.TeamSettingsSection
 import dev.leash.personal.ui.voice.VoiceSettingsSection
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 internal fun hasCamera(context: Context) = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
 
@@ -265,7 +268,7 @@ fun SettingsScreen(
         message = stringResource(R.string.forget_bridge_text),
         confirmLabel = stringResource(R.string.forget),
         onConfirm = { confirmForget = false; model.unpair(); host = ""; token = ""; port = "8787" },
-        dismissLabel = stringResource(R.string.cancel),
+        dismissLabel = stringResource(Res.string.cancel),
         destructive = true,
     )
 }

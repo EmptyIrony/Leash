@@ -50,8 +50,12 @@ import dev.leash.personal.ui.design.components.LeashSheet
 import dev.leash.personal.ui.design.components.RaisedCard
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.semibold
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.cancel
+import dev.leash.personal.ui.res.undo_to_this_point
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 /** Confirmation sheet for "Undo to this point" (native rewind vs. per-turn branch + optional file rollback). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,8 +113,8 @@ fun UndoSheet(
 
     LeashSheet(
         onDismiss = { if (!executing) onDismiss() },
-        title = stringResource(R.string.undo_to_this_point),
-        doneLabel = stringResource(R.string.cancel),
+        title = stringResource(Res.string.undo_to_this_point),
+        doneLabel = stringResource(Res.string.cancel),
         onDone = { if (!executing) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
@@ -290,7 +294,7 @@ fun UndoSheet(
                             )
                         } else {
                             LeashButton(
-                                stringResource(if (p.canRevertFiles) R.string.undo_to_this_point else R.string.undo_conversation_only),
+                                if (p.canRevertFiles) stringResource(Res.string.undo_to_this_point) else stringResource(R.string.undo_conversation_only),
                                 onClick = { runUndo(revertFiles = false) },
                                 modifier = Modifier.fillMaxWidth(),
                                 style = ButtonStyle.Prominent,

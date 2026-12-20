@@ -43,6 +43,9 @@ import dev.leash.personal.ui.design.components.StatusPill
 import dev.leash.personal.ui.design.components.ToggleRow
 import dev.leash.personal.ui.design.components.ValueRow
 import dev.leash.personal.ui.design.pressable
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.cancel
+import org.jetbrains.compose.resources.stringResource
 
 /** The label and kind of the node's state, for the status pill (also used by the connection status in Settings). */
 @Composable
@@ -130,7 +133,7 @@ fun TailnetSection(model: AppModel) {
         message = stringResource(R.string.tailnet_logout_text),
         confirmLabel = stringResource(R.string.tailnet_logout),
         onConfirm = { confirmLogout = false; model.tailnetLogout(); key = "" },
-        dismissLabel = stringResource(R.string.cancel),
+        dismissLabel = stringResource(Res.string.cancel),
         destructive = true,
     )
 }
