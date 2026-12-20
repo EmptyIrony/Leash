@@ -79,6 +79,7 @@ import dev.leash.personal.ui.welcome.PathCrumb
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -164,7 +165,7 @@ private fun FolderBrowserContent(initialPath: String?, agent: String, actionTitl
                             Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
                                 Icon(if (filter.isEmpty()) LeashIcons.folder else LeashIcons.search, null, Modifier.size(24.dp), tint = c.textTertiary)
                                 Text(stringResource(if (filter.isEmpty()) Res.string.browser_no_subfolders else Res.string.browser_no_match), style = DeskType.of(13f, FontWeight.Medium), color = c.textSecondary)
-                                if (filter.isEmpty() && r.files.isNotEmpty()) Text(stringResource(Res.string.browser_files, r.files.size), style = DeskType.of(11.5f), color = c.textTertiary)
+                                if (filter.isEmpty() && r.files.isNotEmpty()) Text(pluralStringResource(Res.plurals.browser_files, r.files.size, r.files.size), style = DeskType.of(11.5f), color = c.textTertiary)
                             }
                         } else {
                             // a new folder starts at its top
@@ -284,7 +285,7 @@ private fun FilesSummary(files: List<String>, open: Boolean, onToggle: () -> Uni
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(LeashIcons.chevronRight, null, Modifier.size(10.dp).rotate(turn), tint = c.textTertiary)
-            Text(stringResource(Res.string.browser_files, files.size), style = DeskType.of(11.5f), color = c.textTertiary)
+            Text(pluralStringResource(Res.plurals.browser_files, files.size, files.size), style = DeskType.of(11.5f), color = c.textTertiary)
             Spacer(Modifier.width(0.dp).weight(1f))
         }
         if (open) files.take(20).forEach { f ->

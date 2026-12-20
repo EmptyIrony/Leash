@@ -125,7 +125,10 @@
     <string name="browser_filter">Filter folders…</string>
     <string name="browser_no_subfolders">No subfolders</string>
     <string name="browser_no_match">No matching folders</string>
-    <string name="browser_files">%1$d files</string>
+    <plurals name="browser_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
     <string name="browser_retry">Retry</string>
     <string name="browser_git">git</string>
     <string name="race_title">Parallel Race</string>
