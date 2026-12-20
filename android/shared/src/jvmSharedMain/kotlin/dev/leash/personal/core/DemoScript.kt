@@ -190,13 +190,16 @@ object DemoScript {
     fun modes(current: String = "default") = jsonObj("currentModeId" to current, "availableModes" to listOf(jsonObj("id" to "default", "name" to "Manual"), jsonObj("id" to "acceptEdits", "name" to "Accept edits"), jsonObj("id" to "plan", "name" to "Plan")))
     val commands = listOf(jsonObj("name" to "review", "description" to "Review a pull request", "input" to jsonObj("hint" to "pr-number")), jsonObj("name" to "init", "description" to "Create CLAUDE.md"))
 
+    const val CLAUDE_5H_RESET_MS = 2 * 3_600_000L + 600_000L
+    const val CLAUDE_WEEK_RESET_MS = 3 * 86_400_000L
+
     /** Claude Code's usage: a general pool running low and a model-scoped one (the model chip picks the limiting bucket). */
     fun claudeQuota(): JsonElement {
         fun at(afterMs: Long) = Clock.now() + afterMs
         return QuotaInfo(planTier = "Max", fetchedAt = Clock.now(), pools = listOf(
             QuotaPool(id = "claude", label = "Claude", countsInSummary = true, buckets = listOf(
-                QuotaBucket(id = "c5", window = "5h", remainingFraction = 0.38, resetMs = at(2 * 3_600_000L + 600_000L), baselineCapUsd = 20.0),
-                QuotaBucket(id = "cw", window = "weekly", remainingFraction = 0.11, resetMs = at(3 * 86_400_000L), baselineCapUsd = 150.0))),
+                QuotaBucket(id = "c5", window = "5h", remainingFraction = 0.38, resetMs = at(CLAUDE_5H_RESET_MS), baselineCapUsd = 20.0),
+                QuotaBucket(id = "cw", window = "weekly", remainingFraction = 0.11, resetMs = at(CLAUDE_WEEK_RESET_MS), baselineCapUsd = 150.0))),
             QuotaPool(id = "fable", label = "Fable", model = "Fable", countsInSummary = false, buckets = listOf(
                 QuotaBucket(id = "f5", window = "5h", remainingFraction = 0.9, resetMs = at(4 * 3_600_000L), baselineCapUsd = 20.0),
                 QuotaBucket(id = "fw", window = "weekly", remainingFraction = 0.64, resetMs = at(5 * 86_400_000L), baselineCapUsd = 150.0))))).toProtocolJson()

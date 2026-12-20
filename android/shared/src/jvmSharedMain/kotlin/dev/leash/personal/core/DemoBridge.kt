@@ -27,7 +27,11 @@ import dev.leash.personal.core.protocol.QueuePush
 import dev.leash.personal.core.protocol.QueuedPrompt
 import dev.leash.personal.core.protocol.QuotaBucket
 import dev.leash.personal.core.protocol.QuotaInfo
+import dev.leash.personal.core.protocol.QuotaBudgetMode
 import dev.leash.personal.core.protocol.QuotaPool
+import dev.leash.personal.core.protocol.UsageBudgetParams
+import dev.leash.personal.core.protocol.UsageBudgetResult
+import dev.leash.personal.core.protocol.UsageQueryParams
 import dev.leash.personal.core.protocol.RequeueResult
 import dev.leash.personal.core.protocol.ResolveReason
 import dev.leash.personal.core.protocol.ResolvedPush
@@ -146,7 +150,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
 
     private fun ready(): JsonElement {
         val info = BridgeInfo(
-            bridge = BridgeHost(version = "demo", protocolVersion = 1, hostname = "demo-bridge", home = DemoScript.HOME, platform = "darwin", multiAgent = true, team = false, usage = false),
+            bridge = BridgeHost(version = "demo", protocolVersion = 1, hostname = "demo-bridge", home = DemoScript.HOME, platform = "darwin", multiAgent = true, team = false, usage = true),
             agents = listOf(
                 agent("agy", "Antigravity", "Antigravity (demo)", turbo = true, btw = false, quota = quota()),
                 agent("claude", "Claude Code", "Claude Code (demo)", turbo = false, btw = true, quota = DemoScript.claudeQuota()),
@@ -163,8 +167,18 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
 
     private fun quota() = QuotaInfo(planTier = "demo", fetchedAt = Clock.now(), pools = listOf(
         QuotaPool(id = "gemini", label = "Gemini", countsInSummary = true, buckets = listOf(
-            QuotaBucket(id = "g5", window = "5h", remainingFraction = 0.62, baselineCapUsd = 20.0),
-            QuotaBucket(id = "gw", window = "weekly", remainingFraction = 0.85, baselineCapUsd = 140.0))))).toProtocolJson()
+            QuotaBucket(id = "g5", window = "5h", remainingFraction = 0.62, resetMs = Clock.now() + DemoUsage.AGY_5H_RESET_MS, baselineCapUsd = 20.0),
+            QuotaBucket(id = "gw", window = "weekly", remainingFraction = 0.85, resetMs = Clock.now() + DemoUsage.AGY_WEEK_RESET_MS, baselineCapUsd = 140.0))))).toProtocolJson()
+
+    /** The windows given a USD value by bridge/usageBudget, by key. */
+    private val budgets = mutableMapOf<String, Double>()
+
+    private fun usageBudget(params: JsonElement): JsonElement {
+        val p = decodeProtocol<UsageBudgetParams>(params, "demo usageBudget params") ?: throw BridgeError(-32602, "bad usageBudget params")
+        val usd = p.usd
+        if (p.mode == QuotaBudgetMode.Custom && usd != null && usd > 0.0) budgets[p.key] = usd else budgets.remove(p.key)
+        return UsageBudgetResult(p.key, p.mode, budgets[p.key]).toProtocolJson()
+    }
 
     // MARK: calls
 
@@ -190,6 +204,11 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
             "bridge/setAutoApprove" -> AutoApproveResult(params["enabled"].bool == true).toProtocolJson()
             "bridge/unqueue" -> unqueue(s ?: throw BridgeError(-32004, "unknown session"), params["id"].string)
             "bridge/requeue" -> requeue(s ?: throw BridgeError(-32004, "unknown session"), params)
+            "bridge/usage" -> {
+                val p = decodeProtocol<UsageQueryParams>(params, "demo usage params") ?: throw BridgeError(-32602, "bad usage params")
+                DemoUsage.report(p.period, p.agent, Clock.now(), budgets).toProtocolJson()
+            }
+            "bridge/usageBudget" -> usageBudget(params)
             "bridge/quota" -> jsonObj("quota" to (if (params["agent"].string == "claude") DemoScript.claudeQuota() else quota()))
             "bridge/noticed", "bridge/restartAgent" -> OkResult(true).toProtocolJson()
             "bridge/updateAgent" -> {
