@@ -2,6 +2,8 @@ package dev.leash.personal.desktop.ambient
 
 import dev.leash.personal.desktop.app.DesktopPrefs
 import java.nio.file.Files
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -41,16 +43,35 @@ class AmbientPillTest {
         assertEquals(364 to 178, DesktopAmbientPill.panelSize(expanded = true, pending = true))
     }
 
-    /** On Windows the three calls bind and answer (a mis-bound function would read as "present" silently). */
+    /** On Windows the calls bind and answer (a mis-bound function would read as "present" silently). */
     @Test fun presenceSignalsAnswerOnWindows() {
         if (!DeskPresence.isWindows) return
         assertNotNull(DeskPresence.signals())
     }
 
-    @Test fun presenceChecksLockThenUserThenScreenSaver() {
-        assertNull(DeskPresence.decide(DeskPresence.Signals(locked = false, sessionConnected = true, screenSaverRunning = false)))
-        assertEquals(DeskPresence.Away.Locked, DeskPresence.decide(DeskPresence.Signals(locked = true, sessionConnected = false, screenSaverRunning = true)))
-        assertEquals(DeskPresence.Away.AnotherUser, DeskPresence.decide(DeskPresence.Signals(locked = false, sessionConnected = false, screenSaverRunning = true)))
-        assertEquals(DeskPresence.Away.ScreenSaver, DeskPresence.decide(DeskPresence.Signals(locked = false, sessionConnected = true, screenSaverRunning = true)))
+    /** Windows answers the display registration at once with the state as it is now (PowerSettingRegisterNotification). */
+    @Test fun theDisplayStateArrivesOnRegistrationOnWindows() {
+        if (!DeskPresence.isWindows) return
+        val first = ArrayBlockingQueue<Int>(4)
+        val watch = DeskPresence.DisplayWatch.register { first.offer(it) }
+        assertNotNull("registration refused", watch)
+        try {
+            val state = first.poll(5, TimeUnit.SECONDS)
+            println("session display state on registration: $state")
+            assertNotNull("no initial display state", state)
+            assertTrue("MONITOR_DISPLAY_STATE: $state", state in 0..2)
+        } finally {
+            watch?.unregister()
+        }
+    }
+
+    @Test fun presenceChecksLockThenUserThenDisplayThenScreenSaver() {
+        fun signals(locked: Boolean = false, connected: Boolean = true, displayOff: Boolean = false, saver: Boolean = false) =
+            DeskPresence.Signals(locked = locked, sessionConnected = connected, displayOff = displayOff, screenSaverRunning = saver)
+        assertNull(DeskPresence.decide(signals()))
+        assertEquals(DeskPresence.Away.Locked, DeskPresence.decide(signals(locked = true, connected = false, displayOff = true, saver = true)))
+        assertEquals(DeskPresence.Away.AnotherUser, DeskPresence.decide(signals(connected = false, displayOff = true, saver = true)))
+        assertEquals(DeskPresence.Away.DisplayAsleep, DeskPresence.decide(signals(displayOff = true, saver = true)))
+        assertEquals(DeskPresence.Away.ScreenSaver, DeskPresence.decide(signals(saver = true)))
     }
 }
