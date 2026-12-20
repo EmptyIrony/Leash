@@ -33,9 +33,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.R
-import dev.leash.personal.text.agentUpdateFailureText
+import dev.leash.personal.ui.components.agentUpdateFailureText
 import dev.leash.personal.ui.components.errorWords
-import dev.leash.personal.text.res
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.LinkState
 import dev.leash.personal.core.parsePairingLink
@@ -318,7 +317,7 @@ private fun AgentUpdateStatusNote(u: AgentUpdate) {
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(LeashIcons.warning, contentDescription = null, modifier = Modifier.size(13.dp), tint = c.danger)
-                Text(res().agentUpdateFailureText(u.failure), style = Leash.type.footnote, color = c.danger)
+                Text(agentUpdateFailureText(u.failure), style = Leash.type.footnote, color = c.danger)
             }
             val detail = u.detail
             if (!detail.isNullOrEmpty()) {

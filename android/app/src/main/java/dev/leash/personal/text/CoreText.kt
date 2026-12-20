@@ -8,12 +8,11 @@ import androidx.compose.ui.platform.LocalContext
 import dev.leash.personal.R
 import dev.leash.personal.core.DurationPart
 import dev.leash.personal.core.DurationUnit
-import dev.leash.personal.core.protocol.AgentUpdateFailure
 
-// The words for what core reports as data (durations, quota windows, update failures): core has no resources, so it stays
-// JVM-testable, and the Android-only wording is here from res/values*/ in the device language. Errors (Issue, the bridge's
-// CallProblem kinds, agent problems) are worded by :sharedUi's ui/components/ErrorWords.kt; the transcript's activity words
-// are :sharedUi's ui/chat/ActivityText.kt.
+// The words for what core reports as data (durations, quota windows): core has no resources, so it stays JVM-testable, and
+// the Android-only wording is here from res/values*/ in the device language. Errors (Issue, the bridge's CallProblem kinds,
+// agent problems) are worded by :sharedUi's ui/components/ErrorWords.kt, agent update failures by its AgentUpdateWords.kt;
+// the transcript's activity words are :sharedUi's ui/chat/ActivityText.kt.
 
 /** The resources of the current configuration: a composable that reads them is redone when the language changes. */
 @Composable
@@ -22,19 +21,6 @@ fun res(): Resources {
     LocalConfiguration.current
     return LocalContext.current.resources
 }
-
-// MARK: agents
-
-/** Why a native update failed (its `detail`, the CLI's own words, goes under it). */
-fun Resources.agentUpdateFailureText(f: AgentUpdateFailure?): String = getString(
-    when (f) {
-        AgentUpdateFailure.CliNotFound -> R.string.agent_update_failed_cli_not_found
-        AgentUpdateFailure.TimedOut -> R.string.agent_update_failed_timed_out
-        AgentUpdateFailure.RestartFailed -> R.string.agent_update_failed_restart
-        AgentUpdateFailure.RestartTimedOut -> R.string.agent_update_failed_restart_timed_out
-        AgentUpdateFailure.CommandFailed, AgentUpdateFailure.Error, null -> R.string.agent_update_failed
-    },
-)
 
 // MARK: durations
 

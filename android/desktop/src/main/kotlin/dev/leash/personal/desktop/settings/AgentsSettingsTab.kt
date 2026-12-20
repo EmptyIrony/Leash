@@ -18,7 +18,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AgentInfo
 import dev.leash.personal.core.protocol.AgentUpdate
-import dev.leash.personal.core.protocol.AgentUpdateFailure
 import dev.leash.personal.core.protocol.AgentUpdateStage
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.Res
@@ -36,16 +35,12 @@ import dev.leash.personal.desktop.res.set_restarting_after
 import dev.leash.personal.desktop.res.set_up_to_date
 import dev.leash.personal.desktop.res.set_up_to_date_version
 import dev.leash.personal.desktop.res.set_update
-import dev.leash.personal.desktop.res.set_update_failed
-import dev.leash.personal.desktop.res.set_update_failed_cli_not_found
-import dev.leash.personal.desktop.res.set_update_failed_restart
-import dev.leash.personal.desktop.res.set_update_failed_restart_timed_out
-import dev.leash.personal.desktop.res.set_update_failed_timed_out
 import dev.leash.personal.desktop.res.set_updated
 import dev.leash.personal.desktop.res.set_updated_to
 import dev.leash.personal.desktop.res.set_updating
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.ui.components.AgentIcon
+import dev.leash.personal.ui.components.agentUpdateFailureText
 import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -138,23 +133,12 @@ private fun UpdateStatus(u: AgentUpdate) {
         AgentUpdateStage.Failed -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Icon(LeashIcons.warning, null, Modifier.size(12.dp), tint = c.danger)
-                Text(failureText(u.failure), style = DeskType.of(11.5f, FontWeight.Medium), color = c.danger)
+                Text(agentUpdateFailureText(u.failure), style = DeskType.of(11.5f, FontWeight.Medium), color = c.danger)
             }
             u.detail?.takeIf { it.isNotEmpty() }?.let { Text(it, style = DeskType.of(11f), color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
-
-@Composable
-private fun failureText(f: AgentUpdateFailure?): String = stringResource(
-    when (f) {
-        AgentUpdateFailure.CliNotFound -> Res.string.set_update_failed_cli_not_found
-        AgentUpdateFailure.TimedOut -> Res.string.set_update_failed_timed_out
-        AgentUpdateFailure.RestartFailed -> Res.string.set_update_failed_restart
-        AgentUpdateFailure.RestartTimedOut -> Res.string.set_update_failed_restart_timed_out
-        AgentUpdateFailure.CommandFailed, AgentUpdateFailure.Error, null -> Res.string.set_update_failed
-    },
-)
 
 /** ready / starting / down in words; anything else as the bridge says it. */
 @Composable

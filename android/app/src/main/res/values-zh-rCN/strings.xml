@@ -69,11 +69,6 @@
     <string name="agent_update_updated_version">已更新至 %1$s</string>
     <string name="agent_update_up_to_date">已是最新版本</string>
     <string name="agent_update_up_to_date_version">已是最新版本 (%1$s)</string>
-    <string name="agent_update_failed">更新失败</string>
-    <string name="agent_update_failed_cli_not_found">更新失败：电脑上找不到 CLI</string>
-    <string name="agent_update_failed_timed_out">更新失败：耗时过长</string>
-    <string name="agent_update_failed_restart">已更新，但没能重新启动</string>
-    <string name="agent_update_failed_restart_timed_out">已更新，但重启耗时过长</string>
     <string name="forget_bridge">忘记 Bridge</string>
     <string name="forget_bridge_title">忘记这个 Bridge？</string>
     <string name="forget_bridge_text">这台手机会删除保存的地址和 token。需要重新配对才能再次连接。</string>

@@ -37,11 +37,6 @@
     <string name="set_updated">Updated</string>
     <string name="set_up_to_date_version">Already up to date (%1$s)</string>
     <string name="set_up_to_date">Already up to date</string>
-    <string name="set_update_failed">Update failed</string>
-    <string name="set_update_failed_cli_not_found">Update failed: the CLI is not on the computer</string>
-    <string name="set_update_failed_timed_out">Update failed: it took too long</string>
-    <string name="set_update_failed_restart">Updated, but it did not start again</string>
-    <string name="set_update_failed_restart_timed_out">Updated, but restarting took too long</string>
     <string name="set_orchestrator">Orchestrator</string>
     <string name="set_orch_on">Plan &amp; execute mode</string>
     <string name="set_orch_off">Single model · adjustable effort</string>

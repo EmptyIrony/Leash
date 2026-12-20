@@ -69,11 +69,6 @@
     <string name="agent_update_updated_version">Updated to %1$s</string>
     <string name="agent_update_up_to_date">Already up to date</string>
     <string name="agent_update_up_to_date_version">Already up to date (%1$s)</string>
-    <string name="agent_update_failed">Update failed</string>
-    <string name="agent_update_failed_cli_not_found">Update failed: the CLI is not on the computer</string>
-    <string name="agent_update_failed_timed_out">Update failed: it took too long</string>
-    <string name="agent_update_failed_restart">Updated, but it did not start again</string>
-    <string name="agent_update_failed_restart_timed_out">Updated, but restarting took too long</string>
     <string name="forget_bridge">Forget bridge</string>
     <string name="forget_bridge_title">Forget this bridge?</string>
     <string name="forget_bridge_text">The address and token are removed from this phone. Pair again to reconnect.</string>
