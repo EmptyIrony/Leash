@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,7 +91,6 @@ import dev.leash.personal.desktop.ui.Desk
 import dev.leash.personal.desktop.ui.DeskRadius
 import dev.leash.personal.desktop.ui.DeskTooltip
 import dev.leash.personal.desktop.ui.DeskType
-import dev.leash.personal.desktop.voice.DesktopVoiceInPlaceField
 import dev.leash.personal.ui.chat.ActionGlyph
 import dev.leash.personal.ui.chat.AttachmentMapper
 import dev.leash.personal.ui.chat.ComposerLogic
@@ -116,6 +116,7 @@ import dev.leash.personal.ui.res.run
 import dev.leash.personal.ui.res.send
 import dev.leash.personal.ui.res.send_next
 import dev.leash.personal.ui.res.stop
+import dev.leash.personal.ui.voice.VoiceInPlaceField
 import java.io.File
 import java.net.URI
 import org.jetbrains.compose.resources.stringResource
@@ -240,7 +241,10 @@ internal fun DesktopComposer(
         Column(Modifier.fillMaxWidth()) {
             Banners(cs, kind, error, modeStatus, pickedCommand, hostContext, onDismissError)
             Field(cs, placeholder, kind, enabled, send, onPaste, voiceActive) {
-                DesktopVoiceInPlaceField(voiceOwner, textStyle = it, tint = agentTint, onTapToEdit = cs::requestFocus)
+                VoiceInPlaceField(
+                    voiceSnap, voiceOwner, onStop = voice::stop, textStyle = it, tint = agentTint,
+                    statusStyle = DeskType.of(12f, FontWeight.Medium), onTapToEdit = cs::requestFocus,
+                )
             }
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = 8.dp, end = 8.dp, bottom = 7.dp),

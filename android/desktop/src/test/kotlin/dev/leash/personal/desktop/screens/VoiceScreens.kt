@@ -49,10 +49,20 @@ internal object VoiceScreens {
         polishCascadeStartIndex = "move the voice field into the composer card so it keeps its height, and".length,
     )
 
+    /** The microphone still opening, nothing typed: the spinner and "Connecting to the microphone…" in the field. */
+    val connecting = VoiceInputSnapshot(isPreparingMicrophone = true, activeOwnerId = "chat.$CHAT")
+
+    /** The microphone slow to open under typed text: no caret, the waiting line under the text. */
+    val waiting = VoiceInputSnapshot(
+        isPreparingMicrophone = true, isSlowMicrophoneHandshake = true, activeOwnerId = "chat.$CHAT",
+        activeBasePrefix = "Before the release, ",
+    )
+
+    /** demo-refactor's composer frozen on [snapshot]. */
     @Composable
-    fun Recording(shell: DesktopShell) {
+    fun Dictating(shell: DesktopShell, snapshot: VoiceInputSnapshot) {
         // each render is a new composition, and leaving the chat stops the dictation: freeze it again before the window composes
-        remember { shell.voice.showForSnapshot(recording) }
+        remember { shell.voice.showForSnapshot(snapshot) }
         // the words still appearing are drawn where their reveal ends: the chat screens' renders lose their running
         // animations (DesktopTranscript's follow-the-end scroll throws during the first frames' measure)
         CompositionLocalProvider(LocalReduceMotion provides true) { DesktopRoot(shell) }

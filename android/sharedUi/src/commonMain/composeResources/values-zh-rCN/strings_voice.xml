@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Voice dictation shown in the composer (ui/voice/VoiceInPlaceField.kt; ios IOSVoiceInPlaceField, MacVoiceInPlaceField). -->
+<resources>
+    <string name="voice_status_connecting_mic">正在连接麦克风…</string>
+    <string name="voice_status_waiting_mic">正在等待麦克风连接，点击可取消…</string>
+    <string name="voice_status_polishing">正在整理标点…</string>
+    <string name="voice_status_connecting_ai">正在连接 AI Studio…</string>
+    <string name="voice_status_listening">正在聆听，请说话…</string>
+</resources>

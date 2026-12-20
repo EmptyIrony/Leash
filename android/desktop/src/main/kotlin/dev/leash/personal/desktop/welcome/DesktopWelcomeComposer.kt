@@ -79,7 +79,6 @@ import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.ui.deskShadow
 import dev.leash.personal.desktop.ui.desktopErrorText
 import dev.leash.personal.desktop.voice.DesktopVoiceButton
-import dev.leash.personal.desktop.voice.DesktopVoiceInPlaceField
 import dev.leash.personal.ui.chat.ComposerAttachments
 import dev.leash.personal.ui.chat.effortName
 import dev.leash.personal.ui.chat.modeIcon
@@ -97,6 +96,7 @@ import dev.leash.personal.ui.design.components.LeashMenuDivider
 import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.pressable
+import dev.leash.personal.ui.voice.VoiceInPlaceField
 import dev.leash.personal.ui.welcome.ModelCatalog
 import dev.leash.personal.ui.welcome.WorkspaceMapper
 import dev.leash.personal.ui.welcome.WorkspaceResolution
@@ -317,8 +317,10 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
                     }
                 },
             )
-            if (voiceActive) DesktopVoiceInPlaceField(
-                HOME_VOICE_OWNER, textStyle = DeskType.of(15f).copy(lineHeight = DeskType.of(15f).fontSize * 1.4f), tint = aura,
+            if (voiceActive) VoiceInPlaceField(
+                voiceSnap, HOME_VOICE_OWNER, onStop = shell.voice::stop,
+                textStyle = DeskType.of(15f).copy(lineHeight = DeskType.of(15f).fontSize * 1.4f), tint = aura,
+                statusStyle = DeskType.of(12f, FontWeight.Medium),
                 onTapToEdit = { runCatching { s.focus.requestFocus() } },
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
             )

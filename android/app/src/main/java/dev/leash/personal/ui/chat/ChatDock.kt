@@ -227,7 +227,9 @@ internal fun ChatDock(
                     }) else null,
                     voiceFieldOverlay = if (voiceActive) ({ style ->
                         VoiceInPlaceField(
+                            snap = voiceSnap,
                             ownerId = voiceOwner,
+                            onStop = { AndroidVoiceInput.shared.stop(it) },
                             textStyle = style,
                             tint = agentTint,
                             onTapToEdit = { focusRequester.requestFocus() },

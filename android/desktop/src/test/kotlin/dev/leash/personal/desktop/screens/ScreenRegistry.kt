@@ -67,7 +67,10 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("quota-sheet", prepare = { UsageScreens.quota(it) }),
     ScreenSpec("daily-receipt", prepare = { UsageScreens.receipt(it) }),
     // demo-refactor's composer while dictating (a frozen dictation, no microphone)
-    ScreenSpec("voice-recording", prepare = { ChatScreens.open(it, VoiceScreens.CHAT) }, content = { VoiceScreens.Recording(it) }),
+    ScreenSpec("voice-recording", prepare = { ChatScreens.open(it, VoiceScreens.CHAT) }, content = { VoiceScreens.Dictating(it, VoiceScreens.recording) }),
+    // the same composer while the microphone opens: empty, then slow under typed text
+    ScreenSpec("voice-connecting", prepare = { ChatScreens.open(it, VoiceScreens.CHAT) }, content = { VoiceScreens.Dictating(it, VoiceScreens.connecting) }),
+    ScreenSpec("voice-waiting", prepare = { ChatScreens.open(it, VoiceScreens.CHAT) }, content = { VoiceScreens.Dictating(it, VoiceScreens.waiting) }),
     // the floating status pill in each state, drawn without its window
     ScreenSpec("ambient-pill", content = { VoiceScreens.Pills(it) }),
     // the Quota sheet with a toast over it; last, as the toast outlives its screen

@@ -8,11 +8,6 @@
     <string name="voice_locale_auto">Auto</string>
     <string name="voice_locale_zh">中</string>
     <string name="voice_locale_en">EN</string>
-    <string name="voice_status_connecting_mic">Connecting to the microphone…</string>
-    <string name="voice_status_waiting_mic">Waiting for the microphone, click to cancel…</string>
-    <string name="voice_status_polishing">Polishing punctuation…</string>
-    <string name="voice_status_connecting_ai">Connecting to AI Studio…</string>
-    <string name="voice_status_listening">Listening, speak now…</string>
     <string name="voice_missing_key">Enter your Google AI Studio API key in Settings → General first</string>
     <string name="voice_mic_denied">Leash may not use the microphone. Allow it in Windows Settings → Privacy &amp; security → Microphone</string>
     <string name="voice_no_mic">No microphone found. Choose an input device in Windows Settings → Sound</string>

@@ -1,6 +1,5 @@
 package dev.leash.personal.ui.voice
 
-import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -13,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,36 +48,49 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.leash.personal.core.voice.AndroidVoiceInput
 import dev.leash.personal.core.voice.GeminiTranscribeClient
-import dev.leash.personal.core.voice.VoiceStrings
+import dev.leash.personal.core.voice.VoiceInputSnapshot
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.LocalReduceMotion
+import dev.leash.personal.ui.design.Spinner
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.voice_status_connecting_ai
+import dev.leash.personal.ui.res.voice_status_connecting_mic
+import dev.leash.personal.ui.res.voice_status_listening
+import dev.leash.personal.ui.res.voice_status_polishing
+import dev.leash.personal.ui.res.voice_status_waiting_mic
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * In-place streaming voice preview rendered directly inside the composer text area while recording
- * & polishing (matches `IOSVoiceInPlaceField`):
- * - Already-typed prefix and previously locked sentences sit calmly in place (word-chunked).
- * - Live spoken words emerge character-by-character from soft optical blur into translucent ink.
- * - When SMART polish refines wording or punctuation, unchanged provisional glyphs ripple smoothly
- *   into crisp 100% ink in reading order while ONLY revised/inserted glyphs softly bloom with [tint].
- * - Tapping anywhere stops capture and calls [onTapToEdit] so the composer focuses the keyboard.
+ * The dictation drawn in place of the composer's text while it records and polishes (ios IOSVoiceInPlaceField,
+ * MacVoiceInPlaceField), for [snap]'s dictation into [ownerId]'s composer:
+ * - What was typed before and sentences already locked sit still.
+ * - Spoken words appear character by character out of a soft blur, in translucent ink.
+ * - When SMART polish changes wording or punctuation nothing is retyped: unchanged glyphs settle to full ink in reading
+ *   order and only the revised ones bloom in [tint].
+ * - A tap calls [onStop] (dropping the words in flight while the polish shows or the mic opens) and [onTapToEdit] puts
+ *   the cursor back in the field.
+ *
+ * [statusStyle] draws the Mac's connection states in that style: a spinner instead of the red dot while the microphone
+ * opens, AI Studio connects or the polish runs, "Connecting to the microphone…" in place of the caret, and a status line
+ * under the text. Null keeps the iPhone's field (Android), which shows only the dot and the caret.
  */
 @Composable
 fun VoiceInPlaceField(
+    snap: VoiceInputSnapshot,
     ownerId: String,
+    onStop: (skipFinalDecode: Boolean) -> Unit,
     textStyle: TextStyle = Leash.type.body,
     tint: Color = Leash.colors.accent,
     maxHeight: Dp = 180.dp,
+    statusStyle: TextStyle? = null,
     onTapToEdit: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val snap by AndroidVoiceInput.shared.state.collectAsStateWithLifecycle()
     if (!snap.isRecording(ownerId)) return
 
     val c = Leash.colors
@@ -86,16 +99,13 @@ fun VoiceInPlaceField(
     val settled = snap.liveSettledText
     val emerging = snap.liveRevealedText
     val hasAnyText = prefix.isNotEmpty() || settled.isNotEmpty() || emerging.isNotEmpty()
+    val showsHandshake = statusStyle != null && snap.isPreparingMicrophone
 
     val tapInteraction = remember { MutableInteractionSource() }
     val tapModifier = modifier
         .fillMaxWidth()
         .clickable(interactionSource = tapInteraction, indication = null) {
-            if (snap.isShowingPolishCompletion) {
-                AndroidVoiceInput.shared.stop(skipFinalDecode = true)
-            } else {
-                AndroidVoiceInput.shared.stop(skipFinalDecode = false)
-            }
+            onStop(snap.isShowingPolishCompletion || snap.isPreparingMicrophone)
             onTapToEdit()
         }
 
@@ -106,23 +116,28 @@ fun VoiceInPlaceField(
             label = "emptyVoiceDot",
         )
         val placeholder = when {
-            snap.isFinalizing -> VoiceStrings.statusPolishing()
-            snap.isConnecting -> VoiceStrings.statusConnecting()
-            else -> VoiceStrings.statusListening()
+            showsHandshake -> microphoneConnectingLabel(snap)
+            snap.isFinalizing -> stringResource(Res.string.voice_status_polishing)
+            snap.isConnecting -> stringResource(Res.string.voice_status_connecting_ai)
+            else -> stringResource(Res.string.voice_status_listening)
         }
         Row(
             modifier = tapModifier.heightIn(min = 22.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .size(7.dp)
-                    .scale(dotScale)
-                    .shadow(4.dp, CircleShape, ambientColor = c.danger, spotColor = c.danger)
-                    .clip(CircleShape)
-                    .background(c.danger),
-            )
+            if (statusStyle != null && (snap.isPreparingMicrophone || snap.isConnecting || snap.isFinalizing)) {
+                Spinner(size = 14.dp, color = tint)
+            } else {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .scale(dotScale)
+                        .shadow(4.dp, CircleShape, ambientColor = c.danger, spotColor = c.danger)
+                        .clip(CircleShape)
+                        .background(c.danger),
+                )
+            }
             Text(
                 text = placeholder,
                 style = textStyle,
@@ -163,83 +178,104 @@ fun VoiceInPlaceField(
         }
     }
 
-    Box(
-        modifier = tapModifier
-            .heightIn(min = 22.dp, max = maxHeight)
-            .verticalScroll(scrollState),
-    ) {
-        VoiceWrapLayout(
-            lineSpacing = 3.dp,
-            modifier = Modifier.fillMaxWidth(),
+    Column(tapModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 22.dp, max = maxHeight)
+                .verticalScroll(scrollState),
         ) {
-            for (chunk in prefixChunks) {
-                key("p-${chunk.id}") {
-                    if (chunk.isLineBreak) Box(Modifier.size(0.dp).voiceLineBreak())
-                    else Text(text = chunk.text, style = textStyle, color = c.textPrimary)
-                }
-            }
-            for (chunk in lockedChunks) {
-                key("l-${chunk.id}") {
-                    if (chunk.isLineBreak) Box(Modifier.size(0.dp).voiceLineBreak())
-                    else Text(text = chunk.text, style = textStyle, color = c.textPrimary)
-                }
-            }
-
-            for (idx in firstAnimatedIdx until settled.length) {
-                val ch = settled[idx]
-                key("s-$idx") {
-                    if (ch == '\n') {
-                        Box(Modifier.size(0.dp).voiceLineBreak())
-                    } else {
-                        val isRevised = idx in changedIndices
-                        val isNewlySettled = idx >= cascadeStart
-                        val relativeStep = max(0, idx - cascadeStart)
-                        val role = when {
-                            isRevised -> SettledRole.Revised
-                            isNewlySettled -> SettledRole.NewlySettled
-                            else -> SettledRole.Locked
-                        }
-                        SettledGlyph(
-                            text = ch.toString(),
-                            textStyle = textStyle,
-                            tint = tint,
-                            role = role,
-                            sweepTick = sweepTick,
-                            staggerStep = if (isRevised) min(idx, relativeStep) else relativeStep,
-                        )
+            VoiceWrapLayout(
+                lineSpacing = 3.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                for (chunk in prefixChunks) {
+                    key("p-${chunk.id}") {
+                        if (chunk.isLineBreak) Box(Modifier.size(0.dp).voiceLineBreak())
+                        else Text(text = chunk.text, style = textStyle, color = c.textPrimary)
                     }
                 }
-            }
+                for (chunk in lockedChunks) {
+                    key("l-${chunk.id}") {
+                        if (chunk.isLineBreak) Box(Modifier.size(0.dp).voiceLineBreak())
+                        else Text(text = chunk.text, style = textStyle, color = c.textPrimary)
+                    }
+                }
 
-            if (needsJoinSpace) Text(text = " ", style = textStyle, color = c.textPrimary)
+                for (idx in firstAnimatedIdx until settled.length) {
+                    val ch = settled[idx]
+                    key("s-$idx") {
+                        if (ch == '\n') {
+                            Box(Modifier.size(0.dp).voiceLineBreak())
+                        } else {
+                            val isRevised = idx in changedIndices
+                            val isNewlySettled = idx >= cascadeStart
+                            val relativeStep = max(0, idx - cascadeStart)
+                            val role = when {
+                                isRevised -> SettledRole.Revised
+                                isNewlySettled -> SettledRole.NewlySettled
+                                else -> SettledRole.Locked
+                            }
+                            SettledGlyph(
+                                text = ch.toString(),
+                                textStyle = textStyle,
+                                tint = tint,
+                                role = role,
+                                sweepTick = sweepTick,
+                                staggerStep = if (isRevised) min(idx, relativeStep) else relativeStep,
+                            )
+                        }
+                    }
+                }
 
-            for (idx in emerging.indices) {
-                val ch = emerging[idx]
-                key("e-$idx-$ch") {
-                    if (ch == '\n') Box(Modifier.size(0.dp).voiceLineBreak())
-                    else BlurRevealChar(ch.toString(), textStyle, tint, 0.68f, snap.isFinalizing, idx)
+                if (needsJoinSpace) Text(text = " ", style = textStyle, color = c.textPrimary)
+
+                for (idx in emerging.indices) {
+                    val ch = emerging[idx]
+                    key("e-$idx-$ch") {
+                        if (ch == '\n') Box(Modifier.size(0.dp).voiceLineBreak())
+                        else BlurRevealChar(ch.toString(), textStyle, tint, 0.68f, snap.isFinalizing, idx)
+                    }
+                }
+
+                if (!snap.isShowingPolishCompletion && !showsHandshake) {
+                    val caretAlpha by animateFloatAsState(
+                        targetValue = if (reduced) 0.85f else 0.55f + snap.audioLevel * 0.45f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 700f),
+                        label = "voiceCaretAlpha",
+                    )
+                    Box(
+                        Modifier
+                            .padding(start = 2.dp, top = 2.dp)
+                            .width(2.dp)
+                            .height(18.dp)
+                            .alpha(caretAlpha)
+                            .clip(LeashShapes.capsule)
+                            .background(if (snap.isFinalizing) tint else c.danger),
+                    )
                 }
             }
-
-            if (!snap.isShowingPolishCompletion) {
-                val caretAlpha by animateFloatAsState(
-                    targetValue = if (reduced) 0.85f else 0.55f + snap.audioLevel * 0.45f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 700f),
-                    label = "voiceCaretAlpha",
-                )
-                Box(
-                    Modifier
-                        .padding(start = 2.dp, top = 2.dp)
-                        .width(2.dp)
-                        .height(18.dp)
-                        .alpha(caretAlpha)
-                        .clip(LeashShapes.capsule)
-                        .background(if (snap.isFinalizing) tint else c.danger),
-                )
+        }
+        if (statusStyle != null) {
+            val statusLine = when {
+                snap.isPreparingMicrophone -> microphoneConnectingLabel(snap)
+                snap.isConnecting && settled.isEmpty() && emerging.isEmpty() -> stringResource(Res.string.voice_status_connecting_ai)
+                else -> null
+            }
+            if (statusLine != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Spinner(size = 11.dp, color = tint)
+                    Text(statusLine, style = statusStyle, color = c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
 }
+
+/** "Connecting to the microphone…", saying a tap cancels once the handshake is slow (2.5 s). */
+@Composable
+private fun microphoneConnectingLabel(snap: VoiceInputSnapshot): String =
+    if (snap.isSlowMicrophoneHandshake) stringResource(Res.string.voice_status_waiting_mic) else stringResource(Res.string.voice_status_connecting_mic)
 
 private enum class SettledRole { Locked, NewlySettled, Revised }
 
@@ -290,7 +326,7 @@ private fun SettledGlyph(
     val blurDp = (startBlurDp * (1f - p)).dp
     val color = if (role == SettledRole.Revised && p < 0.99f) lerp(tint, c.textPrimary, p) else c.textPrimary
 
-    val blurMod = if (Build.VERSION.SDK_INT >= 31 && !reduced && blurDp > 0.05.dp) {
+    val blurMod = if (!reduced && blurDp > 0.05.dp) {
         Modifier.blur(blurDp)
     } else {
         Modifier
@@ -360,7 +396,7 @@ private fun BlurRevealChar(
     val blurDp = (4.5f * (1f - r)).dp
     val color = if (r < 0.99f) lerp(tint, c.textPrimary, r) else c.textPrimary
 
-    val blurMod = if (Build.VERSION.SDK_INT >= 31 && !reduced && blurDp > 0.05.dp) {
+    val blurMod = if (!reduced && blurDp > 0.05.dp) {
         Modifier.blur(blurDp)
     } else {
         Modifier
