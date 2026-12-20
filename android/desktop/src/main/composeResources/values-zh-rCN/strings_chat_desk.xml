@@ -26,8 +26,8 @@
     <string name="chatd_folder_upload">只有 Agent 在这台电脑上运行时才能附加文件夹：%1$s</string>
     <string name="chatd_fork">分叉对话</string>
     <string name="chatd_forked_conversation">已分叉对话</string>
-    <string name="chatd_inspector_close">关闭工作台面板 (Ctrl+Alt+I)</string>
-    <string name="chatd_inspector_open">打开工作台面板 (Ctrl+Alt+I · 竖屏自动上下分屏，横屏自动右侧分屏)</string>
+    <string name="chatd_inspector_close">关闭工作台面板 (Ctrl+Shift+B)</string>
+    <string name="chatd_inspector_open">打开工作台面板 (Ctrl+Shift+B · 竖屏自动上下分屏，横屏自动右侧分屏)</string>
     <string name="chatd_jump_to_latest">跳到最新</string>
     <string name="chatd_leave_btw">退出顺便问</string>
     <string name="chatd_leave_shell">退出 Shell 模式</string>
@@ -140,11 +140,11 @@
     <string name="insp_back_to_list">返回列表</string>
     <string name="insp_browse_files">浏览项目文件</string>
     <string name="insp_changed_files">已改动 %1$s 个文件</string>
-    <string name="insp_close">关闭分屏面板 (Ctrl+Alt+I)</string>
+    <string name="insp_close">关闭分屏面板 (Ctrl+Shift+B)</string>
     <string name="insp_commit">Commit</string>
     <string name="insp_copy_path">复制路径</string>
-    <string name="insp_dock_help_bottom">切换为右侧分屏 (Ctrl+Alt+L · 右键选自动适配)</string>
-    <string name="insp_dock_help_trailing">切换为上下分屏 (Ctrl+Alt+L · 右键选自动适配)</string>
+    <string name="insp_dock_help_bottom">切换为右侧分屏 (Ctrl+Shift+L · 右键选自动适配)</string>
+    <string name="insp_dock_help_trailing">切换为上下分屏 (Ctrl+Shift+L · 右键选自动适配)</string>
     <string name="insp_empty_folder">文件夹是空的</string>
     <string name="insp_files_modified">%1$s 个文件已修改</string>
     <string name="insp_folder_up">上一级</string>

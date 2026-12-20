@@ -74,7 +74,7 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
 
     private var _showInspector by mutableStateOf(false)
 
-    /** The Workspace Inspector / Split Deck (Ctrl+Alt+I): closed by default for the most reading space. */
+    /** The Workspace Inspector / Split Deck (Ctrl+Shift+B): closed by default for the most reading space. */
     var showInspector: Boolean
         get() = _showInspector
         set(value) {

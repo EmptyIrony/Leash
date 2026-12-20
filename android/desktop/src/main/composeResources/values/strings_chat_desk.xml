@@ -26,8 +26,8 @@
     <string name="chatd_folder_upload">Folders can only be linked when the agent runs on this PC: %1$s</string>
     <string name="chatd_fork">Fork Conversation</string>
     <string name="chatd_forked_conversation">Forked conversation</string>
-    <string name="chatd_inspector_close">Close the workspace panel (Ctrl+Alt+I)</string>
-    <string name="chatd_inspector_open">Open the workspace panel (Ctrl+Alt+I · stacked in a tall window, beside the chat in a wide one)</string>
+    <string name="chatd_inspector_close">Close the workspace panel (Ctrl+Shift+B)</string>
+    <string name="chatd_inspector_open">Open the workspace panel (Ctrl+Shift+B · stacked in a tall window, beside the chat in a wide one)</string>
     <string name="chatd_jump_to_latest">Jump to latest</string>
     <string name="chatd_leave_btw">Leave side question</string>
     <string name="chatd_leave_shell">Exit shell mode</string>
@@ -140,11 +140,11 @@
     <string name="insp_back_to_list">Back to the list</string>
     <string name="insp_browse_files">Browse Project Files</string>
     <string name="insp_changed_files">%1$s files changed</string>
-    <string name="insp_close">Close the panel (Ctrl+Alt+I)</string>
+    <string name="insp_close">Close the panel (Ctrl+Shift+B)</string>
     <string name="insp_commit">Commit</string>
     <string name="insp_copy_path">Copy Path</string>
-    <string name="insp_dock_help_bottom">Dock on the right (Ctrl+Alt+L · right-click for Auto)</string>
-    <string name="insp_dock_help_trailing">Dock at the bottom (Ctrl+Alt+L · right-click for Auto)</string>
+    <string name="insp_dock_help_bottom">Dock on the right (Ctrl+Shift+L · right-click for Auto)</string>
+    <string name="insp_dock_help_trailing">Dock at the bottom (Ctrl+Shift+L · right-click for Auto)</string>
     <string name="insp_empty_folder">This folder is empty</string>
     <string name="insp_files_modified">%1$s files modified</string>
     <string name="insp_folder_up">Up one folder</string>
