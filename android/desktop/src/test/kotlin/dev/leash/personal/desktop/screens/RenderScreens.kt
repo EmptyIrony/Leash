@@ -14,12 +14,15 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.swing.Swing
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.EncodedImageFormat
 
@@ -74,14 +77,26 @@ private suspend fun demoShell(scope: CoroutineScope, spec: ScreenSpec): DesktopS
     return shell
 }
 
+/**
+ * Effects run on the Swing thread between frames, as in the app's window. ImageComposeScene's default
+ * (Dispatchers.Unconfined) runs a snapshotFlow collector inside the frame that changed it, so a scroll from one lands in
+ * the middle of measuring ("performMeasureAndLayout called during measure layout") and the scene stops animating.
+ */
 @OptIn(ExperimentalComposeUiApi::class)
-private fun renderPng(dark: Boolean, content: @Composable () -> Unit): ByteArray {
-    val scene = ImageComposeScene(width = WIDTH, height = HEIGHT, density = Density(1f), content = { DesktopTheme(dark) { content() } })
+private fun renderPng(dark: Boolean, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
+    val scene = ImageComposeScene(
+        width = WIDTH, height = HEIGHT, density = Density(1f), coroutineContext = Dispatchers.Swing,
+        content = { DesktopTheme(dark) { content() } },
+    )
     try {
         var t = 0L
-        repeat(FRAMES) { scene.render(t); t += FRAME_NANOS }
+        repeat(FRAMES) {
+            scene.render(t)
+            t += FRAME_NANOS
+            yield()   // the effects that frame dispatched
+        }
         val png = scene.render(t).encodeToData(EncodedImageFormat.PNG) ?: error("PNG encoding failed")
-        return png.bytes
+        png.bytes
     } finally {
         scene.close()
     }
