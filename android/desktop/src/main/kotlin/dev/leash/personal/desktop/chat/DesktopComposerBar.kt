@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,6 +47,7 @@ import dev.leash.personal.desktop.res.chatd_so_custom
 import dev.leash.personal.desktop.res.chatd_so_title
 import dev.leash.personal.desktop.ui.DeskTooltip
 import dev.leash.personal.desktop.ui.DeskType
+import dev.leash.personal.desktop.ui.FirstFit
 import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.voice.DesktopVoiceButton
 import dev.leash.personal.ui.chat.DraftKind
@@ -87,7 +90,7 @@ import dev.leash.personal.ui.res.Res as SharedRes
 /**
  * The composer's control bar (ios ChatView+MacBar): "+" (photos, files, a side question, a second opinion) or the button that
  * leaves shell / side-question mode, the shell and slash toggles, model · effort and the permission mode as menus, then the
- * quota and context gauges on the trailing side. Send sits after it in [DesktopComposer].
+ * quota and context gauges and the mic on the trailing side. Send sits after it in [DesktopComposer].
  */
 @Composable
 internal fun RowScope.DesktopComposerBar(
@@ -105,34 +108,41 @@ internal fun RowScope.DesktopComposerBar(
 ) {
     val c = Leash.colors
     val text = cs.draft.text
-    // the leading controls take what the trailing ones leave and clip in a narrow pane, so Send never gets squeezed
-    Row(
-        Modifier.weight(1f).clipToBounds(),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        when (kind) {
-            DraftKind.SideQuestion -> BarIcon(LeashIcons.sideQuestion, c.accent, stringResource(Res.string.chatd_leave_btw)) {
-                cs.setText(text.drop(4).trim()); cs.requestFocus()
+    // Send and the mic keep their size; the rest folds in a narrow pane rather than cut a word: first the quota and context
+    // gauges go (the Mac hides them in a pane under 520 pt), then the effort, the mode's name and the model's name
+    FirstFit(BarFit.entries.size, Modifier.weight(1f).clipToBounds()) { variant, fill ->
+        val fit = BarFit.entries[variant]
+        Row(
+            if (fill) Modifier.fillMaxWidth() else Modifier,
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            when (kind) {
+                DraftKind.SideQuestion -> BarIcon(LeashIcons.sideQuestion, c.accent, stringResource(Res.string.chatd_leave_btw)) {
+                    cs.setText(text.drop(4).trim()); cs.requestFocus()
+                }
+                DraftKind.Shell -> BarIcon(LeashIcons.terminal, c.shell, stringResource(Res.string.chatd_leave_shell)) {
+                    cs.setText(text.drop(1)); cs.requestFocus()
+                }
+                DraftKind.Message -> AddMenu(state, store, cs, enabled, onPickPhotos, onPickFiles, onSecondOpinion, onCustomSecondOpinion)
             }
-            DraftKind.Shell -> BarIcon(LeashIcons.terminal, c.shell, stringResource(Res.string.chatd_leave_shell)) {
-                cs.setText(text.drop(1)); cs.requestFocus()
+            // the explicit shell and slash toggles, so nobody has to guess the "!" and "/" syntax
+            val shellOn = kind == DraftKind.Shell
+            BarToggle(LeashIcons.terminal, shellOn, c.shell, stringResource(Res.string.chatd_shell_toggle), enabled) {
+                cs.setText(if (shellOn) text.drop(1) else "!" + text); cs.requestFocus()
             }
-            DraftKind.Message -> AddMenu(state, store, cs, enabled, onPickPhotos, onPickFiles, onSecondOpinion, onCustomSecondOpinion)
+            val slashOn = text.startsWith("/")
+            BarToggle(LeashIcons.command, slashOn, c.accent, stringResource(Res.string.chatd_slash_toggle), enabled) {
+                if (!slashOn) cs.setText("/" + text); cs.requestFocus()
+            }
+            ModelEffortMenu(model, state, store, modelLabel = fit < BarFit.IconsOnly, effortLabel = fit < BarFit.NoEffort)
+            ModeMenu(model, state, store, label = fit < BarFit.NoModeLabel)
+            if (fit == BarFit.Full) {
+                Spacer(if (fill) Modifier.weight(1f) else Modifier)
+                QuotaButton(state, store, onOpenQuota)
+                ContextIndicator(store)
+            }
         }
-        // the explicit shell and slash toggles, so nobody has to guess the "!" and "/" syntax
-        val shellOn = kind == DraftKind.Shell
-        BarToggle(LeashIcons.terminal, shellOn, c.shell, stringResource(Res.string.chatd_shell_toggle), enabled) {
-            cs.setText(if (shellOn) text.drop(1) else "!" + text); cs.requestFocus()
-        }
-        val slashOn = text.startsWith("/")
-        BarToggle(LeashIcons.command, slashOn, c.accent, stringResource(Res.string.chatd_slash_toggle), enabled) {
-            if (!slashOn) cs.setText("/" + text); cs.requestFocus()
-        }
-        ModelEffortMenu(model, state, store)
-        ModeMenu(model, state, store)
     }
-    QuotaButton(state, store, onOpenQuota)
-    ContextIndicator(store)
     if (kind == DraftKind.Message) DesktopVoiceButton("chat." + store.sessionId, { cs.draft.text }, cs::setText, enabled, onFocus = cs::requestFocus)
 }
 
@@ -171,30 +181,41 @@ private fun AddMenu(
     }
 }
 
-/** Model · effort as one flat control; its menu lists the models, then the effort levels (ios ModelEffortPopover). */
+/**
+ * Model · effort as one flat control; its menu lists the models, then the effort levels (ios ModelEffortPopover). Narrow, it
+ * drops the effort ([effortLabel]), then the model's name too ([modelLabel]: the provider mark alone), naming both in a tooltip.
+ */
 @Composable
-private fun ModelEffortMenu(model: AppModel, state: AppState, store: ChatStore) {
+private fun ModelEffortMenu(model: AppModel, state: AppState, store: ChatStore, modelLabel: Boolean, effortLabel: Boolean) {
     val m = store.modelOption
     val e = store.effortOption
     if (m == null && e == null) return
     val c = Leash.colors
     var open by remember { mutableStateOf(false) }
+    val modelName = m?.let { shortModel(it.currentName) }
+    val effort = e?.let { effortName(it.current.string ?: "", it.currentName) }
+    val shownModel = modelName?.takeIf { modelLabel }
+    // without a model choice the effort is the control's only name, so it stays as long as a name does
+    val shownEffort = effort?.takeIf { modelLabel && (effortLabel || m == null) }
+    val folded = shownModel != modelName || shownEffort != effort
     Box {
-        Row(
-            Modifier.height(28.dp).deskHover(7.dp).pressable { open = true }.padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            if (m != null) {
-                ProviderIcon(if (store.agent == "claude") Provider.Anthropic else Provider.of(m.current.string), 14.dp)
-                Text(shortModel(m.currentName), style = DeskType.composerControl, color = c.textPrimary, maxLines = 1)
-            } else {
-                Icon(LeashIcons.effort, null, Modifier.size(13.dp), tint = c.textPrimary)
+        FoldTooltip(if (folded) listOfNotNull(modelName, effort).joinToString(" · ") else null) {
+            Row(
+                Modifier.height(28.dp).deskHover(7.dp).pressable { open = true }.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (m != null) {
+                    ProviderIcon(if (store.agent == "claude") Provider.Anthropic else Provider.of(m.current.string), 14.dp)
+                    shownModel?.let { Text(it, style = DeskType.composerControl, color = c.textPrimary, maxLines = 1) }
+                } else {
+                    Icon(LeashIcons.effort, null, Modifier.size(13.dp), tint = c.textPrimary)
+                }
+                if (shownEffort != null) {
+                    if (shownModel != null) Text("·", style = DeskType.composerControl, color = c.textTertiary)
+                    Text(shownEffort, style = DeskType.composerControl, color = if (m == null) c.textPrimary else c.textSecondary, maxLines = 1)
+                }
+                Icon(LeashIcons.chevronDown, null, Modifier.size(12.dp), tint = c.textTertiary)
             }
-            if (e != null) {
-                if (m != null) Text("·", style = DeskType.composerControl, color = c.textTertiary)
-                Text(effortName(e.current.string ?: "", e.currentName), style = DeskType.composerControl, color = if (m == null) c.textPrimary else c.textSecondary, maxLines = 1)
-            }
-            Icon(LeashIcons.chevronDown, null, Modifier.size(12.dp), tint = c.textTertiary)
         }
         LeashMenu(open, { open = false }) {
             if (m != null) {
@@ -223,9 +244,12 @@ private fun ModelEffortMenu(model: AppModel, state: AppState, store: ChatStore) 
     }
 }
 
-/** The permission mode: neutral normally, tinted in Plan, in the Turbo colour with a hairline when it approves all. */
+/**
+ * The permission mode: neutral normally, tinted in Plan, in the Turbo colour with a hairline when it approves all. Without
+ * [label] (a narrow pane) only its glyph shows, the name in a tooltip.
+ */
 @Composable
-private fun ModeMenu(model: AppModel, state: AppState, store: ChatStore) {
+private fun ModeMenu(model: AppModel, state: AppState, store: ChatStore, label: Boolean) {
     val choices: List<ConfigChoice> = store.modeOption?.choices ?: store.modes.map { ConfigChoice(it.id, it.name, null, null) }
     if (choices.isEmpty()) return
     val c = Leash.colors
@@ -238,16 +262,19 @@ private fun ModeMenu(model: AppModel, state: AppState, store: ChatStore) {
     var open by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     val shape = ContinuousShape(7.dp)
+    val name = modeName(current, agent, choices.firstOrNull { it.value == current }?.name ?: stringResource(SharedRes.string.mode))
     Box {
-        Row(
-            Modifier.height(28.dp).background(fill, shape)
-                .then(if (approveAll) Modifier.border(0.75.dp, c.turbo.copy(alpha = 0.35f), shape) else Modifier)
-                .deskHover(7.dp).pressable { open = true }.padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(modeIcon(current), null, Modifier.size(13.dp), tint = ink)
-            Text(modeName(current, agent, choices.firstOrNull { it.value == current }?.name ?: stringResource(SharedRes.string.mode)), style = DeskType.composerControl, color = ink, maxLines = 1)
-            Icon(LeashIcons.chevronDown, null, Modifier.size(12.dp), tint = ink.copy(alpha = 0.6f))
+        FoldTooltip(if (label) null else name) {
+            Row(
+                Modifier.height(28.dp).background(fill, shape)
+                    .then(if (approveAll) Modifier.border(0.75.dp, c.turbo.copy(alpha = 0.35f), shape) else Modifier)
+                    .deskHover(7.dp).pressable { open = true }.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(modeIcon(current), null, Modifier.size(13.dp), tint = ink)
+                if (label) Text(name, style = DeskType.composerControl, color = ink, maxLines = 1)
+                Icon(LeashIcons.chevronDown, null, Modifier.size(12.dp), tint = ink.copy(alpha = 0.6f))
+            }
         }
         val choose = { v: String -> open = false; if (model.needsApproveAllConfirmation(v)) confirm = v else model.choose(v, store) }
         LeashMenu(open, { open = false }) {
@@ -305,6 +332,15 @@ private fun ContextIndicator(store: ChatStore) {
             Text("" + Math.round(f * 100) + "%", style = DeskType.stats, color = if (f > 0.8) c.attention else c.textSecondary)
         }
     }
+}
+
+/** How much of the bar a pane has room for, widest first. */
+private enum class BarFit { Full, NoGauges, NoEffort, NoModeLabel, IconsOnly }
+
+/** A chip whose name a narrow pane hid says it on hover. */
+@Composable
+private fun FoldTooltip(text: String?, content: @Composable () -> Unit) {
+    if (text == null) content() else DeskTooltip(text, content = content)
 }
 
 @Composable

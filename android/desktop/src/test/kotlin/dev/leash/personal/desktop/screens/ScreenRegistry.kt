@@ -2,6 +2,10 @@ package dev.leash.personal.desktop.screens
 
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import dev.leash.personal.desktop.app.DesktopRoot
@@ -49,6 +53,9 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("inspector-changes", prepare = { ChatScreens.changes(it) }),
     // two conversations in Split View
     ScreenSpec("inspector-split", prepare = { ChatScreens.split(it) }),
+    // the narrowest window with the widest sidebar: the composer bar folds its chips, Split View's panes fold further
+    ScreenSpec("chat-narrow", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MAX; ChatScreens.open(it, "demo-refactor") }, content = { MinimumWindow(it) }),
+    ScreenSpec("inspector-split-narrow", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MAX; ChatScreens.split(it) }, content = { MinimumWindow(it) }),
     // the Settings window's content at its window size, one screen per tab
     ScreenSpec("settings", prepare = { UsageScreens.settings(it) }, content = { SettingsScreen(it, SettingsTab.General) }),
     ScreenSpec("settings-agents", prepare = { UsageScreens.settings(it) }, content = { SettingsScreen(it, SettingsTab.Agents) }),
@@ -79,3 +86,9 @@ val screens: List<ScreenSpec> = listOf(
         DesktopToasts.show("Synced with bridge", LeashIcons.refresh)
     }),
 )
+
+/** The main window at its minimum width (Main: 760 dp); the rest of the canvas stays empty. */
+@Composable
+fun MinimumWindow(shell: DesktopShell) {
+    Box(Modifier.width(760.dp).fillMaxHeight()) { DesktopRoot(shell) }
+}
