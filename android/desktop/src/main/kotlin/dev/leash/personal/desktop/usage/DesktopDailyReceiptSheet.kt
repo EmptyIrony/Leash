@@ -29,6 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.layout.onSizeChanged
@@ -187,88 +190,98 @@ private fun ReceiptBody(onDismiss: () -> Unit) {
             .onFailure { DesktopToasts.show(it.message ?: saveFailed, LeashIcons.warning, ToastTint.Danger) }
     }
 
+    val keys = Modifier.sheetKeys { e ->
+        when {
+            e.isCtrlPressed && e.key == Key.C -> { copyCard(); true }
+            e.isCtrlPressed && e.key == Key.S -> { savePng(); true }
+            !e.isCtrlPressed && (e.key == Key.Enter || e.key == Key.NumPadEnter) -> { onDismiss(); true }
+            else -> false
+        }
+    }
     val subtitle = when {
         loading && active == null -> stringResource(Res.string.receipt_syncing)
         state.usageError != null && active == null -> problemText(state.usageError!!)
         else -> stringResource(Res.string.receipt_hint)
     }
-    SheetHeader(stringResource(Res.string.receipt_title), onDismiss, subtitle = subtitle) {
-        Box(Modifier.width(148.dp)) {
-            val periods = listOf(UsagePeriod.Today, UsagePeriod.Days7)
-            TeamTabsPicker(
-                listOf(stringResource(Res.string.receipt_today), stringResource(Res.string.receipt_7d)),
-                periods.indexOf(period),
-            ) { period = periods[it] }
+    Column(keys) {
+        SheetHeader(stringResource(Res.string.receipt_title), onDismiss, subtitle = subtitle) {
+            Box(Modifier.width(148.dp)) {
+                val periods = listOf(UsagePeriod.Today, UsagePeriod.Days7)
+                TeamTabsPicker(
+                    listOf(stringResource(Res.string.receipt_today), stringResource(Res.string.receipt_7d)),
+                    periods.indexOf(period),
+                ) { period = periods[it] }
+            }
         }
-    }
-    Box(Modifier.fillMaxWidth().background(c.hairline).padding(top = 1.dp))
-    Box(Modifier.fillMaxWidth().background(c.bgSunken.copy(alpha = 0.55f)).padding(horizontal = 40.dp, vertical = 20.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
-        val shape = ContinuousShape(24.dp)
-        Box(
-            Modifier.width(CARD_WIDTH)
-                .onSizeChanged { cardPx = it }
-                .onPointerEvent(PointerEventType.Move) { e ->
-                    val p = e.changes.firstOrNull()?.position ?: return@onPointerEvent
-                    if (cardPx.width > 0 && cardPx.height > 0) {
-                        px = (p.x / cardPx.width).coerceIn(0f, 1f)
-                        py = (p.y / cardPx.height).coerceIn(0f, 1f)
+        Box(Modifier.fillMaxWidth().background(c.hairline).padding(top = 1.dp))
+        Box(Modifier.fillMaxWidth().background(c.bgSunken.copy(alpha = 0.55f)).padding(horizontal = 40.dp, vertical = 20.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            val shape = ContinuousShape(24.dp)
+            Box(
+                Modifier.width(CARD_WIDTH)
+                    .onSizeChanged { cardPx = it }
+                    .onPointerEvent(PointerEventType.Move) { e ->
+                        val p = e.changes.firstOrNull()?.position ?: return@onPointerEvent
+                        if (cardPx.width > 0 && cardPx.height > 0) {
+                            px = (p.x / cardPx.width).coerceIn(0f, 1f)
+                            py = (p.y / cardPx.height).coerceIn(0f, 1f)
+                        }
+                        hovering = true
                     }
-                    hovering = true
+                    .onPointerEvent(PointerEventType.Exit) {
+                        hovering = false
+                        px = 0.5f
+                        py = 0.5f
+                    }
+                    .graphicsLayer {
+                        rotationX = rotX
+                        rotationY = rotY
+                        cameraDistance = 14f * density.density
+                    }
+                    .shadow(if (hovering) 22.dp else 16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f)),
+            ) {
+                OrbitDebriefCard(active, period, pointerX = if (tilting) px else 0.22f, pointerY = if (tilting) py else 0.14f)
+            }
+        }
+        SheetFooter(leading = {
+            when {
+                loading -> Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Spinner(size = 13.dp)
+                    Text(stringResource(Res.string.receipt_refreshing), style = DeskType.of(12f), color = c.textSecondary)
                 }
-                .onPointerEvent(PointerEventType.Exit) {
-                    hovering = false
-                    px = 0.5f
-                    py = 0.5f
+                active != null -> {
+                    val now = rememberTicker(30_000L)
+                    Text(stringResource(Res.string.usage_updated, agoText(active.generatedAtMs, now)), style = DeskType.of(12f), color = c.textSecondary)
                 }
-                .graphicsLayer {
-                    rotationX = rotX
-                    rotationY = rotY
-                    cameraDistance = 14f * density.density
-                }
-                .shadow(if (hovering) 22.dp else 16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f)),
-        ) {
-            OrbitDebriefCard(active, period, pointerX = if (tilting) px else 0.22f, pointerY = if (tilting) py else 0.14f)
+                else -> Text(stringResource(Res.string.receipt_export), style = DeskType.of(12f), color = c.textSecondary)
+            }
+        }) {
+            LeashButton(
+                stringResource(if (copied) Res.string.receipt_copied else Res.string.receipt_copy), ::copyCard,
+                style = ButtonStyle.Tinted, size = ButtonSize.Small, icon = if (copied) LeashIcons.doneFilled else LeashIcons.copy,
+            )
+            LeashButton(stringResource(Res.string.receipt_save), ::savePng, style = ButtonStyle.Tinted, size = ButtonSize.Small, icon = LeashIcons.saveFile)
+            LeashButton(stringResource(Res.string.usage_done), onDismiss, style = ButtonStyle.Prominent, size = ButtonSize.Small)
+        }
         }
     }
-    SheetFooter(leading = {
-        when {
-            loading -> Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Spinner(size = 13.dp)
-                Text(stringResource(Res.string.receipt_refreshing), style = DeskType.of(12f), color = c.textSecondary)
-            }
-            active != null -> {
-                val now = rememberTicker(30_000L)
-                Text(stringResource(Res.string.usage_updated, agoText(active.generatedAtMs, now)), style = DeskType.of(12f), color = c.textSecondary)
-            }
-            else -> Text(stringResource(Res.string.receipt_export), style = DeskType.of(12f), color = c.textSecondary)
-        }
-    }) {
-        LeashButton(
-            stringResource(if (copied) Res.string.receipt_copied else Res.string.receipt_copy), ::copyCard,
-            style = ButtonStyle.Tinted, size = ButtonSize.Small, icon = if (copied) LeashIcons.doneFilled else LeashIcons.copy,
-        )
-        LeashButton(stringResource(Res.string.receipt_save), ::savePng, style = ButtonStyle.Tinted, size = ButtonSize.Small, icon = LeashIcons.saveFile)
-        LeashButton(stringResource(Res.string.usage_done), onDismiss, style = ButtonStyle.Prominent, size = ButtonSize.Small)
-    }
-}
 
-/** The card at rest, drawn off-screen at 2x with the screen's theme and resources, as PNG bytes. */
-private fun renderCardPng(locals: CompositionLocalContext, report: UsageReport?, period: UsagePeriod, heightDp: Float): ByteArray? {
-    val scene = ImageComposeScene(
-        width = ceil(CARD_WIDTH.value * EXPORT_SCALE).toInt(),
-        height = ceil(heightDp * EXPORT_SCALE).toInt(),
-        density = Density(EXPORT_SCALE),
-    ) {
-        CompositionLocalProvider(locals) {
-            CompositionLocalProvider(LocalDensity provides Density(EXPORT_SCALE), LocalReduceMotion provides true) {
-                Column(Modifier.width(CARD_WIDTH)) { OrbitDebriefCard(report, period) }
+    /** The card at rest, drawn off-screen at 2x with the screen's theme and resources, as PNG bytes. */
+    private fun renderCardPng(locals: CompositionLocalContext, report: UsageReport?, period: UsagePeriod, heightDp: Float): ByteArray? {
+        val scene = ImageComposeScene(
+            width = ceil(CARD_WIDTH.value * EXPORT_SCALE).toInt(),
+            height = ceil(heightDp * EXPORT_SCALE).toInt(),
+            density = Density(EXPORT_SCALE),
+        ) {
+            CompositionLocalProvider(locals) {
+                CompositionLocalProvider(LocalDensity provides Density(EXPORT_SCALE), LocalReduceMotion provides true) {
+                    Column(Modifier.width(CARD_WIDTH)) { OrbitDebriefCard(report, period) }
+                }
             }
         }
-    }
-    try {
-        return scene.render().encodeToData(EncodedImageFormat.PNG)?.bytes
-    } finally {
-        scene.close()
+        try {
+            return scene.render().encodeToData(EncodedImageFormat.PNG)?.bytes
+        } finally {
+            scene.close()
     }
 }
 

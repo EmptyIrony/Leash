@@ -1,6 +1,14 @@
 package dev.leash.personal.desktop.usage
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -111,6 +119,17 @@ fun RefreshGlyph(busy: Boolean, enabled: Boolean, help: String, onClick: () -> U
             if (busy) Spinner(size = 12.dp) else Icon(LeashIcons.refresh, help, Modifier.size(14.dp), tint = Leash.colors.textSecondary)
         }
     }
+}
+
+/**
+ * A sheet body's own shortcuts (ios keyboardShortcut on its buttons): takes focus once shown, so its keys reach [onKey] while the
+ * sheet's Escape (an ancestor's preview handler) still closes it.
+ */
+@Composable
+fun Modifier.sheetKeys(onKey: (KeyEvent) -> Boolean): Modifier {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    return focusRequester(focus).onKeyEvent { e -> e.type == KeyEventType.KeyDown && onKey(e) }.focusable()
 }
 
 /** The continuous shape of a usage card. */

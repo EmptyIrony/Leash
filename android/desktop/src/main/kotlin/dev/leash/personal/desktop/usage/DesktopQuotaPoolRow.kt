@@ -52,8 +52,11 @@ internal fun DesktopQuotaPoolRow(pool: QuotaPool, windows: List<String>, extras:
     Column(Modifier.fillMaxWidth().padding(horizontal = QuotaTable.inset, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             Row(Modifier.width(QuotaTable.poolColumn).padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val low = pool.minFraction
-                if (low != null && low < 0.40) Box(Modifier.size(5.5.dp).clip(CircleShape).background(if (low < 0.15) c.danger else c.attention))
+                when (QuotaFormat.level(pool.minFraction)) {
+                    QuotaFormat.Level.Danger -> Box(Modifier.size(5.5.dp).clip(CircleShape).background(c.danger))
+                    QuotaFormat.Level.Attention -> Box(Modifier.size(5.5.dp).clip(CircleShape).background(c.attention))
+                    else -> Unit
+                }
                 Text(pool.label, style = DeskType.of(13f, FontWeight.Medium), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(QuotaTable.poolGap))
@@ -88,17 +91,17 @@ private fun QuotaMetricCell(bucket: QuotaBucket) {
     val c = Leash.colors
     val f = bucket.fraction
     val now = rememberTicker(30_000L)
-    val ink = when {
-        f == null -> c.textTertiary
-        f < 0.15 -> c.danger
-        f < 0.40 -> c.attention
-        else -> c.textPrimary
+    val level = QuotaFormat.level(f)
+    val ink = when (level) {
+        QuotaFormat.Level.Unknown -> c.textTertiary
+        QuotaFormat.Level.Danger -> c.danger
+        QuotaFormat.Level.Attention -> c.attention
+        QuotaFormat.Level.Normal -> c.textPrimary
     }
-    val fill = when {
-        f == null -> c.accent.copy(alpha = 0.85f)
-        f < 0.15 -> c.danger
-        f < 0.40 -> c.attention
-        else -> c.accent.copy(alpha = 0.85f)
+    val fill = when (level) {
+        QuotaFormat.Level.Danger -> c.danger
+        QuotaFormat.Level.Attention -> c.attention
+        QuotaFormat.Level.Unknown, QuotaFormat.Level.Normal -> c.accent.copy(alpha = 0.85f)
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

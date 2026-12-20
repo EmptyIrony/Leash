@@ -154,7 +154,12 @@ private fun VoiceSection() {
     val hasKey = state.voiceApiKey.isNotBlank()
     val mode = GeminiTranscriptionMode.fromStored(state.voiceMode)
     val locale = VoiceLocaleChoice.fromStored(state.voiceLocale)
-    val vocabText = VoiceVocabulary.resolveRaw(state.voiceCustomVocabulary)
+    // the editor's own text, so typing (and IME composition) is not round-tripped through the model; Add, Reset and Clear re-seed it
+    var vocabDraft by remember { mutableStateOf(VoiceVocabulary.resolveRaw(state.voiceCustomVocabulary)) }
+    fun setVocabulary(raw: String) {
+        model.setVoiceCustomVocabulary(raw)
+        vocabDraft = VoiceVocabulary.resolveRaw(raw)
+    }
     val terms = remember(state.voiceCustomVocabulary) { VoiceVocabulary.effective(state.voiceCustomVocabulary) }
 
     fun setKey(raw: String) {
@@ -164,7 +169,7 @@ private fun VoiceSection() {
     }
     fun addTerms() {
         if (newTerm.isBlank()) return
-        model.setVoiceCustomVocabulary(VoiceVocabulary.appendTerms(state.voiceCustomVocabulary, newTerm).ifEmpty { VoiceVocabulary.EXPLICITLY_CLEARED })
+        setVocabulary(VoiceVocabulary.appendTerms(state.voiceCustomVocabulary, newTerm).ifEmpty { VoiceVocabulary.EXPLICITLY_CLEARED })
         newTerm = ""
     }
     fun test() {
@@ -235,16 +240,19 @@ private fun VoiceSection() {
                 Text(VoiceStrings.customVocabulary(), style = DeskType.of(13f), color = c.textPrimary)
                 Text(VoiceStrings.vocabCount(terms.size), style = DeskType.of(11.5f).tabular(), color = c.textTertiary)
                 Spacer(Modifier.weight(1f))
-                AccentLinkButton(VoiceStrings.resetDefaultVocab(), null) { model.setVoiceCustomVocabulary(VoiceVocabulary.defaultText) }
-                AccentLinkButton(VoiceStrings.clearVocab(), null, enabled = terms.isNotEmpty()) { model.setVoiceCustomVocabulary(VoiceVocabulary.EXPLICITLY_CLEARED) }
+                AccentLinkButton(VoiceStrings.resetDefaultVocab(), null) { setVocabulary(VoiceVocabulary.defaultText) }
+                AccentLinkButton(VoiceStrings.clearVocab(), null, enabled = terms.isNotEmpty()) { setVocabulary(VoiceVocabulary.EXPLICITLY_CLEARED) }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FormField(newTerm, { newTerm = it }, VoiceStrings.quickAddPlaceholder(), Modifier.weight(1f).onEnter(::addTerms))
                 LeashButton(VoiceStrings.add(), ::addTerms, style = ButtonStyle.Tinted, size = ButtonSize.Small, enabled = newTerm.isNotBlank())
             }
             FormField(
-                vocabText,
-                { model.setVoiceCustomVocabulary(if (it.isBlank()) VoiceVocabulary.EXPLICITLY_CLEARED else it) },
+                vocabDraft,
+                {
+                    vocabDraft = it
+                    model.setVoiceCustomVocabulary(if (it.isBlank()) VoiceVocabulary.EXPLICITLY_CLEARED else it)
+                },
                 VoiceStrings.vocabEditorPlaceholder(),
                 Modifier.fillMaxWidth(),
                 mono = true,

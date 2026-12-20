@@ -28,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,7 +87,9 @@ internal object QuotaTable {
  */
 @Composable
 fun DesktopQuotaSheet(visible: Boolean, onDismiss: () -> Unit) {
-    DesktopSheet(visible, onDismiss, maxWidth = 640.dp) { QuotaSheetBody(onDismiss) }
+    DesktopSheet(visible, onDismiss, maxWidth = 640.dp) {
+        Column(Modifier.sheetKeys { e -> if (e.key == Key.Enter || e.key == Key.NumPadEnter) { onDismiss(); true } else false }) { QuotaSheetBody(onDismiss) }
+    }
 }
 
 @Composable

@@ -294,7 +294,6 @@ private fun WindowCell(f: QuotaWindowForecast, now: Long) {
 private fun CalibrationPopover(f: QuotaWindowForecast, onDismiss: () -> Unit) {
     val shell = LocalDesktopShell.current
     val model = shell.model
-    val scope = rememberCoroutineScope()
     val c = Leash.colors
     Popup(
         alignment = Alignment.TopEnd,
@@ -315,7 +314,8 @@ private fun CalibrationPopover(f: QuotaWindowForecast, onDismiss: () -> Unit) {
             QuotaCapCalibrationContent(
                 f,
                 onPreview = { adj -> model.previewQuotaBudget(f.id, adj) },
-                onCommit = { adj -> scope.launch { model.commitQuotaBudget(f.id, adj) } },
+                // the shell's scope: closing the popover right after releasing the slider must not cancel the save
+                onCommit = { adj -> shell.scope.launch { model.commitQuotaBudget(f.id, adj) } },
             )
         }
     }
