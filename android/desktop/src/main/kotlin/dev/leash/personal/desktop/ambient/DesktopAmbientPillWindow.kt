@@ -47,7 +47,8 @@ fun DesktopAmbientPillWindow(shell: DesktopShell, pill: DesktopAmbientPill) {
             pill.isExpanded = false
             panelExpanded = false
             shell.showWindow()
-            if (sid != null) shell.navigation.select(sid)
+            // as a notification click does (DesktopRoot's openRequest): overlays close, the conversation opens
+            if (sid != null) shell.navigation.consumeOpenRequest(sid, null)
         }
     }
     LaunchedEffect(hovering, show) {

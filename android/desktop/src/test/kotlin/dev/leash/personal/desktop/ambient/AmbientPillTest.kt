@@ -4,6 +4,7 @@ import dev.leash.personal.desktop.app.DesktopPrefs
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,6 +39,12 @@ class AmbientPillTest {
         assertEquals(264 to 54, DesktopAmbientPill.panelSize(expanded = false, pending = true))
         assertEquals(364 to 138, DesktopAmbientPill.panelSize(expanded = true, pending = false))
         assertEquals(364 to 178, DesktopAmbientPill.panelSize(expanded = true, pending = true))
+    }
+
+    /** On Windows the three calls bind and answer (a mis-bound function would read as "present" silently). */
+    @Test fun presenceSignalsAnswerOnWindows() {
+        if (!DeskPresence.isWindows) return
+        assertNotNull(DeskPresence.signals())
     }
 
     @Test fun presenceChecksLockThenUserThenScreenSaver() {

@@ -32,9 +32,10 @@ object DeskPresence {
         else -> null
     }
 
-    private val isWindows = System.getProperty("os.name").orEmpty().startsWith("Windows")
+    internal val isWindows = System.getProperty("os.name").orEmpty().startsWith("Windows")
 
-    private fun signals(): Signals? {
+    /** The three checks now; null off Windows or when a call fails. */
+    internal fun signals(): Signals? {
         if (!isWindows) return null
         return try {
             Signals(locked = inputDesktopLocked(), sessionConnected = sessionConnected(), screenSaverRunning = screenSaverRunning())
