@@ -13,12 +13,10 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,7 +28,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -45,8 +42,6 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.desktop.DesktopOpener
 import dev.leash.personal.desktop.chat.DesktopChatHost
@@ -58,8 +53,8 @@ import dev.leash.personal.desktop.res.shell_toggle_sidebar_help
 import dev.leash.personal.desktop.sidebar.DesktopSidebar
 import dev.leash.personal.desktop.team.DesktopTeamView
 import dev.leash.personal.desktop.ui.Desk
-import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.DesktopToastOverlay
+import dev.leash.personal.desktop.ui.DesktopToolbarRow
 import dev.leash.personal.desktop.ui.LocalTextScale
 import dev.leash.personal.desktop.ui.LocalToolbarHost
 import dev.leash.personal.desktop.ui.ToolbarIconButton
@@ -207,13 +202,7 @@ private fun Detail(shell: DesktopShell) {
 @Composable
 private fun DetailToolbar(shell: DesktopShell) {
     val nav = shell.navigation
-    val spec = shell.toolbar.spec
-    val c = Leash.colors
-    Row(
-        Modifier.fillMaxWidth().height(TOOLBAR_HEIGHT).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+    DesktopToolbarRow(shell.toolbar.spec, Modifier.fillMaxWidth().height(TOOLBAR_HEIGHT).padding(horizontal = 10.dp)) {
         if (shell.sidebarHidden) {
             ToolbarIconButton(Icons.AutoMirrored.Outlined.ViewSidebar, stringResource(Res.string.shell_toggle_sidebar_help)) { shell.run(ShellCommand.ToggleSidebar) }
         }
@@ -221,14 +210,6 @@ private fun DetailToolbar(shell: DesktopShell) {
             ToolbarIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(Res.string.shell_back_help), enabled = nav.canGoBack) { nav.goBack() }
             ToolbarIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowRight, stringResource(Res.string.shell_forward_help), enabled = nav.canGoForward) { nav.goForward() }
         }
-        if (spec?.title != null) {
-            Column(Modifier.padding(start = 6.dp)) {
-                Text(spec.title, style = DeskType.of(13.5f, FontWeight.SemiBold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (spec.subtitle != null) Text(spec.subtitle, style = DeskType.of(11f), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        spec?.actions?.invoke(this)
     }
 }
 

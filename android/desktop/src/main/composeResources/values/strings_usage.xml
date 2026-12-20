@@ -5,6 +5,7 @@
     <string name="usage_debrief">Debrief Card</string>
     <string name="usage_debrief_help">Open Holographic Daily Debrief Card (Ctrl+Shift+D)</string>
     <string name="usage_refresh">Refresh</string>
+    <string name="usage_period">Period</string>
     <string name="usage_updated">Updated %1$s</string>
     <string name="usage_kpi_cost">Equivalent USD</string>
     <string name="usage_kpi_tokens">Total Tokens</string>

@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.Clock
@@ -80,7 +81,7 @@ fun CardHeaderBar(title: String, horizontal: Dp = 16.dp, trailing: @Composable (
         Modifier.fillMaxWidth().background(c.bgSunken.copy(alpha = 0.45f)).padding(horizontal = horizontal, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = DeskType.of(12.5f, FontWeight.SemiBold), color = c.textSecondary, modifier = Modifier.weight(1f), maxLines = 1)
+        Text(title, style = DeskType.of(12.5f, FontWeight.SemiBold), color = c.textSecondary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         trailing()
     }
 }

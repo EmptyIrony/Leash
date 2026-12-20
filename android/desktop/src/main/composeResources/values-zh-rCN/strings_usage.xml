@@ -5,6 +5,7 @@
     <string name="usage_debrief">战绩卡片</string>
     <string name="usage_debrief_help">打开全息每日战绩卡片 (Ctrl+Shift+D)</string>
     <string name="usage_refresh">刷新</string>
+    <string name="usage_period">周期</string>
     <string name="usage_updated">更新于%1$s</string>
     <string name="usage_kpi_cost">等效费用</string>
     <string name="usage_kpi_tokens">总 Token</string>

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -65,6 +64,7 @@ import dev.leash.personal.desktop.res.usage_kpi_tokens
 import dev.leash.personal.desktop.res.usage_kpi_turns_avg
 import dev.leash.personal.desktop.res.usage_kpi_uncached
 import dev.leash.personal.desktop.res.usage_model_sub
+import dev.leash.personal.desktop.res.usage_period
 import dev.leash.personal.desktop.res.usage_refresh
 import dev.leash.personal.desktop.res.usage_title
 import dev.leash.personal.desktop.res.usage_tok
@@ -73,19 +73,25 @@ import dev.leash.personal.desktop.res.usage_unpriced
 import dev.leash.personal.desktop.res.usage_updated
 import dev.leash.personal.desktop.team.TeamTabsPicker
 import dev.leash.personal.desktop.ui.Desk
+import dev.leash.personal.desktop.ui.DeskTooltip
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.DesktopToolbarItems
+import dev.leash.personal.desktop.ui.FirstFit
 import dev.leash.personal.desktop.ui.SheetBanner
 import dev.leash.personal.desktop.ui.ToolbarIconButton
+import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.ui.problemText
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.components.connectionStatus
+import dev.leash.personal.ui.design.ContinuousShape
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.RingGauge
 import dev.leash.personal.ui.design.Spinner
+import dev.leash.personal.ui.design.components.LeashMenu
+import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.glass
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.tabular
@@ -147,12 +153,14 @@ fun DesktopUsageWorkspace() {
 
     val subtitle = activeReport?.timezone?.takeIf { it.isNotEmpty() } ?: connectionStatus(state).text
     val refreshHelp = stringResource(Res.string.usage_refresh)
-    DesktopToolbarItems(stringResource(Res.string.usage_title), subtitle) {
+    DesktopToolbarItems(stringResource(Res.string.usage_title), subtitle, center = {
+        // the segmented picker in the toolbar's centre (ios .principal); a menu where a narrow window has no room for it
         val periods = UsagePeriod.entries
-        Box(Modifier.width(280.dp)) {
-            TeamTabsPicker(periods.map { it.shortLabel() }, periods.indexOf(period)) { period = periods[it] }
+        FirstFit(2) { variant, _ ->
+            if (variant == 0) TeamTabsPicker(periods.map { it.shortLabel() }, periods.indexOf(period)) { period = periods[it] }
+            else PeriodMenu(period) { period = it }
         }
-        Spacer(Modifier.width(8.dp))
+    }) {
         ToolbarIconButton(Icons.Outlined.Receipt, stringResource(Res.string.usage_debrief_help)) { nav.showDailyReceipt = true }
         if (refreshing) {
             Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { Spinner(size = 14.dp) }
@@ -196,6 +204,30 @@ fun DesktopUsageWorkspace() {
     }
 }
 
+/** The period as a menu showing the chosen one, for a toolbar too narrow for the segments. */
+@Composable
+private fun PeriodMenu(period: UsagePeriod, onSelect: (UsagePeriod) -> Unit) {
+    val c = Leash.colors
+    var open by remember { mutableStateOf(false) }
+    val help = stringResource(Res.string.usage_period)
+    Box {
+        DeskTooltip(help) {
+            Row(
+                Modifier.height(26.dp).background(c.segmentTrack, ContinuousShape(7.dp)).deskHover(7.dp)
+                    .pressable(scale = PressScale.Text, onClickLabel = help) { open = true }.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(period.shortLabel(), style = DeskType.of(12f, FontWeight.SemiBold), color = c.textPrimary, maxLines = 1)
+                Icon(LeashIcons.chevronDown, null, Modifier.size(12.dp), tint = c.textTertiary)
+            }
+        }
+        LeashMenu(open, { open = false }) {
+            UsagePeriod.entries.forEach { p -> LeashMenuItem(p.shortLabel(), { open = false; onSelect(p) }, checkable = true, checked = p == period) }
+        }
+    }
+}
+
 /** The agent filter (with more than one agent) and when the report was made. */
 @Composable
 private fun TopMetaBar(state: AppState, selected: String?, report: UsageReport?, onSelect: (String?) -> Unit) {
@@ -210,7 +242,7 @@ private fun TopMetaBar(state: AppState, selected: String?, report: UsageReport?,
         Spacer(Modifier.weight(1f))
         if (report != null) {
             val now = rememberTicker(30_000L)
-            Text(stringResource(Res.string.usage_updated, agoText(report.generatedAtMs, now)), style = DeskType.of(11.5f), color = c.textTertiary, maxLines = 1)
+            Text(stringResource(Res.string.usage_updated, agoText(report.generatedAtMs, now)), style = DeskType.of(11.5f), color = c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

@@ -70,6 +70,8 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("team-new-thread", prepare = { it.navigation.openTeamNew(dev.leash.personal.desktop.app.TeamNewRequest.Thread) }),
     // the Usage workspace, the Quota sheet and the Orbit Debrief on demo usage
     ScreenSpec("usage", prepare = { UsageScreens.usage(it) }),
+    // the narrowest window with the widest sidebar and Back shown: the toolbar's title beside the centred period picker
+    ScreenSpec("usage-narrow", prepare = { UsageScreens.narrow(it) }, content = { MinimumWindow(it) }),
     ScreenSpec("usage-detail", prepare = { UsageScreens.usage(it) }, content = { UsageDetailScreen(it) }),
     ScreenSpec("quota-sheet", prepare = { UsageScreens.quota(it) }),
     ScreenSpec("daily-receipt", prepare = { UsageScreens.receipt(it) }),

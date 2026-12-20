@@ -40,6 +40,13 @@ internal object UsageScreens {
         delay(200)
     }
 
+    /** The Usage workspace reached from a conversation (so Back shows) beside the widest sidebar. */
+    suspend fun narrow(shell: DesktopShell) {
+        shell.sidebarWidth = DesktopShell.SIDEBAR_MAX
+        shell.model.state.value.sessions.firstOrNull()?.let { shell.navigation.openConversation(it.id) }
+        usage(shell)
+    }
+
     /** The Quota sheet over the welcome screen. */
     suspend fun quota(shell: DesktopShell) {
         shell.model.refreshQuota(force = true)
