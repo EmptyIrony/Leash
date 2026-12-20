@@ -118,7 +118,7 @@ fun DesktopQuickSwitcher(onClose: () -> Unit, onOpenQuota: () -> Unit) {
         )
         Column(
             Modifier.align(Alignment.TopCenter).padding(top = 72.dp).width(580.dp)
-                .deskShadow(shape)
+                .deskShadow(shape, Color.Black.copy(alpha = 0.22f), 36.dp, y = 18.dp)
                 .background(c.panel, shape)
                 .border(1.dp, Desk.colors.cardBorder, shape)
                 // swallow clicks on the card so they do not reach the scrim

@@ -1,5 +1,7 @@
 package dev.leash.personal.desktop.chat
 
+import dev.leash.personal.desktop.team.TeamAura
+import dev.leash.personal.desktop.ui.deskShadow
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -230,13 +232,30 @@ internal fun DesktopComposer(
         },
         Motion.quick(),
     )
+    // ios macComposer: the agent's aura as the focus ring (dimmed while a turn runs or a tray asks), the shell's own colour
+    val auraRing = cs.focused && !dropTargeted && !isShell
+    val ringAlpha = if (running || trayVisible) 0.42f else 1f
     Box(
         Modifier.fillMaxWidth()
+            // ios macGlassShadow: a quiet lift at rest, the agent's glow while typing
+            .deskShadow(
+                shape,
+                if (cs.focused) agentTint.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f),
+                if (cs.focused) 18.dp else 10.dp,
+                y = 4.dp,
+            )
             .dragAndDropTarget(shouldStartDragAndDrop = { enabled && kind == DraftKind.Message && it.dragData() is DragData.FilesList }, target = dropTarget)
             .clip(shape)
-            .background(Desk.colors.promptBg, shape)
+            .background(Desk.colors.cardBg, shape)
             .background(tint, shape)
-            .border(if (dropTargeted || cs.focused) 1.4.dp else 1.dp, border, shape),
+            .then(
+                if (auraRing) {
+                    val aura = listOf(TeamAura.color(store.agent, c), TeamAura.secondary(store.agent, c)).map { it.copy(alpha = ringAlpha) }
+                    Modifier.border(1.4.dp, Brush.horizontalGradient(aura), shape)
+                } else {
+                    Modifier.border(if (dropTargeted || cs.focused) 1.4.dp else 1.dp, border, shape)
+                },
+            ),
     ) {
         Column(Modifier.fillMaxWidth()) {
             Banners(cs, kind, error, modeStatus, pickedCommand, hostContext, onDismissError)

@@ -1,5 +1,8 @@
 package dev.leash.personal.desktop.team
 
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.sp
+import dev.leash.personal.desktop.ui.Desk
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -479,7 +482,7 @@ private fun Timeline(shell: DesktopShell, t: TeamThread, b: TeamBoard, onWatch: 
                 Box(
                     Modifier.size(34.dp)
                         .pressable(scale = PressScale.Compact, onClickLabel = label) { scope.launch { list.animateScrollToItem((rows.size - 1).coerceAtLeast(0)) } }
-                        .deskShadow(CircleShape)
+                        .deskShadow(CircleShape, Color.Black.copy(alpha = 0.18f), 24.dp, y = 12.dp)
                         .background(c.bgRaised, CircleShape)
                         .border(1.dp, c.hairline, CircleShape),
                     contentAlignment = Alignment.Center,
@@ -627,12 +630,15 @@ private fun ComposerCard(shell: DesktopShell, t: TeamThread, b: TeamBoard, compo
         if (big.isNotEmpty()) composer.composerError = big.joinToString("\n") { tooLarge.replace("%NAME%", it.name) }
     }
 
+    // ios composerCard: the conversation's card, an accent ring while typing
+    var cardFocused by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth()
-            .deskShadow(shape)
-            .background(c.bgRaised, shape)
+            .deskShadow(shape, Color.Black.copy(alpha = 0.06f), 10.dp, y = 4.dp)
+            .onFocusChanged { cardFocused = it.hasFocus }
+            .background(Desk.colors.cardBg, shape)
             .then(if (isHandOverMode) Modifier.background(c.accent.copy(alpha = 0.10f), shape) else Modifier)
-            .border(1.dp, c.hairline, shape),
+            .border(if (cardFocused) 1.5.dp else 1.dp, if (cardFocused) c.accent.copy(alpha = 0.55f) else Desk.colors.promptBorder, shape),
     ) {
         if (composer.composerError != null || composer.files.isNotEmpty()) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -668,10 +674,11 @@ private fun ComposerCard(shell: DesktopShell, t: TeamThread, b: TeamBoard, compo
         TeamField(
             composer.draft, { composer.draft = it },
             placeholder = if (isHandOverMode) TeamStrings.instructionPlaceholder(name) else TeamStrings.messagePlaceholder(name),
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
+            // ios composerField: 14 / 12 / 8 around the text, at least 42 tall
+            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
             singleLine = false, minLines = 1, maxLines = 10,
             enabled = enabled,
-            style = DeskType.of(14f),
+            style = DeskType.of(14f).copy(lineHeight = 20.sp),
             bordered = false,
             focus = composer.focus,
             onSubmit = ::submit,

@@ -32,6 +32,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.asSkiaPath
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import org.jetbrains.skia.FilterBlurMode
+import org.jetbrains.skia.MaskFilter
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -175,6 +186,25 @@ fun Keycap(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** A soft drop shadow under a floating card (ios macGlassShadow). */
-fun Modifier.deskShadow(shape: Shape, color: Color = Color.Black.copy(alpha = 0.22f), radius: Dp = 36.dp): Modifier =
-    shadow(radius, shape, clip = false, ambientColor = color, spotColor = color)
+/**
+ * A soft drop shadow under a floating card (ios macGlassShadow): the card's shape blurred by [radius] (SwiftUI's shadow
+ * radius, about two sigma) in [color], moved down by [y], and only outside the card, so a see-through card stays clean.
+ */
+fun Modifier.deskShadow(shape: Shape, color: Color = Color.Black.copy(alpha = 0.22f), radius: Dp = 36.dp, y: Dp = 0.dp): Modifier =
+    drawBehind {
+        val card = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawBehind)) }
+        val paint = org.jetbrains.skia.Paint().apply {
+            this.color = color.toArgb()
+            maskFilter = MaskFilter.makeBlur(FilterBlurMode.NORMAL, radius.toPx() / 2f)
+        }
+        val dy = y.toPx()
+        clipPath(card, ClipOp.Difference) {
+            drawIntoCanvas { canvas ->
+                val skia = canvas.nativeCanvas
+                skia.save()
+                skia.translate(0f, dy)
+                skia.drawPath(card.asSkiaPath(), paint)
+                skia.restore()
+            }
+        }
+    }
