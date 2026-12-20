@@ -22,6 +22,7 @@ import dev.leash.personal.desktop.res.set_sc_quota
 import dev.leash.personal.desktop.res.set_sc_refresh
 import dev.leash.personal.desktop.res.set_sc_schedules
 import dev.leash.personal.desktop.res.set_sc_send
+import dev.leash.personal.desktop.res.set_sc_stop
 import dev.leash.personal.desktop.res.set_sc_switch_split
 import dev.leash.personal.desktop.res.set_sc_team
 import dev.leash.personal.desktop.res.set_sc_text_size
@@ -57,6 +58,7 @@ private val composer: List<Pair<String, StringResource>> = listOf(
     "Enter" to Res.string.set_sc_send,
     "Shift+Enter" + OR + "Alt+Enter" to Res.string.set_sc_newline,
     keys(ShellCommand.VoiceInput) to Res.string.set_sc_voice,
+    "Ctrl+." to Res.string.set_sc_stop,
     "Ctrl+V" to Res.string.set_sc_paste,
     keys(ShellCommand.BiggerText, ShellCommand.SmallerText, ShellCommand.ActualSize) to Res.string.set_sc_text_size,
 )

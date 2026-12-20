@@ -23,6 +23,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AgentCommand
 import dev.leash.personal.core.FileLimits
@@ -356,7 +362,12 @@ internal fun DesktopChatView(
         LocalOpenChanges provides { nav.inspectChanges(it) },
         LocalLinkMenu provides linkMenu,
     ) {
-        Column(modifier.fillMaxSize().background(Desk.colors.canvas)) {
+        // Ctrl+. stops the running turn from anywhere in the conversation (ios ChatView's hidden ⌘. button)
+        Column(modifier.fillMaxSize().background(Desk.colors.canvas).onPreviewKeyEvent { e ->
+            val stop = e.type == KeyEventType.KeyDown && e.isCtrlPressed && e.key == Key.Period && store.running
+            if (stop) model.cancel(store)
+            stop
+        }) {
             DesktopTranscript(
                 model = model, state = state, store = store, items = items, listState = listState,
                 pinned = pinned, onPinnedChange = { pinned = it }, scrollToEndTick = scrollToEndTick, bottomInset = 12.dp,
