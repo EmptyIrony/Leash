@@ -137,17 +137,26 @@ behaviour, reuse `:sharedUi`/`:shared`, render its screens, commit.
 
 ## Status
 
-**Where it stands (2026-12-20):** Phases 1 and 2, S-shell, S-chat, S-team and S-welcome are on main. The three Phase 3
-branches were picked onto `desk-phase3` (one import conflict in `:app` TeamSessionControls.kt), S-chat's 16 compile errors
-fixed (missing extension imports, `decodeImageBitmap` made public), and gated together: job 20261220-110641-5bae35
-(testDebugUnitTest, :app:assembleDebug, :desktop:classes, :desktop:test, :desktop:renderScreens for the 13 new screens),
-PNGs reviewed en/zh light/dark. S-usage-settings and S-voice-ambient are in progress (agents branched from `desk-phase3`).
-Open follow-ups: the folder browser says "1 files" (the Mac too; make it a plural); in Split the narrow composer bar clips
-its last chip; chat-demo renders the markdown image still loading (the render waits 300 ms; the demo serves the file);
-Ctrl+Alt shortcuts collide with AltGr on many layouts (and Ctrl+Shift+0 with an IME hotkey); the Team pill drops its glyph
-when it has a badge; ~20 string keys exist in both :app and :sharedUi; the Android look after the moves is unverified (no
-emulator attached on 2026-12-20); real-window behaviour (tray, shortcuts, drag and drop, resizing) is unverified (off-screen
-renders only).
+**Where it stands (2026-12-20):** every Phase 3 area is on main: S-shell, S-chat, S-team, S-welcome, S-usage-settings and
+S-voice-ambient (minus on-device SenseVoice, below). Gates on the worker: job 20261220-110641-5bae35 (chat, team,
+welcome), 20261220-121529-32e624 (usage, settings), 20261220-125222-4a39ab (voice, pill); each ran testDebugUnitTest,
+:app:assembleDebug, :desktop:classes, :desktop:test and :desktop:renderScreens, and the PNGs were reviewed en/zh light/dark.
+- **Held for the owner: on-device SenseVoice.** sherpa-onnx's Java bindings with win-x64 natives are only on JitPack, so the
+  port adds a `jitpack.io` repository (group `com.github.k2-fsa.sherpa-onnx` only) to `android/settings.gradle.kts`; the
+  model is not bundled (`%APPDATA%\Leash\Models\sensevoice-small`), and loading the natives / decoding never ran. The three
+  commits sit on branch `worktree-agent-a4019eab09bdf529a` (017b61e, 9538adb, 111c688; pick them in that order). Until then
+  Windows offers the Gemini backend only.
+- **Follow-ups:** in Split the narrow composer bar clips its trailing controls (Send, the mic); chat renders log
+  "performMeasureAndLayout called during measure layout" because `ImageComposeScene` runs effects on `Dispatchers.Unconfined`
+  (DesktopTranscript's pin-to-end collector scrolls inside measure; a real window dispatches on Swing), so renders freeze
+  animations and the markdown image shows still loading; Settings window is 640x560 fixed (Mac 560x600); no Settings switch
+  for the ambient pill or the voice engine; DeskPresence ignores a sleeping display and the bridge's `desk`/`why` presence
+  fields are not sent; the pill counts "main window active" by main-window focus (the Mac: app focus); Ctrl+Alt shortcuts
+  collide with AltGr on many layouts (and Ctrl+Shift+0 with an IME hotkey); the Team pill drops its glyph when it has a
+  badge; ~20 string keys exist in both :app and :sharedUi; Android's VoiceInPlaceField could move to :sharedUi.
+- **Unverified:** the Android look after the moves (no emulator attached on 2026-12-20); everything only a real window shows
+  (tray, shortcuts, drag and drop, resizing, microphone capture, the always-on-top pill's transparency / focus / DPI
+  placement, lock detection, debrief clipboard and save dialog). Off-screen renders only so far.
 
 - 2026-12-19: `:sharedUi` and `:desktop` modules created (a958ab6); empty window compiles.
 - 2026-12-19 (D0): desktop platform layer. `DesktopApp`/`desktopModel` wire one `AppModel` (Swing thread, `CLIENT_WINDOWS`,
@@ -174,6 +183,13 @@ renders only).
   (`ui/team`), `SecondOpinion`, `UndoTarget`, `AttachmentMapper`, `ElicitationProgress` (`:shared`), PDF pages on the JVM
   through PDFBox. Screens: `welcome-unpaired`, `new-session`, `folder-browser`, `parallel-race`, `team-board`, `team-thread`,
   `team-schedules`, `team-new-thread`, `chat-demo`, `chat-question`, `inspector-changes`, `inspector-split`.
+- 2026-12-20 (S-usage-settings): `usage/` (workspace, Quota sheet, Orbit Debrief) and `settings/` (General, Agents,
+  Connection with pasted-link pairing and the DPAPI token, Shortcuts from the command table). Quota cap calibration moved to
+  `:shared`/`:sharedUi`; the demo bridge answers `bridge/usage` and `bridge/usageBudget`. Screens: `usage`, `usage-detail`,
+  `quota-sheet`, `daily-receipt`, `settings*`.
+- 2026-12-20 (S-voice-ambient): `voice/` (javax.sound capture, the shared dictation state machine and Gemini backend, the
+  mic in both composers, Ctrl+Shift+M) and `ambient/` (the always-on-top pill window, its content derived in `:shared`
+  `ui/ambient`, `DeskPresence` through JNA). Screens: `voice-recording`, `ambient-pill`.
 - **Screenshots:** `:desktop:renderScreens` (add a screen with one line in `src/test/.../screens/ScreenRegistry.kt`; `-Pscreens=a,b`
   for a subset) writes `android/desktop/build/screens/<name>-<en|zh>-<light|dark>.png`. CJK renders fine on the worker.
 - **Real window on the worker: yes, but it is someone's live desktop.** The worker runs in an interactive session (session 1),
