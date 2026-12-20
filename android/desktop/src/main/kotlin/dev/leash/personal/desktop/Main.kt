@@ -126,6 +126,10 @@ fun main(args: Array<String>) {
                 val active = focused && visible && !windowState.isMinimized
                 pill?.isMainWindowActive = active
                 app.model.sceneChanged(active && present)
+                // ios refreshActivity: someone at this PC who sees Leash or its tray alerts, so the phones hold back
+                val away = DeskPresence.reasonAway()
+                val canAlert = isTraySupported
+                app.model.deskChanged(away == null && (active || canAlert), away?.log ?: if (active || canAlert) null else NOTIFICATIONS_OFF)
             }
             LaunchedEffect(windowState) {
                 snapshotFlow { windowState.position to windowState.size }.debounce(BOUNDS_SAVE_DELAY_MS).collect { saveBounds(app.prefs, windowState) }
@@ -152,6 +156,8 @@ private const val MIN_WIDTH = 760
 private const val MIN_HEIGHT = 560
 private const val BOUNDS_SAVE_DELAY_MS = 500L
 private const val PRESENCE_CLOCK_MS = 15_000L
+/** For the bridge's log only (ios "notifications off"): no tray, so nothing here can alert. */
+private const val NOTIFICATIONS_OFF = "notifications off"
 
 /** The window's last size (1100 x 860 the first time), as the Mac's frame autosave. */
 private fun savedSize(prefs: DesktopPrefs): DpSize {
