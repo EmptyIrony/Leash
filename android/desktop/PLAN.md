@@ -137,17 +137,17 @@ behaviour, reuse `:sharedUi`/`:shared`, render its screens, commit.
 
 ## Status
 
-**Where it stands (2026-12-19, paused by the owner):** Phases 1 and 2 and S-shell are merged on main and gated
-(job 20261219-194604-e408a0: testDebugUnitTest, :app:assembleDebug, :desktop:classes, :desktop:renderScreens). Phase 3
-S-chat, S-team and S-welcome were stopped mid-way; their work is committed in worktree branches (worktrees under
-`.claude/worktrees/`), not on main, and needs the merge gate before it lands:
-- S-chat `worktree-agent-a9ca460380b791797`: shared logic + sharedUi hooks + PDFBox compile and test green; the desktop
-  chat/inspector WIP commit 4f3bbf3 does not compile yet (16 errors listed in its message), screens not rendered.
-- S-team `worktree-agent-a16ef717e5699f023`: :desktop:classes and renderScreens green; PNGs not reviewed, full gate not run.
-- S-welcome `worktree-agent-a39314b2c70fba7ab`: shared error wording (ErrorWords) and welcome logic tested; desktop welcome
-  compiles (two tiny edits after the last compile), screens not rendered, full gate not run. Not started: S-usage-settings, S-voice-ambient. Open follow-ups: Ctrl+Alt shortcuts collide with AltGr on many
-layouts (and Ctrl+Shift+0 with an IME hotkey); the Team pill drops its glyph when it has a badge; ~20 string keys exist in
-both :app and :sharedUi; the Android look after the moves is unverified (the emulator was off).
+**Where it stands (2026-12-20):** Phases 1 and 2, S-shell, S-chat, S-team and S-welcome are on main. The three Phase 3
+branches were picked onto `desk-phase3` (one import conflict in `:app` TeamSessionControls.kt), S-chat's 16 compile errors
+fixed (missing extension imports, `decodeImageBitmap` made public), and gated together: job 20261220-110641-5bae35
+(testDebugUnitTest, :app:assembleDebug, :desktop:classes, :desktop:test, :desktop:renderScreens for the 13 new screens),
+PNGs reviewed en/zh light/dark. S-usage-settings and S-voice-ambient are in progress (agents branched from `desk-phase3`).
+Open follow-ups: the folder browser says "1 files" (the Mac too; make it a plural); in Split the narrow composer bar clips
+its last chip; chat-demo renders the markdown image still loading (the render waits 300 ms; the demo serves the file);
+Ctrl+Alt shortcuts collide with AltGr on many layouts (and Ctrl+Shift+0 with an IME hotkey); the Team pill drops its glyph
+when it has a badge; ~20 string keys exist in both :app and :sharedUi; the Android look after the moves is unverified (no
+emulator attached on 2026-12-20); real-window behaviour (tray, shortcuts, drag and drop, resizing) is unverified (off-screen
+renders only).
 
 - 2026-12-19: `:sharedUi` and `:desktop` modules created (a958ab6); empty window compiles.
 - 2026-12-19 (D0): desktop platform layer. `DesktopApp`/`desktopModel` wire one `AppModel` (Swing thread, `CLIENT_WINDOWS`,
@@ -168,6 +168,12 @@ both :app and :sharedUi; the Android look after the moves is unverified (the emu
   sheets use `DesktopSheet` + `SheetHeader`/`SheetFooter`. `ScreenSpec.prepare` / `content` now take the
   `DesktopShell` (content defaults to `DesktopRoot`). Screens: `welcome`, `sidebar`, `quick-switcher`, `ignition`, `settings`,
   `sheet-toast`.
+- 2026-12-20 (S-chat, S-team, S-welcome): the chat workspace + inspector (`chat/`, `inspector/`), the Team workspace (`team/`)
+  and Welcome / New Session / folder browser / Parallel Race (`welcome/`) replace their stubs. Shared logic moved with them:
+  `ErrorWords` (`:sharedUi`, both apps word errors from it), welcome logic (`ui/welcome`), Team deck/orbit/forms
+  (`ui/team`), `SecondOpinion`, `UndoTarget`, `AttachmentMapper`, `ElicitationProgress` (`:shared`), PDF pages on the JVM
+  through PDFBox. Screens: `welcome-unpaired`, `new-session`, `folder-browser`, `parallel-race`, `team-board`, `team-thread`,
+  `team-schedules`, `team-new-thread`, `chat-demo`, `chat-question`, `inspector-changes`, `inspector-split`.
 - **Screenshots:** `:desktop:renderScreens` (add a screen with one line in `src/test/.../screens/ScreenRegistry.kt`; `-Pscreens=a,b`
   for a subset) writes `android/desktop/build/screens/<name>-<en|zh>-<light|dark>.png`. CJK renders fine on the worker.
 - **Real window on the worker: yes, but it is someone's live desktop.** The worker runs in an interactive session (session 1),
