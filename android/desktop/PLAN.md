@@ -161,6 +161,10 @@ the markdown image loading; now 0).
   keeps its glyph beside the badge; narrow orbit nodes stack (screen `team-board-narrow`); device-named voice wording is
   gone on both platforms (Java Sound only sees DirectSound's "Primary Sound Capture Driver"); "update failed" wording and
   14 duplicated keys live once in `:sharedUi`; `VoiceInPlaceField` is shared (`ui/voice`).
+- **Window frame (2026-12-20, gate 20261220-164059-f01827):** Leash's icon on the windows, taskbar and tray; no Swing menu
+  bar (the window runs the shortcuts itself, a "…" menu in the sidebar holds new / switcher / Settings / sample board / text
+  size / Quit); the native caption tinted through DWM to the sidebar colour; Home's aura runs under the toolbar. Checked in
+  a short real window (PrintWindow of its own pid): icon and frame as intended; the dark caption is unchecked.
 - **Open questions for the owner:** whether Android should show the Mac's microphone-handshake states in the shared voice
   field (it passes none today); naming the input device through WASAPI (JNA) instead of Java Sound; `queued_file` stays in
   `:app` because it is read off the main thread.
