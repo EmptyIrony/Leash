@@ -11,6 +11,7 @@ import dev.leash.personal.desktop.ambient.AmbientPill
 import dev.leash.personal.desktop.ambient.DesktopAmbientPill
 import dev.leash.personal.desktop.ui.DesktopTextScale
 import dev.leash.personal.desktop.ui.ToolbarHost
+import dev.leash.personal.desktop.voice.DesktopVoiceInput
 import kotlinx.coroutines.CoroutineScope
 
 /**
@@ -28,6 +29,9 @@ class DesktopShell(
     val coldIgnition: Boolean = true,
 ) {
     val toolbar = ToolbarHost()
+
+    /** Dictation into the composers (ios MacVoiceInput.shared). */
+    val voice = DesktopVoiceInput(scope)
 
     /** Brings the window back from the tray (the Mac's openWindow(id: "main")). */
     var showWindow: () -> Unit = {}

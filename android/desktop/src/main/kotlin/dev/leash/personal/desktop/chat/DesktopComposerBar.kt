@@ -46,6 +46,7 @@ import dev.leash.personal.desktop.res.chatd_so_title
 import dev.leash.personal.desktop.ui.DeskTooltip
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.deskHover
+import dev.leash.personal.desktop.voice.DesktopVoiceButton
 import dev.leash.personal.ui.chat.DraftKind
 import dev.leash.personal.ui.chat.SecondOpinion
 import dev.leash.personal.ui.chat.compactNumber
@@ -127,6 +128,7 @@ internal fun RowScope.DesktopComposerBar(
     Spacer(Modifier.weight(1f))
     QuotaButton(state, store, onOpenQuota)
     ContextIndicator(store)
+    if (kind == DraftKind.Message) DesktopVoiceButton("chat." + store.sessionId, { cs.draft.text }, cs::setText, enabled, onFocus = cs::requestFocus)
 }
 
 @Composable

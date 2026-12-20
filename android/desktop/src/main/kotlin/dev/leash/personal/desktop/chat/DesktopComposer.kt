@@ -30,6 +30,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +45,7 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.DragData
 import androidx.compose.ui.draganddrop.dragData
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -66,6 +70,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +81,7 @@ import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.LiveTelemetryPhase
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.liveTelemetrySnapshot
+import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.chatd_drop_files
 import dev.leash.personal.desktop.res.chatd_linked_in_place
@@ -84,6 +90,7 @@ import dev.leash.personal.desktop.ui.Desk
 import dev.leash.personal.desktop.ui.DeskRadius
 import dev.leash.personal.desktop.ui.DeskTooltip
 import dev.leash.personal.desktop.ui.DeskType
+import dev.leash.personal.desktop.voice.DesktopVoiceInPlaceField
 import dev.leash.personal.ui.chat.ActionGlyph
 import dev.leash.personal.ui.chat.AttachmentMapper
 import dev.leash.personal.ui.chat.ComposerLogic
@@ -166,6 +173,25 @@ internal fun DesktopComposer(
     onPaste: () -> Boolean,
     bar: @Composable RowScope.() -> Unit,
 ) {
+    // voice (ios ChatView+Chrome / +Actions): Ctrl+Shift+M dictates into the selected conversation's composer, a send
+    // drops the words still in flight, and leaving or switching the conversation finishes the dictation
+    val shell = LocalDesktopShell.current
+    val voice = shell.voice
+    val voiceOwner = "chat." + store.sessionId
+    val voiceSnap by voice.state.collectAsState()
+    val voiceActive = voiceSnap.isRecording(voiceOwner)
+    val voiceTick = shell.navigation.voiceToggleTick
+    val seenTick = remember { intArrayOf(voiceTick) }
+    LaunchedEffect(voiceTick) {
+        if (voiceTick == seenTick[0]) return@LaunchedEffect
+        seenTick[0] = voiceTick
+        if (kind != DraftKind.Message || !enabled || shell.navigation.selection != store.sessionId) return@LaunchedEffect
+        cs.requestFocus()
+        voice.toggle(shell.model, voiceOwner, cs.draft.text, cs::setText)
+    }
+    DisposableEffect(voiceOwner) { onDispose { voice.stopIfRecording(voiceOwner) } }
+    val send = { voice.stopIfRecording(voiceOwner, skipFinalDecode = true); onSend() }
+    val sendNext = { voice.stopIfRecording(voiceOwner, skipFinalDecode = true); onSendNext() }
     val c = Leash.colors
     val agentTint = c.agentTint(store.agent)
     val shape = ContinuousShape(DeskRadius.composer)
@@ -213,13 +239,15 @@ internal fun DesktopComposer(
     ) {
         Column(Modifier.fillMaxWidth()) {
             Banners(cs, kind, error, modeStatus, pickedCommand, hostContext, onDismissError)
-            Field(cs, placeholder, kind, enabled, onSend, onPaste)
+            Field(cs, placeholder, kind, enabled, send, onPaste, voiceActive) {
+                DesktopVoiceInPlaceField(voiceOwner, textStyle = it, tint = agentTint, onTapToEdit = cs::requestFocus)
+            }
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = 8.dp, end = 8.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 bar()
-                ActionButtons(cs, kind, running, canSend, canSteer, onSend, onStop, onSendNext)
+                ActionButtons(cs, kind, running, canSend, canSteer, send, onStop, sendNext)
             }
         }
         val snap = if (running) store.liveTelemetrySnapshot() else null
@@ -329,43 +357,47 @@ private fun RemoveBadge(label: String, modifier: Modifier, onClick: () -> Unit) 
 }
 
 @Composable
-private fun Field(cs: DeskComposerState, placeholder: String, kind: DraftKind, enabled: Boolean, onSend: () -> Unit, onPaste: () -> Boolean) {
+private fun Field(cs: DeskComposerState, placeholder: String, kind: DraftKind, enabled: Boolean, onSend: () -> Unit, onPaste: () -> Boolean, voiceActive: Boolean, voiceField: @Composable (TextStyle) -> Unit) {
     val c = Leash.colors
     val mono = kind == DraftKind.Shell
     val style = DeskType.of(14f).copy(color = c.textPrimary, lineHeight = 20.sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default)
     Box(Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp)) {
-        if (cs.draft.text.isEmpty()) Text(placeholder, style = style.copy(color = c.textTertiary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        BasicTextField(
-            value = cs.draft,
-            onValueChange = { cs.draft = it },
-            enabled = enabled,
-            textStyle = style,
-            cursorBrush = SolidColor(c.accent),
-            minLines = 1,
-            maxLines = 10,
-            modifier = Modifier.fillMaxWidth()
-                .focusRequester(cs.focus)
-                .onFocusChanged { cs.focused = it.isFocused }
-                .semantics { contentDescription = placeholder }
-                .onPreviewKeyEvent { e ->
-                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when {
-                        // Enter sends; Shift/Alt+Enter is a new line; an input method composing (Chinese) keeps its Enter
-                        (e.key == Key.Enter || e.key == Key.NumPadEnter) && cs.draft.composition == null && !e.isShiftPressed && !e.isAltPressed -> {
-                            onSend()
-                            true
+        // while dictating the field stays (it keeps the card's height) but the voice surface is drawn in its place
+        Box(Modifier.alpha(if (voiceActive) 0f else 1f)) {
+            if (cs.draft.text.isEmpty()) Text(placeholder, style = style.copy(color = c.textTertiary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicTextField(
+                value = cs.draft,
+                onValueChange = { cs.draft = it },
+                enabled = enabled,
+                textStyle = style,
+                cursorBrush = SolidColor(c.accent),
+                minLines = 1,
+                maxLines = 10,
+                modifier = Modifier.fillMaxWidth()
+                    .focusRequester(cs.focus)
+                    .onFocusChanged { cs.focused = it.isFocused }
+                    .semantics { contentDescription = placeholder }
+                    .onPreviewKeyEvent { e ->
+                        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when {
+                            // Enter sends; Shift/Alt+Enter is a new line; an input method composing (Chinese) keeps its Enter
+                            (e.key == Key.Enter || e.key == Key.NumPadEnter) && cs.draft.composition == null && !e.isShiftPressed && !e.isAltPressed -> {
+                                onSend()
+                                true
+                            }
+                            (e.key == Key.Enter || e.key == Key.NumPadEnter) && e.isAltPressed -> {
+                                val v = cs.draft
+                                val t = v.text.replaceRange(v.selection.min, v.selection.max, "\n")
+                                cs.draft = TextFieldValue(t, TextRange(v.selection.min + 1))
+                                true
+                            }
+                            e.key == Key.V && (e.isCtrlPressed || e.isMetaPressed) && !e.isShiftPressed -> onPaste()
+                            else -> false
                         }
-                        (e.key == Key.Enter || e.key == Key.NumPadEnter) && e.isAltPressed -> {
-                            val v = cs.draft
-                            val t = v.text.replaceRange(v.selection.min, v.selection.max, "\n")
-                            cs.draft = TextFieldValue(t, TextRange(v.selection.min + 1))
-                            true
-                        }
-                        e.key == Key.V && (e.isCtrlPressed || e.isMetaPressed) && !e.isShiftPressed -> onPaste()
-                        else -> false
-                    }
-                },
-        )
+                    },
+            )
+        }
+        if (voiceActive) voiceField(style)
     }
 }
 

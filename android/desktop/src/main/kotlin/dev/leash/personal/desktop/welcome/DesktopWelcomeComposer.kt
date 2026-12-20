@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -76,6 +78,8 @@ import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.ui.deskShadow
 import dev.leash.personal.desktop.ui.desktopErrorText
+import dev.leash.personal.desktop.voice.DesktopVoiceButton
+import dev.leash.personal.desktop.voice.DesktopVoiceInPlaceField
 import dev.leash.personal.ui.chat.ComposerAttachments
 import dev.leash.personal.ui.chat.effortName
 import dev.leash.personal.ui.chat.modeIcon
@@ -227,6 +231,7 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
 
     fun send() {
         if (!canSend) return
+        shell.voice.stopIfRecording(HOME_VOICE_OWNER, skipFinalDecode = true)
         val cwd = (resolution as? WorkspaceResolution.Mapped)?.agentPath ?: return
         scope.launch { model.launchFromHome(s, cwd, catalog) { nav.select(it) } }
     }
@@ -238,6 +243,19 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
         picked.forEach { r -> r.onSuccess { s.files += it }.onFailure { e -> s.launchError = desktopErrorText(e as? Exception ?: RuntimeException(e)) } }
     }
     LaunchedEffect(Unit) { runCatching { s.focus.requestFocus() } }
+    // Ctrl+Shift+M dictates here while no conversation is selected (ios MacWelcomeView onChange(voiceToggleTick))
+    val voiceSnap by shell.voice.state.collectAsState()
+    val voiceActive = voiceSnap.isRecording(HOME_VOICE_OWNER)
+    val voiceTick = nav.voiceToggleTick
+    val seenTick = remember { intArrayOf(voiceTick) }
+    LaunchedEffect(voiceTick) {
+        if (voiceTick == seenTick[0]) return@LaunchedEffect
+        seenTick[0] = voiceTick
+        if (nav.selection != null || !model.state.value.isConfigured) return@LaunchedEffect
+        runCatching { s.focus.requestFocus() }
+        shell.voice.toggle(model, HOME_VOICE_OWNER, s.draft) { s.draft = it }
+    }
+    DisposableEffect(Unit) { onDispose { shell.voice.stopIfRecording(HOME_VOICE_OWNER) } }
 
     val shape = RoundedCornerShape(DeskRadius.composer)
     Column(
@@ -278,26 +296,33 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
             }
         }
 
-        // the prompt: Enter sends, Shift+Enter breaks the line
-        BasicTextField(
-            value = s.draft,
-            onValueChange = { s.draft = it },
-            enabled = !s.launching,
-            textStyle = DeskType.of(15f).copy(color = c.textPrimary, lineHeight = DeskType.of(15f).fontSize * 1.4f),
-            cursorBrush = SolidColor(aura),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp, max = 220.dp)
-                .focusRequester(s.focus).onFocusChanged { focused = it.isFocused }
-                .onPreviewKeyEvent { e ->
-                    if (e.type == KeyEventType.KeyDown && (e.key == Key.Enter || e.key == Key.NumPadEnter) && !e.isShiftPressed) { send(); true } else false
-                }
-                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-            decorationBox = { inner ->
-                Box {
-                    if (s.draft.isEmpty()) Text(stringResource(Res.string.welcome_placeholder, conciseModel), style = DeskType.of(15f), color = c.textTertiary, maxLines = 2)
-                    inner()
-                }
-            },
-        )
+        // the prompt: Enter sends, Shift+Enter breaks the line; while dictating the voice surface is drawn in its place
+        Box {
+            BasicTextField(
+                value = s.draft,
+                onValueChange = { s.draft = it },
+                enabled = !s.launching,
+                textStyle = DeskType.of(15f).copy(color = c.textPrimary, lineHeight = DeskType.of(15f).fontSize * 1.4f),
+                cursorBrush = SolidColor(aura),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp, max = 220.dp).alpha(if (voiceActive) 0f else 1f)
+                    .focusRequester(s.focus).onFocusChanged { focused = it.isFocused }
+                    .onPreviewKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyDown && (e.key == Key.Enter || e.key == Key.NumPadEnter) && !e.isShiftPressed) { send(); true } else false
+                    }
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+                decorationBox = { inner ->
+                    Box {
+                        if (s.draft.isEmpty()) Text(stringResource(Res.string.welcome_placeholder, conciseModel), style = DeskType.of(15f), color = c.textTertiary, maxLines = 2)
+                        inner()
+                    }
+                },
+            )
+            if (voiceActive) DesktopVoiceInPlaceField(
+                HOME_VOICE_OWNER, textStyle = DeskType.of(15f).copy(lineHeight = DeskType.of(15f).fontSize * 1.4f), tint = aura,
+                onTapToEdit = { runCatching { s.focus.requestFocus() } },
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+            )
+        }
 
         // the control bar
         Row(Modifier.fillMaxWidth().padding(start = 9.dp, end = 9.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -410,6 +435,8 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
 
             Spacer(Modifier.weight(1f))
 
+            DesktopVoiceButton(HOME_VOICE_OWNER, { s.draft }, { s.draft = it }, enabled = !s.launching, onFocus = { runCatching { s.focus.requestFocus() } })
+
             val sendHelp = stringResource(Res.string.welcome_send_help)
             DeskTooltip(sendHelp) {
                 Box(
@@ -424,6 +451,9 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
         }
     }
 }
+
+/** The home composer's dictation owner (ios MacWelcomeView.voiceOwnerID). */
+private const val HOME_VOICE_OWNER = "home.composer"
 
 /** One-click starters (ios quickStarterRow): each fills the draft. */
 @Composable

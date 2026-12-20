@@ -66,6 +66,10 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("usage-detail", prepare = { UsageScreens.usage(it) }, content = { UsageDetailScreen(it) }),
     ScreenSpec("quota-sheet", prepare = { UsageScreens.quota(it) }),
     ScreenSpec("daily-receipt", prepare = { UsageScreens.receipt(it) }),
+    // demo-refactor's composer while dictating (a frozen dictation, no microphone)
+    ScreenSpec("voice-recording", prepare = { ChatScreens.open(it, VoiceScreens.CHAT) }, content = { VoiceScreens.Recording(it) }),
+    // the floating status pill in each state, drawn without its window
+    ScreenSpec("ambient-pill", content = { VoiceScreens.Pills(it) }),
     // the Quota sheet with a toast over it; last, as the toast outlives its screen
     ScreenSpec("sheet-toast", prepare = { shell ->
         shell.navigation.showQuota = true
