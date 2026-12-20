@@ -208,6 +208,38 @@ class AppModelTest {
         assertFalse(r.link.visible)
     }
 
+    @Test fun aDesktopReconnectsOnlyWhenTheAppComesForward() = runTest {
+        val r = Rig(this)
+        r.model.start(); runCurrent()
+        r.model.activityChanged(appActive = true, inView = true)
+        assertTrue(r.link.visible)
+        assertEquals(1, r.link.ensures)
+        // locked with Leash in front, then unlocked: only what counts as seen changes
+        r.model.activityChanged(appActive = true, inView = false)
+        assertFalse(r.link.visible)
+        r.model.activityChanged(appActive = true, inView = true)
+        assertTrue(r.link.visible)
+        assertEquals(1, r.link.ensures)
+        // another app in front, then Leash again
+        r.model.activityChanged(appActive = false, inView = false)
+        assertFalse(r.link.visible)
+        r.model.activityChanged(appActive = true, inView = true)
+        assertEquals(2, r.link.ensures)
+    }
+
+    @Test fun aDesktopChatCountsAsSeenWhenSomeoneIsBackAtThePc() = runTest {
+        val r = Rig(this, InMemorySettingsStore(Settings(host = "h", token = "t")))
+        r.link.on("session/list") { sessionList(session("a", turnEndedAt = 300_000L, seenAt = 200_000L)) }
+        connect(r)
+        r.model.visibleSessionId = "a"
+        // the turn ended while the PC was locked with the chat in front
+        r.model.activityChanged(appActive = true, inView = false); runCurrent()
+        assertTrue(r.link.callsOf("bridge/read").isEmpty())
+        r.model.activityChanged(appActive = true, inView = true); runCurrent()
+        assertEquals(1, r.link.callsOf("bridge/read").size)
+        assertFalse(r.model.isUnread(r.state.sessions.single()))
+    }
+
     @Test fun theDeskFollowsTheDesktopAndMovesToANewLink() = runTest {
         val demo = FakeLink()
         val r = Rig(this, demo = demo)

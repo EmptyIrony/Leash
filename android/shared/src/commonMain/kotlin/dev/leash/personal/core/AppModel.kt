@@ -259,6 +259,25 @@ class AppModel(
         }
     }
 
+    /** A desktop app's windows: a Leash window is in front ([activityChanged]). */
+    private var appInFront = false
+
+    /**
+     * A desktop app (ios AppModel+Mac refreshActivity), where Android's one [sceneChanged] is two things: [appActive] a Leash
+     * window is in front, [inView] its chat is on screen and someone is at the PC to see it (what [sceneActive] means). Only
+     * the app coming forward reconnects and refreshes ([foreground]); someone back at an unlocked PC only makes the open chat
+     * count as seen.
+     */
+    fun activityChanged(appActive: Boolean, inView: Boolean) {
+        val cameForward = appActive && !appInFront
+        val couldSee = sceneActive
+        appInFront = appActive
+        sceneActive = inView
+        link.visible = inView
+        if (cameForward) foreground()
+        if (inView && !couldSee) visibleSessionId?.let { sid -> if (s.openRequest == null) markSeen(sid) }
+    }
+
     fun setKeepAlive(on: Boolean) { if (on != s.keepAlive) { set { copy(keepAlive = on) }; persist() } }
     fun setHapticsEnabled(on: Boolean) { if (on != s.hapticsEnabled) { set { copy(hapticsEnabled = on) }; persist() } }
     fun setIgnitionEnabled(on: Boolean) { if (on != s.ignitionEnabled) { set { copy(ignitionEnabled = on) }; persist() } }
