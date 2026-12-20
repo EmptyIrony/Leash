@@ -8,7 +8,7 @@ import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 
 // Skia decodes what the desktop can show (PNG, JPEG, GIF, WebP, BMP, ICO); a large image is drawn down to maxPx.
-internal actual fun decodeImageBitmap(bytes: ByteArray, maxPx: Int): ImageBitmap? {
+actual fun decodeImageBitmap(bytes: ByteArray, maxPx: Int): ImageBitmap? {
     val image = try { Image.makeFromEncoded(bytes) } catch (e: IllegalArgumentException) { return null }
     val (w, h) = decodedSize(image.width, image.height, maxPx)
     if (w == image.width && h == image.height) return image.toComposeImageBitmap()

@@ -103,7 +103,7 @@ object InlineImages {
 internal expect suspend fun fetchRemoteImage(url: String): ByteArray
 
 /** Decodes [bytes] scaled down so no side is beyond [maxPx]; null when they are not an image the platform can decode. */
-internal expect fun decodeImageBitmap(bytes: ByteArray, maxPx: Int): ImageBitmap?
+expect fun decodeImageBitmap(bytes: ByteArray, maxPx: Int): ImageBitmap?
 
 private class Fetched(val data: ByteArray, val name: String)
 
