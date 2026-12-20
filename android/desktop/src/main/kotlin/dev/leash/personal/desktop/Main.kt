@@ -1,12 +1,16 @@
 package dev.leash.personal.desktop
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -38,6 +42,7 @@ import dev.leash.personal.desktop.res.tray_show
 import dev.leash.personal.desktop.ui.DesktopTheme
 import dev.leash.personal.ui.design.LeashPalette
 import java.awt.Dimension
+import java.awt.EventQueue
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
@@ -59,14 +64,40 @@ fun main(args: Array<String>) {
         var visible by remember { mutableStateOf(true) }
         var settingsOpen by remember { mutableStateOf(false) }
         val pill = shell.ambientPill as? DesktopAmbientPill
-        // someone at this PC (unlocked, this session connected, no screen saver; ios DeskPresence): a locked PC with Leash
-        // in front must not count as reading the chat. Nothing announces a lock here, so look every 15 s
+        // someone at this PC (unlocked, this session connected, display on, no screen saver; ios DeskPresence): a locked PC
+        // with Leash in front must not count as reading the chat. Only the display announces itself, so look every 15 s too
         var present by remember { mutableStateOf(DeskPresence.isPresent) }
         LaunchedEffect(Unit) {
+            DeskPresence.start { EventQueue.invokeLater { present = DeskPresence.isPresent } }
             while (true) {
                 delay(PRESENCE_CLOCK_MS)
                 present = DeskPresence.isPresent
             }
+        }
+        // which Leash window has the keyboard (the pill never takes it): together, the Mac's "the app is active"
+        var mainFocused by remember { mutableStateOf(false) }
+        var settingsFocused by remember { mutableStateOf(false) }
+        var activity by remember { mutableStateOf(WindowActivity(appActive = false, mainShown = true)) }
+        LaunchedEffect(Unit) {
+            snapshotFlow { WindowActivity(appActive = (mainFocused && visible) || settingsFocused, mainShown = visible && !windowState.isMinimized) }
+                // focus moving between the main window and Settings passes through a moment with neither: let it settle first
+                .debounce { if (it.appActive) 0L else FOCUS_SETTLE_MS }
+                .distinctUntilChanged()
+                .collect {
+                    activity = it
+                    present = DeskPresence.isPresent
+                }
+        }
+        LaunchedEffect(activity, present) {
+            // the main window shown with Leash in front (ios refreshActivity: the app active with a main window on screen)
+            val inFront = activity.appActive && activity.mainShown
+            pill?.isMainWindowActive = inFront
+            // only the app coming forward reconnects; someone back at an unlocked PC only makes the open chat count as seen
+            app.model.activityChanged(activity.appActive, inView = inFront && present)
+            // ios refreshActivity: someone at this PC who sees Leash or its tray alerts, so the phones hold back
+            val away = DeskPresence.reasonAway()
+            val canAlert = isTraySupported
+            app.model.deskChanged(away == null && (inFront || canAlert), away?.log ?: if (inFront || canAlert) null else NOTIFICATIONS_OFF)
         }
         // the AWT window, for bringing it to the front from the tray or an open request
         val frame = remember { arrayOfNulls<ComposeWindow>(1) }
@@ -102,11 +133,9 @@ fun main(args: Array<String>) {
         }
         Window(
             onCloseRequest = {
+                // hidden, the window's content may not recompose; the activity above lives outside it and follows [visible]
                 if (isTraySupported) {
                     visible = false
-                    // a hidden window may not recompose, so tell the model here that nothing is on screen
-                    app.model.sceneChanged(false)
-                    pill?.isMainWindowActive = false
                 } else {
                     exitApplication()
                 }
@@ -119,18 +148,8 @@ fun main(args: Array<String>) {
                 window.minimumSize = Dimension(MIN_WIDTH, MIN_HEIGHT)
                 frame[0] = window
             }
-            // the model's "scene active": the window is shown and in front, so alerts stay quiet and open conversations count as seen
             val focused = LocalWindowInfo.current.isWindowFocused
-            LaunchedEffect(focused, visible, windowState.isMinimized) { present = DeskPresence.isPresent }
-            LaunchedEffect(focused, visible, windowState.isMinimized, present) {
-                val active = focused && visible && !windowState.isMinimized
-                pill?.isMainWindowActive = active
-                app.model.sceneChanged(active && present)
-                // ios refreshActivity: someone at this PC who sees Leash or its tray alerts, so the phones hold back
-                val away = DeskPresence.reasonAway()
-                val canAlert = isTraySupported
-                app.model.deskChanged(away == null && (active || canAlert), away?.log ?: if (active || canAlert) null else NOTIFICATIONS_OFF)
-            }
+            LaunchedEffect(focused) { mainFocused = focused }
             LaunchedEffect(windowState) {
                 snapshotFlow { windowState.position to windowState.size }.debounce(BOUNDS_SAVE_DELAY_MS).collect { saveBounds(app.prefs, windowState) }
             }
@@ -140,22 +159,34 @@ fun main(args: Array<String>) {
         // the floating status pill (ios MacAmbientPillController): its own always-on-top window
         if (pill != null) DesktopAmbientPillWindow(shell, pill)
         if (settingsOpen) {
+            // ios MacSettingsView: a fixed 560 x 600 content area; the window fits its frame around it
             Window(
                 onCloseRequest = { settingsOpen = false },
-                state = rememberWindowState(size = DpSize(640.dp, 560.dp)),
+                state = rememberWindowState(size = DpSize.Unspecified),
                 title = stringResource(Res.string.cmd_settings).removeSuffix("…"),
                 resizable = false,
             ) {
-                DesktopTheme(dark = isSystemInDarkTheme()) { DesktopSettingsRoot(shell) }
+                val focused = LocalWindowInfo.current.isWindowFocused
+                LaunchedEffect(focused) { settingsFocused = focused }
+                // a window closed while it has the keyboard never says it lost it
+                DisposableEffect(Unit) { onDispose { settingsFocused = false } }
+                DesktopTheme(dark = isSystemInDarkTheme()) { Box(Modifier.size(SettingsWindowSize)) { DesktopSettingsRoot(shell) } }
             }
         }
     }
 }
 
+/** The Settings window's content size (ios MacSettingsView), not resizable. */
+internal val SettingsWindowSize = DpSize(560.dp, 600.dp)
+
+/** Which Leash windows are up: one of them has the keyboard ([appActive]), the main one is shown and not minimized. */
+private data class WindowActivity(val appActive: Boolean, val mainShown: Boolean)
+
 private const val MIN_WIDTH = 760
 private const val MIN_HEIGHT = 560
 private const val BOUNDS_SAVE_DELAY_MS = 500L
 private const val PRESENCE_CLOCK_MS = 15_000L
+private const val FOCUS_SETTLE_MS = 150L
 /** For the bridge's log only (ios "notifications off"): no tray, so nothing here can alert. */
 private const val NOTIFICATIONS_OFF = "notifications off"
 

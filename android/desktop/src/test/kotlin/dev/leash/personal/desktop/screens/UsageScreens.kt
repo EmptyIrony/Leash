@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.protocol.UsagePeriod
+import dev.leash.personal.desktop.SettingsWindowSize
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.settings.DesktopSettingsView
@@ -68,7 +69,7 @@ internal object UsageScreens {
     }
 }
 
-/** The Settings window's content at its window size (Main: 640 x 560), provided as DesktopSettingsRoot provides it. */
+/** The Settings window's content at its size (Main's SettingsWindowSize), provided as DesktopSettingsRoot provides it. */
 @Composable
 fun SettingsScreen(shell: DesktopShell, tab: SettingsTab, scrolledToEnd: Boolean = false) {
     val toolbar = remember { ToolbarHost() }
@@ -78,7 +79,7 @@ fun SettingsScreen(shell: DesktopShell, tab: SettingsTab, scrolledToEnd: Boolean
         LocalTextScale provides shell.textScale,
         LocalToolbarHost provides toolbar,
     ) {
-        Box(Modifier.size(640.dp, 560.dp).background(Desk.colors.canvas)) { DesktopSettingsView(tab, scrolledToEnd) }
+        Box(Modifier.size(SettingsWindowSize).background(Desk.colors.canvas)) { DesktopSettingsView(tab, scrolledToEnd) }
     }
 }
 
