@@ -43,7 +43,7 @@
     <string name="toast_synced">已与 bridge 同步</string>
     <string name="shell_back_help">后退 (Ctrl+[)</string>
     <string name="shell_forward_help">前进 (Ctrl+])</string>
-    <string name="shell_toggle_sidebar_help">显示或隐藏边栏 (Ctrl+Alt+S)</string>
+    <string name="shell_toggle_sidebar_help">显示或隐藏边栏 (Ctrl+B)</string>
     <string name="sidebar_home">首页</string>
     <string name="sidebar_team">团队</string>
     <string name="sidebar_usage">用量</string>

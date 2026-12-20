@@ -56,20 +56,21 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * The app's commands and their shortcuts (ios LeashCommands, ⌘ → Ctrl): one table for the menu bar, the quick switcher's
- * action rows and the keycaps that teach them. [key] null: no shortcut.
+ * action rows and the keycaps that teach them. [key] null: no shortcut. No Ctrl+Alt: on Windows that is AltGr, which types
+ * letters on many layouts, so the Mac's ⌥⌘ shortcuts take Windows' own conventions instead (Ctrl+B for the sidebar).
  */
-enum class ShellCommand(val key: Key?, val keyLabel: String = "", val shift: Boolean = false, val alt: Boolean = false) {
+enum class ShellCommand(val key: Key?, val keyLabel: String = "", val shift: Boolean = false) {
     NewConversation(Key.N, "N"),
     ParallelRace(Key.E, "E", shift = true),
     NewThread(Key.N, "N", shift = true),
-    NewSchedule(Key.N, "N", alt = true),
+    NewSchedule(Key.O, "O", shift = true),
     QuickJump(Key.K, "K"),
     VoiceInput(Key.M, "M", shift = true),
     Settings(Key.Comma, ","),
     Quit(Key.Q, "Q"),
-    ToggleSidebar(Key.S, "S", alt = true),
-    ToggleInspector(Key.I, "I", alt = true),
-    DockPanel(Key.L, "L", alt = true),
+    ToggleSidebar(Key.B, "B"),
+    ToggleInspector(Key.B, "B", shift = true),
+    DockPanel(Key.L, "L", shift = true),
     SplitView(Key.Backslash, "\\", shift = true),
     BrowseFiles(Key.F, "F", shift = true),
     Back(Key.LeftBracket, "["),
@@ -80,8 +81,8 @@ enum class ShellCommand(val key: Key?, val keyLabel: String = "", val shift: Boo
     DailyReceipt(Key.D, "D", shift = true),
     AmbientPill(Key.P, "P", shift = true),
     Refresh(Key.R, "R"),
-    // Ctrl+0 is Actual Size (text zoom), so Team and Schedules take Shift, as on the Mac
-    Team(Key.Zero, "0", shift = true),
+    // not the Mac's Ctrl+Shift+0: Windows keeps that for switching keyboard layouts
+    Team(Key.T, "T", shift = true),
     Schedules(Key.Nine, "9", shift = true),
     Home(null),
     SampleTeamBoard(null),
@@ -92,14 +93,13 @@ enum class ShellCommand(val key: Key?, val keyLabel: String = "", val shift: Boo
 
     /** Every shortcut holds Ctrl. */
     val shortcut: androidx.compose.ui.input.key.KeyShortcut?
-        get() = key?.let { androidx.compose.ui.input.key.KeyShortcut(it, ctrl = true, shift = shift, alt = alt) }
+        get() = key?.let { androidx.compose.ui.input.key.KeyShortcut(it, ctrl = true, shift = shift) }
 
     /** "Ctrl+Shift+E": key names as Windows prints them. */
     val shortcutLabel: String?
         get() = if (key == null) null else buildString {
             append("Ctrl+")
             if (shift) append("Shift+")
-            if (alt) append("Alt+")
             append(keyLabel)
         }
 }
