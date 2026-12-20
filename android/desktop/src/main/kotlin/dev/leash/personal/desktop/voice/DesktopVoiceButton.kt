@@ -34,7 +34,6 @@ import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.voice_help_ai_studio
 import dev.leash.personal.desktop.res.voice_help_connecting
-import dev.leash.personal.desktop.res.voice_help_connecting_device
 import dev.leash.personal.desktop.res.voice_help_stop
 import dev.leash.personal.desktop.res.voice_locale_auto
 import dev.leash.personal.desktop.res.voice_locale_en
@@ -67,8 +66,7 @@ fun DesktopVoiceButton(ownerId: String, draft: () -> String, onDraft: (String) -
     val activeHere = snap.isActivelyCapturing(ownerId)
     val preparing = activeHere && snap.isPreparingMicrophone
     val help = when {
-        preparing -> snap.connectingDeviceName?.takeIf { it.isNotEmpty() }?.let { stringResource(Res.string.voice_help_connecting_device, it) }
-            ?: stringResource(Res.string.voice_help_connecting)
+        preparing -> stringResource(Res.string.voice_help_connecting)
         activeHere -> stringResource(Res.string.voice_help_stop)
         else -> stringResource(Res.string.voice_help_ai_studio)
     }

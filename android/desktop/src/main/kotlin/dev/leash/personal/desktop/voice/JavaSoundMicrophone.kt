@@ -14,6 +14,10 @@ import javax.sound.sampled.TargetDataLine
  * The PC's default recording device through javax.sound (ios AudioEngineWorker): opened on its own thread, since a
  * Bluetooth headset can take seconds to wake, at 16 kHz mono when the device offers it, else at 48 / 44.1 kHz (mono or
  * stereo) converted to 16 kHz mono ([Pcm16Converter]). Nothing touches the audio system before [start].
+ *
+ * It never names the input ([VoiceMicrophone.Listener.onDevice]): Java Sound takes the default line from DirectSound's
+ * "Primary Sound Capture Driver", an alias of the system default whose Mixer.Info carries no device name, and nothing in
+ * javax.sound.sampled maps it to the named capture mixer behind it.
  */
 internal class JavaSoundMicrophone : VoiceMicrophone {
     @Volatile private var line: TargetDataLine? = null

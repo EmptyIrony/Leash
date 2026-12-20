@@ -55,11 +55,9 @@ import dev.leash.personal.core.voice.VoiceInputSnapshot
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.voice_status_connecting_ai
-import dev.leash.personal.desktop.res.voice_status_connecting_device
 import dev.leash.personal.desktop.res.voice_status_connecting_mic
 import dev.leash.personal.desktop.res.voice_status_listening
 import dev.leash.personal.desktop.res.voice_status_polishing
-import dev.leash.personal.desktop.res.voice_status_waiting_device
 import dev.leash.personal.desktop.res.voice_status_waiting_mic
 import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.Leash
@@ -268,17 +266,10 @@ fun DesktopVoiceInPlaceField(
     }
 }
 
-/** "Connecting to the microphone…", naming the device once known, and saying a click cancels after 2.5 s. */
+/** "Connecting to the microphone…", saying a click cancels after 2.5 s (Java Sound never names the device). */
 @Composable
-private fun microphoneConnectingLabel(snap: VoiceInputSnapshot): String {
-    val name = snap.connectingDeviceName?.takeIf { it.isNotEmpty() }
-    return when {
-        name != null && snap.isSlowMicrophoneHandshake -> stringResource(Res.string.voice_status_waiting_device, name)
-        name != null -> stringResource(Res.string.voice_status_connecting_device, name)
-        snap.isSlowMicrophoneHandshake -> stringResource(Res.string.voice_status_waiting_mic)
-        else -> stringResource(Res.string.voice_status_connecting_mic)
-    }
-}
+private fun microphoneConnectingLabel(snap: VoiceInputSnapshot): String =
+    if (snap.isSlowMicrophoneHandshake) stringResource(Res.string.voice_status_waiting_mic) else stringResource(Res.string.voice_status_connecting_mic)
 
 private enum class SettledRole { Locked, NewlySettled, Revised }
 
