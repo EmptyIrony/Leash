@@ -48,8 +48,8 @@
     <string name="pill_disconnected">未连接</string>
     <string name="pill_badge_more">+%1$d</string>
     <string name="pill_badge_active">%1$d 个运行中</string>
-    <string name="pill_subagent">子 agent · %1$s</string>
-    <string name="pill_subagent_plain">子 agent</string>
+    <string name="pill_subagent">子 Agent · %1$s</string>
+    <string name="pill_subagent_plain">子 Agent</string>
     <string name="pill_streaming_tokens">输出中 · %1$s tok</string>
     <string name="pill_streaming">正在输出回复…</string>
     <string name="pill_running_tool">正在执行工具…</string>
@@ -57,7 +57,7 @@
     <string name="pill_working">Agent 工作中…</string>
     <string name="pill_waiting_bridge">等待连接 Bridge</string>
     <plurals name="pill_agents_ready">
-        <item quantity="other">%1$d 个 agent 就绪 · 点击打开</item>
+        <item quantity="other">%1$d 个 Agent 就绪 · 点击打开</item>
     </plurals>
     <string name="pill_connected_open">已连接 · 点击打开</string>
 </resources>
