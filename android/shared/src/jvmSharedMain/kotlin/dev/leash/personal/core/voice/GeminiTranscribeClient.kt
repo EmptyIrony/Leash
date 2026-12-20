@@ -34,15 +34,15 @@ class GeminiTranscribeClient(
     private val scope: CoroutineScope,
     private val httpClient: OkHttpClient = sharedHttpClient,
     private val endpointUrl: String = ENDPOINT_URL,
-) {
+) : VoiceTranscriber {
     enum class State { Idle, Connecting, Ready, Finishing, Closed }
 
-    var onReady: (() -> Unit)? = null
+    override var onReady: (() -> Unit)? = null
     /** Fired whenever interim speech or a finalized smart-polish segment arrives. */
-    var onTranscript: ((GeminiTranscribeUpdate) -> Unit)? = null
+    override var onTranscript: ((GeminiTranscribeUpdate) -> Unit)? = null
     /** Fired when finalization completes after [finish]. */
-    var onFinalized: ((String) -> Unit)? = null
-    var onError: ((String) -> Unit)? = null
+    override var onFinalized: ((String) -> Unit)? = null
+    override var onError: ((String) -> Unit)? = null
 
     var state: State = State.Idle
         private set
@@ -65,7 +65,7 @@ class GeminiTranscribeClient(
     val currentTranscript: String
         get() = combineTranscript(committedText, interimText)
 
-    fun connect(config: GeminiTranscribeConfig) {
+    override fun connect(config: GeminiTranscribeConfig) {
         disconnect(graceful = false)
         val trimmedKey = config.apiKey.trim()
         if (trimmedKey.isEmpty()) {
@@ -151,7 +151,7 @@ class GeminiTranscribeClient(
     }
 
     /** Streams a raw 16 kHz Int16 mono PCM chunk (buffers briefly while handshake completes). */
-    fun sendAudio(pcm16Data: ByteArray) {
+    override fun sendAudio(pcm16Data: ByteArray) {
         if (pcm16Data.isEmpty()) return
         when (state) {
             State.Connecting -> {
@@ -166,7 +166,7 @@ class GeminiTranscribeClient(
     }
 
     /** Signals `audioStreamEnd` so Gemini flushes its final transcript, then closes cleanly. */
-    fun finish(trailingAudio: ByteArray = ByteArray(0)) {
+    override fun finish(trailingAudio: ByteArray) {
         if (state != State.Connecting && state != State.Ready) {
             val text = currentTranscript
             disconnect(graceful = true)
@@ -197,7 +197,7 @@ class GeminiTranscribeClient(
         scheduleFinalizeWatchdog(FINALIZE_TIMEOUT_MS)
     }
 
-    fun disconnect(graceful: Boolean = true) {
+    override fun disconnect(graceful: Boolean) {
         setupWatchdog?.cancel()
         setupWatchdog = null
         finalizeWatchdog?.cancel()
