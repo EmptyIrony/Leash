@@ -65,6 +65,8 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("settings-connection-end", content = { SettingsScreen(it, SettingsTab.Connection, scrolledToEnd = true) }),
     ScreenSpec("settings-shortcuts", content = { SettingsScreen(it, SettingsTab.Shortcuts) }),
     ScreenSpec("team-board", prepare = { it.navigation.openTeam() }),
+    // the narrowest window with the widest sidebar: the orbit's agent cards at their smallest
+    ScreenSpec("team-board-narrow", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MAX; it.navigation.openTeam() }, content = { MinimumWindow(it) }),
     ScreenSpec("team-thread", prepare = { it.navigation.openThread("44") }),
     ScreenSpec("team-schedules", prepare = { it.navigation.openTeam(dev.leash.personal.desktop.app.TeamTab.Schedules) }),
     ScreenSpec("team-new-thread", prepare = { it.navigation.openTeamNew(dev.leash.personal.desktop.app.TeamNewRequest.Thread) }),

@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -370,7 +371,7 @@ private fun TeamOrbitNode(
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         DisposableEffect(member.id) { onDispose { ui.drag.nodes.remove(member.id) } }
-        Row(horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
+        val avatar: @Composable () -> Unit = {
             Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                 if (isWorking || isHot || isSelected || isIncomingTarget) {
                     val a = if (isHot) 0.28f else 0.16f
@@ -385,33 +386,55 @@ private fun TeamOrbitNode(
                 }
                 AgentIcon(member.id, 19.dp)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(member.name, style = DeskType.of(13f, FontWeight.SemiBold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (member.isRemote) {
-                        DeskTooltip(stringResource(Res.string.team_desk_runs_elsewhere, member.name)) {
-                            Icon(Icons.Rounded.Dns, null, Modifier.size(11.dp), tint = c.textTertiary)
-                        }
+        }
+        BoxWithConstraints {
+            if (maxWidth < COMPACT_NODE_WIDTH) {
+                // too narrow for the side-by-side card (a small window, a wide sidebar): the avatar above, the name and
+                // the status centred under it, so neither is cut to a few letters
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    avatar()
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(member.name, style = DeskType.of(13f, FontWeight.SemiBold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (threadCount > 0) TeamCountPill(threadCount, aura, aura.copy(alpha = 0.14f))
                     }
-                    Spacer(Modifier.weight(1f))
-                    if (hovered || isHot) {
-                        DeskTooltip(stringResource(Res.string.team_desk_new_thread_for_help, member.name)) {
-                            Box(
-                                Modifier.size(18.dp).pressable(scale = PressScale.Compact, onClick = onNewThread).background(aura.copy(alpha = 0.14f), CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) { Icon(Icons.Rounded.Add, null, Modifier.size(12.dp), tint = aura) }
-                        }
-                    } else if (threadCount > 0) {
-                        TeamCountPill(threadCount, aura, aura.copy(alpha = 0.14f))
+                    if (isHot) {
+                        Text(stringResource(Res.string.team_desk_release_to_hand_over), style = DeskType.of(10.5f, FontWeight.SemiBold), color = aura, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        OrbitStatusBadge(presence, onOpenSchedules)
                     }
                 }
-                if (isHot) {
-                    Text(stringResource(Res.string.team_desk_release_to_hand_over), style = DeskType.of(10.5f, FontWeight.SemiBold), color = aura, maxLines = 1)
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OrbitStatusBadge(presence, onOpenSchedules)
-                        if (role.isNotEmpty()) {
-                            Text("· $role", style = DeskType.of(10.5f), color = c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    avatar()
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(member.name, style = DeskType.of(13f, FontWeight.SemiBold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            if (member.isRemote) {
+                                DeskTooltip(stringResource(Res.string.team_desk_runs_elsewhere, member.name)) {
+                                    Icon(Icons.Rounded.Dns, null, Modifier.size(11.dp), tint = c.textTertiary)
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            if (hovered || isHot) {
+                                DeskTooltip(stringResource(Res.string.team_desk_new_thread_for_help, member.name)) {
+                                    Box(
+                                        Modifier.size(18.dp).pressable(scale = PressScale.Compact, onClick = onNewThread).background(aura.copy(alpha = 0.14f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Icon(Icons.Rounded.Add, null, Modifier.size(12.dp), tint = aura) }
+                                }
+                            } else if (threadCount > 0) {
+                                TeamCountPill(threadCount, aura, aura.copy(alpha = 0.14f))
+                            }
+                        }
+                        if (isHot) {
+                            Text(stringResource(Res.string.team_desk_release_to_hand_over), style = DeskType.of(10.5f, FontWeight.SemiBold), color = aura, maxLines = 1)
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OrbitStatusBadge(presence, onOpenSchedules)
+                                if (role.isNotEmpty()) {
+                                    Text("· $role", style = DeskType.of(10.5f), color = c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                 }
@@ -426,6 +449,9 @@ private fun TeamOrbitNode(
     }
 }
 
+/** Below this content width a node stacks its avatar over its name and status. */
+private val COMPACT_NODE_WIDTH = 150.dp
+
 /** What an agent is doing, as the node's second line says it. */
 @Composable
 private fun OrbitStatusBadge(presence: TeamPresence, onOpenSchedules: () -> Unit) {
@@ -433,11 +459,11 @@ private fun OrbitStatusBadge(presence: TeamPresence, onOpenSchedules: () -> Unit
     when (presence) {
         TeamPresence.Working -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(5.5.dp).background(c.running, CircleShape))
-            Text(TeamStrings.working, style = DeskType.of(10.5f, FontWeight.Medium), color = c.running, maxLines = 1)
+            Text(TeamStrings.working, style = DeskType.of(10.5f, FontWeight.Medium), color = c.running, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         TeamPresence.WaitingForYou -> Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.PanTool, null, Modifier.size(10.dp), tint = c.attention)
-            Text(TeamStrings.waiting, style = DeskType.of(10.5f, FontWeight.SemiBold), color = c.attention, maxLines = 1)
+            Text(TeamStrings.waiting, style = DeskType.of(10.5f, FontWeight.SemiBold), color = c.attention, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         is TeamPresence.NextRun -> Row(
             Modifier.pressable(scale = PressScale.Text, onClick = onOpenSchedules),
@@ -445,7 +471,7 @@ private fun OrbitStatusBadge(presence: TeamPresence, onOpenSchedules: () -> Unit
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Rounded.Schedule, null, Modifier.size(10.dp), tint = c.textSecondary)
-            Text(TeamStrings.nextRelative(formatShortTime(presence.atMs)), style = DeskType.of(10.5f, FontWeight.Medium).tabular(), color = c.textSecondary, maxLines = 1)
+            Text(TeamStrings.nextRelative(formatShortTime(presence.atMs)), style = DeskType.of(10.5f, FontWeight.Medium).tabular(), color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         TeamPresence.Idle -> Text(TeamStrings.idle, style = DeskType.of(10.5f), color = c.textTertiary, maxLines = 1)
         TeamPresence.Offline -> Text(TeamStrings.offline, style = DeskType.of(10.5f), color = c.textTertiary, maxLines = 1)
