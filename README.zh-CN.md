@@ -116,18 +116,20 @@ leash-bridge bark off                          # 关闭推送
 
 ---
 
-### 扩展（自己的 MCP 工具）
+### 扩展（自定义 MCP 工具与 Bridge Hook）
 
-扩展是你自己写的 MCP server，bridge 只把它提供给在 Leash 里创建的会话，可以附带一段给 agent 的 skill 文本。适合放属于你自己环境、而不属于 Leash 的工具，比如带你 token 的 issue 系统、给每个 agent 分配角色。扩展的代码和密钥不进这个仓库；扩展在 bridge 的 sidecar（跑在内置 Bun 上）里运行，agent 只能通过工具使用它。和 bridge 在同一台电脑上的 agent 以同一个用户运行，仍然读得到扩展的文件，所以硬性限制（比如分支保护）要设在服务本身。
+扩展是你自己写的 JavaScript 模块，运行在 bridge 的 sidecar（内置 Bun）里。它可以作为 MCP server 给 Leash 创建的会话提供工具和 skill 文本，也可以通过 `start(bridge)` 钩子作为 bridge 客户端驱动会话并监听事件（适合接入飞书/Slack 答疑 bot、自定义 webhook 等），或两者兼备。扩展的代码和密钥不进这个仓库；agent 只能通过工具访问 MCP 扩展。和 bridge 在同一台电脑上的 agent 以同一个用户运行，仍然读得到扩展的文件，所以硬性限制（比如分支保护）要设在服务本身。
 
 ```
 本机 agent（agy、Codex）─ stdio ─▶ leash-bridge mcp-relay ─ 127.0.0.1 上的 HTTP，每个会话一个 key ─▶ bridge ─▶ 扩展
 其他电脑上的 agent（通过 SSH 的 Claude Code）─ mcp/message（MCP over ACP）──────────────────────▶ bridge ─▶ 扩展
+外部入口（飞书 bot / webhook）──▶ 扩展 start(bridge) ◀── sidecar stdio 全双工 JSON-RPC ──▶ bridge (Router)
 ```
 
 * **启用**：把模块放到 `~/.leash/extensions/<name>/index.mjs`，并在 `config.json` 里写上：`"extensions": {"<name>": {…选项}}`（`"enabled": false` 关闭，`"path"` 指向别处，相对 `~/.leash/extensions`）。bridge 启动时加载扩展；加载失败的扩展会记日志并跳过。
-* **模块写法**：默认导出的函数接收选项，返回 `attach({agentId, agentLabel, cwd})`、`tools(binding)`、`call(tool, args, {binding, agentId, sessionId, cwd, signal})`，可选 `instructions(binding)`、`title`、`close()`。完整契约见 `bridge-rs/src/ext/` 与 `bridge-rs/sidecar/sidecar.mjs`。
-* **哪些会话会挂上**：会话在 Leash 里创建时由 `attach()` 决定。它返回的 binding（比如角色、仓库）保存在 `~/.leash/extensions.json`，会话每次重新加载时原样再给一次。在别处（终端、桌面端）开的会话不会挂扩展。只有 `tools(binding)` 列出的工具能被调用，所以每个 binding 可以有自己的一套工具。
+* **模块写法**：默认导出的函数接收选项，可返回 MCP 接口（`attach({agentId, agentLabel, cwd, thread, clientId})`、`tools(binding)`、`call(tool, args, {binding, agentId, sessionId, cwd, signal})`、可选 `instructions(binding)`）、Bridge Hook（`start(bridge)`），或两者同时返回，以及可选 `title`、`close()`。完整契约见 `bridge-rs/src/ext/` 与 `bridge-rs/sidecar/sidecar.mjs`。
+* **Bridge Hook（`start(bridge)`）**：`Router` 就绪后，导出 `start(bridge)` 的扩展会收到一个对应 `clientId: "ext:<name>"` 的 `bridge` 句柄：`bridge.call(method, params)` 可调用任意 bridge/ACP RPC（`bridge/info`、`session/new`、`session/prompt`、`bridge/attach`、`session/cancel`、`session/set_mode` 等）；`bridge.reply(key, result, error)` 用于响应 `request` 事件（权限审批/提问）；`bridge.on(fn)` / `bridge.on(op, fn)` 订阅推送帧（`ready`、`update`、`turn`、`request`、`resolved`、`agent_state` 等）；`bridge.ready` 保存最近一次 `ready` 帧。扩展客户端不会干扰 Bark 离线判断或 Mac 桌面在线状态。
+* **哪些会话会挂上 MCP 工具**：会话在 Leash 里创建时由 `attach()` 决定（可通过 `clientId` 只给扩展自己创建的会话挂载，例如 `clientId === 'ext:<name>'`）。它返回的 binding（比如角色、仓库）保存在 `~/.leash/extensions.json`，会话每次重新加载时原样再给一次。在别处（终端、桌面端）开的会话不会挂扩展。只有 `tools(binding)` 列出的工具能被调用，所以每个 binding 可以有自己的一套工具。
 * **Skill 文本**：`instructions(binding)` 进入 agent 的 system prompt。Claude Code 和 Codex 走 ACP 的 `systemPrompt`（append），agy 走 `_meta.antigravity.systemPrompt.append`，两者都不支持的 agent 则放进 server 的 MCP instructions。如果 agent 在重新加载时拒绝修改过的文本，会话照常打开，只是不带这次修改。
 * **Agent**：和 bridge 在同一台电脑上的 agent 会拿到一个由它自己启动的 stdio server（`leash-bridge mcp-relay`）。所有 ACP agent 都支持这种方式；Codex 的 MCP over ACP 握手会失败（codex-acp 2.13）。其他电脑上的 agent 连不到 relay，支持 MCP over ACP 的（Claude Code）就通过 ACP 连接使用，不支持的就不挂扩展，日志里会说明。
 * relay 的 key 在每次重新加载和 bridge 重启时都会更换。agent 的 shell 就算读到它，也只能调用自己这个会话的工具。

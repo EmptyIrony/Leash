@@ -327,6 +327,11 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     if server.hosts().is_empty() { log("no listener could be started; exiting"); return 1; }
     if cfg.get("bind").str_or_empty() == "auto" { rt::set_interval(30_000, bind_all); }   // pick up Tailscale coming up later
 
+    if let Some(sc) = &sidecar {
+        sc.attach_bridge(Arc::new(router.clone()));
+        let sc = sc.clone();
+        rt::spawn("ext-start", move || sc.start_extensions());
+    }
     for h in &hubs { let h = h.clone(); rt::spawn("agent-start", move || h.start_agent()); }
     // Sweep stale temporary uploads (~/.leash/uploads/, >72h or >256 MiB) once per unique host at startup and every 6 h.
     let prune_hubs: Vec<Hub> = {
@@ -423,6 +428,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     on_signals();
     while !STOP.load(Ordering::SeqCst) { rt::sleep_ms(200); }
     log("shutting down");
+    if let Some(sc) = &sidecar { sc.close_extensions(); }
     router.stop();
     server.close();
     host.close();

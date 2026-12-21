@@ -718,7 +718,8 @@ impl Hub {
         air_message_id: Option<&str>,
     ) -> RpcResult<String> {
         let phone = if phone_use { Some(self.phone.declare()) } else { None };
-        let ext = self.extensions_for(cwd, None, false)?;
+        let client_id = client.map(|c| c.wire_id());
+        let ext = self.extensions_for(cwd, None, false, client_id.as_deref())?;
         let drop_all = |phone: &Option<Value>, ext: &Value| {
             if let Some(p) = phone { self.phone.drop_server(p.get("serverId").str_or_empty()); }
             if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } }

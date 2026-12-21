@@ -28,7 +28,11 @@ impl Client {
     }
     /// A client that is the bridge itself: sends nowhere.
     pub fn internal(tag: &str) -> ClientRef {
-        Arc::new(Client { id: 0, tag: Some(tag.to_string()), send: Box::new(|_| {}), subs: Mutex::new(HashSet::new()), props: Mutex::new(Map::new()), relay_waits: Mutex::new(HashMap::new()) })
+        Self::tagged(tag, Box::new(|_| {}))
+    }
+    /// A bridge-side client (e.g. an extension) identified by `tag` rather than a socket id, with its own frame sink.
+    pub fn tagged(tag: &str, send: Box<dyn Fn(Value) + Send + Sync>) -> ClientRef {
+        Arc::new(Client { id: 0, tag: Some(tag.to_string()), send, subs: Mutex::new(HashSet::new()), props: Mutex::new(Map::new()), relay_waits: Mutex::new(HashMap::new()) })
     }
     /// The id its messages carry (clientId in the log).
     pub fn wire_id(&self) -> String { match &self.tag { Some(t) => t.clone(), None => self.id.to_string() } }

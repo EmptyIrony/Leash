@@ -89,7 +89,7 @@ impl BarkNotifier {
         }
     }
 
-    fn clients(&self) -> Vec<ClientRef> { (self.clients)() }
+    fn clients(&self) -> Vec<ClientRef> { (self.clients)().into_iter().filter(|c| c.tag.is_none()).collect() }
     fn background(c: &ClientRef) -> bool { c.prop("background").truthy() }
     fn last_seen(c: &ClientRef) -> u64 { c.prop("lastSeen").as_f64().unwrap_or(0.0) as u64 }
 

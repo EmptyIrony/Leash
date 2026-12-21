@@ -35,7 +35,7 @@ const MAX_REMEMBERED: usize = 500;
 pub const RESERVED: [&str; 1] = ["team"];
 
 /// What attach() learns about a conversation about to be created.
-pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub cwd: &'a str, pub thread: bool }
+pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub cwd: &'a str, pub thread: bool, pub client_id: Option<&'a str> }
 
 /// Who calls a tool.
 pub struct CallCtx<'a> { pub binding: &'a Value, pub agent_id: &'a str, pub session_id: Option<&'a str>, pub cwd: &'a str }

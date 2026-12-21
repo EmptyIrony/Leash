@@ -273,3 +273,13 @@ fn a_mac_someone_is_at_alerts_itself_locked_the_phone_gets_bark() {
     rt::sleep_ms(GRACE + SLACK);
     assert_eq!(locked.sent().len(), 1, "nobody at the Mac: Bark");
 }
+
+#[test]
+fn tagged_extension_clients_do_not_suppress_bark() {
+    let ext = Client::tagged("ext:feishu", Box::new(|_| {}));
+    ext.set_prop("lastSeen", rt::now_ms());
+    ext.set_prop("desk", true);
+    let r = rig(obj! {}, vec![ext], 200);
+    r.ask("x");
+    assert_eq!(r.sent().len(), 1, "extension client is ignored by Bark");
+}
