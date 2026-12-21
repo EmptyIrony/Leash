@@ -229,10 +229,11 @@ pub fn normalize_model_key(raw: &str) -> String {
 }
 
 /// Built-in table ordered from most specific prefix to broader family fallback.
-/// Claude 5.5 rates are calibrated directly against Claude Code SDK's wire `total_cost_usd`
-/// observed in the live probe (Turn 1, Turn 2, and resumed Turn 3 matched to 1e-7 USD).
-// Live-calibrated against Claude Code SDK exact `total_cost_usd` on 1M-context >200K turns:
-// Opus 5.5 is flat-rated across its context window (no >200K 2x surcharge), and Fable 5.2 (advisor) is $8 in / $40 out.
+/// Claude 5.5/5.6 rates are calibrated against Claude Code SDK's wire `total_cost_usd`
+/// and Anthropic/LiteLLM published rates:
+/// - Opus 5.5 / 5.6: $4 in / $20 out / $0.20 cache read / $5 5m / $8 1h cache write (flat across 1M context).
+/// - Sonnet 5.5 / 5.6: $2 in / $10 out / $0.10 cache read / $2.50 5m / $4 1h cache write (flat across 1M context).
+/// - Fable 5.2 / Mythos 5.2 (advisor): $8 in / $40 out / $0.20 cache read / $10 5m / $16 1h cache write.
 const CLAUDE_OPUS_5_5: ModelPrice = ModelPrice::new(4.00, 20.00, 0.20, 8.00)
     .with_cache_ttls(5.00, 8.00);
 const CLAUDE_OPUS_5: ModelPrice = ModelPrice::new(5.00, 25.00, 0.50, 6.25)
@@ -240,27 +241,59 @@ const CLAUDE_OPUS_5: ModelPrice = ModelPrice::new(5.00, 25.00, 0.50, 6.25)
     .with_long_context(200_000, 10.00, 37.50, 1.00, 12.50, 20.00);
 const CLAUDE_OPUS_4: ModelPrice = ModelPrice::new(15.00, 75.00, 1.50, 18.75)
     .with_cache_ttls(18.75, 30.00);
-const CLAUDE_FABLE_5_2: ModelPrice = ModelPrice::new(8.00, 40.00, 0.80, 16.00)
+const CLAUDE_FABLE_5_2: ModelPrice = ModelPrice::new(8.00, 40.00, 0.20, 16.00)
     .with_cache_ttls(10.00, 16.00);
+const CLAUDE_FABLE_5_1: ModelPrice = ModelPrice::new(10.00, 50.00, 0.25, 20.00)
+    .with_cache_ttls(12.50, 20.00);
+const CLAUDE_FABLE_5: ModelPrice = ModelPrice::new(10.00, 50.00, 1.00, 20.00)
+    .with_cache_ttls(12.50, 20.00);
+const CLAUDE_SONNET_5_5: ModelPrice = ModelPrice::new(2.00, 10.00, 0.10, 2.50)
+    .with_cache_ttls(2.50, 4.00);
+const CLAUDE_SONNET_5: ModelPrice = ModelPrice::new(2.00, 10.00, 0.20, 2.50)
+    .with_cache_ttls(2.50, 4.00);
 const CLAUDE_SONNET_4_PLUS: ModelPrice = ModelPrice::new(3.00, 15.00, 0.30, 3.75)
     .with_cache_ttls(3.75, 6.00)
     .with_long_context(200_000, 6.00, 22.50, 0.60, 7.50, 12.00);
 const CLAUDE_HAIKU_5_5: ModelPrice = ModelPrice::new(0.10, 0.50, 0.01, 0.125)
-    .with_cache_ttls(0.125, 0.20);
+    .with_cache_ttls(0.125, 0.20)
+    .with_long_context(100_000, 0.50, 2.50, 0.05, 0.625, 1.00);
 const CLAUDE_HAIKU_4_5: ModelPrice = ModelPrice::new(1.00, 5.00, 0.10, 1.25)
     .with_cache_ttls(1.25, 2.00);
 const CLAUDE_HAIKU_3_5: ModelPrice = ModelPrice::new(0.80, 4.00, 0.08, 1.00)
     .with_cache_ttls(1.00, 1.60);
 
+const GEMINI_4_NEON: ModelPrice = ModelPrice::new(3.00, 15.00, 0.15, 0.00);
+const GEMINI_4_CARBON: ModelPrice = ModelPrice::new(4.00, 20.00, 0.20, 0.00);
+const GEMINI_4_HYDROGEN: ModelPrice = ModelPrice::new(1.50, 7.50, 0.075, 0.00);
 const GEMINI_PRO_2_00: ModelPrice = ModelPrice::new(2.00, 12.00, 0.20, 0.00)
     .with_long_context(200_000, 4.00, 18.00, 0.40, 0.00, 0.00);
 const GEMINI_PRO_1_25: ModelPrice = ModelPrice::new(1.25, 10.00, 0.125, 0.00)
     .with_long_context(200_000, 2.50, 15.00, 0.25, 0.00, 0.00);
 
+const GPT_6_2_ASTRA: ModelPrice = ModelPrice::new(8.00, 40.00, 0.40, 10.00)
+    .with_cache_ttls(10.00, 10.00)
+    .with_long_context(272_000, 16.00, 60.00, 0.80, 20.00, 20.00);
+const GPT_6_ASTRA: ModelPrice = ModelPrice::new(10.00, 50.00, 1.00, 12.50)
+    .with_cache_ttls(12.50, 12.50)
+    .with_long_context(272_000, 20.00, 75.00, 2.00, 25.00, 25.00);
+const GPT_6_1_SOL: ModelPrice = ModelPrice::new(2.00, 10.00, 0.10, 2.50)
+    .with_cache_ttls(2.50, 2.50)
+    .with_long_context(272_000, 4.00, 15.00, 0.20, 5.00, 5.00);
+const GPT_6_SOL: ModelPrice = ModelPrice::new(2.00, 10.00, 0.20, 2.50)
+    .with_cache_ttls(2.50, 2.50)
+    .with_long_context(272_000, 4.00, 15.00, 0.40, 5.00, 5.00);
+const GPT_6_1_TERRA: ModelPrice = ModelPrice::new(1.00, 5.00, 0.05, 1.25)
+    .with_cache_ttls(1.25, 1.25)
+    .with_long_context(272_000, 2.00, 7.50, 0.10, 2.50, 2.50);
+const GPT_6_LUNA: ModelPrice = ModelPrice::new(0.10, 0.50, 0.01, 0.125)
+    .with_cache_ttls(0.125, 0.125)
+    .with_long_context(272_000, 0.20, 0.75, 0.02, 0.25, 0.25);
+
 const BUILTIN_PRICES: &[(&str, ModelPrice)] = &[
     // --- Claude (Anthropic) ---
-    // Calibrated against live Claude Code ACP probe (Opus 5.5: $4 in / $20 out / $0.20 cache read / $5 5m / $8 1h cache write;
-    // Fable 5.2 advisor: $8 in / $40 out; Haiku 5.5: $0.10 in / $0.50 out).
+    ("claude-opus-5-6", CLAUDE_OPUS_5_5),
+    ("claude-opus-5.6", CLAUDE_OPUS_5_5),
+    ("opus-5.6", CLAUDE_OPUS_5_5),
     ("claude-opus-5-5", CLAUDE_OPUS_5_5),
     ("claude-opus-5.5", CLAUDE_OPUS_5_5),
     ("opus-5.5", CLAUDE_OPUS_5_5),
@@ -273,12 +306,24 @@ const BUILTIN_PRICES: &[(&str, ModelPrice)] = &[
     ("claude-opus", CLAUDE_OPUS_5),
     ("claude-fable-5-2", CLAUDE_FABLE_5_2),
     ("claude-fable-5.2", CLAUDE_FABLE_5_2),
+    ("claude-fable-5-1", CLAUDE_FABLE_5_1),
+    ("claude-fable-5.1", CLAUDE_FABLE_5_1),
+    ("claude-fable-5", CLAUDE_FABLE_5),
     ("claude-fable", CLAUDE_FABLE_5_2),
     ("fable", CLAUDE_FABLE_5_2),
-    ("claude-sonnet-5-5", CLAUDE_SONNET_4_PLUS),
-    ("claude-sonnet-5.5", CLAUDE_SONNET_4_PLUS),
-    ("sonnet-5.5", CLAUDE_SONNET_4_PLUS),
-    ("claude-sonnet-5", CLAUDE_SONNET_4_PLUS),
+    ("claude-mythos-5-2", CLAUDE_FABLE_5_2),
+    ("claude-mythos-5.2", CLAUDE_FABLE_5_2),
+    ("claude-mythos-5-1", CLAUDE_FABLE_5_1),
+    ("claude-mythos-5.1", CLAUDE_FABLE_5_1),
+    ("claude-mythos-5", CLAUDE_FABLE_5),
+    ("claude-mythos", CLAUDE_FABLE_5_2),
+    ("claude-sonnet-5-6", CLAUDE_SONNET_5_5),
+    ("claude-sonnet-5.6", CLAUDE_SONNET_5_5),
+    ("sonnet-5.6", CLAUDE_SONNET_5_5),
+    ("claude-sonnet-5-5", CLAUDE_SONNET_5_5),
+    ("claude-sonnet-5.5", CLAUDE_SONNET_5_5),
+    ("sonnet-5.5", CLAUDE_SONNET_5_5),
+    ("claude-sonnet-5", CLAUDE_SONNET_5),
     ("claude-sonnet-4", CLAUDE_SONNET_4_PLUS),
     ("claude-sonnet", CLAUDE_SONNET_4_PLUS),
     ("claude-3-7-sonnet", ModelPrice::new(3.00, 15.00, 0.30, 3.75).with_cache_ttls(3.75, 6.00)),
@@ -291,33 +336,39 @@ const BUILTIN_PRICES: &[(&str, ModelPrice)] = &[
     ("claude-haiku", CLAUDE_HAIKU_3_5),
     // Short aliases used in Claude configOptions
     ("opus", CLAUDE_OPUS_5_5),
-    ("sonnet", CLAUDE_SONNET_4_PLUS),
+    ("sonnet", CLAUDE_SONNET_5_5),
     ("haiku", CLAUDE_HAIKU_5_5),
 
     // --- Gemini / Antigravity (Google) ---
-    ("gemini-4-neon", GEMINI_PRO_2_00),
-    ("gemini-4-carbon", GEMINI_PRO_1_25),
-    ("gemini-4-hydrogen", ModelPrice::new(0.30, 2.50, 0.03, 0.00)),
-    ("gemini-pro-orchestrator-neon", GEMINI_PRO_2_00),
-    ("gemini-pro-orchestrator-argon", GEMINI_PRO_1_25),
-    ("gemini-pro-orchestrator", GEMINI_PRO_1_25),
+    ("gemini-4-neon", GEMINI_4_NEON),
+    ("gemini-4-carbon", GEMINI_4_CARBON),
+    ("gemini-4-argon", GEMINI_4_CARBON),
+    ("gemini-4-hydrogen", GEMINI_4_HYDROGEN),
+    ("gemini-4-helium", GEMINI_4_HYDROGEN),
+    ("gemini-pro-orchestrator-neon", GEMINI_4_NEON),
+    ("gemini-pro-orchestrator-argon", GEMINI_4_CARBON),
+    ("gemini-pro-orchestrator", GEMINI_4_NEON),
     ("gemini-3-pro", GEMINI_PRO_2_00),
-    ("gemini-3-flash", ModelPrice::new(0.30, 2.50, 0.03, 0.00)),
+    ("gemini-3-flash", ModelPrice::new(0.50, 3.00, 0.05, 0.00)),
     ("gemini-2.5-pro", GEMINI_PRO_1_25),
     ("gemini-2.5-flash-lite", ModelPrice::new(0.10, 0.40, 0.01, 0.00)),
     ("gemini-2.5-flash", ModelPrice::new(0.30, 2.50, 0.03, 0.00)),
     ("gemini-2.0-flash", ModelPrice::new(0.10, 0.40, 0.025, 0.00)),
 
     // --- OpenAI / Codex ---
-    ("gpt-6.3-astra", ModelPrice::new(2.50, 15.00, 0.25, 0.00)),
-    ("gpt-6.2-astra", ModelPrice::new(2.50, 15.00, 0.25, 0.00)),
-    ("gpt-6-astra", ModelPrice::new(2.50, 15.00, 0.25, 0.00)),
-    ("gpt-6.2-sol", ModelPrice::new(1.75, 14.00, 0.175, 0.00)),
-    ("gpt-6.1-sol", ModelPrice::new(1.75, 14.00, 0.175, 0.00)),
-    ("gpt-6-sol", ModelPrice::new(1.75, 14.00, 0.175, 0.00)),
-    ("gpt-6.1-terra", ModelPrice::new(1.50, 10.00, 0.15, 0.00)),
-    ("gpt-6-luna", ModelPrice::new(0.40, 1.60, 0.04, 0.00)),
-    ("gpt-5.6-luna", ModelPrice::new(0.40, 1.60, 0.04, 0.00)),
+    ("gpt-6.3-astra", GPT_6_2_ASTRA),
+    ("gpt-6.2-astra", GPT_6_2_ASTRA),
+    ("gpt-6-astra", GPT_6_ASTRA),
+    ("gpt-6.2-sol", GPT_6_1_SOL),
+    ("gpt-6.1-sol", GPT_6_1_SOL),
+    ("gpt-6-sol", GPT_6_SOL),
+    ("gpt-6.1-terra", GPT_6_1_TERRA),
+    ("gpt-6-luna", GPT_6_LUNA),
+    ("gpt-5.6-sol", ModelPrice::new(5.00, 30.00, 0.50, 6.25).with_cache_ttls(6.25, 6.25)),
+    ("gpt-5.6-terra", ModelPrice::new(2.00, 12.00, 0.20, 2.50).with_cache_ttls(2.50, 2.50)),
+    ("gpt-5.6-luna", ModelPrice::new(0.20, 1.20, 0.02, 0.25).with_cache_ttls(0.25, 0.25)),
+    ("gpt-5.6", ModelPrice::new(5.00, 30.00, 0.50, 6.25).with_cache_ttls(6.25, 6.25)),
+    ("gpt-5.5", ModelPrice::new(5.00, 30.00, 0.50, 0.00)),
     ("gpt-5.4", ModelPrice::new(2.50, 15.00, 0.25, 0.00)),
     ("gpt-5.3", ModelPrice::new(1.75, 14.00, 0.175, 0.00)),
     ("gpt-5.2", ModelPrice::new(1.75, 14.00, 0.175, 0.00)),

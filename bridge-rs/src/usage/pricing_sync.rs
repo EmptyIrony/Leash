@@ -149,16 +149,38 @@ pub fn parse_litellm_pricing(root: &Value) -> BTreeMap<String, ModelPrice> {
         let cw_1h = per_token_to_per_million(val, "cache_creation_input_token_cost_above_1hr").filter(|n| *n > 0.0);
         let cache_write = cw_5m.or(cw_1h).unwrap_or(0.0);
 
-        let input_long = per_token_to_per_million(val, "input_cost_per_token_above_200k_tokens").filter(|n| *n > 0.0);
-        let output_long = per_token_to_per_million(val, "output_cost_per_token_above_200k_tokens").filter(|n| *n > 0.0);
-        let cache_read_long = per_token_to_per_million(val, "cache_read_input_token_cost_above_200k_tokens");
-        let cw_5m_long = per_token_to_per_million(val, "cache_creation_input_token_cost_above_200k_tokens");
-        let cw_1h_long = per_token_to_per_million(val, "cache_creation_input_token_cost_above_1hr_above_200k_tokens");
-        let long_context_threshold = if input_long.is_some() || output_long.is_some() {
-            Some(200_000)
-        } else {
-            None
-        };
+        let mut long_context_threshold = None;
+        let mut input_long = None;
+        let mut output_long = None;
+        let mut cache_read_long = None;
+        let mut cw_5m_long = None;
+        let mut cw_1h_long = None;
+        for (threshold, suffix) in [
+            (200_000u64, "above_200k_tokens"),
+            (272_000u64, "above_272k_tokens"),
+            (100_000u64, "above_100k_tokens"),
+        ] {
+            let in_l = per_token_to_per_million(val, &format!("input_cost_per_token_{}", suffix))
+                .filter(|n| *n > 0.0);
+            let out_l = per_token_to_per_million(val, &format!("output_cost_per_token_{}", suffix))
+                .filter(|n| *n > 0.0);
+            if in_l.is_some() || out_l.is_some() {
+                long_context_threshold = Some(threshold);
+                input_long = in_l;
+                output_long = out_l;
+                cache_read_long =
+                    per_token_to_per_million(val, &format!("cache_read_input_token_cost_{}", suffix));
+                cw_5m_long = per_token_to_per_million(
+                    val,
+                    &format!("cache_creation_input_token_cost_{}", suffix),
+                );
+                cw_1h_long = per_token_to_per_million(
+                    val,
+                    &format!("cache_creation_input_token_cost_above_1hr_{}", suffix),
+                );
+                break;
+            }
+        }
 
         let price = ModelPrice {
             input,

@@ -306,14 +306,14 @@ fn agy_probe_thought_tokens_not_double_counted() {
     assert!(!t2[0].tokens.thought_separate, "2315 + 8778 + 26 == 11119");
     assert_eq!(t2[0].tokens.billable_output_tokens(), 26);
 
-    // Pricing check: gemini-4-neon = $2/M in, $12/M out, $0.20/M cache read
+    // Pricing check: gemini-4-neon = $3/M in, $15/M out, $0.15/M cache read
     let pricing = PricingTable::default();
     let c1 = pricing.price_turn(&t1, None);
-    approx(c1.total_cost_usd, (10977.0 * 2.0 + 35.0 * 12.0) / 1e6, 1e-9);
+    approx(c1.total_cost_usd, (10977.0 * 3.0 + 35.0 * 15.0) / 1e6, 1e-9);
     assert_eq!(c1.source, CostSource::Estimated);
 
     let c2 = pricing.price_turn(&t2, None);
-    approx(c2.total_cost_usd, (2315.0 * 2.0 + 8778.0 * 0.20 + 26.0 * 12.0) / 1e6, 1e-9);
+    approx(c2.total_cost_usd, (2315.0 * 3.0 + 8778.0 * 0.15 + 26.0 * 15.0) / 1e6, 1e-9);
 }
 
 #[test]
@@ -415,12 +415,12 @@ fn codex_probe_uses_model_usage_and_cache_write_key() {
     assert_eq!(ec[0].tokens.thought_tokens, 60);
     assert!(!ec[0].tokens.thought_separate, "200+800+400+100 == 1500");
 
-    // Pricing check: gpt-6.2-sol = $1.75/M in, $14/M out, $0.175/M cache read
+    // Pricing check: gpt-6.2-sol = $2/M in, $10/M out, $0.10/M cache read
     let pricing = PricingTable::default();
     let c1 = pricing.price_turn(&e1, None);
-    approx(c1.total_cost_usd, (6968.0 * 1.75 + 12928.0 * 0.175 + 5.0 * 14.0) / 1e6, 1e-9);
+    approx(c1.total_cost_usd, (6968.0 * 2.0 + 12928.0 * 0.10 + 5.0 * 10.0) / 1e6, 1e-9);
     let c2 = pricing.price_turn(&e2, None);
-    approx(c2.total_cost_usd, (24.0 * 1.75 + 19893.0 * 0.175 + 5.0 * 14.0) / 1e6, 1e-9);
+    approx(c2.total_cost_usd, (24.0 * 2.0 + 19893.0 * 0.10 + 5.0 * 10.0) / 1e6, 1e-9);
     // Bracketed effort suffix normalizes to the same model price
     assert_eq!(pricing.lookup("gpt-6.2-sol[ultra]"), pricing.lookup("gpt-6.2-sol"));
 }
@@ -441,7 +441,7 @@ fn detects_disjoint_thought_tokens_when_adapter_reports_them_separately() {
     assert_eq!(e[0].tokens.billable_output_tokens(), 500);
     let pricing = PricingTable::default();
     let c = pricing.price_turn(&e, None);
-    approx(c.total_cost_usd, (1000.0 * 2.0 + 500.0 * 0.20 + 500.0 * 12.0) / 1e6, 1e-9);
+    approx(c.total_cost_usd, (1000.0 * 3.0 + 500.0 * 0.15 + 500.0 * 15.0) / 1e6, 1e-9);
 }
 
 #[test]
@@ -944,6 +944,18 @@ fn tiered_long_context_and_cache_ttl_pricing() {
     multi_step_acp.is_single_call = false;
     // Standard Sonnet 4 rates: (100K*3 + 150K*0.30 + 10K*15) / 1e6 = 0.30 + 0.045 + 0.15 = $0.495
     approx(sonnet.cost_usd(&multi_step_acp), 0.495, 1e-9);
+
+    // 6. Claude 5.6 models: Opus 5.6 ($4/$20 flat) and Sonnet 5.6 ($2/$10 flat)
+    let opus56 = table.lookup("claude-opus-5-6").unwrap();
+    assert_eq!(opus56, opus);
+    assert_eq!(table.lookup("Opus 5.6"), Some(opus));
+    approx(opus56.cost_usd(&long_single), 0.63, 1e-9);
+
+    let sonnet56 = table.lookup("claude-sonnet-5-6").unwrap();
+    assert_eq!(table.lookup("Sonnet 5.6"), Some(sonnet56));
+    assert_eq!(table.lookup("claude-sonnet-5-5"), Some(sonnet56));
+    // (100K*2 + 150K*0.10 + 10K*10) / 1e6 = 0.20 + 0.015 + 0.10 = $0.315 (flat across >200K)
+    approx(sonnet56.cost_usd(&long_single), 0.315, 1e-9);
 }
 
 #[test]
@@ -974,7 +986,9 @@ fn litellm_remote_pricing_sync_cache_and_priority() {
             "mode": "responses",
             "input_cost_per_token": 0.000004,
             "output_cost_per_token": 0.000016,
-            "cache_read_input_token_cost": 0.0000004
+            "cache_read_input_token_cost": 0.0000004,
+            "input_cost_per_token_above_272k_tokens": 0.000008,
+            "output_cost_per_token_above_272k_tokens": 0.000024
         },
         "bedrock/anthropic.claude-sonnet-4": {
             "mode": "chat",
@@ -1016,6 +1030,9 @@ fn litellm_remote_pricing_sync_cache_and_priority() {
     let frontier = table.lookup("gpt-7-frontier").unwrap();
     approx(frontier.input, 4.0, 1e-6);
     approx(frontier.output, 16.0, 1e-6);
+    assert_eq!(frontier.long_context_threshold, Some(272_000));
+    approx(frontier.input_long.unwrap(), 8.0, 1e-6);
+    approx(frontier.output_long.unwrap(), 24.0, 1e-6);
     let sonnet4 = table.lookup("claude-sonnet-4-20250514").unwrap();
     approx(sonnet4.input, 3.5, 1e-6);
     assert_eq!(sonnet4.long_context_threshold, Some(200_000));
