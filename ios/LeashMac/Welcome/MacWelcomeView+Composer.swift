@@ -319,7 +319,7 @@ extension MacWelcomeView {
     }
 
     var homePlaceholder: String {
-        "直接问 \(conciseSelectedModel)…（↩ 发送，⇧↩ 换行，⌘⇧M 语音输入）"
+        String(localized: "Ask \(conciseSelectedModel)… (↩ send, ⇧↩ newline, ⌘⇧M voice)")
     }
 
     @ViewBuilder var homeModeMenu: some View {
@@ -327,7 +327,7 @@ extension MacWelcomeView {
         if !modes.isEmpty {
             let current = selectedMode ?? modes.first?.value ?? "default"
             let approveAll = ModeNames.approvesAll(current)
-            let labelText = ModeNames.name(current, agent: selectedAgent, fallback: modes.first { $0.value == current }?.name ?? "Mode")
+            let labelText = ModeNames.name(current, agent: selectedAgent, fallback: modes.first { $0.value == current }?.name ?? String(localized: "Mode"))
             Menu {
                 Picker("Mode", selection: Binding(
                     get: { current },

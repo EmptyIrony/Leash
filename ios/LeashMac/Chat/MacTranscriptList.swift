@@ -74,14 +74,14 @@ struct MacTranscriptList: NSViewRepresentable {
 /// The scroll view, reporting what the coordinator needs to tell a person's scrolling from its own.
 final class TranscriptScrollView: NSScrollView {
     var onWillUserScroll: (() -> Void)?
-    var onDidUserScroll: (() -> Void)?
+    var onDidUserScroll: ((NSEvent) -> Void)?
     var onLayout: (() -> Void)?
     var onEndLiveResize: (() -> Void)?
 
     override func scrollWheel(with event: NSEvent) {
         onWillUserScroll?()
         super.scrollWheel(with: event)
-        onDidUserScroll?()
+        onDidUserScroll?(event)
     }
 
     override func layout() {

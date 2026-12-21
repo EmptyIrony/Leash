@@ -191,10 +191,10 @@ extension ChatView {
     /// Vibrant interactive starter shown inside an empty macOS conversation so anyone can start with 1 click.
     var macEmptyStarter: some View {
         let starters: [(icon: String, title: LocalizedStringKey, prompt: String)] = [
-            ("map.fill", "Explain this project", "Give me a concise overview of this project's structure, key files, and how everything fits together."),
-            ("clock.arrow.circlepath", "Review recent changes", "Summarize recent git changes and uncommitted work in this folder, highlighting anything risky."),
-            ("ant.fill", "Find bugs & edge cases", "Inspect the codebase for subtle bugs, race conditions, or error-handling gaps."),
-            ("sparkles", "Suggest improvements", "Identify the highest-impact performance or UX improvements we can make next.")
+            ("map.fill", "Explain this project", String(localized: "Give me a concise overview of this project's structure, key files, and how everything fits together.")),
+            ("clock.arrow.circlepath", "Review recent changes", String(localized: "Summarize recent git changes and uncommitted work in this folder, highlighting anything risky.")),
+            ("ant.fill", "Find bugs & edge cases", String(localized: "Inspect the codebase for subtle bugs, race conditions, or error-handling gaps.")),
+            ("sparkles", "Suggest improvements", String(localized: "Identify the highest-impact performance or UX improvements we can make next."))
         ]
 
         return VStack(spacing: 24) {

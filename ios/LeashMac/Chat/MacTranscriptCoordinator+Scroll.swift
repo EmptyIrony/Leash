@@ -271,6 +271,7 @@ extension MacTranscriptCoordinator {
         let clip = scroll.contentView
         clip.setBoundsOrigin(NSPoint(x: clip.bounds.origin.x, y: y))
         scroll.reflectScrolledClipView(clip)
+        lastLiveScrollY = clip.bounds.origin.y
     }
 
     // MARK: end follower
@@ -338,7 +339,9 @@ extension MacTranscriptCoordinator {
     func restoreAnchor(_ anchor: (id: AnyHashable, offset: CGFloat)?) {
         guard let anchor, let i = indexOf[anchor.id], let table = tableView, let scroll = scrollView else { return }
         let clip = scroll.contentView
-        let y = table.rect(ofRow: i).minY - anchor.offset - scroll.contentInsets.top
+        let rawY = table.rect(ofRow: i).minY - anchor.offset - scroll.contentInsets.top
+        let minY = -scroll.contentInsets.top
+        let y = min(max(rawY, minY), endY)
         guard abs(clip.bounds.origin.y - y) >= 0.5 else { return }
         stopFollowing()
         clip.setBoundsOrigin(NSPoint(x: clip.bounds.origin.x, y: y))
@@ -356,20 +359,25 @@ extension MacTranscriptCoordinator {
         if !refined.isEmpty { applyRefined() }   // scroll over the real heights already measured
     }
 
-    func userDidScroll() {
+    func userDidScroll(_ event: NSEvent? = nil) {
         lastUserScroll = Date()
         setPinned(distanceToEnd <= Self.repinDistance)
-        checkNearTop()
+        let scrollingUp = event.map { $0.scrollingDeltaY > 0 } ?? false
+        checkNearTop(scrollingUp: scrollingUp)
     }
 
     @objc func liveScrolled(_ note: Notification) {
         lastUserScroll = Date()
         setPinned(distanceToEnd <= Self.repinDistance)
-        checkNearTop()
+        let currentY = scrollView?.contentView.bounds.minY ?? 0
+        let movedUp = currentY < lastLiveScrollY - 0.5
+        lastLiveScrollY = currentY
+        checkNearTop(scrollingUp: movedUp)
     }
 
-    func checkNearTop() {
-        guard positioned, !pinned, !ids.isEmpty, let scroll = scrollView else { return }
+    func checkNearTop(scrollingUp: Bool = false) {
+        guard positioned, !ids.isEmpty, let scroll = scrollView else { return }
+        guard !pinned || scrollingUp else { return }
         let topDistance = scroll.contentView.bounds.minY + scroll.contentInsets.top
         if topDistance <= 300 {
             onNearTop?()

@@ -207,7 +207,8 @@ extension MacSidebarView {
         if !model.isConfigured { return String(localized: "未配对") }
         if !model.isConnected { return model.statusText }
         let readyCount = model.agents.filter(\.isReady).count
-        if readyCount > 0 { return "\(readyCount) 个 Agent 就绪" }
+        if readyCount == 1 { return String(localized: "1 agent ready") }
+        if readyCount > 1 { return String(localized: "\(readyCount) agents ready") }
         return String(localized: "已连接")
     }
 

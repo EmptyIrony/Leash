@@ -220,7 +220,7 @@ struct MacAmbientPillView: View {
                         HStack(spacing: 5) {
                             Text(model.agentLabel(activeAgentId)).font(.system(size: 10.5, weight: .medium)).foregroundStyle(auraColor).lineLimit(1)
                             if let subtitle = headerSubtitle {
-                                Text("·").font(.system(size: 10.5)).foregroundStyle(Self.inkTertiary)
+                                Text(verbatim: "·").font(.system(size: 10.5)).foregroundStyle(Self.inkTertiary)
                                 Text(subtitle).font(.system(size: 10.5)).foregroundStyle(Self.inkSecondary).lineLimit(1).truncationMode(.middle)
                             }
                         }
@@ -337,7 +337,7 @@ struct MacAmbientPillView: View {
     }
 
     private var extraCountBadge: String? {
-        model.pending.count > 1 ? "+\(model.pending.count - 1)" : (model.running.count > 1 ? "\(model.running.count) active" : nil)
+        model.pending.count > 1 ? "+\(model.pending.count - 1)" : (model.running.count > 1 ? String(localized: "\(model.running.count) active") : nil)
     }
 
     private var runningStatusDescription: String {
@@ -369,7 +369,9 @@ struct MacAmbientPillView: View {
     private var idleStatusDescription: String {
         guard model.isConnected else { return String(localized: "Waiting for bridge connection") }
         let n = model.agents.filter(\.isReady).count
-        return n > 0 ? String(localized: "\(n) agent\(n == 1 ? "" : "s") ready · Click to open") : String(localized: "Connected · Click to open")
+        if n == 1 { return String(localized: "1 agent ready · Click to open") }
+        if n > 1 { return String(localized: "\(n) agents ready · Click to open") }
+        return String(localized: "Connected · Click to open")
     }
 
     private func activeToolDescription(in store: ChatStore) -> String? {

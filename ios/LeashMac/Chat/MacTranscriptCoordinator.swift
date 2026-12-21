@@ -54,6 +54,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     var refined: [AnyHashable: CGFloat] = [:]
     var refineScheduled = false
     var lastUserScroll = Date.distantPast
+    var lastLiveScrollY: CGFloat = 0
     /// The rows fade in once placed at the end (a conversation opening or switched to).
     var fadePending = false
     /// The table shows rows only once it has a width to measure them at: rows laid out before that at a placeholder
@@ -129,7 +130,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         NotificationCenter.default.addObserver(self, selector: #selector(liveScrolled(_:)),
                                                name: NSScrollView.didLiveScrollNotification, object: scroll)
         scroll.onWillUserScroll = { [weak self] in self?.userWillScroll() }
-        scroll.onDidUserScroll = { [weak self] in self?.userDidScroll() }
+        scroll.onDidUserScroll = { [weak self] event in self?.userDidScroll(event) }
         scroll.onLayout = { [weak self] in self?.layoutChanged() }
         scroll.onEndLiveResize = { [weak self] in self?.remeasureAll() }
         installWheelRouting()
@@ -292,7 +293,8 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         lastContentVersion = contentVersion
         prebuilt.removeAll()
         let old = ids
-        let anchor = pinned ? nil : captureAnchor()
+        let firstOldContentID = old.first { $0 != loaderRowID }
+        let anchor = (positioned && !old.isEmpty) ? captureAnchor() : nil
         ids = new
         content = rows
         indexOf = [:]
@@ -311,6 +313,10 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             }
         }
         let appendedAtEnd = removed.isEmpty && inserted.first == old.count
+        let prependedAbove: Bool = {
+            guard let id = firstOldContentID, let newIdx = indexOf[id] else { return false }
+            return inserted.contains { $0 < newIdx && new[$0] != loaderRowID }
+        }()
         // the first rows, or another conversation in the same view: start over at its end
         let fresh = old.isEmpty || live.isDisjoint(with: old)
         guard loaded else {
@@ -407,7 +413,14 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             refreshVisible()
         }
         guard positioned else { return }
-        if pinned {
+        if prependedAbove {
+            if anchor != nil {
+                restoreAnchor(anchor)
+                setPinned(distanceToEnd <= Self.repinDistance)
+            } else if pinned {
+                followChange()
+            }
+        } else if pinned {
             followChange()
         } else {
             restoreAnchor(anchor)

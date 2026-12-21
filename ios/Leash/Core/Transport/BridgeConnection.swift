@@ -10,7 +10,8 @@ struct BridgeError: LocalizedError {
     var agentName: String? = nil
     /// -32020 (conversation open elsewhere): who holds it ("cli", "claude-desktop", …)
     var holder: String? { problem?.holder?.entrypoint }
-    var errorDescription: String? { problem.map { $0.text(agentName: agentName) } ?? message }    static let lockedElsewhere = -32020
+    var errorDescription: String? { problem.map { $0.text(agentName: agentName) } ?? message }
+    static let lockedElsewhere = -32020
     static let changedElsewhere = -32021
     /// bridge/unqueue: the queued message already went out
     static let alreadySent = -32024

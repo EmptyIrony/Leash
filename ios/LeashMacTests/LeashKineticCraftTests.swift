@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Leash
 
@@ -110,5 +112,48 @@ final class LeashKineticCraftTests: XCTestCase {
         nav.showInspector = false
         XCTAssertFalse(nav.isSplitActive)
         XCTAssertEqual(nav.focusedPane, .primary)
+    }
+
+    func testShortTranscriptWheelScrollUpTriggersLoadEarlierAndPrependStaysAnchored() {
+        let coordinator = MacTranscriptCoordinator()
+        let scroll = coordinator.build()
+        scroll.frame = NSRect(x: 0, y: 0, width: 640, height: 600)
+        scroll.layoutSubtreeIfNeeded()
+
+        let loaderID = AnyHashable("loader")
+        coordinator.loaderRowID = loaderID
+        var nearTopHits = 0
+        coordinator.onNearTop = { nearTopHits += 1 }
+
+        func rowView(_ height: CGFloat) -> AnyView {
+            AnyView(Color.clear.frame(height: height))
+        }
+
+        let initialIDs: [AnyHashable] = [loaderID, AnyHashable("msg-1"), AnyHashable("msg-2")]
+        let initialHeights: [CGFloat] = [36, 48, 48]
+        coordinator.update(ids: initialIDs, content: { i in rowView(initialHeights[i]) }, contentVersion: 1)
+        coordinator.apply(insets: EdgeInsets(top: 16, leading: 0, bottom: 20, trailing: 0))
+        coordinator.layoutChanged()
+
+        XCTAssertTrue(coordinator.positioned)
+        XCTAssertTrue(coordinator.pinned, "Short transcript fits in viewport so it starts pinned")
+
+        // Passive check while pinned must not auto-load unprompted.
+        coordinator.checkNearTop(scrollingUp: false)
+        XCTAssertEqual(nearTopHits, 0)
+
+        // Upward wheel scroll while at top of a short transcript must trigger loading earlier messages.
+        coordinator.checkNearTop(scrollingUp: true)
+        XCTAssertEqual(nearTopHits, 1)
+
+        // Prepending older rows above msg-1 clamps cleanly to endY without jumping to row 0 or starting a spring glide.
+        let olderIDs = (1...20).map { AnyHashable("old-\($0)") }
+        let nextIDs: [AnyHashable] = [loaderID] + olderIDs + [AnyHashable("msg-1"), AnyHashable("msg-2")]
+        let nextHeights: [CGFloat] = [36] + Array(repeating: 80, count: 20) + [48, 48]
+        coordinator.update(ids: nextIDs, content: { i in rowView(nextHeights[i]) }, contentVersion: 2)
+
+        XCTAssertNil(coordinator.follower, "Prepending earlier messages should anchor immediately without spring gliding from row 0")
+        XCTAssertEqual(scroll.contentView.bounds.origin.y, coordinator.endY, accuracy: 1.0)
+        XCTAssertGreaterThan(coordinator.contentHeight, scroll.contentView.bounds.height)
     }
 }

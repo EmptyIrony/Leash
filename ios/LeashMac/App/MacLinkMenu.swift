@@ -201,7 +201,7 @@ enum MacLinkMenu {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        let copy = NSMenuItem(title: "Copy Diagnostics", action: #selector(Target.copy(_:)), keyEquivalent: "")
+        let copy = NSMenuItem(title: String(localized: "Copy Diagnostics"), action: #selector(Target.copy(_:)), keyEquivalent: "")
         copy.target = target
         copy.representedObject = report
         menu.addItem(copy)
