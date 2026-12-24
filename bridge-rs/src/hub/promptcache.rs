@@ -48,6 +48,11 @@ pub(crate) fn finished_compaction(u: &Value) -> Option<ContextCompaction> {
     })
 }
 
+/// ACP Session Compaction RFD (e.g. codex-acp when opted in): a compaction completed.
+pub(crate) fn rfd_compaction_completed(u: &Value) -> bool {
+    u.get("sessionUpdate").as_str() == Some("compaction_update") && u.get("status").as_str() == Some("completed")
+}
+
 fn compaction_notice(c: &ContextCompaction) -> Value {
     BridgeNotice { notice: NoticeKind::ContextCompacted, severity: NoticeSeverity::Info, description: None, compaction: Some(c.clone()) }.update(LeashMeta::synthetic().meta())
 }
@@ -57,6 +62,7 @@ impl Hub {
     /// the conversation later.
     pub(crate) fn note_compaction(&self, st: &mut Locked<'_>, sid: &str, c: ContextCompaction) {
         self.record(st, sid, compaction_notice(&c));
+        st.outbox.push(super::HubEvent::Compacted { session_id: sid.to_string() });
         let Some(s) = st.sessions.get_mut(sid).filter(|s| !s.running && s.loading.is_none()) else { return };
         if let Some(store) = &self.usage { store.save_compaction(&self.id, sid, Some(&c)); }
         s.compaction = Some(c);
@@ -76,6 +82,7 @@ impl Hub {
         let Some(c) = s.compaction.clone() else { return };
         if changed.is_some_and(|t| t > c.at + ELSEWHERE_SLACK_MS) { self.forget_compaction(s); return; }
         self.record(st, sid, compaction_notice(&c));
+        st.outbox.push(super::HubEvent::Compacted { session_id: sid.to_string() });
     }
 
     /// A raw SDK message of Claude Code: a model request of the main conversation starts the cache's clock over; a
@@ -86,8 +93,14 @@ impl Hub {
         let msg = params.get("message");
         let Some(s) = st.sessions.get_mut(&sid) else { return };
         match msg.get("type").as_str().unwrap_or("") {
-            "system" if msg.get("subtype").as_str() == Some("compact_boundary") => self.forget_cache(st, &sid),
-            "conversation_reset" => self.forget_cache(st, &sid),
+            "system" if msg.get("subtype").as_str() == Some("compact_boundary") => {
+                self.forget_cache(st, &sid);
+                st.outbox.push(super::HubEvent::Compacted { session_id: sid });
+            }
+            "conversation_reset" => {
+                self.forget_cache(st, &sid);
+                st.outbox.push(super::HubEvent::Compacted { session_id: sid });
+            }
             "assistant" if msg.get("parent_tool_use_id").is_null() => {
                 let m = msg.get("message");
                 let model = m.get("model").as_str().unwrap_or("");

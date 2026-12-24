@@ -101,17 +101,18 @@ impl Hub {
                         s.shell_context.push(SHELL_PROMPT_REMINDER.to_string());
                     }
                 }
-                self.prepare_turn_locked(&mut st, &sid, items, false).ok()
+                self.prepare_turn_locked(&mut st, &sid, items, false, None).ok()
             } else {
                 None
             }
         };
         let prompted = turn.is_some();
-        if let Some((agent, prompt)) = turn {
+        if let Some((agent, mut prompt)) = turn {
             let h = self.clone();
             let sid_bg = sid.clone();
             rt::spawn("shell-prompt", move || {
-                if let Err(e) = h.exec_turn_call(&sid_bg, agent, prompt, obj! { "sessionId" => sid_bg.as_str() }) {
+                let notes = h.attach_project_prompt(&sid_bg, &mut prompt);
+                if let Err(e) = h.exec_turn_call(&sid_bg, agent, prompt, obj! { "sessionId" => sid_bg.as_str() }, notes) {
                     h.log(format!("shell prompt failed: {}", e.message));
                 }
             });

@@ -19,8 +19,13 @@ impl ProjectExtension {
 impl Extension for ProjectExtension {
     fn name(&self) -> &str { PROJECT_SERVER }
     fn title(&self) -> &str { "Leash Project" }
-    fn attach(&self, cx: &AttachCtx) -> Result<Value, String> { Ok(match cx.project { Some(p) => obj! { "project" => p }, None => Value::Null }) }
-    fn instructions(&self, b: &Value) -> Result<Option<String>, String> { Ok(self.projects().and_then(|p| p.instructions(b.get("project").str_or_empty()))) }
+    fn attach(&self, cx: &AttachCtx) -> Result<Value, String> {
+        let Some(pid) = cx.project else { return Ok(Value::Null) };
+        Ok(self.projects().and_then(|p| p.attach_binding(pid, cx.forked_from)).unwrap_or_else(|| obj! { "project" => pid }))
+    }
+    fn instructions_for(&self, b: &Value, session_id: Option<&str>) -> Result<Option<String>, String> {
+        Ok(self.projects().and_then(|p| p.instructions_for(b, session_id)))
+    }
     fn tools(&self, b: &Value) -> Result<Vec<Value>, String> { Ok(self.projects().map(|p| p.tool_defs(b.get("project").str_or_empty())).unwrap_or_default()) }
     fn call(&self, tool: &str, args: &Value, cx: &CallCtx, _: &Cancel) -> Result<Value, String> {
         let p = self.projects().ok_or("projects are not running")?;

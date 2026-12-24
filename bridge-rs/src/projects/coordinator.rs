@@ -4,22 +4,115 @@
 use super::tasks::prompt_of;
 use super::{busy, words, Projects, St, PROJECT_SERVER};
 use crate::acp::{RpcError, RpcResult};
-use crate::handoff::words::clip_str;
-use crate::hub::Hub;
+use crate::handoff::words::{clip_str, key};
+use crate::hub::{projectnotes, Hub, PromptAddition};
+use crate::json::Value;
 use crate::protocol::*;
 use crate::rt;
 
 impl Projects {
-    /// What its system prompt says (ext/project.rs).
-    pub fn instructions(&self, pid: &str) -> Option<String> { let st = self.lock(); st.project(pid).map(|p| words::instructions(p, &self.label(&p.agent))) }
+    /// Binding for a newly created or forked coordinator conversation (ext/project.rs): freezes the notes into it.
+    pub fn attach_binding(&self, pid: &str, forked_from: Option<&str>) -> Option<Value> {
+        let mut st = self.lock();
+        let p = st.project_mut(pid)?;
+        let (notes, rev) = if forked_from.is_some() && p.coordinator.session_id.as_deref() == forked_from {
+            if let Some(n) = p.coordinator.prompt_notes.clone() {
+                (n, p.coordinator.prompt_notes_revision.unwrap_or(0))
+            } else {
+                // legacy conversation forked before its first load: freeze current notes for both
+                let n = words::clip_notes(&p.notes);
+                let r = p.context.revision;
+                p.coordinator.prompt_notes = Some(n.clone());
+                p.coordinator.prompt_notes_revision = Some(r);
+                if p.coordinator.seen_notes_revision.is_none() { p.coordinator.seen_notes_revision = Some(r); }
+                self.save_soon(&mut st);
+                (n, r)
+            }
+        } else {
+            (words::clip_notes(&p.notes), p.context.revision)
+        };
+        Some(obj! { "project" => pid, "notes" => notes.as_str(), "notesRevision" => rev })
+    }
 
-    fn new_coordinator(&self, agent: &str, cwd: &str, pid: &str) -> RpcResult<(Hub, String)> {
+    /// What its system prompt says (ext/project.rs), keeping the notes frozen as of creation (or first load for legacy).
+    pub fn instructions_for(&self, binding: &Value, session_id: Option<&str>) -> Option<String> {
+        let pid = binding.get("project").str_or_empty();
+        if let Some(notes) = binding.get("notes").as_str() {
+            let rev = binding.get("notesRevision").as_u64();
+            let st = self.lock();
+            return st.project(pid).map(|p| words::instructions(p, &self.label(&p.agent), notes, rev));
+        }
+        let mut st = self.lock();
+        let label = st.project(pid).map(|p| self.label(&p.agent))?;
+        let p = st.project_mut(pid)?;
+        let is_current = session_id.is_none() || p.coordinator.session_id.as_deref() == session_id;
+        let (notes, rev) = if is_current {
+            if let Some(n) = p.coordinator.prompt_notes.clone() {
+                (n, p.coordinator.prompt_notes_revision)
+            } else {
+                // a conversation from before this change: freeze the notes of this load and keep them from here on
+                let n = words::clip_notes(&p.notes);
+                let r = p.context.revision;
+                p.coordinator.prompt_notes = Some(n.clone());
+                p.coordinator.prompt_notes_revision = Some(r);
+                if p.coordinator.seen_notes_revision.is_none() { p.coordinator.seen_notes_revision = Some(r); }
+                self.save_soon(&mut st);
+                (n, Some(r))
+            }
+        } else {
+            (words::clip_notes(&p.notes), Some(p.context.revision))
+        };
+        let p = st.project(pid)?;
+        Some(words::instructions(p, &label, &notes, rev))
+    }
+
+    /// Current project notes to append to the coordinator's next prompt, when it may not have them.
+    pub(super) fn prompt_addition(&self, agent: &str, sid: &str) -> Option<PromptAddition> {
+        let mut st = self.lock();
+        let (pid, None) = st.by_session.get(&key(agent, sid)).cloned()? else { return None };
+        let key_str = st.key.clone();
+        let p = st.project_mut(&pid).filter(|p| p.agent == agent && p.coordinator.session_id.as_deref() == Some(sid))?;
+        let cur = p.context.revision;
+        if p.coordinator.seen_notes_revision == Some(cur) { return None; }
+        let cgen = p.coordinator.context_gen;
+        if p.coordinator.inflight_notes == Some((cgen, cur)) { return None; }
+        p.coordinator.inflight_notes = Some((cgen, cur));
+        let wrapped = projectnotes::wrap_notes(&key_str, &words::current_notes(p));
+        let w = self.downgrade();
+        let sid = sid.to_string();
+        Some(PromptAddition::new(wrapped, move |delivered| {
+            if let Some(me) = w.upgrade() { me.finish_notes_addition(&pid, &sid, cgen, cur, delivered); }
+        }))
+    }
+
+    fn finish_notes_addition(&self, pid: &str, sid: &str, cgen: u64, rev: Count, delivered: bool) {
+        let mut st = self.lock();
+        let Some(p) = st.project_mut(pid).filter(|p| p.coordinator.session_id.as_deref() == Some(sid)) else { return };
+        let c = &mut p.coordinator;
+        if c.inflight_notes == Some((cgen, rev)) { c.inflight_notes = None; }
+        if delivered && c.context_gen == cgen && c.seen_notes_revision.is_none_or(|r| r < rev) {
+            c.seen_notes_revision = Some(rev);
+            self.save_soon(&mut st);
+        }
+    }
+
+    fn new_coordinator(&self, agent: &str, cwd: &str, pid: &str) -> RpcResult<(Hub, String, String, Count)> {
         let h = self.hub(agent)?;
+        let fallback = {
+            let st = self.lock();
+            st.project(pid).map(|p| (words::clip_notes(&p.notes), p.context.revision)).unwrap_or_default()
+        };
         let r = h.new_session(Some(&self.client), obj! { "cwd" => cwd, "projectCoordinator" => pid })?;
         if h.extensions.is_some() && !r.get("extensions").items().iter().any(|e| e.as_str() == Some(PROJECT_SERVER)) {
             return Err(RpcError::internal(format!("{} takes no tools from this bridge (it runs on another computer and has no MCP over ACP), so it cannot coordinate", h.label)));
         }
-        Ok((h, r.get("sessionId").to_js_string()))
+        let sid = r.get("sessionId").to_js_string();
+        let (notes, rev) = h.extensions.as_ref()
+            .and_then(|e| e.binding(&h.id, &sid, PROJECT_SERVER))
+            .filter(|b| b.get("notes").is_string())
+            .map(|b| (b.get("notes").str_or_empty().to_string(), b.get("notesRevision").as_u64().unwrap_or(fallback.1)))
+            .unwrap_or(fallback);
+        Ok((h, sid, notes, rev))
     }
 
     /// Starts the coordinator of a project that has none, in the background; it gets the goal, if the user gave one.
@@ -46,10 +139,15 @@ impl Projects {
                     me.log(format!("projects: the coordinator of {} could not start: {}", pid, e.message));
                     c.error = Some(BoardProblem { text: clip_str(&e.message, 600), at: rt::now_ms() });
                 }
-                Ok((h, sid)) => {
+                Ok((h, sid, notes, rev)) => {
                     c.session_id = Some(sid.clone());
                     c.since = rt::now_ms();
                     c.used = false;
+                    c.prompt_notes = Some(notes);
+                    c.prompt_notes_revision = Some(rev);
+                    c.seen_notes_revision = Some(rev);
+                    c.context_gen += 1;
+                    c.inflight_notes = None;
                     let goal = if archived { None } else { c.goal.take() };
                     c.goal_sent = goal.is_some();
                     me.adopt(&mut st, &h, &sid, &pid, None);
@@ -92,7 +190,7 @@ impl Projects {
         let key = st.key.clone();
         let p = st.project_mut(pid).ok_or_else(|| super::no_project(pid))?;
         p.coordinator.starting = false;
-        let (h, sid) = made?;
+        let (h, sid, notes, rev) = made?;
         // the user wrote to the old one meanwhile: they go on there
         if h.is_busy(&old) || p.archived() { return Err(busy("the coordinator is in a turn; wait for its end or stop it")); }
         let now = rt::now_ms();
@@ -107,6 +205,11 @@ impl Projects {
         c.error = None;
         c.used = false;
         c.step = String::new();
+        c.prompt_notes = Some(notes);
+        c.prompt_notes_revision = Some(rev);
+        c.seen_notes_revision = Some(rev);
+        c.context_gen += 1;
+        c.inflight_notes = None;
         p.touch();
         h.mark_project(&old, None);
         self.adopt(&mut st, &h, &sid, pid, None);

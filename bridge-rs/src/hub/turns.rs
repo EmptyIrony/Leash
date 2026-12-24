@@ -2,7 +2,7 @@
 
 use super::state::*;
 use super::util::link_text;
-use super::{subagents_running, Core, Hub, HubEvent, Locked};
+use super::{subagents_running, Core, Hub, HubEvent, Locked, PromptAddition};
 use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use super::calls::params_of;
@@ -19,6 +19,24 @@ fn synthetic() -> Value { LeashMeta::synthetic().meta() }
 fn steered() -> Value { protocol::to_value(&PromptHandling { outcome: PromptOutcome::Steered, id: None }) }
 
 pub const CONTINUE_PROMPT: &str = "<leash-continue>Continue from where you left off.</leash-continue>";
+
+/// Append machine-only notes (already wrapped by projectnotes::wrap_notes) at the end of the prompt's text.
+fn append_prompt_notes(prompt: &mut Vec<Value>, notes: &str) {
+    if let Some(last) = prompt.iter_mut().rev().find(|b| b.get("type").as_str() == Some("text")) {
+        let cur = join_text(last.get("text"));
+        let joined = if cur.is_empty() { notes.to_string() } else { format!("{}\n\n{}", cur, notes) };
+        last.set("text", joined);
+    } else {
+        prompt.push(obj! { "type" => "text", "text" => notes });
+    }
+}
+
+/// Keep `synth_user_text` matching the prompt text sent to the agent, so its live echo is deduped.
+fn append_synth_notes(s: &mut Session, notes: &str) {
+    if notes.is_empty() { return; }
+    if !s.synth_user_text.is_empty() { s.synth_user_text.push_str("\n\n"); }
+    s.synth_user_text.push_str(notes);
+}
 
 fn merge_usage(acc: Option<Value>, next: Value) -> Value {
     let Some(prev) = acc else { return next };
@@ -149,29 +167,48 @@ impl Hub {
 
     fn steer_via_protocol(&self, mut st: Locked<'_>, sid: &str, mut items: Vec<QueueItem>, params: Value) -> RpcResult {
         self.echo(&mut st, sid, &mut items);
-        let blocks: Vec<Value> = items.iter().flat_map(|it| it.blocks.iter().cloned()).collect();
+        let mut blocks: Vec<Value> = items.iter().flat_map(|it| it.blocks.iter().cloned()).collect();
         let agent = st.agent.clone();
         drop(st);
+        let notes = self.take_project_prompt(sid);
+        if let Some(n) = &notes {
+            append_prompt_notes(&mut blocks, &n.text);
+            if let Some(s) = self.lock().sessions.get_mut(sid) { append_synth_notes(s, &n.text); }
+        }
         let r = agent.map(|a| a.call("_session/steering", obj! { "sessionId" => sid, "prompt" => blocks, "_meta" => obj! { "steering" => obj! { "idleBehavior" => "promptRequired" } } }, 0));
         match r {
-            Some(Ok(r)) if r.get("outcome").as_str() == Some("injected") => return Ok(steered()),
+            Some(Ok(r)) if r.get("outcome").as_str() == Some("injected") => {
+                if let Some(n) = notes { n.finish(true); }
+                return Ok(steered());
+            }
             Some(Err(e)) => {
+                if let Some(n) = notes { n.finish(false); }
                 if e.code == -32601 { self.lock().steering_broken = true; }
                 self.log(format!("steering failed, sending as a prompt: {}", e.message));
             }
-            _ => {}
+            _ => {
+                if let Some(n) = notes { n.finish(false); }
+            }
         }
         for it in &mut items { it.echoed = true; }
         self.run_turn(sid, items, params, false)
     }
 
+    pub(crate) fn attach_project_prompt(&self, sid: &str, prompt: &mut Vec<Value>) -> Option<PromptAddition> {
+        let notes = self.take_project_prompt(sid)?;
+        append_prompt_notes(prompt, &notes.text);
+        if let Some(s) = self.lock().sessions.get_mut(sid) { append_synth_notes(s, &notes.text); }
+        Some(notes)
+    }
+
     pub(crate) fn steer_via_prompt_locked(&self, st: &mut Locked<'_>, sid: &str, items: Vec<QueueItem>, params: Value, delay_ms: u64) -> RpcResult {
-        let (agent, prompt) = self.prepare_turn_locked(st, sid, items, false)?;
+        let (agent, mut prompt) = self.prepare_turn_locked(st, sid, items, false, None)?;
         let h = self.clone();
         let sid = sid.to_string();
         rt::spawn("steer-prompt", move || {
             if delay_ms > 0 { std::thread::sleep(std::time::Duration::from_millis(delay_ms)); }
-            if let Err(e) = h.exec_turn_call(&sid, agent, prompt, params) {
+            let notes = h.attach_project_prompt(&sid, &mut prompt);
+            if let Err(e) = h.exec_turn_call(&sid, agent, prompt, params, notes) {
                 h.log(format!("steered prompt failed: {}", e.message));
             }
         });
@@ -236,7 +273,7 @@ impl Hub {
         }
     }
 
-    pub(crate) fn prepare_turn_locked(&self, st: &mut Locked<'_>, sid: &str, mut items: Vec<QueueItem>, continued: bool) -> RpcResult<(AcpProcess, Vec<Value>)> {
+    pub(crate) fn prepare_turn_locked(&self, st: &mut Locked<'_>, sid: &str, mut items: Vec<QueueItem>, continued: bool, notes: Option<&str>) -> RpcResult<(AcpProcess, Vec<Value>)> {
         let agent = self.require_agent(st)?;
         let Some(s) = st.sessions.get_mut(sid) else { return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session")) };
         if s.prompt_suggestions.take().is_some() {
@@ -270,6 +307,10 @@ impl Hub {
             p.extend(prompt);
             prompt = p;
         }
+        if let Some(n) = notes {
+            append_prompt_notes(&mut prompt, n);
+            append_synth_notes(s, n);
+        }
         s.inflight += 1;
         s.running = true;
         if !was_running {
@@ -286,11 +327,16 @@ impl Hub {
         Ok((agent, prompt))
     }
 
-    pub(crate) fn exec_turn_call(&self, sid: &str, agent: AcpProcess, prompt: Vec<Value>, params: Value) -> RpcResult {
+    pub(crate) fn exec_turn_call(&self, sid: &str, agent: AcpProcess, prompt: Vec<Value>, params: Value, notes: Option<PromptAddition>) -> RpcResult {
         let mut call = super::util::spread(&Value::object(), &params);
         call.set("sessionId", sid);
         call.set("prompt", prompt);
         let r = agent.call("session/prompt", call, 0);
+        // Settle the notes addition outside the hub lock and before any queued prompt runs.
+        if let Some(n) = notes {
+            let delivered = r.as_ref().is_ok_and(|v| v.get("stopReason").as_str() != Some("error"));
+            n.finish(delivered);
+        }
         let mut st = self.lock();
         let lock_own_writes = st.lock_own_writes;
         let agent_ok = Self::same_agent(&st, &agent) && st.agent_state == "ready";
@@ -379,7 +425,8 @@ impl Hub {
         };
         let captured_cp = checkpoint_cwd.as_deref().and_then(|cwd| self.capture_checkpoint(cwd));
         let prompt_text = if captured_cp.is_some() { super::undo::queue_items_prompt_text(&items) } else { String::new() };
-        let (agent, prompt) = {
+        let notes = self.take_project_prompt(sid);
+        let prepared = {
             let mut st = self.lock();
             // another prompt got here first, while the files were looked at: this one waits like any sent during a turn
             // (one that failed to steer is on screen already and joins)
@@ -387,18 +434,27 @@ impl Hub {
                 let id = items.last().map(|i| i.id.clone());
                 s.queue.extend(items);
                 self.broadcast_queue(&st, sid);
+                drop(st);
+                if let Some(n) = notes { n.finish(false); }
                 return Ok(protocol::to_value(&PromptHandling { outcome: PromptOutcome::Queued, id }));
             }
             let prior_turns = captured_cp.as_ref().and_then(|_| st.sessions.get(sid).map(super::undo::count_turns));
-            let res = self.prepare_turn_locked(&mut st, sid, items, continued)?;
-            if let (Some(cp), Some(turn_index)) = (captured_cp, prior_turns) {
+            let res = self.prepare_turn_locked(&mut st, sid, items, continued, notes.as_ref().map(|n| n.text.as_str()));
+            if let (Ok(_), Some(cp), Some(turn_index)) = (&res, captured_cp, prior_turns) {
                 if let Some(first_seq) = st.sessions.get(sid).map(|s| s.turn_seq + 1) {
                     self.record_turn_checkpoint(&mut st, sid, turn_index, first_seq, &prompt_text, cp);
                 }
             }
             res
         };
-        self.exec_turn_call(sid, agent, prompt, params)
+        let (agent, prompt) = match prepared {
+            Ok(res) => res,
+            Err(e) => {
+                if let Some(n) = notes { n.finish(false); }
+                return Err(e);
+            }
+        };
+        self.exec_turn_call(sid, agent, prompt, params, notes)
     }
 
     /// Take a queued message back (to edit it, or drop it): it is returned with its content.

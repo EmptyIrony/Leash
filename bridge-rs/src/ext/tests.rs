@@ -272,7 +272,7 @@ fn an_agent_on_another_computer_without_mcp_over_acp_gets_no_extension_and_the_l
 #[test]
 fn the_team_extension_is_for_threads_and_says_so_when_there_is_no_board() {
     let team = TeamExtension::new();
-    let cx = |thread| AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/", thread, project: None, client_id: None };
+    let cx = |thread| AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/", thread, project: None, client_id: None, forked_from: None };
     assert!(team.attach(&cx(false)).unwrap().is_null());
     assert_eq!(team.attach(&cx(true)).unwrap(), obj! { "agent" => "codex" });
     assert!(team.instructions(&Value::Null).unwrap().unwrap().starts_with("This is a thread of the Leash team."));
@@ -329,10 +329,10 @@ fn the_sidecar_loads_the_users_extensions_runs_them_and_fetches() {
     for s in ["\"bad name!\" not loaded", "missing not loaded", "half not loaded: it has no call()", "\"team\" not loaded: the bridge uses that name itself", "[demo] hello from demo"] { assert!(logged(s), "{}", s); }
     assert!(!logged("off"));
     let demo = &exts[1];
-    let b = demo.attach(&AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/w", thread: true, project: None, client_id: None }).unwrap();
+    let b = demo.attach(&AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/w", thread: true, project: None, client_id: None, forked_from: None }).unwrap();
     assert_eq!(b, obj! { "role" => "reviewer", "thread" => true });
-    assert!(demo.attach(&AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/w-skip", thread: false, project: None, client_id: None }).unwrap().is_null());
-    assert_eq!(exts[0].attach(&AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/w", thread: false, project: None, client_id: None }).unwrap(), 1.into());
+    assert!(demo.attach(&AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/w-skip", thread: false, project: None, client_id: None, forked_from: None }).unwrap().is_null());
+    assert_eq!(exts[0].attach(&AttachCtx { agent_id: "codex", agent_label: "Codex", cwd: "/w", thread: false, project: None, client_id: None, forked_from: None }).unwrap(), 1.into());
     assert_eq!(demo.instructions(&b).unwrap().as_deref(), Some("You are the reviewer."));
     assert_eq!(exts[0].instructions(&b).unwrap(), None);
     assert_eq!(demo.tools(&b).unwrap().len(), 3);

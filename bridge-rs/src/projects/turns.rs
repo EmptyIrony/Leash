@@ -78,6 +78,7 @@ impl Projects {
             }
             HubEvent::Agent(state) => self.on_agent(h, state),
             HubEvent::Forked { from, to, undo } => self.on_forked(h, from, to, *undo),
+            HubEvent::Compacted { session_id } | HubEvent::Rewound { session_id } => self.on_context_cut(h, session_id),
             HubEvent::Created(_) => {}
         }
     }
@@ -287,9 +288,23 @@ impl Projects {
         }
     }
 
+    /// Compaction or in-place rewind may have dropped newer notes from the coordinator's conversation history,
+    /// leaving only what is frozen in its system prompt.
+    fn on_context_cut(&self, h: &Hub, sid: &str) {
+        let mut st = self.lock();
+        let Some((pid, None)) = Self::whose(&st, h, sid) else { return };
+        let Some(p) = st.project_mut(&pid).filter(|p| p.coordinator.session_id.as_deref() == Some(sid)) else { return };
+        let c = &mut p.coordinator;
+        c.context_gen += 1;
+        c.inflight_notes = None;
+        c.seen_notes_revision = c.prompt_notes_revision;
+        self.save_soon(&mut st);
+    }
+
     /// An undo that needed a new conversation: it takes the old one's place.
     fn on_forked(&self, h: &Hub, from: &str, to: &str, undo: bool) {
         if !undo { return; }
+        let bound = h.extensions.as_ref().and_then(|e| e.binding(&h.id, to, super::PROJECT_SERVER));
         let mut st = self.lock();
         let Some((pid, tid)) = Self::whose(&st, h, from) else { return };
         let Some(p) = st.project_mut(&pid) else { return };
@@ -301,6 +316,13 @@ impl Projects {
                 c.earlier.push(ProjectPastSession { agent: h.id.clone(), session_id: from.to_string(), since: c.since, until: now });
                 c.session_id = Some(to.to_string());
                 c.since = now;
+                if let Some(b) = bound.as_ref().filter(|b| b.get("notes").is_string()) {
+                    c.prompt_notes = Some(b.get("notes").str_or_empty().to_string());
+                    c.prompt_notes_revision = b.get("notesRevision").as_u64();
+                }
+                c.context_gen += 1;
+                c.inflight_notes = None;
+                c.seen_notes_revision = c.prompt_notes_revision;
                 h.mark_project(from, None);
             }
             Some(tid) => {

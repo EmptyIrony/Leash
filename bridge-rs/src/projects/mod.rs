@@ -173,6 +173,8 @@ impl Projects {
         for h in o.hubs {
             let (w, hub) = (p.downgrade(), h.clone());
             h.on(Arc::new(move |e: &HubEvent| if let Some(p) = w.upgrade() { p.on_event(&hub, e); }));
+            let (w, agent) = (p.downgrade(), h.id.clone());
+            h.set_project_prompt(Arc::new(move |sid: &str| w.upgrade()?.prompt_addition(&agent, sid)));
         }
         let ids: Vec<String> = p.lock().projects.iter().map(|x| x.id.clone()).collect();
         for id in ids { p.wake_soon(&mut p.lock(), &id); }
@@ -187,7 +189,14 @@ impl Projects {
             let Some((h, sid)) = k.split_once(' ').and_then(|(a, sid)| Some((self.hubs.get(a)?, sid))) else { continue };
             let current = tid.is_none() && st.project(pid).is_some_and(|p| p.coordinator.session_id.as_deref() == Some(sid));
             h.mark_project(sid, current.then_some(pid.as_str()));
-            if let Some(e) = h.extensions.as_ref().filter(|_| current) { e.grant(&h.id, sid, PROJECT_SERVER, obj! { "project" => pid.as_str() }); }
+            if let Some(e) = h.extensions.as_ref().filter(|_| current) {
+                let mut b = obj! { "project" => pid.as_str() };
+                if let Some(p) = st.project(pid) {
+                    if let Some(n) = &p.coordinator.prompt_notes { b.set("notes", n.as_str()); }
+                    if let Some(r) = p.coordinator.prompt_notes_revision { b.set("notesRevision", r); }
+                }
+                e.grant(&h.id, sid, PROJECT_SERVER, b);
+            }
         }
     }
 

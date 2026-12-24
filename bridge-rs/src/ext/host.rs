@@ -88,7 +88,7 @@ impl ExtensionHost {
         let (mut servers, mut prompts, mut ids, mut names) = (vec![], vec![], vec![], vec![]);
         for (ext, binding) in picked {
             let server_id = format!("leash-ext-{}-{}", ext.name(), crate::crypto::uuid());
-            let instructions = match ext.instructions(&binding) {
+            let instructions = match ext.instructions_for(&binding, o.session_id) {
                 Ok(t) => t.filter(|t| !t.is_empty()),
                 Err(e) => { self.log(format!("extension {}: instructions failed: {}", ext.name(), e)); None }
             };
@@ -209,9 +209,10 @@ impl ExtensionsApi for ExtensionHost {
         let (hub_id, agent_id, cwd, transport, in_mcp) = Self::args(&a);
         let label = a.get("agentLabel").as_str().unwrap_or(agent_id);
         let client_id = a.get("clientId").as_str().filter(|s| !s.is_empty());
+        let forked_from = a.get("forkedFrom").as_str().filter(|s| !s.is_empty());
         let mut picked = vec![];
         for ext in &self.exts {
-            let cx = AttachCtx { agent_id, agent_label: label, cwd, thread: a.get("thread").truthy(), project: a.get("project").as_str(), client_id };
+            let cx = AttachCtx { agent_id, agent_label: label, cwd, thread: a.get("thread").truthy(), project: a.get("project").as_str(), client_id, forked_from };
             let binding = ext.attach(&cx).unwrap_or_else(|e| { self.log(format!("extension {}: attach failed: {}", ext.name(), e)); Value::Null });
             if binding.is_null() || binding.as_bool() == Some(false) { continue; }
             if transport.is_empty() {
@@ -289,6 +290,11 @@ impl ExtensionsApi for ExtensionHost {
     fn names(&self, hub_id: &str, session_id: &str) -> Vec<String> {
         let st = self.st.lock().unwrap();
         st.hubs.get(hub_id).get(session_id).as_object().map(|m| m.keys().filter(|n| self.ext(n).is_some()).cloned().collect()).unwrap_or_default()
+    }
+
+    fn binding(&self, hub_id: &str, session_id: &str, name: &str) -> Option<Value> {
+        let v = self.st.lock().unwrap().hubs.get(hub_id).get(session_id).get(name).clone();
+        (!v.is_null()).then_some(v)
     }
 
     fn owns(&self, server_id: &str) -> bool { self.st.lock().unwrap().servers.contains_key(server_id) }

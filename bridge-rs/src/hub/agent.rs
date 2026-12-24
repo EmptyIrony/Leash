@@ -291,6 +291,16 @@ impl Hub {
         }
     }
 
+    /// Like `extensions_for` for a forked conversation: passes `forkedFrom` so a project coordinator keeps the parent's system prompt.
+    pub(crate) fn extensions_for_fork(&self, cwd: &str, from_sid: &str, project: Option<&str>, client_id: Option<&str>) -> RpcResult {
+        let Some(ext) = &self.extensions else { return Ok(Value::Null) };
+        let (transport, in_mcp) = { let st = self.lock(); (self.extension_transport(&st), self.prompt_route(&st).is_none()) };
+        let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp, "thread" => false, "forkedFrom" => from_sid };
+        if let Some(p) = project { args.set("project", p); }
+        if let Some(cid) = client_id { args.set("clientId", cid); }
+        ext.declare(args)
+    }
+
     // ------------------------------------------------------------ the helper
 
     /// Run the fs/quota helper (array command, e.g. [ssh, host, node, …/helper.mjs]); `input` goes to its stdin.

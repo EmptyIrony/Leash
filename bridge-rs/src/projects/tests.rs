@@ -683,3 +683,294 @@ fn an_undo_that_needed_a_new_conversation_moves_the_task_and_the_coordinator_the
     assert_eq!((c.session_id.as_deref(), c.earlier[0].session_id.as_str()), (Some(to.as_str()), old.as_str()));
     t.done();
 }
+
+/// The raw prompt texts that reached the mock agent on each finished turn of `sid`.
+fn mock_prompts(h: &Hub, sid: &str) -> Vec<String> {
+    h.events_after(sid, 0).iter()
+        .filter(|(_, u)| u.get("sessionUpdate").as_str() == Some("session_info_update"))
+        .filter_map(|(_, u)| u.at(&["_meta", "mockPrompt"]).as_str().map(String::from))
+        .collect()
+}
+
+#[test]
+fn coordinator_system_prompt_stays_fixed_across_note_edits_reloads_restarts_and_legacy_upgrade() {
+    let mut t = setup_with(|_, o| {
+        for (k, v) in [("MOCK_SYSPROMPT", "1"), ("MOCK_SYSPROMPT_STRICT", "1"), ("MOCK_MCP_PERMISSION", "claude")] {
+            o.agent_env.insert(k.to_string(), v.to_string());
+        }
+    }, true);
+    let pid = t.create(obj! { "context" => "Alpha notes v1." });
+    let sid = t.project(&pid).coordinator.session_id.unwrap();
+    let cwd = format!("{}/game", t.home);
+
+    let last_ext = |h: &Hub, sid: &str| {
+        h.events_after(sid, 0).iter().rev()
+            .find_map(|(_, u)| Some(u.at(&["_meta", "mockExt"]).clone()).filter(|x| x.truthy()))
+            .expect("mockExt")
+    };
+
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "mock: ext: project list_tasks {}" }] }).unwrap();
+    let sp1 = last_ext(&t.claude, &sid).get("systemPrompt").clone();
+    let sp1_text = sp1.at(&["content"]).idx(0).get("text").to_js_string();
+    assert!(sp1_text.contains("Alpha notes v1."), "{}", sp1_text);
+    assert!(sp1_text.contains("as of this conversation's start") && sp1_text.contains("replaces these"), "{}", sp1_text);
+
+    // User changes the notes; reloading the coordinator (under Codex-like strict systemPrompt checking) must keep sp1.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Beta notes v2.", "revision" => 1 }).unwrap();
+    t.claude.lock().sessions.get_mut(&sid).unwrap().loaded = false;
+    t.claude.handle_call(Some(&t.phone), "session/load", obj! { "sessionId" => sid.as_str(), "cwd" => cwd.as_str() }).unwrap();
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "mock: ext: project list_tasks {}" }] }).unwrap();
+    let ext_after = last_ext(&t.claude, &sid);
+    assert_eq!(ext_after.get("loads").as_u64(), Some(1), "session/load must have actually hit the agent");
+    assert_eq!(ext_after.get("loadSystemPrompt"), &sp1, "systemPrompt must stay identical after note edits");
+
+    // Restart from disk (both Projects and ExtensionHost re-read from ~/.leash).
+    t.p.stop();
+    t.p = Projects::new(ProjectsOptions::new(vec![]));
+    t.p = t.open_projects();
+    let ext2 = Arc::new(ProjectExtension::new());
+    ext2.set_projects(&t.p);
+    let host2 = ExtensionHost::new(HostOptions {
+        extensions: vec![ext2],
+        state_dir: Some(format!("{}/.leash", t.home)),
+        version: "test".into(),
+        log: Arc::new(|_| {}),
+        relay_command: vec![node(), here("tests/fixtures/mcp-relay.mjs")],
+    });
+    let decl = crate::hub::ExtensionsApi::declarations(host2.as_ref(), obj! {
+        "hubId" => "claude", "agentLabel" => "Claude Code", "cwd" => cwd.as_str(), "transport" => "stdio", "instructionsInMcp" => false, "sessionId" => sid.as_str()
+    }).unwrap();
+    assert_eq!(decl.get("prompts").idx(0).as_str(), Some(sp1_text.as_str()), "restarted bridge keeps identical system prompt");
+    host2.close();
+
+    // Legacy conversation (created before this change: no prompt_notes in projects.json, no notes in extensions.json):
+    // uses the notes at its next load, and keeps those frozen on every load after (including across restart).
+    t.p.stop();
+    let pfile = format!("{}/.leash/projects.json", t.home);
+    let mut pj = crate::json::parse(&std::fs::read_to_string(&pfile).unwrap()).unwrap();
+    let coord = pj.get_mut("projects").unwrap().as_array_mut().unwrap()[0].get_mut("coordinator").unwrap();
+    coord.remove("promptNotes");
+    coord.remove("promptNotesRevision");
+    coord.remove("seenNotesRevision");
+    std::fs::write(&pfile, pj.to_json()).unwrap();
+    let efile = format!("{}/.leash/extensions.json", t.home);
+    let mut ej = crate::json::parse(&std::fs::read_to_string(&efile).unwrap()).unwrap();
+    ej.get_mut("hubs").unwrap().get_mut("claude").unwrap().get_mut(&sid).unwrap().set("project", obj! { "project" => pid.as_str() });
+    std::fs::write(&efile, ej.to_json_pretty()).unwrap();
+
+    t.p = Projects::new(ProjectsOptions::new(vec![]));
+    t.p = t.open_projects();
+    let ext3 = Arc::new(ProjectExtension::new());
+    ext3.set_projects(&t.p);
+    let host3 = ExtensionHost::new(HostOptions {
+        extensions: vec![ext3],
+        state_dir: Some(format!("{}/.leash", t.home)),
+        version: "test".into(),
+        log: Arc::new(|_| {}),
+        relay_command: vec![node(), here("tests/fixtures/mcp-relay.mjs")],
+    });
+    let decl_legacy_1 = crate::hub::ExtensionsApi::declarations(host3.as_ref(), obj! {
+        "hubId" => "claude", "agentLabel" => "Claude Code", "cwd" => cwd.as_str(), "transport" => "stdio", "instructionsInMcp" => false, "sessionId" => sid.as_str()
+    }).unwrap();
+    let frozen_legacy = decl_legacy_1.get("prompts").idx(0).to_js_string();
+    assert!(frozen_legacy.contains("Beta notes v2."), "legacy session uses notes at next load: {}", frozen_legacy);
+
+    // Change notes again; legacy session must keep the notes from that load, also after another restart.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Gamma notes v3.", "revision" => 2 }).unwrap();
+    let decl_legacy_2 = crate::hub::ExtensionsApi::declarations(host3.as_ref(), obj! {
+        "hubId" => "claude", "agentLabel" => "Claude Code", "cwd" => cwd.as_str(), "transport" => "stdio", "instructionsInMcp" => false, "sessionId" => sid.as_str()
+    }).unwrap();
+    assert_eq!(decl_legacy_2.get("prompts").idx(0).as_str(), Some(frozen_legacy.as_str()));
+    host3.close();
+
+    t.p.stop();
+    t.p = Projects::new(ProjectsOptions::new(vec![]));
+    t.p = t.open_projects();
+    let ext4 = Arc::new(ProjectExtension::new());
+    ext4.set_projects(&t.p);
+    let host4 = ExtensionHost::new(HostOptions {
+        extensions: vec![ext4],
+        state_dir: Some(format!("{}/.leash", t.home)),
+        version: "test".into(),
+        log: Arc::new(|_| {}),
+        relay_command: vec![node(), here("tests/fixtures/mcp-relay.mjs")],
+    });
+    let decl_legacy_3 = crate::hub::ExtensionsApi::declarations(host4.as_ref(), obj! {
+        "hubId" => "claude", "agentLabel" => "Claude Code", "cwd" => cwd.as_str(), "transport" => "stdio", "instructionsInMcp" => false, "sessionId" => sid.as_str()
+    }).unwrap();
+    assert_eq!(decl_legacy_3.get("prompts").idx(0).as_str(), Some(frozen_legacy.as_str()));
+    host4.close();
+
+    t.done();
+}
+
+#[test]
+fn notes_are_added_once_on_user_edit_compaction_rewind_and_retry_without_showing_to_user() {
+    let t = setup();
+    let pid = t.create(obj! { "context" => "Initial notes." });
+    let sid = t.project(&pid).coordinator.session_id.unwrap();
+    let cwd = format!("{}/game", t.home);
+    let send_user = |text: &str| t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => text }] });
+
+    // 1. Nothing changed: nothing is added.
+    send_user("first user msg").unwrap();
+    let p1 = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert_eq!(p1, "first user msg");
+
+    // 2. User edits notes -> next user message carries the current notes once; the one after does not.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "User edit v2.", "revision" => 1 }).unwrap();
+    send_user("second user msg").unwrap();
+    let p2 = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(p2.starts_with("second user msg\n\n<leash-project "), "{}", p2);
+    assert!(p2.contains("kind=\"notes\"") && p2.contains("User edit v2.") && p2.contains("revision 2"), "{}", p2);
+
+    // Live echo: user sees only their own words (no ProjectNote, no wrapper).
+    assert_eq!(t.asked(&t.claude, &sid).last().unwrap(), &("second user msg".to_string(), Value::Null));
+
+    // Following prompt with no further change: nothing added.
+    send_user("third user msg").unwrap();
+    let p3 = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert_eq!(p3, "third user msg");
+
+    // 3. Reload after replay: the addition STILL does not show as the user's words!
+    t.claude.lock().sessions.get_mut(&sid).unwrap().loaded = false;
+    t.claude.handle_call(Some(&t.phone), "session/load", obj! { "sessionId" => sid.as_str(), "cwd" => cwd.as_str() }).unwrap();
+    let replayed = t.asked(&t.claude, &sid);
+    assert_eq!(replayed, vec![
+        ("first user msg".to_string(), Value::Null),
+        ("second user msg".to_string(), Value::Null),
+        ("third user msg".to_string(), Value::Null),
+    ]);
+
+    // 4. Coordinator's own update_context: must NOT be sent back to it.
+    t.tool(&pid, "update_context", obj! { "markdown" => "Coordinator edit v3.", "revision" => 2 }).unwrap();
+    send_user("after own update").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after own update");
+
+    // 5. After a Claude Code compaction (when current notes differ from system prompt's "Initial notes."): current notes are added once.
+    t.claude.on_agent_notification("session/update", obj! {
+        "sessionId" => sid.as_str(),
+        "update" => obj! {
+            "sessionUpdate" => "tool_call_update",
+            "toolCallId" => "cmp1",
+            "_meta" => obj! { "claudeCode" => obj! { "toolName" => "compact" } },
+            "rawOutput" => obj! { "trigger" => "idle", "preTokens" => 200_000, "postTokens" => 20_000 },
+        }
+    });
+    send_user("after compaction 1").unwrap();
+    let pc1 = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(pc1.contains("Coordinator edit v3.") && pc1.contains("revision 3"), "{}", pc1);
+    send_user("after compaction 2").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after compaction 2");
+
+    // ACP compaction_update (completed) also marks context compacted; non-completed does not.
+    t.claude.on_agent_notification("session/update", obj! {
+        "sessionId" => sid.as_str(),
+        "update" => obj! { "sessionUpdate" => "compaction_update", "compactionId" => "c2", "status" => "in_progress" }
+    });
+    send_user("during compaction").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "during compaction");
+    t.claude.on_agent_notification("session/update", obj! {
+        "sessionId" => sid.as_str(),
+        "update" => obj! { "sessionUpdate" => "compaction_update", "compactionId" => "c2", "status" => "completed" }
+    });
+    send_user("after rfd compaction").unwrap();
+    assert!(mock_prompts(&t.claude, &sid).pop().unwrap().contains("Coordinator edit v3."));
+
+    // 6. User edit delivered via task news (exact once), and does not show in the news card's words.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "User edit for news v4.", "revision" => 3 }).unwrap();
+    let tid = t.spawn(&pid, "Worker", "mock: say all good", Value::object());
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    t.quiet(&pid);
+    let p_news = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(p_news.contains("kind=\"events\"") && p_news.contains("kind=\"notes\"") && p_news.contains("User edit for news v4."), "{}", p_news);
+    // Live echo of task news keeps kind="events" and hides the notes addition.
+    let (news_words, news_note) = t.asked(&t.claude, &sid).pop().unwrap();
+    assert_eq!(news_note.get("kind").as_str(), Some("events"));
+    assert!(!news_words.contains("User edit for news v4.") && !news_words.contains("leash-project"), "{}", news_words);
+    // Next prompt after news: nothing added.
+    send_user("after news").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after news");
+
+    // 7. A failed prompt keeps the pending notes for the next prompt.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Pending across failure v5.", "revision" => 4 }).unwrap();
+    assert!(send_user("mock: fail-with-usage").is_err());
+    send_user("retry after failure").unwrap();
+    let p_retry = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(p_retry.contains("Pending across failure v5.") && p_retry.contains("revision 5"), "{}", p_retry);
+    send_user("after retry").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after retry");
+
+    // 8. Rewind cuts history -> current notes differ from system prompt -> re-added once on next prompt.
+    t.p.on_event(&t.claude, &HubEvent::Rewound { session_id: sid.clone() });
+    send_user("after rewind").unwrap();
+    let p_rw = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(p_rw.contains("Pending across failure v5.") && p_rw.contains("revision 5"), "{}", p_rw);
+    send_user("after rewind 2").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after rewind 2");
+
+    // 9. read_context satisfies a pending edit so the next prompt adds nothing.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Read via tool v6.", "revision" => 5 }).unwrap();
+    assert!(t.tool(&pid, "read_context", Value::object()).unwrap().contains("Read via tool v6."));
+    send_user("after read_context").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after read_context");
+
+    t.done();
+}
+
+#[test]
+fn compaction_when_notes_unchanged_from_system_prompt_adds_nothing_and_fork_keeps_system_prompt() {
+    let t = setup_with(|_, o| {
+        for (k, v) in [("MOCK_SYSPROMPT", "1"), ("MOCK_FORK", "1"), ("MOCK_AIR_FORK", "1"), ("MOCK_MCP_PERMISSION", "claude")] {
+            o.agent_env.insert(k.to_string(), v.to_string());
+        }
+    }, true);
+    let pid = t.create(obj! { "context" => "Steady notes." });
+    let sid = t.project(&pid).coordinator.session_id.unwrap();
+
+    // Compaction when notes never changed since start: nothing added.
+    t.p.on_event(&t.claude, &HubEvent::Compacted { session_id: sid.clone() });
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "turn 0" }] }).unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "turn 0");
+
+    // Edit notes -> delivered on turn 1 -> now undo turn 1 via fork -> forked coordinator keeps original system prompt
+    // ("Steady notes.") AND delivers the current notes ("Edited v2.") on its next prompt!
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Edited v2.", "revision" => 1 }).unwrap();
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "turn 1" }] }).unwrap();
+    assert!(mock_prompts(&t.claude, &sid).pop().unwrap().contains("Edited v2."));
+
+    let undo = t.claude.undo(Some(&t.phone), &obj! { "sessionId" => sid.as_str(), "userIndex" => 1, "revertFiles" => false }).unwrap();
+    let forked_sid = undo.get("newSessionId").to_js_string();
+    assert_ne!(forked_sid, sid);
+    // The forked coordinator's binding has the parent's frozen notes ("Steady notes."), not "Edited v2.".
+    let bound = t.claude.extensions.as_ref().unwrap().binding("claude", &forked_sid, PROJECT_SERVER).unwrap();
+    assert_eq!(bound.get("notes").as_str(), Some("Steady notes."));
+    assert_eq!(bound.get("notesRevision").as_u64(), Some(1));
+    // And its next prompt receives "Edited v2." because the undo cut turn 1.
+    let c = t.wait("forked coordinator", || Some(t.project(&pid).coordinator).filter(|c| c.session_id.as_deref() == Some(forked_sid.as_str())));
+    assert_eq!(c.session_id.as_deref(), Some(forked_sid.as_str()));
+    assert_eq!(t.p.lock().project(&pid).unwrap().coordinator.seen_notes_revision, Some(1));
+    let before_seq = t.claude.events_after(&forked_sid, 0).last().map(|(s, _)| *s).unwrap_or(0);
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => forked_sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "after fork" }] }).unwrap();
+    // mock-agent.mjs returns the forked session's systemPrompt and parsed prompt in its JSON reply;
+    // when the prompt carries <leash-project ...> with no "mock:" line, mock-agent sets `prompt` to "".
+    let reply = t.claude.events_after(&forked_sid, before_seq).iter()
+        .filter(|(_, u)| u.get("sessionUpdate").as_str() == Some("agent_message_chunk"))
+        .map(|(_, u)| u.at(&["content", "text"]).to_js_string())
+        .collect::<String>();
+    let info = crate::json::parse(&reply).expect("fork reply json");
+    assert!(info.get("systemPrompt").to_json().contains("Steady notes."), "fork must keep parent's systemPrompt: {}", reply);
+    assert!(!info.get("systemPrompt").to_json().contains("Edited v2."), "fork must not replace systemPrompt notes: {}", reply);
+    assert_eq!(info.get("prompt").as_str(), Some(""), "forked prompt carried the <leash-project> notes addition");
+    assert_eq!(t.p.lock().project(&pid).unwrap().coordinator.seen_notes_revision, Some(2));
+    // Subsequent prompt on the forked coordinator has no wrapper added.
+    let before_seq2 = t.claude.events_after(&forked_sid, 0).last().map(|(s, _)| *s).unwrap_or(0);
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => forked_sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "second after fork" }] }).unwrap();
+    let reply2 = t.claude.events_after(&forked_sid, before_seq2).iter()
+        .filter(|(_, u)| u.get("sessionUpdate").as_str() == Some("agent_message_chunk"))
+        .map(|(_, u)| u.at(&["content", "text"]).to_js_string())
+        .collect::<String>();
+    let info2 = crate::json::parse(&reply2).expect("fork reply2 json");
+    assert_eq!(info2.get("prompt").as_str(), Some("second after fork"));
+    t.done();
+}

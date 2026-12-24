@@ -157,8 +157,10 @@ impl Hub {
             }
         }
         let compacted = super::promptcache::finished_compaction(raw);
+        let rfd_compacted = st.sessions.get(&sid).is_some_and(|s| s.loading.is_none()) && super::promptcache::rfd_compaction_completed(raw);
         self.record(&mut st, &sid, u);
         if let Some(c) = compacted { self.note_compaction(&mut st, &sid, c); }
+        else if rfd_compacted { st.outbox.push(HubEvent::Compacted { session_id: sid }); }
     }
 
     pub(crate) fn on_agent_request(&self, rpc_id: Value, method: &str, params: Value) {

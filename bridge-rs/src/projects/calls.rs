@@ -114,7 +114,9 @@ impl Projects {
             id: id.clone(), name, tint: q.tint.unwrap_or(TINTS[st.projects.len() % TINTS.len()]), agent: h.id.clone(), cwd: cwd.clone(),
             coordinator: CoordRec {
                 session_id: None, cwd, since: now, step: String::new(), context_used: None, context_size: None, earlier: vec![], error: None,
-                goal: q.goal.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()), used: false, starting: false, turn: 0, by_user: false, goal_sent: false,
+                goal: q.goal.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()), used: false,
+                prompt_notes: None, prompt_notes_revision: None, seen_notes_revision: None, context_gen: 0, inflight_notes: None,
+                starting: false, turn: 0, by_user: false, goal_sent: false,
             },
             tasks: vec![], context: context_info("", 0, None), user_revision: 0, reports: vec![], wakes: true, wakes_used: 0, news: vec![], archived_at: None,
             created_at: now, updated_at: now, batch: false, notes: String::new(), wake_timer: None,
