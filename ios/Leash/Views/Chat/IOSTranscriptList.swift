@@ -23,7 +23,7 @@ struct IOSTranscriptList: UIViewControllerRepresentable {
     var activeRowIDs: Set<AnyHashable> = []
     var loaderRowID: AnyHashable? = nil
     var onNearTop: (() -> Void)? = nil
-    var insets: EdgeInsets
+    var viewport: TranscriptScrollGeometry.Viewport
 
     func makeCoordinator() -> IOSTranscriptCoordinator { IOSTranscriptCoordinator() }
 
@@ -47,7 +47,7 @@ struct IOSTranscriptList: UIViewControllerRepresentable {
         c.onNearTop = onNearTop
         c.show(conversation: conversation)
         c.update(ids: ids, content: content, contentVersion: contentVersion)
-        c.apply(insets: insets)
+        c.apply(viewport: viewport)
         if let prev = c.lastLayoutVersion, prev != layoutVersion { c.invalidateHeights() }
         c.lastLayoutVersion = layoutVersion
         if let last = c.lastTick, last != scrollToEndTick { c.followEnd() }

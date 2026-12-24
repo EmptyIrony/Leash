@@ -63,23 +63,84 @@ extension IOSTranscriptCoordinator {
 
     // MARK: - Insets & geometry
 
-    func apply(insets: EdgeInsets) {
-        guard let table = tableView else { return }
-        let next = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
-        let old = table.contentInset
-        guard abs(old.top - next.top) >= 0.5 || abs(old.bottom - next.bottom) >= 0.5 else { return }
+    func apply(viewport nextViewport: TranscriptScrollGeometry.Viewport) {
+        viewport = nextViewport
+        reconcileInsets()
+    }
+
+    func applyResolvedInsetsImmediately() {
+        guard let table = tableView, let viewport else { return }
+        let resolved = TranscriptScrollGeometry.effectiveInsets(for: viewport, tableHeight: table.bounds.height)
+        let next = UIEdgeInsets(top: resolved.top, left: 0, bottom: resolved.bottom, right: 0)
+        targetInsets = next
+        applyLiveInsets(next, on: table)
+    }
+
+    func applyLiveInsets(_ insets: UIEdgeInsets, on table: UITableView) {
+        if abs(table.contentInset.top - insets.top) >= 0.25 || abs(table.contentInset.bottom - insets.bottom) >= 0.25 {
+            table.contentInset = insets
+            table.verticalScrollIndicatorInsets = insets
+        }
+    }
+
+    func commitTargetInsets(on table: UITableView) {
+        guard viewport != nil else { return }
+        applyLiveInsets(targetInsets, on: table)
+    }
+
+    func reconcileInsets() {
+        guard let table = tableView, let viewport else { return }
+        let resolved = TranscriptScrollGeometry.effectiveInsets(for: viewport, tableHeight: table.bounds.height)
+        let next = UIEdgeInsets(top: resolved.top, left: 0, bottom: resolved.bottom, right: 0)
+        let targetChanged = abs(targetInsets.top - next.top) >= 0.5 || abs(targetInsets.bottom - next.bottom) >= 0.5
+        let liveChanged = abs(table.contentInset.top - next.top) >= 0.5 || abs(table.contentInset.bottom - next.bottom) >= 0.5
+        guard targetChanged || (follower == nil && liveChanged) else { return }
+
         let wasPinned = pinned
         let prevY = table.contentOffset.y
-        table.contentInset = next
-        table.verticalScrollIndicatorInsets = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+        targetInsets = next
+
+        let targetEnd = endY
+        let canAnimate = positioned && !ids.isEmpty && !userInteracting && Date() >= settlesUntil && !Platform.reduceMotion
+
+        if canAnimate && prevY > targetEnd + 0.5 {
+            // Bottom inset shrank (e.g. keyboard closing, tray dismissing, composer shrinking) or top inset grew on a
+            // short chat: hold enough temporary bottom inset so UIScrollView does not snap contentOffset ahead of the
+            // 120Hz spring glide down to targetEnd.
+            if !wasPinned { setPinned(true) }
+            let holdBottom = TranscriptScrollGeometry.glideBottomInset(
+                offsetY: prevY,
+                contentHeight: table.contentSize.height,
+                tableHeight: table.bounds.height,
+                targetBottomInset: next.bottom
+            )
+            applyLiveInsets(UIEdgeInsets(top: next.top, left: 0, bottom: holdBottom, right: 0), on: table)
+            if follower == nil { startFollowing() }
+            return
+        }
+
+        if follower == nil || next.bottom >= table.contentInset.bottom {
+            applyLiveInsets(next, on: table)
+        } else {
+            let holdBottom = TranscriptScrollGeometry.glideBottomInset(
+                offsetY: prevY,
+                contentHeight: table.contentSize.height,
+                tableHeight: table.bounds.height,
+                targetBottomInset: next.bottom
+            )
+            applyLiveInsets(UIEdgeInsets(top: next.top, left: 0, bottom: holdBottom, right: 0), on: table)
+        }
+
         if positioned && wasPinned && !userInteracting {
             if follower == nil {
-                if Date() < settlesUntil {
-                    setOffsetY(endY)
+                if Date() < settlesUntil || Platform.reduceMotion {
+                    setOffsetY(targetEnd)
                 } else {
                     followChange()
                 }
             }
+        } else if positioned && !userInteracting {
+            clampScrollIfPastEnd()
         } else if !positioned && !ids.isEmpty {
             // Keep top aligned until first load finishes
             setOffsetY(clampedY(prevY))
@@ -101,6 +162,7 @@ extension IOSTranscriptCoordinator {
         }
         if abs(h - lastViewportHeight) >= 0.5 {
             lastViewportHeight = h
+            reconcileInsets()
             if positioned && pinned && !userInteracting && follower == nil {
                 setOffsetY(endY)
             }
@@ -122,6 +184,8 @@ extension IOSTranscriptCoordinator {
     func remeasureAll() {
         remeasureScheduled = false
         guard let table = tableView, width > 0, !ids.isEmpty else { return }
+        stopFollowing()
+        applyResolvedInsetsImmediately()
         let prev = heights
         prime(previous: prev)
         UIView.performWithoutAnimation {
@@ -134,14 +198,23 @@ extension IOSTranscriptCoordinator {
 
     // MARK: - 120Hz critically-damped spring scrolling
 
-    var minY: CGFloat { -(tableView?.contentInset.top ?? 0) }
+    var activeInsets: TranscriptScrollGeometry.VerticalInsets {
+        if viewport != nil {
+            return TranscriptScrollGeometry.VerticalInsets(top: targetInsets.top, bottom: targetInsets.bottom)
+        }
+        let current = tableView?.contentInset ?? .zero
+        return TranscriptScrollGeometry.VerticalInsets(top: current.top, bottom: current.bottom)
+    }
+
+    var minY: CGFloat { TranscriptScrollGeometry.minY(topInset: activeInsets.top) }
     var endY: CGFloat {
         guard let table = tableView else { return 0 }
-        return max(minY, table.contentSize.height + table.contentInset.bottom - table.bounds.height)
+        return TranscriptScrollGeometry.endY(contentHeight: table.contentSize.height, tableHeight: table.bounds.height, insets: activeInsets)
     }
 
     func clampedY(_ y: CGFloat) -> CGFloat {
-        min(max(y, minY), endY)
+        guard let table = tableView else { return y }
+        return TranscriptScrollGeometry.clampedY(y, contentHeight: table.contentSize.height, tableHeight: table.bounds.height, insets: activeInsets)
     }
 
     func setOffsetY(_ y: CGFloat) {
@@ -194,14 +267,18 @@ extension IOSTranscriptCoordinator {
     }
 
     func stopFollowing() {
+        let wasFollowing = follower != nil
         follower?.invalidate()
         follower = nil
         followVelocity = 0
         followLastStamp = 0
+        if wasFollowing, let table = tableView {
+            commitTargetInsets(on: table)
+        }
     }
 
     @objc func followStep(_ link: CADisplayLink) {
-        guard tableView != nil, pinned, !userInteracting else {
+        guard let table = tableView, pinned, !userInteracting else {
             stopFollowing()
             return
         }
@@ -217,6 +294,7 @@ extension IOSTranscriptCoordinator {
         let x = followY - target
         if abs(x) < 0.5 && abs(followVelocity) < 8 {
             setOffsetY(target)
+            commitTargetInsets(on: table)
             stopFollowing()
             return
         }
@@ -225,7 +303,27 @@ extension IOSTranscriptCoordinator {
         let nextX = (x + (followVelocity + w * x) * dt) * expTerm
         followVelocity = (followVelocity - (followVelocity + w * x) * w * dt) * expTerm
         followY = target + nextX
-        setOffsetY(clampedY(followY))
+
+        let nextY = max(minY, followY)
+        if nextY > target + 0.25 {
+            let stepBottom = TranscriptScrollGeometry.glideBottomInset(
+                offsetY: nextY,
+                contentHeight: table.contentSize.height,
+                tableHeight: table.bounds.height,
+                targetBottomInset: targetInsets.bottom
+            )
+            let stepInsets = UIEdgeInsets(top: targetInsets.top, left: 0, bottom: stepBottom, right: 0)
+            if stepBottom > table.contentInset.bottom {
+                applyLiveInsets(stepInsets, on: table)
+                setOffsetY(nextY)
+            } else {
+                setOffsetY(nextY)
+                applyLiveInsets(stepInsets, on: table)
+            }
+        } else {
+            commitTargetInsets(on: table)
+            setOffsetY(clampedY(nextY))
+        }
     }
 
     // MARK: - UIScrollViewDelegate (finger touch yields immediately)
