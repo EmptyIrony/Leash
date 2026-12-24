@@ -1024,6 +1024,7 @@ fn file_scope_checks_components_traversal_relative_windows_and_other_worktrees()
     assert!(sw.contains("c:/users/me/leash/src/Main.kt"));
     assert!(sw.contains(r"src\..\src\Main.kt"));
     assert!(sw.contains("file:///C:/Users/me/Leash/src/Main.kt"));
+    assert!(sw.contains(r"\\?\C:\Users\me\Leash\src\Main.kt"));
     assert!(!sw.contains(r"C:\Users\me\Leash-personal\src\Main.kt"));
     assert!(!sw.contains(r"D:\Users\me\Leash\src\Main.kt"));
     assert!(!sw.contains(r"..\scratch\render.swift"));
@@ -1035,6 +1036,7 @@ fn file_scope_checks_components_traversal_relative_windows_and_other_worktrees()
     let p_unc = stub_project("punc", "win", r"\\Server\Share\Leash", vec![t_unc]);
     let s_unc = FileScope::for_task(&hubs, &places, &[p_unc.clone()], &p_unc, &p_unc.tasks[0], false);
     assert!(s_unc.contains(r"\\server\share\leash\src\a.rs"));
+    assert!(s_unc.contains(r"\\?\UNC\Server\Share\Leash\src\a.rs"));
     assert!(!s_unc.contains(r"\\server\share\leash-other\src\a.rs"));
     assert!(!s_unc.contains(r"\\other\share\leash\src\a.rs"));
 

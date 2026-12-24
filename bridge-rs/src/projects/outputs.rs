@@ -58,7 +58,7 @@ fn is_abs_for(s: &str, plat: Platform) -> bool {
 }
 
 fn normalize_input(s: &str, home: Option<&str>, plat: Platform) -> String {
-    let mut s = platform::path_from_file_uri(s, plat);
+    let mut s = strip_win_verbatim(&platform::path_from_file_uri(s, plat), plat);
     if plat.is_win() {
         let t = s.trim_start_matches(['/', '\\']);
         if t.len() >= 2 && t.as_bytes()[1] == b':' && t.as_bytes()[0].is_ascii_alphabetic() && t.len() != s.len() {
@@ -71,7 +71,7 @@ fn normalize_input(s: &str, home: Option<&str>, plat: Platform) -> String {
 
 fn strip_win_verbatim(s: &str, plat: Platform) -> String {
     if !plat.is_win() { return s.to_string(); }
-    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") { format!(r"\\{}", rest) }
+    if s.len() >= 8 && s[..8].eq_ignore_ascii_case(r"\\?\unc\") { format!(r"\\{}", &s[8..]) }
     else if let Some(rest) = s.strip_prefix(r"\\?\") { rest.to_string() }
     else { s.to_string() }
 }
@@ -171,11 +171,15 @@ impl PlaceScope {
             }
         }
 
-        let plat = if raw_allowed.iter().any(|s| looks_windows(s))
-            || home.as_deref().is_some_and(looks_windows)
-            || (local && Platform::current().is_win())
-        {
+        let has_win = raw_allowed.iter().any(|s| looks_windows(s)) || home.as_deref().is_some_and(looks_windows);
+        let has_posix = raw_allowed.iter().any(|s| s.starts_with('/') && !looks_windows(s))
+            || home.as_deref().is_some_and(|h| h.starts_with('/') && !looks_windows(h));
+        let plat = if has_win {
             Platform::Win32
+        } else if has_posix {
+            Platform::Posix
+        } else if local {
+            Platform::current()
         } else {
             Platform::Posix
         };
