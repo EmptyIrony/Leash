@@ -25,7 +25,7 @@ struct ProjectsEmptyState: View {
         case .noTasks:
             VStack(spacing: 4) {
                 ProjectDispatchGraph(style: .placeholder).frame(width: 200, height: 84)
-                quiet(nil, "No Tasks Yet", "Ask the coordinator for something. It hands the work out as tasks.")
+                quiet(nil, "No Tasks Yet", "Ask the coordinator for something. It hands the work out as tasks.", button: "Open the Coordinator")
             }
             .frame(maxWidth: .infinity)
         case .noReports:

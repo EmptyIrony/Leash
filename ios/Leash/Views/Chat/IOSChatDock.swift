@@ -178,7 +178,6 @@ struct IOSChatDock: View {
                             .glassEffectTransition(.materialize)
                             .transition(Motion.tray)
                     }
-                    if !showTray { IOSCoordinatorTrays(sessionId: store.sessionId) }
                     if !showTray { ProjectComposerTrays(sessionId: store.sessionId) }
                     let agents = store.runningSubagents
                     if !agents.isEmpty {

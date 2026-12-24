@@ -193,7 +193,7 @@ private struct ProjectNotesPane: View {
             Text("The coordinator changed these notes while you were editing.")
                 .foregroundStyle(Theme.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Review") { reviewing = true }.buttonStyle(.glass)
+            Button("Compare") { reviewing = true }.buttonStyle(.glass)
         }
         .font(ProjectReportFont.detail)
         .padding(.horizontal, 12).padding(.vertical, 8)

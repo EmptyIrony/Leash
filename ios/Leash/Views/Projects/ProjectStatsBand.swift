@@ -32,7 +32,7 @@ struct ProjectStatsBand: View {
 
     private var changes: some View {
         column("Changes") {
-            Text("\(stats.files) files · \(stats.commits) commits")
+            Text(verbatim: String(localized: "\(stats.files) files") + " · " + String(localized: "\(stats.commits) commits"))
                 .foregroundStyle(Theme.textPrimary)
             if stats.adds + stats.dels > 0 {
                 HStack(spacing: 8) {

@@ -47,7 +47,7 @@ struct ProjectReportCard: View {
         }
         .buttonStyle(.pressable(scale: 0.98))
         .accessibilityElement(children: .combine)
-        .accessibilityValue(unseen ? Text("New") : Text(verbatim: ""))
+        .accessibilityValue(unseen ? Text("Not opened yet") : Text(verbatim: ""))
         .accessibilityAddTraits(.isButton)
     }
 }
