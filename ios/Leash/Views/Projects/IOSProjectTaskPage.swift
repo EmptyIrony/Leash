@@ -19,9 +19,6 @@ struct IOSProjectTaskPage: View {
 
     private func page(_ p: Project, _ t: ProjectTask) -> some View {
         ProjectTaskDetailView(projectId: projectId, taskId: taskId)
-            // files its agent names open from that agent's computer, relative paths from its conversation's folder
-            .environment(\.embedAgent, t.agent)
-            .environment(\.transcriptSession, t.sessionId)
             .safeAreaBar(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     if projects.isStale { IOSProjectsOfflineBanner() }

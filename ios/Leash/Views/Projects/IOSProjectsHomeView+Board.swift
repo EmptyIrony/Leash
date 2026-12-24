@@ -93,7 +93,7 @@ extension IOSProjectsHomeView {
             Button { nav.go(to: p.id) } label: { ProjectCard(project: p, style: .row) }
                 .buttonStyle(.pressable(scale: 0.98))
                 .contextMenu { projectMenu(p) }
-            IOSProjectErrorLine(card: IOSProjectsNavigator.archiveCard(p.id))
+            ProjectCallError(card: IOSProjectsNavigator.archiveCard(p.id)).padding(.horizontal, 14)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if columns == 1, !projects.isStale {

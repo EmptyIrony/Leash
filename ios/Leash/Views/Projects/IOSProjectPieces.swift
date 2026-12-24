@@ -115,28 +115,16 @@ struct IOSProjectGroupHeader: View {
     }
 }
 
-/// A call from a page's own menu that failed (a card shows its own).
-struct IOSProjectErrorLine: View {
-    let card: String
+/// A page with one message on it: centred, and scrolling when large type outgrows the screen.
+struct IOSProjectCentered<Content: View>: View {
+    @ViewBuilder let content: Content
 
     var body: some View {
-        if let message = ProjectsModel.shared.cardErrors[card] {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.danger)
-                Spacer(minLength: 4)
-                Button {
-                    withAnimation(Motion.disclose) { ProjectsModel.shared.cardErrors[card] = nil }
-                } label: {
-                    Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(Theme.textSecondary)
-                        .projectHitArea()
-                }
-                .buttonStyle(.pressable)
-                .accessibilityLabel("Dismiss")
+        GeometryReader { geo in
+            ScrollView {
+                content.frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
-            .projectCard(padding: 12)
-            .transition(Motion.reveal)
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
 }
@@ -222,7 +210,7 @@ struct IOSProjectMissing: View {
                     }
                     .buttonStyle(.glassProminent)
                     .disabled(projects.isStale || projects.busy.contains(card))
-                    IOSProjectErrorLine(card: card)
+                    ProjectCallError(card: card)
                 }
             } else if projects.availability != .ready || !waited {
                 ActivitySpinner(size: 22)

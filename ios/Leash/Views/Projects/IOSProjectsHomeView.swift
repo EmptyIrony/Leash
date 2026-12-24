@@ -95,22 +95,15 @@ struct IOSProjectsHomeView: View {
         case .unsupported:
             empty(.unsupported, action: openChats)
         case .unreadable(let why):
-            empty(.unreadable(why), action: nil)
+            empty(.unreadable(why)) { showSettings = true }
         case .noProjects:
             empty(.noProjects) { showNew = true }
         }
     }
 
     private func empty(_ kind: ProjectsEmptyState.Kind, action: (() -> Void)?) -> some View {
-        // scrolls when large type outgrows the screen, centred when it does not
-        GeometryReader { geo in
-            ScrollView {
-                ProjectsEmptyState(kind: kind, action: action)
-                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        }
-        .background { SpaceBackground() }
+        IOSProjectCentered { ProjectsEmptyState(kind: kind, action: action) }
+            .background { SpaceBackground() }
     }
 
     // MARK: Chrome

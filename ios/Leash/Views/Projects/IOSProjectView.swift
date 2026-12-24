@@ -22,8 +22,6 @@ struct IOSProjectView: View {
 
     private var segment: IOSProjectSegment { nav.segment(of: id) }
     private var landscape: Bool { verticalSizeClass == .compact }
-    /// What the page's own menu reports its errors under.
-    private var freshCard: String { "fresh." + id }
 
     var body: some View {
         if let p = projects.project(id) {
@@ -45,7 +43,10 @@ struct IOSProjectView: View {
                     .sheetDetents([.large])
             }
             .confirmationDialog(Text("Start a fresh coordinator session?"), isPresented: $confirmFresh, titleVisibility: .visible) {
-                Button("Start Fresh") { startFresh() }
+                Button("Start Fresh") {
+                    withAnimation(Motion.quick) { nav.show(.coordinator, of: id) }
+                    ProjectFresh.start(p)
+                }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This conversation moves to Earlier Sessions. The new one starts from the notes and a summary of your tasks.")
@@ -77,14 +78,8 @@ struct IOSProjectView: View {
                 .id(sid)
                 .transition(.opacity.animation(Motion.quick))
         } else {
-            ScrollView {
-                ProjectCoordinatorPlaceholder(project: p)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 24)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { SpaceBackground(stars: false) }
+            IOSProjectCentered { ProjectCoordinatorPlaceholder(project: p) }
+                .background { SpaceBackground(stars: false) }
         }
     }
 
@@ -101,8 +96,9 @@ struct IOSProjectView: View {
                     .padding(.bottom, 8)
             }
             if projects.isStale { IOSProjectsOfflineBanner() }
-            if projects.cardErrors[freshCard] != nil {
-                IOSProjectErrorLine(card: freshCard)
+            // while there is no conversation its placeholder says so
+            if p.coordinator.sessionId != nil, projects.cardErrors[ProjectFresh.card(id)] != nil {
+                ProjectCallError(card: ProjectFresh.card(id))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
             }
@@ -154,9 +150,6 @@ struct IOSProjectView: View {
                 segmentPicker(p).frame(maxWidth: 380)
             }
         }
-        if segment == .coordinator, p.coordinator.sessionId != nil {
-            ToolbarItem(placement: .topBarTrailing) { ProjectFreshCoordinatorButton(project: p) }
-        }
         ToolbarItem(placement: .topBarTrailing) {
             Menu { menu(p) } label: { Label("More", systemImage: "ellipsis") }
                 .menuOrder(.fixed)
@@ -168,7 +161,7 @@ struct IOSProjectView: View {
             Label("New Coordinator Session", systemImage: "plus.bubble")
             if p.coordinator.running { Text("Wait for the coordinator to finish, or stop it first") }
         }
-        .disabled(p.coordinator.running || p.coordinator.sessionId == nil || projects.isStale || projects.busy.contains(freshCard))
+        .disabled(!ProjectFresh.possible(p))
         Button { nav.push(.reports(p.id)) } label: { Label("Reports", systemImage: "chart.bar.doc.horizontal") }
         if !p.coordinator.earlier.isEmpty {
             Menu {
@@ -200,27 +193,6 @@ struct IOSProjectView: View {
         }
         nav.show(.tasks, of: id)
         nav.openTask(id, task.id)
-    }
-
-    private func startFresh() {
-        let model = projects, project = id
-        Task {
-            if await model.perform(freshCard, { try await model.freshCoordinator(project) }) {
-                withAnimation(Motion.quick) { nav.show(.coordinator, of: project) }
-            }
-        }
-    }
-}
-
-/// What the coordinator's conversation says above its composer (ChatView's dock). It looks its project up itself, so a
-/// change on the board redraws this and not the transcript.
-struct IOSCoordinatorTrays: View {
-    let sessionId: String
-
-    var body: some View {
-        if let owner = ProjectsModel.shared.owner(ofSession: sessionId), owner.task == nil {
-            ProjectCoordinatorTrays(project: owner.project)
-        }
     }
 }
 #endif
