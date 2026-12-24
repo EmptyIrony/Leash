@@ -24,6 +24,16 @@
 //                                 list files modified between the current working directory and a saved checkpoint tree
 //   helper.mjs checkpoint-restore <cwd> <tree>
 //                                 restore only files that differ from a saved checkpoint tree (preserving .git/index & HEAD)
+//   helper.mjs worktree-create <cwd> <project> <task> <branch>
+//                                 a git worktree for a project's task in ~/.leash/worktrees/<project>/<task>, on a new
+//                                 branch from the folder's HEAD; {supported: false, reason} where that cannot be
+//   helper.mjs worktree-status <path> [base] [baseHead]
+//                                 a working directory's branch, HEAD, uncommitted changes and commits the base lacks
+//   helper.mjs worktree-merge <root> <path> <branch>
+//                                 merge a clean worktree's HEAD into <root>'s checkout (--no-ff), then remove it and its
+//                                 branch; a merge that cannot be is taken back whole
+//   helper.mjs worktree-remove <root> <path> <branch> <base> <baseHead> [force]
+//                                 remove a worktree and its branch; refused while work would be lost, unless forced
 //   helper.mjs update <harness>   run native CLI update (`agy update`, `claude update`, `codex update`) on this host
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -1044,6 +1054,157 @@ async function checkpointRestore(cwd, targetTree) {
   };
 }
 
+// ---- a project's tasks in worktrees of their own (bridge-rs/src/projects/worktree.rs)
+
+const WORKTREE_GIT_TIMEOUT_MS = 120_000;
+const winPath = p => (process.platform === 'win32' ? p.toLowerCase() : p);
+const real = async p => fs.realpath(p).catch(() => path.resolve(p));
+const exists = p => fs.lstat(p).then(() => true, () => false);
+const refused = message => Object.assign(new Error(message), { code: -32602 });
+
+/** git's output, trimmed. Its exit code is `exit` on the error (never `code`, which would be answered as an RPC code). */
+async function git(cwd, args, { timeout = 20_000 } = {}) {
+  try {
+    return String(await runGit(cwd, args, { timeout, env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true' } })).trim();
+  } catch (e) {
+    const err = new Error(e.message);
+    err.exit = e.code;
+    throw err;
+  }
+}
+const gitOk = (cwd, args) => git(cwd, args).then(() => true, () => false);
+const isDirty = async cwd => (await git(cwd, ['status', '--porcelain'], { timeout: WORKTREE_GIT_TIMEOUT_MS })) !== '';
+
+async function worktreeCreate(cwd, project, task, branch) {
+  for (const id of [project, task]) if (!/^[\w-]+$/.test(id || '')) throw refused('bad id');
+  if (!/^[\w][\w./-]*$/.test(branch || '')) throw refused('bad branch');
+  const root = await resolveCheckpointRoot(cwd);
+  if (!root) return { supported: false, reason: 'not_git' };
+  const baseHead = await readGitHead(root);
+  if (!baseHead) return { supported: false, reason: 'no_commits' };
+  const base = await git(root, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '') || baseHead;
+  const dest = path.join(home, '.leash', 'worktrees', project, task);
+  if (await exists(dest)) return { supported: false, reason: 'failed', message: dest + ' exists already' };
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  let name = branch;
+  for (let i = 2; await gitOk(root, ['show-ref', '--verify', '--quiet', 'refs/heads/' + name]); i++) name = branch + '-' + i;
+  try {
+    await git(root, ['worktree', 'add', '-b', name, dest, baseHead], { timeout: WORKTREE_GIT_TIMEOUT_MS });
+  } catch (e) {
+    return { supported: false, reason: 'failed', message: e.message.slice(0, 400) };
+  }
+  // the same folder inside the repository as the project's
+  const rel = path.relative(await real(root), await real(normInput(cwd, home)));
+  const sub = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? path.join(dest, rel) : dest;
+  return {
+    supported: true, root, path: dest, cwd: (await exists(sub)) ? sub : dest, branch: name, base, baseHead,
+    // changes in the project's folder that the worktree does not have
+    dirty: await isDirty(root).catch(() => false),
+  };
+}
+
+async function ahead(cwd, tip, bases) {
+  for (const b of bases) {
+    if (!b) continue;
+    const n = await git(cwd, ['rev-list', '--count', tip, '--not', b, '--']).catch(() => null);
+    if (n != null) return Number(n);
+  }
+  return null;
+}
+
+async function worktreeStatus(p, base, baseHead) {
+  const dir = normInput(p, home);
+  const head = (await exists(dir)) ? await readGitHead(dir) : null;
+  if (!head) return { exists: false };
+  const bases = [base, baseHead].filter(Boolean);
+  const n = await ahead(dir, 'HEAD', bases);
+  let commits = [];
+  if (n) {
+    const against = (await gitOk(dir, ['rev-parse', '--verify', '--quiet', bases[0] + '^{commit}'])) ? bases[0] : bases[1];
+    commits = (await git(dir, ['log', '-50', '--format=%H %s', 'HEAD', '--not', against, '--'])).split('\n').filter(Boolean)
+      .map(l => ({ hash: l.slice(0, l.indexOf(' ')), subject: l.slice(l.indexOf(' ') + 1).slice(0, 200) }));
+  }
+  return {
+    exists: true, head, subject: (await git(dir, ['log', '-1', '--format=%s'])).slice(0, 200),
+    branch: await git(dir, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => ''),
+    ahead: n ?? 0, dirty: await isDirty(dir), commits,
+  };
+}
+
+/** The worktree's path, once it is one of ours: under ~/.leash/worktrees and known to this repository. */
+async function ownWorktree(root, p) {
+  const base = await real(path.join(home, '.leash', 'worktrees'));
+  const dir = await real(normInput(p, home));
+  const parts = path.relative(base, dir).split(path.sep);
+  if (parts.length !== 2 || parts.some(x => !/^[\w-]+$/.test(x))) throw refused('not a worktree of a project: ' + dir);
+  for (const l of (await git(root, ['worktree', 'list', '--porcelain'])).split('\n')) {
+    if (l.startsWith('worktree ') && winPath(await real(l.slice(9))) === winPath(dir)) return dir;
+  }
+  throw refused('this repository has no worktree ' + dir);
+}
+
+/** What git is in the middle of in a checkout (a merge, a rebase…), or null. */
+async function underWay(root) {
+  for (const f of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']) {
+    if (await exists(path.resolve(root, await git(root, ['rev-parse', '--git-path', f])))) return f;
+  }
+  return null;
+}
+
+async function worktreeMerge(rootArg, p, branch) {
+  const root = normInput(rootArg, home);
+  const dir = await ownWorktree(root, p);
+  const head = await readGitHead(dir);
+  if (!head) return { merged: false, reason: 'failed', message: 'the worktree has no commit' };
+  if (await isDirty(dir)) return { merged: false, reason: 'dirty' };
+  const into = await git(root, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '');
+  if (!(await gitOk(root, ['merge-base', '--is-ancestor', head, 'HEAD']))) {
+    // a merge or rebase of the user's own is never touched
+    const busy = await underWay(root);
+    if (busy) return { merged: false, reason: 'conflict', message: 'the folder is in the middle of something else (' + busy + ')' };
+    // tried on paper first (git 2.38 and later; an older one says it knows no such option)
+    try { await git(root, ['merge-tree', '--write-tree', 'HEAD', head], { timeout: WORKTREE_GIT_TIMEOUT_MS }); }
+    catch (e) { if (e.exit === 1) return { merged: false, reason: 'conflict', message: 'the branches conflict' }; }
+    try {
+      await git(root, ['-c', 'merge.autostash=false', 'merge', '--no-ff', '--no-edit', '-m', `Merge branch '${branch}'`, head], { timeout: WORKTREE_GIT_TIMEOUT_MS });
+    } catch (e) {
+      // only a merge that got under way has anything to take back, and it can only be this one
+      if (await underWay(root)) await git(root, ['merge', '--abort'], { timeout: WORKTREE_GIT_TIMEOUT_MS });
+      return { merged: false, reason: /overwritten|conflict/i.test(e.message) ? 'conflict' : 'failed', message: e.message.slice(0, 400) };
+    }
+  }
+  return { merged: true, into, head: await readGitHead(root), ...(await dropWorktree(root, dir, branch, false)) };
+}
+
+/** Removes the worktree, then its branch: git itself refuses (without force) what would lose work. */
+async function dropWorktree(root, dir, branch, force) {
+  try {
+    await git(root, ['worktree', 'remove', ...(force ? ['--force'] : []), dir], { timeout: WORKTREE_GIT_TIMEOUT_MS });
+  } catch (e) {
+    return { removed: false, message: e.message.slice(0, 400) };
+  }
+  const branchGone = !!branch && await gitOk(root, ['branch', force ? '-D' : '-d', '--', branch]);
+  await fs.rmdir(path.dirname(dir)).catch(() => {});   // the project's folder of worktrees, once it is empty
+  return { removed: true, branchGone };
+}
+
+async function worktreeRemove(rootArg, p, branch, base, baseHead, force) {
+  const root = normInput(rootArg, home);
+  const dir = await ownWorktree(root, p);
+  const there = await exists(dir);
+  const dirty = there && await isDirty(dir);
+  const ref = 'refs/heads/' + branch;
+  const has = branch && await gitOk(root, ['show-ref', '--verify', '--quiet', ref]);
+  const tips = [has && ref, there && await readGitHead(dir)].filter(Boolean);
+  let n = 0;
+  for (const tip of tips) n = Math.max(n, await ahead(root, tip, [base, baseHead]) ?? 1);
+  if ((dirty || n > 0) && force !== 'force') return { removed: false, reason: 'unmerged', ahead: n, dirty };
+  // nothing is lost by now, or the user said so; -d would still ask that HEAD has the branch
+  const r = await dropWorktree(root, dir, '', dirty);
+  if (r.removed && has) r.branchGone = await gitOk(root, ['branch', '-D', '--', branch]);
+  return r;
+}
+
 function stripAnsi(s) {
   return String(s || '')
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
@@ -1143,6 +1304,10 @@ try {
   else if (cmd === 'checkpoint-create') out(await checkpointCreate(arg));
   else if (cmd === 'checkpoint-diff') out(await checkpointDiff(arg, arg2, argv[3]));
   else if (cmd === 'checkpoint-restore') out(await checkpointRestore(arg, arg2));
+  else if (cmd === 'worktree-create') out(await worktreeCreate(arg, arg2, argv[3], argv[4]));
+  else if (cmd === 'worktree-status') out(await worktreeStatus(arg, arg2, argv[3]));
+  else if (cmd === 'worktree-merge') out(await worktreeMerge(arg, arg2, argv[3]));
+  else if (cmd === 'worktree-remove') out(await worktreeRemove(arg, arg2, argv[3], argv[4], argv[5], argv[6]));
   else if (cmd === 'update') out(await updateHarness(arg));
   else fail(-32601, 'unknown helper command ' + cmd);
 } catch (e) { fail(typeof e.code === 'number' ? e.code : -32603, e.message, e.problem ?? fsProblem(e)); }
