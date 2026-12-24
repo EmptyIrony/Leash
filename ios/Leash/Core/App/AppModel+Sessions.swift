@@ -34,6 +34,11 @@ extension AppModel {
         #endif
         sessionsError = nil
         settleAgents()
+        for r in next {
+            guard let s = stores[r.id] else { continue }
+            if s.cwd == nil, !r.cwd.isEmpty { s.cwd = r.cwd }
+            if (s.title?.isEmpty ?? true), let t = r.title, !t.isEmpty { s.title = t }
+        }
         // the chat on screen was opened before the list knew its turn had ended (back from the background, a launch):
         // it was read all the same. A hand-made unread mark stays.
         if chatInView, openRequest == nil {
