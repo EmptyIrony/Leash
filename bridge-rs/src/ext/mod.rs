@@ -40,7 +40,9 @@ pub const RESERVED: [&str; 2] = ["team", "project"];
 /// What attach() learns about a conversation about to be created.
 pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub cwd: &'a str, pub thread: bool,
     /// it is created for the coordinator of this project
-    pub project: Option<&'a str>, pub client_id: Option<&'a str> }
+    pub project: Option<&'a str>, pub client_id: Option<&'a str>,
+    /// it is forked off this conversation (an undo that needs a new conversation keeps its system prompt)
+    pub forked_from: Option<&'a str> }
 
 /// Who calls a tool.
 pub struct CallCtx<'a> { pub binding: &'a Value, pub agent_id: &'a str, pub session_id: Option<&'a str>, pub cwd: &'a str }
@@ -53,6 +55,8 @@ pub trait Extension: Send + Sync {
     fn attach(&self, cx: &AttachCtx) -> Result<Value, String>;
     /// The skill text, for the agent's system prompt where it takes one.
     fn instructions(&self, _binding: &Value) -> Result<Option<String>, String> { Ok(None) }
+    /// The same, when the extension also needs which conversation is being loaded (None on create/fork).
+    fn instructions_for(&self, binding: &Value, _session_id: Option<&str>) -> Result<Option<String>, String> { self.instructions(binding) }
     /// MCP tool definitions; only these can be called.
     fn tools(&self, binding: &Value) -> Result<Vec<Value>, String>;
     /// A string is the tool's text; {content, isError} is passed on; anything else is shown as JSON.

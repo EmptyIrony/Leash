@@ -2,8 +2,8 @@
 //! review, failed, stopped), its agent goes away. A turn under way is read every so often for its latest line, never per
 //! chunk.
 
-use super::outputs::Tools;
-use super::state::{wait, TaskRec, MAX_SPANS};
+use super::outputs::{FileScope, Tools};
+use super::state::{wait, MAX_SPANS};
 use super::tasks::agent_was_gone;
 use super::{Projects, St};
 use crate::handoff::words::{clip_str, first_line, key, typed, TurnReader, MAX_TEXT};
@@ -78,6 +78,7 @@ impl Projects {
             }
             HubEvent::Agent(state) => self.on_agent(h, state),
             HubEvent::Forked { from, to, undo } => self.on_forked(h, from, to, *undo),
+            HubEvent::Compacted { session_id } | HubEvent::Rewound { session_id } => self.on_context_cut(h, session_id),
             HubEvent::Created(_) => {}
         }
     }
@@ -140,9 +141,15 @@ impl Projects {
         for (s, u) in &events { l.seq = *s; l.take(u); }
         let said = l.reader.take_you();
         if !l.step().is_empty() { t.task.step = l.step().to_string(); }
-        t.keep_outputs();
+        let made = l.tools.drain();
         // "continue" is a button, not words
         if !said.is_empty() && !said.starts_with("<leash-continue>") { t.entry(ProjectEntryKind::You, |e| e.text = Some(clip_str(&said, MAX_TEXT))); }
+        if !made.is_empty() {
+            let scope = st.project(pid).and_then(|p| p.task(tid).map(|t| FileScope::for_task(&self.hubs, &self.places, &st.projects, p, t, false)));
+            if let (Some(scope), Some(t)) = (scope, st.task_mut(pid, tid)) {
+                for m in made { t.produced_in(m, &scope); }
+            }
+        }
         if spoke { self.stepped_in(st, pid); }
     }
 
@@ -287,9 +294,23 @@ impl Projects {
         }
     }
 
+    /// Compaction or in-place rewind may have dropped newer notes from the coordinator's conversation history,
+    /// leaving only what is frozen in its system prompt.
+    fn on_context_cut(&self, h: &Hub, sid: &str) {
+        let mut st = self.lock();
+        let Some((pid, None)) = Self::whose(&st, h, sid) else { return };
+        let Some(p) = st.project_mut(&pid).filter(|p| p.coordinator.session_id.as_deref() == Some(sid)) else { return };
+        let c = &mut p.coordinator;
+        c.context_gen += 1;
+        c.inflight_notes = None;
+        c.seen_notes_revision = c.prompt_notes_revision;
+        self.save_soon(&mut st);
+    }
+
     /// An undo that needed a new conversation: it takes the old one's place.
     fn on_forked(&self, h: &Hub, from: &str, to: &str, undo: bool) {
         if !undo { return; }
+        let bound = h.extensions.as_ref().and_then(|e| e.binding(&h.id, to, super::PROJECT_SERVER));
         let mut st = self.lock();
         let Some((pid, tid)) = Self::whose(&st, h, from) else { return };
         let Some(p) = st.project_mut(&pid) else { return };
@@ -301,6 +322,13 @@ impl Projects {
                 c.earlier.push(ProjectPastSession { agent: h.id.clone(), session_id: from.to_string(), since: c.since, until: now });
                 c.session_id = Some(to.to_string());
                 c.since = now;
+                if let Some(b) = bound.as_ref().filter(|b| b.get("notes").is_string()) {
+                    c.prompt_notes = Some(b.get("notes").str_or_empty().to_string());
+                    c.prompt_notes_revision = b.get("notesRevision").as_u64();
+                }
+                c.context_gen += 1;
+                c.inflight_notes = None;
+                c.seen_notes_revision = c.prompt_notes_revision;
                 h.mark_project(from, None);
             }
             Some(tid) => {
@@ -317,12 +345,3 @@ impl Projects {
 
 /// As a task's own error does it: an answer the caller of a hub got.
 pub(super) fn reason_of(e: &crate::acp::RpcError) -> ProjectWaitReason { if agent_was_gone(e) { ProjectWaitReason::AgentDown } else { ProjectWaitReason::Failed } }
-
-impl TaskRec {
-    /// What the turn has produced so far goes to the task's outputs.
-    fn keep_outputs(&mut self) {
-        let Some(mut l) = self.live.take() else { return };
-        for made in l.tools.drain() { self.produced(made); }
-        self.live = Some(l);
-    }
-}

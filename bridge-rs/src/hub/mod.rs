@@ -95,6 +95,7 @@ pub trait ExtensionsApi: Send + Sync {
     fn retire(&self, hub_id: &str, session_id: &str, keep: &Value);
     fn serves(&self, hub_id: &str, session_id: &str, name: &str) -> bool;
     fn names(&self, hub_id: &str, session_id: &str) -> Vec<String>;
+    fn binding(&self, _hub_id: &str, _session_id: &str, _name: &str) -> Option<Value> { None }
     fn owns(&self, server_id: &str) -> bool;
     /// Gives an existing conversation one of the extensions (the Team's tools), from its next load on.
     fn grant(&self, _hub_id: &str, _session_id: &str, _name: &str, _binding: Value) {}
@@ -215,7 +216,35 @@ pub enum HubEvent {
     Agent(&'static str),
     /// a conversation was branched off `from`; undo: it takes its place (an undo that needs a new conversation)
     Forked { from: String, to: String, undo: bool },
+    /// a conversation's context was compacted (earlier in-conversation turns may have been summarized away)
+    Compacted { session_id: String },
+    /// a conversation's history was rewound in place
+    Rewound { session_id: String },
 }
+
+/// Machine-only text the bridge appends to a conversation's next prompt (projects/ current notes), with a completion
+/// callback told whether the prompt reached the agent. Dropping without calling `finish` settles it as not delivered.
+pub struct PromptAddition {
+    pub text: String,
+    finish: Option<Box<dyn FnOnce(bool) + Send>>,
+}
+
+impl PromptAddition {
+    pub fn new(text: String, finish: impl FnOnce(bool) + Send + 'static) -> Self {
+        PromptAddition { text, finish: Some(Box::new(finish)) }
+    }
+    pub fn finish(mut self, delivered: bool) {
+        if let Some(f) = self.finish.take() { f(delivered); }
+    }
+}
+
+impl Drop for PromptAddition {
+    fn drop(&mut self) {
+        if let Some(f) = self.finish.take() { f(false); }
+    }
+}
+
+pub type ProjectPromptFn = Arc<dyn Fn(&str) -> Option<PromptAddition> + Send + Sync>;
 
 pub type Listener = Arc<dyn Fn(&HubEvent) + Send + Sync>;
 
@@ -257,6 +286,7 @@ pub struct Core {
     st: Mutex<State>,
     listeners: Mutex<Vec<Listener>>,
     timers: Mutex<Vec<TimerId>>,
+    project_prompt: Mutex<Option<ProjectPromptFn>>,
 }
 
 /// A hub; clones share it.
@@ -466,6 +496,7 @@ impl Hub {
                 }),
                 listeners: Mutex::new(Vec::new()),
                 timers: Mutex::new(Vec::new()),
+                project_prompt: Mutex::new(None),
             }
         });
         let hub = Hub(core);
@@ -603,6 +634,12 @@ impl Hub {
 
     /// The key of the wrappers the bridge writes (projectnotes.rs).
     pub fn set_project_key(&self, key: &str) { self.lock().project_key = key.to_string(); }
+    /// Hook supplying machine-only notes to append to a coordinator's next prompt (called with no hub lock held).
+    pub fn set_project_prompt(&self, f: ProjectPromptFn) { *self.project_prompt.lock().unwrap() = Some(f); }
+    pub(crate) fn take_project_prompt(&self, sid: &str) -> Option<PromptAddition> {
+        let f = self.project_prompt.lock().unwrap().clone()?;
+        f(sid)
+    }
     /// A project's conversation, its coordinator's (of which project) or a task's: replayed prompts of the bridge's are unwrapped.
     pub fn mark_project(&self, sid: &str, coordinator_of: Option<&str>) { self.lock().project_sessions.insert(sid.to_string(), coordinator_of.unwrap_or("").to_string()); }
     /// A prompt is in flight there, or a subagent is still working.

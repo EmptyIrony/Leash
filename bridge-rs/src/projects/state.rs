@@ -118,6 +118,21 @@ pub struct CoordRec {
     pub goal: Option<String>,
     /// it has had a turn (an agent may not keep a conversation that has not)
     pub used: bool,
+    /// the notes frozen into this conversation's system prompt (clipped); None for conversations from before this change
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_notes: Option<String>,
+    /// the revision `prompt_notes` came from
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_notes_revision: Option<Count>,
+    /// the latest revision of the notes known to be in this conversation's active context
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_notes_revision: Option<Count>,
+    /// bumped on compaction or history cut so an in-flight prompt started earlier does not claim its notes survived
+    #[serde(skip)]
+    pub context_gen: u64,
+    /// notes revision currently in flight at `context_gen` (avoids repeating on a mid-turn steer)
+    #[serde(skip)]
+    pub inflight_notes: Option<(u64, Count)>,
     #[serde(skip)]
     pub starting: bool,
     /// the turn under way (its start) and whether the user started it
@@ -218,6 +233,7 @@ impl Projects {
             Self::index(&mut st, &p);
             st.projects.push(p);
         }
+        if self.reconcile_stats(&mut st) { self.save_soon(&mut st); }
     }
 
     pub(super) fn save_soon(&self, st: &mut St) {

@@ -580,6 +580,7 @@ impl Hub {
                 list.retain(|c| c.turn_index < target.index);
             }
             self.forget_cache(&mut st, sid);
+            st.outbox.push(HubEvent::Rewound { session_id: sid.to_string() });
             let snap = serialize_checkpoints(&st.checkpoints);
             self.broadcast(protocol::push("session_rewound", &SessionRewoundPush { agent_id: self.id.clone(), session_id: sid.to_string(), epoch: epoch.clone(), last_seq }));
             (epoch, last_seq, snap)
@@ -731,7 +732,7 @@ impl Hub {
         let project = self.lock().project_sessions.get(sid).cloned();
         // the conversation that takes a coordinator's place after an undo has its tools; a copy of it has not
         let coordinator = project.clone().filter(|p| undo && !p.is_empty());
-        let ext = self.extensions_for(cwd, None, false, coordinator.as_deref(), client_id.as_deref())?;
+        let ext = self.extensions_for_fork(cwd, sid, coordinator.as_deref(), client_id.as_deref())?;
         let drop_all = |phone: &Option<Value>, ext: &Value| {
             if let Some(p) = phone { self.phone.drop_server(p.get("serverId").str_or_empty()); }
             if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } }

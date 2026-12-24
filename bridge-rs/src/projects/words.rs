@@ -6,9 +6,12 @@ use super::MAX_WORKING;
 use crate::handoff::words::{clip_str, first_line};
 use crate::protocol::*;
 use crate::rt;
+use crate::text::js_len;
 
 /// The most of the notes a prompt carries (an agent can read them whole with read_context; a task cannot).
 const NOTES_IN_PROMPT: usize = 12_000;
+
+pub fn clip_notes(text: &str) -> String { clip_str(text, NOTES_IN_PROMPT) }
 
 pub fn status_name(s: ProjectTaskStatus) -> &'static str {
     match s { ProjectTaskStatus::Working => "working", ProjectTaskStatus::WaitingOnYou => "waiting_on_you", ProjectTaskStatus::ReadyForReview => "ready_for_review", ProjectTaskStatus::Done => "done" }
@@ -33,8 +36,29 @@ fn notes(p: &ProjRec) -> String {
     format!("The project's notes:\n---\n{}\n---", clip_str(&p.notes, NOTES_IN_PROMPT))
 }
 
+fn initial_notes(text: &str, revision: Option<Count>) -> String {
+    let rev = revision.map(|r| format!(" (revision {})", r)).unwrap_or_default();
+    if text.trim().is_empty() {
+        return format!("The project's notes were empty when this conversation started{}. If a later version appears in the conversation (from the bridge, read_context, or update_context), that replaces these.", rev);
+    }
+    format!("The project's notes as of this conversation's start{} — if a later version appears in the conversation (from the bridge, read_context, or update_context), that replaces these:\n---\n{}\n---", rev, clip_str(text, NOTES_IN_PROMPT))
+}
+
+/// The current notes appended to a coordinator's prompt when it may not have them.
+pub fn current_notes(p: &ProjRec) -> String {
+    let rev = p.context.revision;
+    if p.notes.trim().is_empty() {
+        return format!("Current project notes (revision {}; replaces any earlier version): the notes are now empty.", rev);
+    }
+    if js_len(&p.notes) > NOTES_IN_PROMPT {
+        format!("Current project notes (revision {}; replaces any earlier version; clipped, use read_context for the full text):\n---\n{}\n---", rev, clip_str(&p.notes, NOTES_IN_PROMPT))
+    } else {
+        format!("Current project notes (revision {}; replaces any earlier version):\n---\n{}\n---", rev, p.notes)
+    }
+}
+
 /// The coordinator's instructions.
-pub fn instructions(p: &ProjRec, label: &str) -> String {
+pub fn instructions(p: &ProjRec, label: &str, notes_text: &str, revision: Option<Count>) -> String {
     format!(r#"You are the coordinator of the project "{name}" in Leash, the app the user reads you in, often on a phone. Its folder is {cwd}. This conversation is long-running: the user comes back to it with new wishes, and tasks you hand out report back here.
 
 Your part is to plan, hand out, keep track and decide with the user. You do not do heavy work yourself: reading many files, writing code, running builds and tests, long trial and error all go to tasks, which work in parallel in conversations of their own. A quick look at a file to brief a task well is fine. Keep your answers short: what is happening, what came of it, what you need from the user.
@@ -49,7 +73,7 @@ The tools of the "{server}" server:
 - The notes (read_context, update_context) go to every new task and to your own later conversations. Keep them current and short: goals, decisions and why, conventions, where things are. Durable facts only, no progress log. The user edits them too.
 - publish_report when a milestone or a round of tasks is through, or the user asks for one: a headline that says what it comes to, a body in Markdown for someone who saw none of the work, and up to six metrics. The bridge adds the numbers and the timeline.
 
-{notes}"#, name = p.name, cwd = p.cwd, server = super::PROJECT_SERVER, label = label, max = MAX_WORKING, notes = notes(p))
+{notes}"#, name = p.name, cwd = p.cwd, server = super::PROJECT_SERVER, label = label, max = MAX_WORKING, notes = initial_notes(notes_text, revision))
 }
 
 /// What goes before a task's brief.

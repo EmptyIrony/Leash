@@ -29,9 +29,16 @@ pub fn wrap(key: &str, note: &ProjectNote, machine: &str, words: &str) -> String
     format!("{}{}\">\n{}{}\n{}\n\n{}", opening(key), protocol::to_value(&note.kind).str_or_empty(), events, harmless(machine), CLOSE, harmless(words))
 }
 
+/// Machine-only notes appended to a prompt: stripped on replay without adding a ProjectNote or changing the message.
+pub fn wrap_notes(key: &str, text: &str) -> String {
+    format!("{}notes\">\n{}\n{}", opening(key), harmless(text), CLOSE)
+}
+
 enum Cut<'a> {
     /// a wrapper, and what follows it
     Whole(ProjectNote, &'a str),
+    /// a silent bridge-only wrapper (stripped completely), and what follows it
+    Silent(&'a str),
     /// the start of one: the rest is still to come
     Open,
     Not,
@@ -41,6 +48,7 @@ fn cut<'a>(open: &str, s: &'a str) -> Cut<'a> {
     let Some(body) = s.strip_prefix(open) else { return if !s.is_empty() && open.starts_with(s) { Cut::Open } else { Cut::Not } };
     let Some(end) = body.find(CLOSE) else { return Cut::Open };
     let Some((kind, inner)) = body[..end].split_once("\">\n") else { return Cut::Not };
+    if kind == "notes" { return Cut::Silent(&body[end + CLOSE.len()..]); }
     let Ok(kind) = protocol::from_value::<ProjectNoteKind>(&Value::from(kind)) else { return Cut::Not };
     let events = (kind == ProjectNoteKind::Events).then(|| {
         json::parse(inner.split('\n').next().unwrap_or("")).ok().and_then(|v| protocol::from_value::<Vec<ProjectEvent>>(&v).ok()).unwrap_or_default()
@@ -113,22 +121,51 @@ impl ProjectNotes {
         let mut rest = text.as_str();
         while !rest.is_empty() {
             let at = find(&open, rest);
-            let plain = &rest[..at.unwrap_or(rest.len())];
-            if !plain.is_empty() {
-                let lead = self.last.as_ref().is_some_and(|l| l.waiting);
-                let plain = if lead { plain.trim_start_matches('\n') } else { plain };
-                if !plain.is_empty() { let v = self.carried(with_text(&base, plain), &id); out.push(v); }
-            }
-            let Some(at) = at else { break };
-            rest = &rest[at..];
-            match cut(&open, rest) {
+            let Some(at) = at else {
+                // Up to two trailing newlines may separate the user's text from a silent notes wrapper in the next chunk.
+                let keep = rest.bytes().rev().take(2).take_while(|&b| b == b'\n').count();
+                let plain = &rest[..rest.len() - keep];
+                if !plain.is_empty() {
+                    let lead = self.last.as_ref().is_some_and(|l| l.waiting);
+                    let plain = if lead { plain.trim_start_matches('\n') } else { plain };
+                    if !plain.is_empty() { let v = self.carried(with_text(&base, plain), &id); out.push(v); }
+                }
+                if keep > 0 { self.held = Some((base.clone(), rest[rest.len() - keep..].to_string())); }
+                break;
+            };
+            let plain = &rest[..at];
+            match cut(&open, &rest[at..]) {
                 Cut::Whole(note, after) => {
+                    if !plain.is_empty() {
+                        let lead = self.last.as_ref().is_some_and(|l| l.waiting);
+                        let plain = if lead { plain.trim_start_matches('\n') } else { plain };
+                        if !plain.is_empty() { let v = self.carried(with_text(&base, plain), &id); out.push(v); }
+                    }
                     let after = after.trim_start_matches('\n');
                     // the words come next, or with the next piece
                     self.last = Some(Last { id: id.clone(), note, waiting: true });
                     rest = after;
                 }
-                _ => { self.held = Some((base.clone(), rest.to_string())); break; }
+                Cut::Silent(after) => {
+                    let plain = plain.strip_suffix("\n\n").or_else(|| plain.strip_suffix('\n')).unwrap_or(plain);
+                    if !plain.is_empty() {
+                        let lead = self.last.as_ref().is_some_and(|l| l.waiting);
+                        let plain = if lead { plain.trim_start_matches('\n') } else { plain };
+                        if !plain.is_empty() { let v = self.carried(with_text(&base, plain), &id); out.push(v); }
+                    }
+                    rest = if plain.is_empty() { after.trim_start_matches('\n') } else { after };
+                }
+                Cut::Open | Cut::Not => {
+                    let keep = plain.bytes().rev().take(2).take_while(|&b| b == b'\n').count();
+                    let emit = &plain[..plain.len() - keep];
+                    if !emit.is_empty() {
+                        let lead = self.last.as_ref().is_some_and(|l| l.waiting);
+                        let emit = if lead { emit.trim_start_matches('\n') } else { emit };
+                        if !emit.is_empty() { let v = self.carried(with_text(&base, emit), &id); out.push(v); }
+                    }
+                    self.held = Some((base.clone(), rest[at - keep..].to_string()));
+                    break;
+                }
             }
         }
         out
@@ -144,7 +181,14 @@ impl ProjectNotes {
     }
 
     /// Text held back that turned out to be no wrapper of ours.
-    pub fn flush(&mut self) -> Vec<Value> { self.held.take().map(|(u, t)| vec![with_text(&u, &t)]).unwrap_or_default() }
+    pub fn flush(&mut self) -> Vec<Value> {
+        let Some((u, t)) = self.held.take() else { return vec![] };
+        let id = u.get("messageId").clone();
+        let lead = self.last.as_ref().is_some_and(|l| l.waiting);
+        let t = if lead { t.trim_start_matches('\n') } else { t.as_str() };
+        if t.is_empty() { return vec![]; }
+        vec![self.carried(with_text(&u, t), &id)]
+    }
 }
 
 #[cfg(test)]
@@ -209,5 +253,41 @@ mod tests {
         assert!(n.annotate(KEY, chunk(None, "<leash-pro")).is_empty());
         let out = n.annotate(KEY, obj! { "sessionUpdate" => "tool_call", "toolCallId" => "t" });
         assert_eq!((out.len(), out[0].at(&["content", "text"]).str_or_empty()), (2, "<leash-pro"));
+    }
+
+    #[test]
+    fn silent_notes_are_stripped_without_changing_the_message_or_chunk_boundaries() {
+        let addition = wrap_notes(KEY, "Current project notes (revision 2):\n---\nUse Rust.\n---");
+        assert!(unwrap(KEY, &addition).is_none(), "not a visible ProjectNote");
+
+        // Appended to a plain user message, cut at every chunk size: user sees only their own text, no project note.
+        let user_msg = format!("Ship v2 today\n\n{}", addition);
+        for size in 1..user_msg.len() {
+            let mut n = ProjectNotes::default();
+            let mut out = vec![];
+            for p in user_msg.as_bytes().chunks(size) { out.extend(n.annotate(KEY, chunk(Some("u1"), std::str::from_utf8(p).unwrap()))); }
+            out.extend(n.flush());
+            let got = seen(&out);
+            assert_eq!(got.iter().map(|x| x.0.as_str()).collect::<String>(), "Ship v2 today", "user msg size {}", size);
+            assert!(got.iter().all(|x| x.1.is_empty()), "user msg size {}: {:?}", size, got);
+        }
+
+        // Appended to a wrapped task-news message: user still sees only the news words with kind "events".
+        let news = wrap(KEY, &ProjectNote { kind: ProjectNoteKind::Events, events: Some(vec![]) }, "News from the tasks", "- Parser: done");
+        let combined = format!("{}\n\n{}", news, addition);
+        for size in 1..combined.len() {
+            let mut n = ProjectNotes::default();
+            let mut out = vec![];
+            for p in combined.as_bytes().chunks(size) { out.extend(n.annotate(KEY, chunk(Some("u2"), std::str::from_utf8(p).unwrap()))); }
+            out.extend(n.flush());
+            let got = seen(&out);
+            assert_eq!(got.iter().map(|x| x.0.as_str()).collect::<String>(), "- Parser: done", "news size {}", size);
+            assert!(got.iter().all(|x| x.1 == "events"), "news size {}: {:?}", size, got);
+        }
+
+        // Standalone silent notes block (e.g. appended to an image-only message): produces nothing.
+        let mut n = ProjectNotes::default();
+        assert!(n.annotate(KEY, chunk(Some("u3"), &addition)).is_empty());
+        assert!(n.flush().is_empty());
     }
 }

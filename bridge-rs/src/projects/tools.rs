@@ -118,15 +118,29 @@ impl Projects {
                 self.put(pid, &id, status, decision, ProjectAuthor::Coordinator, summary).map_err(|e| e.message)?;
                 Ok("Marked.".into())
             }
-            "read_context" => self.with(pid, notes),
+            "read_context" => {
+                let mut st = self.lock();
+                let p = st.project_mut(pid).ok_or_else(|| "The project is gone.".to_string())?;
+                p.coordinator.seen_notes_revision = Some(p.context.revision);
+                let out = notes(p);
+                self.save_soon(&mut st);
+                Ok(out)
+            }
             "update_context" => {
                 let markdown = args.get("markdown").as_str().ok_or("markdown is required")?;
                 let revision = args.get("revision").as_u64().ok_or("revision is required: read_context gives it")?;
                 if js_len(markdown) > MAX_NOTES { return Err(format!("The notes may have {} characters at most. Keep what lasts and leave out the rest.", MAX_NOTES)); }
                 let mut st = self.lock();
                 let p = self.open(&mut st, pid).map_err(|e| e.message)?;
-                if revision < p.user_revision { return Err(format!("The user changed the notes since revision {}. Work your change into this text and try again.\n{}", revision, notes(p))); }
+                if revision < p.user_revision {
+                    // The conflict reply carries the current notes in full, so the coordinator now has them.
+                    p.coordinator.seen_notes_revision = Some(p.context.revision);
+                    let msg = format!("The user changed the notes since revision {}. Work your change into this text and try again.\n{}", revision, notes(p));
+                    self.save_soon(&mut st);
+                    return Err(msg);
+                }
                 if markdown != p.notes { self.set_notes(p, markdown, ProjectAuthor::Coordinator); p.touch(); }
+                p.coordinator.seen_notes_revision = Some(p.context.revision);
                 let r = format!("Saved as revision {}.", p.context.revision);
                 self.changed(&mut st);
                 Ok(r)

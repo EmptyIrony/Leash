@@ -1,4 +1,5 @@
-use super::outputs::{commits_in, Made, Tools};
+use super::outputs::{commits_in, FileScope, Made, Tools};
+use super::state::{CoordRec, ProjRec, TaskRec, Tree, MAX_OUTPUTS};
 use super::worktree::branch_name;
 use super::*;
 use crate::ext::{ExtensionHost, HostOptions, ProjectExtension};
@@ -173,7 +174,8 @@ fn a_task_works_reports_and_its_news_reaches_the_coordinator() {
     assert_eq!((x.stats.turns, x.stats.commits, x.stats.files, x.stats.adds), (1, 1, 1, 3));
     assert!(x.stats.active_ms >= 900 && x.spans[0].end.is_some() && x.wait.is_none(), "{:?}", x);
     let outs: Vec<_> = x.outputs.iter().map(|o| (o.kind, o.label.as_str(), o.target.as_str())).collect();
-    assert_eq!(outs, vec![(ProjectOutputKind::Commit, "Fix it", "1a2b3c4"), (ProjectOutputKind::Doc, "STUDY.md", "/tmp/proj/STUDY.md")]);
+    let study = format!("{}/game/STUDY.md", t.home);
+    assert_eq!(outs, vec![(ProjectOutputKind::Commit, "Fix it", "1a2b3c4"), (ProjectOutputKind::Doc, "STUDY.md", study.as_str())]);
     assert_eq!(t.kinds(&pid, &tid), vec![ProjectEntryKind::Brief, ProjectEntryKind::Agent]);
     // the apps get the brief alone; the agent got the project's notes and the rules around it
     let sid = x.session_id.unwrap();
@@ -688,6 +690,646 @@ fn an_undo_that_needed_a_new_conversation_moves_the_task_and_the_coordinator_the
     t.done();
 }
 
+/// The raw prompt texts that reached the mock agent on each finished turn of `sid`.
+fn mock_prompts(h: &Hub, sid: &str) -> Vec<String> {
+    h.events_after(sid, 0).iter()
+        .filter(|(_, u)| u.get("sessionUpdate").as_str() == Some("session_info_update"))
+        .filter_map(|(_, u)| u.at(&["_meta", "mockPrompt"]).as_str().map(String::from))
+        .collect()
+}
+
+#[test]
+fn coordinator_system_prompt_stays_fixed_across_note_edits_reloads_restarts_and_legacy_upgrade() {
+    let mut t = setup_with(|_, o| {
+        for (k, v) in [("MOCK_SYSPROMPT", "1"), ("MOCK_SYSPROMPT_STRICT", "1"), ("MOCK_MCP_PERMISSION", "claude")] {
+            o.agent_env.insert(k.to_string(), v.to_string());
+        }
+    }, true);
+    let pid = t.create(obj! { "context" => "Alpha notes v1." });
+    let sid = t.project(&pid).coordinator.session_id.unwrap();
+    let cwd = format!("{}/game", t.home);
+
+    let last_ext = |h: &Hub, sid: &str| {
+        h.events_after(sid, 0).iter().rev()
+            .find_map(|(_, u)| Some(u.at(&["_meta", "mockExt"]).clone()).filter(|x| x.truthy()))
+            .expect("mockExt")
+    };
+
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "mock: ext: project list_tasks {}" }] }).unwrap();
+    let sp1 = last_ext(&t.claude, &sid).get("systemPrompt").clone();
+    let sp1_text = sp1.at(&["content"]).idx(0).get("text").to_js_string();
+    assert!(sp1_text.contains("Alpha notes v1."), "{}", sp1_text);
+    assert!(sp1_text.contains("as of this conversation's start") && sp1_text.contains("replaces these"), "{}", sp1_text);
+
+    // User changes the notes; reloading the coordinator (under Codex-like strict systemPrompt checking) must keep sp1.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Beta notes v2.", "revision" => 1 }).unwrap();
+    t.claude.lock().sessions.get_mut(&sid).unwrap().loaded = false;
+    t.claude.handle_call(Some(&t.phone), "session/load", obj! { "sessionId" => sid.as_str(), "cwd" => cwd.as_str() }).unwrap();
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "mock: ext: project list_tasks {}" }] }).unwrap();
+    let ext_after = last_ext(&t.claude, &sid);
+    assert_eq!(ext_after.get("loads").as_u64(), Some(1), "session/load must have actually hit the agent");
+    assert_eq!(ext_after.get("loadSystemPrompt"), &sp1, "systemPrompt must stay identical after note edits");
+
+    // Restart from disk (both Projects and ExtensionHost re-read from ~/.leash).
+    t.p.stop();
+    t.p = Projects::new(ProjectsOptions::new(vec![]));
+    t.p = t.open_projects();
+    let ext2 = Arc::new(ProjectExtension::new());
+    ext2.set_projects(&t.p);
+    let host2 = ExtensionHost::new(HostOptions {
+        extensions: vec![ext2],
+        state_dir: Some(format!("{}/.leash", t.home)),
+        version: "test".into(),
+        log: Arc::new(|_| {}),
+        relay_command: vec![node(), here("tests/fixtures/mcp-relay.mjs")],
+    });
+    let decl = crate::hub::ExtensionsApi::declarations(host2.as_ref(), obj! {
+        "hubId" => "claude", "agentLabel" => "Claude Code", "cwd" => cwd.as_str(), "transport" => "stdio", "instructionsInMcp" => false, "sessionId" => sid.as_str()
+    }).unwrap();
+    assert_eq!(decl.get("prompts").idx(0).as_str(), Some(sp1_text.as_str()), "restarted bridge keeps identical system prompt");
+    host2.close();
+
+    // Legacy conversation (created before this change: no prompt_notes in projects.json, no notes in extensions.json):
+    // uses the notes at its next load, and keeps those frozen on every load after (including across restart).
+    t.p.stop();
+    let pfile = format!("{}/.leash/projects.json", t.home);
+    let mut pj = crate::json::parse(&std::fs::read_to_string(&pfile).unwrap()).unwrap();
+    let coord = pj.get_mut("projects").unwrap().as_array_mut().unwrap()[0].get_mut("coordinator").unwrap();
+    coord.remove("promptNotes");
+    coord.remove("promptNotesRevision");
+    coord.remove("seenNotesRevision");
+    std::fs::write(&pfile, pj.to_json()).unwrap();
+    let efile = format!("{}/.leash/extensions.json", t.home);
+    let mut ej = crate::json::parse(&std::fs::read_to_string(&efile).unwrap()).unwrap();
+    ej.get_mut("hubs").unwrap().get_mut("claude").unwrap().get_mut(&sid).unwrap().set("project", obj! { "project" => pid.as_str() });
+    std::fs::write(&efile, ej.to_json_pretty()).unwrap();
+
+    t.p = Projects::new(ProjectsOptions::new(vec![]));
+    t.p = t.open_projects();
+    let ext3 = Arc::new(ProjectExtension::new());
+    ext3.set_projects(&t.p);
+    let host3 = ExtensionHost::new(HostOptions {
+        extensions: vec![ext3],
+        state_dir: Some(format!("{}/.leash", t.home)),
+        version: "test".into(),
+        log: Arc::new(|_| {}),
+        relay_command: vec![node(), here("tests/fixtures/mcp-relay.mjs")],
+    });
+    let decl_legacy_1 = crate::hub::ExtensionsApi::declarations(host3.as_ref(), obj! {
+        "hubId" => "claude", "agentLabel" => "Claude Code", "cwd" => cwd.as_str(), "transport" => "stdio", "instructionsInMcp" => false, "sessionId" => sid.as_str()
+    }).unwrap();
+    let frozen_legacy = decl_legacy_1.get("prompts").idx(0).to_js_string();
+    assert!(frozen_legacy.contains("Beta notes v2."), "legacy session uses notes at next load: {}", frozen_legacy);
+
+    // Change notes again; legacy session must keep the notes from that load, also after another restart.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Gamma notes v3.", "revision" => 2 }).unwrap();
+    let decl_legacy_2 = crate::hub::ExtensionsApi::declarations(host3.as_ref(), obj! {
+        "hubId" => "claude", "agentLabel" => "Claude Code", "cwd" => cwd.as_str(), "transport" => "stdio", "instructionsInMcp" => false, "sessionId" => sid.as_str()
+    }).unwrap();
+    assert_eq!(decl_legacy_2.get("prompts").idx(0).as_str(), Some(frozen_legacy.as_str()));
+    host3.close();
+
+    t.p.stop();
+    t.p = Projects::new(ProjectsOptions::new(vec![]));
+    t.p = t.open_projects();
+    let ext4 = Arc::new(ProjectExtension::new());
+    ext4.set_projects(&t.p);
+    let host4 = ExtensionHost::new(HostOptions {
+        extensions: vec![ext4],
+        state_dir: Some(format!("{}/.leash", t.home)),
+        version: "test".into(),
+        log: Arc::new(|_| {}),
+        relay_command: vec![node(), here("tests/fixtures/mcp-relay.mjs")],
+    });
+    let decl_legacy_3 = crate::hub::ExtensionsApi::declarations(host4.as_ref(), obj! {
+        "hubId" => "claude", "agentLabel" => "Claude Code", "cwd" => cwd.as_str(), "transport" => "stdio", "instructionsInMcp" => false, "sessionId" => sid.as_str()
+    }).unwrap();
+    assert_eq!(decl_legacy_3.get("prompts").idx(0).as_str(), Some(frozen_legacy.as_str()));
+    host4.close();
+
+    t.done();
+}
+
+#[test]
+fn notes_are_added_once_on_user_edit_compaction_rewind_and_retry_without_showing_to_user() {
+    let t = setup();
+    let pid = t.create(obj! { "context" => "Initial notes." });
+    let sid = t.project(&pid).coordinator.session_id.unwrap();
+    let cwd = format!("{}/game", t.home);
+    let send_user = |text: &str| t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => text }] });
+
+    // 1. Nothing changed: nothing is added.
+    send_user("first user msg").unwrap();
+    let p1 = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert_eq!(p1, "first user msg");
+
+    // 2. User edits notes -> next user message carries the current notes once; the one after does not.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "User edit v2.", "revision" => 1 }).unwrap();
+    send_user("second user msg").unwrap();
+    let p2 = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(p2.starts_with("second user msg\n\n<leash-project "), "{}", p2);
+    assert!(p2.contains("kind=\"notes\"") && p2.contains("User edit v2.") && p2.contains("revision 2"), "{}", p2);
+
+    // Live echo: user sees only their own words (no ProjectNote, no wrapper).
+    assert_eq!(t.asked(&t.claude, &sid).last().unwrap(), &("second user msg".to_string(), Value::Null));
+
+    // Following prompt with no further change: nothing added.
+    send_user("third user msg").unwrap();
+    let p3 = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert_eq!(p3, "third user msg");
+
+    // 3. Reload after replay: the addition STILL does not show as the user's words!
+    t.claude.lock().sessions.get_mut(&sid).unwrap().loaded = false;
+    t.claude.handle_call(Some(&t.phone), "session/load", obj! { "sessionId" => sid.as_str(), "cwd" => cwd.as_str() }).unwrap();
+    let replayed = t.asked(&t.claude, &sid);
+    assert_eq!(replayed, vec![
+        ("first user msg".to_string(), Value::Null),
+        ("second user msg".to_string(), Value::Null),
+        ("third user msg".to_string(), Value::Null),
+    ]);
+
+    // 4. Coordinator's own update_context: must NOT be sent back to it.
+    t.tool(&pid, "update_context", obj! { "markdown" => "Coordinator edit v3.", "revision" => 2 }).unwrap();
+    send_user("after own update").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after own update");
+
+    // 5. After a Claude Code compaction (when current notes differ from system prompt's "Initial notes."): current notes are added once.
+    t.claude.on_agent_notification("session/update", obj! {
+        "sessionId" => sid.as_str(),
+        "update" => obj! {
+            "sessionUpdate" => "tool_call_update",
+            "toolCallId" => "cmp1",
+            "_meta" => obj! { "claudeCode" => obj! { "toolName" => "compact" } },
+            "rawOutput" => obj! { "trigger" => "idle", "preTokens" => 200_000, "postTokens" => 20_000 },
+        }
+    });
+    send_user("after compaction 1").unwrap();
+    let pc1 = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(pc1.contains("Coordinator edit v3.") && pc1.contains("revision 3"), "{}", pc1);
+    send_user("after compaction 2").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after compaction 2");
+
+    // ACP compaction_update (completed) also marks context compacted; non-completed does not.
+    t.claude.on_agent_notification("session/update", obj! {
+        "sessionId" => sid.as_str(),
+        "update" => obj! { "sessionUpdate" => "compaction_update", "compactionId" => "c2", "status" => "in_progress" }
+    });
+    send_user("during compaction").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "during compaction");
+    t.claude.on_agent_notification("session/update", obj! {
+        "sessionId" => sid.as_str(),
+        "update" => obj! { "sessionUpdate" => "compaction_update", "compactionId" => "c2", "status" => "completed" }
+    });
+    send_user("after rfd compaction").unwrap();
+    assert!(mock_prompts(&t.claude, &sid).pop().unwrap().contains("Coordinator edit v3."));
+
+    // 6. User edit delivered via task news (exact once), and does not show in the news card's words.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "User edit for news v4.", "revision" => 3 }).unwrap();
+    let tid = t.spawn(&pid, "Worker", "mock: say all good", Value::object());
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    t.quiet(&pid);
+    let p_news = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(p_news.contains("kind=\"events\"") && p_news.contains("kind=\"notes\"") && p_news.contains("User edit for news v4."), "{}", p_news);
+    // Live echo of task news keeps kind="events" and hides the notes addition.
+    let (news_words, news_note) = t.asked(&t.claude, &sid).pop().unwrap();
+    assert_eq!(news_note.get("kind").as_str(), Some("events"));
+    assert!(!news_words.contains("User edit for news v4.") && !news_words.contains("leash-project"), "{}", news_words);
+    // Next prompt after news: nothing added.
+    send_user("after news").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after news");
+
+    // 7. A failed prompt keeps the pending notes for the next prompt.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Pending across failure v5.", "revision" => 4 }).unwrap();
+    assert!(send_user("mock: fail-with-usage").is_err());
+    send_user("retry after failure").unwrap();
+    let p_retry = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(p_retry.contains("Pending across failure v5.") && p_retry.contains("revision 5"), "{}", p_retry);
+    send_user("after retry").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after retry");
+
+    // 8. Rewind cuts history -> current notes differ from system prompt -> re-added once on next prompt.
+    t.p.on_event(&t.claude, &HubEvent::Rewound { session_id: sid.clone() });
+    send_user("after rewind").unwrap();
+    let p_rw = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(p_rw.contains("Pending across failure v5.") && p_rw.contains("revision 5"), "{}", p_rw);
+    send_user("after rewind 2").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after rewind 2");
+
+    // 9. read_context satisfies a pending edit so the next prompt adds nothing.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Read via tool v6.", "revision" => 5 }).unwrap();
+    assert!(t.tool(&pid, "read_context", Value::object()).unwrap().contains("Read via tool v6."));
+    send_user("after read_context").unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after read_context");
+
+    t.done();
+}
+
+// ------------------------------------------------------------------ project-scoped file/line totals
+
+fn fake_hub(id: &str, home: &str, remote: bool) -> Hub {
+    Hub::new(HubOptions { id: id.into(), label: id.into(), home: home.into(), remote: Some(remote), locks: Locks::Off, idle_close_ms: 0, ..Default::default() })
+}
+
+fn stub_task(id: &str, agent: &str, cwd: &str) -> TaskRec {
+    TaskRec {
+        task: ProjectTask {
+            id: id.into(), title: id.into(), agent: agent.into(), session_id: None, earlier: vec![], status: ProjectTaskStatus::Working, status_at: 0,
+            wait: None, running: false, step: String::new(), summary: None, isolation: ProjectIsolation::Shared, worktree: None, handoff: None,
+            outputs: vec![], spans: vec![], stats: ProjectStats::default(), created_at: 0, updated_at: 0,
+        },
+        entries: vec![], brief: String::new(), cwd: cwd.into(), briefed: true, since: 0, tree: None, paths: vec![], summed_up: false, marked: false,
+        live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false,
+    }
+}
+
+fn stub_project(id: &str, agent: &str, cwd: &str, tasks: Vec<TaskRec>) -> ProjRec {
+    ProjRec {
+        id: id.into(), name: id.into(), tint: ProjectTint::Indigo, agent: agent.into(), cwd: cwd.into(),
+        coordinator: CoordRec {
+            session_id: None, cwd: cwd.into(), since: 0, step: String::new(), context_used: None, context_size: None, earlier: vec![], error: None,
+            goal: None, used: true,
+            prompt_notes: None, prompt_notes_revision: None, seen_notes_revision: None, context_gen: 0, inflight_notes: None,
+            starting: false, turn: 0, by_user: false, goal_sent: false, sending: vec![],
+        },
+        tasks, context: ProjectContextInfo { revision: 0, chars: 0, preview: String::new(), updated_at: None, by: None }, user_revision: 0,
+        reports: vec![], wakes: true, wakes_used: 0, news: vec![], archived_at: None, created_at: 0, updated_at: 0, batch: false, notes: String::new(), wake_timer: None,
+    }
+}
+
+#[test]
+fn file_scope_checks_components_traversal_relative_windows_and_other_worktrees() {
+    let hubs: HashMap<String, Hub> = [
+        ("mac".into(), fake_hub("mac", "/Users/me", false)),
+        ("linux".into(), fake_hub("linux", "/home/me", true)),
+        ("win".into(), fake_hub("win", r"C:\Users\me", true)),
+    ].into_iter().collect();
+    let places = Places::default();
+    places.learn(&hubs, "mac", "/Users/me/Leash", "linux", "/home/me/Leash");
+    places.learn(&hubs, "mac", "/Users/me/Leash", "win", r"C:\Users\me\Leash");
+
+    // Task 1 in project folder (with trailing slash), Task 2 in a worktree inside the project folder (.claude/worktrees/t2)
+    let t1 = stub_task("t1", "mac", "/Users/me/Leash/");
+    let mut t2 = stub_task("t2", "mac", "/Users/me/Leash/.claude/worktrees/t2");
+    t2.task.isolation = ProjectIsolation::Worktree;
+    t2.tree = Some(Tree { agent: "mac".into(), root: "/Users/me/Leash".into(), cwd: "/Users/me/Leash/.claude/worktrees/t2".into(), base_head: "abc".into() });
+    t2.task.worktree = Some(ProjectWorktree { path: "/Users/me/Leash/.claude/worktrees/t2".into(), branch: "leash/t2".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
+    let mut t3 = stub_task("t3", "mac", "/Users/me/.leash/worktrees/p1/t3");
+    t3.task.isolation = ProjectIsolation::Worktree;
+    t3.tree = Some(Tree { agent: "mac".into(), root: "/Users/me/Leash".into(), cwd: "/Users/me/.leash/worktrees/p1/t3".into(), base_head: "abc".into() });
+    t3.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/p1/t3".into(), branch: "leash/t3".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
+
+    let p = stub_project("p1", "mac", "/Users/me/Leash/", vec![t1, t2, t3]);
+    let all = vec![p.clone()];
+
+    let s1 = FileScope::for_task(&hubs, &places, &all, &p, &p.tasks[0], false);
+    assert!(s1.contains("/Users/me/Leash/src/main.rs"));
+    assert!(s1.contains("/Users/me/Leash/src/../lib.rs"));
+    assert!(s1.contains("src/main.rs"), "relative to task folder");
+    assert!(s1.contains("src/../..file"), "filename starting with .. stays inside");
+    assert!(s1.contains("~/Leash/src/a.rs"), "~ expands against agent home");
+    assert!(s1.contains("file:///Users/me/Leash/src/a.rs"));
+    assert!(!s1.contains("/Users/me/Leash-personal/src/main.rs"), "whole path components");
+    assert!(!s1.contains("/Users/me/Leash/../Leash-personal/a.rs"), ".. escapes project");
+    assert!(!s1.contains("../Leash-personal/a.rs"), "relative .. escapes project");
+    assert!(!s1.contains("/Users/me/.gemini/antigravity/brain/id/scratch/render_v4.swift"));
+    assert!(!s1.contains("/Users/me/Leash/.claude/worktrees/t2/src/a.rs"), "other task worktree inside project");
+    assert!(!s1.contains(".claude/worktrees/t2/src/a.rs"), "relative path into other task worktree");
+    assert!(!s1.contains("/Users/me/.leash/worktrees/p1/t3/src/a.rs"), "other task worktree under ~/.leash");
+
+    // Task 2 counts its own worktree and the project folder, not t3's worktree
+    let s2 = FileScope::for_task(&hubs, &places, &all, &p, &p.tasks[1], false);
+    assert!(s2.contains("/Users/me/Leash/.claude/worktrees/t2/src/a.rs"));
+    assert!(s2.contains("/Users/me/Leash/src/a.rs"));
+    assert!(!s2.contains("/Users/me/.leash/worktrees/p1/t3/src/a.rs"));
+
+    // Project whose cwd is $HOME: own worktree under ~/.leash/worktrees counts, other tasks' worktrees do not
+    let mut ht1 = stub_task("ht1", "mac", "/Users/me/.leash/worktrees/ph/ht1");
+    ht1.tree = Some(Tree { agent: "mac".into(), root: "/Users/me".into(), cwd: "/Users/me/.leash/worktrees/ph/ht1".into(), base_head: "a".into() });
+    ht1.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/ph/ht1".into(), branch: "leash/ht1".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
+    let mut ht2 = stub_task("ht2", "mac", "/Users/me/.leash/worktrees/ph/ht2");
+    ht2.tree = Some(Tree { agent: "mac".into(), root: "/Users/me".into(), cwd: "/Users/me/.leash/worktrees/ph/ht2".into(), base_head: "a".into() });
+    ht2.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/ph/ht2".into(), branch: "leash/ht2".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
+    let ph = stub_project("ph", "mac", "/Users/me", vec![ht1, ht2]);
+    let sh1 = FileScope::for_task(&hubs, &places, &[ph.clone()], &ph, &ph.tasks[0], false);
+    assert!(sh1.contains("/Users/me/notes.txt"));
+    assert!(sh1.contains("/Users/me/.leash/worktrees/ph/ht1/a.rs"), "own worktree inside $HOME");
+    assert!(!sh1.contains("/Users/me/.leash/worktrees/ph/ht2/a.rs"), "sibling task worktree inside $HOME");
+    assert!(!sh1.contains("/Users/me/.leash/worktrees/other-proj/x/a.rs"), "other project worktree inside $HOME");
+
+    // Windows agent: case-insensitive, mixed separators, UNC, drives, cross-OS rejection
+    let tw = stub_task("tw", "win", r"C:\Users\me\Leash\");
+    let pw = stub_project("pw", "mac", "/Users/me/Leash", vec![tw]);
+    let sw = FileScope::for_task(&hubs, &places, &[pw.clone()], &pw, &pw.tasks[0], false);
+    assert!(sw.contains(r"c:\users\ME\leash\src\Main.kt"));
+    assert!(sw.contains("c:/users/me/leash/src/Main.kt"));
+    assert!(sw.contains(r"src\..\src\Main.kt"));
+    assert!(sw.contains("file:///C:/Users/me/Leash/src/Main.kt"));
+    assert!(!sw.contains(r"C:\Users\me\Leash-personal\src\Main.kt"));
+    assert!(!sw.contains(r"D:\Users\me\Leash\src\Main.kt"));
+    assert!(!sw.contains(r"..\scratch\render.swift"));
+    assert!(!sw.contains("/Users/me/Leash/src/Main.kt"), "Posix path does not match Windows place");
+    assert!(!s1.contains(r"C:\Users\me\Leash\src\Main.kt"), "Windows path does not match Posix place");
+
+    // UNC path on Windows
+    let t_unc = stub_task("tunc", "win", r"\\Server\Share\Leash");
+    let p_unc = stub_project("punc", "win", r"\\Server\Share\Leash", vec![t_unc]);
+    let s_unc = FileScope::for_task(&hubs, &places, &[p_unc.clone()], &p_unc, &p_unc.tasks[0], false);
+    assert!(s_unc.contains(r"\\server\share\leash\src\a.rs"));
+    assert!(!s_unc.contains(r"\\server\share\leash-other\src\a.rs"));
+    assert!(!s_unc.contains(r"\\other\share\leash\src\a.rs"));
+
+    // Remote agent only checks its own machine's folder on a live turn; after handoff, reconcile counts both machines
+    let mut t_handed = stub_task("th", "linux", "/home/me/Leash");
+    t_handed.task.earlier.push(ProjectPastSession { agent: "mac".into(), session_id: "s1".into(), since: 1, until: 2 });
+    let phand = stub_project("phand", "mac", "/Users/me/Leash", vec![t_handed]);
+    let live_linux = FileScope::for_task(&hubs, &places, &[phand.clone()], &phand, &phand.tasks[0], false);
+    assert!(live_linux.contains("/home/me/Leash/src/a.rs"));
+    assert!(!live_linux.contains("/Users/me/Leash/src/a.rs"), "live turn on Linux does not match Mac's path");
+    assert!(!live_linux.contains("/home/me/.claude/plans/x.md"));
+    let all_places = FileScope::for_task(&hubs, &places, &[phand.clone()], &phand, &phand.tasks[0], true);
+    assert!(all_places.contains("/home/me/Leash/src/a.rs"));
+    assert!(all_places.contains("/Users/me/Leash/src/a.rs"), "reconcile counts earlier Mac place too");
+    assert!(!all_places.contains("/Users/me/.gemini/scratch/a.swift"));
+}
+
+#[test]
+fn project_subdir_of_git_repo_excludes_sibling_subdirs_but_counts_own_worktree() {
+    let hubs: HashMap<String, Hub> = [("mac".into(), fake_hub("mac", "/Users/me", false))].into_iter().collect();
+    let places = Places::default();
+    let mut t = stub_task("t1", "mac", "/Users/me/.leash/worktrees/p1/t1/apps/leash");
+    t.task.isolation = ProjectIsolation::Worktree;
+    t.tree = Some(Tree { agent: "mac".into(), root: "/Users/me/mono".into(), cwd: "/Users/me/.leash/worktrees/p1/t1/apps/leash".into(), base_head: "abc".into() });
+    t.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/p1/t1".into(), branch: "leash/t1".into(), base: "main".into(), state: ProjectWorktreeState::Merged, ahead: 0, dirty: false });
+    let p = stub_project("p1", "mac", "/Users/me/mono/apps/leash", vec![t]);
+    let s = FileScope::for_task(&hubs, &places, &[p.clone()], &p, &p.tasks[0], true);
+    assert!(s.contains("/Users/me/mono/apps/leash/src/a.rs"));
+    assert!(s.contains("/Users/me/.leash/worktrees/p1/t1/apps/leash/src/a.rs"));
+    assert!(s.contains("/Users/me/.leash/worktrees/p1/t1/Cargo.toml"));
+    assert!(!s.contains("/Users/me/mono/apps/other/src/a.rs"), "sibling subdir in monorepo is outside project");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_resolve_locally_and_never_touch_disk_for_remote_agents() {
+    use std::os::unix::fs::symlink;
+    let base = std::env::temp_dir().join(format!("leash-sym-{}", crate::crypto::random_hex(4)));
+    let real_proj = base.join("real_proj");
+    let outside = base.join("outside");
+    let link_proj = base.join("link_proj");
+    std::fs::create_dir_all(real_proj.join("src")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(real_proj.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(outside.join("secret.swift"), "let x = 1\n").unwrap();
+    symlink(&real_proj, &link_proj).unwrap();
+    symlink(&outside, real_proj.join("escape")).unwrap();
+
+    let hubs: HashMap<String, Hub> = [
+        ("local".into(), fake_hub("local", &base.to_string_lossy(), false)),
+        ("remote".into(), fake_hub("remote", &base.to_string_lossy(), true)),
+    ].into_iter().collect();
+    let places = Places::default();
+
+    // Local agent: project opened through symlink matches real path, deleted file inside matches, symlink escape does not
+    let t_local = stub_task("t1", "local", &link_proj.to_string_lossy());
+    let p_local = stub_project("p1", "local", &link_proj.to_string_lossy(), vec![t_local]);
+    let sl = FileScope::for_task(&hubs, &places, &[p_local.clone()], &p_local, &p_local.tasks[0], false);
+    assert!(sl.contains(&real_proj.join("src/a.rs").to_string_lossy()), "symlinked cwd matches real path");
+    assert!(sl.contains(&link_proj.join("src/a.rs").to_string_lossy()));
+    assert!(sl.contains(&real_proj.join("src/deleted.rs").to_string_lossy()), "non-existent/deleted file inside project still matches");
+    assert!(!sl.contains(&real_proj.join("escape/secret.swift").to_string_lossy()), "symlink escaping project does not count");
+    assert!(!sl.contains(&link_proj.join("escape/secret.swift").to_string_lossy()));
+    assert!(!sl.contains(&outside.join("secret.swift").to_string_lossy()));
+
+    // Remote agent: never consults local symlinks (so local link_proj -> real_proj is NOT bridged on remote)
+    let t_rem = stub_task("t2", "remote", &link_proj.to_string_lossy());
+    let p_rem = stub_project("p2", "remote", &link_proj.to_string_lossy(), vec![t_rem]);
+    let sr = FileScope::for_task(&hubs, &places, &[p_rem.clone()], &p_rem, &p_rem.tasks[0], false);
+    assert!(sr.contains(&link_proj.join("src/a.rs").to_string_lossy()));
+    assert!(!sr.contains(&real_proj.join("src/a.rs").to_string_lossy()), "remote agent does not resolve local disk symlinks");
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn outside_files_stay_in_outputs_without_counting_and_old_tasks_reconcile_on_restart() {
+    let mut t = setup();
+    let pid = t.create(Value::object());
+    let tid = t.spawn(&pid, "Design", "mock: say done", Value::object());
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    t.quiet(&pid);
+
+    let inside = format!("{}/game/src/widget.swift", t.home);
+    let scratch = format!("{}/.gemini/antigravity/brain/abc/scratch/render_v4.swift", t.home);
+
+    // 1. Live produced_in: outside file stays in outputs with its own adds/dels, adds nothing to task or project stats
+    {
+        let mut st = t.p.lock();
+        let scope = {
+            let p = st.project(&pid).unwrap();
+            FileScope::for_task(&t.p.hubs, &t.p.places, &st.projects, p, p.task(&tid).unwrap(), false)
+        };
+        let task = st.task_mut(&pid, &tid).unwrap();
+        task.produced_in(Made::File { path: scratch.clone(), adds: 1051, dels: 0, created: true }, &scope);
+        task.produced_in(Made::File { path: inside.clone(), adds: 12, dels: 3, created: false }, &scope);
+    }
+    let task = t.task(&pid, &tid);
+    assert_eq!((task.stats.files, task.stats.adds, task.stats.dels), (1, 12, 3));
+    let proj = t.project(&pid);
+    assert_eq!((proj.stats.files, proj.stats.adds, proj.stats.dels), (1, 12, 3));
+    let scratch_out = task.outputs.iter().find(|o| o.target == scratch).expect("scratch file kept in outputs");
+    assert_eq!((scratch_out.adds, scratch_out.dels), (Some(1051), Some(0)));
+
+    // 2. Simulate pre-fix persisted projects.json where scratch files WERE counted in stats and paths
+    let tid2 = t.spawn(&pid, "ScratchOnly", "mock: say done", Value::object());
+    t.until(&pid, &tid2, ProjectTaskStatus::ReadyForReview);
+    t.quiet(&pid);
+    {
+        let mut st = t.p.lock();
+        let t1 = st.task_mut(&pid, &tid).unwrap();
+        t1.task.stats.files = 2;
+        t1.task.stats.adds = 1063;
+        t1.paths.push(scratch.clone());
+        let t2 = st.task_mut(&pid, &tid2).unwrap();
+        t2.produced(Made::File { path: scratch.clone(), adds: 8000, dels: 50, created: true });
+    }
+    t.p.save_now();
+    t.p.stop();
+    t.p = Projects::new(ProjectsOptions::new(vec![]));
+    t.p = t.open_projects();
+
+    // After restart: both tasks, project totals, and new reports exclude scratch files; scratch stays in outputs
+    let r1 = t.task(&pid, &tid);
+    let r2 = t.task(&pid, &tid2);
+    assert_eq!((r1.stats.files, r1.stats.adds, r1.stats.dels), (1, 12, 3));
+    assert_eq!((r2.stats.files, r2.stats.adds, r2.stats.dels), (0, 0, 0));
+    assert!(r2.outputs.iter().any(|o| o.target == scratch && o.adds == Some(8000)));
+    let p = t.project(&pid);
+    assert_eq!((p.stats.files, p.stats.adds, p.stats.dels), (1, 12, 3));
+
+    t.tool(&pid, "publish_report", obj! { "title" => "Check", "headline" => "Clean.", "body" => "Body" }).unwrap();
+    let rid = t.project(&pid).reports[0].id.clone();
+    let rep: ProjectReport = from_value(&t.call("report", obj! { "projectId" => pid.as_str(), "reportId" => rid.as_str() }).unwrap()).unwrap();
+    assert_eq!((rep.stats.files, rep.stats.adds, rep.stats.dels), (1, 12, 3));
+
+    // Second restart is idempotent
+    t.p.save_now();
+    t.p.stop();
+    t.p = Projects::new(ProjectsOptions::new(vec![]));
+    t.p = t.open_projects();
+    assert_eq!((t.project(&pid).stats.files, t.project(&pid).stats.adds, t.project(&pid).stats.dels), (1, 12, 3));
+    t.done();
+}
+
+#[test]
+fn compaction_when_notes_unchanged_from_system_prompt_adds_nothing_and_fork_keeps_system_prompt() {
+    let t = setup_with(|_, o| {
+        for (k, v) in [("MOCK_SYSPROMPT", "1"), ("MOCK_FORK", "1"), ("MOCK_AIR_FORK", "1"), ("MOCK_MCP_PERMISSION", "claude")] {
+            o.agent_env.insert(k.to_string(), v.to_string());
+        }
+    }, true);
+    let pid = t.create(obj! { "context" => "Steady notes." });
+    let sid = t.project(&pid).coordinator.session_id.unwrap();
+
+    // Compaction when notes never changed since start: nothing added.
+    t.p.on_event(&t.claude, &HubEvent::Compacted { session_id: sid.clone() });
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "turn 0" }] }).unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "turn 0");
+
+    // Edit notes -> delivered on turn 1 -> now undo turn 1 via fork -> forked coordinator keeps original system prompt
+    // ("Steady notes.") AND delivers the current notes ("Edited v2.") on its next prompt!
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Edited v2.", "revision" => 1 }).unwrap();
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "turn 1" }] }).unwrap();
+    assert!(mock_prompts(&t.claude, &sid).pop().unwrap().contains("Edited v2."));
+
+    let undo = t.claude.undo(Some(&t.phone), &obj! { "sessionId" => sid.as_str(), "userIndex" => 1, "revertFiles" => false }).unwrap();
+    let forked_sid = undo.get("newSessionId").to_js_string();
+    assert_ne!(forked_sid, sid);
+    // The forked coordinator's binding has the parent's frozen notes ("Steady notes."), not "Edited v2.".
+    let bound = t.claude.extensions.as_ref().unwrap().binding("claude", &forked_sid, PROJECT_SERVER).unwrap();
+    assert_eq!(bound.get("notes").as_str(), Some("Steady notes."));
+    assert_eq!(bound.get("notesRevision").as_u64(), Some(1));
+    // And its next prompt receives "Edited v2." because the undo cut turn 1.
+    let c = t.wait("forked coordinator", || Some(t.project(&pid).coordinator).filter(|c| c.session_id.as_deref() == Some(forked_sid.as_str())));
+    assert_eq!(c.session_id.as_deref(), Some(forked_sid.as_str()));
+    assert_eq!(t.p.lock().project(&pid).unwrap().coordinator.seen_notes_revision, Some(1));
+    let before_seq = t.claude.events_after(&forked_sid, 0).last().map(|(s, _)| *s).unwrap_or(0);
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => forked_sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "after fork" }] }).unwrap();
+    // mock-agent.mjs returns the forked session's systemPrompt and parsed prompt in its JSON reply;
+    // when the prompt carries <leash-project ...> with no "mock:" line, mock-agent sets `prompt` to "".
+    let reply = t.claude.events_after(&forked_sid, before_seq).iter()
+        .filter(|(_, u)| u.get("sessionUpdate").as_str() == Some("agent_message_chunk"))
+        .map(|(_, u)| u.at(&["content", "text"]).to_js_string())
+        .collect::<String>();
+    let info = crate::json::parse(&reply).expect("fork reply json");
+    assert!(info.get("systemPrompt").to_json().contains("Steady notes."), "fork must keep parent's systemPrompt: {}", reply);
+    assert!(!info.get("systemPrompt").to_json().contains("Edited v2."), "fork must not replace systemPrompt notes: {}", reply);
+    assert_eq!(info.get("prompt").as_str(), Some(""), "forked prompt carried the <leash-project> notes addition");
+    assert_eq!(t.p.lock().project(&pid).unwrap().coordinator.seen_notes_revision, Some(2));
+    // Subsequent prompt on the forked coordinator has no wrapper added.
+    let before_seq2 = t.claude.events_after(&forked_sid, 0).last().map(|(s, _)| *s).unwrap_or(0);
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => forked_sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "second after fork" }] }).unwrap();
+    let reply2 = t.claude.events_after(&forked_sid, before_seq2).iter()
+        .filter(|(_, u)| u.get("sessionUpdate").as_str() == Some("agent_message_chunk"))
+        .map(|(_, u)| u.at(&["content", "text"]).to_js_string())
+        .collect::<String>();
+    let info2 = crate::json::parse(&reply2).expect("fork reply2 json");
+    assert_eq!(info2.get("prompt").as_str(), Some("second after fork"));
+    t.done();
+}
+
+#[test]
+fn cancelled_coordinator_prompt_keeps_notes_pending_for_the_next_prompt() {
+    use std::sync::mpsc;
+    let t = setup();
+    let pid = t.create(obj! { "context" => "Initial v1." });
+    let sid = t.project(&pid).coordinator.session_id.unwrap();
+
+    // User updates notes to v2.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Updated v2.", "revision" => 1 }).unwrap();
+    assert_eq!(t.p.lock().project(&pid).unwrap().coordinator.seen_notes_revision, Some(1));
+
+    // 1. Cancelled before sent via prompt_cancellable (early Ok(Null) return): notes stay pending and inflight_notes is clear.
+    let pre_cancel = rt::Cancel::new();
+    pre_cancel.cancel();
+    let r = t.claude.prompt_cancellable(
+        Some(&t.phone),
+        obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "dropped" }] },
+        Some(&pre_cancel),
+    ).unwrap();
+    assert!(r.is_null());
+    {
+        let st = t.p.lock();
+        let c = &st.project(&pid).unwrap().coordinator;
+        assert_eq!(c.seen_notes_revision, Some(1));
+        assert_eq!(c.inflight_notes, None);
+    }
+
+    // 2. Cancelled while on its way (mid-turn via prompt_cancellable -> stopReason: "cancelled"):
+    // notes must NOT count as seen and inflight_notes must be cleared.
+    let mid_cancel = rt::Cancel::new();
+    let mid_cancel_bg = mid_cancel.clone();
+    let (h_bg, phone_bg, sid_bg) = (t.claude.clone(), t.phone.clone(), sid.clone());
+    let slow = rt::background("coord-slow", move || {
+        h_bg.prompt_cancellable(
+            Some(&phone_bg),
+            obj! { "sessionId" => sid_bg.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "mock: slow" }] },
+            Some(&mid_cancel_bg),
+        )
+    });
+    t.wait("coordinator running", || Some(()).filter(|_| t.project(&pid).coordinator.running));
+    mid_cancel.cancel();
+    let slow_res = slow.wait().unwrap();
+    assert_eq!(slow_res.get("stopReason").as_str(), Some("cancelled"));
+    t.wait("coordinator idle", || Some(()).filter(|_| !t.project(&pid).coordinator.running));
+    {
+        let st = t.p.lock();
+        let c = &st.project(&pid).unwrap().coordinator;
+        assert_eq!(c.seen_notes_revision, Some(1), "cancelled turn must not mark notes as seen");
+        assert_eq!(c.inflight_notes, None, "inflight_notes must not stay behind after cancellation");
+    }
+
+    // 3. Cancelled in the before_prompt window via archive on a task-news wake, then restored:
+    // the aborted wake never delivers the notes, and the next prompt carries them once.
+    let (entered_tx, entered_rx) = mpsc::channel::<String>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let (exited_tx, exited_rx) = mpsc::channel::<()>();
+    let release = Mutex::new(Some(release_rx));
+    let exited = Mutex::new(Some(exited_tx));
+    let p2 = t.p.clone();
+    let coord_sid = sid.clone();
+    t.p.set_before_prompt(Some(Arc::new(move |s: &str| {
+        if s != coord_sid { return Box::new(()); }
+        p2.set_before_prompt(None);
+        let _ = entered_tx.send(s.to_string());
+        if let Some(rx) = release.lock().unwrap().take() { let _ = rx.recv(); }
+        Box::new(exited.lock().unwrap().take())
+    })));
+    let tid = t.spawn(&pid, "Work", "mock: say done", Value::object());
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    assert_eq!(entered_rx.recv().unwrap(), sid);
+    t.call("archive", obj! { "projectId" => pid.as_str() }).unwrap();
+    release_tx.send(()).unwrap();
+    let _ = exited_rx.recv();
+    {
+        let st = t.p.lock();
+        let c = &st.project(&pid).unwrap().coordinator;
+        assert_eq!(c.seen_notes_revision, Some(1));
+        assert_eq!(c.inflight_notes, None);
+    }
+    t.call("restore", obj! { "projectId" => pid.as_str() }).unwrap();
+
+    // Next prompt carries Updated v2. once, and the one after does not repeat it.
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "after cancel 1" }] }).unwrap();
+    let p_after = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(p_after.contains("Updated v2.") && p_after.contains("revision 2"), "{}", p_after);
+    assert_eq!(t.p.lock().project(&pid).unwrap().coordinator.seen_notes_revision, Some(2));
+    assert_eq!(t.p.lock().project(&pid).unwrap().coordinator.inflight_notes, None);
+
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "after cancel 2" }] }).unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after cancel 2");
+    t.done();
+}
+
 #[test]
 fn archiving_or_stopping_between_launch_and_prompt_stops_the_task_before_its_turn() {
     use std::sync::mpsc;
@@ -767,4 +1409,21 @@ fn archiving_or_stopping_between_launch_and_prompt_stops_the_task_before_its_tur
     assert!(t.claude.pending_of(&sid).is_empty());
     assert_eq!(t.asked(&t.claude, &sid).len(), count_before, "aborted reply must not be sent");
     t.done();
+}
+
+#[test]
+fn reconcile_handles_truncated_outputs_past_cap() {
+    let hubs: HashMap<String, Hub> = [("mac".into(), fake_hub("mac", "/Users/me", false))].into_iter().collect();
+    let places = Places::default();
+    let mut task = stub_task("t1", "mac", "/Users/me/Leash");
+    for i in 0..MAX_OUTPUTS + 5 {
+        task.produced(Made::File { path: format!("/Users/me/Leash/f{}.rs", i), adds: 10, dels: 1, created: false });
+    }
+    task.produced(Made::File { path: "/tmp/scratch.swift".into(), adds: 500, dels: 20, created: true });
+    let p = stub_project("p1", "mac", "/Users/me/Leash", vec![task]);
+    let scope = FileScope::for_task(&hubs, &places, &[p.clone()], &p, &p.tasks[0], true);
+    let mut task = p.tasks[0].clone();
+    assert!(task.reconcile_file_stats(&scope));
+    assert_eq!((task.task.stats.files, task.task.stats.adds, task.task.stats.dels), ((MAX_OUTPUTS + 5) as u64, (MAX_OUTPUTS + 5) as u64 * 10, (MAX_OUTPUTS + 5) as u64));
+    assert!(!task.reconcile_file_stats(&scope), "second pass is a no-op");
 }
