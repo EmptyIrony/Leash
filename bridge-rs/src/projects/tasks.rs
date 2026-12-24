@@ -247,6 +247,14 @@ impl Projects {
         let mut st = self.lock();
         let t = self.open_task(&mut st, pid, tid)?;
         if t.moving() { return Err(moving()); }
+        // A turn already running on the hub may not have reached on_turn yet: adopt it before marking so the late event does not clear the mark.
+        let running = t.live.is_none().then(|| {
+            let h = self.hubs.get(&t.task.agent)?.clone();
+            let v = h.session_view(t.task.session_id.as_deref()?).filter(|v| v.running)?;
+            Some((h, v))
+        }).flatten();
+        if let Some((h, v)) = running { self.open_turn(&mut st, &h, pid, tid, &v); }
+        let t = self.open_task(&mut st, pid, tid)?;
         if let Some(s) = summary { t.task.summary = Some(s); t.summed_up = true; }
         let same = t.task.status == status && status != ProjectTaskStatus::WaitingOnYou;
         t.marked = true;
