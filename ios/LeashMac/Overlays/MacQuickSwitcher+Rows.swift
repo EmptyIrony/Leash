@@ -65,6 +65,9 @@ extension MacQuickSwitcher {
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(Theme.accent.opacity(0.10), in: .capsule)
 
+            case .project(let p, let task):
+                projectRow(p, task: task, selected: selected)
+
             case .action(let act):
                 Image(systemName: act.symbol)
                     .font(.system(size: 13, weight: .semibold))
@@ -136,6 +139,7 @@ extension MacQuickSwitcher {
         switch entry.kind {
         case .session(let s): navigation.openConversation(s.id)
         case .thread(let t): navigation.openThread(t.id)
+        case .project(let p, let task): navigation.openProject(p.id, task: task?.id)
         case .action(let act): act.run()
         }
     }

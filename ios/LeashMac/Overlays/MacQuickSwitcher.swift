@@ -20,6 +20,7 @@ struct MacQuickSwitcher: View {
     enum EntryKind {
         case session(SessionSummary)
         case thread(TeamThread)
+        case project(Project, ProjectTask?)
         case action(ActionItem)
     }
 
@@ -79,6 +80,8 @@ struct MacQuickSwitcher: View {
                 out.append(Entry(id: "thr:\(t.id)", kind: .thread(t), score: score + 15))
             }
         }
+
+        out += projectEntries(q)
 
         return out.sorted { a, b in
             if a.score != b.score { return a.score > b.score }
@@ -343,11 +346,12 @@ struct MacQuickSwitcher: View {
                     shortcut: "⌘⇧U",
                     keywords: "approval attention pending permission question"
                 ) {
-                    navigation.select(sid)
+                    navigation.openOwner(ofSession: sid)
                 },
                 at: 0
             )
         }
+        list += projectActions()
         return list
     }
 

@@ -1,17 +1,17 @@
 import SwiftUI
 
-/// The main macOS window: dedicated high-performance sidebar beside the active workspace (Launchpad / Chat / Team),
+/// The main macOS window: dedicated high-performance sidebar beside the active workspace (Projects / Launchpad / Chat / Team),
 /// topped with Spotlight-style Quick Switcher (⌘K), browser-style Back/Forward navigation, and floating Toast feedback.
 struct MacRootView: View {
     @Environment(AppModel.self) private var model
     @Environment(MacNavigation.self) private var navigation
-    @State private var path = NavigationPath()
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var showIgnition = false
     private static var didPlayColdIgnition = false
 
     var body: some View {
         @Bindable var navigation = navigation
+        @Bindable var projects = navigation.projects
         NavigationSplitView(columnVisibility: $columnVisibility) {
             MacSidebarView(
                 onOpenSwitcher: { withAnimation(Motion.quick) { navigation.showQuickSwitcher = true } },
@@ -19,8 +19,9 @@ struct MacRootView: View {
             )
             .navigationSplitViewColumnWidth(min: 204, ideal: 226, max: 300)
         } detail: {
-            NavigationStack(path: $path) {
+            NavigationStack(path: $projects.path) {
                 detail
+                    .macProjectDestinations()
                     .toolbar {
                         if (navigation.canGoBack || navigation.canGoForward) && navigation.selectedThreadID == nil {
                             ToolbarItemGroup(placement: .navigation) {
@@ -40,6 +41,7 @@ struct MacRootView: View {
                     }
             }
         }
+        .macProjectsPages(navigation.projects, navigation: navigation)
         .sheet(isPresented: $navigation.showNew) {
             MacNewSessionSheet { id in
                 navigation.showNew = false
@@ -93,7 +95,7 @@ struct MacRootView: View {
         }
         .onAppear {
             MacAmbientPillController.shared.bind(model: model) { sid in
-                navigation.select(sid)
+                navigation.openOwner(ofSession: sid)
             }
             let isTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             if !isTest, !Self.didPlayColdIgnition {
@@ -118,17 +120,13 @@ struct MacRootView: View {
                 withAnimation(Motion.layout) { columnVisibility = .detailOnly }
             }
         }
-        // leaving conversations clears subagent stack (staying inside Team area keeps board + inspector mounted)
-        .onChange(of: navigation.selection) { old, new in
-            if !(MacNavigation.isTeamArea(old) && MacNavigation.isTeamArea(new)) {
-                path = NavigationPath()
-            }
-        }
         .onChange(of: model.openRequest, initial: true) { _, request in consume(request) }
     }
 
     @ViewBuilder private var detail: some View {
-        if MacNavigation.isTeamArea(navigation.selection) {
+        if MacNavigation.isProjectsArea(navigation.selection) {
+            MacProjectsArea(state: navigation.projects)
+        } else if MacNavigation.isTeamArea(navigation.selection) {
             TeamView()
         } else if MacNavigation.isUsage(navigation.selection) {
             MacUsageWorkspaceView()
@@ -146,13 +144,16 @@ struct MacRootView: View {
         }
     }
 
-    /// A notification click or a leash://session (leash://thread) link: show that conversation (Team thread).
+    /// A notification click or a leash://session (leash://thread, leash://project) link: show that conversation (Team
+    /// thread, project). The Projects window takes the projects while it is open.
     private func consume(_ request: OpenRequest?) {
-        guard let request else { return }
+        guard let request, request.projectId == nil || !MacAppDelegate.projectsWindowIsUp else { return }
         model.openRequest = nil
         navigation.showNew = false
         navigation.showQuickSwitcher = false
-        if let thread = request.threadId {
+        if let project = request.projectId {
+            navigation.openProject(project, task: request.taskId)
+        } else if let thread = request.threadId {
             navigation.openThread(thread)
         } else {
             navigation.select(request.sessionId)

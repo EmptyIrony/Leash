@@ -1,0 +1,189 @@
+import SwiftUI
+
+/// A project's tasks in the pane: the dispatch graph, what waits on the user, then the rest by status. One flat list by
+/// task, so a card whose status changes travels to its new group.
+struct MacProjectTaskList: View {
+    let project: Project
+    let state: MacProjectsState
+    /// The pane's: a short one folds the graph and drops the cards' footers.
+    let height: CGFloat
+    let selected: String?
+
+    /// nil until the user folds or unfolds it: it is open once everything is done.
+    @State private var doneOpen: Bool?
+    @State private var showsAllDone = false
+
+    private static let doneShown = 5
+    private static let shortHeight: CGFloat = 360
+
+    private var projects: ProjectsModel { .shared }
+    private var short: Bool { height < Self.shortHeight }
+    private var allDone: Bool { project.counts.total > 0 && project.counts.done == project.counts.total && project.coordinator.pending == 0 }
+    private var showsDone: Bool { doneOpen ?? allDone }
+
+    private enum Row: Identifiable {
+        case header(ProjectTaskStatus, count: Int)
+        case coordinator(ProjectWaitingItem)
+        case task(ProjectTask, ProjectWaitingItem?)
+        case more
+
+        var id: String {
+            switch self {
+            case .header(let s, _): "header." + s.rawValue
+            case .coordinator: "coordinator"
+            case .task(let t, _): "task." + t.id
+            case .more: "more"
+            }
+        }
+    }
+
+    private var rows: [Row] {
+        var out: [Row] = []
+        let waiting = projects.waiting(in: project)
+        if !waiting.isEmpty {
+            out.append(.header(.waitingOnYou, count: waiting.count))
+            for item in waiting { out.append(item.task.map { .task($0, item) } ?? .coordinator(item)) }
+        }
+        for status in [ProjectTaskStatus.working, .readyForReview] {
+            let tasks = project.tasks(status)
+            guard !tasks.isEmpty else { continue }
+            out.append(.header(status, count: tasks.count))
+            out += tasks.map { .task($0, nil) }
+        }
+        let done = project.tasks(.done)
+        if !done.isEmpty {
+            out.append(.header(.done, count: done.count))
+            if showsDone {
+                out += (showsAllDone ? done : Array(done.prefix(Self.doneShown))).map { .task($0, nil) }
+                if !showsAllDone, done.count > Self.doneShown { out.append(.more) }
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        let rows = rows
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    top
+                    ForEach(rows) { row in
+                        view(row)
+                            .transition(Motion.reveal)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
+                .animation(Motion.layout, value: rows.map(\.id))
+                .animation(Motion.layout, value: project.wakes.held)
+            }
+            .onAppear {
+                // back from a task: where it was in the list
+                if let left = state.leftTaskId { proxy.scrollTo("task." + left, anchor: .center) }
+            }
+        }
+    }
+
+    @ViewBuilder private var top: some View {
+        if project.tasks.isEmpty {
+            ProjectsEmptyState(kind: .noTasks, action: { withAnimation(Motion.layout) { state.openCoordinator() } })
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, short ? 4 : 20)
+        } else {
+            ProjectDispatchGraph(project: project, style: .hero, onOpenTask: { id in withAnimation(Motion.layout) { state.openTask(id) } }, tight: short)
+        }
+        if project.wakes.held {
+            ProjectHeldCard(project: project)
+                .transition(Motion.reveal)
+        }
+        if allDone {
+            Label("All done", systemImage: "checkmark.seal.fill")
+                .font(Theme.MacFont.trayTitle)
+                .foregroundStyle(Theme.success)
+                .padding(.horizontal, 4)
+                .frame(height: 28)
+                .transition(Motion.pop)
+        }
+    }
+
+    @ViewBuilder private func view(_ row: Row) -> some View {
+        switch row {
+        case .header(let status, let count):
+            MacTaskGroupHeader(status: status, count: count, open: status == .done ? showsDone : nil) {
+                withAnimation(Motion.disclose) { doneOpen = !showsDone }
+            }
+        case .coordinator(let item):
+            ProjectWaitCard(item: item, showsProject: false)
+        case .task(let task, let item):
+            if let item {
+                ProjectWaitCard(item: item, showsProject: false)
+                    .overlay { ring(task) }
+            } else {
+                ProjectTaskCard(project: project, task: task, selected: task.id == selected, showsFooter: !short)
+            }
+        case .more:
+            Button("Show All") { withAnimation(Motion.layout) { showsAllDone = true } }
+                .buttonStyle(.borderless)
+                .font(Theme.MacFont.trayDetail)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+        }
+    }
+
+    /// A waiting card has no selected look of its own.
+    @ViewBuilder private func ring(_ task: ProjectTask) -> some View {
+        if task.id == selected {
+            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                .strokeBorder(Theme.accent.opacity(0.7), lineWidth: 1.5)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct MacTaskGroupHeader: View {
+    let status: ProjectTaskStatus
+    let count: Int
+    /// nil: the group does not fold.
+    let open: Bool?
+    let toggle: () -> Void
+
+    var body: some View {
+        Group {
+            if let open {
+                Button(action: toggle) { label(open) }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(open ? Text("Expanded") : Text("Collapsed"))
+            } else {
+                label(nil)
+            }
+        }
+        .padding(.top, 6)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func label(_ open: Bool?) -> some View {
+        let style = ProjectStatusStyle(status)
+        return HStack(spacing: 6) {
+            Image(systemName: status == .waitingOnYou ? "hand.raised.fill" : style.symbol)
+                .font(.system(size: 11.5))
+                .foregroundStyle(style.color)
+                .frame(width: 14)
+            Text(verbatim: style.label).sectionLabelStyle()
+            Text(count, format: .number)
+                .font(Theme.MacFont.meta.monospacedDigit())
+                .foregroundStyle(Theme.textTertiary)
+                .contentTransition(.numericText())
+            Spacer(minLength: 4)
+            if let open {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
+                    .rotationEffect(.degrees(open ? 0 : -90))
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 24)
+        .contentShape(Rectangle())
+    }
+}

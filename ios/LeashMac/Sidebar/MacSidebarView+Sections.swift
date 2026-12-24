@@ -10,36 +10,39 @@ extension MacSidebarView {
         let teamAlerts = board.needsYouCount
 
         return GlassEffectContainer(spacing: 5) {
-            HStack(spacing: 5) {
-                navPill(
-                    title: "首页",
-                    symbol: "sparkles",
-                    tint: Theme.accent,
-                    selected: isHome,
-                    badge: nil
-                ) {
-                    navigation.select(nil)
-                }
+            VStack(spacing: 5) {
+                projectsPill
+                HStack(spacing: 5) {
+                    navPill(
+                        title: "首页",
+                        symbol: "sparkles",
+                        tint: Theme.accent,
+                        selected: isHome,
+                        badge: nil
+                    ) {
+                        navigation.select(nil)
+                    }
 
-                navPill(
-                    title: "团队",
-                    symbol: "person.3.fill",
-                    tint: AgentAura.color(for: "agy"),
-                    selected: isTeam,
-                    badge: teamAlerts > 0 ? teamAlerts : nil
-                ) {
-                    select(MacNavigation.teamTag)
-                }
-                .id(ScrollID.team)
+                    navPill(
+                        title: "团队",
+                        symbol: "person.3.fill",
+                        tint: AgentAura.color(for: "agy"),
+                        selected: isTeam,
+                        badge: teamAlerts > 0 ? teamAlerts : nil
+                    ) {
+                        select(MacNavigation.teamTag)
+                    }
+                    .id(ScrollID.team)
 
-                navPill(
-                    title: "Usage",
-                    symbol: "chart.bar.xaxis",
-                    tint: Theme.success,
-                    selected: isUsage,
-                    badge: nil
-                ) {
-                    navigation.openUsage()
+                    navPill(
+                        title: "Usage",
+                        symbol: "chart.bar.xaxis",
+                        tint: Theme.success,
+                        selected: isUsage,
+                        badge: nil
+                    ) {
+                        navigation.openUsage()
+                    }
                 }
             }
         }
@@ -51,6 +54,7 @@ extension MacSidebarView {
         tint: Color,
         selected: Bool,
         badge: Int?,
+        height: CGFloat = 32,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -73,7 +77,7 @@ extension MacSidebarView {
             }
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
-            .frame(height: 32)
+            .frame(height: height)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -371,7 +375,10 @@ extension MacSidebarView {
     }
 
     func moveSelection(_ step: Int, snap: (all: [SessionSummary], needsYou: [SessionSummary], working: [SessionSummary], folders: [FolderGroup]), proxy: ScrollViewProxy) {
-        var items: [(tag: String, scrollID: ScrollID)] = [(MacNavigation.teamTag, .team)]
+        var items: [(tag: String, scrollID: ScrollID)] = [(MacNavigation.projectsTag, .projects), (MacNavigation.teamTag, .team)]
+        if projectsExpanded || searching {
+            items += sidebarProjects.map { (MacNavigation.projectTag($0.id), .project($0.id)) }
+        }
         if activeThreadsExpanded {
             items += team.board.open.map { (MacNavigation.threadTag($0.id), .thread($0.id)) }
         }

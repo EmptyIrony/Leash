@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Spatial native macOS sidebar:
-/// - Top Bento navigation deck (Home Launchpad + Team Orbit with live badges) + Spotlight `⌘K` bar.
+/// - Top Bento navigation deck (Projects, then Home Launchpad + Team Orbit, with live badges) + Spotlight `⌘K` bar.
 /// - Interactive gliding Agent Filter pill strip (`matchedGeometryEffect`) when multiple agents are connected.
 /// - Redesigned `MacConversationRow` cards with agent brand auras, live GPU equalizer bars, and hover quick actions.
 /// - Project folders with 1-click hover `+` to start a conversation directly in that project.
@@ -27,6 +27,7 @@ struct MacSidebarView: View {
     @AppStorage("agentFilter") var filter = "all"
     @AppStorage("showThreadSessionsInSidebar") var showThreadSessions = false
     @AppStorage("expandedProjectFolders") var expandedRaw: String?
+    @AppStorage("sidebarProjectsExpanded") var projectsExpanded = true
 
     static let generalFolder = "leash.general"
     var team: TeamModel { .shared }
@@ -39,6 +40,8 @@ struct MacSidebarView: View {
     }
 
     enum ScrollID: Hashable {
+        case projects
+        case project(String)
         case team
         case thread(String)
         case needsYou(String)
@@ -128,9 +131,11 @@ struct MacSidebarView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
-                    // 1. Top Bento Workspace Deck (Home + Team + Quick Jump)
+                    // 1. Top Bento Workspace Deck (Projects, Home + Team + Quick Jump)
                     workspaceBentoDeck(board)
                         .padding(.bottom, 6)
+
+                    projectsSection
 
                     // 2. Gliding Agent Filter Strip (when multiple agents exist)
                     if multiAgent {
