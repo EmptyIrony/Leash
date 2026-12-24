@@ -74,4 +74,13 @@ enum LeashPalette {
     static let agentClaude = PaletteColor(light: 0xC85A32, dark: 0xDF7D57)
     static let agentCodex = PaletteColor(light: 0x158062, dark: 0x31BF97)
     static let agentAgy = PaletteColor(light: 0x4B50E6, dark: 0x7594FD)
+
+    // Project tints: identity only (a project's tile, its graph's trunk, its report), never text, status or buttons.
+    // Told apart with red-green colour blindness; the project's name always stands beside one.
+    static let projectIndigo = PaletteColor(light: 0x4B50E6, dark: 0x8088FF)
+    static let projectCyan = PaletteColor(light: 0x0A9CB8, dark: 0x3CC3E0)
+    static let projectMint = PaletteColor(light: 0x177A4B, dark: 0x2FA86A)
+    static let projectAmber = PaletteColor(light: 0xB58A00, dark: 0xD6B02E)
+    static let projectCoral = PaletteColor(light: 0xC8402F, dark: 0xE8623F)
+    static let projectMagenta = PaletteColor(light: 0xB832A6, dark: 0xD95CC4)
 }

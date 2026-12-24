@@ -11,4 +11,6 @@ enum LeashMotionCurves {
     static func quick(reduced: Bool) -> Animation { reduced ? .easeInOut(duration: 0.15) : .smooth(duration: 0.22) }
     /// Touch-down feedback on custom buttons: in fast, settles without a bounce.
     static func press(reduced: Bool) -> Animation { reduced ? .easeOut(duration: 0.1) : .snappy(duration: 0.18) }
+    /// Data drawing itself in once: a ring's arcs, a timeline's bars, a graph's branches.
+    static func draw(reduced: Bool) -> Animation { reduced ? .easeInOut(duration: 0.2) : .smooth(duration: 0.7) }
 }

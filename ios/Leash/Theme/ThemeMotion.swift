@@ -17,6 +17,10 @@ enum Motion {
     static var quick: Animation { LeashMotionCurves.quick(reduced: reduced) }
     /// Touch-down feedback on custom buttons: in fast, settles without a bounce.
     static var press: Animation { LeashMotionCurves.press(reduced: reduced) }
+    /// Data drawing itself in once: a ring's arcs, a timeline's bars, a graph's branches.
+    static var draw: Animation { LeashMotionCurves.draw(reduced: reduced) }
+    /// Rows arriving one after another, the `i`th a moment after the one before (together with Reduce Motion on).
+    static func stagger(_ i: Int) -> Animation { layout.delay(reduced ? 0 : 0.05 * Double(min(i, 8))) }
 
     /// Glass docked above the composer (approval / question trays): the glass itself materializes through
     /// `glassEffectTransition(.materialize)`; this is only for its contents.

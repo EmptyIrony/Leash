@@ -34,7 +34,7 @@ final class ProjectsModel {
     }
 
     /// The user's edit of a project's notes, and the revision it started from.
-    struct NotesDraft: Equatable {
+    struct NotesDraft: Codable, Equatable {
         var text: String
         var revision: Int
     }
@@ -53,12 +53,20 @@ final class ProjectsModel {
     var fullReports: [String: ProjectReport] = [:]
 
     // drafts
-    var notesDrafts: [String: NotesDraft] = [:]
+    /// Kept on the device until saved or discarded, never sent on their own.
+    var notesDrafts: [String: NotesDraft] = UserDefaults.standard.data(forKey: "projectsNotesDrafts")
+        .flatMap { try? JSONDecoder().decode([String: NotesDraft].self, from: $0) } ?? [:] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(notesDrafts), forKey: "projectsNotesDrafts") }
+    }
     var replyDrafts: [String: String] = [:]
 
+    // calls under way and what failed, by the card (or control) they came from: a task's, project's or report's id
+    private(set) var busy: Set<String> = []
+    var cardErrors: [String: String] = [:]
+
     /// Reports that were opened on this device: a new one is marked, and makes its entrance once.
-    private(set) var seenReports: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "projectsSeenReports") ?? []) {
-        didSet { UserDefaults.standard.set(Array(seenReports), forKey: "projectsSeenReports") }
+    private(set) var seenReports: [String] = UserDefaults.standard.stringArray(forKey: "projectsSeenReports") ?? [] {
+        didSet { UserDefaults.standard.set(seenReports, forKey: "projectsSeenReports") }
     }
 
     /// The project last looked at, where the Mac's window opens again.
@@ -138,5 +146,27 @@ final class ProjectsModel {
     // MARK: reports
 
     func isNew(_ r: ProjectReportHead) -> Bool { !seenReports.contains(r.id) }
-    func markSeen(report id: String) { if !seenReports.contains(id) { seenReports.insert(id) } }
+    func markSeen(report id: String) { if !seenReports.contains(id) { seenReports = Array((seenReports + [id]).suffix(200)) } }
+
+    // MARK: a call from a card
+
+    /// Runs a call for `card`: one at a time, a haptic for how it went, and its error on that card. Returns whether it worked.
+    @discardableResult
+    func perform(_ card: String, _ work: @MainActor () async throws -> Void) async -> Bool {
+        guard !busy.contains(card) else { return false }
+        busy.insert(card)
+        defer { busy.remove(card) }
+        withAnimation(Motion.disclose) { cardErrors[card] = nil }
+        do {
+            try await work()
+            Haptics.success()
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            Haptics.error()
+            withAnimation(Motion.disclose) { cardErrors[card] = error.localizedDescription }
+            return false
+        }
+    }
 }

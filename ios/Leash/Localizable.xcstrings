@@ -24,7 +24,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld 个任务待你验收"
+            "value": "%lld 个任务待验收"
           }
         }
       }
@@ -1313,6 +1313,16 @@
         }
       }
     },
+    "Agent Not Running": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "agent 没在运行"
+          }
+        }
+      }
+    },
     "Amber": {
       "localizations": {
         "zh-Hans": {
@@ -1869,6 +1879,16 @@
         }
       }
     },
+    "Asked a Question": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有问题问你"
+          }
+        }
+      }
+    },
     "Asked: %@": {
       "localizations": {
         "zh-Hans": {
@@ -2126,7 +2146,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "分支"
+            "value": "Branch"
           }
         }
       }
@@ -2147,6 +2167,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bridge 离线…"
+          }
+        }
+      }
+    },
+    "Brief from the Coordinator": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大管家派的活"
+          }
+        }
+      }
+    },
+    "Briefed by Leash": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leash 已交代背景"
           }
         }
       }
@@ -3255,7 +3295,7 @@
         }
       }
     },
-    "Documents": {
+    "Docs": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
@@ -3991,22 +4031,12 @@
         }
       }
     },
-    "From the coordinator": {
+    "From the Coordinator": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "来自大管家"
-          }
-        }
-      }
-    },
-    "From you": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "来自你"
           }
         }
       }
@@ -4365,16 +4395,6 @@
         }
       }
     },
-    "Handed over with a note": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "带便签移交"
-          }
-        }
-      }
-    },
     "Handing Off…": {
       "localizations": {
         "zh-Hans": {
@@ -4446,16 +4466,6 @@
         }
       }
     },
-    "Has a question for you": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有问题要问你"
-          }
-        }
-      }
-    },
     "Has it": {
       "extractionState": "stale",
       "localizations": {
@@ -4493,16 +4503,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "高"
-          }
-        }
-      }
-    },
-    "Hit an error": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "出错了"
           }
         }
       }
@@ -4766,16 +4766,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "它可能已在其他设备上被标记为完成。"
-          }
-        }
-      }
-    },
-    "Its agent is not running": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "它的 agent 没有运行"
           }
         }
       }
@@ -5250,7 +5240,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "品红"
+            "value": "洋红"
           }
         }
       }
@@ -5260,7 +5250,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "薄荷"
+            "value": "薄荷绿"
           }
         }
       }
@@ -5546,6 +5536,26 @@
         }
       }
     },
+    "Needs a Decision": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等你拍板"
+          }
+        }
+      }
+    },
+    "Needs Permission": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等你授权"
+          }
+        }
+      }
+    },
     "Needs You": {
       "localizations": {
         "zh-Hans": {
@@ -5582,26 +5592,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "需要你处理"
-          }
-        }
-      }
-    },
-    "Needs your approval": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要你批准"
-          }
-        }
-      }
-    },
-    "Needs your decision": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要你拍板"
           }
         }
       }
@@ -5752,16 +5742,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "为 %@ 新建线程"
-          }
-        }
-      }
-    },
-    "News from the tasks": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "任务进展"
           }
         }
       }
@@ -6888,16 +6868,6 @@
         }
       }
     },
-    "Project briefing": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "项目简报"
-          }
-        }
-      }
-    },
     "Prompt": {
       "localizations": {
         "zh-Hans": {
@@ -7090,7 +7060,7 @@
         }
       }
     },
-    "Ready for review": {
+    "Ready for Review": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
@@ -8675,16 +8645,6 @@
         }
       }
     },
-    "Stopped before it was through": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没做完就停了"
-          }
-        }
-      }
-    },
     "Stopped for you %@": {
       "extractionState": "stale",
       "localizations": {
@@ -8847,12 +8807,12 @@
         }
       }
     },
-    "Task from the coordinator": {
+    "Task Updates": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "大管家派的任务"
+            "value": "任务动态"
           }
         }
       }
@@ -8862,7 +8822,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "分支合并有冲突，什么都没有改动。"
+            "value": "这个 branch 没法干净合并，什么都没动。"
           }
         }
       }
@@ -8872,7 +8832,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你编辑的时候，备忘录被改过了。"
+            "value": "你编辑期间备忘录被改过了。"
           }
         }
       }
@@ -8882,7 +8842,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "任务正在启动或移交，稍后再试。"
+            "value": "任务正在启动或转交，稍后再试。"
           }
         }
       }
@@ -8902,7 +8862,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这个项目已归档，请先恢复它。"
+            "value": "这个项目已归档，请先恢复。"
           }
         }
       }
@@ -8912,7 +8872,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这个项目已经不存在了。"
+            "value": "这个项目已经不在了。"
           }
         }
       }
@@ -8922,7 +8882,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这份报告已经不存在了。"
+            "value": "这份报告已经不在了。"
           }
         }
       }
@@ -8932,7 +8892,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这个任务已经不存在了。"
+            "value": "这个任务已经不在了。"
           }
         }
       }
@@ -9881,7 +9841,7 @@
         }
       }
     },
-    "Waiting on you": {
+    "Waiting on You": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
@@ -10623,6 +10583,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "周"
+          }
+        }
+      }
+    },
+    "You, from the Project": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你（在项目里回复）"
           }
         }
       }

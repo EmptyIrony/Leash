@@ -67,10 +67,10 @@ struct ProjectNoteRow: View {
 
     private func event(_ e: ProjectEvent) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Image(systemName: e.status.symbol).foregroundStyle(e.status.color).imageScale(.small)
+            Image(systemName: ProjectStatusStyle(e.status, reason: e.reason).symbol).foregroundStyle(ProjectStatusStyle(e.status, reason: e.reason).color).imageScale(.small)
             Text(e.title).font(Self.words).foregroundStyle(Theme.textPrimary).lineLimit(2)
             Spacer(minLength: 8)
-            Text(e.reason?.title ?? e.status.title).font(Self.header).foregroundStyle(e.status.color).lineLimit(1)
+            Text(ProjectStatusStyle(e.status, reason: e.reason).label).font(Self.header).foregroundStyle(Theme.textSecondary).lineLimit(1)
         }
         .accessibilityElement(children: .combine)
     }

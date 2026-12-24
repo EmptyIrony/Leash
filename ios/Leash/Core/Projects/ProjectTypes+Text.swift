@@ -24,8 +24,8 @@ extension ProjectTaskStatus: CaseIterable {
     var title: String {
         switch self {
         case .working: String(localized: "Working")
-        case .waitingOnYou: String(localized: "Waiting on you")
-        case .readyForReview: String(localized: "Ready for review")
+        case .waitingOnYou: String(localized: "Waiting on You")
+        case .readyForReview: String(localized: "Ready for Review")
         case .done: String(localized: "Done")
         }
     }
@@ -43,12 +43,12 @@ extension ProjectTaskStatus: CaseIterable {
 extension ProjectWaitReason {
     var title: String {
         switch self {
-        case .permission: String(localized: "Needs your approval")
-        case .question: String(localized: "Has a question for you")
-        case .decision: String(localized: "Needs your decision")
-        case .failed: String(localized: "Hit an error")
-        case .agentDown: String(localized: "Its agent is not running")
-        case .stopped: String(localized: "Stopped before it was through")
+        case .permission: String(localized: "Needs Permission")
+        case .question: String(localized: "Asked a Question")
+        case .decision: String(localized: "Needs a Decision")
+        case .failed: String(localized: "Failed")
+        case .agentDown: String(localized: "Agent Not Running")
+        case .stopped: String(localized: "Stopped")
         }
     }
 
@@ -56,7 +56,7 @@ extension ProjectWaitReason {
         switch self {
         case .permission: "hand.raised.fill"
         case .question: "questionmark.bubble.fill"
-        case .decision: "arrow.triangle.branch"
+        case .decision: "signpost.right.and.left.fill"
         case .failed: "exclamationmark.triangle.fill"
         case .agentDown: "bolt.slash.fill"
         case .stopped: "stop.circle.fill"
@@ -81,7 +81,7 @@ extension ProjectOutputKind {
         case .file: String(localized: "Files")
         case .commit: String(localized: "Commits")
         case .branch: String(localized: "Branches")
-        case .doc: String(localized: "Documents")
+        case .doc: String(localized: "Docs")
         case .check: String(localized: "Checks")
         case .link: String(localized: "Links")
         }
@@ -108,12 +108,12 @@ extension ProjectNoteKind {
     /// Who or what is speaking, over a message a project sent into a conversation.
     var title: String {
         switch self {
-        case .start: String(localized: "Project briefing")
-        case .brief: String(localized: "Task from the coordinator")
-        case .message: String(localized: "From the coordinator")
-        case .reply: String(localized: "From you")
-        case .events: String(localized: "News from the tasks")
-        case .handoff: String(localized: "Handed over with a note")
+        case .start: String(localized: "Briefed by Leash")
+        case .brief: String(localized: "Brief from the Coordinator")
+        case .message: String(localized: "From the Coordinator")
+        case .reply: String(localized: "You, from the Project")
+        case .events: String(localized: "Task Updates")
+        case .handoff: String(localized: "Handed Over")
         }
     }
 
@@ -124,7 +124,7 @@ extension ProjectNoteKind {
         case .message: "bubble.left.fill"
         case .reply: "person.fill"
         case .events: "bell.badge.fill"
-        case .handoff: "arrow.left.arrow.right"
+        case .handoff: "arrow.triangle.swap"
         }
     }
 }
