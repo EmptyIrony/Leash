@@ -46,6 +46,8 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
     var estimate: CGFloat = 110
     var measuredWidth: CGFloat = 0
     var lastViewportHeight: CGFloat = 0
+    var viewport: TranscriptScrollGeometry.Viewport?
+    var targetInsets = UIEdgeInsets.zero
 
     let sizer: UIHostingController<AnyView> = {
         let h = UIHostingController(rootView: AnyView(EmptyView()))
@@ -355,6 +357,8 @@ final class IOSTranscriptCoordinator: NSObject, UITableViewDataSource, UITableVi
     func load() {
         guard !loaded, width > 0, let table = tableView else { return }
         loaded = true
+        lastViewportHeight = table.bounds.height
+        applyResolvedInsetsImmediately()
         let canReuseWarm = hasWarmHeights && abs(measuredWidth - width) < 0.5 && !heights.isEmpty
         hasWarmHeights = false
         measuredWidth = width

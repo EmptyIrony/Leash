@@ -57,9 +57,17 @@ extension ChatView {
                     guard store.hasMoreHistory && !store.loadingMoreHistory else { return }
                     Task { await model.loadMoreHistory(store) }
                 },
-                insets: EdgeInsets(top: geo.safeAreaInsets.top + 8, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0)
+                viewport: TranscriptScrollGeometry.Viewport(
+                    topSafeInset: geo.safeAreaInsets.top,
+                    bottomSafeInset: geo.safeAreaInsets.bottom,
+                    safeHeight: geo.size.height,
+                    topPadding: 8,
+                    bottomPadding: 6
+                )
             )
-            .ignoresSafeArea(.container, edges: .vertical)
+            // Ignore both container bars and keyboard vertically so tableView spans the full height while
+            // contentInset carries top/bottom safe areas + keyboard once (never double-counted).
+            .ignoresSafeArea(.all, edges: .vertical)
         }
         .overlay {
             if rows.isEmpty {
