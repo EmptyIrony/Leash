@@ -225,6 +225,8 @@ fn an_agent_on_this_computer_gets_a_stdio_relay_the_skill_text_in_its_meta_only_
     assert_ne!(again.get("servers").idx(0).get("env").idx(1).get("value").to_js_string(), key);
     assert_eq!(again.at(&["loadMeta", "antigravity", "systemPrompt", "append"]).as_str(), Some("You are the designer. Only do designer work."));
     assert_eq!(relay::post(&url, &key, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap().0, 401);
+    // even a larger rejected body must get a clean 401 rather than a TCP reset (Windows WSAECONNRESET)
+    assert_eq!(relay::post(&url, &key, &"x".repeat(131072)).unwrap().0, 401);
 }
 
 /// What the bridge's own relay writes for these lines.

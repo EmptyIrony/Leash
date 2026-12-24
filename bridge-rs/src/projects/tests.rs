@@ -130,7 +130,8 @@ impl T {
         }
     }
     fn kinds(&self, pid: &str, tid: &str) -> Vec<ProjectEntryKind> { self.detail(pid, tid).entries.iter().map(|e| e.kind).collect() }
-    fn notices(&self) -> Vec<Notice> { rt::sleep_ms(40); self.notices.lock().unwrap().clone() }
+    fn notices_now(&self) -> Vec<Notice> { self.notices.lock().unwrap().clone() }
+    fn notices(&self) -> Vec<Notice> { rt::sleep_ms(40); self.notices_now() }
     fn done(self) { self.p.stop(); self.claude.stop(); self.codex.stop(); let _ = std::fs::remove_dir_all(&self.home); }
 }
 
@@ -182,7 +183,8 @@ fn a_task_works_reports_and_its_news_reaches_the_coordinator() {
     let p = t.project(&pid);
     assert_eq!((p.wakes.used, p.counts.review), (1, 1));
     assert!(!t.p.place("claude", p.coordinator.session_id.as_deref().unwrap()).unwrap().by_user, "the bridge woke it");
-    assert!(matches!(&t.notices()[..], [Notice::Through { ready: 1, total: 1, .. }]), "{:?}", t.notices());
+    let ns = t.wait("through notice", || Some(t.notices_now()).filter(|n| !n.is_empty()));
+    assert!(matches!(&ns[..], [Notice::Through { ready: 1, total: 1, .. }]), "{:?}", ns);
     // nothing changed: nothing is sent
     let n = t.boards.lock().unwrap().len();
     t.p.show(&mut t.p.lock());
@@ -253,7 +255,8 @@ fn a_failed_turn_and_an_agent_that_goes_away_are_told_to_both() {
     assert!(x.wait.unwrap().detail.unwrap().contains("simulated mid-turn failure"));
     t.quiet(&pid);
     assert_eq!(t.news(&pid), vec![vec![tid.clone()]]);
-    assert!(matches!(&t.notices()[..], [Notice::Waiting { reason: ProjectWaitReason::Failed, .. }]), "{:?}", t.notices());
+    let ns = t.wait("failed notice", || Some(t.notices_now()).filter(|n| !n.is_empty()));
+    assert!(matches!(&ns[..], [Notice::Waiting { reason: ProjectWaitReason::Failed, .. }]), "{:?}", ns);
     let gone = t.spawn(&pid, "Dies", "mock: die", obj! { "agent" => "codex" });
     let x = t.waits(&pid, &gone, ProjectWaitReason::AgentDown);
     assert_eq!(x.agent, "codex");
@@ -298,7 +301,8 @@ fn a_mark_holds_until_the_next_turn_starts() {
     t.tool(&pid, "set_task_status", obj! { "task_id" => tid.as_str(), "status" => "waiting_on_you", "summary" => "Red or blue?" }).unwrap();
     let x = t.waits(&pid, &tid, ProjectWaitReason::Decision);
     assert_eq!(x.wait.unwrap().detail.as_deref(), Some("Red or blue?"));
-    assert!(matches!(t.notices().last(), Some(Notice::Waiting { reason: ProjectWaitReason::Decision, .. })));
+    let n = t.wait("decision notice", || t.notices_now().into_iter().last());
+    assert!(matches!(n, Notice::Waiting { reason: ProjectWaitReason::Decision, .. }), "{:?}", n);
     t.tool(&pid, "send_to_task", obj! { "task_id" => tid.as_str(), "message" => "Blue. mock: say blue it is" }).unwrap();
     let x = t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
     assert_eq!(x.summary.as_deref(), Some("blue it is"));
@@ -650,14 +654,14 @@ fn a_notice_holds_until_the_user_acts_or_a_device_alerted() {
     let pid = t.create(Value::object());
     let tid = t.spawn(&pid, "Fails", "mock: fail-with-usage", Value::object());
     let x = t.waits(&pid, &tid, ProjectWaitReason::Failed);
-    let n = t.wait("notice", || t.notices().first().cloned());
+    let n = t.wait("notice", || t.notices_now().first().cloned());
     assert!(t.p.still(&n));
     t.claude.handle_call(Some(&t.phone), "bridge/noticed", obj! { "sessionId" => x.session_id.as_deref().unwrap(), "turnEnd" => true }).unwrap();
     assert!(!t.p.still(&n));
     t.call("taskReply", obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "text" => "again" }).unwrap();
     t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
     assert!(!t.p.still(&n));
-    let n = t.wait("round", || t.notices().get(1).cloned());
+    let n = t.wait("round", || t.notices_now().get(1).cloned());
     assert!(matches!(n, Notice::Through { .. }) && t.p.still(&n));
     t.done();
 }
