@@ -164,7 +164,6 @@ struct TeamCardLiveLine: View {
             if let f = followed { model.unwatch(f); followed = nil }
             guard let sid = sessionID else { return }
             let s = model.store(for: sid)
-            if !s.attached, s.entries.isEmpty, !model.sessions.contains(where: { $0.id == sid }) { s.agent = agent }
             followed = s
             model.watch(s)
             if !s.attached { await model.attach(s) }

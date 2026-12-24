@@ -70,6 +70,43 @@ final class ProjectsTests: XCTestCase {
         XCTAssertFalse(sample.board.archived.contains { $0.id == id })
     }
 
+    /// The bridge does not list a coordinator nobody has written to: the board says whose it is.
+    func testAnUnlistedCoordinatorHasItsProjectsAgent() throws {
+        let model = AppModel(persisting: false)
+        model.handle(try BridgeFrames.ready(agents: [BridgeFrames.agent("agy"), BridgeFrames.agent("claude"), BridgeFrames.agent("codex")]))
+        model.handle(try BridgeFrames.push("projects", TestFixtures.protocolSample(ProjectsPush.self)))
+        XCTAssertTrue(model.sessions.isEmpty)
+        XCTAssertEqual(model.store(for: "s-claude-4").agent, "claude", "the coordinator")
+        XCTAssertEqual(model.store(for: "s-claude-3").agent, "claude", "its earlier conversation")
+        XCTAssertEqual(model.store(for: "s-claude-5").agent, "claude", "a task")
+        XCTAssertEqual(model.store(for: "s-codex-3").agent, "codex", "the agent that had the task before")
+    }
+
+    func testAStoreMadeBeforeTheBoardTakesItsAgentAndKeepsTheRest() throws {
+        let model = AppModel(persisting: false)
+        let store = model.store(for: "s-claude-4")
+        store.ingest(seq: 1, update: ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "Hello"]])
+        store.attached = true
+        model.setDraft("not sent yet", for: "s-claude-4")
+        model.handle(try BridgeFrames.push("projects", TestFixtures.protocolSample(ProjectsPush.self)))
+        XCTAssertEqual(store.agent, "claude")
+        XCTAssertTrue(model.store(for: "s-claude-4") === store)
+        XCTAssertEqual(store.entries.count, 1)
+        XCTAssertTrue(store.attached)
+        XCTAssertEqual(model.drafts["s-claude-4"], "not sent yet")
+    }
+
+    func testTheListAndTheTeamBoardSettleAStoreToo() throws {
+        let model = AppModel(persisting: false)
+        let (listed, thread, retired) = (model.store(for: "listed"), model.store(for: "s-codex-2"), model.store(for: "s-codex-1"))
+        listed.attached = true
+        model.applySessions([SessionSummary(id: "listed", agent: "claude", cwd: "/w", title: nil, updatedAt: nil, running: false, pendingCount: 0)], failed: [])
+        XCTAssertEqual(listed.agent, "claude")
+        model.applyTeamBoard(try JSON(encoding: TestFixtures.protocolSample(BoardSnapshot.self)))
+        XCTAssertEqual(thread.agent, "codex")
+        XCTAssertEqual(retired.agent, "codex")
+    }
+
     func testNotificationLink() {
         XCTAssertEqual(ProjectAlerts.link(project: "p1", task: "t2"), "leash://project?id=p1&task=t2")
         XCTAssertEqual(ProjectAlerts.link(project: "p1", task: nil), "leash://project?id=p1")

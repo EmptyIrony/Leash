@@ -189,7 +189,6 @@ fun TeamThreadScreen(
                     is TeamThreadContentMode.Session -> TeamEmbeddedSessionView(
                         model = model,
                         sessionId = cur.sessionId,
-                        agent = cur.agent,
                         topPadding = topHeaderPad,
                         onBackToTimeline = { mode = TeamThreadContentMode.Timeline },
                         onOpenStandalone = { onOpenSession(cur.sessionId) },

@@ -114,7 +114,7 @@ private fun LiveWorkingCard(
     sessionId: String?,
     onOpenLive: () -> Unit,
 ) {
-    FollowLiveSession(model, team, sessionId, agent)
+    FollowLiveSession(model, team, sessionId)
     val store = sessionId?.let { model.existingStore(it) }
     val live = rememberLiveStepLine(store)
     val started = sessionId?.let { model.turnStartedAtMs(it) } ?: store?.turnStartedAtMs

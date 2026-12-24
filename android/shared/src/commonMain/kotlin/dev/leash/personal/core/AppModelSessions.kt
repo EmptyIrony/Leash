@@ -49,9 +49,9 @@ internal fun AppModel.applySessions(all: List<SessionSummary>, failed: Set<Strin
     next = next.map { if (it.id in s.running) it.copy(running = true) else it }
     next = withPendingCounts(next)
     set { copy(sessions = next, sessionsError = null) }
+    settleAgents()
     for (r in next) {
         stores[r.id]?.let { st ->
-            if (!st.attached && st.agent != r.agent) st.agent = r.agent
             if (st.cwd == null && r.cwd.isNotEmpty()) st.cwd = r.cwd
             if (st.title == null && r.title != null) st.title = r.title
         }

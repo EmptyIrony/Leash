@@ -114,6 +114,18 @@ fn the_hub_that_owns_a_session_wins_over_a_wrong_guess() {
 }
 
 #[test]
+fn a_projects_conversation_not_loaded_yet_wins_over_a_wrong_guess() {
+    let (agy, claude) = (hub("agy", &[], None), hub("claude", &[], None));
+    let r = router(&[agy.clone(), claude.clone()], 0, 0);
+    claude.mark_project("coordinator-1", Some("p1"));   // as Projects does with projects.json at the start
+    let p = Phone::new(1);
+    r.add_client(&p.client);
+    let _ = r.handle_call(&p.client, "bridge/attach", obj! { "sessionId" => "coordinator-1", "agent" => "agy" });
+    assert!(has_session(&claude, "coordinator-1") && !has_session(&agy, "coordinator-1"));
+    r.stop();
+}
+
+#[test]
 fn the_default_agent_is_the_first_that_can_run_and_a_missing_one_shows_as_down() {
     let missing = hub("agy", &[], Some("agy-cli"));
     let ok = hub("claude", &[], None);

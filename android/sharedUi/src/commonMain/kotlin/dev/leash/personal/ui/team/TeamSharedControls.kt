@@ -61,15 +61,12 @@ import kotlinx.coroutines.delay
 
 /** Watches & attaches a holder's session while visible on screen. */
 @Composable
-fun FollowLiveSession(model: AppModel, team: TeamController, sessionId: String?, agent: String) {
+fun FollowLiveSession(model: AppModel, team: TeamController, sessionId: String?) {
     val state by model.state.collectAsStateWithLifecycle()
     val sample = team.isSample(state)
     DisposableEffect(sessionId, sample) {
         if (sessionId == null || sample) return@DisposableEffect onDispose {}
         val store = model.store(sessionId)
-        if (!store.attached && store.entries.isEmpty() && state.sessions.none { it.id == sessionId }) {
-            store.agent = agent
-        }
         model.watch(store)
         onDispose { model.unwatch(store) }
     }

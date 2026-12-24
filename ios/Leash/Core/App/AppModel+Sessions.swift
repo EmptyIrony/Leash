@@ -33,6 +33,7 @@ extension AppModel {
         if sessions.isEmpty { sessions = next } else if next != sessions { withAnimation(Motion.layout) { sessions = next } }
         #endif
         sessionsError = nil
+        settleAgents()
         // the chat on screen was opened before the list knew its turn had ended (back from the background, a launch):
         // it was read all the same. A hand-made unread mark stays.
         if chatInView, openRequest == nil {
@@ -62,6 +63,7 @@ extension AppModel {
             let board = try j.decodedIfPresent(as: BoardSnapshot.self, what: "team board")
             teamBoardError = nil
             if board != teamBoard { withAnimation(Motion.layout) { teamBoard = board } }
+            settleAgents()
         } catch {
             teamBoard = nil
             teamBoardError = error.localizedDescription
@@ -119,6 +121,26 @@ extension AppModel {
         if row != sessions[i] { withAnimation(Motion.quick) { sessions[i] = row } }
     }
 
+    /// Whose conversation it is, by what the bridge has said so far. The list alone does not do: it comes after the boards,
+    /// and leaves out a conversation closed without a message (a new project's coordinator).
+    func knownAgent(of id: String) -> String? {
+        sessions.first(where: { $0.id == id })?.agent
+            ?? projectsBoard?.agent(ofSession: id)
+            ?? teamBoard?.agent(ofSession: id)
+            ?? pending.values.first(where: { $0.sessionId == id })?.agentId
+    }
+
+    /// Stores made before the bridge had said whose they are take their agent now (a conversation never changes it); the
+    /// transcript stays. One that waited for the wrong agent, or asked it in vain, attaches again.
+    func settleAgents() {
+        for (id, s) in stores {
+            guard let agent = knownAgent(of: id), agent != s.agent else { continue }
+            s.agent = agent
+            if s.attaching { s.reattachNeeded = true }
+            else if s.pendingAttach || (s.loadError != nil && isOnScreen(id)) { Task { await attach(s) } }
+        }
+    }
+
     /// The store for a conversation only if one exists (no side effects).
     func existingStore(_ id: String) -> ChatStore? { stores[id] }
 
@@ -128,8 +150,8 @@ extension AppModel {
             return s
         }
         let s = ChatStore(sessionId: id)
-        if let sum = sessions.first(where: { $0.id == id }) { s.cwd = sum.cwd; s.title = sum.title; s.agent = sum.agent }
-        else if let p = pending.values.first(where: { $0.sessionId == id }) { s.agent = p.agentId }
+        if let sum = sessions.first(where: { $0.id == id }) { s.cwd = sum.cwd; s.title = sum.title }
+        if let agent = knownAgent(of: id) { s.agent = agent }
         s.running = running.contains(id)
         stores[id] = s
         return s

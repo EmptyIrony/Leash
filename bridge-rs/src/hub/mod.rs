@@ -587,7 +587,9 @@ impl Hub {
     /// None: no longer waiting; Some(noticed_at)
     pub fn pending_noticed(&self, key: &str) -> Option<Option<u64>> { self.lock().pending.get(key).map(|p| p.noticed_at) }
 
-    pub fn owns_session(&self, id: &str) -> bool { let st = self.lock(); st.sessions.has(id) || st.known_cwds.has(id) }
+    /// Known from its own work, its agent's list, or projects.json: after a restart a project's conversation is known only
+    /// by the last until the agent has listed it, and a client's wrong guess would settle it in another hub.
+    pub fn owns_session(&self, id: &str) -> bool { let st = self.lock(); st.sessions.has(id) || st.known_cwds.has(id) || st.project_sessions.contains_key(id) }
     pub fn session_view(&self, id: &str) -> Option<SessionView> { self.lock().sessions.get(id).map(Session::view) }
 
     /// The log after `seq`, as recorded (team.rs reads a turn's output).

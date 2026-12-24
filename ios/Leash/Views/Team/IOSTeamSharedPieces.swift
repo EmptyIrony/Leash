@@ -205,7 +205,7 @@ struct IOSTeamCardLiveLine: View {
                 ActivitySpinner(size: 12, color: Theme.agentTint(for: agent))
             }
         }
-        .task(id: sessionID) { await IOSTeamLive.follow(sessionID, agent: agent, model: model, followed: $followed) }
+        .task(id: sessionID) { await IOSTeamLive.follow(sessionID, model: model, followed: $followed) }
         .onDisappear { IOSTeamLive.stop(model: model, followed: $followed) }
     }
 }
@@ -213,11 +213,10 @@ struct IOSTeamCardLiveLine: View {
 /// Following a holder's conversation from the board or a thread: attach it and watch it while it is on screen.
 @MainActor
 enum IOSTeamLive {
-    static func follow(_ sessionID: String?, agent: String, model: AppModel, followed: Binding<ChatStore?>) async {
+    static func follow(_ sessionID: String?, model: AppModel, followed: Binding<ChatStore?>) async {
         stop(model: model, followed: followed)
         guard let sid = sessionID, !TeamModel.shared.isSample else { return }
         let s = model.store(for: sid)
-        if !s.attached, s.entries.isEmpty, !model.sessions.contains(where: { $0.id == sid }) { s.agent = agent }
         followed.wrappedValue = s
         model.watch(s)
         if !s.attached { await model.attach(s) }

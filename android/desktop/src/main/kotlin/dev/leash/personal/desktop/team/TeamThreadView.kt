@@ -462,7 +462,7 @@ private fun Timeline(shell: DesktopShell, t: TeamThread, b: TeamBoard, onWatch: 
                         }
                         is TeamTimelineRow.Working -> {
                             val sid = if (isSample) null else t.sessions[row.holder]
-                            FollowLiveSession(model, team, sid, row.holder)
+                            FollowLiveSession(model, team, sid)
                             val store = sid?.let { model.existingStore(it) }
                             val live = rememberLiveStepLine(store)
                             val started = sid?.let { model.turnStartedAtMs(it) } ?: store?.turnStartedAtMs

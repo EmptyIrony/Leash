@@ -29,7 +29,7 @@ extension AppModel {
             guard let id = items.first(where: { $0.name == "id" })?.value, !id.isEmpty else { return }
             let s = store(for: id)
             if let agent = items.first(where: { $0.name == "agent" })?.value, !agent.isEmpty,
-               !sessions.contains(where: { $0.id == id }) { s.agent = agent }
+               knownAgent(of: id) == nil { s.agent = agent }
             openRequest = OpenRequest(sessionId: id)
         case "thread":
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []

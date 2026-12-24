@@ -173,10 +173,24 @@ extension AppModel {
             let board = try j.decodedIfPresent(as: ProjectsBoard.self, what: "projects board")
             projectsBoardError = nil
             if board != projectsBoard { withAnimation(Motion.layout) { projectsBoard = board } }
+            settleAgents()
         } catch {
             projectsBoard = nil
             projectsBoardError = error.localizedDescription
         }
+    }
+}
+
+extension ProjectsBoard {
+    /// Whose conversation it is: a coordinator's or a task's, now or earlier.
+    func agent(ofSession sid: String) -> String? {
+        for p in projects {
+            if p.coordinator.sessionId == sid { return p.agent }
+            if let t = p.tasks.first(where: { $0.sessionId == sid }) { return t.agent }
+            let earlier = p.coordinator.earlier + p.tasks.flatMap(\.earlier)
+            if let e = earlier.first(where: { $0.sessionId == sid }) { return e.agent }
+        }
+        return nil
     }
 }
 

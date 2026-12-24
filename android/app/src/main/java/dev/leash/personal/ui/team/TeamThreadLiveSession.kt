@@ -186,7 +186,6 @@ internal fun BatonStrip(
 internal fun TeamEmbeddedSessionView(
     model: AppModel,
     sessionId: String,
-    agent: String,
     topPadding: Dp,
     onBackToTimeline: () -> Unit,
     onOpenStandalone: () -> Unit,
@@ -201,10 +200,7 @@ internal fun TeamEmbeddedSessionView(
     val blocked = pending.any { it.isPermission }
 
     LaunchedEffect(store) {
-        if (!store.attached) {
-            if (store.entries.isEmpty() && state.sessions.none { it.id == sessionId }) store.agent = agent
-            model.attach(store)
-        }
+        if (!store.attached) model.attach(store)
     }
     DisposableEffect(store) {
         model.watch(store)

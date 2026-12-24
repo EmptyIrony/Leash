@@ -455,7 +455,7 @@ struct IOSTeamWorkingCard: View {
         .buttonStyle(.pressable(scale: 0.98))
         .disabled(sessionID == nil)
         .accessibilityHint(sessionID != nil ? Text("Watch \(name)’s live conversation here") : Text(verbatim: ""))
-        .task(id: sessionID) { await IOSTeamLive.follow(sessionID, agent: agent, model: model, followed: $followed) }
+        .task(id: sessionID) { await IOSTeamLive.follow(sessionID, model: model, followed: $followed) }
         .onDisappear { IOSTeamLive.stop(model: model, followed: $followed) }
     }
 }

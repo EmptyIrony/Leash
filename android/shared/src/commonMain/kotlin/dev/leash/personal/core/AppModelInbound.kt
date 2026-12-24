@@ -70,6 +70,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                     running = running,
                 )
             }
+            settleAgents()
             if (agents.isNotEmpty() && teamCap != s.teamTabs) setTeamTabs(teamCap)
             for ((sid, st) in stores) {
                 if (!st.attached && sid !in running) st.running = false
@@ -331,6 +332,11 @@ internal fun AppModel.flushAllBufferedChunks() {
 private fun threadSessionIds(board: BoardSnapshot?): Set<String> =
     board?.threads.orEmpty().flatMap { t -> t.sessions.map { (agent, sid) -> "$agent $sid" } }.toSet()
 
+/** Whose conversation it is: a thread's, now or before a fresh start. */
+internal fun BoardSnapshot.agentOfSession(id: String): String? = (threads + done).firstNotNullOfOrNull { t ->
+    t.sessions.entries.firstOrNull { it.value == id }?.key ?: t.retired.firstOrNull { it.sessionId == id }?.agent
+}
+
 /** A board from the bridge, read strictly: one that does not match [BoardSnapshot] is no board, and the problem says why. */
 private fun readTeamBoard(j: JsonElement?): Pair<BoardSnapshot?, Problem?> = try {
     decodeProtocol<BoardSnapshot>(j, "team board") to null
@@ -342,4 +348,5 @@ private fun readTeamBoard(j: JsonElement?): Pair<BoardSnapshot?, Problem?> = try
 internal fun AppModel.applyTeamBoard(j: JsonElement?) {
     val (board, error) = readTeamBoard(j)
     set { copy(teamSupported = true, teamBoard = board, teamBoardError = error) }
+    settleAgents()
 }

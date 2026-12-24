@@ -224,7 +224,7 @@ class AppModel(
             is LeashLink.Pair -> pair(l.info)
             is LeashLink.Session -> {
                 val st = store(l.id)
-                if (l.agent != null && s.sessions.none { it.id == l.id }) st.agent = l.agent
+                if (l.agent != null && knownAgent(l.id) == null) st.agent = l.agent
                 set { copy(openRequest = OpenRequest(sessionId = l.id)) }
             }
             is LeashLink.Thread -> set { copy(openRequest = OpenRequest(threadId = l.id)) }
@@ -420,12 +420,31 @@ class AppModel(
             return existing
         }
         val st = ChatStore(id, thoughtTranslator)
-        val sum = s.sessions.firstOrNull { it.id == id }
-        if (sum != null) { st.cwd = sum.cwd; st.title = sum.title; st.agent = sum.agent }
-        else s.pending.values.firstOrNull { it.sessionId == id }?.let { st.agent = it.agentId }
+        s.sessions.firstOrNull { it.id == id }?.let { st.cwd = it.cwd; st.title = it.title }
+        knownAgent(id)?.let { st.agent = it }
         st.running = id in s.running
         stores[id] = st
         return st
+    }
+
+    /** Whose conversation it is, by what the bridge has said so far: the list comes after the Team board, and may lack it. */
+    private fun knownAgent(id: String): String? =
+        s.sessions.firstOrNull { it.id == id }?.agent
+            ?: s.teamBoard?.agentOfSession(id)
+            ?: s.pending.values.firstOrNull { it.sessionId == id }?.agentId
+
+    /**
+     * Stores made before the bridge had said whose they are take their agent now (a conversation never changes it); the
+     * transcript stays. One that waited for the wrong agent, or asked it in vain, attaches again.
+     */
+    internal fun settleAgents() {
+        for ((id, st) in stores.toList()) {
+            val agent = knownAgent(id) ?: continue
+            if (agent == st.agent) continue
+            st.agent = agent
+            if (st.attaching) st.reattachNeeded = true
+            else if (st.pendingAttach || (st.loadError != null && (watchers[id] ?: 0) > 0)) scope.launch { attach(st) }
+        }
     }
 
     suspend fun undoPreview(st: ChatStore, seq: Int?, messageId: String?, userIndex: Int?): UndoPreview =

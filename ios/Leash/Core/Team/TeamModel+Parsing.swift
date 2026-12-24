@@ -1,6 +1,17 @@
 import Foundation
 import SwiftUI
 
+extension BoardSnapshot {
+    /// Whose conversation it is: a thread's, now or before a fresh start.
+    func agent(ofSession sid: String) -> String? {
+        for t in threads + done {
+            if let agent = t.sessions.first(where: { $0.value == sid })?.key { return agent }
+            if let r = t.retired.first(where: { $0.sessionId == sid }) { return r.agent }
+        }
+        return nil
+    }
+}
+
 extension TeamModel {
     // MARK: The bridge's board
 

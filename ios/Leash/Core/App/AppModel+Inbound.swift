@@ -32,6 +32,7 @@ extension AppModel {
             if info.team != teamBoard { withAnimation(Motion.layout) { teamBoard = info.team } }
             projectsBoardError = nil
             if info.projects != projectsBoard { withAnimation(Motion.layout) { projectsBoard = info.projects } }
+            settleAgents()
             deskAttended = info.desk
             // after deskAttended: whether this device alerts depends on it
             TeamAlerts.shared.update()

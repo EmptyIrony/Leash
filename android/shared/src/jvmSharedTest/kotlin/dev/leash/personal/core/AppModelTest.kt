@@ -13,12 +13,14 @@ import dev.leash.personal.core.protocol.AgentSummary
 import dev.leash.personal.core.protocol.AgentUpdate
 import dev.leash.personal.core.protocol.AgentUpdateResult
 import dev.leash.personal.core.protocol.AgentUpdateStage
+import dev.leash.personal.core.protocol.BoardSnapshot
 import dev.leash.personal.core.protocol.BridgeHost
 import dev.leash.personal.core.protocol.BridgeInfo
 import dev.leash.personal.core.protocol.OrchestratorResult
 import dev.leash.personal.core.protocol.QuotaBucket
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPool
+import dev.leash.personal.core.protocol.ProtocolFixturesTest
 import dev.leash.personal.core.protocol.SessionEntry
 import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.CompletableDeferred
@@ -313,6 +315,31 @@ class AppModelTest {
         assertEquals(setOf("b", "g"), r.state.sessions.map { it.id }.toSet())
         r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("b")), "failed" to emptyList<String>())); runCurrent()
         assertEquals(listOf("b"), r.state.sessions.map { it.id })
+    }
+
+    @Test fun aThreadsConversationHasItsAgentBeforeTheListDoes() = runTest {
+        val r = Rig(this)
+        r.link.on("session/list") { sessionList() }
+        connect(r)
+        val early = r.model.store("s-codex-2")
+        assertEquals("agy", early.agent)
+        early.attached = true
+        val board = ProtocolFixturesTest.fixture<BoardSnapshot>("BoardSnapshot")
+        r.link.emit(jsonObj("op" to "team", "board" to board.toProtocolJson())); runCurrent()
+        assertEquals("codex", early.agent)
+        assertTrue(early.attached)
+        assertEquals("the one before a fresh start", "codex", r.model.store("s-codex-1").agent)
+        assertEquals("claude", r.model.store("s-claude-1").agent)
+    }
+
+    @Test fun theListCorrectsAnAttachedStoresAgent() = runTest {
+        val r = Rig(this)
+        r.link.on("session/list") { sessionList() }
+        connect(r)
+        val st = r.model.store("a")
+        st.attached = true
+        r.link.emit(jsonObj("op" to "sessions", "sessions" to listOf(session("a")), "failed" to emptyList<String>())); runCurrent()
+        assertEquals("claude", st.agent)
     }
 
     @Test fun aListFailureIsRecordedNotThrown() = runTest {
