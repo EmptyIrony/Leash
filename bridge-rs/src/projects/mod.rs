@@ -36,6 +36,7 @@ mod worktree;
 mod tests;
 
 pub use tools::TOOLS;
+pub use view::Place;
 use crate::acp::{RpcError, RpcResult};
 use crate::client::{Client, ClientRef};
 use crate::handoff::words::{key, PROJECT_CLIENT};
@@ -76,9 +77,9 @@ impl Default for Timing { fn default() -> Self { Timing { push_ms: 300, save_ms:
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
     /// a task waits for them, other than on a request (those are the hub's Attention)
-    Waiting { agent: String, session_id: Option<String>, project_id: String, project: String, task_id: String, title: String, reason: ProjectWaitReason, detail: Option<String>, at: u64 },
+    Waiting { agent_label: String, project_id: String, project: String, task_id: String, title: String, reason: ProjectWaitReason, detail: Option<String>, at: u64 },
     /// no task is at work any more
-    Through { project_id: String, project: String, done: u64, total: u64, at: u64 },
+    Through { project_id: String, project: String, ready: u64, total: u64, at: u64 },
 }
 pub type NoticeFn = Arc<dyn Fn(Notice) + Send + Sync>;
 

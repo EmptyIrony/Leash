@@ -157,10 +157,10 @@ impl Projects {
         if heard && !p.archived() {
             // one or the other: a round that ends with a task waiting has been heard of
             if let Some((w, t)) = waiting {
-                self.notice(Notice::Waiting { agent: t.agent, session_id: t.session_id, project_id: p.id.clone(), project: p.name.clone(), task_id: t.id, title: t.title, reason: w.reason, detail: w.detail, at: w.at });
+                self.notice(Notice::Waiting { agent_label: self.label(&t.agent), project_id: p.id.clone(), project: p.name.clone(), task_id: t.id, title: t.title, reason: w.reason, detail: w.detail, at: w.at });
             } else if through {
                 let c = super::view::counts(p);
-                self.notice(Notice::Through { project_id: p.id.clone(), project: p.name.clone(), done: c.review + c.done, total: p.tasks.len() as u64, at: now });
+                self.notice(Notice::Through { project_id: p.id.clone(), project: p.name.clone(), ready: c.review + c.done, total: p.tasks.len() as u64, at: now });
             }
         }
         if tell { self.wake_soon(st, pid); }

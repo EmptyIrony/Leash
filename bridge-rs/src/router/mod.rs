@@ -4,7 +4,9 @@
 use crate::acp::{RpcError, RpcResult};
 use crate::client::{ClientRef, Clients};
 use crate::hub::{Hub, HubEvent, LogFn};
+use crate::handoff::Places;
 use crate::json::{Map, Value};
+use crate::projects::{Projects, ProjectsOptions, Timing};
 use crate::protocol::{self, CallFailure, CallProblem, AgentsResult, BridgeHost, BridgeInfo, DeskPush, ReadParams, SessionList};
 use crate::rt::{self, TimerId};
 use crate::server::Front;
@@ -25,6 +27,9 @@ pub struct RouterOptions {
     pub hubs: Vec<Hub>,
     pub log: LogFn,
     pub team_file: Option<String>,
+    /// projects.json and the projects' own files live here (projects/state.rs); None: only in memory
+    pub projects_dir: Option<String>,
+    pub projects_timing: Timing,
     /// where who-read-what is kept (reads.rs); None: only in memory
     pub read_file: Option<String>,
     pub usage: Option<UsageStore>,
@@ -35,7 +40,7 @@ pub struct RouterOptions {
 
 impl RouterOptions {
     pub fn new(hubs: Vec<Hub>) -> Self {
-        RouterOptions { hubs, log: Arc::new(|_| {}), team_file: None, read_file: None, usage: None, note_timeout_ms: NOTE_TIMEOUT_MS, session_sync_ms: SESSION_SYNC_MS, session_sync_soon_ms: SESSION_SYNC_SOON_MS }
+        RouterOptions { hubs, log: Arc::new(|_| {}), team_file: None, projects_dir: None, projects_timing: Timing::default(), read_file: None, usage: None, note_timeout_ms: NOTE_TIMEOUT_MS, session_sync_ms: SESSION_SYNC_MS, session_sync_soon_ms: SESSION_SYNC_SOON_MS }
     }
 }
 
@@ -58,6 +63,7 @@ pub struct RouterCore {
     owner: Mutex<HashMap<String, String>>,
     pub log: LogFn,
     pub team: Team,
+    pub projects: Projects,
     pub usage: UsageStore,
     /// read state shared by every client (unread dots)
     pub reads: Reads,
@@ -75,14 +81,18 @@ impl Router {
     pub fn new(o: RouterOptions) -> Result<Router, String> {
         if o.hubs.is_empty() { return Err("router needs at least one hub".into()); }
         let clients = Clients::new();
-        let c2 = clients.clone();
+        let (c2, c3) = (clients.clone(), clients.clone());
+        let places = Places::default();
         // threads that agents pass between them (the Team board), across every hub
         let team = Team::new(TeamOptions { file: o.team_file, log: o.log.clone(), note_timeout_ms: o.note_timeout_ms,
-            broadcast: Arc::new(move |m| c2.send_all(&m)), ..TeamOptions::new(o.hubs.clone()) });
+            broadcast: Arc::new(move |m| c2.send_all(&m)), places: places.clone(), ..TeamOptions::new(o.hubs.clone()) });
+        // coordinators and the tasks they hand out; the Team keeps the folders both have learned
+        let projects = Projects::new(ProjectsOptions { dir: o.projects_dir, log: o.log.clone(), broadcast: Arc::new(move |m| c3.send_all(&m)), places,
+            timing: Timing { note_ms: o.note_timeout_ms, ..o.projects_timing }, ..ProjectsOptions::new(o.hubs.clone()) });
         let usage = o.usage.or_else(|| o.hubs.iter().find_map(|h| h.usage.clone())).unwrap_or_else(UsageStore::memory);
         let r = Router(Arc::new(RouterCore {
             hubs: o.hubs.iter().map(|h| (h.id.clone(), h.clone())).collect(), order: o.hubs.iter().map(|h| h.id.clone()).collect(),
-            clients, owner: Mutex::new(HashMap::new()), log: o.log, team, usage, reads: Reads::new(o.read_file), soon_ms: o.session_sync_soon_ms, sync: Mutex::new(Sync::default()),
+            clients, owner: Mutex::new(HashMap::new()), log: o.log, team, projects, usage, reads: Reads::new(o.read_file), soon_ms: o.session_sync_soon_ms, sync: Mutex::new(Sync::default()),
             timers: Mutex::new(Vec::new()),
         }));
         // the session list, pushed ({op: 'sessions'}) when it changed: every session_sync_ms, and soon after something here
@@ -153,7 +163,7 @@ impl Router {
             // a turn waiting on its subagents counts
             running: hubs.iter().flat_map(|h| h.running_ids()).collect(),
             team: Some(self.team.board_wire()),
-            projects: None,
+            projects: Some(self.projects.board()),
             desk: self.desk_attended(),
         }
     }
@@ -201,6 +211,7 @@ impl Router {
             return Ok(crate::protocol::to_value(&res));
         }
         if method.starts_with("team/") { return self.team.handle(method, &params); }
+        if method.starts_with("projects/") { return self.projects.handle(method, &params); }
         // a conversation read (on screen, or marked read) or marked unread on one device: the others follow at once
         if method == "bridge/read" {
             let p: ReadParams = protocol::from_value(&params).map_err(|e| RpcError::new(-32602, e))?;
@@ -229,7 +240,7 @@ impl Router {
         if method == "session/list" {
             for s in r.get("sessions").items() { owner.insert(s.get("sessionId").to_js_string(), hub.id.clone()); }
             drop(owner);
-            if let Some(list) = r.get_mut("sessions") { self.team.mark(list); self.reads.mark(list); }
+            if let Some(list) = r.get_mut("sessions") { self.team.mark(list); self.projects.mark(list); self.reads.mark(list); }
             return Ok(r);
         }
         if (method == "bridge/attach" || method == "session/load") && rest.get("sessionId").truthy() { owner.insert(rest.get("sessionId").to_js_string(), hub.id.clone()); }
@@ -269,6 +280,7 @@ impl Router {
         sessions.sort_by(|a, b| at(b).cmp(&at(a)));
         let mut list = Value::Array(sessions);
         self.team.mark(&mut list);
+        self.projects.mark(&mut list);
         self.reads.mark(&mut list);
         let sessions = list.items().iter().filter_map(|s| {
             let e = list::session_entry(s);
@@ -282,6 +294,7 @@ impl Router {
         for t in self.timers.lock().unwrap().drain(..) { rt::clear_timer(t); }
         if let Some(t) = self.sync.lock().unwrap().soon.take() { rt::clear_timer(t); }
         self.team.stop();
+        self.projects.stop();
         for id in &self.order { self.hubs[id].stop(); }
     }
 }

@@ -9,6 +9,11 @@ pub struct Text {
     pub done: fn(&str) -> String,
     pub error: fn(&str) -> String,
     pub stopped: fn(&str) -> String,
+    /// a project's task waits for more than an answer to a request / its agent is not running / no task is at work any more
+    pub decide: fn(&str) -> String,
+    pub down: fn(&str) -> String,
+    pub through: fn(&str) -> String,
+    pub ready: fn(u64, u64) -> String,
     pub open: &'static str,
     pub took: fn(&str) -> String,
     pub min: fn(u64) -> String,
@@ -19,12 +24,14 @@ pub struct Text {
 
 pub static ZH: Text = Text {
     permission: |l| format!("{} 需要批准", l), question: |l| format!("{} 有问题要问你", l), done: |l| format!("{} 完成了", l),
-    error: |l| format!("{} 出错了", l), stopped: |l| format!("{} 停下了", l), open: "点开 Leash 查看",
+    error: |l| format!("{} 出错了", l), stopped: |l| format!("{} 停下了", l),
+    decide: |l| format!("{} 等你决定", l), down: |l| format!("{} 没在运行", l), through: |p| format!("{} 这一轮任务都跑完了", p), ready: |n, all| format!("{} / {} 个任务可以看了", n, all), open: "点开 Leash 查看",
     took: |d| format!("用时 {}", d), min: |m| format!("{} 分", m), sec: |s| format!("{} 秒", s), test: "Leash 测试通知", test_body: "Bark 已连上 bridge",
 };
 pub static EN: Text = Text {
     permission: |l| format!("{} needs approval", l), question: |l| format!("{} has a question", l), done: |l| format!("{} finished", l),
-    error: |l| format!("{} hit an error", l), stopped: |l| format!("{} stopped", l), open: "Open Leash to respond",
+    error: |l| format!("{} hit an error", l), stopped: |l| format!("{} stopped", l),
+    decide: |l| format!("{} needs your decision", l), down: |l| format!("{} is not running", l), through: |p| format!("{}: this round of tasks is through", p), ready: |n, all| format!("{} of {} tasks ready", n, all), open: "Open Leash to respond",
     took: |d| format!("Took {}", d), min: |m| format!("{} min", m), sec: |s| format!("{} s", s), test: "Leash test", test_body: "Bark is connected to the bridge",
 };
 

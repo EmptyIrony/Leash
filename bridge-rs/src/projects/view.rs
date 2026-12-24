@@ -1,7 +1,7 @@
 //! The board as the apps get it, from what is kept and what the hubs say right now.
 
 use super::state::{ProjRec, TaskRec};
-use super::{no_project, no_task, Projects, St, WAKE_LIMIT};
+use super::{no_project, no_task, Notice, Projects, St, WAKE_LIMIT};
 use crate::acp::RpcResult;
 use crate::handoff::words::key;
 use crate::json::Value;
@@ -35,8 +35,14 @@ pub fn stats(p: &ProjRec) -> ProjectStats {
 }
 
 /// Which conversation of a project's this is, for a push about it.
-pub struct Place { pub project_id: String, pub project: String, pub task: Option<(String, String)>, /// the coordinator's last turn was the user's doing
-    pub by_user: bool }
+#[derive(Clone, Debug)]
+pub struct Place {
+    pub project_id: String,
+    pub project: String,
+    pub task: Option<(String, String)>,
+    /// the coordinator's last turn was the user's doing
+    pub by_user: bool,
+}
 
 impl Projects {
     pub(super) fn is_busy(&self, agent: &str, sid: Option<&str>) -> bool { sid.is_some_and(|s| self.hubs.get(agent).is_some_and(|h| h.is_busy(s))) }
@@ -131,11 +137,17 @@ impl Projects {
         })
     }
 
-    /// The task still waits for the user as a notice said, and no device alerted about it itself.
-    pub fn still_waiting(&self, pid: &str, tid: &str, at: u64) -> bool {
+    fn alerted(&self, t: &TaskRec, at: u64) -> bool {
+        t.task.session_id.as_deref().and_then(|s| self.hubs.get(&t.task.agent)?.session_view(s)).is_some_and(|v| v.end_noticed_at.is_some_and(|n| n >= at))
+    }
+
+    /// What a notice said still holds, and no device alerted about it itself (bridge/noticed with a task's conversation).
+    pub fn still(&self, n: &Notice) -> bool {
         let st = self.lock();
-        let Some(t) = st.project(pid).filter(|p| !p.archived()).and_then(|p| p.task(tid)) else { return false };
-        if t.task.wait.as_ref().is_none_or(|w| w.at != at) { return false; }
-        !t.task.session_id.as_deref().and_then(|s| self.hubs.get(&t.task.agent)?.session_view(s)).is_some_and(|v| v.end_noticed_at.is_some_and(|n| n >= at))
+        let open = |pid: &str| st.project(pid).filter(|p| !p.archived());
+        match n {
+            Notice::Waiting { project_id, task_id, at, .. } => open(project_id).and_then(|p| p.task(task_id)).is_some_and(|t| t.task.wait.as_ref().is_some_and(|w| w.at == *at) && !self.alerted(t, *at)),
+            Notice::Through { project_id, at, .. } => open(project_id).is_some_and(|p| !p.batch && !p.tasks.iter().any(|t| self.alerted(t, *at))),
+        }
     }
 }

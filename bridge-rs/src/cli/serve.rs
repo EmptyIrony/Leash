@@ -4,7 +4,7 @@ use super::{err, log, log_fn, out, this_exe};
 use crate::agents::{self, agy_data_dir, lock_support, materialize, plan_agents, quota_support, Deps, Planned};
 use crate::agylock::AgyLocks;
 use crate::config::{self, bind_hosts, lan_ips, tailscale_dns_name, tailscale_ips};
-use crate::ext::{ExtensionHost, HostOptions, Sidecar, TeamExtension};
+use crate::ext::{ExtensionHost, HostOptions, ProjectExtension, Sidecar, TeamExtension};
 use crate::hub::{Hub, HubEvent, HubOptions, Locks, QuotaApi, BRIDGE_VERSION};
 use crate::json::Value;
 use crate::net::{no_fetch, FetchFn};
@@ -282,9 +282,10 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     let fetch: FetchFn = sidecar.as_ref().map(|s| s.fetch_fn()).unwrap_or_else(|| no_fetch("HTTPS needs Bun, which this build does not carry"));
     let dir = config::config_dir();
     // the user's own MCP servers and skill texts (only what config.json names, from ~/.leash/extensions), plus the
-    // bridge's own "team" tools, which let an agent in a thread pass it on (the router is made below)
-    let team_ext = Arc::new(TeamExtension::new());
-    let mut exts: Vec<Arc<dyn crate::ext::Extension>> = vec![team_ext.clone()];
+    // bridge's own "team" tools, which let an agent in a thread pass it on, and "project" tools, a project's coordinator's
+    // (the router is made below)
+    let (team_ext, project_ext) = (Arc::new(TeamExtension::new()), Arc::new(ProjectExtension::new()));
+    let mut exts: Vec<Arc<dyn crate::ext::Extension>> = vec![team_ext.clone(), project_ext.clone()];
     if let Some(sc) = &sidecar { exts.extend(sc.load(cfg.get("extensions"), &platform::join(Platform::current(), &[&dir, "extensions"]), BRIDGE_VERSION)); }
     let host = ExtensionHost::new(HostOptions { extensions: exts, state_dir: Some(dir.clone()), version: BRIDGE_VERSION.into(), log: log_fn(), relay_command: vec![this_exe(), "mcp-relay".into()] });
     // Phone Use's operate tool: config.json "typesafe": {"key", "model"}, else TYPESAFE_API_KEY
@@ -293,10 +294,11 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     let shared = Shared { phone: crate::phone::PhoneUse::factory(jev.clone(), Some(fetch.clone())), d, cfg: cfg.clone(), log_once, host: host.clone(), fetch: fetch.clone(), usage: usage.clone() };
     let hubs: Vec<Hub> = plan.agents.iter().map(|p| make_hub(p, &shared)).collect();
 
-    let router = match Router::new(RouterOptions { log: log_fn(), team_file: Some(platform::join(Platform::current(), &[&dir, "team.json"])), read_file: Some(platform::join(Platform::current(), &[&dir, "reads.json"])), usage: Some(usage.clone()), ..RouterOptions::new(hubs.clone()) }) {
+    let router = match Router::new(RouterOptions { log: log_fn(), team_file: Some(platform::join(Platform::current(), &[&dir, "team.json"])), projects_dir: Some(dir.clone()), read_file: Some(platform::join(Platform::current(), &[&dir, "reads.json"])), usage: Some(usage.clone()), ..RouterOptions::new(hubs.clone()) }) {
         Ok(r) => r, Err(e) => { err(e); return 1; }
     };
     team_ext.set_team(&router.team);
+    project_ext.set_projects(&router.projects);
     let server = Server::new(Arc::new(router.clone()), cfg.get("token").to_js_string(), log_fn());
 
     // optional Bark notifications; a bad config must never stop the bridge
@@ -307,6 +309,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
             let r = router.clone();
             let notifier = crate::notify::BarkNotifier::new(bs, Arc::new(move || r.clients.list()), fetch.clone(), log_fn());
             for h in &hubs { notifier.watch(h); }
+            notifier.watch_projects(&router.projects);
             log(line);
         }
         Ok(None) if cfg.get("bark").truthy() => log("bark: config has no device key; notifications off"),
