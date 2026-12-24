@@ -146,6 +146,7 @@ extension IOSChatDock {
                 modeChip
                 quotaChip
                 contextChip
+                ProjectComposerFreshButton(sessionId: store.sessionId)
                 if !store.running && composerFocused && store.latestTurnStats != nil {
                     IOSSettledTelemetryChip(store: store)
                 }

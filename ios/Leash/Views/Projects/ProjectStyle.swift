@@ -102,16 +102,21 @@ extension View {
     }
 }
 
-/// Where the shared views lead: each platform's shell sets it (`.environment(\.projectRouter, …)`).
+/// Where the shared views lead: each platform's shell sets it (`.environment(\.projectRouter, …)`). Without a shell around
+/// them (a coordinator's conversation opened from the chats) they ask the app for the project.
 struct ProjectRouter {
-    var openProject: @MainActor (_ projectId: String) -> Void = { _ in }
-    var openTask: @MainActor (_ projectId: String, _ taskId: String) -> Void = { _, _ in }
-    var openReport: @MainActor (_ projectId: String, _ reportId: String) -> Void = { _, _ in }
-    var openNotes: @MainActor (_ projectId: String) -> Void = { _ in }
+    var openProject: @MainActor (_ projectId: String) -> Void = { ask($0) }
+    var openTask: @MainActor (_ projectId: String, _ taskId: String) -> Void = { ask($0, task: $1) }
+    var openReport: @MainActor (_ projectId: String, _ reportId: String) -> Void = { id, _ in ask(id) }
+    var openNotes: @MainActor (_ projectId: String) -> Void = { ask($0) }
     /// A full conversation: a task's, an earlier one, the coordinator's.
     var openSession: @MainActor (_ sessionId: String) -> Void = { _ in }
     /// A file an agent made, on that agent's computer.
     var openFile: @MainActor (_ path: String, _ agent: String, _ sessionId: String?) -> Void = { _, _, _ in }
+
+    @MainActor private static func ask(_ project: String, task: String? = nil) {
+        AppModel.shared.openRequest = OpenRequest(sessionId: "", projectId: project, taskId: task)
+    }
 }
 
 private struct ProjectRouterKey: EnvironmentKey {

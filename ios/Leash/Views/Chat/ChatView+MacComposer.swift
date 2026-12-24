@@ -19,6 +19,7 @@ extension ChatView {
                         .glassEffectTransition(.materialize)
                         .transition(Motion.tray)
                 }
+                if !trayVisible { ProjectComposerTrays(sessionId: store.sessionId) }
                 let agents = store.runningSubagents
                 if !agents.isEmpty {
                     SubagentsTray(agents: agents, rootSessionId: store.sessionId, collapsed: trayVisible)

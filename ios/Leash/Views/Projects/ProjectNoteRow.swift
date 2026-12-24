@@ -6,6 +6,7 @@ struct ProjectNoteRow: View {
     let item: MessageItem
     let note: ProjectNote
     @State private var expanded = false
+    @Environment(\.projectRouter) private var router
 
     private var text: String { item.text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var folds: Bool { text.count > 280 || text.split(separator: "\n", omittingEmptySubsequences: false).count > 5 }
@@ -65,7 +66,17 @@ struct ProjectNoteRow: View {
         .buttonStyle(.pressable(scale: 1))
     }
 
-    private func event(_ e: ProjectEvent) -> some View {
+    /// A task that is still on the board opens from its news.
+    @ViewBuilder private func event(_ e: ProjectEvent) -> some View {
+        if let project = ProjectsModel.shared.projects.first(where: { p in p.tasks.contains { $0.id == e.taskId } }) {
+            Button { router.openTask(project.id, e.taskId) } label: { eventLine(e).contentShape(Rectangle()) }
+                .buttonStyle(.pressable(scale: 1))
+        } else {
+            eventLine(e)
+        }
+    }
+
+    private func eventLine(_ e: ProjectEvent) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
             Image(systemName: ProjectStatusStyle(e.status, reason: e.reason).symbol).foregroundStyle(ProjectStatusStyle(e.status, reason: e.reason).color).imageScale(.small)
             Text(e.title).font(Self.words).foregroundStyle(Theme.textPrimary).lineLimit(2)

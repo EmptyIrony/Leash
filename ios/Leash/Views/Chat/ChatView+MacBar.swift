@@ -15,6 +15,7 @@ extension ChatView {
                     macQuotaButton
                     macContextIndicator
                 }
+                ProjectComposerFreshButton(sessionId: store.sessionId)
                 if !isShell && !isBtw {
                     MacVoiceButton(
                         ownerID: "chat.\(store.sessionId)",

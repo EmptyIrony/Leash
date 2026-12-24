@@ -76,7 +76,7 @@ extension ProjectsModel {
     @discardableResult
     func loadReport(_ reportId: String, in id: String) async throws -> ProjectReport {
         if let r = fullReports[reportId] { return r }   // a report never changes
-        if isSample { let r = sample.report(reportId); fullReports[reportId] = r; return r }
+        if isSample { let r = try sample.report(reportId); fullReports[reportId] = r; return r }
         let r = try await call("report", ProjectReportParams(projectId: id, reportId: reportId)).decoded(as: ProjectReport.self, what: "projects/report result")
         fullReports[reportId] = r
         return r
