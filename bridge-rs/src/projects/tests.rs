@@ -661,3 +661,25 @@ fn a_notice_holds_until_the_user_acts_or_a_device_alerted() {
     assert!(matches!(n, Notice::Through { .. }) && t.p.still(&n));
     t.done();
 }
+
+#[test]
+fn an_undo_that_needed_a_new_conversation_moves_the_task_and_the_coordinator_there() {
+    let t = setup();
+    let pid = t.create(Value::object());
+    let tid = t.spawn(&pid, "Parser", "mock: say fine", Value::object());
+    let was = t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview).session_id.unwrap();
+    let new = |cwd: &str| t.claude.handle_call(Some(&t.phone), "session/new", obj! { "cwd" => cwd }).unwrap().get("sessionId").to_js_string();
+    let to = new(&t.home);
+    t.p.on_event(&t.claude, &HubEvent::Forked { from: was.clone(), to: to.clone(), undo: false });
+    assert_eq!(t.task(&pid, &tid).session_id.as_deref(), Some(was.as_str()), "a fork of the user's own is no part of the task");
+    t.p.on_event(&t.claude, &HubEvent::Forked { from: was.clone(), to: to.clone(), undo: true });
+    let x = t.task(&pid, &tid);
+    assert_eq!((x.session_id.as_deref(), x.earlier.last().unwrap().session_id.as_str()), (Some(to.as_str()), was.as_str()));
+    t.quiet(&pid);
+    let old = t.project(&pid).coordinator.session_id.unwrap();
+    let to = new(&t.home);
+    t.p.on_event(&t.claude, &HubEvent::Forked { from: old.clone(), to: to.clone(), undo: true });
+    let c = t.project(&pid).coordinator;
+    assert_eq!((c.session_id.as_deref(), c.earlier[0].session_id.as_str()), (Some(to.as_str()), old.as_str()));
+    t.done();
+}

@@ -1,0 +1,46 @@
+{
+  "fixture": "project-notes",
+  "cases": [
+    {
+      "name": "replayed",
+      "steps": [
+        {
+          "op": "reset",
+          "from": "replayEvents"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Game\n- Parser",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "answer",
+          "text": "The parser is under way."
+        },
+        {
+          "kind": "user",
+          "text": "- Parser: It parses.\n- Menu: out of disk",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "answer",
+          "text": "The parser is ready; the menu ran out of disk."
+        },
+        {
+          "kind": "user",
+          "text": "<leash-project key=\"guess\" kind=\"events\">\n[]\n</leash-project>\n\nhi",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "answer",
+          "text": "Hello."
+        }
+      ]
+    }
+  ]
+}

@@ -47,7 +47,9 @@ the clients flattened, as `SessionEntry` (bridge-rs `router/list.rs`; the fake b
   use them too.
 - `raw/<name>.json`: the same stream before the bridge's per-tool work (bridge-rs `hub/toolnotes.rs`): agy's command-output
   preamble still in the text and no `_meta.leash.tool` notes (`ToolNote`) on the tool
-  events. `<name>.json` is generated from it; a stream with no tool events needs no raw copy.
+  events; and before its work on a project's prompts (`hub/projectnotes.rs`, with the key `fixture-key`): the wrapper
+  still around them and no `_meta.leash.project`. `<name>.json` is generated from it; a stream with neither needs no raw
+  copy.
 - `<name>.expected.json`: parity cases for that stream. Each case has `steps` that drive a fresh `ChatStore` and an
   `expect`: a platform-neutral projection of `displayItems()` (item kinds, texts, tool ids/kinds/statuses, checklists,
   changed files with their line counts, `canCommit`, turn stats). No row ids, no localized strings.
