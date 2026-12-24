@@ -283,3 +283,56 @@ fn tagged_extension_clients_do_not_suppress_bark() {
     r.ask("x");
     assert_eq!(r.sent().len(), 1, "extension client is ignored by Bark");
 }
+
+fn place(task: bool, by_user: bool) -> PlaceFn {
+    Arc::new(move |agent, sid| (agent == "claude" && sid == "s1").then(|| Place { project_id: "p 1".into(), project: "Game".into(), task: task.then(|| ("t1".into(), "Parser".into())), by_user }))
+}
+
+#[test]
+fn a_projects_conversations_push_what_needs_you_not_every_turns_end() {
+    // a task's turn ends: its project's notices speak for it
+    let r = rig(obj! { "detail" => true, "lang" => "en" }, vec![], 200);
+    r.n.set_place(place(true, false));
+    r.end_turn("end_turn", 1000);
+    r.end_turn("error", 1000);
+    assert!(r.sent().is_empty());
+    r.ask("claude:r1");
+    assert_eq!(r.sent()[0].get("url").as_str(), Some("leash://project?id=p+1&task=t1"));
+    // the coordinator: only a turn the user started
+    let r = rig(obj! { "detail" => true, "lang" => "en" }, vec![], 200);
+    r.n.set_place(place(false, false));
+    r.end_turn("end_turn", 1000);
+    assert!(r.sent().is_empty());
+    r.n.set_place(place(false, true));
+    r.end_turn("end_turn", 1000);
+    let sent = r.sent();
+    assert_eq!((sent.len(), sent[0].get("url").as_str()), (1, Some("leash://project?id=p+1")));
+}
+
+#[test]
+fn a_task_that_waits_and_a_round_that_is_through_push_once_unless_a_device_alerted() {
+    let waiting = || Notice::Waiting { agent_label: "Codex".into(), project_id: "p1".into(), project: "Game".into(), task_id: "t1".into(), title: "Parser".into(), reason: ProjectWaitReason::Failed, detail: Some("out of disk".into()), at: 5 };
+    let through = || Notice::Through { project_id: "p1".into(), project: "Game".into(), ready: 2, total: 3, at: 6 };
+    let r = rig(obj! { "detail" => true, "lang" => "en" }, vec![], 200);
+    r.n.on_notice(waiting(), || true);
+    let sent = r.sent();
+    assert_eq!((sent[0].get("title").as_str(), sent[0].get("body").as_str(), sent[0].get("url").as_str()), (Some("Codex hit an error"), Some("Game · Parser · out of disk"), Some("leash://project?id=p1&task=t1")));
+    r.n.on_notice(through(), || true);
+    let sent = r.sent();
+    assert_eq!((sent[1].get("title").as_str(), sent[1].get("body").as_str()), (Some("Game: this round of tasks is through"), Some("2 of 3 tasks ready")));
+    // no names without detail
+    let r = rig(obj! { "lang" => "en" }, vec![], 200);
+    r.n.on_notice(waiting(), || true);
+    r.n.on_notice(through(), || true);
+    let all = Value::from(r.sent()).to_json();
+    assert!(!all.contains("Game") && !all.contains("Parser") && !all.contains("p1"), "{}", all);
+    // Leash runs in the background and alerted itself
+    let r = rig(obj! {}, vec![client(rt::now_ms(), true, false)], 200);
+    r.n.on_notice(waiting(), || false);
+    rt::sleep_ms(GRACE + SLACK);
+    assert!(r.sent().is_empty());
+    let r = rig(obj! { "attention" => false, "turnEnd" => false }, vec![], 200);
+    r.n.on_notice(waiting(), || true);
+    r.n.on_notice(through(), || true);
+    assert!(r.sent().is_empty());
+}

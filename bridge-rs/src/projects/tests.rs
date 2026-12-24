@@ -628,3 +628,36 @@ fn the_coordinator_has_its_tools_and_its_tasks_do_not() {
     assert!(defs[0].at(&["inputSchema", "properties", "agent", "description"]).str_or_empty().contains("only when the user asked"));
     t.done();
 }
+
+#[test]
+fn a_reloaded_conversation_shows_the_words_alone_again() {
+    let t = setup();
+    let pid = t.create(Value::object());
+    let tid = t.spawn(&pid, "Parser", "Write it.\nmock: say fine", Value::object());
+    let sid = t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview).session_id.unwrap();
+    let before = t.asked(&t.claude, &sid);
+    // the agent replays the prompt as it got it, wrapper and all
+    t.claude.handle_call(Some(&t.phone), "session/load", obj! { "sessionId" => sid.as_str(), "cwd" => format!("{}/game", t.home) }).unwrap();
+    let after = t.asked(&t.claude, &sid);
+    assert_eq!(after.last().unwrap(), before.last().unwrap());
+    assert!(!t.claude.events_after(&sid, 0).iter().any(|(_, u)| u.get("sessionUpdate").as_str() == Some("user_message_chunk") && u.to_json().contains("leash-project")));
+    t.done();
+}
+
+#[test]
+fn a_notice_holds_until_the_user_acts_or_a_device_alerted() {
+    let t = setup();
+    let pid = t.create(Value::object());
+    let tid = t.spawn(&pid, "Fails", "mock: fail-with-usage", Value::object());
+    let x = t.waits(&pid, &tid, ProjectWaitReason::Failed);
+    let n = t.wait("notice", || t.notices().first().cloned());
+    assert!(t.p.still(&n));
+    t.claude.handle_call(Some(&t.phone), "bridge/noticed", obj! { "sessionId" => x.session_id.as_deref().unwrap(), "turnEnd" => true }).unwrap();
+    assert!(!t.p.still(&n));
+    t.call("taskReply", obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "text" => "again" }).unwrap();
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    assert!(!t.p.still(&n));
+    let n = t.wait("round", || t.notices().get(1).cloned());
+    assert!(matches!(n, Notice::Through { .. }) && t.p.still(&n));
+    t.done();
+}
