@@ -43,7 +43,7 @@ struct ApprovalTray: View {
 }
 
 /// One permission request's details and buttons; its state (the diff sheet) belongs to that request only.
-private struct ApprovalRequestBody: View {
+struct ApprovalRequestBody: View {
     @Environment(AppModel.self) private var model
     let request: PendingRequest
     let tool: ToolItem

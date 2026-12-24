@@ -32,7 +32,7 @@ struct QuestionTray: View {
 }
 
 /// One question's content and actions; the answers and the sheet belong to that question only.
-private struct QuestionRequestBody: View {
+struct QuestionRequestBody: View {
     @Environment(AppModel.self) private var model
     let request: PendingRequest
     @State private var answers = ElicitationAnswers()
