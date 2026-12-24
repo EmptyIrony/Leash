@@ -246,7 +246,7 @@ impl Hub {
                 if let Some(text) = extract_tool_text(u) {
                     st.children.get_mut(&child_id).unwrap().replied = true;
                     let rec = if failed {
-                        BridgeNotice { notice: NoticeKind::SubagentFailed, severity: NoticeSeverity::Error, description: Some(text.to_string()) }.update(leash_meta(Some(&child_id)))
+                        BridgeNotice { notice: NoticeKind::SubagentFailed, severity: NoticeSeverity::Error, description: Some(text.to_string()), compaction: None }.update(leash_meta(Some(&child_id)))
                     } else {
                         obj! { "sessionUpdate" => "agent_message_chunk", "content" => obj! { "type" => "text", "text" => text }, "_meta" => leash_meta(Some(&child_id)) }
                     };

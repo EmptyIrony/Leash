@@ -44,7 +44,7 @@ fn truncated(subagent: Option<&str>) -> LeashMeta {
 
 /// The first event of a snapshot that lacks the start of the conversation.
 pub fn truncation_marker(seq: u64) -> Ev {
-    let notice = BridgeNotice { notice: NoticeKind::HistoryTruncated, severity: NoticeSeverity::Info, description: None };
+    let notice = BridgeNotice { notice: NoticeKind::HistoryTruncated, severity: NoticeSeverity::Info, description: None, compaction: None };
     Ev { seq, update: notice.update(truncated(None).meta()) }
 }
 
@@ -319,7 +319,7 @@ pub fn fit_snapshot(events: Vec<Ev>, budget: usize, o: FitOpts) -> Vec<Ev> {
             let child = subagent_of(u);
             if !child.truthy() || u.get("sessionUpdate").as_str() == Some("subagent_update") { return None; }
             if !noted.insert(child.to_json()) { return Some(None); }
-            let notice = BridgeNotice { notice: NoticeKind::HistoryTruncated, severity: NoticeSeverity::Info, description: None };
+            let notice = BridgeNotice { notice: NoticeKind::HistoryTruncated, severity: NoticeSeverity::Info, description: None, compaction: None };
             Some(Some(notice.update(truncated(child.as_str()).meta())))
         });
         step(&mut out, &mut |u, _| if subagent_of(u).truthy() { None } else { short_tool(u).map(Some) });

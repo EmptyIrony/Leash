@@ -208,6 +208,7 @@ extension AppModel {
             notePhoneUse(s.sessionId, a.phoneUse)
             syncKeepRunning()
             s.queued = a.queue.map { QueuedMessage($0) }
+            s.promptCache = a.cache
             for p in r["pending"]?.array ?? [] { addPending(p, notify: false) }
             s.attached = true
             s.pendingAttach = false

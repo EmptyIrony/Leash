@@ -92,6 +92,44 @@ pub struct AttachResult {
     pub has_more: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oldest_cursor: Option<Count>,
+    /// Its prompt cache, when the bridge knows of one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache: Option<PromptCache>,
+}
+
+/// A conversation's context in the provider's prompt cache, and what sending it again costs (API prices, the context
+/// alone: the next message costs at least this).
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptCache {
+    /// When it runs out (bridge ms) unless the conversation is used before that.
+    pub expires_at: Millis,
+    /// How long it is kept after each use.
+    pub ttl_ms: Millis,
+    /// The provider does not say how long: `ttlMs` is the bridge's cautious guess.
+    pub assumed: bool,
+    pub context_tokens: Count,
+    /// Reading the context from the cache.
+    pub hit_usd: f64,
+    /// Sending it anew once the cache is gone.
+    pub miss_usd: f64,
+    /// The difference is worth pointing out unasked.
+    pub notable: bool,
+    /// What the cache has saved this conversation so far.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_usd: Option<f64>,
+}
+
+/// The `prompt_cache` push: a conversation's prompt cache was used, changed or is gone (`cache` absent).
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptCachePush {
+    pub agent_id: String,
+    pub session_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache: Option<PromptCache>,
 }
 
 /// `bridge/history` params: the page before `before` (the last `oldestCursor`), at most `maxBytes` of it.

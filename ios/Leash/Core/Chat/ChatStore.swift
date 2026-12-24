@@ -29,6 +29,8 @@ final class ChatStore {
     var currentMode: String?
     var commands: [AgentCommand] = []
     var usage: (used: Int, size: Int)?
+    /// Its context in the provider's prompt cache, when the bridge knows of one.
+    var promptCache: PromptCache?
     var autoApprove = false
     var turnStartedAt: Date?
     var attached = false

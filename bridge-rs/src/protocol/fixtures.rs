@@ -40,6 +40,13 @@ fn quota_info() -> QuotaInfo {
     }
 }
 
+fn prompt_cache() -> PromptCache {
+    PromptCache {
+        expires_at: 1797303000000, ttl_ms: 3600000, assumed: false, context_tokens: 200000, hit_usd: 0.04, miss_usd: 1.6, notable: true,
+        saved_usd: Some(12.5),
+    }
+}
+
 fn usage_report() -> UsageReport {
     let live = QuotaWindowTelemetry {
         key: "claude:claude:5h".into(), agent: "claude".into(), agent_label: "Claude Code".into(),
@@ -483,8 +490,10 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             session_id: "s-claude-1".into(), cwd: Some("/Users/me/game".into()), epoch: "e-7f3a".into(), last_seq: 57, reset: true,
             running: true, subagents: 1, last_stop_reason: None, turn_started_at: Some(1797299100000), bytes_per_token: 3.6,
             title: Some("Fix the save migration".into()), auto_approve: false, phone_use: true, extensions: vec!["team".into()],
-            queue: vec![queued_prompt()], has_more: Some(true), oldest_cursor: Some(12),
+            queue: vec![queued_prompt()], has_more: Some(true), oldest_cursor: Some(12), cache: None,
         }),
+        sample("PromptCache", prompt_cache()),
+        sample("PromptCachePush", PromptCachePush { agent_id: "claude".into(), session_id: "s-claude-1".into(), cache: Some(prompt_cache()) }),
         sample("HistoryParams", HistoryParams { session_id: "s-claude-1".into(), before: 12, max_bytes: Some(262144), epoch: Some("e-7f3a".into()), agent: Some("claude".into()) }),
         sample("HistoryResult", HistoryResult { session_id: "s-claude-1".into(), epoch: "e-7f3a".into(), has_more: false, oldest_cursor: None }),
         sample("UpdatePush", update_push()),
@@ -539,7 +548,10 @@ pub fn samples() -> Vec<(&'static str, Value)> {
         sample("AgentLogResult", AgentLogResult { lines: vec!["[acp] ready".into(), "warning: slow start".into()] }),
         sample("UsageChangedPush", UsageChangedPush {}),
         sample("NotificationPush", NotificationPush { agent_id: "agy".into(), method: "_agy/status".into() }),
-        sample("BridgeNotice", BridgeNotice { notice: NoticeKind::PromptFailed, severity: NoticeSeverity::Error, description: Some("model overloaded".into()) }),
+        sample("BridgeNotice", BridgeNotice { notice: NoticeKind::PromptFailed, severity: NoticeSeverity::Error, description: Some("model overloaded".into()), compaction: None }),
+        sample("ContextCompaction", ContextCompaction {
+            cause: CompactionCause::Idle, at: 1797299500000, before_tokens: Some(372000), after_tokens: Some(19000), tool_call_id: "c-1".into(),
+        }),
         sample("UndoPreviewParams", UndoPreviewParams { session_id: "s-claude-1".into(), seq: Some(40), message_id: Some("u-7".into()), user_index: Some(3), agent: Some("claude".into()) }),
         sample("UndoParams", UndoParams {
             session_id: "s-claude-1".into(), seq: Some(40), message_id: None, user_index: Some(3), revert_files: true, agent: Some("claude".into()),
@@ -703,7 +715,7 @@ fn file_and_undo_params_are_read_strictly() {
 
 #[test]
 fn a_notice_is_a_log_update_with_its_kind() {
-    let n = BridgeNotice { notice: NoticeKind::HistoryTruncated, severity: NoticeSeverity::Info, description: None };
+    let n = BridgeNotice { notice: NoticeKind::HistoryTruncated, severity: NoticeSeverity::Info, description: None, compaction: None };
     let u = n.update(obj! { "leash" => obj! { "synthetic" => true } });
     assert_eq!(u.to_json(), r#"{"sessionUpdate":"notice","notice":"historyTruncated","severity":"info","_meta":{"leash":{"synthetic":true}}}"#);
 }

@@ -32,6 +32,8 @@ impl Hub {
             if let Some(c) = st.mcp_calls.get(&params.get("requestId").to_json()) { c.cancel(); }
             return;
         }
+        // asked for by the bridge itself, never meant for the phones
+        if method == super::promptcache::RAW_MESSAGE { self.on_raw_message(&mut st, &params); return; }
         let sid = params.get("sessionId");
         if method != "session/update" || !sid.truthy() {
             let mut msg = protocol::push("notification", &protocol::NotificationPush { agent_id: self.id.clone(), method: method.to_string() });
@@ -74,7 +76,12 @@ impl Hub {
                 self.track_subagent(&mut st, &sid, &u, None);
             }
             "config_option_update" => {
-                if u.get("configOptions").truthy() { st.sessions.get_mut(&sid).unwrap().config_options = u.get("configOptions").clone(); }
+                if u.get("configOptions").truthy() {
+                    let s = st.sessions.get_mut(&sid).unwrap();
+                    let before = super::session_model_key(s);
+                    s.config_options = u.get("configOptions").clone();
+                    if s.cache.is_some() && super::session_model_key(s) != before { self.broadcast_cache(s); }
+                }
             }
             "current_mode_update" => {
                 let s = st.sessions.get_mut(&sid).unwrap();
@@ -104,6 +111,7 @@ impl Hub {
                 if u.at(&["_meta", "antigravity", "turnUsage"]).is_object() {
                     s.turn_usage_fallback = Some(u.at(&["_meta", "antigravity", "turnUsage"]).clone());
                 }
+                if let Some(used) = u.get("used").as_u64() { s.context_used = Some(used); }
                 if let Some(cost) = crate::usage::usage_update_cost_usd(&u) {
                     s.turn_cost_latest = Some(cost);
                 }
@@ -139,7 +147,9 @@ impl Hub {
                 _ => {}
             }
         }
+        let compacted = super::promptcache::finished_compaction(raw);
         self.record(&mut st, &sid, u);
+        if let Some(c) = compacted { self.note_compaction(&mut st, &sid, c); }
     }
 
     pub(crate) fn on_agent_request(&self, rpc_id: Value, method: &str, params: Value) {

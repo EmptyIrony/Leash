@@ -340,6 +340,27 @@ data class QueuedPrompt (
     val at: Long
 )
 
+/// A conversation's context in the provider's prompt cache, and what sending it again costs (API prices, the context
+/// alone: the next message costs at least this).
+@Serializable
+data class PromptCache (
+    /// When it runs out (bridge ms) unless the conversation is used before that.
+    val expiresAt: Long,
+    /// How long it is kept after each use.
+    val ttlMs: Long,
+    /// The provider does not say how long: `ttlMs` is the bridge's cautious guess.
+    val assumed: Boolean,
+    val contextTokens: Long,
+    /// Reading the context from the cache.
+    val hitUsd: Double,
+    /// Sending it anew once the cache is gone.
+    val missUsd: Double,
+    /// The difference is worth pointing out unasked.
+    val notable: Boolean,
+    /// What the cache has saved this conversation so far.
+    val savedUsd: Double? = null
+)
+
 /// The `bridge/attach` result. Beside these fields it carries, as loose ACP JSON: `events` (`[{seq, update}]`, the
 /// snapshot or the catch-up), `configOptions`, `modes`, `availableCommands` (each may be null), `pending` (the
 /// conversation's waiting requests, each an [`AgentRequest`] with its `params`) and `_dbg` (the bridge's timings).
@@ -371,7 +392,9 @@ data class AttachResult (
     val queue: List<QueuedPrompt>,
     /// A paged snapshot: older pages wait for `bridge/history` with `before: oldestCursor`.
     val hasMore: Boolean? = null,
-    val oldestCursor: Long? = null
+    val oldestCursor: Long? = null,
+    /// Its prompt cache, when the bridge knows of one.
+    val cache: PromptCache? = null
 )
 
 /// `bridge/setAutoApprove` params (Turbo for one conversation).
@@ -997,6 +1020,9 @@ enum class NoticeKind(val string: String) {
     /// A subagent failed (`description`: what it said).
     @SerialName("subagentFailed")
     SubagentFailed("subagentFailed"),
+    /// The conversation so far was replaced by a summary (`compaction`: why and how much).
+    @SerialName("contextCompacted")
+    ContextCompacted("contextCompacted"),
 }
 
 /// How a notice is shown.
@@ -1010,6 +1036,33 @@ enum class NoticeSeverity(val string: String) {
     Error("error"),
 }
 
+/// Why an agent compacted a conversation's context.
+@Serializable
+enum class CompactionCause(val string: String) {
+    /// It was idle and its prompt cache about to expire: a summary is cheaper to send again than all of it.
+    @SerialName("idle")
+    Idle("idle"),
+    /// The context was full.
+    @SerialName("automatic")
+    Automatic("automatic"),
+    /// The user asked for it.
+    @SerialName("manual")
+    Manual("manual"),
+}
+
+/// A finished compaction.
+@Serializable
+data class ContextCompaction (
+    val cause: CompactionCause,
+    /// When (bridge ms).
+    val at: Long,
+    /// What the context held before and after (tokens).
+    val beforeTokens: Long? = null,
+    val afterTokens: Long? = null,
+    /// The tool call that showed it running; the notice takes its place.
+    val toolCallId: String
+)
+
 /// A notice the bridge puts in a conversation's log: an update `{sessionUpdate: "notice", ...these, _meta}` among the
 /// agent's ACP updates (`_meta.leash` as on the bridge's other synthetic updates).
 @Serializable
@@ -1017,7 +1070,9 @@ data class BridgeNotice (
     val notice: NoticeKind,
     val severity: NoticeSeverity,
     /// The agent's own words about it (an error message), when there are any; not for every kind.
-    val description: String? = null
+    val description: String? = null,
+    /// Of `contextCompacted`.
+    val compaction: ContextCompaction? = null
 )
 
 /// `bridge/browse` params: a folder under the home folder (the home folder itself when absent).
@@ -1822,6 +1877,14 @@ data class ProjectsPush (
 @Serializable
 data class ProjectsResult (
     val board: ProjectsBoard
+)
+
+/// The `prompt_cache` push: a conversation's prompt cache was used, changed or is gone (`cache` absent).
+@Serializable
+data class PromptCachePush (
+    val agentId: String,
+    val sessionId: String,
+    val cache: PromptCache? = null
 )
 
 /// What the bridge did with a message it did not run as a turn of its own.

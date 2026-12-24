@@ -1,5 +1,6 @@
 package dev.leash.personal.ui.chat
 
+import dev.leash.personal.core.protocol.CompactionCause
 import dev.leash.personal.core.protocol.NoticeKind
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -86,6 +87,8 @@ import dev.leash.personal.ui.res.history_truncated_title
 import dev.leash.personal.ui.res.no_output
 import dev.leash.personal.ui.res.notice
 import dev.leash.personal.ui.res.notice_prompt_failed
+import dev.leash.personal.ui.res.notice_compacted
+import dev.leash.personal.ui.res.notice_compacted_idle
 import dev.leash.personal.ui.res.notice_subagent_failed
 import dev.leash.personal.ui.res.output
 import dev.leash.personal.ui.res.plan
@@ -259,6 +262,7 @@ fun NoticeView(item: NoticeItem) {
             NoticeKind.HistoryTruncated -> Res.string.history_truncated_title
             NoticeKind.PromptFailed -> Res.string.notice_prompt_failed
             NoticeKind.SubagentFailed -> Res.string.notice_subagent_failed
+            NoticeKind.ContextCompacted -> if (item.compaction?.cause == CompactionCause.Idle) Res.string.notice_compacted_idle else Res.string.notice_compacted
             null -> Res.string.notice
         },
     )

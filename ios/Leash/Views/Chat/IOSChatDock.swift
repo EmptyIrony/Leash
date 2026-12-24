@@ -214,7 +214,7 @@ struct IOSChatDock: View {
                             .glassEffectTransition(.materialize)
                             .transition(Motion.tray)
                     }
-                    if (store.running || (!composerFocused && store.latestTurnStats != nil)) && !showTray {
+                    if (store.running || (!composerFocused && store.hasTelemetry)) && !showTray {
                         IOSLiveTelemetryPill(store: store)
                             .glassEffectID("telemetry", in: glassNS)
                             .glassEffectTransition(.materialize)

@@ -108,6 +108,8 @@
     <string name="history_truncated_title">Earlier history not shown</string>
     <string name="notice_prompt_failed">Prompt failed</string>
     <string name="notice_subagent_failed">Subagent failed</string>
+    <string name="notice_compacted">Context compacted</string>
+    <string name="notice_compacted_idle">Context compacted before its cache expired</string>
     <string name="notice">Notice</string>
     <string name="history_truncated_detail">Open the conversation on the computer to see all of it.</string>
     <string name="plan">Plan</string>

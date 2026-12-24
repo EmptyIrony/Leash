@@ -411,8 +411,16 @@ struct ShellOutputView: View {
 struct NoticeView: View {
     let item: NoticeItem
     var body: some View {
+        if let c = item.compaction {
+            CompactionDivider(title: item.title, detail: item.detail, compaction: c)
+        } else {
+            plain
+        }
+    }
+
+    private var plain: some View {
         let color: Color = item.severity == "error" ? Theme.danger : (item.severity == "warning" ? Theme.attention : Theme.textSecondary)
-        VStack(alignment: .leading, spacing: 2) {
+        return VStack(alignment: .leading, spacing: 2) {
             #if os(macOS)
             Label(item.title, systemImage: item.severity == "error" ? "xmark.octagon" : "info.circle").font(.system(size: 12.5, weight: .semibold))
             if let d = item.detail { Text(d).font(Theme.MacFont.activityDetail) }

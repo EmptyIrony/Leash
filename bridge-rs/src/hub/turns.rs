@@ -241,6 +241,7 @@ impl Hub {
         let Some(s) = st.sessions.get_mut(sid) else { return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session")) };
         let was_running = s.running && !continued;
         if !was_running {
+            self.forget_compaction(s);
             s.synth_user_text.clear();
             s.turn_seq = s.seq;   // the turn's log starts after turn_seq (team.rs reads it)
             s.accum_usage = None;
@@ -299,6 +300,7 @@ impl Hub {
                 let models = crate::usage::extract_prompt_usage(v, s.turn_usage_fallback.as_ref(), &fallback_model);
                 crate::usage::merge_model_entries(&mut s.accum_models, models);
                 if s.inflight <= 1 {
+                    self.note_turn_cache(s);
                     let total = merge_usage(s.accum_usage.take(), usage);
                     self.record_turn_stats(&mut st, sid, total);
                 } else {
@@ -312,7 +314,7 @@ impl Hub {
                 if s.inflight <= 1 {
                     self.record_partial_turn_usage(&mut st, sid);
                 }
-                let notice = BridgeNotice { notice: NoticeKind::PromptFailed, severity: NoticeSeverity::Error, description: Some(e.message.clone()) };
+                let notice = BridgeNotice { notice: NoticeKind::PromptFailed, severity: NoticeSeverity::Error, description: Some(e.message.clone()), compaction: None };
                 self.record(&mut st, sid, notice.update(synthetic()));
             }
         }
@@ -327,6 +329,8 @@ impl Hub {
         s.turn_cost_latest = None;
         s.turn_ended_at = Some(rt::now_ms());
         if lock_own_writes { s.ext_baseline = Some((rt::now_ms() + 3000) as f64); }   // our own turn just wrote the shared status DB
+        self.publish_cache(&mut st, sid);
+        let s = st.sessions.get_mut(sid).unwrap();
         // Queued messages go out right away (running stays true, no idle blip); a plain Stop or a failure keeps them.
         let stop = s.last_stop_reason.clone().unwrap_or_default();
         let flush = !s.queue.is_empty() && agent_ok && s.loaded && stop != "error" && !s.hold_queue && stop != "cancelled";

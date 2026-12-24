@@ -6,6 +6,7 @@ import SwiftUI
 ///   mid-turn prompt cache hit rate, and elapsed timer.
 /// - Once the turn finishes: stays calmly in-place while reading (never vanishes abruptly when a turn ends),
 ///   settling into final tok/s, cache hit rate, tokens, and estimated USD.
+/// - Left idle: says when the prompt cache is about to run out, then what the next message costs without it.
 struct IOSLiveTelemetryPill: View {
     let store: ChatStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -18,7 +19,7 @@ struct IOSLiveTelemetryPill: View {
     private var latest: TurnStats? { store.latestTurnStats }
 
     var body: some View {
-        if store.running || latest != nil {
+        if store.running || store.hasTelemetry {
             Button {
                 Haptics.selection()
                 showDetails = true
@@ -28,8 +29,10 @@ struct IOSLiveTelemetryPill: View {
                         TimelineView(.periodic(from: .now, by: tickInterval)) { ctx in
                             liveContent(store.liveTelemetrySnapshot(at: ctx.date))
                         }
-                    } else if let s = latest {
-                        settledContent(s)
+                    } else {
+                        PromptCacheTimeline(cache: store.promptCache) { now in
+                            settledContent(latest, hint: store.promptCache?.hint(at: now))
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -119,20 +122,47 @@ struct IOSLiveTelemetryPill: View {
         .minimumScaleFactor(0.84)
     }
 
-    private func settledContent(_ s: TurnStats) -> some View {
+    private func settledContent(_ s: TurnStats?, hint: PromptCachePhase?) -> some View {
+        HStack(spacing: 6) {
+            if hint == .expired, let cache = store.promptCache {
+                PromptCacheHintLabel(cache: cache, hint: .expired)
+                Spacer(minLength: 4)
+            } else {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(Theme.accent.opacity(0.85))
+                if let s {
+                    statsContent(s, hint: hint)
+                } else {
+                    if let cache = store.promptCache, let hint {
+                        PromptCacheHintLabel(cache: cache, hint: hint)
+                    } else {
+                        Text("Context cached")
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer(minLength: 4)
+                }
+            }
+            chevron
+        }
+        .font(.caption2.monospacedDigit())
+        .lineLimit(1)
+        .minimumScaleFactor(0.84)
+    }
+
+    private func statsContent(_ s: TurnStats, hint: PromptCachePhase?) -> some View {
         let hit = s.cacheHitRate
         return HStack(spacing: 6) {
-            Image(systemName: "bolt.fill")
-                .font(.system(size: 8.5))
-                .foregroundStyle(Theme.accent.opacity(0.85))
-
             if let tps = s.tokensPerSecond {
                 Text(verbatim: LiveTelemetryFormat.speed(tps))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize()
             }
 
-            if let hit {
+            if let cache = store.promptCache, let hint {
+                if s.tokensPerSecond != nil { dot }
+                PromptCacheHintLabel(cache: cache, hint: hint)
+            } else if let hit {
                 if s.tokensPerSecond != nil { dot }
                 Text("Cache \(Int((hit * 100).rounded()))%")
                     .foregroundStyle(hit >= 0.5 ? Theme.success : Theme.textSecondary)
@@ -140,7 +170,7 @@ struct IOSLiveTelemetryPill: View {
             }
 
             if let out = s.outputTokens, out > 0 {
-                if s.tokensPerSecond != nil || hit != nil { dot }
+                if s.tokensPerSecond != nil || hit != nil || hint != nil { dot }
                 Text(verbatim: "↓\(compactNumber(out))")
                     .foregroundStyle(Theme.textTertiary)
                     .lineLimit(1)
@@ -153,12 +183,7 @@ struct IOSLiveTelemetryPill: View {
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
             }
-
-            chevron
         }
-        .font(.caption2.monospacedDigit())
-        .lineLimit(1)
-        .minimumScaleFactor(0.84)
     }
 
     private var dot: some View {
@@ -174,37 +199,25 @@ struct IOSLiveTelemetryPill: View {
 }
 
 /// Compact settled telemetry chip shown inside iOS `chipRow` only when typing (while the keyboard is up
-/// and the floating pill above the composer tucks away to preserve reading room).
+/// and the floating pill above the composer tucks away to preserve reading room). With the prompt cache gone it says
+/// what sending costs instead: this is the moment that matters.
 struct IOSSettledTelemetryChip: View {
     let store: ChatStore
     @State private var showDetails = false
 
     var body: some View {
-        if let s = store.latestTurnStats {
+        if store.hasTelemetry {
             Button {
                 Haptics.selection()
                 showDetails = true
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.accent.opacity(0.9))
-
-                    if let tps = s.tokensPerSecond {
-                        Text(verbatim: LiveTelemetryFormat.compactSpeed(tps))
-                            .foregroundStyle(Theme.textSecondary)
-                    }
-
-                    if let hit = s.cacheHitRate {
-                        if s.tokensPerSecond != nil {
-                            Text(verbatim: "·").foregroundStyle(Theme.textTertiary.opacity(0.6))
-                        }
-                        Text(verbatim: "\(Int((hit * 100).rounded()))%")
-                            .foregroundStyle(hit >= 0.5 ? Theme.success : Theme.textSecondary)
-                    }
-
-                    if s.tokensPerSecond == nil && s.cacheHitRate == nil, let out = s.outputTokens, out > 0 {
-                        Text(verbatim: "↓\(compactNumber(out))")
+                PromptCacheTimeline(cache: store.promptCache) { now in
+                    if let cache = store.promptCache, let hint = cache.hint(at: now) {
+                        PromptCacheHintLabel(cache: cache, hint: hint)
+                    } else if let s = store.latestTurnStats {
+                        stats(s)
+                    } else {
+                        Text("Context cached")
                             .foregroundStyle(Theme.textSecondary)
                     }
                 }
@@ -220,6 +233,32 @@ struct IOSSettledTelemetryChip: View {
             .popover(isPresented: $showDetails, arrowEdge: .bottom) {
                 TelemetryPopoverView(store: store, onDismiss: { showDetails = false })
                     .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+
+    private func stats(_ s: TurnStats) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "bolt.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Theme.accent.opacity(0.9))
+
+            if let tps = s.tokensPerSecond {
+                Text(verbatim: LiveTelemetryFormat.compactSpeed(tps))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+
+            if let hit = s.cacheHitRate {
+                if s.tokensPerSecond != nil {
+                    Text(verbatim: "·").foregroundStyle(Theme.textTertiary.opacity(0.6))
+                }
+                Text(verbatim: "\(Int((hit * 100).rounded()))%")
+                    .foregroundStyle(hit >= 0.5 ? Theme.success : Theme.textSecondary)
+            }
+
+            if s.tokensPerSecond == nil && s.cacheHitRate == nil, let out = s.outputTokens, out > 0 {
+                Text(verbatim: "↓\(compactNumber(out))")
+                    .foregroundStyle(Theme.textSecondary)
             }
         }
     }

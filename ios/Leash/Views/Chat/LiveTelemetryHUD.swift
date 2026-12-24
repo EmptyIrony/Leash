@@ -142,6 +142,11 @@ struct TelemetryPopoverView: View {
                 lastTurnSection(s)
             }
 
+            if live == nil, let cache = store.promptCache {
+                if latest != nil { Divider().overlay(Theme.hairline) }
+                PromptCacheSection(cache: cache)
+            }
+
             if let sess = session {
                 if live != nil || latest != nil { Divider().overlay(Theme.hairline) }
                 sessionSection(sess)

@@ -437,7 +437,7 @@ final class ConversationInvariantsTests: XCTestCase {
 
         let attachResp = AttachResult(sessionId: "bug1", cwd: nil, epoch: "ep1", lastSeq: 13, reset: false, running: true, subagents: 0,
                                       lastStopReason: nil, turnStartedAt: nil, bytesPerToken: 4, title: nil, autoApprove: false,
-                                      phoneUse: false, extensions: [], queue: [], hasMore: nil, oldestCursor: nil)
+                                      phoneUse: false, extensions: [], queue: [], hasMore: nil, oldestCursor: nil, cache: nil)
         let missed: [JSON] = [
             ["seq": 11, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[11]"]]],
             ["seq": 12, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[12]"]]],

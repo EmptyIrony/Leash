@@ -244,6 +244,7 @@ impl Hub {
         let held_by: Vec<(String, Value)> = lk.as_ref().map(|l| l.get("held").items().iter().filter(|h| !ours(h)).map(|h| (h.get("sessionId").to_js_string(), h.clone())).collect()).unwrap_or_default();
         if params.get("cursor").is_null() { list = Self::with_unlisted(&mut st, list, params.get("cwd")); }
         for it in &list {
+            if let Some(at) = it.get("updatedAt").as_str().and_then(crate::usage::budget::parse_iso_ms) { st.listed_at.insert(it.get("sessionId").to_js_string(), at); }
             if it.get("sessionId").truthy() && it.get("cwd").truthy() { st.known_cwds.insert(it.get("sessionId").to_js_string(), it.get("cwd").to_js_string()); }
         }
         if self.max_listed > 0 && list.len() > self.max_listed {
@@ -395,6 +396,8 @@ impl Hub {
         self.apply_default_mode(agent, sid);
         let mut st = self.lock();
         if !Self::same_agent(&st, agent) { return Err(RpcError::of(-32099, CallFailure::AgentRestarted, "agent restarted during load")); }
+        self.restore_cache(&mut st, sid);
+        self.restore_compaction(&mut st, sid);
         let s = st.sessions.get_mut(sid).unwrap();
         s.loaded = true;
         s.released_elsewhere = false;
@@ -469,7 +472,7 @@ impl Hub {
             title: s.title.as_str().map(String::from), auto_approve: s.auto_approve,
             phone_use: self.phone.has(&sid),
             extensions: self.extensions.as_ref().map(|e| e.names(&self.id, &sid)).unwrap_or_default(),
-            queue: s.queue_summary(), has_more, oldest_cursor,
+            queue: s.queue_summary(), has_more, oldest_cursor, cache: super::promptcache::current(s).cloned(),
         };
         // the ACP content goes in beside the typed fields as it is (protocol/conversation.rs)
         let mut out = protocol::to_value(&result);

@@ -3,6 +3,7 @@ package dev.leash.personal.core
 import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.platform.randomUuid
 import dev.leash.personal.core.protocol.BridgeNotice
+import dev.leash.personal.core.protocol.ContextCompaction
 import dev.leash.personal.core.protocol.NoticeKind
 import dev.leash.personal.core.protocol.ProtocolError
 import dev.leash.personal.core.protocol.decodeProtocol
@@ -31,13 +32,14 @@ class NoticeItem(
     val kind: NoticeKind?,
     /** the agent's own words (an error message), when there are any */
     val detail: String?,
+    val compaction: ContextCompaction? = null,
 ) {
     val id: PlatformUuid = randomUuid()
 
     companion object {
         fun from(u: JsonElement): NoticeItem {
             val n = try { decodeProtocol<BridgeNotice>(u, "notice") } catch (e: ProtocolError) { null }
-            return if (n != null) NoticeItem(n.severity.string, n.notice, n.description)
+            return if (n != null) NoticeItem(n.severity.string, n.notice, n.description, n.compaction)
             else NoticeItem(u["severity"].string ?: "error", null, u["description"].string)
         }
     }

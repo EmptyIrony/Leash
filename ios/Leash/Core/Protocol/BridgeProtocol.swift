@@ -418,6 +418,37 @@ struct QueuedPrompt: Codable, Hashable, Sendable {
     }
 }
 
+/// A conversation's context in the provider's prompt cache, and what sending it again costs (API prices, the context
+/// alone: the next message costs at least this).
+struct PromptCache: Codable, Hashable, Sendable {
+    /// When it runs out (bridge ms) unless the conversation is used before that.
+    let expiresAt: Double
+    /// How long it is kept after each use.
+    let ttlMs: Double
+    /// The provider does not say how long: `ttlMs` is the bridge's cautious guess.
+    let assumed: Bool
+    let contextTokens: Int
+    /// Reading the context from the cache.
+    let hitUsd: Double
+    /// Sending it anew once the cache is gone.
+    let missUsd: Double
+    /// The difference is worth pointing out unasked.
+    let notable: Bool
+    /// What the cache has saved this conversation so far.
+    let savedUsd: Double?
+
+    init(expiresAt: Double, ttlMs: Double, assumed: Bool, contextTokens: Int, hitUsd: Double, missUsd: Double, notable: Bool, savedUsd: Double?) {
+        self.expiresAt = expiresAt
+        self.ttlMs = ttlMs
+        self.assumed = assumed
+        self.contextTokens = contextTokens
+        self.hitUsd = hitUsd
+        self.missUsd = missUsd
+        self.notable = notable
+        self.savedUsd = savedUsd
+    }
+}
+
 /// The `bridge/attach` result. Beside these fields it carries, as loose ACP JSON: `events` (`[{seq, update}]`, the
 /// snapshot or the catch-up), `configOptions`, `modes`, `availableCommands` (each may be null), `pending` (the
 /// conversation's waiting requests, each an [`AgentRequest`] with its `params`) and `_dbg` (the bridge's timings).
@@ -449,8 +480,10 @@ struct AttachResult: Codable, Hashable, Sendable {
     /// A paged snapshot: older pages wait for `bridge/history` with `before: oldestCursor`.
     let hasMore: Bool?
     let oldestCursor: Int?
+    /// Its prompt cache, when the bridge knows of one.
+    let cache: PromptCache?
 
-    init(sessionId: String, cwd: String?, epoch: String, lastSeq: Int, reset: Bool, running: Bool, subagents: Int, lastStopReason: String?, turnStartedAt: Double?, bytesPerToken: Double, title: String?, autoApprove: Bool, phoneUse: Bool, extensions: [String], queue: [QueuedPrompt], hasMore: Bool?, oldestCursor: Int?) {
+    init(sessionId: String, cwd: String?, epoch: String, lastSeq: Int, reset: Bool, running: Bool, subagents: Int, lastStopReason: String?, turnStartedAt: Double?, bytesPerToken: Double, title: String?, autoApprove: Bool, phoneUse: Bool, extensions: [String], queue: [QueuedPrompt], hasMore: Bool?, oldestCursor: Int?, cache: PromptCache?) {
         self.sessionId = sessionId
         self.cwd = cwd
         self.epoch = epoch
@@ -468,6 +501,7 @@ struct AttachResult: Codable, Hashable, Sendable {
         self.queue = queue
         self.hasMore = hasMore
         self.oldestCursor = oldestCursor
+        self.cache = cache
     }
 }
 
@@ -1318,6 +1352,8 @@ enum NoticeKind: String, Codable, Hashable, Sendable {
     case promptFailed
     /// A subagent failed (`description`: what it said).
     case subagentFailed
+    /// The conversation so far was replaced by a summary (`compaction`: why and how much).
+    case contextCompacted
 }
 
 /// How a notice is shown.
@@ -1327,6 +1363,36 @@ enum NoticeSeverity: String, Codable, Hashable, Sendable {
     case error
 }
 
+/// Why an agent compacted a conversation's context.
+enum CompactionCause: String, Codable, Hashable, Sendable {
+    /// It was idle and its prompt cache about to expire: a summary is cheaper to send again than all of it.
+    case idle
+    /// The context was full.
+    case automatic
+    /// The user asked for it.
+    case manual
+}
+
+/// A finished compaction.
+struct ContextCompaction: Codable, Hashable, Sendable {
+    let cause: CompactionCause
+    /// When (bridge ms).
+    let at: Double
+    /// What the context held before and after (tokens).
+    let beforeTokens: Int?
+    let afterTokens: Int?
+    /// The tool call that showed it running; the notice takes its place.
+    let toolCallId: String
+
+    init(cause: CompactionCause, at: Double, beforeTokens: Int?, afterTokens: Int?, toolCallId: String) {
+        self.cause = cause
+        self.at = at
+        self.beforeTokens = beforeTokens
+        self.afterTokens = afterTokens
+        self.toolCallId = toolCallId
+    }
+}
+
 /// A notice the bridge puts in a conversation's log: an update `{sessionUpdate: "notice", ...these, _meta}` among the
 /// agent's ACP updates (`_meta.leash` as on the bridge's other synthetic updates).
 struct BridgeNotice: Codable, Hashable, Sendable {
@@ -1334,11 +1400,14 @@ struct BridgeNotice: Codable, Hashable, Sendable {
     let severity: NoticeSeverity
     /// The agent's own words about it (an error message), when there are any; not for every kind.
     let description: String?
+    /// Of `contextCompacted`.
+    let compaction: ContextCompaction?
 
-    init(notice: NoticeKind, severity: NoticeSeverity, description: String?) {
+    init(notice: NoticeKind, severity: NoticeSeverity, description: String?, compaction: ContextCompaction?) {
         self.notice = notice
         self.severity = severity
         self.description = description
+        self.compaction = compaction
     }
 }
 
@@ -2357,6 +2426,19 @@ struct ProjectsResult: Codable, Hashable, Sendable {
 
     init(board: ProjectsBoard) {
         self.board = board
+    }
+}
+
+/// The `prompt_cache` push: a conversation's prompt cache was used, changed or is gone (`cache` absent).
+struct PromptCachePush: Codable, Hashable, Sendable {
+    let agentId: String
+    let sessionId: String
+    let cache: PromptCache?
+
+    init(agentId: String, sessionId: String, cache: PromptCache?) {
+        self.agentId = agentId
+        self.sessionId = sessionId
+        self.cache = cache
     }
 }
 

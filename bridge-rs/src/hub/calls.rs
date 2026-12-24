@@ -160,6 +160,8 @@ impl Hub {
             let val_str = if is_model { params.get("value").to_js_string() } else { String::new() };
             if r.get("configOptions").truthy() {
                 s.config_options = r.get("configOptions").clone();
+                // another model has no cache of the conversation
+                if is_model && s.cache.is_some() { self.broadcast_cache(s); }
                 self.record(&mut st, sid, obj! { "sessionUpdate" => "config_option_update", "configOptions" => r.get("configOptions").clone(), "_meta" => synthetic() });
             }
             (is_model, val_str, opt)

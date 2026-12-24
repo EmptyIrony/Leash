@@ -579,6 +579,7 @@ impl Hub {
             if let Some(list) = st.checkpoints.get_mut(sid) {
                 list.retain(|c| c.turn_index < target.index);
             }
+            self.forget_cache(&mut st, sid);
             let snap = serialize_checkpoints(&st.checkpoints);
             self.broadcast(protocol::push("session_rewound", &SessionRewoundPush { agent_id: self.id.clone(), session_id: sid.to_string(), epoch: epoch.clone(), last_seq }));
             (epoch, last_seq, snap)

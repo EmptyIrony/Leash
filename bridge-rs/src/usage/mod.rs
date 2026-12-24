@@ -5,6 +5,7 @@
 pub mod aggregate;
 pub mod budget;
 pub mod bytes_per_token;
+pub mod cache;
 pub mod extract;
 pub mod jsonl;
 pub mod pricing;
@@ -183,6 +184,7 @@ fn table_has_column(conn: &Connection, table: &str, col: &str) -> rusqlite::Resu
 
 fn init_db(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA_SQL)?;
+    conn.execute_batch(cache::SCHEMA_SQL)?;
     // Safe idempotent migration for pre-existing v1 databases on disk.
     if !table_has_column(conn, "usage_turns", "source")? {
         conn.execute("ALTER TABLE usage_turns ADD COLUMN source TEXT NOT NULL DEFAULT 'acp'", [])?;

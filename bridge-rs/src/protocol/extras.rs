@@ -105,6 +105,38 @@ pub enum NoticeKind {
     PromptFailed,
     /// A subagent failed (`description`: what it said).
     SubagentFailed,
+    /// The conversation so far was replaced by a summary (`compaction`: why and how much).
+    ContextCompacted,
+}
+
+/// Why an agent compacted a conversation's context.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CompactionCause {
+    /// It was idle and its prompt cache about to expire: a summary is cheaper to send again than all of it.
+    Idle,
+    /// The context was full.
+    Automatic,
+    /// The user asked for it.
+    Manual,
+}
+
+/// A finished compaction.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextCompaction {
+    pub cause: CompactionCause,
+    /// When (bridge ms).
+    pub at: Millis,
+    /// What the context held before and after (tokens).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_tokens: Option<Count>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_tokens: Option<Count>,
+    /// The tool call that showed it running; the notice takes its place.
+    pub tool_call_id: String,
 }
 
 /// How a notice is shown.
@@ -128,6 +160,9 @@ pub struct BridgeNotice {
     /// The agent's own words about it (an error message), when there are any; not for every kind.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Of `contextCompacted`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<ContextCompaction>,
 }
 
 impl BridgeNotice {

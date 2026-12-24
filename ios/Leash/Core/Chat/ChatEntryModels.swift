@@ -216,8 +216,10 @@ final class NoticeItem: Identifiable {
     let kind: NoticeKind?
     let title: String
     let detail: String?
-    init(severity: String, kind: NoticeKind?, title: String, detail: String?) {
-        self.severity = severity; self.kind = kind; self.title = title; self.detail = detail
+    /// The context was compacted: drawn as a line across the conversation.
+    let compaction: ContextCompaction?
+    init(severity: String, kind: NoticeKind?, title: String, detail: String?, compaction: ContextCompaction? = nil) {
+        self.severity = severity; self.kind = kind; self.title = title; self.detail = detail; self.compaction = compaction
     }
 
     convenience init(update u: JSON) {
@@ -233,6 +235,20 @@ final class NoticeItem: Identifiable {
             self.init(severity: n.severity.rawValue, kind: n.notice, title: String(localized: "Prompt failed"), detail: n.description)
         case .subagentFailed:
             self.init(severity: n.severity.rawValue, kind: n.notice, title: String(localized: "Subagent failed"), detail: n.description)
+        case .contextCompacted:
+            let title: String, detail: String?
+            switch n.compaction?.cause {
+            case .idle:
+                title = String(localized: "Context compacted before its cache expired")
+                detail = String(localized: "The conversation sat idle, so what came before is now a summary and your next message costs less. Details may be missing.")
+            case .automatic:
+                title = String(localized: "Context was full and has been compacted")
+                detail = nil
+            case .manual, nil:
+                title = String(localized: "Context compacted")
+                detail = nil
+            }
+            self.init(severity: n.severity.rawValue, kind: n.notice, title: title, detail: detail, compaction: n.compaction)
         }
     }
 }

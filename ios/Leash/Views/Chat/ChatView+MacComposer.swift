@@ -55,7 +55,7 @@ extension ChatView {
                         .glassEffectTransition(.materialize)
                         .transition(Motion.tray)
                 }
-                if (store.running || store.latestTurnStats != nil) && !trayVisible {
+                if (store.running || store.hasTelemetry) && !trayVisible {
                     HStack {
                         Spacer(minLength: 0)
                         MacLiveTelemetryPill(store: store, compact: detailWidth < 480, onOpenUsage: onOpenUsage)

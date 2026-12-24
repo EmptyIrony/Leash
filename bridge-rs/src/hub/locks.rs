@@ -126,7 +126,9 @@ impl Hub {
             s.loaded = false;
             s.ext_baseline = None;
             s.released_elsewhere = true;   // next prompt: -32021 (reload first) rather than "attach first"
+            self.forget_compaction(s);
         }
+        self.forget_cache(&mut st, sid);
         self.log(format!("released {} (open or changed elsewhere)", sid));
     }
 

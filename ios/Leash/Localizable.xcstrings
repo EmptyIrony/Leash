@@ -11,6 +11,16 @@
         }
       }
     },
+    "%@ left": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还剩 %@"
+          }
+        }
+      }
+    },
     "%@ to %@": {
       "localizations": {
         "zh-Hans": {
@@ -1631,6 +1641,16 @@
         }
       }
     },
+    "A new conversation starts small and costs less.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开个新对话，上下文小，花费更低。"
+          }
+        }
+      }
+    },
     "A schedule starts a thread with an agent at a time of day, such as a review every morning.": {
       "localizations": {
         "zh-Hans": {
@@ -2457,6 +2477,16 @@
         }
       }
     },
+    "At API prices, for reading the context alone.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 API 价折算，只算读取上下文这部分。"
+          }
+        }
+      }
+    },
     "Attachment %@": {
       "localizations": {
         "zh-Hans": {
@@ -2915,6 +2945,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "跳过权限确认 — 从不询问"
+          }
+        }
+      }
+    },
+    "Cache %lldm left": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缓存还剩 %lld 分钟"
+          }
+        }
+      }
+    },
+    "Cache expired": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缓存已过期"
           }
         }
       }
@@ -3388,6 +3438,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "上下文 %1$@ / %2$@ tokens"
+          }
+        }
+      }
+    },
+    "Context cached": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下文已缓存"
+          }
+        }
+      }
+    },
+    "Context compacted": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下文已压缩"
+          }
+        }
+      }
+    },
+    "Context compacted before its cache expired": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缓存快过期，已自动压缩上下文"
+          }
+        }
+      }
+    },
+    "Context was full and has been compacted": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下文已满，已自动压缩"
           }
         }
       }
@@ -4627,6 +4717,16 @@
         }
       }
     },
+    "Expired": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已过期"
+          }
+        }
+      }
+    },
     "Extra": {
       "localizations": {
         "zh-Hans": {
@@ -5810,6 +5910,16 @@
         }
       }
     },
+    "Kept After Each Use": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每次使用后保留"
+          }
+        }
+      }
+    },
     "LEASH // ORBIT DEBRIEF": {
       "localizations": {
         "zh-Hans": {
@@ -6824,6 +6934,26 @@
         }
       }
     },
+    "Next Message, Cached": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一条（命中缓存）"
+          }
+        }
+      }
+    },
+    "Next Message, Expired": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一条（缓存过期）"
+          }
+        }
+      }
+    },
     "Next Run": {
       "localizations": {
         "zh-Hans": {
@@ -6841,6 +6971,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "下次运行 %@"
+          }
+        }
+      }
+    },
+    "next ~%@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一条约 %@"
           }
         }
       }
@@ -8306,6 +8446,16 @@
         }
       }
     },
+    "Prompt Cache": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示词缓存"
+          }
+        }
+      }
+    },
     "Prompt cache singing at %lld%% — barely touched cold silicon.": {
       "localizations": {
         "zh-Hans": {
@@ -9361,6 +9511,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "保存我的"
+          }
+        }
+      }
+    },
+    "Saved So Far": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累计省下"
           }
         }
       }
@@ -10755,6 +10915,16 @@
         }
       }
     },
+    "The conversation sat idle, so what came before is now a summary and your next message costs less. Details may be missing.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个对话闲置了一段时间，前面的内容已压成摘要，下一条消息会更便宜，但细节可能有遗漏。"
+          }
+        }
+      }
+    },
     "The coordinator changed these notes while you were editing.": {
       "localizations": {
         "zh-Hans": {
@@ -10811,6 +10981,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "你编辑期间备忘录被改过了。"
+          }
+        }
+      }
+    },
+    "The provider doesn’t say how long it keeps the cache; this is a cautious guess.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "厂商没公布缓存保留多久，这里按保守值估算。"
           }
         }
       }

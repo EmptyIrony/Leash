@@ -6,6 +6,7 @@ import SwiftUI
 ///   mid-turn prompt cache hit rate, and elapsed timer.
 /// - Once the turn finishes: stays calmly in-place (never vanishes or teleports), settling into the
 ///   exact final tok/s, cache hit rate, ↑in/↓out tokens, and estimated USD cost.
+/// - Left idle: says when the prompt cache is about to run out, then what the next message costs without it.
 struct MacLiveTelemetryPill: View {
     let store: ChatStore
     var compact: Bool = false
@@ -20,7 +21,7 @@ struct MacLiveTelemetryPill: View {
 
     private var aura: Color { AgentAura.color(for: store.agent) }
     private var latest: TurnStats? { store.latestTurnStats }
-    private var visible: Bool { store.running || latest != nil }
+    private var visible: Bool { store.running || store.hasTelemetry }
 
     var body: some View {
         if visible {
@@ -33,9 +34,11 @@ struct MacLiveTelemetryPill: View {
                             liveLabel(store.liveTelemetrySnapshot(at: ctx.date))
                         }
                         .transition(Motion.swap)
-                    } else if let s = latest {
-                        settledLabel(s)
-                            .transition(Motion.swap)
+                    } else {
+                        PromptCacheTimeline(cache: store.promptCache) { now in
+                            settledLabel(latest, hint: store.promptCache?.hint(at: now))
+                        }
+                        .transition(Motion.swap)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -149,20 +152,42 @@ struct MacLiveTelemetryPill: View {
         .fixedSize()
     }
 
-    private func settledLabel(_ s: TurnStats) -> some View {
+    private func settledLabel(_ s: TurnStats?, hint: PromptCachePhase?) -> some View {
+        HStack(spacing: 6) {
+            if hint == .expired, let cache = store.promptCache {
+                PromptCacheHintLabel(cache: cache, hint: .expired)
+            } else {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(Theme.accent.opacity(0.85))
+                if let s {
+                    statsLabel(s, hint: hint)
+                } else if let cache = store.promptCache, let hint {
+                    PromptCacheHintLabel(cache: cache, hint: hint)
+                } else {
+                    Text("Context cached")
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+        }
+        .font(.system(size: 11.5).monospacedDigit())
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private func statsLabel(_ s: TurnStats, hint: PromptCachePhase?) -> some View {
         let hit = s.cacheHitRate
         return HStack(spacing: 6) {
-            Image(systemName: "bolt.fill")
-                .font(.system(size: 8.5))
-                .foregroundStyle(Theme.accent.opacity(0.85))
-
             if let tps = s.tokensPerSecond {
                 Text(verbatim: LiveTelemetryFormat.speed(tps))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize()
             }
 
-            if let hit {
+            if let cache = store.promptCache, let hint {
+                if s.tokensPerSecond != nil { dot }
+                PromptCacheHintLabel(cache: cache, hint: hint)
+            } else if let hit {
                 if s.tokensPerSecond != nil { dot }
                 Text("Cache \(Int((hit * 100).rounded()))%")
                     .foregroundStyle(hit >= 0.5 ? Theme.success : Theme.textSecondary)
@@ -170,7 +195,7 @@ struct MacLiveTelemetryPill: View {
             }
 
             if s.inputTokens != nil || s.outputTokens != nil {
-                if s.tokensPerSecond != nil || hit != nil { dot }
+                if s.tokensPerSecond != nil || hit != nil || hint != nil { dot }
                 Text(verbatim: tokenSummary(s))
                     .foregroundStyle(Theme.textTertiary)
                     .fixedSize()
@@ -183,9 +208,6 @@ struct MacLiveTelemetryPill: View {
                     .fixedSize()
             }
         }
-        .font(.system(size: 11.5).monospacedDigit())
-        .lineLimit(1)
-        .fixedSize()
     }
 
     private func tokenSummary(_ s: TurnStats) -> String {

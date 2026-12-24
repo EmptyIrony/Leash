@@ -108,6 +108,14 @@ pub struct Session {
     pub turn_usage_fallback: Option<Value>,
     pub last_session_cost_usd: Option<f64>,
     pub turn_cost_latest: Option<f64>,
+    /// What the agent last said its context holds (`usage_update.used`).
+    pub context_used: Option<u64>,
+    /// The last model request as far as the prompt cache goes, and what the apps show of it (promptcache.rs).
+    pub cache_note: Option<crate::usage::cache::CacheNote>,
+    pub cache_message: Option<String>,
+    pub cache: Option<crate::protocol::PromptCache>,
+    /// The context was compacted between turns and nothing was sent since.
+    pub compaction: Option<crate::protocol::ContextCompaction>,
     pub turn_start: u64,
     pub turn_first_output: u64,
     pub speed_clock: crate::usage::TurnSpeedClock,
@@ -135,6 +143,7 @@ impl Session {
             modes: Value::Null, chosen_mode: None, title: Value::Null, updated_at: Value::Null, unlisted: None,
             synth_user_text: String::new(), auto_approve: false, queue: Vec::new(), steer_after_pending: false, hold_queue: false, accum_usage: None,
             accum_models: Vec::new(), last_usage_model: None, turn_usage_fallback: None, last_session_cost_usd: None, turn_cost_latest: None,
+            context_used: None, cache_note: None, cache_message: None, cache: None, compaction: None,
             turn_start: 0, turn_first_output: 0, speed_clock: crate::usage::TurnSpeedClock::default(), subscribers: Vec::new(), commands: None, last_active: 0, ext_baseline: None,
             released_elsewhere: false, end_pending: false, turn_ended_at: None, inflight: 0, turn_seq: 0, shell_context: Vec::new(),
             shell_running: false, end_noticed_at: None,
@@ -271,6 +280,8 @@ pub struct State {
     pub pending: OMap<Pending>,
     pub next_key: u64,
     pub known_cwds: OMap<String>,
+    /// When each listed conversation last changed, as the agent says (`updatedAt`, ms).
+    pub listed_at: OMap<u64>,
     pub children: OMap<Child>,
     pub synth_tool_children: OMap<String>,
     pub synth_manage_tools: HashMap<String, SynthManageAction>,

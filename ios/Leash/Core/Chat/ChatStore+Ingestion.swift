@@ -366,7 +366,7 @@ extension ChatStore {
             if let id = u["toolCallId"]?.string, let t = toolIndex[id] { t.autoApproved = true }
             return true
         case "notice":
-            entries.append(.notice(NoticeItem(update: u)))
+            appendNotice(u)
             return true
         default:
             return false

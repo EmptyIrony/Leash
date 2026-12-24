@@ -1,0 +1,14 @@
+{
+  "agentId": "claude",
+  "sessionId": "s-claude-1",
+  "cache": {
+    "expiresAt": 1797303000000,
+    "ttlMs": 3600000,
+    "assumed": false,
+    "contextTokens": 200000,
+    "hitUsd": 0.04,
+    "missUsd": 1.6,
+    "notable": true,
+    "savedUsd": 12.5
+  }
+}

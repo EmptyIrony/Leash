@@ -156,6 +156,9 @@ extension AppModel {
         case "queue":
             guard let push = decodeOrReport(m, as: QueuePush.self, what: "queue push") else { return }
             if let s = stores[push.sessionId] { s.queued = push.items.map { QueuedMessage($0) } }
+        case "prompt_cache":
+            guard let push = decodeOrReport(m, as: PromptCachePush.self, what: "prompt_cache push") else { return }
+            stores[push.sessionId]?.promptCache = push.cache
         case "shell":
             guard let push = decodeOrReport(m, as: ShellPush.self, what: "shell push") else { return }
             stores[push.sessionId]?.shellRunning = push.running
