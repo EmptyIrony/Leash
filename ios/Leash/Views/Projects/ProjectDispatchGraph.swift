@@ -1,10 +1,7 @@
 import SwiftUI
 
-/// A project as a live branch graph: the coordinator is the trunk, a task forks off when it is handed out, stalls where
-/// it began waiting on the user, and merges back when it is done; now is at the right edge.
-///
-/// `.compact` is the bare drawing for a card (44 pt), hidden behind the card's own words for VoiceOver if the card says
-/// so. `.hero` is a whole card with its counts and a collapse button. `.placeholder` fills the frame it is given.
+/// A project as a calm flowing timeline: a quiet coordinator trunk along the bottom, up to six open task strands
+/// fanning gently upward (newest nearest the trunk), and quiet finished marks on the trunk; now is at the right edge.
 struct ProjectDispatchGraph: View {
     enum Style { case compact, hero, placeholder }
     var project: Project? = nil          // nil only for .placeholder
@@ -37,8 +34,8 @@ struct ProjectDispatchGraph: View {
 
 // MARK: - hero
 
-/// The graph at the top of a project's tasks. The pointer (a tap on the iPhone) picks a task; its caption takes the
-/// place of the counts on the Mac, and is a row that opens the task on the iPhone.
+/// The graph at the top of a project's tasks. Tapping picks the nearest strand and shows its 44 pt detail strip on
+/// iPhone; hovering previews it in the header on Mac and clicking opens the task.
 struct ProjectGraphHero: View {
     let project: Project
     let tight: Bool
@@ -55,7 +52,7 @@ struct ProjectGraphHero: View {
 
     var body: some View {
         let plan = DispatchGraphLayout.Plan(tasks: project.tasks, now: Date(), metrics: .hero)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             header(hidden: plan.hidden)
             if !collapsed {
                 graph(plan)
@@ -72,7 +69,7 @@ struct ProjectGraphHero: View {
     }
 
     private func header(hidden: Int) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             ZStack(alignment: .leading) {
                 #if os(macOS)
                 if let task = pickedTask, !collapsed {
@@ -85,7 +82,7 @@ struct ProjectGraphHero: View {
                 #endif
             }
             .animation(Motion.quick, value: picked)
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
             if hidden > 0, !collapsed {
                 Text("+\(hidden) more")
                     .font(.caption)
@@ -94,7 +91,7 @@ struct ProjectGraphHero: View {
             }
             collapseButton
         }
-        .frame(minHeight: 28)
+        .frame(minHeight: 24)
     }
 
     private var counts: some View { ProjectCountChips(counts: project.counts, paused: project.wakes.held) }
@@ -110,8 +107,8 @@ struct ProjectGraphHero: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.textSecondary)
                 .rotationEffect(.degrees(collapsed ? 180 : 0))
-                .frame(width: 28, height: 28)
-                .padding(8).contentShape(Rectangle()).padding(-8)
+                .frame(width: 24, height: 24)
+                .padding(10).contentShape(Rectangle()).padding(-10)
         }
         .buttonStyle(.pressable)
         .accessibilityLabel("Dispatch graph")
@@ -137,7 +134,7 @@ struct ProjectGraphHero: View {
             .accessibilityValue(Text(verbatim: project.counts.spoken))
             .accessibilityChildren {
                 VStack(spacing: 0) {
-                    ForEach(plan.slots, id: \.task.id) { slot in lane(slot.task) }
+                    ForEach(plan.open.reversed()) { task in lane(task) }
                 }
             }
     }
@@ -165,14 +162,39 @@ struct ProjectGraphHero: View {
     #if os(iOS)
     private func pickedRow(_ task: ProjectTask) -> some View {
         Button { open(task.id) } label: {
-            HStack(spacing: 8) {
-                ProjectGraphCaption(task: task)
+            HStack(spacing: 10) {
+                AgentIcon(agent: task.agent, size: 15)
+                    .frame(width: 28, height: 28)
+                    .background(Theme.bgRaised, in: .circle)
+                    .overlay(Circle().strokeBorder(Theme.agentTint(for: task.agent).opacity(0.65), lineWidth: 1))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: task.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 4) {
+                        Image(systemName: task.statusStyle.symbol)
+                            .font(.caption2)
+                            .foregroundStyle(task.statusStyle.color)
+                        TimelineView(.periodic(from: .now, by: 30)) { tl in
+                            Text(verbatim: ProjectGraphCaption.detail(task, now: tl.date))
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.textSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.textTertiary)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
             .frame(minHeight: 44)
             .background(Theme.bgSunken, in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous)
+                .strokeBorder(task.statusStyle.color.opacity(0.28), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.pressable(scale: 0.98))
@@ -180,7 +202,7 @@ struct ProjectGraphHero: View {
     #endif
 }
 
-/// The picked task in a line: who has it, what it is, where it stands and for how long.
+/// The picked task in a line (Mac header preview) and its shared timing / VoiceOver formatting.
 struct ProjectGraphCaption: View {
     let task: ProjectTask
 
@@ -208,7 +230,12 @@ struct ProjectGraphCaption: View {
         }
     }
 
-    /// How long it works or waits; when it was through.
+    @MainActor static func detail(_ t: ProjectTask, now: Date) -> String {
+        let agent = ProjectsModel.shared.agentLabel(t.agent)
+        let started = t.createdDate.formatted(date: .omitted, time: .shortened)
+        return "\(agent) · \(t.statusStyle.label) \(elapsed(t, now: now)) · \(started)"
+    }
+
     private static func elapsed(_ t: ProjectTask, now: Date, wide: Bool = false) -> String {
         switch t.status {
         case .working: span(from: t.turnBegan ?? t.statusDate, to: now, wide: wide)

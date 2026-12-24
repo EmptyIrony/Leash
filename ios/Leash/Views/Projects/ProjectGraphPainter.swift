@@ -1,242 +1,297 @@
 import SwiftUI
 
-/// What just happened in a graph, played once: a new task's branch grows out of the trunk, a done one's bends back, a new
-/// report rings the trunk's head, and the last task done sends one glint along the trunk.
+/// Short-lived graph transitions: a new strand growing out of the trunk, a finished strand settling into its trunk
+/// mark, and existing strands gliding up smoothly when a new task takes lane 0.
 struct ProjectGraphEvents: Equatable {
+    struct Shift: Equatable { let fromY: CGFloat; let at: Date }
+
     var grown: [String: Date] = [:]
-    var merged: [String: Date] = [:]
-    var reported: Date?
-    var finished: Date?
+    var shifted: [String: Shift] = [:]
+    var finished: [String: Date] = [:]
 
     static let drawTime: Double = 0.7
-    var isEmpty: Bool { grown.isEmpty && merged.isEmpty && reported == nil && finished == nil }
+    static let shiftTime: Double = 0.34
+    var isEmpty: Bool { grown.isEmpty && shifted.isEmpty && finished.isEmpty }
+
+    mutating func prune(at now: Date) {
+        grown = grown.filter { now.timeIntervalSince($0.value) < Self.drawTime }
+        shifted = shifted.filter { now.timeIntervalSince($0.value.at) < Self.shiftTime }
+        finished = finished.filter { now.timeIntervalSince($0.value) < Self.drawTime }
+    }
 }
 
-/// Paints a DispatchGraphLayout: rails first, then the work on them, the trunk, the heads and what moves.
+/// Paints a `DispatchGraphLayout` with constant-width flowing Bézier strands, seamless trunk-to-work brightening,
+/// gentle breath-like pauses, quiet trunk done marks, and collision-free clock labels.
 struct ProjectGraphPainter {
     let project: Project
     let tasks: [String: ProjectTask]
     let layout: DispatchGraphLayout
+    let stops: [String: [Gradient.Stop]]
     let now: Date
     let events: ProjectGraphEvents
-    /// Pulses, halos and events; off, the same graph stands still.
-    let live: Bool
-    let reduceMotion: Bool
-    /// Only this task's branch (what the pointer or the finger picked).
-    let only: String?
+    let live, reduceMotion, dark, highContrast, differentiateWithoutColor: Bool
+    let focused: String?
 
     private var m: DispatchGraphLayout.Metrics { layout.metrics }
-    private var phase: Double { Shimmer.phase(at: now) }
-    private var r: CGFloat { m.headRadius }
     private var isHero: Bool { m.hasTicks }
+    private var cardSurface: Color {
+        #if os(macOS)
+        Theme.bgRaised
+        #else
+        Color(paletteHex: dark ? 0x11131B : 0xFFFFFF)
+        #endif
+    }
 
     func paint(_ ctx: GraphicsContext) {
-        let branches = layout.branches.filter { only == nil || $0.id == only }
-        if only == nil { paintTicks(ctx) }
-        for b in branches { rail(ctx, b) }
-        for b in branches { work(ctx, b) }
+        if isHero { paintGrid(ctx) }
         paintTrunk(ctx)
-        for b in branches { forkAndMerge(ctx, b) }
-        paintTrunkHead(ctx)
-        for b in branches { head(ctx, b) }
+        paintDoneMarks(ctx)
+        for b in layout.branches.reversed() { paintBranch(ctx, b) }
+        if isHero { paintTicks(ctx) }
     }
 
-    // MARK: branches
+    // MARK: - Grid, trunk & finished marks
 
-    private func rail(_ ctx: GraphicsContext, _ b: DispatchGraphLayout.Branch) {
-        guard !b.folded, let t = tasks[b.id] else { return }
-        let ink = GraphicsContext.Shading.color(Theme.textTertiary.opacity(0.5))
-        let style = StrokeStyle(lineWidth: m.railWidth, dash: t.handoff == nil ? [] : [3, 2])
-        var rise = Path()
-        if b.entersAtEdge {
-            rise.move(to: CGPoint(x: b.railStart, y: b.y))
-        } else {
-            let mid = b.fork + b.elbow / 2
-            rise.move(to: CGPoint(x: b.fork, y: layout.trunkY))
-            rise.addCurve(to: CGPoint(x: b.railStart, y: b.y), control1: CGPoint(x: mid, y: layout.trunkY), control2: CGPoint(x: mid, y: b.y))
-        }
-        rise.addLine(to: CGPoint(x: max(b.railStart, b.merges ? b.railEnd : b.railEnd - r), y: b.y))
-        let grown = progress(events.grown[b.id])
-        ctx.stroke(grown < 1 ? rise.trimmedPath(from: 0, to: grown) : rise, with: ink, style: style)
-
-        guard b.merges else { return }
-        let mid = b.railEnd + b.elbow / 2
-        var bend = Path()
-        bend.move(to: CGPoint(x: b.railEnd, y: b.y))
-        bend.addCurve(to: CGPoint(x: b.head, y: layout.trunkY), control1: CGPoint(x: mid, y: b.y), control2: CGPoint(x: mid, y: layout.trunkY))
-        let merged = progress(events.merged[b.id])
-        ctx.stroke(merged < 1 ? bend.trimmedPath(from: 0, to: merged) : bend, with: ink, style: style)
-    }
-
-    private func work(_ ctx: GraphicsContext, _ b: DispatchGraphLayout.Branch) {
-        var ctx = ctx
-        ctx.opacity = progress(events.grown[b.id])
-        let half = m.spanWidth / 2
-        // one path, so stretches that touch do not darken each other
-        var past = Path()
-        for bar in b.bars where !bar.live {
-            past.addRoundedRect(in: CGRect(x: bar.x0, y: b.y - half, width: bar.x1 - bar.x0, height: m.spanWidth), cornerSize: CGSize(width: half, height: half))
-        }
-        ctx.fill(past, with: .color(Theme.textSecondary.opacity(0.55)))
-        for bar in b.bars where bar.live {
-            let rect = CGRect(x: bar.x0, y: b.y - half, width: bar.x1 - bar.x0, height: m.spanWidth)
-            ctx.fill(Path(roundedRect: rect, cornerRadius: half),
-                     with: .linearGradient(Gradient(colors: [Theme.textSecondary.opacity(0.55), Theme.running]),
-                                           startPoint: CGPoint(x: bar.x0, y: b.y), endPoint: CGPoint(x: bar.x1, y: b.y)))
-        }
-        if live, tasks[b.id]?.status == .working, tasks[b.id]?.running == true {
-            pulse(ctx, y: b.y, from: b.railStart, to: b.head - r / 2, shift: 0.37 * Double(b.lane), size: m.spanWidth)
+    private func paintGrid(_ ctx: GraphicsContext) {
+        let color = Theme.hairline.opacity(highContrast ? 1.0 : 0.78)
+        let nowColor = Theme.textTertiary.opacity(highContrast ? 0.36 : 0.24)
+        for tick in layout.ticks where tick.kind != .earlier && tick.x > layout.axis.x0 + 2 {
+            var line = Path()
+            line.move(to: CGPoint(x: tick.x, y: 4))
+            line.addLine(to: CGPoint(x: tick.x, y: layout.trunkY))
+            let isNow = tick.kind == .now
+            ctx.stroke(line, with: .color(isNow ? nowColor : color), style: StrokeStyle(lineWidth: 0.75, dash: isNow ? [] : [2, 3.5]))
         }
     }
-
-    /// A light that runs towards the head over the last third of the graph.
-    private func pulse(_ ctx: GraphicsContext, y: CGFloat, from: CGFloat, to: CGFloat, shift: Double, size: CGFloat) {
-        let start = max(from, to - 0.35 * (layout.axis.x1 - layout.axis.x0))
-        guard to - start > size else { return }
-        let p = (phase + shift).truncatingRemainder(dividingBy: 1)
-        var ctx = ctx
-        ctx.opacity *= sin(.pi * p)
-        let at = CGPoint(x: start + (to - start) * CGFloat(p), y: y)
-        ctx.fill(disc(at, size / 2), with: .color(Theme.running))
-        ctx.fill(disc(at, size / 4), with: .color(.white.opacity(0.9)))
-    }
-
-    private func forkAndMerge(_ ctx: GraphicsContext, _ b: DispatchGraphLayout.Branch) {
-        guard let t = tasks[b.id] else { return }
-        if isHero, !b.entersAtEdge, !b.folded {
-            ctx.fill(disc(CGPoint(x: b.fork, y: layout.trunkY), 2.5), with: .color(Theme.agentTint(for: t.agent)))
-        }
-        if b.merges {
-            // it lands once the bend is there
-            let landed = min(1, max(0, (progress(events.merged[b.id]) - 0.6) / 0.4))
-            ctx.fill(disc(CGPoint(x: b.head, y: layout.trunkY), (isHero ? 2.5 : 1.5) * CGFloat(landed)), with: .color(Theme.success))
-        }
-    }
-
-    // MARK: heads
-
-    private func head(_ ctx: GraphicsContext, _ b: DispatchGraphLayout.Branch) {
-        guard !b.merges, let t = tasks[b.id] else { return }
-        let at = CGPoint(x: b.head, y: b.y)
-        let color = t.statusStyle.color
-        let waits = t.status == .waitingOnYou
-        var ctx = ctx
-        ctx.opacity = max(0, progress(events.grown[b.id]) * 2 - 1)
-
-        if waits {
-            if b.end - at.x > r + 2 {
-                var gap = Path()
-                gap.move(to: CGPoint(x: at.x + r + 2, y: b.y))
-                gap.addLine(to: CGPoint(x: b.end, y: b.y))
-                ctx.stroke(gap, with: .color(color), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
-            }
-            halo(ctx, at, color, radius: r)
-        } else if t.status == .working, t.running {
-            glow(ctx, at, Theme.running, radius: r)
-        }
-
-        let stopped = t.wait?.reason == .stopped
-        if isHero {
-            ctx.fill(disc(at, r), with: .color(Theme.bgRaised))
-            if waits, !stopped { ctx.fill(disc(at, r), with: .color(color.opacity(0.22))) }
-            let ring = StrokeStyle(lineWidth: 2, dash: t.handoff == nil ? [] : [3, 2])
-            ctx.stroke(disc(at, r - 1), with: .color(color), style: ring)
-            if let icon = ctx.resolveSymbol(id: t.agent) { ctx.draw(icon, at: at) }
-        } else if (waits && !stopped) || (t.status == .working && t.running) {
-            ctx.fill(disc(at, r), with: .color(color))
-        } else {
-            ctx.fill(disc(at, r), with: .color(Theme.bgRaised))
-            ctx.stroke(disc(at, r - 0.75), with: .color(color), lineWidth: 1.5)
-        }
-    }
-
-    private func glow(_ ctx: GraphicsContext, _ at: CGPoint, _ color: Color, radius: CGFloat) {
-        guard !reduceMotion else { return }
-        let reach = radius * 2.4
-        ctx.fill(disc(at, reach), with: .radialGradient(Gradient(colors: [color.opacity(0.35), color.opacity(0)]), center: at, startRadius: 0, endRadius: reach))
-    }
-
-    /// The one thing that asks for attention: a ring that grows and fades. Reduce Motion gets a second, fixed ring.
-    private func halo(_ ctx: GraphicsContext, _ at: CGPoint, _ color: Color, radius: CGFloat) {
-        if reduceMotion {
-            ctx.stroke(disc(at, radius + 3), with: .color(color), lineWidth: 1)
-        } else if live {
-            ctx.stroke(disc(at, radius * (1 + 1.6 * CGFloat(phase))), with: .color(color.opacity(0.6 * (1 - phase))), lineWidth: 1.5)
-        }
-    }
-
-    // MARK: the trunk
 
     private func paintTrunk(_ ctx: GraphicsContext) {
         let y = layout.trunkY, axis = layout.axis
-        var line = Path()
-        line.move(to: CGPoint(x: axis.x0, y: y))
-        line.addLine(to: CGPoint(x: axis.x1, y: y))
-        ctx.stroke(line, with: .color(project.tint.color), style: StrokeStyle(lineWidth: m.trunkWidth, lineCap: .round))
-        guard live else { return }
-        if project.coordinator.running { pulse(ctx, y: y, from: axis.x0, to: axis.x1, shift: 0, size: m.trunkWidth + 1) }
-        if let done = events.finished {
-            let band = Shimmer.band(span: axis.x1 - axis.x0, phase: min(1, max(0, now.timeIntervalSince(done) / Shimmer.period)))
-            let from = axis.x0 + band.lead
-            ctx.stroke(line, with: .linearGradient(Gradient(colors: [.white.opacity(0), .white.opacity(0.95), .white.opacity(0)]),
-                                                   startPoint: CGPoint(x: from, y: y), endPoint: CGPoint(x: from + band.width, y: y)),
-                       style: StrokeStyle(lineWidth: m.trunkWidth, lineCap: .round))
+        let op = (dark ? 0.34 : 0.42) + (highContrast ? 0.14 : 0)
+        if let sx = axis.splitX {
+            var a = Path(); a.move(to: CGPoint(x: axis.x0, y: y)); a.addLine(to: CGPoint(x: max(axis.x0, sx - 4), y: y))
+            ctx.stroke(a, with: .color(Theme.textTertiary.opacity(op * 0.72)), style: StrokeStyle(lineWidth: m.trunkWidth, lineCap: .round, dash: [2, 3]))
+            var b = Path(); b.move(to: CGPoint(x: min(axis.x1, sx + 2), y: y)); b.addLine(to: CGPoint(x: axis.x1, y: y))
+            ctx.stroke(b, with: .color(Theme.textTertiary.opacity(op)), style: StrokeStyle(lineWidth: m.trunkWidth, lineCap: .round))
+        } else {
+            var line = Path(); line.move(to: CGPoint(x: axis.x0, y: y)); line.addLine(to: CGPoint(x: axis.x1, y: y))
+            ctx.stroke(line, with: .color(Theme.textTertiary.opacity(op)), style: StrokeStyle(lineWidth: m.trunkWidth, lineCap: .round))
+        }
+        let capCol = project.coordinator.pending > 0 ? Theme.attention : Theme.textTertiary.opacity(op + 0.12)
+        ctx.fill(disc(CGPoint(x: axis.x1, y: y), isHero ? 2.4 : 1.75), with: .color(capCol))
+    }
+
+    private func paintDoneMarks(_ ctx: GraphicsContext) {
+        let y = layout.trunkY, strokeCol = Theme.textTertiary.opacity(highContrast ? 0.85 : 0.65)
+        for mark in layout.doneMarks {
+            var mctx = ctx
+            mctx.opacity = mark.taskIds.compactMap { events.finished[$0] }.map { easeProgress($0, duration: ProjectGraphEvents.drawTime) }.min() ?? 1
+            if !isHero || mark.count == 1 {
+                let r: CGFloat = isHero ? 4.2 : (mark.count > 1 ? 2.4 : 1.8)
+                mctx.fill(disc(CGPoint(x: mark.x, y: y), r), with: .color(cardSurface))
+                mctx.stroke(disc(CGPoint(x: mark.x, y: y), r), with: .color(strokeCol), lineWidth: isHero ? 1.2 : 1.1)
+            } else {
+                let pill = Path(roundedRect: CGRect(x: mark.x - 11, y: y - 6.75, width: 22, height: 13.5), cornerRadius: 6.75)
+                mctx.fill(pill, with: .color(cardSurface))
+                mctx.stroke(pill, with: .color(strokeCol), lineWidth: 1.1)
+                let label = mctx.resolve(Text(verbatim: "✓\(mark.count)").font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(Theme.textTertiary))
+                mctx.draw(label, at: CGPoint(x: mark.x, y: y), anchor: .center)
+            }
         }
     }
 
-    private func paintTrunkHead(_ ctx: GraphicsContext) {
-        let at = CGPoint(x: layout.axis.x1, y: layout.trunkY)
-        let radius = r / 1.5
-        let c = project.coordinator
-        if c.pending > 0 {
-            halo(ctx, at, Theme.attention, radius: radius)
-        } else if c.running {
-            glow(ctx, at, project.tint.color, radius: radius)
+    // MARK: - Strands & heads
+
+    private func paintBranch(_ ctx: GraphicsContext, _ b: DispatchGraphLayout.Branch) {
+        guard let t = tasks[b.id] else { return }
+        let selected = focused == b.id, dimmed = focused != nil && !selected
+        let y = animatedY(for: b), grown = easeProgress(events.grown[b.id], duration: ProjectGraphEvents.drawTime)
+        let endX = max(b.land, b.head - m.headRadius + 0.5)
+
+        var path = Path()
+        if b.entersAtEdge {
+            path.move(to: CGPoint(x: layout.axis.x0, y: y)); path.addLine(to: CGPoint(x: endX, y: y))
+        } else {
+            let run = max(0, b.land - b.fork)
+            path.move(to: CGPoint(x: b.fork, y: layout.trunkY))
+            path.addCurve(to: CGPoint(x: b.land, y: y),
+                          control1: CGPoint(x: b.fork + run * DispatchGraphLayout.Branch.c1Frac, y: layout.trunkY),
+                          control2: CGPoint(x: b.land - run * DispatchGraphLayout.Branch.c2Frac, y: y))
+            if endX > b.land + 0.5 { path.addLine(to: CGPoint(x: endX, y: y)) }
         }
-        if live, let new = events.reported {
-            let p = min(1, max(0, now.timeIntervalSince(new) / Shimmer.period))
-            ctx.stroke(disc(at, radius * (1 + 2.4 * CGFloat(p))), with: .color(project.tint.color.opacity(0.7 * (1 - p))), lineWidth: 1.5)
-        }
-        ctx.fill(disc(at, radius), with: .color(c.pending > 0 ? Theme.attention : project.tint.color))
+
+        let gradStart = b.entersAtEdge ? layout.axis.x0 : b.fork
+        let gradStops = stops[b.id] ?? Self.makeStops(task: t, branch: b, axis: layout.axis, dark: dark,
+                                                      highContrast: highContrast, dimmed: dimmed, selected: selected)
+        ctx.stroke(grown < 1 ? path.trimmedPath(from: 0, to: grown) : path,
+                   with: .linearGradient(Gradient(stops: gradStops), startPoint: CGPoint(x: gradStart, y: 0), endPoint: CGPoint(x: max(gradStart + 1, endX), y: 0)),
+                   style: StrokeStyle(lineWidth: m.strandWidth, lineCap: .round, lineJoin: .round))
+
+        let headAlpha = max(0, min(1, grown * 2.5 - 1.5)) * (dimmed ? (highContrast ? 0.60 : 0.50) : 1.0)
+        guard headAlpha > 0.01 else { return }
+        var hctx = ctx; hctx.opacity = headAlpha
+        paintStatusTail(hctx, b, task: t, y: y)
+        paintHead(hctx, b, task: t, y: y, selected: selected)
     }
 
-    /// Marks under the trunk; a label that would touch another is left out with its mark.
+    private func paintStatusTail(_ ctx: GraphicsContext, _ b: DispatchGraphLayout.Branch, task t: ProjectTask, y: CGFloat) {
+        if t.status == .waitingOnYou {
+            let start = b.head + m.headRadius + (isHero ? 2.5 : 1.5), end = isHero ? (layout.axis.x1 - 7.5) : layout.axis.x1
+            if end - start >= 2.5 {
+                var dash = Path(); dash.move(to: CGPoint(x: start, y: y)); dash.addLine(to: CGPoint(x: end, y: y))
+                let pat: [CGFloat] = !isHero ? [2, 2] : ((end - start < 11) ? [2.0, 2.5] : [3.0, 3.5])
+                ctx.stroke(dash, with: .color(t.statusStyle.color.opacity(0.95)), style: StrokeStyle(lineWidth: isHero ? 1.5 : 1.1, lineCap: .round, dash: pat))
+            }
+            if isHero, let sym = ctx.resolveSymbol(id: "wait:" + (t.wait?.reason.rawValue ?? "default")) {
+                ctx.draw(sym, at: CGPoint(x: layout.axis.x1, y: y))
+            }
+        } else if isHero, t.status == .readyForReview, layout.axis.x1 - (b.head + m.headRadius) >= 13,
+                  let chk = ctx.resolveSymbol(id: "review:check") {
+            ctx.draw(chk, at: CGPoint(x: b.head + m.headRadius + 6.5, y: y))
+        }
+    }
+
+    private func paintHead(_ ctx: GraphicsContext, _ b: DispatchGraphLayout.Branch, task t: ProjectTask, y: CGFloat, selected: Bool) {
+        let at = CGPoint(x: b.head, y: y), r = m.headRadius, col = t.statusStyle.color
+        let waits = t.status == .waitingOnYou, working = t.status == .working && t.running
+        let breath = (live && working && !reduceMotion)
+            ? 0.86 + 0.14 * (0.5 + 0.5 * sin(now.timeIntervalSinceReferenceDate * 2.4 + Double(b.lane) * 0.9)) : 1.0
+        let strength = (selected ? 1.0 : Self.workStrength(t.status, highContrast: highContrast)) * breath
+
+        if isHero {
+            ctx.fill(disc(at, r), with: .color(cardSurface))
+            if waits { ctx.fill(disc(at, r), with: .color(col.opacity(dark ? 0.20 : 0.14))) }
+            let rw: CGFloat = (waits || selected || differentiateWithoutColor) ? 1.85 : 1.4
+            ctx.stroke(disc(at, r - rw / 2), with: .color(col.opacity(strength)), style: StrokeStyle(lineWidth: rw, dash: t.handoff == nil ? [] : [2.5, 2]))
+            if let icon = ctx.resolveSymbol(id: "agent:" + t.agent) { ctx.draw(icon, at: at) }
+        } else if waits || working {
+            ctx.fill(disc(at, r), with: .color(col.opacity(strength)))
+        } else {
+            ctx.fill(disc(at, r), with: .color(cardSurface))
+            ctx.stroke(disc(at, r - 0.65), with: .color(col.opacity(strength)), lineWidth: 1.3)
+        }
+    }
+
     private func paintTicks(_ ctx: GraphicsContext) {
-        let top = layout.trunkY + 7
+        let top = layout.trunkY + 3
         var used: [ClosedRange<CGFloat>] = []
-        let inOrder: [Double] = [0, 86_400, 3600, 600, 21_600, 60]
-        for tick in layout.ticks.sorted(by: { (inOrder.firstIndex(of: $0.age) ?? 9) < (inOrder.firstIndex(of: $1.age) ?? 9) }) {
-            let label = ctx.resolve(Text(verbatim: Self.tickLabels[tick.age] ?? "").font(Theme.monoSmall).foregroundStyle(Theme.textTertiary))
-            let width = label.measure(in: CGSize(width: 200, height: 40)).width
-            let span = (tick.x - width / 2 - 4)...(tick.x + width / 2 + 4)
+        for tick in layout.ticks.sorted(by: { $0.priority < $1.priority }) {
+            let isNow = tick.kind == .now
+            let label = ctx.resolve(Text(verbatim: Self.tickLabel(tick.kind))
+                .font(.system(size: 11, weight: isNow ? .medium : .regular).monospacedDigit())
+                .foregroundStyle(isNow ? Theme.textSecondary : Theme.textTertiary))
+            let w = label.measure(in: CGSize(width: 140, height: 24)).width
+            let anchor: UnitPoint = isNow ? .topTrailing : (tick.x <= layout.axis.x0 + 4 ? .topLeading : .top)
+            let minX = anchor == .topLeading ? tick.x : (anchor == .topTrailing ? tick.x - w : tick.x - w / 2)
+            let span = (minX - 3)...(minX + w + 3)
             guard !used.contains(where: { $0.overlaps(span) }) else { continue }
             used.append(span)
-            var mark = Path()
-            mark.move(to: CGPoint(x: tick.x, y: top))
-            mark.addLine(to: CGPoint(x: tick.x, y: top + 3))
-            ctx.stroke(mark, with: .color(Theme.textTertiary), lineWidth: 1)
-            ctx.draw(label, at: CGPoint(x: tick.x, y: top + 5), anchor: .top)
+            if tick.kind != .earlier {
+                var mark = Path(); mark.move(to: CGPoint(x: tick.x, y: top)); mark.addLine(to: CGPoint(x: tick.x, y: top + 3))
+                ctx.stroke(mark, with: .color(Theme.textTertiary.opacity(0.45)), lineWidth: 0.9)
+            }
+            ctx.draw(label, at: CGPoint(x: tick.x, y: top + 5), anchor: anchor)
         }
     }
 
-    private static let tickLabels: [Double: String] = {
-        var labels: [Double: String] = [0: String(localized: "now")]
-        for age: Double in [60, 600, 3600, 21_600, 86_400] {
-            labels[age] = Duration.seconds(age).formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 1))
+    static func tickLabel(_ kind: DispatchGraphLayout.Tick.Kind) -> String {
+        switch kind {
+        case .now: String(localized: "now")
+        case .earlier: String(localized: "Earlier")
+        case .clock(let date): date.formatted(date: .omitted, time: .shortened)
         }
-        return labels
-    }()
+    }
 
-    // MARK: helpers
+    // MARK: - Smooth longitudinal colour stops (cached in ProjectGraphCache)
 
+    static func workStrength(_ s: ProjectTaskStatus, highContrast: Bool) -> Double {
+        let boost = highContrast ? 0.12 : 0
+        switch s {
+        case .waitingOnYou: return 1.0
+        case .working: return min(1, 0.82 + boost)
+        case .readyForReview: return min(1, 0.64 + boost)
+        case .done: return min(1, 0.40 + boost)
+        }
+    }
+
+    /// 6 pt fork fade-in -> seamless trunk-grey-to-status climb reaching full strength at `trueStartX` -> gentle breath-like pauses.
+    static func makeStops(task: ProjectTask, branch b: DispatchGraphLayout.Branch, axis: DispatchGraphLayout.Axis,
+                          dark: Bool, highContrast: Bool, dimmed: Bool, selected: Bool) -> [Gradient.Stop] {
+        let xStart = b.entersAtEdge ? axis.x0 : b.fork, xEnd = max(xStart + 1, max(b.land, b.head - 4))
+        let dimMult = dimmed ? (highContrast ? 0.60 : 0.50) : 1.0
+        let trunkOp = ((dark ? 0.34 : 0.42) + (highContrast ? 0.12 : 0)) * dimMult
+        let fullOp = (selected ? 1.0 : workStrength(task.status, highContrast: highContrast)) * dimMult
+        let pauseFloor = fullOp * (highContrast ? 0.54 : 0.48), fadePx: CGFloat = 22
+        let statusRGB = paletteRGB(statusPalette(task), dark: dark), trunkRGB = paletteRGB(LeashPalette.textTertiary, dark: dark)
+        let gaps: [(x0: CGFloat, x1: CGFloat, w: CGFloat)] = b.spans.count < 2 ? [] : (0..<(b.spans.count - 1)).compactMap { i in
+            let w = b.spans[i + 1].x0 - b.spans[i].x1
+            return w > 0 ? (b.spans[i].x1, b.spans[i + 1].x0, w) : nil
+        }
+
+        func breathOp(_ x: CGFloat) -> Double {
+            for g in gaps {
+                let margin = min(fadePx, g.w * 0.5 + 8)
+                guard x >= g.x0 - margin, x <= g.x1 + margin else { continue }
+                let minOp = fullOp - (fullOp - pauseFloor) * min(1.0, Double(g.w / (fadePx * 2)))
+                let dist = abs(x - (g.x0 + g.x1) * 0.5) / max(1, g.w * 0.5 + margin)
+                return fullOp - (fullOp - minOp) * (1 - smoothstep(Double(dist)))
+            }
+            return fullOp
+        }
+
+        return (0...48).map { i in
+            let frac = CGFloat(i) / 48, x = xStart + (xEnd - xStart) * frac
+            let color: Color
+            if b.entersAtEdge {
+                let edge = x - xStart < 34 ? smoothstep(Double((x - xStart) / 34)) : 1.0
+                let firstX = b.spans.first?.x0 ?? xEnd
+                let op = x < firstX ? pauseFloor + (fullOp - pauseFloor) * smoothstep(Double((x - (firstX - fadePx)) / fadePx)) : breathOp(x)
+                color = statusRGB.color(opacity: op * edge)
+            } else {
+                let forkFade = x - xStart < 6 ? smoothstep(Double((x - xStart) / 6)) : 1.0
+                let climbEnd = max(xStart + 8, b.trueStartX)
+                if x <= climbEnd {
+                    let u = smoothstep(Double((x - xStart) / (climbEnd - xStart)))
+                    color = trunkRGB.blended(to: statusRGB, t: u).color(opacity: (trunkOp + (fullOp - trunkOp) * u) * forkFade)
+                } else {
+                    color = statusRGB.color(opacity: breathOp(x) * forkFade)
+                }
+            }
+            return Gradient.Stop(color: color, location: Double(frac))
+        }
+    }
+
+    private struct RGB {
+        let r, g, b: Double
+        func blended(to o: RGB, t: Double) -> RGB { RGB(r: r + (o.r - r) * t, g: g + (o.g - g) * t, b: b + (o.b - b) * t) }
+        func color(opacity: Double) -> Color { Color(.sRGB, red: r, green: g, blue: b, opacity: opacity) }
+    }
+
+    private static func paletteRGB(_ p: PaletteColor, dark: Bool) -> RGB {
+        let h = dark ? p.dark : p.light
+        return RGB(r: Double((h >> 16) & 0xFF) / 255, g: Double((h >> 8) & 0xFF) / 255, b: Double(h & 0xFF) / 255)
+    }
+
+    private static func statusPalette(_ t: ProjectTask) -> PaletteColor {
+        if t.status == .waitingOnYou, let r = t.wait?.reason, r == .failed || r == .agentDown { return LeashPalette.danger }
+        switch t.status {
+        case .working: return LeashPalette.running
+        case .waitingOnYou: return LeashPalette.attention
+        case .readyForReview: return LeashPalette.success
+        case .done: return LeashPalette.textTertiary
+        }
+    }
+
+    private static func smoothstep(_ t: Double) -> Double { let c = min(1, max(0, t)); return c * c * (3 - 2 * c) }
+    private func animatedY(for b: DispatchGraphLayout.Branch) -> CGFloat {
+        guard live, !reduceMotion, let sh = events.shifted[b.id] else { return b.y }
+        return sh.fromY + (b.y - sh.fromY) * CGFloat(easeProgress(sh.at, duration: ProjectGraphEvents.shiftTime))
+    }
+    private func easeProgress(_ began: Date?, duration: Double) -> Double {
+        guard live, !reduceMotion, let began else { return 1 }
+        let left = 1 - min(1, max(0, now.timeIntervalSince(began) / duration))
+        return 1 - left * left * left
+    }
     private func disc(_ at: CGPoint, _ radius: CGFloat) -> Path {
         Path(ellipseIn: CGRect(x: at.x - radius, y: at.y - radius, width: radius * 2, height: radius * 2))
-    }
-
-    /// How far something that began then has drawn itself in, eased like Motion.draw.
-    private func progress(_ began: Date?) -> Double {
-        guard live, let began else { return 1 }
-        let left = 1 - min(1, max(0, now.timeIntervalSince(began) / ProjectGraphEvents.drawTime))
-        return 1 - left * left * left
     }
 }

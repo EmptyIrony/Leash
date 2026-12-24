@@ -1,40 +1,61 @@
 import SwiftUI
 
-/// The last layout, kept while its second, size and tasks are the same: between them only pulses and halos move.
+/// Caches the pure layout and precomputed longitudinal gradient stops while minute/second bucket, size, tasks,
+/// appearance, and selection stay unchanged, keeping scrolling in a List essentially free.
 final class ProjectGraphCache {
     private struct Key: Equatable {
-        let second: Double
+        let bucket: Double
         let size: CGSize
         let metrics: DispatchGraphLayout.Metrics
         let tasks: [ProjectTask]
+        let dark: Bool
+        let highContrast: Bool
+        let focused: String?
     }
 
     private var key: Key?
     private(set) var layout: DispatchGraphLayout?
     private(set) var tasks: [String: ProjectTask] = [:]
+    private(set) var stops: [String: [Gradient.Stop]] = [:]
 
-    func layout(of all: [ProjectTask], now: Date, size: CGSize, metrics: DispatchGraphLayout.Metrics) -> DispatchGraphLayout {
-        let second = now.timeIntervalSince1970.rounded(.down)
-        let new = Key(second: second, size: size, metrics: metrics, tasks: all)
+    func resolved(of all: [ProjectTask], now: Date, size: CGSize, metrics: DispatchGraphLayout.Metrics,
+                  dark: Bool, highContrast: Bool, focused: String?) -> DispatchGraphLayout {
+        // Bucket to 15-second steps so scrolling / running breath never recomputes layout or gradient stops per frame.
+        let bucket = (now.timeIntervalSince1970 / 15).rounded(.down) * 15
+        let new = Key(bucket: bucket, size: size, metrics: metrics, tasks: all, dark: dark, highContrast: highContrast, focused: focused)
         if let layout, key == new { return layout }
-        let made = DispatchGraphLayout.make(tasks: all, now: Date(timeIntervalSince1970: second), size: size, metrics: metrics)
+        let made = DispatchGraphLayout.make(tasks: all, now: Date(timeIntervalSince1970: bucket), size: size, metrics: metrics)
+        let map = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
+        var builtStops: [String: [Gradient.Stop]] = [:]
+        builtStops.reserveCapacity(made.branches.count)
+        for b in made.branches {
+            guard let t = map[b.id] else { continue }
+            let selected = focused == b.id
+            let dimmed = focused != nil && !selected
+            builtStops[b.id] = ProjectGraphPainter.makeStops(
+                task: t, branch: b, axis: made.axis, dark: dark, highContrast: highContrast, dimmed: dimmed, selected: selected
+            )
+        }
         key = new
         layout = made
-        tasks = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
+        tasks = map
+        stops = builtStops
         return made
     }
 }
 
-/// The graph's drawing and its clock. Frames run only while it is on screen, in front, and something works or waits;
-/// otherwise it stands still and is drawn again every half minute.
+/// The graph's drawing and its clock. Continuous animation runs ONLY when on screen, active, Reduce Motion is off,
+/// and either a short transition is playing or a task is actively running; idle or scrolled-away graphs never redraw.
 struct ProjectGraphStage: View {
     let project: Project
     let metrics: DispatchGraphLayout.Metrics
     let cache: ProjectGraphCache
-    /// The others step back behind this task.
     var focused: String? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.scenePhase) private var scenePhase
     @State private var visible = true
     @State private var events = ProjectGraphEvents()
@@ -42,20 +63,19 @@ struct ProjectGraphStage: View {
     /// Offline, time stops where the board does.
     @State private var staleSince: Date?
 
-    /// Halos and glows reach past the lanes.
-    private var bleed: CGFloat { metrics.hasTicks ? 12 : 4 }
-
     private struct Marks: Equatable {
         let project: String
-        let open: Set<String>
+        let openOrder: [String]
         let done: Set<String>
-        let report: String?
     }
 
     private var marks: Marks {
-        let done = project.tasks.filter { $0.status == .done }.map(\.id)
-        let open = project.tasks.filter { $0.status != .done }.map(\.id)
-        return Marks(project: project.id, open: Set(open), done: Set(done), report: project.reports.first?.id)
+        let plan = DispatchGraphLayout.Plan(tasks: project.tasks, now: Date(), metrics: metrics)
+        return Marks(project: project.id, openOrder: plan.open.map(\.id), done: Set(plan.done.map(\.id)))
+    }
+
+    private var hasRunning: Bool {
+        project.tasks.contains { $0.status == .working && $0.running }
     }
 
     private var live: Bool {
@@ -63,12 +83,12 @@ struct ProjectGraphStage: View {
         #if os(iOS)
         if IOSPowerPolicy.shared.pauseAmbientAnimations { return false }
         #endif
-        let c = project.coordinator
-        return !events.isEmpty || c.running || c.pending > 0 || project.tasks.contains { $0.status == .waitingOnYou || ($0.status == .working && $0.running) }
+        return !events.isEmpty || hasRunning
     }
 
     private var frameInterval: Double {
-        let wanted: Double = metrics.hasTicks ? 1.0 / 30 : 1.0 / 20
+        // 30 fps only during brief 0.34–0.7s growth/shift transitions; calm 12 fps for gentle running breath.
+        let wanted: Double = !events.isEmpty ? (1.0 / 30) : (1.0 / 12)
         #if os(iOS)
         return max(wanted, IOSPowerPolicy.shared.ambientFrameInterval)
         #else
@@ -87,45 +107,45 @@ struct ProjectGraphStage: View {
             .onChange(of: marks) { old, new in play(old, new) }
             .task(id: played) {
                 guard played > 0 else { return }
-                try? await Task.sleep(for: .seconds(Shimmer.period + 0.1))
-                if !Task.isCancelled { events = ProjectGraphEvents() }
+                try? await Task.sleep(for: .seconds(ProjectGraphEvents.drawTime + 0.08))
+                if !Task.isCancelled { events.prune(at: Date()) }
             }
     }
 
     @ViewBuilder private var clocked: some View {
         if live {
-            TimelineView(.animation(minimumInterval: frameInterval, paused: false)) { tl in layers(tl.date, live: true) }
+            TimelineView(.animation(minimumInterval: frameInterval, paused: false)) { tl in canvas(tl.date, live: true) }
         } else {
-            TimelineView(.periodic(from: .now, by: 30)) { tl in layers(staleSince ?? tl.date, live: false) }
+            TimelineView(.periodic(from: .now, by: 30)) { tl in canvas(staleSince ?? tl.date, live: false) }
         }
     }
 
-    private func layers(_ now: Date, live: Bool) -> some View {
-        ZStack {
-            canvas(now, live: live, only: nil)
-                .opacity(focused == nil ? 1 : 0.4)
-            if let focused {
-                canvas(now, live: live, only: focused)
-                    .transition(.opacity)
+    private func canvas(_ now: Date, live: Bool) -> some View {
+        let dark = colorScheme == .dark
+        let highContrast = colorSchemeContrast == .increased
+        let icons: [String] = metrics.hasIcons ? Array(Set(project.tasks.map(\.agent))).sorted() : []
+        return Canvas { ctx, size in
+            guard size.width > 40, size.height > 20 else { return }
+            let layout = cache.resolved(of: project.tasks, now: now, size: size, metrics: metrics,
+                                        dark: dark, highContrast: highContrast, focused: focused)
+            ProjectGraphPainter(
+                project: project, tasks: cache.tasks, layout: layout, stops: cache.stops, now: now,
+                events: events, live: live, reduceMotion: reduceMotion, dark: dark,
+                highContrast: highContrast, differentiateWithoutColor: differentiateWithoutColor, focused: focused
+            ).paint(ctx)
+        } symbols: {
+            ForEach(icons, id: \.self) { agent in AgentIcon(agent: agent, size: 8.5).tag("agent:" + agent) }
+            if metrics.hasIcons {
+                Image(systemName: "hand.raised.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.attention).tag("wait:permission")
+                Image(systemName: "signpost.right.and.left.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.attention).tag("wait:decision")
+                Image(systemName: "questionmark.bubble.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.attention).tag("wait:question")
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.danger).tag("wait:failed")
+                Image(systemName: "bolt.slash.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.danger).tag("wait:agentDown")
+                Image(systemName: "stop.circle.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.attention).tag("wait:stopped")
+                Image(systemName: "exclamationmark.circle.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.attention).tag("wait:default")
+                Image(systemName: "checkmark.circle").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.success.opacity(0.75)).tag("review:check")
             }
         }
-        .animation(Motion.quick, value: focused)
-    }
-
-    private func canvas(_ now: Date, live: Bool, only: String?) -> some View {
-        let bleed = self.bleed
-        let icons: [String] = metrics.hasTicks ? Array(Set(project.tasks.map(\.agent))).sorted() : []
-        return Canvas { ctx, size in
-            let inner = CGSize(width: size.width - bleed * 2, height: size.height - bleed * 2)
-            guard inner.width > 40, inner.height > 20 else { return }
-            let layout = cache.layout(of: project.tasks, now: now, size: inner, metrics: metrics)
-            ctx.translateBy(x: bleed, y: bleed)
-            ProjectGraphPainter(project: project, tasks: cache.tasks, layout: layout, now: now, events: events, live: live,
-                                reduceMotion: reduceMotion, only: only).paint(ctx)
-        } symbols: {
-            ForEach(icons, id: \.self) { agent in AgentIcon(agent: agent, size: 10).tag(agent) }
-        }
-        .padding(-bleed)
         .allowsHitTesting(false)
     }
 
@@ -134,10 +154,20 @@ struct ProjectGraphStage: View {
         guard visible, !reduceMotion else { return }
         var next = events
         let now = Date()
-        for id in new.open.subtracting(old.open).subtracting(old.done) { next.grown[id] = now }
-        for id in new.done.intersection(old.open) { next.merged[id] = now }
-        if let report = new.report, report != old.report { next.reported = now }
-        if new.open.isEmpty, !old.open.isEmpty, !new.done.isEmpty { next.finished = now }
+        next.prune(at: now)
+        let oldOpen = Set(old.openOrder)
+        let newOpen = Set(new.openOrder)
+        for id in newOpen.subtracting(oldOpen).subtracting(old.done) { next.grown[id] = now }
+        for id in new.done.intersection(oldOpen) { next.finished[id] = now }
+        // Capture previous Y for strands whose lane shifted when a new task arrived below them.
+        if let prev = cache.layout {
+            let prevY = Dictionary(uniqueKeysWithValues: prev.branches.map { ($0.id, $0.y) })
+            for (idx, id) in new.openOrder.enumerated() where oldOpen.contains(id) {
+                if let oldIdx = old.openOrder.firstIndex(of: id), oldIdx != idx, let y = prevY[id] {
+                    next.shifted[id] = ProjectGraphEvents.Shift(fromY: y, at: now)
+                }
+            }
+        }
         guard next != events else { return }
         events = next
         played += 1
