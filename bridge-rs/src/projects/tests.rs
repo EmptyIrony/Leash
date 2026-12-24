@@ -1,4 +1,5 @@
-use super::outputs::{commits_in, Made, Tools};
+use super::outputs::{commits_in, FileScope, Made, Tools};
+use super::state::{CoordRec, ProjRec, TaskRec, Tree, MAX_OUTPUTS};
 use super::worktree::branch_name;
 use super::*;
 use crate::ext::{ExtensionHost, HostOptions, ProjectExtension};
@@ -172,7 +173,8 @@ fn a_task_works_reports_and_its_news_reaches_the_coordinator() {
     assert_eq!((x.stats.turns, x.stats.commits, x.stats.files, x.stats.adds), (1, 1, 1, 3));
     assert!(x.stats.active_ms >= 900 && x.spans[0].end.is_some() && x.wait.is_none(), "{:?}", x);
     let outs: Vec<_> = x.outputs.iter().map(|o| (o.kind, o.label.as_str(), o.target.as_str())).collect();
-    assert_eq!(outs, vec![(ProjectOutputKind::Commit, "Fix it", "1a2b3c4"), (ProjectOutputKind::Doc, "STUDY.md", "/tmp/proj/STUDY.md")]);
+    let study = format!("{}/game/STUDY.md", t.home);
+    assert_eq!(outs, vec![(ProjectOutputKind::Commit, "Fix it", "1a2b3c4"), (ProjectOutputKind::Doc, "STUDY.md", study.as_str())]);
     assert_eq!(t.kinds(&pid, &tid), vec![ProjectEntryKind::Brief, ProjectEntryKind::Agent]);
     // the apps get the brief alone; the agent got the project's notes and the rules around it
     let sid = x.session_id.unwrap();
@@ -682,4 +684,275 @@ fn an_undo_that_needed_a_new_conversation_moves_the_task_and_the_coordinator_the
     let c = t.project(&pid).coordinator;
     assert_eq!((c.session_id.as_deref(), c.earlier[0].session_id.as_str()), (Some(to.as_str()), old.as_str()));
     t.done();
+}
+
+// ------------------------------------------------------------------ project-scoped file/line totals
+
+fn fake_hub(id: &str, home: &str, remote: bool) -> Hub {
+    Hub::new(HubOptions { id: id.into(), label: id.into(), home: home.into(), remote: Some(remote), locks: Locks::Off, idle_close_ms: 0, ..Default::default() })
+}
+
+fn stub_task(id: &str, agent: &str, cwd: &str) -> TaskRec {
+    TaskRec {
+        task: ProjectTask {
+            id: id.into(), title: id.into(), agent: agent.into(), session_id: None, earlier: vec![], status: ProjectTaskStatus::Working, status_at: 0,
+            wait: None, running: false, step: String::new(), summary: None, isolation: ProjectIsolation::Shared, worktree: None, handoff: None,
+            outputs: vec![], spans: vec![], stats: ProjectStats::default(), created_at: 0, updated_at: 0,
+        },
+        entries: vec![], brief: String::new(), cwd: cwd.into(), briefed: true, since: 0, tree: None, paths: vec![], summed_up: false, marked: false,
+        live: None, ended: (0, 0), starting: false, called_off: false, tidying: false,
+    }
+}
+
+fn stub_project(id: &str, agent: &str, cwd: &str, tasks: Vec<TaskRec>) -> ProjRec {
+    ProjRec {
+        id: id.into(), name: id.into(), tint: ProjectTint::Indigo, agent: agent.into(), cwd: cwd.into(),
+        coordinator: CoordRec {
+            session_id: None, cwd: cwd.into(), since: 0, step: String::new(), context_used: None, context_size: None, earlier: vec![], error: None,
+            goal: None, used: true, starting: false, turn: 0, by_user: false, goal_sent: false,
+        },
+        tasks, context: ProjectContextInfo { revision: 0, chars: 0, preview: String::new(), updated_at: None, by: None }, user_revision: 0,
+        reports: vec![], wakes: true, wakes_used: 0, news: vec![], archived_at: None, created_at: 0, updated_at: 0, batch: false, notes: String::new(), wake_timer: None,
+    }
+}
+
+#[test]
+fn file_scope_checks_components_traversal_relative_windows_and_other_worktrees() {
+    let hubs: HashMap<String, Hub> = [
+        ("mac".into(), fake_hub("mac", "/Users/me", false)),
+        ("linux".into(), fake_hub("linux", "/home/me", true)),
+        ("win".into(), fake_hub("win", r"C:\Users\me", true)),
+    ].into_iter().collect();
+    let places = Places::default();
+    places.learn(&hubs, "mac", "/Users/me/Leash", "linux", "/home/me/Leash");
+    places.learn(&hubs, "mac", "/Users/me/Leash", "win", r"C:\Users\me\Leash");
+
+    // Task 1 in project folder (with trailing slash), Task 2 in a worktree inside the project folder (.claude/worktrees/t2)
+    let t1 = stub_task("t1", "mac", "/Users/me/Leash/");
+    let mut t2 = stub_task("t2", "mac", "/Users/me/Leash/.claude/worktrees/t2");
+    t2.task.isolation = ProjectIsolation::Worktree;
+    t2.tree = Some(Tree { agent: "mac".into(), root: "/Users/me/Leash".into(), cwd: "/Users/me/Leash/.claude/worktrees/t2".into(), base_head: "abc".into() });
+    t2.task.worktree = Some(ProjectWorktree { path: "/Users/me/Leash/.claude/worktrees/t2".into(), branch: "leash/t2".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
+    let mut t3 = stub_task("t3", "mac", "/Users/me/.leash/worktrees/p1/t3");
+    t3.task.isolation = ProjectIsolation::Worktree;
+    t3.tree = Some(Tree { agent: "mac".into(), root: "/Users/me/Leash".into(), cwd: "/Users/me/.leash/worktrees/p1/t3".into(), base_head: "abc".into() });
+    t3.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/p1/t3".into(), branch: "leash/t3".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
+
+    let p = stub_project("p1", "mac", "/Users/me/Leash/", vec![t1, t2, t3]);
+    let all = vec![p.clone()];
+
+    let s1 = FileScope::for_task(&hubs, &places, &all, &p, &p.tasks[0], false);
+    assert!(s1.contains("/Users/me/Leash/src/main.rs"));
+    assert!(s1.contains("/Users/me/Leash/src/../lib.rs"));
+    assert!(s1.contains("src/main.rs"), "relative to task folder");
+    assert!(s1.contains("src/../..file"), "filename starting with .. stays inside");
+    assert!(s1.contains("~/Leash/src/a.rs"), "~ expands against agent home");
+    assert!(s1.contains("file:///Users/me/Leash/src/a.rs"));
+    assert!(!s1.contains("/Users/me/Leash-personal/src/main.rs"), "whole path components");
+    assert!(!s1.contains("/Users/me/Leash/../Leash-personal/a.rs"), ".. escapes project");
+    assert!(!s1.contains("../Leash-personal/a.rs"), "relative .. escapes project");
+    assert!(!s1.contains("/Users/me/.gemini/antigravity/brain/id/scratch/render_v4.swift"));
+    assert!(!s1.contains("/Users/me/Leash/.claude/worktrees/t2/src/a.rs"), "other task worktree inside project");
+    assert!(!s1.contains(".claude/worktrees/t2/src/a.rs"), "relative path into other task worktree");
+    assert!(!s1.contains("/Users/me/.leash/worktrees/p1/t3/src/a.rs"), "other task worktree under ~/.leash");
+
+    // Task 2 counts its own worktree and the project folder, not t3's worktree
+    let s2 = FileScope::for_task(&hubs, &places, &all, &p, &p.tasks[1], false);
+    assert!(s2.contains("/Users/me/Leash/.claude/worktrees/t2/src/a.rs"));
+    assert!(s2.contains("/Users/me/Leash/src/a.rs"));
+    assert!(!s2.contains("/Users/me/.leash/worktrees/p1/t3/src/a.rs"));
+
+    // Project whose cwd is $HOME: own worktree under ~/.leash/worktrees counts, other tasks' worktrees do not
+    let mut ht1 = stub_task("ht1", "mac", "/Users/me/.leash/worktrees/ph/ht1");
+    ht1.tree = Some(Tree { agent: "mac".into(), root: "/Users/me".into(), cwd: "/Users/me/.leash/worktrees/ph/ht1".into(), base_head: "a".into() });
+    ht1.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/ph/ht1".into(), branch: "leash/ht1".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
+    let mut ht2 = stub_task("ht2", "mac", "/Users/me/.leash/worktrees/ph/ht2");
+    ht2.tree = Some(Tree { agent: "mac".into(), root: "/Users/me".into(), cwd: "/Users/me/.leash/worktrees/ph/ht2".into(), base_head: "a".into() });
+    ht2.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/ph/ht2".into(), branch: "leash/ht2".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
+    let ph = stub_project("ph", "mac", "/Users/me", vec![ht1, ht2]);
+    let sh1 = FileScope::for_task(&hubs, &places, &[ph.clone()], &ph, &ph.tasks[0], false);
+    assert!(sh1.contains("/Users/me/notes.txt"));
+    assert!(sh1.contains("/Users/me/.leash/worktrees/ph/ht1/a.rs"), "own worktree inside $HOME");
+    assert!(!sh1.contains("/Users/me/.leash/worktrees/ph/ht2/a.rs"), "sibling task worktree inside $HOME");
+    assert!(!sh1.contains("/Users/me/.leash/worktrees/other-proj/x/a.rs"), "other project worktree inside $HOME");
+
+    // Windows agent: case-insensitive, mixed separators, UNC, drives, cross-OS rejection
+    let tw = stub_task("tw", "win", r"C:\Users\me\Leash\");
+    let pw = stub_project("pw", "mac", "/Users/me/Leash", vec![tw]);
+    let sw = FileScope::for_task(&hubs, &places, &[pw.clone()], &pw, &pw.tasks[0], false);
+    assert!(sw.contains(r"c:\users\ME\leash\src\Main.kt"));
+    assert!(sw.contains("c:/users/me/leash/src/Main.kt"));
+    assert!(sw.contains(r"src\..\src\Main.kt"));
+    assert!(sw.contains("file:///C:/Users/me/Leash/src/Main.kt"));
+    assert!(!sw.contains(r"C:\Users\me\Leash-personal\src\Main.kt"));
+    assert!(!sw.contains(r"D:\Users\me\Leash\src\Main.kt"));
+    assert!(!sw.contains(r"..\scratch\render.swift"));
+    assert!(!sw.contains("/Users/me/Leash/src/Main.kt"), "Posix path does not match Windows place");
+    assert!(!s1.contains(r"C:\Users\me\Leash\src\Main.kt"), "Windows path does not match Posix place");
+
+    // UNC path on Windows
+    let t_unc = stub_task("tunc", "win", r"\\Server\Share\Leash");
+    let p_unc = stub_project("punc", "win", r"\\Server\Share\Leash", vec![t_unc]);
+    let s_unc = FileScope::for_task(&hubs, &places, &[p_unc.clone()], &p_unc, &p_unc.tasks[0], false);
+    assert!(s_unc.contains(r"\\server\share\leash\src\a.rs"));
+    assert!(!s_unc.contains(r"\\server\share\leash-other\src\a.rs"));
+    assert!(!s_unc.contains(r"\\other\share\leash\src\a.rs"));
+
+    // Remote agent only checks its own machine's folder on a live turn; after handoff, reconcile counts both machines
+    let mut t_handed = stub_task("th", "linux", "/home/me/Leash");
+    t_handed.task.earlier.push(ProjectPastSession { agent: "mac".into(), session_id: "s1".into(), since: 1, until: 2 });
+    let phand = stub_project("phand", "mac", "/Users/me/Leash", vec![t_handed]);
+    let live_linux = FileScope::for_task(&hubs, &places, &[phand.clone()], &phand, &phand.tasks[0], false);
+    assert!(live_linux.contains("/home/me/Leash/src/a.rs"));
+    assert!(!live_linux.contains("/Users/me/Leash/src/a.rs"), "live turn on Linux does not match Mac's path");
+    assert!(!live_linux.contains("/home/me/.claude/plans/x.md"));
+    let all_places = FileScope::for_task(&hubs, &places, &[phand.clone()], &phand, &phand.tasks[0], true);
+    assert!(all_places.contains("/home/me/Leash/src/a.rs"));
+    assert!(all_places.contains("/Users/me/Leash/src/a.rs"), "reconcile counts earlier Mac place too");
+    assert!(!all_places.contains("/Users/me/.gemini/scratch/a.swift"));
+}
+
+#[test]
+fn project_subdir_of_git_repo_excludes_sibling_subdirs_but_counts_own_worktree() {
+    let hubs: HashMap<String, Hub> = [("mac".into(), fake_hub("mac", "/Users/me", false))].into_iter().collect();
+    let places = Places::default();
+    let mut t = stub_task("t1", "mac", "/Users/me/.leash/worktrees/p1/t1/apps/leash");
+    t.task.isolation = ProjectIsolation::Worktree;
+    t.tree = Some(Tree { agent: "mac".into(), root: "/Users/me/mono".into(), cwd: "/Users/me/.leash/worktrees/p1/t1/apps/leash".into(), base_head: "abc".into() });
+    t.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/p1/t1".into(), branch: "leash/t1".into(), base: "main".into(), state: ProjectWorktreeState::Merged, ahead: 0, dirty: false });
+    let p = stub_project("p1", "mac", "/Users/me/mono/apps/leash", vec![t]);
+    let s = FileScope::for_task(&hubs, &places, &[p.clone()], &p, &p.tasks[0], true);
+    assert!(s.contains("/Users/me/mono/apps/leash/src/a.rs"));
+    assert!(s.contains("/Users/me/.leash/worktrees/p1/t1/apps/leash/src/a.rs"));
+    assert!(s.contains("/Users/me/.leash/worktrees/p1/t1/Cargo.toml"));
+    assert!(!s.contains("/Users/me/mono/apps/other/src/a.rs"), "sibling subdir in monorepo is outside project");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_resolve_locally_and_never_touch_disk_for_remote_agents() {
+    use std::os::unix::fs::symlink;
+    let base = std::env::temp_dir().join(format!("leash-sym-{}", crate::crypto::random_hex(4)));
+    let real_proj = base.join("real_proj");
+    let outside = base.join("outside");
+    let link_proj = base.join("link_proj");
+    std::fs::create_dir_all(real_proj.join("src")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(real_proj.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(outside.join("secret.swift"), "let x = 1\n").unwrap();
+    symlink(&real_proj, &link_proj).unwrap();
+    symlink(&outside, real_proj.join("escape")).unwrap();
+
+    let hubs: HashMap<String, Hub> = [
+        ("local".into(), fake_hub("local", &base.to_string_lossy(), false)),
+        ("remote".into(), fake_hub("remote", &base.to_string_lossy(), true)),
+    ].into_iter().collect();
+    let places = Places::default();
+
+    // Local agent: project opened through symlink matches real path, deleted file inside matches, symlink escape does not
+    let t_local = stub_task("t1", "local", &link_proj.to_string_lossy());
+    let p_local = stub_project("p1", "local", &link_proj.to_string_lossy(), vec![t_local]);
+    let sl = FileScope::for_task(&hubs, &places, &[p_local.clone()], &p_local, &p_local.tasks[0], false);
+    assert!(sl.contains(&real_proj.join("src/a.rs").to_string_lossy()), "symlinked cwd matches real path");
+    assert!(sl.contains(&link_proj.join("src/a.rs").to_string_lossy()));
+    assert!(sl.contains(&real_proj.join("src/deleted.rs").to_string_lossy()), "non-existent/deleted file inside project still matches");
+    assert!(!sl.contains(&real_proj.join("escape/secret.swift").to_string_lossy()), "symlink escaping project does not count");
+    assert!(!sl.contains(&link_proj.join("escape/secret.swift").to_string_lossy()));
+    assert!(!sl.contains(&outside.join("secret.swift").to_string_lossy()));
+
+    // Remote agent: never consults local symlinks (so local link_proj -> real_proj is NOT bridged on remote)
+    let t_rem = stub_task("t2", "remote", &link_proj.to_string_lossy());
+    let p_rem = stub_project("p2", "remote", &link_proj.to_string_lossy(), vec![t_rem]);
+    let sr = FileScope::for_task(&hubs, &places, &[p_rem.clone()], &p_rem, &p_rem.tasks[0], false);
+    assert!(sr.contains(&link_proj.join("src/a.rs").to_string_lossy()));
+    assert!(!sr.contains(&real_proj.join("src/a.rs").to_string_lossy()), "remote agent does not resolve local disk symlinks");
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn outside_files_stay_in_outputs_without_counting_and_old_tasks_reconcile_on_restart() {
+    let mut t = setup();
+    let pid = t.create(Value::object());
+    let tid = t.spawn(&pid, "Design", "mock: say done", Value::object());
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    t.quiet(&pid);
+
+    let inside = format!("{}/game/src/widget.swift", t.home);
+    let scratch = format!("{}/.gemini/antigravity/brain/abc/scratch/render_v4.swift", t.home);
+
+    // 1. Live produced_in: outside file stays in outputs with its own adds/dels, adds nothing to task or project stats
+    {
+        let mut st = t.p.lock();
+        let scope = {
+            let p = st.project(&pid).unwrap();
+            FileScope::for_task(&t.p.hubs, &t.p.places, &st.projects, p, p.task(&tid).unwrap(), false)
+        };
+        let task = st.task_mut(&pid, &tid).unwrap();
+        task.produced_in(Made::File { path: scratch.clone(), adds: 1051, dels: 0, created: true }, &scope);
+        task.produced_in(Made::File { path: inside.clone(), adds: 12, dels: 3, created: false }, &scope);
+    }
+    let task = t.task(&pid, &tid);
+    assert_eq!((task.stats.files, task.stats.adds, task.stats.dels), (1, 12, 3));
+    let proj = t.project(&pid);
+    assert_eq!((proj.stats.files, proj.stats.adds, proj.stats.dels), (1, 12, 3));
+    let scratch_out = task.outputs.iter().find(|o| o.target == scratch).expect("scratch file kept in outputs");
+    assert_eq!((scratch_out.adds, scratch_out.dels), (Some(1051), Some(0)));
+
+    // 2. Simulate pre-fix persisted projects.json where scratch files WERE counted in stats and paths
+    let tid2 = t.spawn(&pid, "ScratchOnly", "mock: say done", Value::object());
+    t.until(&pid, &tid2, ProjectTaskStatus::ReadyForReview);
+    t.quiet(&pid);
+    {
+        let mut st = t.p.lock();
+        let t1 = st.task_mut(&pid, &tid).unwrap();
+        t1.task.stats.files = 2;
+        t1.task.stats.adds = 1063;
+        t1.paths.push(scratch.clone());
+        let t2 = st.task_mut(&pid, &tid2).unwrap();
+        t2.produced(Made::File { path: scratch.clone(), adds: 8000, dels: 50, created: true });
+    }
+    t.p.save_now();
+    t.p.stop();
+    t.p = Projects::new(ProjectsOptions::new(vec![]));
+    t.p = t.open_projects();
+
+    // After restart: both tasks, project totals, and new reports exclude scratch files; scratch stays in outputs
+    let r1 = t.task(&pid, &tid);
+    let r2 = t.task(&pid, &tid2);
+    assert_eq!((r1.stats.files, r1.stats.adds, r1.stats.dels), (1, 12, 3));
+    assert_eq!((r2.stats.files, r2.stats.adds, r2.stats.dels), (0, 0, 0));
+    assert!(r2.outputs.iter().any(|o| o.target == scratch && o.adds == Some(8000)));
+    let p = t.project(&pid);
+    assert_eq!((p.stats.files, p.stats.adds, p.stats.dels), (1, 12, 3));
+
+    t.tool(&pid, "publish_report", obj! { "title" => "Check", "headline" => "Clean.", "body" => "Body" }).unwrap();
+    let rid = t.project(&pid).reports[0].id.clone();
+    let rep: ProjectReport = from_value(&t.call("report", obj! { "projectId" => pid.as_str(), "reportId" => rid.as_str() }).unwrap()).unwrap();
+    assert_eq!((rep.stats.files, rep.stats.adds, rep.stats.dels), (1, 12, 3));
+
+    // Second restart is idempotent
+    t.p.save_now();
+    t.p.stop();
+    t.p = Projects::new(ProjectsOptions::new(vec![]));
+    t.p = t.open_projects();
+    assert_eq!((t.project(&pid).stats.files, t.project(&pid).stats.adds, t.project(&pid).stats.dels), (1, 12, 3));
+    t.done();
+}
+
+#[test]
+fn reconcile_handles_truncated_outputs_past_cap() {
+    let hubs: HashMap<String, Hub> = [("mac".into(), fake_hub("mac", "/Users/me", false))].into_iter().collect();
+    let places = Places::default();
+    let mut task = stub_task("t1", "mac", "/Users/me/Leash");
+    for i in 0..MAX_OUTPUTS + 5 {
+        task.produced(Made::File { path: format!("/Users/me/Leash/f{}.rs", i), adds: 10, dels: 1, created: false });
+    }
+    task.produced(Made::File { path: "/tmp/scratch.swift".into(), adds: 500, dels: 20, created: true });
+    let p = stub_project("p1", "mac", "/Users/me/Leash", vec![task]);
+    let scope = FileScope::for_task(&hubs, &places, &[p.clone()], &p, &p.tasks[0], true);
+    let mut task = p.tasks[0].clone();
+    assert!(task.reconcile_file_stats(&scope));
+    assert_eq!((task.task.stats.files, task.task.stats.adds, task.task.stats.dels), ((MAX_OUTPUTS + 5) as u64, (MAX_OUTPUTS + 5) as u64 * 10, (MAX_OUTPUTS + 5) as u64));
+    assert!(!task.reconcile_file_stats(&scope), "second pass is a no-op");
 }

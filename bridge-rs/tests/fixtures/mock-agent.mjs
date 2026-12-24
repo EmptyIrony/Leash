@@ -318,7 +318,10 @@ async function prompt(m, p, r) {
       for (const w of told?.includes('say ') ? [told.split('say ')[1]] : ['Sure', ', ', 'editing ', 'the file.']) { update(sid, { sessionUpdate: 'agent_message_chunk', ...(AIR_FORK || REWIND ? { messageId: `m${turnIdx}` } : {}), content: { type: 'text', text: w } }); await sleep(5); }
       if (told !== null) {
         if (told.includes('plan')) update(sid, { sessionUpdate: 'plan', entries: [{ content: 'Read it', status: 'completed', priority: 'medium' }, { content: 'Write the parser', status: 'in_progress', priority: 'medium' }] });
-        if (told.includes('newdoc')) update(sid, { sessionUpdate: 'tool_call', toolCallId: 'd' + turnIdx, title: 'Write STUDY.md', kind: 'edit', status: 'completed', locations: [{ path: '/tmp/proj/STUDY.md' }], content: [{ type: 'diff', path: '/tmp/proj/STUDY.md', oldText: null, newText: 'one\ntwo\n' }] });
+        if (told.includes('newdoc')) {
+          const doc = (sObj.cwd ? sObj.cwd.replace(/[\\/]$/, '') : '/tmp/proj') + '/STUDY.md';
+          update(sid, { sessionUpdate: 'tool_call', toolCallId: 'd' + turnIdx, title: 'Write STUDY.md', kind: 'edit', status: 'completed', locations: [{ path: doc }], content: [{ type: 'diff', path: doc, oldText: null, newText: 'one\ntwo\n' }] });
+        }
         if (told.includes('commit')) update(sid, { sessionUpdate: 'tool_call', toolCallId: 'g' + turnIdx, title: 'git commit -m "Fix it"', kind: 'execute', status: 'completed', rawInput: { command: 'git commit -m "Fix it"' }, content: [{ type: 'content', content: { type: 'text', text: '[main 1a2b3c4] Fix it\n 1 file changed' } }] });
         const usage = told.match(/usage (\d+) (\d+)/);
         if (usage) update(sid, { sessionUpdate: 'usage_update', used: Number(usage[1]), size: Number(usage[2]) });

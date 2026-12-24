@@ -212,6 +212,7 @@ impl Projects {
             Self::index(&mut st, &p);
             st.projects.push(p);
         }
+        if self.reconcile_stats(&mut st) { self.save_soon(&mut st); }
     }
 
     pub(super) fn save_soon(&self, st: &mut St) {
