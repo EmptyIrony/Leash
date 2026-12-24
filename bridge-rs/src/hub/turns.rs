@@ -374,6 +374,14 @@ impl Hub {
         let prompt_text = if captured_cp.is_some() { super::undo::queue_items_prompt_text(&items) } else { String::new() };
         let (agent, prompt) = {
             let mut st = self.lock();
+            // another prompt got here first, while the files were looked at: this one waits like any sent during a turn
+            // (one that failed to steer is on screen already and joins)
+            if !continued && !items.iter().any(|i| i.echoed) && let Some(s) = st.sessions.get_mut(sid).filter(|s| s.running) {
+                let id = items.last().map(|i| i.id.clone());
+                s.queue.extend(items);
+                self.broadcast_queue(&st, sid);
+                return Ok(protocol::to_value(&PromptHandling { outcome: PromptOutcome::Queued, id }));
+            }
             let prior_turns = captured_cp.as_ref().and_then(|_| st.sessions.get(sid).map(super::undo::count_turns));
             let res = self.prepare_turn_locked(&mut st, sid, items, continued)?;
             if let (Some(cp), Some(turn_index)) = (captured_cp, prior_turns) {

@@ -268,7 +268,10 @@ async function handle(m) {
 }
 
 async function prompt(m, p, r) {
-      const sid = p.sessionId; const text = p.prompt?.filter(b => b.type === 'text').map(b => b.text).join(' | ') ?? '';
+      const sid = p.sessionId; const full = p.prompt?.filter(b => b.type === 'text').map(b => b.text).join(' | ') ?? '';
+      // the bridge's prompts in a project quote notes, answers and earlier briefs: there only the last "mock: …" line counts
+      const told = full.includes('<leash-project') ? [...full.matchAll(/mock: ([^\n]*)/g)].at(-1)?.[1] ?? '' : null;
+      const text = told ?? full;
       const sess = sessions.get(sid);
       if (sess?.forkedFrom) {
         update(sid, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Side thought' } });
@@ -308,11 +311,20 @@ async function prompt(m, p, r) {
       if ((REWIND || (STD_REWIND && clientCaps?.session?.cursors != null && clientCaps?.session?.rewind != null)) && cursorId) {
         update(sid, { sessionUpdate: 'cursor_update', cursorId, capabilities: { fork: {}, rewind: {} }, anchor: { type: 'agent_message', messageId: `m${turnIdx - 1}`, position: 'after' } });
       }
-      sObj.history.push({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
+      sObj.history.push({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: full } });
       cancelled.delete(sid);
       if (text.includes('commands')) update(sid, { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review', description: 'Review a PR', input: { hint: 'pr-number' } }] });
       update(sid, { sessionUpdate: 'agent_thought_chunk', ...(AIR_FORK || REWIND ? { messageId: `th${turnIdx}` } : {}), content: { type: 'text', text: 'Thinking about it' } });
-      for (const w of ['Sure', ', ', 'editing ', 'the file.']) { update(sid, { sessionUpdate: 'agent_message_chunk', ...(AIR_FORK || REWIND ? { messageId: `m${turnIdx}` } : {}), content: { type: 'text', text: w } }); await sleep(5); }
+      for (const w of told?.includes('say ') ? [told.split('say ')[1]] : ['Sure', ', ', 'editing ', 'the file.']) { update(sid, { sessionUpdate: 'agent_message_chunk', ...(AIR_FORK || REWIND ? { messageId: `m${turnIdx}` } : {}), content: { type: 'text', text: w } }); await sleep(5); }
+      if (told !== null) {
+        if (told.includes('plan')) update(sid, { sessionUpdate: 'plan', entries: [{ content: 'Read it', status: 'completed', priority: 'medium' }, { content: 'Write the parser', status: 'in_progress', priority: 'medium' }] });
+        if (told.includes('newdoc')) update(sid, { sessionUpdate: 'tool_call', toolCallId: 'd' + turnIdx, title: 'Write STUDY.md', kind: 'edit', status: 'completed', locations: [{ path: '/tmp/proj/STUDY.md' }], content: [{ type: 'diff', path: '/tmp/proj/STUDY.md', oldText: null, newText: 'one\ntwo\n' }] });
+        if (told.includes('commit')) update(sid, { sessionUpdate: 'tool_call', toolCallId: 'g' + turnIdx, title: 'git commit -m "Fix it"', kind: 'execute', status: 'completed', rawInput: { command: 'git commit -m "Fix it"' }, content: [{ type: 'content', content: { type: 'text', text: '[main 1a2b3c4] Fix it\n 1 file changed' } }] });
+        const usage = told.match(/usage (\d+) (\d+)/);
+        if (usage) update(sid, { sessionUpdate: 'usage_update', used: Number(usage[1]), size: Number(usage[2]) });
+        if (told.includes('askform')) await ask('elicitation/create', { sessionId: sid, mode: 'form', message: 'Which one?', requestedSchema: { type: 'object', properties: {} } });
+        if (told.includes('die')) process.exit(1);
+      }
       if (text.includes('edit')) {
         update(sid, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit README.md', kind: 'edit', status: 'pending', locations: [{ path: '/tmp/proj/README.md' }], content: [{ type: 'diff', path: '/tmp/proj/README.md', oldText: 'a\nb\n', newText: 'a\nc\n' }] });
         const autoOk = sessions.get(sid)?.mode === 'auto' && !text.includes('risky');
@@ -429,7 +441,7 @@ async function prompt(m, p, r) {
       }
       if (text.includes('fail-with-usage')) {
         update(sid, { sessionUpdate: 'usage_update', _meta: { antigravity: { turnUsage: { inputTokens: 2400, cachedReadTokens: 800, cachedWriteTokens: 0, outputTokens: 120, thoughtTokens: 40, totalTokens: 3320 } } } });
-        return e(-32099, 'simulated mid-turn failure');
+        return out({ jsonrpc: '2.0', id: m.id, error: { code: -32099, message: 'simulated mid-turn failure' } });
       }
       if (text.includes('stubborn')) await sleep(300);   // ignores cancel and ends normally
       if (text.includes('slow')) { for (let i = 0; i < 40 && !cancelled.has(sid); i++) await sleep(25); if (cancelled.has(sid)) return r({ stopReason: 'cancelled' }); }
@@ -452,7 +464,7 @@ async function prompt(m, p, r) {
       }
       // what reached the agent of each picture in the prompt
       const mockImages = p.prompt?.filter(b => b.type === 'image').map(b => crypto.createHash('sha256').update(b.data ?? '').digest('hex'));
-      update(sid, { sessionUpdate: 'session_info_update', title: 'Chat: ' + text.slice(0, 20), _meta: { mockPrompt: text, ...(mockImages?.length ? { mockImages } : {}), ...(mockMcp ? { mockMcp } : {}), ...(mockExt ? { mockExt } : {}) } });
+      update(sid, { sessionUpdate: 'session_info_update', title: 'Chat: ' + text.slice(0, 20), _meta: { mockPrompt: full, ...(mockImages?.length ? { mockImages } : {}), ...(mockMcp ? { mockMcp } : {}), ...(mockExt ? { mockExt } : {}) } });
       return r({ stopReason: 'end_turn', usage: { inputTokens: 1000, outputTokens: 40, thoughtTokens: 10, totalTokens: 1050 } });
 }
 
