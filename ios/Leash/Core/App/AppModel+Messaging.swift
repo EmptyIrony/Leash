@@ -415,8 +415,11 @@ extension AppModel {
 
     func recentFolders(agent: String) -> [String] {
         var seen = Set<String>(); var out: [String] = []
-        for s in sessions where s.agent == agent && !s.cwd.isEmpty && !seen.contains(s.cwd) { seen.insert(s.cwd); out.append(s.cwd) }
-        return Array(out.prefix(12))
+        for s in sessions where s.agent == agent && !s.cwd.isEmpty && !s.isTaskWorktree && !seen.contains(s.cwd) {
+            seen.insert(s.cwd); out.append(s.cwd)
+            if out.count == 12 { break }
+        }
+        return out
     }
 
     func home(for agent: String) -> String? { self.agent(agent)?.home ?? bridgeHome }

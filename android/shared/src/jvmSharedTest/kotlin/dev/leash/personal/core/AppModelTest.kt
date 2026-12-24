@@ -1243,4 +1243,34 @@ class AppModelTest {
         assertEquals(AgentUpdateStage.Updated, r.state.agent("agy")!!.update?.state)
         assertEquals("1.6.1", r.state.agent("agy")!!.update?.version)
     }
+
+    @Test fun recentFoldersExcludeWorktreesAndFillLimitWithRealFolders() {
+        assertTrue(SessionSummary.isTaskWorktreePath("/Users/me/.leash/worktrees/0c5c68b6/f7a947"))
+        assertTrue(SessionSummary.isTaskWorktreePath("/Users/me/.leash/worktrees/0c5c68b6/f7a947/android"))
+        assertTrue(SessionSummary.isTaskWorktreePath("/Users/me/.leash/worktrees"))
+        assertTrue(SessionSummary.isTaskWorktreePath("~/.leash/worktrees/0c5c68b6/2e04e2"))
+        assertTrue(SessionSummary.isTaskWorktreePath("C:\\Users\\me\\.leash\\worktrees\\0c5c68b6\\f7a947"))
+        assertFalse(SessionSummary.isTaskWorktreePath("/Users/me/workspace/Leash"))
+        assertFalse(SessionSummary.isTaskWorktreePath("/Users/me/worktrees/feature"))
+        assertFalse(SessionSummary.isTaskWorktreePath("/Users/me/.leash/projects"))
+        assertFalse(SessionSummary.isTaskWorktreePath("/Users/me/.leash/worktrees-backup/a"))
+        assertFalse(SessionSummary.isTaskWorktreePath("/Users/me/my.leash/worktrees/a"))
+        assertFalse(SessionSummary.isTaskWorktreePath(""))
+
+        val rows = buildList {
+            for (i in 1..15) {
+                add(SessionSummary("wt-$i", "claude", "/Users/me/.leash/worktrees/0c5c68b6/t$i", null, null, false, 0))
+            }
+            add(SessionSummary("orphan", "claude", "~/.leash/worktrees/deleted/task", null, null, false, 0))
+            add(SessionSummary("main", "claude", "/Users/me/workspace/Leash", null, null, false, 0))
+            for (i in 1..12) {
+                add(SessionSummary("real-$i", "claude", "/Users/me/workspace/repo-$i", null, null, false, 0))
+            }
+        }
+        val recents = AppState(sessions = rows).recentFolders("claude")
+        assertEquals(12, recents.size)
+        assertEquals("/Users/me/workspace/Leash", recents.first())
+        assertEquals("/Users/me/workspace/repo-11", recents.last())
+        assertTrue(recents.none { SessionSummary.isTaskWorktreePath(it) })
+    }
 }

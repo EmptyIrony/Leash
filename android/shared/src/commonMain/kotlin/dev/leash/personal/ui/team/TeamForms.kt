@@ -17,7 +17,7 @@ fun teamScheduleEditableTitle(s: TeamSchedule): String =
 
 /** An agent's most recent folder (newest conversation with one), else its home. */
 fun teamDefaultFolder(sessions: List<SessionSummary>, members: List<TeamMember>, agent: String): String =
-    sessions.firstOrNull { it.agent == agent && it.cwd.isNotEmpty() }?.cwd ?: members.firstOrNull { it.id == agent }?.home.orEmpty()
+    sessions.firstOrNull { it.agent == agent && it.cwd.isNotEmpty() && !it.isTaskWorktree }?.cwd ?: members.firstOrNull { it.id == agent }?.home.orEmpty()
 
 /** The longest standing instruction the bridge keeps. */
 const val TEAM_STANDING_LIMIT = 4000

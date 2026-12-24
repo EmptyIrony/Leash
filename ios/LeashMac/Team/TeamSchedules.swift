@@ -378,7 +378,7 @@ struct TeamScheduleSheet: View {
 
     /// The agent's most recent folder, or its home (as New Thread picks it).
     private func defaultFolder(_ a: String) -> String {
-        model.sessions.first { $0.agent == a && !$0.cwd.isEmpty }?.cwd ?? members.first { $0.id == a }?.home ?? ""
+        model.recentFolders(agent: a).first ?? members.first { $0.id == a }?.home ?? ""
     }
 
     private func save() {

@@ -11,6 +11,25 @@ data class FolderGroup(val id: String, val agent: String, val folder: String, va
 
 /** What the conversation list shows, from the sessions, the agent filter and the search text (ios SessionListView's computed sections). */
 object SessionGrouping {
+    /**
+     * Rows kept for the phone conversation list before agent/search narrowing: active Team threads (when [inTabBar])
+     * and task worktrees are hidden unless [searching], [showThreadSessions], or the conversation waits on you.
+     */
+    fun visibleInList(
+        sessions: List<SessionSummary>,
+        inTabBar: Boolean,
+        searching: Boolean,
+        showThreadSessions: Boolean,
+        activeTeamSessionIds: Set<String>,
+    ): List<SessionSummary> {
+        if (searching || showThreadSessions) return sessions
+        return sessions.filter { s ->
+            if (s.pendingCount > 0) return@filter true
+            if (s.isTaskWorktree) return@filter false
+            !inTabBar || (s.id !in activeTeamSessionIds && s.thread == null)
+        }
+    }
+
     /** Rows after the agent filter ("all" or an agent id; ignored with a single agent) and the search text (title or folder). */
     fun filter(sessions: List<SessionSummary>, agentFilter: String, multiAgent: Boolean, search: String): List<SessionSummary> {
         val q = search.trim()

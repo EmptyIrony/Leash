@@ -119,7 +119,7 @@ fun ParallelRaceScreen(
     val recentFolders = remember(state.sessions, state.agents) {
         val seen = linkedSetOf<String>()
         for (s in state.sessions) {
-            if (s.cwd.isNotEmpty()) {
+            if (s.cwd.isNotEmpty() && !s.isTaskWorktree) {
                 val short = state.shortPath(s.cwd, s.agent).trim()
                 if (short.isNotEmpty() && short != "~") seen += short
             }

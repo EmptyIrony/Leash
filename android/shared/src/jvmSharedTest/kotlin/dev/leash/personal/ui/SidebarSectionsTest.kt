@@ -49,6 +49,25 @@ class SidebarSectionsTest {
         assertEquals(4, SidebarSections.snapshot(st.copy(showThreadSessions = true), threads, null, "").all.size)
     }
 
+    @Test fun taskWorktreesHideUnlessSelectedWaitingSearchedOrShown() {
+        val rows = listOf(
+            s("wt1", "/home/me/.leash/worktrees/0c5c68b6/a1"),
+            s("wt2", "/home/me/.leash/worktrees/0c5c68b6/a2", running = true),
+            s("wt3", "/home/me/.leash/worktrees/0c5c68b6/a3", pending = 1),
+            s("wt4", "/home/me/.leash/worktrees/0c5c68b6/a4"),
+            s("real", "/home/me/workspace/Leash"),
+        )
+        val st = AppState(agents = two, sessions = rows)
+        val snap = SidebarSections.snapshot(st, emptySet(), "wt4", "")
+        assertEquals(listOf("wt3", "wt4", "real"), snap.all.map { it.id })
+        assertEquals(listOf("wt3"), snap.needsYou.map { it.id })
+        assertEquals(emptyList<String>(), snap.working.map { it.id })
+        assertEquals(listOf("~/.leash/worktrees/0c5c68b6/a4", "~/workspace/Leash"), snap.folders.map { it.id })
+
+        assertEquals(4, SidebarSections.snapshot(st, emptySet(), null, "worktrees").all.size)
+        assertEquals(5, SidebarSections.snapshot(st.copy(showThreadSessions = true), emptySet(), null, "").all.size)
+    }
+
     @Test fun filterNeedsSeveralAgentsAndAKnownOne() {
         val rows = listOf(s("a", "/p"), s("b", "/q", agent = "agy"))
         val st = AppState(agents = two, sessions = rows, agentFilter = "agy")
