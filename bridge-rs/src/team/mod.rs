@@ -38,7 +38,7 @@ use crate::handoff::{Asker, Places};
 use crate::hub::state::OMap;
 use crate::hub::{Hub, HubEvent, LogFn};
 use crate::json::{self, Value};
-use crate::protocol::{self, CallFailure, CallProblem, BoardMember, BoardSnapshot, BoardThread, Count, TeamPush, TeamThreadResult};
+use crate::protocol::{self, CallFailure, BoardMember, BoardSnapshot, BoardThread, Count, TeamPush, TeamThreadResult};
 use crate::rt::{self, TimerId};
 use crate::text::js_trim;
 use std::collections::{HashMap, HashSet};
@@ -369,14 +369,7 @@ impl Team {
 
     /// The hub of a running agent.
     pub(crate) fn hub(&self, id: &str) -> RpcResult<Hub> {
-        let Some(h) = self.hubs.get(id) else { return Err(RpcError::of(-32010, CallProblem::new(CallFailure::UnknownAgent).agent(id), format!("unknown agent {}", id))) };
-        if h.agent_state() != "ready" {
-            let e = h.agent_error();
-            let text = e.as_ref().map(|e| format!(": {}", crate::hub::problem_text(e))).unwrap_or_default();
-            let problem = CallProblem { agent_problem: e, ..CallProblem::new(CallFailure::AgentNotReady).agent(id) };
-            return Err(RpcError::of(-32041, problem, format!("{} is not running{}", h.label, text)));
-        }
-        Ok(h.clone())
+        crate::handoff::ready_hub(&self.hubs, id)
     }
 
     /// The team tools for an existing conversation of the thread (it gets them when it loads next).

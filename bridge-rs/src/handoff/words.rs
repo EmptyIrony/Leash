@@ -34,7 +34,7 @@ pub fn within(p: &str, root: &str) -> bool {
     p == root || p.starts_with(&if root.ends_with('/') { root.to_string() } else { format!("{}/", root) })
 }
 
-fn basename(uri: &str) -> String {
+pub fn basename(uri: &str) -> String {
     let t = uri.trim_end_matches(['/', '\\']);
     t.rsplit(['/', '\\']).next().unwrap_or("").to_string()
 }

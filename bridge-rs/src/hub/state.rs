@@ -162,7 +162,7 @@ impl Session {
         SessionView {
             session_id: self.session_id.clone(), cwd: self.cwd.clone(), running: self.running, last_stop_reason: self.last_stop_reason.clone(),
             turn_start: self.turn_start, turn_ended_at: self.turn_ended_at, end_noticed_at: self.end_noticed_at, turn_seq: self.turn_seq,
-            title: self.title.clone(), loaded: self.loaded, queue_ids: self.queue.iter().map(|q| q.id.clone()).collect(), error: self.last_error.clone(), agent_gone: self.agent_gone,
+            title: self.title.clone(), loaded: self.loaded, queue_ids: self.queue.iter().map(|q| q.id.clone()).collect(), error: self.last_error.clone(), agent_gone: self.agent_gone, last_seq: self.seq,
         }
     }
 }
@@ -200,6 +200,8 @@ pub struct SessionView {
     /// last_stop_reason "error": what failed, and whether the agent was gone
     pub error: Option<String>,
     pub agent_gone: bool,
+    /// the log's end at that moment (what comes after a turn's end is the next one's)
+    pub last_seq: u64,
 }
 
 /// A subagent session the agent announced (or the bridge made up from agy's invoke_subagent).

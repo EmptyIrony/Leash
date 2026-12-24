@@ -1,0 +1,29 @@
+//! The bridge's own extension for projects: the coordinator's tools (projects/tools.rs) and its instructions, in the
+//! conversations created for a project's coordinator. The projects are made after the hubs, so they are set later.
+
+use super::{AttachCtx, CallCtx, Extension};
+use crate::json::Value;
+use crate::projects::{Projects, WeakProjects, PROJECT_SERVER};
+use crate::rt::Cancel;
+use std::sync::Mutex;
+
+#[derive(Default)]
+pub struct ProjectExtension { projects: Mutex<WeakProjects> }
+
+impl ProjectExtension {
+    pub fn new() -> Self { Self::default() }
+    pub fn set_projects(&self, p: &Projects) { *self.projects.lock().unwrap() = p.downgrade(); }
+    fn projects(&self) -> Option<Projects> { self.projects.lock().unwrap().upgrade() }
+}
+
+impl Extension for ProjectExtension {
+    fn name(&self) -> &str { PROJECT_SERVER }
+    fn title(&self) -> &str { "Leash Project" }
+    fn attach(&self, cx: &AttachCtx) -> Result<Value, String> { Ok(match cx.project { Some(p) => obj! { "project" => p }, None => Value::Null }) }
+    fn instructions(&self, b: &Value) -> Result<Option<String>, String> { Ok(self.projects().and_then(|p| p.instructions(b.get("project").str_or_empty()))) }
+    fn tools(&self, b: &Value) -> Result<Vec<Value>, String> { Ok(self.projects().map(|p| p.tool_defs(b.get("project").str_or_empty())).unwrap_or_default()) }
+    fn call(&self, tool: &str, args: &Value, cx: &CallCtx, _: &Cancel) -> Result<Value, String> {
+        let p = self.projects().ok_or("projects are not running")?;
+        Ok(p.tool_call(cx.agent_id, cx.session_id.unwrap_or(""), tool, args))
+    }
+}

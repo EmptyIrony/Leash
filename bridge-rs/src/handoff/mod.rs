@@ -6,8 +6,10 @@ pub mod words;
 
 pub use ask::{Asked, Asker};
 
+use crate::acp::{RpcError, RpcResult};
 use crate::hub::Hub;
 use crate::json::Value;
+use crate::protocol::{CallFailure, CallProblem};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use words::within;
@@ -46,6 +48,22 @@ impl Places {
         l[i].set(a, dir_a);
         l[i].set(b, dir_b);
     }
+}
+
+/// The hub of a running agent.
+pub fn ready_hub(hubs: &HashMap<String, Hub>, id: &str) -> RpcResult<Hub> {
+    let Some(h) = hubs.get(id) else { return Err(RpcError::of(-32010, CallProblem::new(CallFailure::UnknownAgent).agent(id), format!("unknown agent {}", id))) };
+    if h.agent_state() != "ready" {
+        let e = h.agent_error();
+        let text = e.as_ref().map(|e| format!(": {}", crate::hub::problem_text(e))).unwrap_or_default();
+        let problem = CallProblem { agent_problem: e, ..CallProblem::new(CallFailure::AgentNotReady).agent(id) };
+        return Err(RpcError::of(-32041, problem, format!("{} is not running{}", h.label, text)));
+    }
+    Ok(h.clone())
+}
+
+pub fn needs_folder(h: &Hub) -> RpcError {
+    RpcError::of(-32047, CallProblem::new(CallFailure::NeedsFolder).agent(&h.id), format!("{} works on another computer: say which folder there has this project", h.label))
 }
 
 /// Both agents run on this computer, and see each other's files.

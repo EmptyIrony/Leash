@@ -17,12 +17,14 @@ mod host;
 mod listener;
 pub mod relay;
 mod sidecar;
+mod project;
 mod team;
 #[cfg(test)]
 mod tests;
 
 pub use host::{ExtensionHost, HostOptions};
 pub use sidecar::Sidecar;
+pub use project::ProjectExtension;
 pub use team::TeamExtension;
 
 /// Revision of the stateless MCP the bridge speaks over ACP.
