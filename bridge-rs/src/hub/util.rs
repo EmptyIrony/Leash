@@ -1,7 +1,7 @@
 //! Small pure helpers of the hub: transcript texts, agy tool-call normalizing, names.
 
 use crate::json::Value;
-use crate::text::{js_trim, upper_first};
+use crate::text::{is_js_space, js_trim, upper_first};
 
 pub const CHUNK_KINDS: [&str; 3] = ["agent_message_chunk", "agent_thought_chunk", "user_message_chunk"];
 pub const BLOCKED_METHODS: [&str; 3] = ["initialize", "authenticate", "logout"];
@@ -124,6 +124,29 @@ pub fn guess_kind(name: &str) -> &'static str {
     else { "other" }
 }
 
+/// Clean a conversation title from an agent: strip trailing Unicode replacement characters (`\u{FFFD}`) left by
+/// byte-based UTF-8 truncation (e.g. `agy acp` slicing Chinese text mid-character before `"..."`), and treat blank
+/// titles as absent.
+pub fn clean_title(raw: &str) -> Option<String> {
+    let trimmed = js_trim(raw);
+    if trimmed.is_empty() { return None; }
+    let (body, ellipsis) = if let Some(b) = trimmed.strip_suffix("...") {
+        (b, "...")
+    } else if let Some(b) = trimmed.strip_suffix('…') {
+        (b, "…")
+    } else {
+        (trimmed, "")
+    };
+    let before_ellipsis = body.trim_end_matches(is_js_space);
+    let stripped = before_ellipsis.trim_end_matches('\u{FFFD}');
+    if stripped.len() == before_ellipsis.len() {
+        return Some(trimmed.to_string());
+    }
+    let clean = js_trim(stripped);
+    if clean.is_empty() { return None; }
+    Some(format!("{}{}", clean, ellipsis))
+}
+
 /// `{...a, ...b}` for objects.
 pub fn spread(a: &Value, b: &Value) -> Value {
     let mut m = a.as_object().cloned().unwrap_or_default();
@@ -151,5 +174,23 @@ mod tests {
         assert_eq!(guess_kind("list_dir"), "read");
         assert_eq!(describe_holder(&obj! { "entrypoint" => "cli", "pid" => 7 }), "Claude Code in a terminal (pid 7)");
         assert_eq!(link_text(&obj! { "uri" => "file:///a/b c.png" }), "[@b c.png](file:///a/b c.png)");
+    }
+
+    #[test]
+    fn clean_truncated_titles() {
+        assert_eq!(clean_title("哇塞，我觉得我们这个新加的 projects 这个功能有点太爽了，\u{FFFD}...").as_deref(),
+            Some("哇塞，我觉得我们这个新加的 projects 这个功能有点太爽了，..."));
+        assert_eq!(clean_title("你好\u{FFFD}\u{FFFD}...").as_deref(), Some("你好..."));
+        assert_eq!(clean_title("你好\u{FFFD}…").as_deref(), Some("你好…"));
+        assert_eq!(clean_title("hello \u{FFFD}...").as_deref(), Some("hello..."));
+        assert_eq!(clean_title("你好\u{FFFD} ...").as_deref(), Some("你好..."));
+        assert_eq!(clean_title("你好\u{FFFD}").as_deref(), Some("你好"));
+        assert_eq!(clean_title("\u{FFFD}..."), None);
+        assert_eq!(clean_title("\u{FFFD}"), None);
+        assert_eq!(clean_title("   "), None);
+        assert_eq!(clean_title("Old chat").as_deref(), Some("Old chat"));
+        assert_eq!(clean_title("Wait...").as_deref(), Some("Wait..."));
+        assert_eq!(clean_title("hello ...").as_deref(), Some("hello ..."));
+        assert_eq!(clean_title("why does \u{FFFD} appear?").as_deref(), Some("why does \u{FFFD} appear?"));
     }
 }

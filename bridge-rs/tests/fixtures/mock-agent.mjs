@@ -464,7 +464,20 @@ async function prompt(m, p, r) {
       }
       // what reached the agent of each picture in the prompt
       const mockImages = p.prompt?.filter(b => b.type === 'image').map(b => crypto.createHash('sha256').update(b.data ?? '').digest('hex'));
-      update(sid, { sessionUpdate: 'session_info_update', title: 'Chat: ' + text.slice(0, 20), _meta: { mockPrompt: full, ...(mockImages?.length ? { mockImages } : {}), ...(mockMcp ? { mockMcp } : {}), ...(mockExt ? { mockExt } : {}) } });
+      // MOCK_LIST_ONLY_TITLE=1: mimic agy acp omitting session_info_update and only exposing the title in session/list
+      if (process.env.MOCK_LIST_ONLY_TITLE === '1') {
+        if (text.includes('send-info')) {
+          update(sid, { sessionUpdate: 'session_info_update', title: 'Authoritative Info Title' });
+        } else if (text.includes('upgrade-title')) {
+          sObj.title = 'Upgraded Summary';
+        } else if (text.includes('broken-utf8')) {
+          sObj.title = '哇塞，我觉得这个功能有点太爽了，\uFFFD...';
+        } else if (!sObj.title) {
+          sObj.title = text.slice(0, 20) + '...';
+        }
+      } else {
+        update(sid, { sessionUpdate: 'session_info_update', title: 'Chat: ' + text.slice(0, 20), _meta: { mockPrompt: full, ...(mockImages?.length ? { mockImages } : {}), ...(mockMcp ? { mockMcp } : {}), ...(mockExt ? { mockExt } : {}) } });
+      }
       return r({ stopReason: 'end_turn', usage: { inputTokens: 1000, outputTokens: 40, thoughtTokens: 10, totalTokens: 1050 } });
 }
 

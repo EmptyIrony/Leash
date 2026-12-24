@@ -1345,3 +1345,58 @@ fn prompt_suggestions_are_ephemeral_pushed_attached_and_cleared_on_empty() {
     let att2 = h.attach(Some(&p2.client), &obj! { "sessionId" => sid }).unwrap();
     assert!(att2.get("promptSuggestions").is_null());
 }
+
+#[test]
+fn list_title_reaches_attach_broadcasts_once_and_never_overwrites_session_info() {
+    let h = hub(&[("MOCK_LIST_ONLY_TITLE", "1")]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+
+    // 1. Brand-new session whose agent sends no session_info_update, only a broken-UTF-8 truncated title in session/list.
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    h.handle_call(None, "session/prompt", text_prompt(&sid, "broken-utf8")).unwrap();
+    assert!(p.ops("session_info").is_empty(), "mock sent no session_info_update");
+
+    let list1 = h.handle_call(None, "session/list", obj! {}).unwrap();
+    let row1 = list1.get("sessions").items().iter().find(|s| s.get("sessionId").as_str() == Some(sid.as_str())).unwrap();
+    let expected = "哇塞，我觉得这个功能有点太爽了，...";
+    assert_eq!(row1.get("title").as_str(), Some(expected), "list response has cleaned title");
+    let infos = p.ops("session_info");
+    assert_eq!(infos.len(), 1, "one session_info push for the live session (none for unloaded old-1): {:?}", infos);
+    assert_eq!(infos[0].get("sessionId").as_str(), Some(sid.as_str()));
+    assert_eq!(infos[0].get("title").as_str(), Some(expected));
+
+    let att1 = h.attach(None, &obj! { "sessionId" => sid.as_str() }).unwrap();
+    assert_eq!(att1.get("title").as_str(), Some(expected), "bridge/attach returns the synced list title");
+
+    // 2. Listing again with the same title does not broadcast again.
+    h.handle_call(None, "session/list", obj! {}).unwrap();
+    assert_eq!(p.ops("session_info").len(), 1, "unchanged list title must not re-broadcast");
+
+    // 3. A newer list title replaces the earlier list title and broadcasts once.
+    h.handle_call(None, "session/prompt", text_prompt(&sid, "upgrade-title")).unwrap();
+    h.handle_call(None, "session/list", obj! {}).unwrap();
+    let infos = p.ops("session_info");
+    assert_eq!(infos.len(), 2);
+    assert_eq!(infos[1].get("title").as_str(), Some("Upgraded Summary"));
+
+    // 4. An authoritative session_info_update wins over any later session/list title (including broken truncated text).
+    h.handle_call(None, "session/prompt", text_prompt(&sid, "send-info")).unwrap();
+    let infos = p.ops("session_info");
+    assert_eq!(infos.len(), 3);
+    assert_eq!(infos[2].get("title").as_str(), Some("Authoritative Info Title"));
+    // Even if the agent's list changes back to a truncated message, session_info_update keeps winning.
+    h.handle_call(None, "session/prompt", text_prompt(&sid, "broken-utf8")).unwrap();
+    let list2 = h.handle_call(None, "session/list", obj! {}).unwrap();
+    let row2 = list2.get("sessions").items().iter().find(|s| s.get("sessionId").as_str() == Some(sid.as_str())).unwrap();
+    assert_eq!(row2.get("title").as_str(), Some("Authoritative Info Title"), "list keeps authoritative title");
+    assert_eq!(p.ops("session_info").len(), 3, "worse list title must not overwrite or broadcast");
+    let att2 = h.attach(None, &obj! { "sessionId" => sid.as_str() }).unwrap();
+    assert_eq!(att2.get("title").as_str(), Some("Authoritative Info Title"));
+
+    // 5. An unloaded historical session (old-1, no session_info_update on replay) gets its cached list title on attach.
+    let old_att = h.attach(None, &obj! { "sessionId" => "old-1", "cwd" => "/tmp/proj" }).unwrap();
+    assert_eq!(old_att.get("title").as_str(), Some("Old chat"));
+
+    h.stop();
+}

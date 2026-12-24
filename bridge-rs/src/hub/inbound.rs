@@ -2,7 +2,7 @@
 //! servers the bridge serves (Phone Use, extensions).
 
 use super::state::*;
-use super::util::normalize_update;
+use super::util::{clean_title, normalize_update};
 use super::{Hub, HubEvent, Locked};
 use crate::acp::{RpcError, RpcResult};
 use crate::client::ClientRef;
@@ -60,7 +60,7 @@ impl Hub {
         self.session_mut(&mut st, &sid, None);
         let raw = params.get("update");
         let u = normalize_update(if raw.is_null() { &Value::Null } else { raw });
-        let u = if u.is_null() { Value::object() } else { u };
+        let mut u = if u.is_null() { Value::object() } else { u };
         let synth_u = if u.get("rawOutput").is_null() && !raw.get("rawOutput").is_null() && super::util::is_tool(&u) {
             let mut c = u.clone();
             c.set("rawOutput", raw.get("rawOutput").clone());
@@ -88,14 +88,40 @@ impl Hub {
                 if s.modes.truthy() && u.get("currentModeId").truthy() { s.modes.set("currentModeId", u.get("currentModeId").clone()); }
             }
             "session_info_update" => {
-                let s = st.sessions.get_mut(&sid).unwrap();
-                if u.has("title") { s.title = u.get("title").clone(); }
-                if u.get("updatedAt").truthy() { s.updated_at = u.get("updatedAt").clone(); }
-                let msg = SessionInfoPush {
-                    agent_id: self.id.clone(), session_id: sid.clone(),
-                    title: s.title.as_str().map(String::from), updated_at: s.updated_at.as_str().map(String::from),
+                let mut changed = false;
+                let cleaned_title = if u.has("title") {
+                    let clean = u.get("title").as_str().and_then(clean_title);
+                    if let Some(ref t) = clean {
+                        if u.get("title").as_str() != Some(t.as_str()) {
+                            u.set("title", t.as_str());
+                        }
+                    }
+                    clean
+                } else {
+                    None
                 };
-                self.broadcast(protocol::push("session_info", &msg));
+                if let Some(ref t) = cleaned_title {
+                    st.known_titles.insert(sid.clone(), t.clone());
+                }
+                let s = st.sessions.get_mut(&sid).unwrap();
+                if let Some(t) = cleaned_title {
+                    if s.title.as_str() != Some(t.as_str()) {
+                        s.title = Value::from(t);
+                        changed = true;
+                    }
+                    s.title_source = TitleSource::Info;
+                }
+                if u.get("updatedAt").truthy() && s.updated_at != *u.get("updatedAt") {
+                    s.updated_at = u.get("updatedAt").clone();
+                    changed = true;
+                }
+                if changed {
+                    let msg = SessionInfoPush {
+                        agent_id: self.id.clone(), session_id: sid.clone(),
+                        title: s.title.as_str().map(String::from), updated_at: s.updated_at.as_str().map(String::from),
+                    };
+                    self.broadcast(protocol::push("session_info", &msg));
+                }
             }
             "user_message_chunk" => {
                 // We already echoed the user's prompt ourselves; drop the agent's live echo of it.

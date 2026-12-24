@@ -458,7 +458,7 @@ impl Hub {
                     agent: None, agent_gen: 0, agent_state: "down", agent_info: Value::Null, agent_error: None, agent_command: o.agent_command,
                     agent_args: o.agent_args, agent_env: o.agent_env, unavailable: o.unavailable, restart_delay: 1000, restart_timer: None,
                     stopping: false, steering_broken: false, native_subagents: false, stderr_tail: VecDeque::new(), sessions: OMap::default(),
-                    pending: OMap::default(), next_key: 1, known_cwds: OMap::default(), listed_at: OMap::default(), children: OMap::default(),
+                    pending: OMap::default(), next_key: 1, known_cwds: OMap::default(), known_titles: OMap::default(), listed_at: OMap::default(), children: OMap::default(),
                     synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
                     btw_forks: HashMap::new(), hidden_sessions, interrupted_on_restart,

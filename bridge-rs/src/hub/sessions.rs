@@ -5,12 +5,12 @@ use super::snapshot::{
     CompactedEv, Ev, FitOpts, HISTORY_PAGE_BUDGET, HISTORY_PAGE_MAX, HISTORY_PAGE_MIN, SNAPSHOT_BUDGET,
 };
 use super::state::*;
-use super::util::spread;
+use super::util::{clean_title, spread};
 use super::{busy, subagents_running, Core, Hub};
 use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
-use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, AttachParams, AttachResult, HistoryParams, HistoryResult, SessionCreatedPush};
+use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, AttachParams, AttachResult, HistoryParams, HistoryResult, SessionCreatedPush, SessionInfoPush};
 use super::calls::params_of;
 use crate::rt::{self, Deferred};
 use std::collections::HashSet;
@@ -242,6 +242,52 @@ impl Hub {
         let ours = |h: &Value| Self::own_busy_echo(&st, h)
             || (h.get("basis").as_str() == Some("busy") && lk.as_ref().is_some_and(|l| l.get("ownWrites").truthy()) && st.sessions.get(h.get("sessionId").str_or_empty()).is_some_and(|s| s.running));
         let held_by: Vec<(String, Value)> = lk.as_ref().map(|l| l.get("held").items().iter().filter(|h| !ours(h)).map(|h| (h.get("sessionId").to_js_string(), h.clone())).collect()).unwrap_or_default();
+        // Clean titles from the agent's list, sync them onto live sessions (unless a session_info_update already set
+        // an authoritative title), and broadcast session_info once when a live session's title actually changes.
+        let mut info_pushes: Vec<SessionInfoPush> = Vec::new();
+        for it in &mut list {
+            let sid = it.get("sessionId").str_or_empty().to_string();
+            if sid.is_empty() { continue; }
+            let raw_title = it.get("title").as_str().map(str::to_string);
+            let cleaned = raw_title.as_deref().and_then(clean_title);
+            if let Some(ref t) = cleaned {
+                if raw_title.as_deref() != Some(t.as_str()) {
+                    it.set("title", t.as_str());
+                }
+            } else if !it.get("title").is_null() {
+                it.set("title", Value::Null);
+            }
+            let keep_info_title = st.sessions.get(&sid)
+                .filter(|s| s.title_source == TitleSource::Info)
+                .and_then(|s| s.title.as_str())
+                .filter(|t| !t.is_empty())
+                .map(str::to_string);
+            if let Some(info_title) = keep_info_title {
+                it.set("title", info_title.as_str());
+                st.known_titles.insert(sid, info_title);
+                continue;
+            }
+            if let Some(t) = cleaned {
+                st.known_titles.insert(sid.clone(), t.clone());
+                if let Some(s) = st.sessions.get_mut(&sid) {
+                    if s.title.as_str() != Some(t.as_str()) {
+                        s.title = Value::from(t.as_str());
+                        s.title_source = TitleSource::List;
+                        if s.updated_at.is_null() && it.get("updatedAt").truthy() {
+                            s.updated_at = it.get("updatedAt").clone();
+                        }
+                        info_pushes.push(SessionInfoPush {
+                            agent_id: self.id.clone(),
+                            session_id: sid,
+                            title: Some(t),
+                            updated_at: s.updated_at.as_str().map(String::from),
+                        });
+                    } else if s.title_source == TitleSource::None {
+                        s.title_source = TitleSource::List;
+                    }
+                }
+            }
+        }
         if params.get("cursor").is_null() { list = Self::with_unlisted(&mut st, list, params.get("cwd")); }
         for it in &list {
             if let Some(at) = it.get("updatedAt").as_str().and_then(crate::usage::budget::parse_iso_ms) { st.listed_at.insert(it.get("sessionId").to_js_string(), at); }
@@ -275,6 +321,10 @@ impl Hub {
         }).collect();
         let mut out = spread(&Value::object(), &r);
         out.set("sessions", sessions);
+        drop(st);
+        for msg in info_pushes {
+            self.broadcast(protocol::push("session_info", &msg));
+        }
         Ok(out)
     }
 
@@ -352,8 +402,18 @@ impl Hub {
         let r = self.load(&agent, sid, &use_cwd, &caps);
         {
             let mut st = self.lock();
+            let known_title = st.known_titles.get(sid).cloned();
             if let Some(s) = st.sessions.get_mut(sid) {
-                if s.loading.as_ref().is_some_and(|x| x.same(&d)) { self.replayed(s); s.loading = None; }
+                if s.loading.as_ref().is_some_and(|x| x.same(&d)) {
+                    if r.is_ok() && s.title_source == TitleSource::None && s.title.is_null() {
+                        if let Some(t) = known_title {
+                            s.title = Value::from(t);
+                            s.title_source = TitleSource::List;
+                        }
+                    }
+                    self.replayed(s);
+                    s.loading = None;
+                }
             }
         }
         d.resolve(r.clone());
