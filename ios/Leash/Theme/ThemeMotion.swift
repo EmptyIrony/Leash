@@ -80,18 +80,52 @@ extension ButtonStyle where Self == PressableButtonStyle {
 
 // MARK: - Activity
 
-/// The system activity indicator, sized for the line it sits in. (Replaces the old orbiting dot.)
+/// Eight-spoke circular activity indicator drawn directly in SwiftUI so it never disappears when a List cell
+/// is reused or returns after navigation (UIKit's `UIActivityIndicatorView` stops animating and hides itself).
 struct ActivitySpinner: View {
     var size: CGFloat = 16
     var color: Color = Theme.textSecondary
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let spokeCount = 8
+    private static let stepInterval: TimeInterval = 0.1
 
     var body: some View {
-        ProgressView()
-            .progressViewStyle(.circular)
-            .controlSize(size < 15 ? .mini : (size < 21 ? .small : .regular))
-            .tint(color)
-            .frame(width: size, height: size)
-            .accessibilityLabel("Working")
+        Group {
+            if reduceMotion {
+                spinner(step: 0)
+            } else {
+                TimelineView(.periodic(from: .now, by: Self.stepInterval)) { ctx in
+                    let step = Int(floor(ctx.date.timeIntervalSinceReferenceDate / Self.stepInterval))
+                    spinner(step: step)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel("Working")
+    }
+
+    private func spinner(step: Int) -> some View {
+        Canvas { ctx, canvasSize in
+            let side = min(canvasSize.width, canvasSize.height)
+            let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
+            let spokeWidth = max(1.35, side * 0.145)
+            let spokeLength = side * 0.28
+            let innerRadius = side * 0.22
+            let head = ((step % Self.spokeCount) + Self.spokeCount) % Self.spokeCount
+            let rect = CGRect(x: -spokeWidth / 2, y: -(innerRadius + spokeLength), width: spokeWidth, height: spokeLength)
+            let path = Path(roundedRect: rect, cornerRadius: spokeWidth / 2)
+            for i in 0..<Self.spokeCount {
+                let age = (head - i + Self.spokeCount) % Self.spokeCount
+                let opacity = 1.0 - (Double(age) / Double(Self.spokeCount)) * 0.78
+                ctx.drawLayer { layer in
+                    layer.opacity = opacity
+                    layer.translateBy(x: center.x, y: center.y)
+                    layer.rotate(by: .degrees(Double(i) * (360.0 / Double(Self.spokeCount))))
+                    layer.fill(path, with: .color(color))
+                }
+            }
+        }
     }
 }
 
