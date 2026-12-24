@@ -221,9 +221,14 @@ fn find_target_turn<'a>(turns: &'a [ResolvedTurn], seq: Option<u64>, message_id:
 }
 
 fn choose_strategy(turn: &ResolvedTurn, rewind_method: Option<&'static str>, can_fork: bool) -> Option<UndoStrategy> {
-    if let (Some(method), Some(cid)) = (rewind_method, turn.cursor_id.as_ref()) {
+    // claude-agent-acp v1 enables session/rewind when clientCapabilities.session.{cursors,rewind} is declared
+    // and marks cursors with capabilities.rewind without advertising sessionCapabilities.rewind in initialize.
+    if let Some(cid) = turn.cursor_id.as_ref() {
         if turn.cursor_can_rewind {
-            return Some(UndoStrategy::Rewind { method, cursor_id: cid.clone() });
+            return Some(UndoStrategy::Rewind {
+                method: rewind_method.unwrap_or("session/rewind"),
+                cursor_id: cid.clone(),
+            });
         }
     }
     if turn.index > 0 && can_fork {

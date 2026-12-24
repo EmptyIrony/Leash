@@ -1194,3 +1194,47 @@ fn fork_session_supports_whole_conversation_and_mid_turn_agent_message() {
 
     h.stop();
 }
+
+#[test]
+fn claude_standard_rewind_works_without_air_client_meta() {
+    let mut env = platform::process_env();
+    env.insert("MOCK_STD_REWIND".into(), "1".into());
+    let h = Hub::new(HubOptions {
+        id: "claude".into(),
+        label: "Claude Code".into(),
+        agent_command: node(),
+        agent_args: vec![mock()],
+        agent_env: env,
+        log: Arc::new(|_| {}),
+        home: std::env::temp_dir().to_string_lossy().into_owned(),
+        locks: Locks::Off,
+        idle_close_ms: 0,
+        local_helper: vec![node(), helper_script()],
+        ..Default::default()
+    });
+    h.start_agent();
+    // Like claude-agent-acp v1: initialize advertises fork (not sessionCapabilities.rewind), while
+    // cursor_update carries capabilities.rewind and session/rewind is served from clientCapabilities.session.{cursors,rewind}.
+    assert_eq!(h.agent_summary().undo, Some(protocol::UndoMode::Fork));
+
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "turn zero")).unwrap();
+    h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "turn one")).unwrap();
+
+    let prev = h.handle_call(Some(&p.client), "bridge/undoPreview", obj! { "sessionId" => sid.as_str(), "userIndex" => 1 }).unwrap();
+    assert_eq!(prev.at(&["plan", "mode"]).as_str(), Some("rewind"));
+    let res = h.handle_call(Some(&p.client), "bridge/undo", obj! { "sessionId" => sid.as_str(), "userIndex" => 1, "revertFiles" => false }).unwrap();
+    assert_eq!(res.get("mode").as_str(), Some("rewind"));
+    assert!(res.get("newSessionId").is_null());
+
+    let att = h.attach(Some(&p.client), &obj! { "sessionId" => sid.as_str() }).unwrap();
+    let users: Vec<String> = att.get("events").items().iter()
+        .filter(|e| e.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk"))
+        .map(|e| e.at(&["update", "content", "text"]).to_js_string())
+        .collect();
+    assert_eq!(users, vec!["turn zero"]);
+
+    h.stop();
+}

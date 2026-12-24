@@ -42,18 +42,12 @@ impl Hub {
                 "fs" => obj! { "readTextFile" => false, "writeTextFile" => false },
                 "terminal" => false,
                 "elicitation" => obj! { "form" => obj! {} },
-                // subagents as child sessions (claude-agent-acp's RFD form)
+                // subagents as child sessions (ACP subagents RFD: subagent_update; do not declare _meta.jetbrains.air,
+                // which makes claude-agent-acp / codex-acp treat the client as JetBrains AIR and downgrade subagents
+                // to AIR's subagent_spawned draft)
                 "subagents" => obj! {},
-                // session cursors & rewind (ACP unstable + claude-agent-acp / codex-acp)
+                // session cursors & rewind (ACP unstable; claude-agent-acp v1 enables session/rewind from this)
                 "session" => obj! { "cursors" => obj! {}, "rewind" => obj! {} },
-                "_meta" => obj! {
-                    "jetbrains" => obj! {
-                        "air" => obj! {
-                            "version" => 1,
-                            "capabilities" => arr!["sessionRewind"],
-                        }
-                    }
-                },
             },
             "clientInfo" => obj! { "name" => "leash-bridge", "title" => "Leash", "version" => super::BRIDGE_VERSION },
         };

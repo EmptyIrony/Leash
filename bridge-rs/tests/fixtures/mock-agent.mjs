@@ -74,8 +74,12 @@ const SYSPROMPT_STRICT = process.env.MOCK_SYSPROMPT_STRICT === '1';
 const FORK = process.env.MOCK_FORK === '1';
 // MOCK_REWIND=1: advertise AIR _session/rewind + session/fork and emit cursor_update before turns after the first (like codex-acp)
 const REWIND = process.env.MOCK_REWIND === '1';
+// MOCK_STD_REWIND=1: mimic claude-agent-acp v1 (no sessionCapabilities.rewind in initialize; enables standard
+// session/rewind from clientCapabilities.session.{cursors,rewind} and switches subagents to AIR draft if _meta.jetbrains.air is set)
+const STD_REWIND = process.env.MOCK_STD_REWIND === '1';
 // MOCK_AIR_FORK=1: attach step-keyed messageIds to agent_message_chunk and honor _meta.jetbrains.air.fork in session/fork (like agy acp)
 const AIR_FORK = process.env.MOCK_AIR_FORK === '1';
+let clientCaps = null;
 async function connectMcp(s, servers) {
   for (const c of Object.values(s.stdio ?? {})) c.child.kill();
   s.staleServerId = s.mcpServers?.findLast(x => x.type === 'acp')?.serverId ?? null;   // what the last setup was given
@@ -127,7 +131,21 @@ async function handle(m) {
   const e = (code, message) => out({ jsonrpc: '2.0', id: m.id, error: { code, message } });
   const p = m.params || {};
   switch (m.method) {
-    case 'initialize': return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {}, ...(SYSPROMPT ? { systemPrompt: {} } : {}), ...(FORK || REWIND || AIR_FORK ? { fork: {} } : {}) }, ...(MCP_ACP ? { mcpCapabilities: { http: true, acp: true } } : {}), ...(AGY_STEER ? { _meta: { antigravity: { turnUsage: true } } } : {}) }, authMethods: [], ...(STEERING || REWIND ? { _meta: { ...(STEERING ? { steering: { supported: true } } : {}), ...(REWIND ? { jetbrains: { air: { version: 1, capabilities: ['sessionRewind'] } } } : {}) } } : {}) });
+    case 'initialize':
+      clientCaps = p.clientCapabilities ?? null;
+      return r({ protocolVersion: 1, agentInfo: { name: 'mock-agy', version: '0.0.1' }, agentCapabilities: { loadSession: true, promptCapabilities: { image: true }, sessionCapabilities: { list: {}, close: {}, ...(SYSPROMPT ? { systemPrompt: {} } : {}), ...(FORK || REWIND || STD_REWIND || AIR_FORK ? { fork: {} } : {}) }, ...(MCP_ACP ? { mcpCapabilities: { http: true, acp: true } } : {}), ...(AGY_STEER ? { _meta: { antigravity: { turnUsage: true } } } : {}) }, authMethods: [], ...(STEERING || REWIND ? { _meta: { ...(STEERING ? { steering: { supported: true } } : {}), ...(REWIND ? { jetbrains: { air: { version: 1, capabilities: ['sessionRewind'] } } } : {}) } } : {}) });
+    case 'session/rewind': {
+      if (!STD_REWIND || clientCaps?.session?.cursors == null || clientCaps?.session?.rewind == null) return e(-32601, 'method not found ' + m.method);
+      const s = sessions.get(p.sessionId);
+      if (!s) return e(-32002, 'conversation not found');
+      const idx = s.turns?.findIndex(t => t.cursorId === p.cursorId) ?? -1;
+      if (idx < 0) return e(-32602, 'unknown cursorId: ' + p.cursorId);
+      const cutHist = s.turns[idx].historyStart;
+      s.history = s.history.slice(0, cutHist);
+      s.turns = s.turns.slice(0, idx);
+      s.rewoundTo = p.cursorId;
+      return r({});
+    }
     case '_session/rewind': {
       if (!REWIND) return e(-32601, 'method not found ' + m.method);
       const s = sessions.get(p.sessionId);
@@ -287,7 +305,7 @@ async function prompt(m, p, r) {
       const turnId = `t${turnIdx}`;
       const cursorId = turnIdx > 0 ? `before:${turnId}` : null;
       sObj.turns.push({ turnId, cursorId, historyStart });
-      if (REWIND && cursorId) {
+      if ((REWIND || (STD_REWIND && clientCaps?.session?.cursors != null && clientCaps?.session?.rewind != null)) && cursorId) {
         update(sid, { sessionUpdate: 'cursor_update', cursorId, capabilities: { fork: {}, rewind: {} }, anchor: { type: 'agent_message', messageId: `m${turnIdx - 1}`, position: 'after' } });
       }
       sObj.history.push({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
@@ -316,9 +334,18 @@ async function prompt(m, p, r) {
         update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ok ? ' Done.' : ' Skipped.' } });
       }
       if (text.includes('delegate')) {
+        // like claude-agent-acp: declaring _meta.jetbrains.air downgrades subagents from RFD (subagent_update)
+        // to AIR's older draft (subagent_spawned / subagent_state_update)
+        const isAir = clientCaps?._meta?.jetbrains?.air != null && typeof clientCaps._meta.jetbrains.air === 'object';
+        const c = 'child-' + sid, g = 'grand-' + sid;
+        if (isAir) {
+          update(sid, { sessionUpdate: 'subagent_spawned', subagentSessionId: c, name: 'Explore', task: 'Explore the repo', capabilities: {} });
+          update(c, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'child looks' } });
+          update(sid, { sessionUpdate: 'subagent_state_update', subagentSessionId: c, state: 'completed' });
+          update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'parent done' } });
+        } else {
         // like claude-agent-acp's subagents RFD form: a child session announced on the parent, its own updates and
         // permission requests on the child's id, a grandchild announced on the child
-        const c = 'child-' + sid, g = 'grand-' + sid;
         update(sid, { sessionUpdate: 'subagent_update', sessionId: c, title: 'Explore the repo', description: 'Explore', state: { state: 'running' } });
         update(c, { sessionUpdate: 'session_message', messageId: 'm-in', senderSessionId: sid, recipientSessionId: c, content: [{ type: 'text', text: 'look around' }] });
         update(c, { sessionUpdate: 'config_option_update', configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'fable', options: [{ value: 'fable', name: 'Fable 5.2' }] }] });
@@ -337,6 +364,7 @@ async function prompt(m, p, r) {
         if (!text.includes('bg')) update(sid, { sessionUpdate: 'subagent_update', sessionId: c, state: { state: 'idle', stopReason: 'end_turn' } });
         // "bgend": that background subagent finishes a moment after the prompt returned
         if (text.includes('bgend')) setTimeout(() => update(sid, { sessionUpdate: 'subagent_update', sessionId: c, state: { state: 'idle', stopReason: 'end_turn' } }), 300);
+        }
       }
       if (text.includes('orchestrate')) {
         // like agy / Orchestrator: invoke_subagent is emitted only as a tool_call (no subagent_update) and completes
