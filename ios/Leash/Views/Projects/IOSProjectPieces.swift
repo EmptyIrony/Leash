@@ -197,6 +197,15 @@ struct IOSProjectMissing: View {
     private var archived: ArchivedProject? { projects.board.archived.first { $0.id == projectId } }
     private var card: String { IOSProjectsNavigator.archiveCard(projectId) }
 
+    /// Waiting would not bring it.
+    private var unavailable: ProjectsEmptyState.Kind? {
+        switch projects.availability {
+        case .unsupported: .unsupported
+        case .unreadable(let why): .unreadable(why)
+        case .ready, .connecting: nil
+        }
+    }
+
     var body: some View {
         Group {
             if let archived {
@@ -212,6 +221,8 @@ struct IOSProjectMissing: View {
                     .disabled(projects.isStale || projects.busy.contains(card))
                     ProjectCallError(card: card)
                 }
+            } else if let unavailable {
+                ProjectsEmptyState(kind: unavailable)
             } else if projects.availability != .ready || !waited {
                 ActivitySpinner(size: 22)
             } else if taskId != nil {

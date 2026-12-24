@@ -68,10 +68,22 @@ final class IOSProjectsNavigator {
         if path.isEmpty { path = next } else { withAnimation(Motion.layout) { path = next } }
     }
 
-    func push(_ route: IOSProjectRoute) { path.append(route) }
+    func push(_ route: IOSProjectRoute) {
+        if !isOnTop(route) { path.append(route) }
+    }
+
+    /// This page is in front: Reply in its own menu, or a second tap, must not put a copy of it on top.
+    private func isOnTop(_ route: IOSProjectRoute) -> Bool {
+        guard !path.isEmpty else { return false }
+        var same = path
+        same.removeLast()
+        same.append(route)
+        return same == path
+    }
 
     /// From Home the project goes under its task or report: Back leads to where it belongs.
     private func push(_ route: IOSProjectRoute, over project: String) {
+        guard !isOnTop(route) else { return }
         var next = path
         if next.isEmpty { next.append(IOSProjectRoute.project(project)) }
         next.append(route)

@@ -14,7 +14,14 @@ extension ProjectsModel {
     func create(name: String, agent: String, folder: String?, tint: ProjectTint, notes: String, goal: String) async throws -> Project {
         guard !isSample else { return sample.create(name: name, agent: agent, folder: folder, tint: tint, goal: goal) }
         let p = ProjectCreateParams(name: name.trimmed, agent: agent, cwd: folder.nonBlank, tint: tint, context: notes.nonBlank, goal: goal.nonBlank)
-        return try await call("create", p, timeout: 120).decoded(as: ProjectResult.self, what: "projects/create result").project
+        let made = try await call("create", p, timeout: 120).decoded(as: ProjectResult.self, what: "projects/create result").project
+        await holds(made.id)
+        return made
+    }
+
+    /// The caller opens this project next: the board has it by then, also when the push that brings it is still on its way.
+    private func holds(_ id: String) async {
+        if project(id) == nil { await refresh() }
     }
 
     /// Changes what is given: the name, the colour, the folder of tasks to come, whether task news wakes the coordinator.
@@ -31,6 +38,7 @@ extension ProjectsModel {
     func restore(_ id: String) async throws {
         guard !isSample else { withAnimation(Motion.layout) { sample.restore(id) }; return }
         _ = try await call("restore", ProjectIdParams(projectId: id))
+        await holds(id)
     }
 
     /// Lets the task news that waits at the limit through to the coordinator.

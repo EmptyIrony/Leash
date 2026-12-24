@@ -23,6 +23,7 @@ struct MacProjectToolbar: ToolbarContent {
         }
         ToolbarItem(placement: .primaryAction) {
             ProjectFreshCoordinatorButton(project: project)
+                .id(project.id)   // its question and what was dismissed are this project's
         }
         if kind != .paging {
             ToolbarItem(placement: .primaryAction) { MacProjectPlacementMenu(kind: kind) }

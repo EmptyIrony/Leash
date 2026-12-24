@@ -240,6 +240,18 @@ final class MacNavigation {
         if let task { projects.openTask(task) }
     }
 
+    /// The open project is gone: all projects instead, and Back does not lead to it any more.
+    func closeProject(_ id: String) {
+        let tag = Self.projectTag(id)
+        backStack.removeAll { $0 == tag }
+        forwardStack.removeAll { $0 == tag }
+        if backStack.last == Self.projectsTag { backStack.removeLast() }
+        guard selection == tag else { return }
+        navigatingHistory = true
+        selection = Self.projectsTag
+        navigatingHistory = false
+    }
+
     /// The project (at the task) this conversation belongs to, else the conversation itself.
     func openOwner(ofSession sid: String) {
         if let owner = ProjectsModel.shared.owner(ofSession: sid) {

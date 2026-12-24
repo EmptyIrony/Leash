@@ -27,10 +27,12 @@ struct MacProjectsArea: View {
     private var gone: Bool { state.isOpen && projects.availability == .ready && project == nil }
 
     private func leave() {
-        if let id = state.projectId, projects.board.archived.contains(where: { $0.id == id }), state.archived?.id != id {
+        guard let id = state.projectId else { return }
+        // archived here: the Undo pill says so (the board can come before the call's answer)
+        if projects.board.archived.contains(where: { $0.id == id }), state.archived?.id != id, !projects.busy.contains(id) {
             MacToastCenter.shared.show(String(localized: "This project is archived"), systemImage: "archivebox", tint: Theme.textSecondary)
         }
-        if state.isMain { navigation.openProjects() } else { state.show(nil) }
+        if state.isMain { navigation.closeProject(id) } else { state.show(nil) }
     }
 }
 
@@ -72,6 +74,11 @@ struct MacProjectsWindow: View {
     private func restore(_ ids: [String]) {
         guard !restored, !ids.isEmpty else { return }
         restored = true
+        // opened for a project (Open in Projects Window)
+        if navigation.projectsWindow.isOpen, let id = navigation.projectsWindow.projectId, ids.contains(id) {
+            stored = id
+            return
+        }
         let known = [stored, projects.lastProjectId].compactMap { $0 }.first { ids.contains($0) }
         navigation.projectsWindow.show(known ?? ids.first)
     }

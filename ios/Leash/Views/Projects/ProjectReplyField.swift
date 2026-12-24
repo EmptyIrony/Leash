@@ -112,7 +112,8 @@ struct ProjectReplyField: View {
     private var send: some View {
         ProjectSendButton(enabled: canSend, busy: reply.uploading, action: submit)
             #if os(macOS)
-            .keyboardShortcut(.return, modifiers: .command)
+            // only while typing here: ⌘Return in the coordinator's composer beside it must not send this
+            .keyboardShortcut(focused ? KeyboardShortcut(.return, modifiers: .command) : nil)
             #endif
     }
 
