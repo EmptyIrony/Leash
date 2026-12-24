@@ -134,4 +134,72 @@ final class ProjectsTests: XCTestCase {
         XCTAssertEqual(ProjectAlerts.link(project: "p1", task: "t2"), "leash://project?id=p1&task=t2")
         XCTAssertEqual(ProjectAlerts.link(project: "p1", task: nil), "leash://project?id=p1")
     }
+
+    func testTaskWorktreePathDetection() {
+        XCTAssertTrue(SessionSummary.isTaskWorktreePath("/Users/me/.leash/worktrees/0c5c68b6/f7a947"))
+        XCTAssertTrue(SessionSummary.isTaskWorktreePath("/Users/me/.leash/worktrees/0c5c68b6/f7a947/ios"))
+        XCTAssertTrue(SessionSummary.isTaskWorktreePath("/Users/me/.leash/worktrees"))
+        XCTAssertTrue(SessionSummary.isTaskWorktreePath("~/.leash/worktrees/0c5c68b6/2e04e2"))
+        XCTAssertTrue(SessionSummary.isTaskWorktreePath("C:\\Users\\me\\.leash\\worktrees\\0c5c68b6\\f7a947"))
+        XCTAssertFalse(SessionSummary.isTaskWorktreePath("/Users/me/workspace/Leash"))
+        XCTAssertFalse(SessionSummary.isTaskWorktreePath("/Users/me/worktrees/feature"))
+        XCTAssertFalse(SessionSummary.isTaskWorktreePath("/Users/me/.leash/projects"))
+        XCTAssertFalse(SessionSummary.isTaskWorktreePath("/Users/me/.leash/worktrees-backup/a"))
+        XCTAssertFalse(SessionSummary.isTaskWorktreePath("/Users/me/my.leash/worktrees/a"))
+        XCTAssertFalse(SessionSummary.isTaskWorktreePath(""))
+    }
+
+    func testRecentFoldersExcludeWorktreesAndFillLimitWithRealFolders() {
+        let model = AppModel(persisting: false)
+        let activeRef = SessionProjectRef(id: "p1", name: "Leash", taskId: "t1", earlier: false, archived: false)
+        let archivedRef = SessionProjectRef(id: "p1", name: "Leash", taskId: "t2", earlier: false, archived: true)
+        let coordRef = SessionProjectRef(id: "p1", name: "Leash", taskId: nil, earlier: false, archived: false)
+
+        var list: [SessionSummary] = [
+            SessionSummary(id: "wt-active", agent: "agy", cwd: "/Users/me/.leash/worktrees/0c5c68b6/t1", title: nil, updatedAt: nil, running: false, pendingCount: 0, project: activeRef),
+            SessionSummary(id: "wt-archived", agent: "agy", cwd: "/Users/me/.leash/worktrees/0c5c68b6/t2", title: nil, updatedAt: nil, running: false, pendingCount: 0, project: archivedRef),
+            SessionSummary(id: "wt-orphan", agent: "agy", cwd: "/Users/me/.leash/worktrees/0c5c68b6/orphan", title: nil, updatedAt: nil, running: false, pendingCount: 0, project: nil),
+        ]
+        // Precede real folders with more than 12 distinct worktrees so pre-filtering truncation would starve real folders.
+        for i in 1...14 {
+            list.append(SessionSummary(id: "wt-\(i)", agent: "agy", cwd: "/Users/me/.leash/worktrees/p\(i)/t\(i)", title: nil, updatedAt: nil, running: false, pendingCount: 0))
+        }
+        // Project's own main folder (coordinator) + normal real folders (13 total -> limit is 12).
+        list.append(SessionSummary(id: "coord", agent: "agy", cwd: "/Users/me/workspace/Leash", title: nil, updatedAt: nil, running: false, pendingCount: 0, project: coordRef))
+        for i in 1...12 {
+            list.append(SessionSummary(id: "real-\(i)", agent: "agy", cwd: "/Users/me/workspace/repo-\(i)", title: nil, updatedAt: nil, running: false, pendingCount: 0))
+        }
+        model.applySessions(list, failed: [])
+
+        let recents = model.recentFolders(agent: "agy")
+        XCTAssertEqual(recents.count, 12)
+        XCTAssertEqual(recents.first, "/Users/me/workspace/Leash")
+        XCTAssertEqual(recents.last, "/Users/me/workspace/repo-11")
+        XCTAssertTrue(recents.allSatisfy { !SessionSummary.isTaskWorktreePath($0) })
+
+        let unified = MacWorkspaceMapper.unifiedRecentWorkspaces(in: model)
+        XCTAssertEqual(unified.count, 13)
+        XCTAssertTrue(unified.allSatisfy { !SessionSummary.isTaskWorktreePath($0.canonicalPath) })
+    }
+
+    func testConversationListHidesTaskWorktreesWithExceptions() {
+        let archivedRef = SessionProjectRef(id: "p1", name: "Leash", taskId: "t1", earlier: false, archived: true)
+        let activeCoord = SessionSummary(id: "coord", agent: "agy", cwd: "/Users/me/workspace/Leash", title: nil, updatedAt: nil, running: false, pendingCount: 0,
+                                         project: SessionProjectRef(id: "p1", name: "Leash", taskId: nil, earlier: false, archived: false))
+        let archivedWt = SessionSummary(id: "wt-arch", agent: "agy", cwd: "/Users/me/.leash/worktrees/p1/t1", title: nil, updatedAt: nil, running: true, pendingCount: 0, project: archivedRef)
+        let orphanWt = SessionSummary(id: "wt-orph", agent: "agy", cwd: "/Users/me/.leash/worktrees/p1/t2", title: nil, updatedAt: nil, running: false, pendingCount: 0)
+        let waitingWt = SessionSummary(id: "wt-wait", agent: "agy", cwd: "/Users/me/.leash/worktrees/p1/t3", title: nil, updatedAt: nil, running: true, pendingCount: 1)
+        let real = SessionSummary(id: "real", agent: "agy", cwd: "/Users/me/workspace/Leash", title: nil, updatedAt: nil, running: false, pendingCount: 0)
+
+        XCTAssertTrue(activeCoord.hiddenInConversationList(hiddenThreadSids: [], searching: false, showThreadSessions: false))
+        XCTAssertTrue(archivedWt.hiddenInConversationList(hiddenThreadSids: [], searching: false, showThreadSessions: false))
+        XCTAssertTrue(orphanWt.hiddenInConversationList(hiddenThreadSids: [], searching: false, showThreadSessions: false))
+        XCTAssertFalse(real.hiddenInConversationList(hiddenThreadSids: [], searching: false, showThreadSessions: false))
+
+        // Exceptions: waiting on user, searching, showThreadSessions, and selected row on Mac.
+        XCTAssertFalse(waitingWt.hiddenInConversationList(hiddenThreadSids: [], searching: false, showThreadSessions: false))
+        XCTAssertFalse(orphanWt.hiddenInConversationList(hiddenThreadSids: [], searching: true, showThreadSessions: false))
+        XCTAssertFalse(orphanWt.hiddenInConversationList(hiddenThreadSids: [], searching: false, showThreadSessions: true))
+        XCTAssertFalse(orphanWt.hiddenInConversationList(hiddenThreadSids: [], searching: false, showThreadSessions: false, selection: "wt-orph"))
+    }
 }

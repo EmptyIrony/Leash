@@ -374,7 +374,7 @@ enum MacWorkspaceMapper {
     static func unifiedRecentWorkspaces(in model: AppModel) -> [CanonicalWorkspace] {
         var seen = Set<String>()
         var out: [CanonicalWorkspace] = []
-        for s in model.sessions where !s.cwd.isEmpty {
+        for s in model.sessions where !s.cwd.isEmpty && !s.isTaskWorktree {
             let ws = canonicalize(s.cwd, agent: s.agent, model: model)
             if seen.insert(ws.canonicalPath).inserted {
                 out.append(ws)

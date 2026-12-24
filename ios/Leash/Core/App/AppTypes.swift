@@ -210,6 +210,35 @@ struct SessionSummary: Identifiable, Hashable {
         return String(localized: "Conversation \(String(id.prefix(8)))")
     }
     var folderName: String { (cwd as NSString).lastPathComponent }
+
+    /// True when `path` is Leash's task worktree root (`~/.leash/worktrees`) or inside it.
+    static func isTaskWorktreePath(_ path: String) -> Bool {
+        let parts = path.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        guard parts.count >= 2 else { return false }
+        for i in 0..<(parts.count - 1) {
+            if parts[i].count == 6, parts[i + 1].count == 9,
+               parts[i].lowercased() == ".leash",
+               parts[i + 1].lowercased() == "worktrees" {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// True when this conversation runs in a task worktree (`~/.leash/worktrees/...`).
+    var isTaskWorktree: Bool { Self.isTaskWorktreePath(cwd) }
+
+    /// True when the conversation list hides this row by default (active Team thread, active project, or a task worktree),
+    /// keeping requests waiting on the user, the selected row, search, and "show thread sessions".
+    func hiddenInConversationList(
+        hiddenThreadSids: Set<String>,
+        searching: Bool,
+        showThreadSessions: Bool,
+        selection: String? = nil
+    ) -> Bool {
+        guard !searching, !showThreadSessions, pendingCount == 0, id != selection else { return false }
+        return hiddenThreadSids.contains(id) || livesInProject || isTaskWorktree
+    }
 }
 
 extension SessionSummary {

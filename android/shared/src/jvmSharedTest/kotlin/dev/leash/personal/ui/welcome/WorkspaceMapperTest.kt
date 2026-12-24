@@ -55,4 +55,14 @@ class WorkspaceMapperTest {
         val noHome = WorkspaceMapper(state.copy(sessions = state.sessions.take(1)))
         assertEquals(listOf("~/workspace/Leash", "~"), noHome.pickerWorkspaces("").map { it.canonicalPath })
     }
+
+    @Test fun recentWorkspacesExcludeTaskWorktrees() {
+        val withWorktrees = state.copy(
+            sessions = listOf(
+                SessionSummary("wt1", "agy", "/Users/j/.leash/worktrees/0c5c68b6/f7a947", "w1", 0L, false, 0),
+                SessionSummary("wt2", "claude", "/config/.leash/worktrees/0c5c68b6/2e04e2", "w2", 0L, false, 0),
+            ) + state.sessions,
+        )
+        assertEquals(listOf("~/workspace/Leash", "~/notes", "~"), WorkspaceMapper(withWorktrees).recentWorkspaces().map { it.canonicalPath })
+    }
 }

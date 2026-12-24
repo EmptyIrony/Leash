@@ -41,13 +41,16 @@ object SidebarSections {
     }
 
     /**
-     * The sections for [search]. A Team thread's conversations ([threadSessionIds]) are left out unless searching, the setting
-     * shows them, the row is the [selection] or it waits on you.
+     * The sections for [search]. A Team thread's conversations ([threadSessionIds]) and task worktrees are left out
+     * unless searching, the setting shows them, the row is the [selection] or it waits on you.
      */
     fun snapshot(state: AppState, threadSessionIds: Set<String>, selection: String?, search: String): SidebarSnapshot {
         val searching = search.isNotBlank()
-        val hidden = if (!searching && !state.showThreadSessions) threadSessionIds else emptySet()
-        val shown = state.sessions.filter { s -> s.id !in hidden || s.id == selection || s.pendingCount > 0 }
+        val hideBackground = !searching && !state.showThreadSessions
+        val hidden = if (hideBackground) threadSessionIds else emptySet()
+        val shown = state.sessions.filter { s ->
+            s.pendingCount > 0 || s.id == selection || (s.id !in hidden && (!hideBackground || !s.isTaskWorktree))
+        }
         val all = SessionGrouping.filter(shown, filterAgent(state) ?: "all", multiAgent = true, search = search)
         val needs = mutableListOf<SessionSummary>()
         val working = mutableListOf<SessionSummary>()

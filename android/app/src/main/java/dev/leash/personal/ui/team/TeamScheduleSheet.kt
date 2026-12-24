@@ -85,7 +85,7 @@ fun TeamScheduleSheet(
     }
 
     fun defaultFolder(a: String): String =
-        state.sessions.firstOrNull { it.agent == a && it.cwd.isNotEmpty() }?.cwd
+        state.recentFolders(a).firstOrNull()
             ?: members.firstOrNull { it.id == a }?.home.orEmpty()
 
     var agent by remember(editor.key) {

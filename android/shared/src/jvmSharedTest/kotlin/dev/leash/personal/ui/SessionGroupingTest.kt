@@ -50,4 +50,23 @@ class SessionGroupingTest {
         assertEquals("leash" to false, SessionGrouping.folderTitle("/Users/me/workspace/leash/", "/Users/me"))
         assertTrue(SessionGrouping.initialExpansion(emptyList()).isEmpty())
     }
+
+    @Test fun taskWorktreesHideFromConversationListWithExceptions() {
+        val rows = listOf(
+            s("wt-idle", "/Users/me/.leash/worktrees/0c5c68b6/a1"),
+            s("wt-run", "/Users/me/.leash/worktrees/0c5c68b6/a2", running = true),
+            s("wt-wait", "/Users/me/.leash/worktrees/0c5c68b6/a3", running = true, pending = 1),
+            s("real", "/Users/me/workspace/Leash"),
+        )
+        // Even with inTabBar = false (Team off), idle and running worktrees stay out of groups and Working; waiting stays.
+        val visible = SessionGrouping.visibleInList(rows, inTabBar = false, searching = false, showThreadSessions = false, activeTeamSessionIds = emptySet())
+        assertEquals(listOf("wt-wait", "real"), visible.map { it.id })
+        assertEquals(listOf("wt-wait"), SessionGrouping.needsYou(visible).map { it.id })
+        assertEquals(emptyList<String>(), SessionGrouping.working(visible).map { it.id })
+        assertEquals(listOf("claude|/Users/me/workspace/Leash"), SessionGrouping.groups(visible).map { it.id })
+
+        // Search and showThreadSessions bring worktrees back.
+        assertEquals(4, SessionGrouping.visibleInList(rows, inTabBar = true, searching = true, showThreadSessions = false, activeTeamSessionIds = emptySet()).size)
+        assertEquals(4, SessionGrouping.visibleInList(rows, inTabBar = true, searching = false, showThreadSessions = true, activeTeamSessionIds = emptySet()).size)
+    }
 }

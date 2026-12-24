@@ -49,9 +49,9 @@ struct SessionListView: View {
         let hiddenThreadSids: Set<String> = (!searching && !showThreadSessions) ? TeamModel.shared.board.activeSessionIds : []
         return model.sessions.filter { s in
             #if os(macOS)
-            if hiddenThreadSids.contains(s.id) || (s.livesInProject && !searching && !showThreadSessions), s.id != selection, s.pendingCount == 0 { return false }
+            if s.hiddenInConversationList(hiddenThreadSids: hiddenThreadSids, searching: searching, showThreadSessions: showThreadSessions, selection: selection) { return false }
             #else
-            if hiddenThreadSids.contains(s.id) || (s.livesInProject && !searching && !showThreadSessions), s.pendingCount == 0 { return false }
+            if s.hiddenInConversationList(hiddenThreadSids: hiddenThreadSids, searching: searching, showThreadSessions: showThreadSessions) { return false }
             #endif
             return (filterAgent == nil || s.agent == filterAgent?.id) &&
             (search.isEmpty || s.displayTitle.localizedCaseInsensitiveContains(search) || s.cwd.localizedCaseInsensitiveContains(search))

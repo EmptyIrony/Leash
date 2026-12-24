@@ -89,12 +89,22 @@ data class SessionSummary(
             running = e.running || e.subagents > 0, pendingCount = e.pending.toInt(), lockedBy = e.lockedBy, lastStopReason = e.stopReason,
             turnEndedAtMs = e.turnEndedAt, seenAtMs = e.seenAt, markedUnread = e.markedUnread, thread = e.thread?.title?.takeIf { it.isNotEmpty() },
         )
+        /** True when [path] is Leash's task worktree root (`~/.leash/worktrees`) or inside it. */
+        fun isTaskWorktreePath(path: String): Boolean {
+            val parts = path.split('/', '\\').filter { it.isNotEmpty() }
+            for (i in 0 until parts.size - 1) {
+                if (parts[i].equals(".leash", ignoreCase = true) && parts[i + 1].equals("worktrees", ignoreCase = true)) return true
+            }
+            return false
+        }
     }
 
     /** Null for a conversation with no title yet (the UI says "Conversation" and a piece of its id, see [shortId]). */
     val displayTitle: String? get() = title?.takeIf { it.isNotEmpty() }
     val shortId: String get() = id.take(8)
     val folderName: String get() = cwd.trimEnd('/').substringAfterLast('/')
+    /** True when this conversation runs in a task worktree (`~/.leash/worktrees/...`). */
+    val isTaskWorktree: Boolean get() = isTaskWorktreePath(cwd)
 }
 
 /** The subagent a request came from (the bridge files it under the root conversation). */
@@ -256,8 +266,13 @@ data class AppState(
     fun recentFolders(agent: String): List<String> {
         val seen = mutableSetOf<String>()
         val out = mutableListOf<String>()
-        for (s in sessions) if (s.agent == agent && s.cwd.isNotEmpty() && seen.add(s.cwd)) out += s.cwd
-        return out.take(12)
+        for (s in sessions) {
+            if (s.agent == agent && s.cwd.isNotEmpty() && !s.isTaskWorktree && seen.add(s.cwd)) {
+                out += s.cwd
+                if (out.size >= 12) break
+            }
+        }
+        return out
     }
     fun conversationTitle(sid: String?): String? = if (sid == null) null else sessions.firstOrNull { it.id == sid }?.displayTitle
 }

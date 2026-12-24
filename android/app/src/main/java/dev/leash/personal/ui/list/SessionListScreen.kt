@@ -100,13 +100,7 @@ fun SessionListScreen(
     val multiAgent = state.agents.size > 1
     val searching = search.isNotBlank()
     val baseSessions = remember(state.sessions, inTabBar, searching, state.showThreadSessions, activeTeamSessionIds) {
-        if (!inTabBar || searching || state.showThreadSessions) {
-            state.sessions
-        } else {
-            state.sessions.filter { s ->
-                s.pendingCount > 0 || (s.id !in activeTeamSessionIds && s.thread == null)
-            }
-        }
+        SessionGrouping.visibleInList(state.sessions, inTabBar, searching, state.showThreadSessions, activeTeamSessionIds)
     }
     val filtered = remember(baseSessions, agentFilter, multiAgent, search) { SessionGrouping.filter(baseSessions, agentFilter, multiAgent, search) }
     val needsYou = remember(filtered) { SessionGrouping.needsYou(filtered) }

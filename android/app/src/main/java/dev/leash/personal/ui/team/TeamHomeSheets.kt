@@ -98,7 +98,7 @@ fun TeamNewThreadSheet(
 
     fun pickAgent(a: String) {
         agent = a
-        folder = state.sessions.firstOrNull { it.agent == a && it.cwd.isNotEmpty() }?.cwd
+        folder = state.recentFolders(a).firstOrNull()
             ?: members.firstOrNull { it.id == a }?.home.orEmpty()
         existingId = if (source == NewThreadSource.Existing) conversationsOf(a).firstOrNull { it.lockedBy == null }?.id else null
         error = null

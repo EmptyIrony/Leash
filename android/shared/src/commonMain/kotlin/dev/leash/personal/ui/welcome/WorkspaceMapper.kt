@@ -93,7 +93,7 @@ class WorkspaceMapper(private val state: AppState, private val localHome: String
         val seen = mutableSetOf<String>()
         val out = mutableListOf<CanonicalWorkspace>()
         for (s in state.sessions) {
-            if (s.cwd.isEmpty()) continue
+            if (s.cwd.isEmpty() || s.isTaskWorktree) continue
             val ws = canonicalize(s.cwd, s.agent)
             if (seen.add(ws.canonicalPath)) out += ws
             if (out.size >= MAX_RECENT) break

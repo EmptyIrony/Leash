@@ -195,7 +195,7 @@ struct IOSTeamNewThreadSheet: View {
 
     /// Another agent: its most recent folder (or its home), and its own conversations.
     private func pick(_ a: String) {
-        folder = model.sessions.first { $0.agent == a && !$0.cwd.isEmpty }?.cwd ?? members.first { $0.id == a }?.home ?? ""
+        folder = model.recentFolders(agent: a).first ?? members.first { $0.id == a }?.home ?? ""
         existing = source == .existing ? conversations(of: a).first { $0.lockedBy == nil }?.id : nil
         error = nil
     }
