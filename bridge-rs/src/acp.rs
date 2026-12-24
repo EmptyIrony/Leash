@@ -219,6 +219,14 @@ impl AcpProcess {
 
     /// A request the other side can be told to stop: on `cancel`, a `$/cancel_request` notification names it.
     pub fn call_cancellable(&self, method: &str, params: Value, timeout_ms: u64, cancel: Option<&Cancel>) -> RpcResult {
+        let me = self.clone();
+        self.call_on_cancel(method, params, timeout_ms, cancel, move |id| {
+            let _ = me.notify("$/cancel_request", obj! { "requestId" => id });
+        })
+    }
+
+    /// Like `call`, running `on_cancel(request_id)` if `cancel` fires after the request was written and before the reply arrives.
+    pub fn call_on_cancel(&self, method: &str, params: Value, timeout_ms: u64, cancel: Option<&Cancel>, on_cancel: impl FnOnce(u64) + Send + 'static) -> RpcResult {
         let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
         let d: Deferred<RpcResult> = Deferred::new();
         self.inner.pending.lock().unwrap().insert(id, d.clone());
@@ -227,8 +235,8 @@ impl AcpProcess {
             return Err(e);
         }
         if let Some(c) = cancel {
-            let (me, d) = (self.clone(), d.clone());
-            c.on_cancel(move || { if !d.is_done() { let _ = me.notify("$/cancel_request", obj! { "requestId" => id }); } });
+            let d = d.clone();
+            c.on_cancel(move || { if !d.is_done() { on_cancel(id); } });
         }
         if timeout_ms == 0 { return d.wait(); }
         match d.wait_timeout(timeout_ms) {

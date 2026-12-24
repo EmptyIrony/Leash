@@ -116,7 +116,7 @@ impl Projects {
                 session_id: None, cwd, since: now, step: String::new(), context_used: None, context_size: None, earlier: vec![], error: None,
                 goal: q.goal.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()), used: false,
                 prompt_notes: None, prompt_notes_revision: None, seen_notes_revision: None, context_gen: 0, inflight_notes: None,
-                starting: false, turn: 0, by_user: false, goal_sent: false,
+                starting: false, turn: 0, by_user: false, goal_sent: false, sending: vec![],
             },
             tasks: vec![], context: context_info("", 0, None), user_revision: 0, reports: vec![], wakes: true, wakes_used: 0, news: vec![], archived_at: None,
             created_at: now, updated_at: now, batch: false, notes: String::new(), wake_timer: None,
@@ -146,27 +146,37 @@ impl Projects {
         let p = st.project_mut(pid).ok_or_else(|| super::no_project(pid))?;
         let mut busy: Vec<(String, String)> = vec![];
         let mut handing: Vec<String> = vec![];
+        let mut cancels: Vec<rt::Cancel> = vec![];
         if !p.archived() {
             p.archived_at = Some(rt::now_ms());
             p.touch();
             p.news.clear();
             p.batch = false;
             if let Some(t) = p.wake_timer.take() { rt::clear_timer(t); }
+            cancels.extend(std::mem::take(&mut p.coordinator.sending));
             busy.extend(p.coordinator.session_id.clone().map(|s| (p.agent.clone(), s)));
-            for t in p.tasks.iter() {
-                let Some(sid) = t.task.session_id.clone() else { continue };
-                if t.task.handoff.is_some() { handing.push(sid.clone()); }
-                busy.push((t.task.agent.clone(), sid));
-            }
-            for t in p.tasks.iter_mut().filter(|t| t.starting || t.task.handoff.is_some()) {
-                t.task.handoff = None;
-                t.called_off = t.starting;
-                t.stand_noted(ProjectTaskStatus::WaitingOnYou, super::state::wait(ProjectWaitReason::Stopped, None));
+            for t in p.tasks.iter_mut() {
+                let pending = std::mem::take(&mut t.sending);
+                let had_pending = !pending.is_empty();
+                let had_brief = pending.iter().any(|(_, b)| *b);
+                cancels.extend(pending.into_iter().map(|(c, _)| c));
+                let is_busy = t.task.session_id.as_deref().is_some_and(|sid| self.hubs.get(&t.task.agent).is_some_and(|h| h.is_busy(sid)));
+                if let Some(sid) = t.task.session_id.clone() {
+                    if t.task.handoff.is_some() { handing.push(sid.clone()); }
+                    if is_busy { busy.push((t.task.agent.clone(), sid)); }
+                }
+                if t.starting || t.task.handoff.is_some() || (had_pending && !is_busy && t.under_way()) {
+                    t.task.handoff = None;
+                    t.called_off = t.starting;
+                    if had_brief && !is_busy && t.task.stats.turns == 0 && t.live.is_none() { t.briefed = false; }
+                    t.stand_noted(ProjectTaskStatus::WaitingOnYou, super::state::wait(ProjectWaitReason::Stopped, None));
+                }
             }
         }
         self.changed(&mut st);
         let r = to_value(&ProjectsResult { board: self.board_of(&st) });
         drop(st);
+        for c in cancels { c.cancel(); }
         for sid in handing { self.asker.abort(&sid, "the project was archived"); }
         for (agent, sid) in busy { if let Some(h) = self.hubs.get(&agent).filter(|h| h.is_busy(&sid)) { let _ = h.cancel(&sid); } }
         Ok(r)

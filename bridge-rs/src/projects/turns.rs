@@ -113,7 +113,7 @@ impl Projects {
         self.show(&mut st);
     }
 
-    fn open_turn(&self, st: &mut St, h: &Hub, pid: &str, tid: &str, v: &SessionView) {
+    pub(super) fn open_turn(&self, st: &mut St, h: &Hub, pid: &str, tid: &str, v: &SessionView) {
         let Some(p) = st.project_mut(pid) else { return };
         let Some(t) = p.task_mut(tid) else { return };
         // the same turn again (a subagent came or went), or one that is over by now

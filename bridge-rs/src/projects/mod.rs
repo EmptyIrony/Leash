@@ -137,6 +137,8 @@ pub struct ProjectsCore {
     /// one projects.json write at a time, one git command at a time
     saving: Mutex<()>,
     git: Mutex<()>,
+    #[cfg(test)]
+    before_prompt: Mutex<Option<Arc<dyn Fn(&str) -> Box<dyn Send> + Send + Sync>>>,
 }
 
 #[derive(Clone)]
@@ -167,6 +169,8 @@ impl Projects {
             notices: Mutex::new(None),
             st: Mutex::new(St { projects: vec![], unread: vec![], key: crate::crypto::random_hex(6), by_session: HashMap::new(), reports: HashMap::new(), sent: None, push_timer: None, save_timer: None, step_timer: None }),
             saving: Mutex::new(()), git: Mutex::new(()),
+            #[cfg(test)]
+            before_prompt: Mutex::new(None),
         }));
         p.load();
         p.introduce();
@@ -202,6 +206,13 @@ impl Projects {
 
     pub fn downgrade(&self) -> WeakProjects { WeakProjects(Arc::downgrade(&self.0)) }
     pub fn on_notice(&self, f: NoticeFn) { *self.notices.lock().unwrap() = Some(f); }
+    #[cfg(test)]
+    pub(super) fn set_before_prompt(&self, f: Option<Arc<dyn Fn(&str) -> Box<dyn Send> + Send + Sync>>) { *self.before_prompt.lock().unwrap() = f; }
+    #[cfg(test)]
+    pub(super) fn run_before_prompt(&self, sid: &str) -> Option<Box<dyn Send>> {
+        let f = self.before_prompt.lock().unwrap().clone();
+        f.map(|f| f(sid))
+    }
     fn lock(&self) -> Guard<'_> { self.st.lock().unwrap() }
     fn log(&self, s: impl Into<String>) { (self.log_fn)(s.into()) }
     fn label(&self, agent: &str) -> String { self.hubs.get(agent).map(|h| h.label.clone()).unwrap_or_else(|| agent.to_string()) }

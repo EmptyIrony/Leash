@@ -84,6 +84,7 @@ pub fn iso_now() -> String { iso_time(now_ms()) }
 /// An AbortController: cancel once, and whoever holds a clone sees it (and runs what it registered).
 #[derive(Clone, Default)]
 pub struct Cancel { inner: Arc<Mutex<(bool, Vec<Box<dyn FnOnce() + Send>>)>> }
+impl std::fmt::Debug for Cancel { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.debug_struct("Cancel").field("cancelled", &self.is_cancelled()).finish() } }
 
 impl Cancel {
     pub fn new() -> Self { Self::default() }

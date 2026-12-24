@@ -132,7 +132,7 @@ impl Projects {
         let block = prompt_of(&key, ProjectNoteKind::Handoff, None, &machine, if note.is_empty() { &t.task.title } else { &note });
         self.adopt(&mut st, &m.to, &sid, &m.pid, Some(&m.tid));
         if let Some(p) = st.project_mut(&m.pid) { p.batch = true; p.touch(); }
-        self.send_task(&m.pid, &m.tid, m.to.clone(), &sid, &m.cwd, vec![block]);
+        self.send_task(&mut st, &m.pid, &m.tid, m.to.clone(), &sid, &m.cwd, vec![block], false);
         self.changed(&mut st);
     }
 }

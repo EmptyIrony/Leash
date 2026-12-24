@@ -140,10 +140,75 @@ extension LeashMeta {
     static func orNil(_ update: JSON) -> LeashMeta? { (try? of(update)) ?? nil }
 }
 
+private let base64DecodeTable: [UInt8] = {
+    var table = [UInt8](repeating: 0xFF, count: 256)
+    for (i, byte) in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".utf8.enumerated() {
+        table[Int(byte)] = UInt8(i)
+    }
+    return table
+}()
+
 /// A large base64 payload (a file from bridge/readFile, a chunk of one) as bytes. Strict: standard alphabet, padded,
-/// nothing else; a bad payload throws `ProtocolError` naming `what`.
+/// canonical trailing bits, nothing else; independent of Foundation's SDK behaviour. A bad payload throws
+/// `ProtocolError` naming `what`.
 func decodeBase64(_ s: String, what: String) throws -> Data {
-    guard let d = Data(base64Encoded: s) else { throw ProtocolError(what: what, underlying: ProtocolFieldError(field: "data")) }
+    func decode(_ buf: UnsafeBufferPointer<UInt8>) -> Data? {
+        let n = buf.count
+        if n == 0 { return Data() }
+        guard n & 3 == 0, let src = buf.baseAddress else { return nil }
+        var pad = 0
+        if src[n - 1] == 0x3D {
+            pad = 1
+            if src[n - 2] == 0x3D { pad = 2 }
+        }
+        let outLen = (n >> 2) * 3 - pad
+        var out = Data(count: outLen)
+        let ok: Bool = out.withUnsafeMutableBytes { outRaw in
+            guard let dst = outRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return true }
+            return base64DecodeTable.withUnsafeBufferPointer { tblBuf in
+                let tbl = tblBuf.baseAddress!
+                let fullEnd = pad > 0 ? n - 4 : n
+                var i = 0
+                var o = 0
+                while i < fullEnd {
+                    let a = tbl[Int(src[i])]
+                    let b = tbl[Int(src[i + 1])]
+                    let c = tbl[Int(src[i + 2])]
+                    let d = tbl[Int(src[i + 3])]
+                    if ((a | b | c | d) & 0x80) != 0 { return false }
+                    dst[o] = (a << 2) | (b >> 4)
+                    dst[o + 1] = (b << 4) | (c >> 2)
+                    dst[o + 2] = (c << 6) | d
+                    i += 4
+                    o += 3
+                }
+                if pad == 1 {
+                    let a = tbl[Int(src[i])]
+                    let b = tbl[Int(src[i + 1])]
+                    let c = tbl[Int(src[i + 2])]
+                    if ((a | b | c) & 0x80) != 0 || (c & 0x03) != 0 { return false }
+                    dst[o] = (a << 2) | (b >> 4)
+                    dst[o + 1] = (b << 4) | (c >> 2)
+                } else if pad == 2 {
+                    let a = tbl[Int(src[i])]
+                    let b = tbl[Int(src[i + 1])]
+                    if ((a | b) & 0x80) != 0 || (b & 0x0F) != 0 { return false }
+                    dst[o] = (a << 2) | (b >> 4)
+                }
+                return true
+            }
+        }
+        return ok ? out : nil
+    }
+
+    let decoded: Data?
+    if let res = s.utf8.withContiguousStorageIfAvailable(decode) {
+        decoded = res
+    } else {
+        var copy = s
+        decoded = copy.withUTF8(decode)
+    }
+    guard let d = decoded else { throw ProtocolError(what: what, underlying: ProtocolFieldError(field: "data")) }
     return d
 }
 

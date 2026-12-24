@@ -37,7 +37,7 @@ impl Projects {
         let (events, machine, said) = words::news(p, &tasks);
         let cwd = p.coordinator.cwd.clone();
         let (back, before) = (pid.to_string(), p.coordinator.turn);
-        self.send(h, &sid, &cwd, vec![prompt_of(&key, ProjectNoteKind::Events, Some(events), &machine, &said)], false, move |me, e| {
+        self.send_coordinator(&mut st, pid, h, &sid, &cwd, vec![prompt_of(&key, ProjectNoteKind::Events, Some(events), &machine, &said)], move |me, e| {
             // it never got there: it goes with the next one (when its agent is back)
             let mut st = me.lock();
             let Some(p) = st.project_mut(&back) else { return };

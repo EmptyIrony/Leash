@@ -59,7 +59,9 @@ mod live {
 
     struct T { claude: Hub, agy: Hub, team: Team, boards: Arc<Mutex<Vec<Value>>>, got: Arc<Mutex<Vec<Value>>>, phone: ClientRef, home: String }
 
-    fn setup() -> T {
+    fn setup() -> T { setup_with(None) }
+
+    fn setup_with(file: Option<String>) -> T {
         let home = std::env::temp_dir().join(format!("leash-team-{}", crate::crypto::random_hex(4))).to_string_lossy().into_owned();
         std::fs::create_dir_all(format!("{}/game", home)).unwrap();
         let mk = |id: &str, label: &str| {
@@ -76,7 +78,7 @@ mod live {
         agy.attach_client(&phone);
         let boards = Arc::new(Mutex::new(Vec::new()));
         let b = boards.clone();
-        let team = Team::new(TeamOptions { broadcast: Arc::new(move |m| b.lock().unwrap().push(m.get("board").clone())), ..TeamOptions::new(vec![claude.clone(), agy.clone()]) });
+        let team = Team::new(TeamOptions { file, broadcast: Arc::new(move |m| b.lock().unwrap().push(m.get("board").clone())), ..TeamOptions::new(vec![claude.clone(), agy.clone()]) });
         T { claude, agy, team, boards, got, phone, home }
     }
 
@@ -227,8 +229,8 @@ mod live {
     #[test]
     fn standing_instructions_go_with_the_work_that_reaches_an_agent_and_are_kept() {
         let file = std::env::temp_dir().join(format!("leash-team-standing-{}", crate::crypto::random_hex(4))).join("team.json").to_string_lossy().into_owned();
-        let t = setup();
-        let team = Team::new(TeamOptions { file: Some(file.clone()), broadcast: { let b = t.boards.clone(); Arc::new(move |m| b.lock().unwrap().push(m.get("board").clone())) }, ..TeamOptions::new(vec![t.claude.clone(), t.agy.clone()]) });
+        let t = setup_with(Some(file.clone()));
+        let team = &t.team;
         t.allow_all();
         let settings = |p: Value| team.handle("team/settings", &obj! { "standing" => p });
         let r = settings(obj! { "agy" => "  You may merge pull requests you approved.  " }).unwrap();
@@ -277,8 +279,8 @@ mod live {
         let again = Team::new(TeamOptions { file: Some(file.clone()), ..TeamOptions::new(vec![t.claude.clone(), t.agy.clone()]) });
         assert_eq!(again.board().get("standing").to_json(), r#"{"agy":"You may merge pull requests you approved."}"#);
         again.stop();
-        let _ = std::fs::remove_dir_all(std::path::Path::new(&file).parent().unwrap());
         t.done();
+        let _ = std::fs::remove_dir_all(std::path::Path::new(&file).parent().unwrap());
     }
 
     #[test]

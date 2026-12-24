@@ -220,3 +220,22 @@ fn reading_a_conversation_on_one_device_reads_it_on_the_others() {
     assert_eq!(Value::from(again.get(&sid).seen_at), *got.get("seenAt"));
     let _ = std::fs::remove_file(&file);
 }
+
+#[test]
+fn new_conversation_gets_list_title_automatically_after_first_prompt() {
+    let h = hub("agy", &[("MOCK_LIST_ONLY_TITLE", "1")], None);
+    let r = router(&[h.clone()], 30000, 30);
+    let p = Phone::new(1);
+    r.add_client(&p.client);
+
+    let sid = r.handle_call(&p.client, "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    r.handle_call(&p.client, "session/prompt", obj! {
+        "sessionId" => sid.as_str(),
+        "prompt" => vec![obj! { "type" => "text", "text" => "broken-utf8" }],
+    }).unwrap();
+
+    // Without the client calling session/list, the router's post-turn sync fetches it and broadcasts session_info.
+    let info = p.wait_op("session_info", |m| m.get("sessionId").as_str() == Some(sid.as_str()));
+    assert_eq!(info.get("title").as_str(), Some("哇塞，我觉得这个功能有点太爽了，..."));
+    r.stop();
+}

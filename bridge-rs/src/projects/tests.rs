@@ -974,3 +974,177 @@ fn compaction_when_notes_unchanged_from_system_prompt_adds_nothing_and_fork_keep
     assert_eq!(info2.get("prompt").as_str(), Some("second after fork"));
     t.done();
 }
+
+#[test]
+fn cancelled_coordinator_prompt_keeps_notes_pending_for_the_next_prompt() {
+    use std::sync::mpsc;
+    let t = setup();
+    let pid = t.create(obj! { "context" => "Initial v1." });
+    let sid = t.project(&pid).coordinator.session_id.unwrap();
+
+    // User updates notes to v2.
+    t.call("contextSet", obj! { "projectId" => pid.as_str(), "markdown" => "Updated v2.", "revision" => 1 }).unwrap();
+    assert_eq!(t.p.lock().project(&pid).unwrap().coordinator.seen_notes_revision, Some(1));
+
+    // 1. Cancelled before sent via prompt_cancellable (early Ok(Null) return): notes stay pending and inflight_notes is clear.
+    let pre_cancel = rt::Cancel::new();
+    pre_cancel.cancel();
+    let r = t.claude.prompt_cancellable(
+        Some(&t.phone),
+        obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "dropped" }] },
+        Some(&pre_cancel),
+    ).unwrap();
+    assert!(r.is_null());
+    {
+        let st = t.p.lock();
+        let c = &st.project(&pid).unwrap().coordinator;
+        assert_eq!(c.seen_notes_revision, Some(1));
+        assert_eq!(c.inflight_notes, None);
+    }
+
+    // 2. Cancelled while on its way (mid-turn via prompt_cancellable -> stopReason: "cancelled"):
+    // notes must NOT count as seen and inflight_notes must be cleared.
+    let mid_cancel = rt::Cancel::new();
+    let mid_cancel_bg = mid_cancel.clone();
+    let (h_bg, phone_bg, sid_bg) = (t.claude.clone(), t.phone.clone(), sid.clone());
+    let slow = rt::background("coord-slow", move || {
+        h_bg.prompt_cancellable(
+            Some(&phone_bg),
+            obj! { "sessionId" => sid_bg.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "mock: slow" }] },
+            Some(&mid_cancel_bg),
+        )
+    });
+    t.wait("coordinator running", || Some(()).filter(|_| t.project(&pid).coordinator.running));
+    mid_cancel.cancel();
+    let slow_res = slow.wait().unwrap();
+    assert_eq!(slow_res.get("stopReason").as_str(), Some("cancelled"));
+    t.wait("coordinator idle", || Some(()).filter(|_| !t.project(&pid).coordinator.running));
+    {
+        let st = t.p.lock();
+        let c = &st.project(&pid).unwrap().coordinator;
+        assert_eq!(c.seen_notes_revision, Some(1), "cancelled turn must not mark notes as seen");
+        assert_eq!(c.inflight_notes, None, "inflight_notes must not stay behind after cancellation");
+    }
+
+    // 3. Cancelled in the before_prompt window via archive on a task-news wake, then restored:
+    // the aborted wake never delivers the notes, and the next prompt carries them once.
+    let (entered_tx, entered_rx) = mpsc::channel::<String>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let (exited_tx, exited_rx) = mpsc::channel::<()>();
+    let release = Mutex::new(Some(release_rx));
+    let exited = Mutex::new(Some(exited_tx));
+    let p2 = t.p.clone();
+    let coord_sid = sid.clone();
+    t.p.set_before_prompt(Some(Arc::new(move |s: &str| {
+        if s != coord_sid { return Box::new(()); }
+        p2.set_before_prompt(None);
+        let _ = entered_tx.send(s.to_string());
+        if let Some(rx) = release.lock().unwrap().take() { let _ = rx.recv(); }
+        Box::new(exited.lock().unwrap().take())
+    })));
+    let tid = t.spawn(&pid, "Work", "mock: say done", Value::object());
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    assert_eq!(entered_rx.recv().unwrap(), sid);
+    t.call("archive", obj! { "projectId" => pid.as_str() }).unwrap();
+    release_tx.send(()).unwrap();
+    let _ = exited_rx.recv();
+    {
+        let st = t.p.lock();
+        let c = &st.project(&pid).unwrap().coordinator;
+        assert_eq!(c.seen_notes_revision, Some(1));
+        assert_eq!(c.inflight_notes, None);
+    }
+    t.call("restore", obj! { "projectId" => pid.as_str() }).unwrap();
+
+    // Next prompt carries Updated v2. once, and the one after does not repeat it.
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "after cancel 1" }] }).unwrap();
+    let p_after = mock_prompts(&t.claude, &sid).pop().unwrap();
+    assert!(p_after.contains("Updated v2.") && p_after.contains("revision 2"), "{}", p_after);
+    assert_eq!(t.p.lock().project(&pid).unwrap().coordinator.seen_notes_revision, Some(2));
+    assert_eq!(t.p.lock().project(&pid).unwrap().coordinator.inflight_notes, None);
+
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "after cancel 2" }] }).unwrap();
+    assert_eq!(mock_prompts(&t.claude, &sid).pop().unwrap(), "after cancel 2");
+    t.done();
+}
+
+#[test]
+fn archiving_or_stopping_between_launch_and_prompt_stops_the_task_before_its_turn() {
+    use std::sync::mpsc;
+    let gate = |p: &Projects| {
+        let (entered_tx, entered_rx) = mpsc::channel::<String>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (exited_tx, exited_rx) = mpsc::channel::<()>();
+        let release = Mutex::new(Some(release_rx));
+        let exited = Mutex::new(Some(exited_tx));
+        let p2 = p.clone();
+        p.set_before_prompt(Some(Arc::new(move |sid: &str| {
+            p2.set_before_prompt(None);
+            let _ = entered_tx.send(sid.to_string());
+            if let Some(rx) = release.lock().unwrap().take() { let _ = rx.recv(); }
+            Box::new(exited.lock().unwrap().take())
+        })));
+        (entered_rx, release_tx, exited_rx)
+    };
+
+    // 1. Archive after launch made the session (starting == false) and before h.prompt().
+    let t = setup();
+    let pid = t.create(Value::object());
+    let (entered, release, exited) = gate(&t.p);
+    let tid = t.spawn(&pid, "Edit", "mock: edit", Value::object());
+    let sid = entered.recv().unwrap();
+    assert!(!t.p.lock().task_mut(&pid, &tid).unwrap().starting);
+    assert!(!t.claude.is_busy(&sid));
+    t.call("archive", obj! { "projectId" => pid.as_str() }).unwrap();
+    let after = t.task(&pid, &tid);
+    assert_eq!((after.status, after.wait.as_ref().map(|w| w.reason)), (ProjectTaskStatus::WaitingOnYou, Some(ProjectWaitReason::Stopped)));
+    release.send(()).unwrap();
+    let _ = exited.recv();
+    assert!(!t.claude.is_busy(&sid));
+    assert!(t.claude.pending_of(&sid).is_empty());
+    assert!(t.asked(&t.claude, &sid).is_empty(), "aborted brief must not be sent");
+    // Restore and reply: the task never got its brief, so the reply carries it.
+    t.call("restore", obj! { "projectId" => pid.as_str() }).unwrap();
+    t.call("taskReply", obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "text" => "mock: say resumed" }).unwrap();
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    let asked = t.asked(&t.claude, &sid);
+    assert_eq!(asked.len(), 2, "expected brief + reply after restore");
+    assert_eq!((asked[0].0.as_str(), asked[0].1.get("kind").as_str()), ("mock: edit", Some("brief")));
+    assert_eq!(asked[1].0.as_str(), "mock: say resumed");
+    t.done();
+
+    // 2. Single-task stop in the same post-launch window, and again in the post-reply window.
+    let t = setup();
+    let pid = t.create(Value::object());
+    let (entered, release, exited) = gate(&t.p);
+    let tid = t.spawn(&pid, "Edit", "mock: edit", Value::object());
+    let sid = entered.recv().unwrap();
+    assert!(!t.p.lock().task_mut(&pid, &tid).unwrap().starting);
+    assert!(!t.claude.is_busy(&sid));
+    t.call("taskStop", ids(&pid, &tid)).unwrap();
+    let after = t.task(&pid, &tid);
+    assert_eq!((after.status, after.wait.as_ref().map(|w| w.reason)), (ProjectTaskStatus::WaitingOnYou, Some(ProjectWaitReason::Stopped)));
+    release.send(()).unwrap();
+    let _ = exited.recv();
+    assert!(!t.claude.is_busy(&sid));
+    assert!(t.claude.pending_of(&sid).is_empty());
+    assert!(t.asked(&t.claude, &sid).is_empty(), "aborted brief must not be sent");
+    // Reply goes through normally with the brief, then a second reply stopped before h.prompt() is also dropped.
+    t.call("taskReply", obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "text" => "mock: say first" }).unwrap();
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    let count_before = t.asked(&t.claude, &sid).len();
+    assert_eq!(count_before, 2);
+    let (entered, release, exited) = gate(&t.p);
+    t.call("taskReply", obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "text" => "mock: edit" }).unwrap();
+    assert_eq!(entered.recv().unwrap(), sid);
+    assert!(!t.claude.is_busy(&sid));
+    t.call("taskStop", ids(&pid, &tid)).unwrap();
+    let after = t.task(&pid, &tid);
+    assert_eq!((after.status, after.wait.as_ref().map(|w| w.reason)), (ProjectTaskStatus::WaitingOnYou, Some(ProjectWaitReason::Stopped)));
+    release.send(()).unwrap();
+    let _ = exited.recv();
+    assert!(!t.claude.is_busy(&sid));
+    assert!(t.claude.pending_of(&sid).is_empty());
+    assert_eq!(t.asked(&t.claude, &sid).len(), count_before, "aborted reply must not be sent");
+    t.done();
+}

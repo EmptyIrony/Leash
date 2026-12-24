@@ -797,6 +797,7 @@ impl Hub {
                 parent_auto_approve,
                 parent_commands,
                 parent_title,
+                parent_title_source,
             ) = match st.sessions.get(sid) {
                 Some(parent) => {
                     let (arch, tools, evs, med, seq) = clone_history_before(parent, cut);
@@ -814,6 +815,7 @@ impl Hub {
                         parent.auto_approve,
                         parent.commands.clone(),
                         parent.title.clone(),
+                        parent.title_source,
                     )
                 }
                 None => (
@@ -830,6 +832,7 @@ impl Hub {
                     false,
                     None,
                     Value::Null,
+                    TitleSource::None,
                 ),
             };
 
@@ -857,6 +860,7 @@ impl Hub {
             s.auto_approve = parent_auto_approve;
             s.commands = parent_commands;
             s.title = parent_title.clone();
+            s.title_source = parent_title_source;
             s.loaded = true;
             s.last_session_cost_usd = Some(0.0);
             s.unlisted = Some(Unlisted { at: rt::iso_now(), title: parent_title, prompted: true });

@@ -107,6 +107,29 @@ final class ProjectsTests: XCTestCase {
         XCTAssertEqual(retired.agent, "codex")
     }
 
+    func testApplySessionsFillsMissingStoreTitleWithoutOverwritingExisting() throws {
+        let model = AppModel(persisting: false)
+        let store = model.store(for: "s-agy-1")
+        XCTAssertNil(store.title)
+        XCTAssertNil(store.cwd)
+
+        // Blank title in the list does not populate store.title.
+        model.applySessions([SessionSummary(id: "s-agy-1", agent: "agy", cwd: "", title: "", updatedAt: nil, running: false, pendingCount: 0)], failed: [])
+        XCTAssertNil(store.title)
+        XCTAssertNil(store.cwd)
+
+        // First non-empty list title and cwd fill the cached store.
+        model.applySessions([SessionSummary(id: "s-agy-1", agent: "agy", cwd: "/w", title: "List title...", updatedAt: nil, running: false, pendingCount: 0)], failed: [])
+        XCTAssertEqual(store.title, "List title...")
+        XCTAssertEqual(store.cwd, "/w")
+
+        // A session_info push upgrades the store title, and a subsequent list row must not overwrite it.
+        model.handle(try BridgeFrames.push("session_info", SessionInfoPush(agentId: "agy", sessionId: "s-agy-1", title: "Better title", updatedAt: nil)))
+        XCTAssertEqual(store.title, "Better title")
+        model.applySessions([SessionSummary(id: "s-agy-1", agent: "agy", cwd: "/w", title: "Stale list title...", updatedAt: nil, running: false, pendingCount: 0)], failed: [])
+        XCTAssertEqual(store.title, "Better title")
+    }
+
     func testNotificationLink() {
         XCTAssertEqual(ProjectAlerts.link(project: "p1", task: "t2"), "leash://project?id=p1&task=t2")
         XCTAssertEqual(ProjectAlerts.link(project: "p1", task: nil), "leash://project?id=p1")
