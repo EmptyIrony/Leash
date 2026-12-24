@@ -2,8 +2,8 @@
 //! review, failed, stopped), its agent goes away. A turn under way is read every so often for its latest line, never per
 //! chunk.
 
-use super::outputs::Tools;
-use super::state::{wait, TaskRec, MAX_SPANS};
+use super::outputs::{FileScope, Tools};
+use super::state::{wait, MAX_SPANS};
 use super::tasks::agent_was_gone;
 use super::{Projects, St};
 use crate::handoff::words::{clip_str, first_line, key, typed, TurnReader, MAX_TEXT};
@@ -141,9 +141,15 @@ impl Projects {
         for (s, u) in &events { l.seq = *s; l.take(u); }
         let said = l.reader.take_you();
         if !l.step().is_empty() { t.task.step = l.step().to_string(); }
-        t.keep_outputs();
+        let made = l.tools.drain();
         // "continue" is a button, not words
         if !said.is_empty() && !said.starts_with("<leash-continue>") { t.entry(ProjectEntryKind::You, |e| e.text = Some(clip_str(&said, MAX_TEXT))); }
+        if !made.is_empty() {
+            let scope = st.project(pid).and_then(|p| p.task(tid).map(|t| FileScope::for_task(&self.hubs, &self.places, &st.projects, p, t, false)));
+            if let (Some(scope), Some(t)) = (scope, st.task_mut(pid, tid)) {
+                for m in made { t.produced_in(m, &scope); }
+            }
+        }
         if spoke { self.stepped_in(st, pid); }
     }
 
@@ -339,12 +345,3 @@ impl Projects {
 
 /// As a task's own error does it: an answer the caller of a hub got.
 pub(super) fn reason_of(e: &crate::acp::RpcError) -> ProjectWaitReason { if agent_was_gone(e) { ProjectWaitReason::AgentDown } else { ProjectWaitReason::Failed } }
-
-impl TaskRec {
-    /// What the turn has produced so far goes to the task's outputs.
-    fn keep_outputs(&mut self) {
-        let Some(mut l) = self.live.take() else { return };
-        for made in l.tools.drain() { self.produced(made); }
-        self.live = Some(l);
-    }
-}
