@@ -1,6 +1,7 @@
 //! Subagents: child sessions the agent announces (subagent_update), filed under their root session; and the ones
 //! made up from agy's invoke_subagent tool calls, since `agy acp` has no subagent_update yet.
 
+use super::snapshot::{is_truncation_marker, Ev};
 use super::state::*;
 use super::util::{child_busy, extract_tool_text, is_obj, normalize_update, CHILD_DROPPED};
 use super::{subagents_running, Hub, HubEvent, Locked, SubagentQuery, SubagentStatus};
@@ -147,7 +148,7 @@ impl Hub {
         let before = if loading.is_some() { subagents_running(st, &root) } else { 0 };
         let mut c = st.children.get(&cid).cloned().unwrap_or(Child {
             root: root.clone(), parent: parent_id.to_string(), title: Value::Null, description: Value::Null, state: Value::Null,
-            live: false, synthetic: false, tool_call_id: Value::Null, agy_conversation_id: None, launched_at: 0,
+            model_config: Value::Null, live: false, synthetic: false, tool_call_id: Value::Null, agy_conversation_id: None, launched_at: 0,
             launch_completed_at: 0, seen_busy_in_db: false, settled: false, modeled: false, prompted: false, replied: false,
         });
         for k in ["title", "description", "state"] {
@@ -228,9 +229,12 @@ impl Hub {
         if let Some(ch) = c.as_mut() {
             if model.truthy() && model.as_str() != Some("inherit") && !ch.modeled {
                 ch.modeled = true;
-                st.children.get_mut(&child_id).unwrap().modeled = true;
                 let opt = obj! { "id" => "model", "category" => "model", "type" => "select", "currentValue" => model.clone(), "options" => vec![obj! { "value" => model.clone(), "name" => model.clone() }] };
-                self.record(st, sid, obj! { "sessionUpdate" => "config_option_update", "configOptions" => vec![opt], "_meta" => leash_meta(Some(&child_id)) });
+                let opts = Value::Array(vec![opt]);
+                let cm = st.children.get_mut(&child_id).unwrap();
+                cm.modeled = true;
+                cm.model_config = opts.clone();
+                self.record(st, sid, obj! { "sessionUpdate" => "config_option_update", "configOptions" => opts, "_meta" => leash_meta(Some(&child_id)) });
             }
             if let Some(pr) = prompt.filter(|p| !p.is_empty()) {
                 if !ch.prompted {
@@ -470,8 +474,88 @@ impl Hub {
         let u = normalize_update(if update.is_null() { &Value::Null } else { update });
         let u = if u.is_null() { Value::object() } else { u };
         if u.get("sessionUpdate").as_str().is_some_and(|k| CHILD_DROPPED.contains(&k)) { return; }
+        if u.get("sessionUpdate").as_str() == Some("config_option_update") && u.get("configOptions").truthy() {
+            if let Some(c) = st.children.get_mut(child_id) { c.model_config = u.get("configOptions").clone(); }
+        }
         self.track_subagent(st, child_id, &u, None);
         let rec = LeashMeta { subagent: Some(child_id.to_string()), ..Default::default() }.merged_into(u);
         self.record(st, root, rec);
+    }
+}
+
+/// Carry forward `subagent_update` (and model config) for subagents whose initial announcement fell before
+/// a paged or trimmed attach snapshot, so clients always see every running subagent (matching `AttachResult.subagents`)
+/// and every subagent referenced in the page with its title, type, model, and state.
+pub(crate) fn carry_forward_subagents(st: &State, sid: &str, events: &mut Vec<Ev>) {
+    let mut announced_state: HashSet<String> = HashSet::new();
+    let mut announced_title: HashSet<String> = HashSet::new();
+    let mut announced_desc: HashSet<String> = HashSet::new();
+    let mut has_model: HashSet<String> = HashSet::new();
+    let mut referenced: HashSet<String> = HashSet::new();
+    for ev in events.iter() {
+        let u = &ev.update;
+        if let Some(sub) = super::util::subagent_of(u).as_str() {
+            referenced.insert(sub.to_string());
+            if u.get("sessionUpdate").as_str() == Some("config_option_update") && u.get("configOptions").truthy() {
+                has_model.insert(sub.to_string());
+            }
+        }
+        if u.get("sessionUpdate").as_str() == Some("subagent_update") {
+            if let Some(cid) = u.get("sessionId").as_str() {
+                referenced.insert(cid.to_string());
+                if !u.get("state").is_null() { announced_state.insert(cid.to_string()); }
+                if !u.get("title").is_null() { announced_title.insert(cid.to_string()); }
+                if !u.get("description").is_null() { announced_desc.insert(cid.to_string()); }
+            }
+        }
+    }
+    let mut needed: HashSet<String> = HashSet::new();
+    for (cid, c) in st.children.iter() {
+        if c.root != sid { continue; }
+        let running = c.live && child_busy(&c.state);
+        if running || referenced.contains(cid) {
+            let mut cur = cid.as_str();
+            while needed.insert(cur.to_string()) {
+                let Some(ch) = st.children.get(cur) else { break };
+                if ch.parent == sid || ch.parent == cur { break; }
+                cur = ch.parent.as_str();
+            }
+        }
+    }
+    if needed.is_empty() { return; }
+    let insert_at = usize::from(is_truncation_marker(events.first()));
+    let base_seq = events.get(insert_at).map(|e| e.seq.saturating_sub(1)).unwrap_or(0);
+    let mut prefix: Vec<Ev> = Vec::new();
+    for (cid, c) in st.children.iter() {
+        if c.root != sid || !needed.contains(cid) { continue; }
+        // Never carry forward a stale "running" from a load replay (`!c.live`).
+        let carry_state = !c.state.is_null() && (!child_busy(&c.state) || c.live);
+        let need_state = carry_state && !announced_state.contains(cid);
+        let need_title = !c.title.is_null() && !announced_title.contains(cid);
+        let need_desc = !c.description.is_null() && !announced_desc.contains(cid);
+        let need_model = !c.model_config.is_null() && !has_model.contains(cid);
+        let need_announce = need_state || need_title || need_desc || (c.parent != sid && !referenced.contains(cid));
+        if need_announce {
+            let mut ann = obj! { "sessionUpdate" => "subagent_update", "sessionId" => cid.as_str() };
+            if !c.title.is_null() { ann.set("title", c.title.clone()); }
+            if !c.description.is_null() { ann.set("description", c.description.clone()); }
+            if need_state { ann.set("state", c.state.clone()); }
+            let parent = (c.parent != sid).then(|| c.parent.as_str());
+            ann.set("_meta", leash_meta(parent));
+            prefix.push(Ev { seq: base_seq, update: ann });
+        }
+        if need_model {
+            prefix.push(Ev {
+                seq: base_seq,
+                update: obj! {
+                    "sessionUpdate" => "config_option_update",
+                    "configOptions" => c.model_config.clone(),
+                    "_meta" => leash_meta(Some(cid.as_str())),
+                },
+            });
+        }
+    }
+    if !prefix.is_empty() {
+        events.splice(insert_at..insert_at, prefix);
     }
 }
