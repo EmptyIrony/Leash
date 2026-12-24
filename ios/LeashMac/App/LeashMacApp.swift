@@ -80,7 +80,7 @@ private struct MacWindowReader: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> Reader {
-        let v = Reader()
+        let v = Reader(frame: .zero)
         v.found = found
         return v
     }
