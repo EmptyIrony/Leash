@@ -60,6 +60,16 @@ impl Hub {
         for c in &s.subscribers { c.send(msg.clone()); }
     }
 
+    /// Push a transient ACP update (not part of `s.events` or `s.archive`, e.g. `prompt_suggestions_update`)
+    /// to attached subscribers with the next monotonic `seq`.
+    pub(crate) fn push_ephemeral_update(&self, s: &mut Session, update: Value) {
+        s.last_active = rt::now_ms();
+        if s.loading.is_some() { return; }
+        s.seq += 1;
+        let msg = crate::protocol::UpdatePush { agent_id: self.id.clone(), session_id: s.session_id.clone(), epoch: s.epoch.clone(), seq: s.seq }.frame(update);
+        for c in &s.subscribers { c.send(msg.clone()); }
+    }
+
     /// One slice of a picture's base64, from character `offset`; the phone asks on until it has `total` characters.
     pub fn media(&self, params: &Value) -> RpcResult {
         let p: MediaParams = params_of(params)?;

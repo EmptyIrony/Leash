@@ -160,7 +160,7 @@ extension AppModel {
     }
 
     /// The keys of a `bridge/attach` result that are loose ACP JSON beside `AttachResult` (bridge-rs protocol/conversation.rs).
-    nonisolated static let attachContentKeys: Set<String> = ["events", "configOptions", "modes", "availableCommands", "pending", "_dbg"]
+    nonisolated static let attachContentKeys: Set<String> = ["events", "configOptions", "modes", "availableCommands", "promptSuggestions", "pending", "_dbg"]
 
     func attach(_ s: ChatStore) async {
         guard isReady(s.agent) else { s.pendingAttach = true; return }
@@ -204,6 +204,7 @@ extension AppModel {
             s.setConfigOptions(r["configOptions"])
             s.setModes(r["modes"])
             s.setCommands(r["availableCommands"])
+            s.setPromptSuggestions(r["promptSuggestions"])
             s.autoApprove = a.autoApprove
             notePhoneUse(s.sessionId, a.phoneUse)
             syncKeepRunning()

@@ -46,8 +46,8 @@ impl Hub {
                 // which makes claude-agent-acp / codex-acp treat the client as JetBrains AIR and downgrade subagents
                 // to AIR's subagent_spawned draft)
                 "subagents" => obj! {},
-                // session cursors & rewind (ACP unstable; claude-agent-acp v1 enables session/rewind from this)
-                "session" => obj! { "cursors" => obj! {}, "rewind" => obj! {} },
+                // session cursors, rewind & prompt suggestions (ACP unstable; claude-agent-acp enables these from here)
+                "session" => obj! { "cursors" => obj! {}, "rewind" => obj! {}, "promptSuggestions" => obj! {} },
             },
             "clientInfo" => obj! { "name" => "leash-bridge", "title" => "Leash", "version" => super::BRIDGE_VERSION },
         };
@@ -121,6 +121,7 @@ impl Hub {
             let s = st.sessions.get_mut(&sid).unwrap();
             s.loaded = false;
             s.loading = None;
+            s.prompt_suggestions = None;
             if s.running {
                 s.running = false;
                 s.last_stop_reason = Some("agent_exited".into());

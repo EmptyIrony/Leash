@@ -162,6 +162,7 @@
     <string name="send_next">Send next</string>
     <string name="run">Run</string>
     <string name="command_insert">Insert the command</string>
+    <string name="accept_suggestion">Accept suggestion</string>
     <string name="send_now">Send now</string>
     <string name="removed">Removed</string>
     <string name="undo">Undo</string>

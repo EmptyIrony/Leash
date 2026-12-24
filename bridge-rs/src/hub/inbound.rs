@@ -103,6 +103,15 @@ impl Hub {
                 if s.running && u.get("content").get("type").as_str() == Some("text") && !s.synth_user_text.is_empty()
                     && s.synth_user_text.contains(&u.get("content").get("text").to_js_string()) { return; }
             }
+            "prompt_suggestions_update" => {
+                let raw_list = u.get("suggestions");
+                let arr = if raw_list.is_array() { raw_list.clone() } else { Value::Array(vec![]) };
+                let s = st.sessions.get_mut(&sid).unwrap();
+                if s.loading.is_some() { return; }
+                s.prompt_suggestions = if arr.items().is_empty() { None } else { Some(arr.clone()) };
+                self.push_ephemeral_update(s, obj! { "sessionUpdate" => "prompt_suggestions_update", "suggestions" => arr });
+                return;
+            }
             "usage_update" => {
                 let s = st.sessions.get_mut(&sid).unwrap();
                 if let Some(m) = u.at(&["_meta", "_claude/model"]).as_str().filter(|m| !m.is_empty()) {

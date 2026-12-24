@@ -116,6 +116,21 @@ struct IOSChatDock: View {
         return hasDraft
     }
 
+    var activePromptSuggestion: String? {
+        guard composerEnabled, !store.running, !trayVisible,
+              !hasDraft, store.queued.isEmpty,
+              !IOSVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)"),
+              let s = store.promptSuggestions.first, !s.isEmpty else { return nil }
+        return s
+    }
+
+    func acceptPromptSuggestion() {
+        guard let s = activePromptSuggestion else { return }
+        composer.draft = s
+        composerFocused = true
+        Haptics.selection()
+    }
+
     var paletteMatches: [AgentCommand] {
         let d = composer.draft
         guard composerFocused, d.hasPrefix("/"), !d.contains(where: \.isWhitespace) else { return [] }
@@ -220,6 +235,12 @@ struct IOSChatDock: View {
                             .glassEffectTransition(.materialize)
                             .transition(Motion.tray)
                     }
+                    if commands.isEmpty, let suggestion = activePromptSuggestion {
+                        promptSuggestionBar(suggestion)
+                            .glassEffectID("suggestion", in: glassNS)
+                            .glassEffectTransition(.materialize)
+                            .transition(Motion.tray)
+                    }
                     slab
                 }
                 .padding(.horizontal, 12)
@@ -233,6 +254,7 @@ struct IOSChatDock: View {
             .animation(Motion.layout, value: store.sideQuestions.map(\.id))
             .animation(Motion.layout, value: store.runningSubagents.isEmpty)
             .animation(Motion.layout, value: commands.isEmpty)
+            .animation(Motion.layout, value: activePromptSuggestion)
             .animation(Motion.layout, value: store.running)
             .animation(Motion.layout, value: composerFocused)
             .animation(Motion.disclose, value: store.removedQueued)

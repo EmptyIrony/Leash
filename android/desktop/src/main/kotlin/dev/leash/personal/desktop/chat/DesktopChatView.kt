@@ -414,10 +414,11 @@ internal fun DesktopChatView(
                     }
                 }
                 LiveTelemetryPill(store = store, composerFocused = cs.focused, trayVisible = trayVisible, settleTick = cs.settleTick, onTap = { telemetryOpen = true })
+                val promptSuggestion = store.promptSuggestions.firstOrNull()?.takeIf { composerEnabled && !running && !trayVisible && queued.isEmpty() }
                 DesktopComposer(
                     store = store, cs = cs, placeholder = placeholder, kind = kind, enabled = composerEnabled, canSend = canSend,
                     canSteer = state.steers(agent), trayVisible = trayVisible, error = composerError, modeStatus = modeStatus,
-                    pickedCommand = pickedCommand, hostContext = ctx,
+                    pickedCommand = pickedCommand, promptSuggestion = promptSuggestion, hostContext = ctx,
                     onSend = ::send, onStop = { model.cancel(store) }, onSendNext = { sendDraft(true) },
                     onDismissError = ::clearComposerError, onDropFiles = ::takeFiles, onPaste = ::paste,
                 ) {

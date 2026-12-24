@@ -8,6 +8,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 
 /**
  * Per-session transcript store (ported from ios Core/Chat/ChatStore*.swift). Plain fields; every change bumps [version],
@@ -44,7 +45,10 @@ class ChatStore(
             if (_running != value) {
                 val wasRunning = _running
                 _running = value
-                if (!wasRunning && value) resetLiveTelemetry()
+                if (!wasRunning && value) {
+                    resetLiveTelemetry()
+                    promptSuggestions = emptyList()
+                }
                 if (wasRunning && !value) finalizeTrailingThought()
                 touch()
             }
@@ -56,6 +60,7 @@ class ChatStore(
     var modes: List<SessionMode> by tracked(emptyList())
     var currentMode: String? by tracked(null)
     var commands: List<AgentCommand> by tracked(emptyList())
+    var promptSuggestions: List<String> by tracked(emptyList())
     var usage: Pair<Int, Int>? by tracked(null)
     var autoApprove by tracked(false)
     var turnStartedAtMs: Long? by tracked(null)
@@ -176,6 +181,27 @@ class ChatStore(
             val n = if (raw.startsWith("/")) raw.substring(1) else raw
             if (n.isEmpty() || !seen.add(n)) return@mapNotNull null
             AgentCommand(n, c["description"].string ?: "", c["input"]["hint"].string)
+        }
+    }
+
+    /** Parses ACP `prompt_suggestions_update`'s `suggestions` array (also returned by `bridge/attach`). */
+    fun setPromptSuggestions(j: JsonElement?) {
+        if (j == null || j is JsonNull) {
+            promptSuggestions = emptyList()
+            return
+        }
+        val arr = j.array ?: return
+        val seen = mutableSetOf<String>()
+        promptSuggestions = arr.mapNotNull { item ->
+            val blocks = item["prompt"].array ?: return@mapNotNull null
+            val text = blocks.mapNotNull { b ->
+                when (b["type"].string) {
+                    "text" -> b["text"].string
+                    "resource_link" -> b["name"].string ?: b["uri"].string
+                    else -> null
+                }
+            }.joinToString("").trim()
+            if (text.isEmpty() || !seen.add(text)) null else text
         }
     }
 

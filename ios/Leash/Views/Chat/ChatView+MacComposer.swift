@@ -313,11 +313,26 @@ extension ChatView {
         }
     }
 
+    var activePromptSuggestion: String? {
+        guard composerEnabled, !store.running, !trayVisible,
+              draft.isEmpty, images.isEmpty, files.isEmpty, store.queued.isEmpty,
+              let s = store.promptSuggestions.first, !s.isEmpty else { return nil }
+        return s
+    }
+
+    func acceptPromptSuggestion() -> Bool {
+        guard let s = activePromptSuggestion else { return false }
+        draft = s
+        composerFocused = true
+        return true
+    }
+
     var macComposerField: some View {
         let voiceOwner = "chat.\(store.sessionId)"
         let voiceActive = MacVoiceInput.shared.isRecording(for: voiceOwner)
+        let suggestion = voiceActive ? nil : activePromptSuggestion
         return ZStack(alignment: .topLeading) {
-            TextField(placeholder, text: $draft, axis: .vertical)
+            TextField(suggestion == nil ? placeholder : "", text: $draft, axis: .vertical)
                 .lineLimit(1...10)
                 .font(isShell ? Theme.MacFont.composerMono : Theme.MacFont.composer)
                 .lineSpacing(4)
@@ -334,6 +349,33 @@ extension ChatView {
                 }
                 .opacity(voiceActive ? 0 : 1)
                 .allowsHitTesting(!voiceActive)
+
+            if let suggestion {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: suggestion)
+                        .font(Theme.MacFont.composer)
+                        .lineSpacing(4)
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                        .allowsHitTesting(false)
+                    Spacer(minLength: 4)
+                    Button {
+                        _ = acceptPromptSuggestion()
+                    } label: {
+                        Text(verbatim: "Tab")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Theme.textTertiary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Theme.macSunkenBg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .overlay { RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Theme.macSunkenBorder) }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Accept suggestion")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             if voiceActive {
                 MacVoiceInPlaceField(

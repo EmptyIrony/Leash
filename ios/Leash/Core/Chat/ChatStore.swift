@@ -16,6 +16,7 @@ final class ChatStore {
         didSet {
             if !oldValue && running {
                 resetLiveTelemetry()
+                promptSuggestions = []
             } else if oldValue && !running {
                 finalizeTrailingThought()
             }
@@ -28,6 +29,8 @@ final class ChatStore {
     var modes: [SessionMode] = []
     var currentMode: String?
     var commands: [AgentCommand] = []
+    /// Predicted next prompts from ACP `prompt_suggestions_update` (transient; cleared on new turn).
+    var promptSuggestions: [String] = []
     var usage: (used: Int, size: Int)?
     /// Its context in the provider's prompt cache, when the bridge knows of one.
     var promptCache: PromptCache?
@@ -458,5 +461,25 @@ final class ChatStore {
         }
         flushRun(last: true)
         return items
+    }
+
+    /// Parses ACP `prompt_suggestions_update`'s `suggestions` array (also returned by `bridge/attach`).
+    func setPromptSuggestions(_ j: JSON?) {
+        guard let j, !j.isNull else { promptSuggestions = []; return }
+        guard let arr = j.array else { return }
+        var seen = Set<String>()
+        promptSuggestions = arr.compactMap { item in
+            guard let blocks = item["prompt"]?.array else { return nil }
+            let parts: [String] = blocks.compactMap { b in
+                switch b["type"]?.string {
+                case "text": return b["text"]?.string
+                case "resource_link": return b["name"]?.string ?? b["uri"]?.string
+                default: return nil
+                }
+            }
+            let text = parts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, seen.insert(text).inserted else { return nil }
+            return text
+        }
     }
 }

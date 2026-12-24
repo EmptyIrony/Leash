@@ -11,6 +11,7 @@ internal fun ChatStore.resetEntries(events: List<JsonElement>) {
     toolIndex.clear()
     resetTurnPlans()
     subIndex.clear()
+    promptSuggestions = emptyList()
     for (e in events) applyUpdate(e["update"] ?: JsonNull, seq = e["seq"].int)
     pendingEcho = null
     adoptedEcho = null
@@ -222,6 +223,7 @@ internal fun ChatStore.applyUpdate(u: JsonElement, live: Boolean = false, seq: I
         "current_mode_update" -> { currentMode = u["currentModeId"].string; false }
         "session_info_update" -> { u["title"].string?.let { title = it }; false }
         "available_commands_update" -> { setCommands(u["availableCommands"]); false }
+        "prompt_suggestions_update" -> { setPromptSuggestions(u["suggestions"]); false }
         "usage_update" -> {
             val used = u["used"].int
             val size = u["size"].int

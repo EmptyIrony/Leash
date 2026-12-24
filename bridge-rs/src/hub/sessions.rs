@@ -480,6 +480,7 @@ impl Hub {
         out.set("configOptions", s.config_options.clone());
         out.set("modes", s.modes.clone());
         out.set("availableCommands", s.commands.clone());
+        out.set("promptSuggestions", s.prompt_suggestions.clone());
         out.set("pending", pending);
         out.set("_dbg", obj! { "hubIn" => dbg_in, "lock" => dbg_lock - dbg_in, "load" => dbg_load - dbg_lock, "events" => events.len(), "hubOut" => rt::now_ms() });
         drop(st);

@@ -58,6 +58,7 @@ internal fun ChatDock(
     queued: List<QueuedMessage>,
     removedQueued: RemovedQueued?,
     commands: List<AgentCommand>,
+    promptSuggestions: List<String>,
     trayVisible: Boolean,
     running: Boolean,
     composerEnabled: Boolean,
@@ -106,6 +107,16 @@ internal fun ChatDock(
     val hasAttachments = images.isNotEmpty() || files.isNotEmpty()
     val hasDraft = ComposerLogic.hasDraft(draft.text, hasAttachments)
     val horizonSnap = if (running) store.liveTelemetrySnapshot() else null
+    val promptSuggestion = promptSuggestions.firstOrNull()?.takeIf {
+        composerEnabled && !running && !trayVisible && !hasDraft && queued.isEmpty() && !voiceActive && commands.isEmpty()
+    }
+    fun acceptPromptSuggestion(): Boolean {
+        val text = promptSuggestion ?: return false
+        onDraftChange(TextFieldValue(text, TextRange(text.length)))
+        focusRequester.requestFocus()
+        buzz(Haptic.Selection)
+        return true
+    }
 
     Box(modifier.fillMaxWidth().onSizeChanged { onHeightChanged(it.height) }) {
         DockFade()
@@ -184,6 +195,15 @@ internal fun ChatDock(
                     settleTick = settleTick,
                     onTap = onOpenTelemetry,
                 )
+                AnimatedVisibility(
+                    visible = promptSuggestion != null,
+                    enter = Motion.materializeEnter(reduced),
+                    exit = Motion.materializeExit(reduced),
+                ) {
+                    promptSuggestion?.let { text ->
+                        PromptSuggestionBar(text, agentTint) { acceptPromptSuggestion() }
+                    }
+                }
                 ComposerSlab(
                     value = draft,
                     onValueChange = onDraftChange,
@@ -208,6 +228,7 @@ internal fun ChatDock(
                     onSendNext = onSendNext,
                     onDismissError = onDismissError,
                     onLeaveMode = onLeaveMode,
+                    onTab = ::acceptPromptSuggestion,
                     launchTick = launchTick,
                     voiceStatus = if (voiceCapturing) ({
                         VoiceStatusBar(

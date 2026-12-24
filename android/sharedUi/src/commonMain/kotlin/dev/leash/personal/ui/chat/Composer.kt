@@ -9,23 +9,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -59,6 +64,7 @@ import dev.leash.personal.ui.design.components.ComposerSlab as DesignComposerSla
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.accept_suggestion
 import dev.leash.personal.ui.res.add_menu
 import dev.leash.personal.ui.res.ask_side_question
 import dev.leash.personal.ui.res.choose_files
@@ -123,6 +129,7 @@ fun ComposerSlab(
     onSendNext: () -> Unit,
     onDismissError: () -> Unit,
     onLeaveMode: () -> Unit,
+    onTab: (() -> Boolean)? = null,
     launchTick: Int = 0,
     topBar: (@Composable () -> Unit)? = null,
     voiceStatus: (@Composable () -> Unit)? = null,
@@ -167,8 +174,14 @@ fun ComposerSlab(
             .focusRequester(focusRequester)
             .onFocusChanged { onFocusChanged(it.isFocused) }
             .onPreviewKeyEvent { e ->
-                // a hardware keyboard: Ctrl/Cmd + Enter sends
-                if (e.type == KeyEventType.KeyDown && e.key == Key.Enter && (e.isCtrlPressed || e.isMetaPressed)) { onSend(); true } else false
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when {
+                    // a hardware keyboard: Ctrl/Cmd + Enter sends
+                    e.key == Key.Enter && (e.isCtrlPressed || e.isMetaPressed) -> { onSend(); true }
+                    // plain Tab accepts an inline prompt suggestion when offered
+                    e.key == Key.Tab && !e.isShiftPressed && !e.isCtrlPressed && !e.isAltPressed && !e.isMetaPressed -> onTab?.invoke() ?: false
+                    else -> false
+                }
             }
             .semantics { contentDescription = placeholder },
         above = if (error == null && voiceStatus == null && commandStatus == null && modeStatus == null && attachments == null) null else ({
@@ -210,6 +223,32 @@ private fun PrimaryAction(glyph: ActionGlyph, steerable: Boolean, launchTick: In
         )
         LeashMenu(menu, { menu = false }) {
             LeashMenuItem(sendNextLabel, { menu = false; onSendNext() }, icon = LeashIcons.send)
+        }
+    }
+}
+
+/** Predicted next prompt offered above the mobile composer (ios promptSuggestionBar). Tapping fills the draft. */
+@Composable
+fun PromptSuggestionBar(text: String, accent: Color, onAccept: () -> Unit) {
+    val c = Leash.colors
+    TrayShell(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .pressable(scale = PressScale.Row, onClickLabel = stringResource(Res.string.accept_suggestion), onClick = onAccept),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(LeashIcons.sparkles, null, Modifier.size(14.dp), tint = accent)
+            Text(
+                text,
+                style = Leash.type.subheadline,
+                color = c.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(LeashIcons.chevronRight, null, Modifier.size(14.dp), tint = c.textTertiary)
         }
     }
 }

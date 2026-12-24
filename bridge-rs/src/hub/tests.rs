@@ -1309,3 +1309,39 @@ fn paged_attach_carries_forward_running_subagents_announced_before_page_cut() {
 
     h.stop();
 }
+
+#[test]
+fn prompt_suggestions_are_ephemeral_pushed_attached_and_cleared_on_empty() {
+    let h = Hub::new(HubOptions { id: "claude".into(), label: "Claude Code".into(), log: Arc::new(|_| {}), ..Default::default() });
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = "s-suggest";
+    {
+        let mut st = h.lock();
+        let s = h.session_mut(&mut st, sid, Some("/tmp"));
+        s.loaded = true;
+        s.subscribe(&p.client);
+    }
+    let sugg = vec![obj! { "prompt" => vec![obj! { "type" => "text", "text" => "Run the tests" }] }];
+    h.on_agent_notification("session/update", obj! {
+        "sessionId" => sid,
+        "update" => obj! { "sessionUpdate" => "prompt_suggestions_update", "suggestions" => sugg },
+    });
+    let live = p.wait_op("update", |m| m.at(&["update", "sessionUpdate"]).as_str() == Some("prompt_suggestions_update"));
+    assert_eq!(live.at(&["update", "suggestions"]).idx(0).get("prompt").idx(0).get("text").as_str(), Some("Run the tests"));
+
+    let p2 = Phone::new(2);
+    h.add_client(&p2.client);
+    let att = h.attach(Some(&p2.client), &obj! { "sessionId" => sid }).unwrap();
+    assert_eq!(att.get("promptSuggestions").idx(0).get("prompt").idx(0).get("text").as_str(), Some("Run the tests"));
+    assert!(att.get("events").items().is_empty(), "suggestions must not pollute session event log");
+
+    h.on_agent_notification("session/update", obj! {
+        "sessionId" => sid,
+        "update" => obj! { "sessionUpdate" => "prompt_suggestions_update", "suggestions" => Value::Array(vec![]) },
+    });
+    let cleared = p.wait_op("update", |m| m.at(&["update", "sessionUpdate"]).as_str() == Some("prompt_suggestions_update") && m.at(&["update", "suggestions"]).items().is_empty());
+    assert!(cleared.at(&["update", "suggestions"]).items().is_empty());
+    let att2 = h.attach(Some(&p2.client), &obj! { "sessionId" => sid }).unwrap();
+    assert!(att2.get("promptSuggestions").is_null());
+}

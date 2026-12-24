@@ -80,6 +80,11 @@ extension IOSChatDock {
                             if press.modifiers.contains(.command) { send(); return .handled }
                             return .ignored
                         }
+                        .onKeyPress(.tab, phases: .down) { press in
+                            guard press.modifiers.isEmpty, activePromptSuggestion != nil else { return .ignored }
+                            acceptPromptSuggestion()
+                            return .handled
+                        }
                     if iosVoiceActive {
                         IOSVoiceInPlaceField(
                             ownerID: voiceOwner,
@@ -258,6 +263,34 @@ extension IOSChatDock {
         .foregroundStyle(Theme.textSecondary)
         .lineLimit(1).truncationMode(.tail)
         .padding(.horizontal, 8).padding(.top, 4)
+    }
+
+    func promptSuggestionBar(_ text: String) -> some View {
+        Button {
+            acceptPromptSuggestion()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.agentTint(for: store.agent))
+                Text(verbatim: text)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "arrow.up.left")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        }
+        .buttonStyle(.pressable(scale: 0.985))
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Theme.Radius.row))
+        .accessibilityLabel("Accept suggestion")
+        .accessibilityValue(text)
     }
 
     var placeholder: String {

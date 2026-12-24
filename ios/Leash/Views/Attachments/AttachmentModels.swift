@@ -163,11 +163,12 @@ extension ImageTools {
 extension View {
     /// Keys the Mac composer takes before its text field does, while `focused` (it has focus):
     /// * ⇧Return starts a new line (Return sends; ⌥Return already makes a new line);
+    /// * Tab accepts an inline prompt suggestion when `onTab` returns true;
     /// * ⌘V with files or a picture on the clipboard hands them to `take` instead of pasting them as text (only when
     ///   `pastes`). There the field editor answers Paste before any SwiftUI handler would.
-    func composerKeys(focused: Bool, pastes: Bool, take: @escaping (PastedAttachment) -> Void) -> some View {
+    func composerKeys(focused: Bool, pastes: Bool, onTab: (() -> Bool)? = nil, take: @escaping (PastedAttachment) -> Void) -> some View {
         #if os(macOS)
-        return background { ComposerKeyMonitor(focused: focused, pastes: pastes, take: take).frame(width: 0, height: 0) }
+        return background { ComposerKeyMonitor(focused: focused, pastes: pastes, onTab: onTab, take: take).frame(width: 0, height: 0) }
         #else
         return self
         #endif
@@ -180,6 +181,7 @@ extension View {
 private struct ComposerKeyMonitor: NSViewRepresentable {
     var focused: Bool
     var pastes: Bool
+    var onTab: (() -> Bool)?
     var take: (PastedAttachment) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -194,6 +196,7 @@ private struct ComposerKeyMonitor: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {
         context.coordinator.focused = focused
         context.coordinator.pastes = pastes
+        context.coordinator.onTab = onTab
         context.coordinator.take = take
     }
 
@@ -203,6 +206,7 @@ private struct ComposerKeyMonitor: NSViewRepresentable {
         weak var view: NSView?
         var focused = false
         var pastes = false
+        var onTab: (() -> Bool)?
         var take: (PastedAttachment) -> Void = { _ in }
         private var monitor: Any?
 
@@ -223,6 +227,11 @@ private struct ComposerKeyMonitor: NSViewRepresentable {
             // only this chat's window (several can be open)
             guard focused, let window = view?.window, event.window === window else { return false }
             let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])   // Caps Lock doesn't count
+            // plain Tab (not ⇧Tab): accept an inline prompt suggestion when the composer offers one
+            if let onTab, modifiers.isEmpty, event.keyCode == 48 {
+                if let editor = window.firstResponder as? NSTextView, editor.hasMarkedText() { return false }
+                if onTab() { return true }
+            }
             // ⇧Return (or ⇧Enter on a keypad): a new line where the cursor is, undoable, as ⌥Return does. Not while an
             // input method is composing: there Return belongs to it
             if modifiers == .shift, event.keyCode == 36 || event.keyCode == 76 {

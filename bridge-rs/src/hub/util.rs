@@ -6,7 +6,7 @@ use crate::text::{js_trim, upper_first};
 pub const CHUNK_KINDS: [&str; 3] = ["agent_message_chunk", "agent_thought_chunk", "user_message_chunk"];
 pub const BLOCKED_METHODS: [&str; 3] = ["initialize", "authenticate", "logout"];
 /// Child-session updates about state the phone keeps only for the root session.
-pub const CHILD_DROPPED: [&str; 4] = ["available_commands_update", "usage_update", "current_mode_update", "session_info_update"];
+pub const CHILD_DROPPED: [&str; 5] = ["available_commands_update", "usage_update", "current_mode_update", "session_info_update", "prompt_suggestions_update"];
 
 /// How claude-agent-acp writes a resource_link into the transcript: "[@name](file:///…)" (its formatUriAsLink).
 pub fn link_text(b: &Value) -> String {

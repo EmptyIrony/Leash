@@ -121,6 +121,7 @@ pub struct Session {
     pub speed_clock: crate::usage::TurnSpeedClock,
     pub subscribers: Vec<ClientRef>,
     pub commands: Option<Value>,
+    pub prompt_suggestions: Option<Value>,
     pub last_active: u64,
     pub ext_baseline: Option<f64>,
     pub released_elsewhere: bool,
@@ -144,7 +145,7 @@ impl Session {
             synth_user_text: String::new(), auto_approve: false, queue: Vec::new(), steer_after_pending: false, hold_queue: false, accum_usage: None,
             accum_models: Vec::new(), last_usage_model: None, turn_usage_fallback: None, last_session_cost_usd: None, turn_cost_latest: None,
             context_used: None, cache_note: None, cache_message: None, cache: None, compaction: None,
-            turn_start: 0, turn_first_output: 0, speed_clock: crate::usage::TurnSpeedClock::default(), subscribers: Vec::new(), commands: None, last_active: 0, ext_baseline: None,
+            turn_start: 0, turn_first_output: 0, speed_clock: crate::usage::TurnSpeedClock::default(), subscribers: Vec::new(), commands: None, prompt_suggestions: None, last_active: 0, ext_baseline: None,
             released_elsewhere: false, end_pending: false, turn_ended_at: None, inflight: 0, turn_seq: 0, shell_context: Vec::new(),
             shell_running: false, end_noticed_at: None,
         }
@@ -158,6 +159,7 @@ impl Session {
         self.tool_notes = Default::default();
         self.project_notes = Default::default();
         self.media.clear();
+        self.prompt_suggestions = None;
         self.seq = 0;
         self.trimmed = false;
     }

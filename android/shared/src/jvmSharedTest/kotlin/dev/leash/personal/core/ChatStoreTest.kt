@@ -293,6 +293,11 @@ class ChatStoreTest {
             jsonObj("sessionUpdate" to "usage_update", "used" to 1200, "size" to 200000),
             jsonObj("sessionUpdate" to "available_commands_update", "availableCommands" to listOf(
                 jsonObj("name" to "/review", "description" to "Review a PR", "input" to jsonObj("hint" to "pr-number")), jsonObj("name" to "review", "description" to "dup"), jsonObj("name" to "init"))),
+            jsonObj("sessionUpdate" to "prompt_suggestions_update", "suggestions" to listOf(
+                jsonObj("prompt" to listOf(text("Run the tests"))),
+                jsonObj("prompt" to listOf(text("Run the tests"))),
+                jsonObj("prompt" to listOf(text("Inspect "), jsonObj("type" to "resource_link", "name" to "main.rs", "uri" to "file:///main.rs"))),
+            )),
             jsonObj("sessionUpdate" to "config_option_update", "configOptions" to listOf(
                 jsonObj("id" to "model", "name" to "Model", "category" to "model", "type" to "select", "currentValue" to "b",
                     "options" to listOf(jsonObj("value" to "a", "name" to "A"), jsonObj("value" to "b", "name" to "B"))),
@@ -305,6 +310,15 @@ class ChatStoreTest {
         assertEquals(1200 to 200000, s.usage)
         assertEquals(listOf("review", "init"), s.commands.map { it.name })
         assertEquals("pr-number", s.commands[0].hint)
+        assertEquals(listOf("Run the tests", "Inspect main.rs"), s.promptSuggestions)
+        s.running = true
+        assertTrue(s.promptSuggestions.isEmpty())
+        s.feed(jsonObj("sessionUpdate" to "prompt_suggestions_update", "suggestions" to listOf(jsonObj("prompt" to listOf(text("Ship it"))))))
+        assertEquals(listOf("Ship it"), s.promptSuggestions)
+        s.running = false
+        assertEquals(listOf("Ship it"), s.promptSuggestions)
+        s.feed(jsonObj("sessionUpdate" to "prompt_suggestions_update", "suggestions" to emptyList<Any>()))
+        assertTrue(s.promptSuggestions.isEmpty())
         assertEquals("B", s.modelOption!!.currentName)
         assertEquals("Safe", s.modeOption!!.choices.single().group)
         assertEquals(NoticeKind.PromptFailed to "boom", (s.entries.last() as ChatEntry.Notice).item.let { it.kind to it.detail })

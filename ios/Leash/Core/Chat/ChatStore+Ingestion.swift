@@ -8,6 +8,7 @@ extension ChatStore {
         toolIndex = [:]
         resetTurnPlans()
         subIndex = [:]
+        promptSuggestions = []
         for e in events { apply(e["update"] ?? .null, seq: e["seq"]?.int) }
         if pendingEcho != nil { withoutAnimation { pendingEcho = nil } }
         adoptedEcho = nil; echoImagesToSkip = 0
@@ -353,6 +354,9 @@ extension ChatStore {
             return false
         case "available_commands_update":
             setCommands(u["availableCommands"])
+            return false
+        case "prompt_suggestions_update":
+            setPromptSuggestions(u["suggestions"])
             return false
         case "usage_update":
             if let used = u["used"]?.int, let size = u["size"]?.int { usage = (used, size) }

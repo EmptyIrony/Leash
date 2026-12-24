@@ -168,6 +168,7 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
         st.setConfigOptions(r["configOptions"])
         st.setModes(r["modes"])
         st.setCommands(r["availableCommands"])
+        st.setPromptSuggestions(r["promptSuggestions"])
         st.autoApprove = a.autoApprove
         st.queued = a.queue.map(QueuedMessage::of)
         for (p in r["pending"].array ?: emptyList()) addPending(p, notify = false)

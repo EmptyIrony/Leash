@@ -131,7 +131,7 @@ struct ChatView: View {
     var body: some View {
         #if os(macOS)
         lifecycle(folderActions(chrome(scrollArea)))
-            .composerKeys(focused: composerFocused && composerEnabled, pastes: !isShell && !isBtw) { takePasted($0) }
+            .composerKeys(focused: composerFocused && composerEnabled, pastes: !isShell && !isBtw, onTab: { acceptPromptSuggestion() }) { takePasted($0) }
         #else
         lifecycle(folderActions(chrome(scrollArea)))
         #endif

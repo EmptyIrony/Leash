@@ -418,6 +418,7 @@ fun ChatScreen(
                     model = model, state = state, store = store, sessionId = sessionId, agent = agent,
                     pending = pending, subagents = subagents, sideQuestions = sideQuestions,
                     queued = queued, removedQueued = removedQueued, commands = commands,
+                    promptSuggestions = store.promptSuggestions,
                     trayVisible = trayVisible, running = running, composerEnabled = composerEnabled,
                     composerFocused = composerFocused, draft = draft, onDraftChange = { draft = it },
                     placeholder = placeholder, canSend = canSend, kind = kind, images = images, files = files,

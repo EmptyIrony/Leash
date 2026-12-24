@@ -239,6 +239,9 @@ impl Hub {
     pub(crate) fn prepare_turn_locked(&self, st: &mut Locked<'_>, sid: &str, mut items: Vec<QueueItem>, continued: bool) -> RpcResult<(AcpProcess, Vec<Value>)> {
         let agent = self.require_agent(st)?;
         let Some(s) = st.sessions.get_mut(sid) else { return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session")) };
+        if s.prompt_suggestions.take().is_some() {
+            self.push_ephemeral_update(s, obj! { "sessionUpdate" => "prompt_suggestions_update", "suggestions" => Value::Array(vec![]) });
+        }
         let was_running = s.running && !continued;
         if !was_running {
             self.forget_compaction(s);

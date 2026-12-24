@@ -111,6 +111,7 @@ import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.components.SendButton
 import dev.leash.personal.ui.design.components.SendGlyph
 import dev.leash.personal.ui.markdown.decodeImageBitmap
+import dev.leash.personal.ui.res.accept_suggestion
 import dev.leash.personal.ui.res.command_status
 import dev.leash.personal.ui.res.dismiss
 import dev.leash.personal.ui.res.remove_photo
@@ -167,6 +168,7 @@ internal fun DesktopComposer(
     error: String?,
     modeStatus: ModeStatus?,
     pickedCommand: AgentCommand?,
+    promptSuggestion: String? = null,
     hostContext: AttachmentMapper.HostContext,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -259,7 +261,7 @@ internal fun DesktopComposer(
     ) {
         Column(Modifier.fillMaxWidth()) {
             Banners(cs, kind, error, modeStatus, pickedCommand, hostContext, onDismissError)
-            Field(cs, placeholder, kind, enabled, send, onPaste, voiceActive) {
+            Field(cs, placeholder, promptSuggestion, kind, enabled, send, onPaste, voiceActive) {
                 VoiceInPlaceField(
                     voiceSnap, voiceOwner, onStop = voice::stop, textStyle = it, tint = agentTint,
                     statusStyle = DeskType.of(12f, FontWeight.Medium), onTapToEdit = cs::requestFocus,
@@ -380,14 +382,28 @@ private fun RemoveBadge(label: String, modifier: Modifier, onClick: () -> Unit) 
 }
 
 @Composable
-private fun Field(cs: DeskComposerState, placeholder: String, kind: DraftKind, enabled: Boolean, onSend: () -> Unit, onPaste: () -> Boolean, voiceActive: Boolean, voiceField: @Composable (TextStyle) -> Unit) {
+private fun Field(cs: DeskComposerState, placeholder: String, promptSuggestion: String?, kind: DraftKind, enabled: Boolean, onSend: () -> Unit, onPaste: () -> Boolean, voiceActive: Boolean, voiceField: @Composable (TextStyle) -> Unit) {
     val c = Leash.colors
     val mono = kind == DraftKind.Shell
     val style = DeskType.of(14f).copy(color = c.textPrimary, lineHeight = 20.sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default)
+    val suggestion = if (cs.draft.text.isEmpty() && !cs.hasAttachments && !voiceActive) promptSuggestion else null
+    val acceptLabel = stringResource(SharedRes.string.accept_suggestion)
     Box(Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp)) {
         // while dictating the field stays (it keeps the card's height) but the voice surface is drawn in its place
         Box(Modifier.alpha(if (voiceActive) 0f else 1f)) {
-            if (cs.draft.text.isEmpty()) Text(placeholder, style = style.copy(color = c.textTertiary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (cs.draft.text.isEmpty()) {
+                if (suggestion != null) {
+                    Text(
+                        suggestion,
+                        style = style.copy(color = c.textTertiary),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(end = 42.dp),
+                    )
+                } else {
+                    Text(placeholder, style = style.copy(color = c.textTertiary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             BasicTextField(
                 value = cs.draft,
                 onValueChange = { cs.draft = it },
@@ -403,6 +419,11 @@ private fun Field(cs: DeskComposerState, placeholder: String, kind: DraftKind, e
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when {
+                            // Tab accepts the predicted next prompt when the draft is empty (like native Claude Code)
+                            e.key == Key.Tab && cs.draft.text.isEmpty() && !e.isShiftPressed && !e.isCtrlPressed && !e.isAltPressed && !e.isMetaPressed && suggestion != null -> {
+                                cs.setText(suggestion)
+                                true
+                            }
                             // Enter sends; Shift/Alt+Enter is a new line; an input method composing (Chinese) keeps its Enter
                             (e.key == Key.Enter || e.key == Key.NumPadEnter) && cs.draft.composition == null && !e.isShiftPressed && !e.isAltPressed -> {
                                 onSend()
@@ -419,6 +440,26 @@ private fun Field(cs: DeskComposerState, placeholder: String, kind: DraftKind, e
                         }
                     },
             )
+            if (suggestion != null) {
+                val badgeShape = ContinuousShape(4.dp)
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .background(Desk.colors.sunkenBg, badgeShape)
+                        .border(1.dp, Desk.colors.sunkenBorder, badgeShape)
+                        .pressable(onClickLabel = acceptLabel) {
+                            cs.setText(suggestion)
+                            cs.requestFocus()
+                        }
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        "Tab",
+                        style = DeskType.of(10.5f, FontWeight.Medium).copy(fontFamily = FontFamily.Monospace),
+                        color = c.textTertiary,
+                    )
+                }
+            }
         }
         if (voiceActive) voiceField(style)
     }
