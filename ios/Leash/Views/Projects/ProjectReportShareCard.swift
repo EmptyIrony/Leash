@@ -136,7 +136,7 @@ struct ProjectReportPicture: Transferable, Sendable {
     let tint: ProjectTint
 
     static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .png) { picture in try await picture.png() }
+        DataRepresentation(exportedContentType: .png) { (picture: ProjectReportPicture) in try await picture.png() }
             .suggestedFileName("leash-report.png")
     }
 

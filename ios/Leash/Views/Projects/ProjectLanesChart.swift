@@ -204,6 +204,17 @@ struct ProjectWipe: ViewModifier {
 /// plots do so, and stay aligned.
 private let plotInset: CGFloat = 7
 
+/// Where the pointer (or the finger) is.
+private struct ProjectTimeRule: ChartContent {
+    let at: Date
+
+    var body: some ChartContent {
+        RuleMark(x: .value(String(localized: "Time"), at))
+            .lineStyle(StrokeStyle(lineWidth: 1))
+            .foregroundStyle(Theme.textTertiary)
+    }
+}
+
 private struct ProjectActivityPlot: View {
     let layout: ProjectLanesLayout
     let tint: Color
@@ -214,17 +225,10 @@ private struct ProjectActivityPlot: View {
 
     var body: some View {
         Chart {
-            ForEach(layout.steps) { step in
-                AreaMark(x: .value(time, step.at), y: .value(agents, step.count))
-                    .interpolationMethod(.stepEnd)
-                    .foregroundStyle(tint.opacity(0.25))
-                LineMark(x: .value(time, step.at), y: .value(agents, step.count))
-                    .interpolationMethod(.stepEnd)
-                    .lineStyle(StrokeStyle(lineWidth: 1.5))
-                    .foregroundStyle(tint)
-            }
+            area
+            line
             if let selected {
-                RuleMark(x: .value(time, selected)).lineStyle(StrokeStyle(lineWidth: 1)).foregroundStyle(Theme.textTertiary)
+                ProjectTimeRule(at: selected)
             }
         }
         .chartXScale(domain: layout.start...layout.end)
@@ -238,6 +242,23 @@ private struct ProjectActivityPlot: View {
         .chartLegend(.hidden)
         .chartXSelection(value: $selected)
         .padding(.trailing, plotInset)
+    }
+
+    @ChartContentBuilder private var area: some ChartContent {
+        ForEach(layout.steps) { step in
+            AreaMark(x: .value(time, step.at), y: .value(agents, step.count))
+                .interpolationMethod(.stepEnd)
+                .foregroundStyle(tint.opacity(0.25))
+        }
+    }
+
+    @ChartContentBuilder private var line: some ChartContent {
+        ForEach(layout.steps) { step in
+            LineMark(x: .value(time, step.at), y: .value(agents, step.count))
+                .interpolationMethod(.stepEnd)
+                .lineStyle(StrokeStyle(lineWidth: 1.5))
+                .foregroundStyle(tint)
+        }
     }
 }
 
@@ -267,7 +288,7 @@ private struct ProjectLanesPlot: View {
             bars
             ends
             if let selected {
-                RuleMark(x: .value(time, selected)).lineStyle(StrokeStyle(lineWidth: 1)).foregroundStyle(Theme.textTertiary)
+                ProjectTimeRule(at: selected)
             }
         }
         .chartXScale(domain: layout.start...layout.end)

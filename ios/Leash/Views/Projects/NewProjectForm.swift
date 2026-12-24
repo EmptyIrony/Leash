@@ -30,7 +30,7 @@ struct NewProjectForm: View {
             form
         }
         .onAppear(perform: prepare)
-        .task { nameFocused = true }
+        .task { @MainActor in nameFocused = true }
         .onChange(of: agent) { _, _ in folder = nil }   // another agent may be on another computer
         .onDisappear { projects.cardErrors[Self.card] = nil }
     }

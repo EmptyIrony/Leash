@@ -79,8 +79,9 @@ struct ProjectMetricGrid: View {
     }
 
     private func tile(_ i: Int) -> some View {
-        ProjectMetricTile(metric: metrics[i])
-            .scaleEffect(shown ? 1 : 0.9)
+        let scale: CGFloat = shown ? 1 : 0.9
+        return ProjectMetricTile(metric: metrics[i])
+            .scaleEffect(scale)
             .opacity(shown ? 1 : 0)
             .animation(Motion.stagger(i), value: shown)
     }
