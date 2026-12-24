@@ -196,6 +196,7 @@ pub struct Child {
     pub title: Value,
     pub description: Value,
     pub state: Value,
+    pub model_config: Value,
     pub live: bool,
     pub synthetic: bool,
     pub tool_call_id: Value,

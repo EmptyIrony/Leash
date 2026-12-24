@@ -1238,3 +1238,56 @@ fn claude_standard_rewind_works_without_air_client_meta() {
 
     h.stop();
 }
+
+#[test]
+fn paged_attach_carries_forward_running_subagents_announced_before_page_cut() {
+    let h = Hub::new(HubOptions {
+        id: "claude".into(),
+        label: "Claude Code".into(),
+        agent_command: node(),
+        agent_args: vec![mock()],
+        agent_env: platform::process_env(),
+        log: Arc::new(|_| {}),
+        home: std::env::temp_dir().to_string_lossy().into_owned(),
+        locks: Locks::Off,
+        idle_close_ms: 0,
+        ..Default::default()
+    });
+    h.start_agent();
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    // Spawn a background subagent (stays running after prompt returns) and approve its tool call.
+    let h_prompt = h.clone();
+    let sid_p = sid.clone();
+    let c_p = p.client.clone();
+    let prompt_done = rt::background("prompt", move || h_prompt.handle_call(Some(&c_p), "session/prompt", text_prompt(&sid_p, "delegate bg")));
+    let req = p.wait_op("request", |m| m.get("sessionId").as_str() == Some(sid.as_str()));
+    h.reply(Some(&p.client), req.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
+    prompt_done.wait().unwrap();
+
+    // Push enough newer content (> 64 KB) that a paged attach's first page cuts after the subagent_update announcement.
+    h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "bigreply 90000")).unwrap();
+
+    // Fresh phone attaches with paged=true and minimal page budget (64 KB).
+    let p2 = Phone::new(2);
+    h.add_client(&p2.client);
+    let att = h.attach(Some(&p2.client), &obj! { "sessionId" => sid.as_str(), "paged" => true, "pageBytes" => 65536 }).unwrap();
+    assert_eq!(att.get("subagents").as_u64(), Some(1));
+    assert!(att.get("hasMore").truthy(), "expected paged cut: {}", att.to_json());
+    let evs = att.get("events").items();
+    let child_id = format!("child-{}", sid);
+    let carried = evs.iter().find(|e| {
+        e.at(&["update", "sessionUpdate"]).as_str() == Some("subagent_update")
+            && e.at(&["update", "sessionId"]).as_str() == Some(child_id.as_str())
+    }).expect("running subagent announcement must be carried forward into paged attach");
+    assert_eq!(carried.at(&["update", "title"]).as_str(), Some("Explore the repo"));
+    assert_eq!(carried.at(&["update", "description"]).as_str(), Some("Explore"));
+    assert_eq!(carried.at(&["update", "state", "state"]).as_str(), Some("running"));
+    assert!(evs.iter().any(|e| {
+        e.at(&["update", "sessionUpdate"]).as_str() == Some("config_option_update")
+            && e.at(&["update", "_meta", "leash", "subagent"]).as_str() == Some(child_id.as_str())
+    }), "running subagent model config must be carried forward");
+
+    h.stop();
+}

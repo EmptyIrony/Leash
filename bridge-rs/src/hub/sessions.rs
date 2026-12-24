@@ -441,7 +441,7 @@ impl Hub {
         let reset = events.is_none();
         let mut has_more: Option<bool> = None;
         let mut oldest_cursor: Option<u64> = None;
-        let events = match events {
+        let mut events = match events {
             Some(e) => e,
             None if paged => {
                 let compacted = full_compacted(s);
@@ -454,6 +454,9 @@ impl Hub {
         };
         if let Some(c) = client { s.subscribe(c); }
         s.last_active = rt::now_ms();
+        if reset {
+            super::subagents::carry_forward_subagents(&st, &sid, &mut events);
+        }
         let s = st.sessions.get(&sid).unwrap();
         let result = AttachResult {
             session_id: sid.clone(), cwd: s.cwd.clone(), epoch: s.epoch.clone(), last_seq: s.seq, reset,
