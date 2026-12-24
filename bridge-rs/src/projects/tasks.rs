@@ -49,7 +49,7 @@ impl Projects {
                 worktree, handoff: None, outputs: vec![], spans: vec![], stats: ProjectStats::default(), created_at: now, updated_at: now,
             },
             entries: vec![], brief: n.brief.clone(), cwd: n.cwd, briefed: false, since: now, tree, paths: vec![], summed_up: false, marked: false,
-            live: None, ended: (0, 0), starting: false, called_off: false, tidying: false,
+            live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false,
         };
         t.entry(ProjectEntryKind::Brief, |e| { e.agent = Some(n.agent); e.text = Some(clip_str(&n.brief, MAX_TEXT)); });
         p.tasks.push(t);
@@ -88,8 +88,8 @@ impl Projects {
             t.task.session_id = Some(sid.clone());
             t.since = rt::now_ms();
             let mut blocks = Vec::new();
+            let first = on && !t.briefed;
             if on {
-                let first = !t.briefed;
                 t.briefed = true;
                 if first { blocks.push(prompt_of(&key, ProjectNoteKind::Brief, None, &intro, &t.brief)); }
                 if let Some(s) = say {
@@ -101,30 +101,57 @@ impl Projects {
                 }
             }
             me.adopt(&mut st, &h, &sid, &pid, Some(&tid));
-            if !blocks.is_empty() { me.send_task(&pid, &tid, h, &sid, &cwd, blocks); }
+            if !blocks.is_empty() { me.send_task(&mut st, &pid, &tid, h, &sid, &cwd, blocks, first); }
             me.changed(&mut st);
         });
     }
 
     /// Puts a prompt into a conversation, in the background; a busy one gets it after its turn, or into it (into_turn) where
     /// its agent takes that. lost: it could not be put there, or its turn failed.
-    pub(super) fn send(&self, h: Hub, sid: &str, cwd: &str, blocks: Vec<Value>, into_turn: bool, lost: impl FnOnce(&Projects, RpcError) + Send + 'static) {
+    pub(super) fn send(&self, h: Hub, sid: &str, cwd: &str, blocks: Vec<Value>, into_turn: bool, cancel: rt::Cancel, lost: impl FnOnce(&Projects, RpcError) + Send + 'static) {
         let (me, sid, cwd) = (self.clone(), sid.to_string(), cwd.to_string());
         rt::spawn("project-prompt", move || {
             drop(me.lock());   // as in launch
-            let r = h.ensure_loaded(&sid, Some(&cwd)).and_then(|_| {
-                let steer = into_turn && { let st = h.lock(); h.steers(&st) };
-                let mut req = obj! { "sessionId" => sid.as_str(), "prompt" => blocks };
-                if steer { req.set("steer", true); }
-                h.prompt(Some(&me.client), req)
-            });
-            if let Err(e) = r { lost(&me, e); }
+            #[cfg(test)]
+            let mut _done: Option<Box<dyn Send>> = None;
+            let r = if cancel.is_cancelled() {
+                Ok(Value::Null)
+            } else {
+                h.ensure_loaded(&sid, Some(&cwd)).and_then(|_| {
+                    #[cfg(test)]
+                    { _done = me.run_before_prompt(&sid); }
+                    if cancel.is_cancelled() { return Ok(Value::Null); }
+                    let steer = into_turn && { let st = h.lock(); h.steers(&st) };
+                    let mut req = obj! { "sessionId" => sid.as_str(), "prompt" => blocks };
+                    if steer { req.set("steer", true); }
+                    h.prompt_cancellable(Some(&me.client), req, Some(&cancel))
+                })
+            };
+            me.finish_send(&h.id, &sid, &cancel);
+            if !cancel.is_cancelled() { if let Err(e) = r { lost(&me, e); } }
         });
     }
 
-    pub(super) fn send_task(&self, pid: &str, tid: &str, h: Hub, sid: &str, cwd: &str, blocks: Vec<Value>) {
+    fn finish_send(&self, agent: &str, sid: &str, cancel: &rt::Cancel) {
+        let mut st = self.lock();
+        let Some((pid, tid)) = st.by_session.get(&crate::handoff::words::key(agent, sid)).cloned() else { return };
+        match tid {
+            Some(tid) => { if let Some(t) = st.task_mut(&pid, &tid) { t.sending.retain(|(c, _)| !c.same(cancel)); } }
+            None => { if let Some(p) = st.project_mut(&pid) { p.coordinator.sending.retain(|c| !c.same(cancel)); } }
+        }
+    }
+
+    pub(super) fn send_coordinator(&self, st: &mut St, pid: &str, h: Hub, sid: &str, cwd: &str, blocks: Vec<Value>, lost: impl FnOnce(&Projects, RpcError) + Send + 'static) {
+        let cancel = rt::Cancel::new();
+        if let Some(p) = st.project_mut(pid) { p.coordinator.sending.push(cancel.clone()); }
+        self.send(h, sid, cwd, blocks, false, cancel, lost);
+    }
+
+    pub(super) fn send_task(&self, st: &mut St, pid: &str, tid: &str, h: Hub, sid: &str, cwd: &str, blocks: Vec<Value>, brief: bool) {
+        let cancel = rt::Cancel::new();
+        if let Some(t) = st.task_mut(pid, tid) { t.sending.push((cancel.clone(), brief)); }
         let (pid, tid, sid2) = (pid.to_string(), tid.to_string(), sid.to_string());
-        self.send(h.clone(), sid, cwd, blocks, true, move |me, e| {
+        self.send(h.clone(), sid, cwd, blocks, true, cancel, move |me, e| {
             let mut st = me.lock();
             let Some(t) = st.task_mut(&pid, &tid) else { return };
             // a turn that ran and failed has said so itself (turns.rs)
@@ -200,6 +227,7 @@ impl Projects {
         } else {
             let (sid, cwd) = (t.task.session_id.clone().unwrap_or_default(), t.cwd.clone());
             // stopped before it had its brief: that comes first
+            let had_brief = intro.is_some();
             let mut blocks: Vec<Value> = intro.map(|i| prompt_of(&key, ProjectNoteKind::Brief, None, &i, &t.brief)).into_iter().collect();
             t.briefed = true;
             if !t.waits_for_answer() { t.stand(ProjectTaskStatus::Working, None); }
@@ -209,7 +237,7 @@ impl Projects {
             let p = st.project_mut(pid).expect("looked up above");
             p.batch = true;
             p.touch();
-            self.send_task(pid, tid, h, &sid, &cwd, blocks);
+            self.send_task(&mut st, pid, tid, h, &sid, &cwd, blocks, had_brief);
             self.changed(&mut st);
         }
         if by == ProjectAuthor::You { self.stepped_in(&mut st, pid); }
@@ -229,16 +257,23 @@ impl Projects {
         let mut st = self.lock();
         let t = self.open_task(&mut st, pid, tid)?;
         let (sid, handing) = (t.task.session_id.clone().unwrap_or_default(), t.task.handoff.take().is_some());
+        let pending = std::mem::take(&mut t.sending);
+        let had_pending = !pending.is_empty();
+        let had_brief = pending.iter().any(|(_, b)| *b);
+        let cancels: Vec<rt::Cancel> = pending.into_iter().map(|(c, _)| c).collect();
         let h = self.hubs.get(&t.task.agent).cloned();
-        if handing || t.starting {
+        let busy = h.as_ref().is_some_and(|h| !sid.is_empty() && h.is_busy(&sid));
+        if handing || t.starting || (had_pending && !busy && t.under_way()) {
             t.called_off = t.starting;
+            if had_brief && !busy && t.task.stats.turns == 0 && t.live.is_none() { t.briefed = false; }
             t.stand_noted(ProjectTaskStatus::WaitingOnYou, wait(ProjectWaitReason::Stopped, None));
             self.settled(&mut st, pid, tid, false, false);
         }
         drop(st);
+        for c in cancels { c.cancel(); }
         if handing { self.asker.abort(&sid, "the hand-over was stopped"); }
         // the turn's end says it is stopped
-        else if let Some(h) = h.filter(|h| !sid.is_empty() && h.is_busy(&sid)) { h.cancel(&sid)?; }
+        else if let Some(h) = h.filter(|_| busy) { h.cancel(&sid)?; }
         Ok(())
     }
 

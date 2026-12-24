@@ -58,6 +58,9 @@ pub struct TaskRec {
     pub starting: bool,
     #[serde(skip)]
     pub called_off: bool,
+    /// prompts queued for the hub (between send_task and its return); the bool marks the initial brief
+    #[serde(skip)]
+    pub sending: Vec<(rt::Cancel, bool)>,
     /// its worktree is being merged or removed
     #[serde(skip)]
     pub tidying: bool,
@@ -125,6 +128,9 @@ pub struct CoordRec {
     /// the turn about to start has the goal, the user's words
     #[serde(skip)]
     pub goal_sent: bool,
+    /// prompts queued for the hub (between send_coordinator and its return)
+    #[serde(skip)]
+    pub sending: Vec<rt::Cancel>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

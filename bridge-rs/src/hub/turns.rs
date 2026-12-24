@@ -57,7 +57,13 @@ impl Hub {
     /// queue for the turn's end; `steer: true` injects after the current step without cancelling in-flight tools (via
     /// `_session/steering` or agy's overlapping `session/prompt`).
     pub fn prompt(&self, client: Option<&ClientRef>, params: Value) -> RpcResult {
+        self.prompt_cancellable(client, params, None)
+    }
+
+    /// Like `prompt`, aborted before starting if `cancel` fires first, or cancelling the turn if it fires after.
+    pub fn prompt_cancellable(&self, client: Option<&ClientRef>, params: Value, cancel: Option<&rt::Cancel>) -> RpcResult {
         let p: PromptParams = params_of(&params)?;
+        if cancel.is_some_and(rt::Cancel::is_cancelled) { return Ok(Value::Null); }
         { let st = self.lock(); self.require_agent(&st)?; }
         let sid = p.session_id;
         self.check_lock(&sid, true, self.locks_max_age_ms)?;
@@ -66,6 +72,7 @@ impl Hub {
         rest.remove("steer");
         let blocks: Vec<Value> = rest.get("prompt").as_array().cloned().unwrap_or_default();
         let mut st = self.lock();
+        if cancel.is_some_and(rt::Cancel::is_cancelled) { return Ok(Value::Null); }
         st.interrupted_on_restart.remove(&sid);
         match st.sessions.get(&sid) {
             Some(s) if !s.loaded && s.released_elsewhere => return Err(RpcError::of(-32021, CallFailure::ChangedElsewhere, "conversation changed on another device; reload it before sending")),
@@ -82,14 +89,14 @@ impl Hub {
             items.extend(item);
             if items.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
             drop(st);
-            return self.run_turn(&sid, items, rest, false);
+            return self.run_turn_cancellable(&sid, items, rest, false, cancel);
         }
         if steer {
             if Core::protocol_steers(&st) {
                 let mut items = self.take_queue(&mut st, &sid);
                 items.extend(item);
                 if items.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
-                return self.steer_via_protocol(st, &sid, items, rest);
+                return self.steer_via_protocol(st, &sid, items, rest, cancel);
             }
             if self.prompt_steers(&st) {
                 let has_pending = st.pending.values().any(|p| p.session_id == sid);
@@ -106,7 +113,7 @@ impl Hub {
                 let mut items = self.take_queue(&mut st, &sid);
                 items.extend(item);
                 if items.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
-                return self.steer_via_prompt_locked(&mut st, &sid, items, rest, 0);
+                return self.steer_via_prompt_cancellable(&mut st, &sid, items, rest, 0, cancel.cloned());
             }
             return Err(RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::Steering), format!("{} does not support steering mid-turn", self.label)));
         }
@@ -147,7 +154,7 @@ impl Hub {
         self.run_turn(&sid, items, obj! { "sessionId" => sid.as_str() }, false)
     }
 
-    fn steer_via_protocol(&self, mut st: Locked<'_>, sid: &str, mut items: Vec<QueueItem>, params: Value) -> RpcResult {
+    fn steer_via_protocol(&self, mut st: Locked<'_>, sid: &str, mut items: Vec<QueueItem>, params: Value, cancel: Option<&rt::Cancel>) -> RpcResult {
         self.echo(&mut st, sid, &mut items);
         let blocks: Vec<Value> = items.iter().flat_map(|it| it.blocks.iter().cloned()).collect();
         let agent = st.agent.clone();
@@ -162,16 +169,20 @@ impl Hub {
             _ => {}
         }
         for it in &mut items { it.echoed = true; }
-        self.run_turn(sid, items, params, false)
+        self.run_turn_cancellable(sid, items, params, false, cancel)
     }
 
     pub(crate) fn steer_via_prompt_locked(&self, st: &mut Locked<'_>, sid: &str, items: Vec<QueueItem>, params: Value, delay_ms: u64) -> RpcResult {
+        self.steer_via_prompt_cancellable(st, sid, items, params, delay_ms, None)
+    }
+
+    fn steer_via_prompt_cancellable(&self, st: &mut Locked<'_>, sid: &str, items: Vec<QueueItem>, params: Value, delay_ms: u64, cancel: Option<rt::Cancel>) -> RpcResult {
         let (agent, prompt) = self.prepare_turn_locked(st, sid, items, false)?;
         let h = self.clone();
         let sid = sid.to_string();
         rt::spawn("steer-prompt", move || {
             if delay_ms > 0 { std::thread::sleep(std::time::Duration::from_millis(delay_ms)); }
-            if let Err(e) = h.exec_turn_call(&sid, agent, prompt, params) {
+            if let Err(e) = h.exec_turn_call_cancellable(&sid, agent, prompt, params, cancel.as_ref()) {
                 h.log(format!("steered prompt failed: {}", e.message));
             }
         });
@@ -287,10 +298,17 @@ impl Hub {
     }
 
     pub(crate) fn exec_turn_call(&self, sid: &str, agent: AcpProcess, prompt: Vec<Value>, params: Value) -> RpcResult {
+        self.exec_turn_call_cancellable(sid, agent, prompt, params, None)
+    }
+
+    fn exec_turn_call_cancellable(&self, sid: &str, agent: AcpProcess, prompt: Vec<Value>, params: Value, cancel: Option<&rt::Cancel>) -> RpcResult {
         let mut call = super::util::spread(&Value::object(), &params);
         call.set("sessionId", sid);
         call.set("prompt", prompt);
-        let r = agent.call("session/prompt", call, 0);
+        let (hub, cancel_sid) = (self.clone(), sid.to_string());
+        let r = agent.call_on_cancel("session/prompt", call, 0, cancel, move |_| {
+            let _ = hub.cancel(&cancel_sid);
+        });
         let mut st = self.lock();
         let lock_own_writes = st.lock_own_writes;
         let agent_ok = Self::same_agent(&st, &agent) && st.agent_state == "ready";
@@ -366,6 +384,10 @@ impl Hub {
 
     /// Send `items` (merged into one prompt) as a turn; joins the running one when a prompt is already in flight.
     pub(crate) fn run_turn(&self, sid: &str, items: Vec<QueueItem>, params: Value, continued: bool) -> RpcResult {
+        self.run_turn_cancellable(sid, items, params, continued, None)
+    }
+
+    fn run_turn_cancellable(&self, sid: &str, items: Vec<QueueItem>, params: Value, continued: bool, cancel: Option<&rt::Cancel>) -> RpcResult {
         // Capture a lightweight git working-tree snapshot before a top-level user turn runs so "Undo to this point"
         // can optionally revert workspace files. Runs outside the hub lock and silently skips non-git dirs.
         let checkpoint_cwd: Option<String> = if super::undo::is_continue_only(&items) {
@@ -381,6 +403,7 @@ impl Hub {
         let prompt_text = if captured_cp.is_some() { super::undo::queue_items_prompt_text(&items) } else { String::new() };
         let (agent, prompt) = {
             let mut st = self.lock();
+            if cancel.is_some_and(rt::Cancel::is_cancelled) { return Ok(Value::Null); }
             // another prompt got here first, while the files were looked at: this one waits like any sent during a turn
             // (one that failed to steer is on screen already and joins)
             if !continued && !items.iter().any(|i| i.echoed) && let Some(s) = st.sessions.get_mut(sid).filter(|s| s.running) {
@@ -398,7 +421,7 @@ impl Hub {
             }
             res
         };
-        self.exec_turn_call(sid, agent, prompt, params)
+        self.exec_turn_call_cancellable(sid, agent, prompt, params, cancel)
     }
 
     /// Take a queued message back (to edit it, or drop it): it is returned with its content.

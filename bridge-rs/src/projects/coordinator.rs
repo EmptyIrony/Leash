@@ -56,7 +56,7 @@ impl Projects {
                     if let Some(g) = goal {
                         let back = pid.clone();
                         // the user's own words, so nothing is put around them
-                        me.send(h, &sid, &cwd, vec![obj! { "type" => "text", "text" => g.as_str() }], false, move |me, e| {
+                        me.send_coordinator(&mut st, &pid, h, &sid, &cwd, vec![obj! { "type" => "text", "text" => g.as_str() }], move |me, e| {
                             let mut st = me.lock();
                             let Some(c) = st.project_mut(&back).map(|p| &mut p.coordinator).filter(|c| !c.used) else { return };
                             c.goal = Some(g);
@@ -110,7 +110,7 @@ impl Projects {
         p.touch();
         h.mark_project(&old, None);
         self.adopt(&mut st, &h, &sid, pid, None);
-        self.send(h, &sid, &cwd, vec![prompt_of(&key, ProjectNoteKind::Start, None, &machine, &said)], false, |_, _| {});
+        self.send_coordinator(&mut st, pid, h, &sid, &cwd, vec![prompt_of(&key, ProjectNoteKind::Start, None, &machine, &said)], |_, _| {});
         self.changed(&mut st);
         self.project_result(&st, pid)
     }

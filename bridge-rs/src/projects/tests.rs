@@ -683,3 +683,84 @@ fn an_undo_that_needed_a_new_conversation_moves_the_task_and_the_coordinator_the
     assert_eq!((c.session_id.as_deref(), c.earlier[0].session_id.as_str()), (Some(to.as_str()), old.as_str()));
     t.done();
 }
+
+#[test]
+fn archiving_or_stopping_between_launch_and_prompt_stops_the_task_before_its_turn() {
+    use std::sync::mpsc;
+    let gate = |p: &Projects| {
+        let (entered_tx, entered_rx) = mpsc::channel::<String>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (exited_tx, exited_rx) = mpsc::channel::<()>();
+        let release = Mutex::new(Some(release_rx));
+        let exited = Mutex::new(Some(exited_tx));
+        let p2 = p.clone();
+        p.set_before_prompt(Some(Arc::new(move |sid: &str| {
+            p2.set_before_prompt(None);
+            let _ = entered_tx.send(sid.to_string());
+            if let Some(rx) = release.lock().unwrap().take() { let _ = rx.recv(); }
+            Box::new(exited.lock().unwrap().take())
+        })));
+        (entered_rx, release_tx, exited_rx)
+    };
+
+    // 1. Archive after launch made the session (starting == false) and before h.prompt().
+    let t = setup();
+    let pid = t.create(Value::object());
+    let (entered, release, exited) = gate(&t.p);
+    let tid = t.spawn(&pid, "Edit", "mock: edit", Value::object());
+    let sid = entered.recv().unwrap();
+    assert!(!t.p.lock().task_mut(&pid, &tid).unwrap().starting);
+    assert!(!t.claude.is_busy(&sid));
+    t.call("archive", obj! { "projectId" => pid.as_str() }).unwrap();
+    let after = t.task(&pid, &tid);
+    assert_eq!((after.status, after.wait.as_ref().map(|w| w.reason)), (ProjectTaskStatus::WaitingOnYou, Some(ProjectWaitReason::Stopped)));
+    release.send(()).unwrap();
+    let _ = exited.recv();
+    assert!(!t.claude.is_busy(&sid));
+    assert!(t.claude.pending_of(&sid).is_empty());
+    assert!(t.asked(&t.claude, &sid).is_empty(), "aborted brief must not be sent");
+    // Restore and reply: the task never got its brief, so the reply carries it.
+    t.call("restore", obj! { "projectId" => pid.as_str() }).unwrap();
+    t.call("taskReply", obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "text" => "mock: say resumed" }).unwrap();
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    let asked = t.asked(&t.claude, &sid);
+    assert_eq!(asked.len(), 2, "expected brief + reply after restore");
+    assert_eq!((asked[0].0.as_str(), asked[0].1.get("kind").as_str()), ("mock: edit", Some("brief")));
+    assert_eq!(asked[1].0.as_str(), "mock: say resumed");
+    t.done();
+
+    // 2. Single-task stop in the same post-launch window, and again in the post-reply window.
+    let t = setup();
+    let pid = t.create(Value::object());
+    let (entered, release, exited) = gate(&t.p);
+    let tid = t.spawn(&pid, "Edit", "mock: edit", Value::object());
+    let sid = entered.recv().unwrap();
+    assert!(!t.p.lock().task_mut(&pid, &tid).unwrap().starting);
+    assert!(!t.claude.is_busy(&sid));
+    t.call("taskStop", ids(&pid, &tid)).unwrap();
+    let after = t.task(&pid, &tid);
+    assert_eq!((after.status, after.wait.as_ref().map(|w| w.reason)), (ProjectTaskStatus::WaitingOnYou, Some(ProjectWaitReason::Stopped)));
+    release.send(()).unwrap();
+    let _ = exited.recv();
+    assert!(!t.claude.is_busy(&sid));
+    assert!(t.claude.pending_of(&sid).is_empty());
+    assert!(t.asked(&t.claude, &sid).is_empty(), "aborted brief must not be sent");
+    // Reply goes through normally with the brief, then a second reply stopped before h.prompt() is also dropped.
+    t.call("taskReply", obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "text" => "mock: say first" }).unwrap();
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    let count_before = t.asked(&t.claude, &sid).len();
+    assert_eq!(count_before, 2);
+    let (entered, release, exited) = gate(&t.p);
+    t.call("taskReply", obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "text" => "mock: edit" }).unwrap();
+    assert_eq!(entered.recv().unwrap(), sid);
+    assert!(!t.claude.is_busy(&sid));
+    t.call("taskStop", ids(&pid, &tid)).unwrap();
+    let after = t.task(&pid, &tid);
+    assert_eq!((after.status, after.wait.as_ref().map(|w| w.reason)), (ProjectTaskStatus::WaitingOnYou, Some(ProjectWaitReason::Stopped)));
+    release.send(()).unwrap();
+    let _ = exited.recv();
+    assert!(!t.claude.is_busy(&sid));
+    assert!(t.claude.pending_of(&sid).is_empty());
+    assert_eq!(t.asked(&t.claude, &sid).len(), count_before, "aborted reply must not be sent");
+    t.done();
+}
