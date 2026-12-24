@@ -20,10 +20,8 @@ struct SessionListView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     #endif
     #if os(iOS)
-    /// The Chats tab next to Team (RootView): compose and search move to the navigation bar, clear of the tab bar, and
-    /// conversations of open Team threads live in Team unless Settings › Team says otherwise.
     @Binding var showRace: Bool
-    var inTabBar = false
+    /// Conversations of open Team threads and of projects live in those tabs unless Settings › Team says otherwise.
     @AppStorage("showThreadSessionsInChats") var showThreadSessions = false
     #endif
     @State var search = ""
@@ -48,11 +46,7 @@ struct SessionListView: View {
     var showsAllAgents: Bool { multiAgent && filterAgent == nil }
 
     var filtered: [SessionSummary] {
-        #if os(macOS)
         let hiddenThreadSids: Set<String> = (!searching && !showThreadSessions) ? TeamModel.shared.board.activeSessionIds : []
-        #else
-        let hiddenThreadSids: Set<String> = (inTabBar && !searching && !showThreadSessions) ? TeamModel.shared.board.activeSessionIds : []
-        #endif
         return model.sessions.filter { s in
             #if os(macOS)
             if hiddenThreadSids.contains(s.id) || (s.livesInProject && !searching && !showThreadSessions), s.id != selection, s.pendingCount == 0 { return false }
@@ -254,13 +248,11 @@ struct SessionListView: View {
     init(
         showSettings: Binding<Bool>,
         showNew: Binding<Bool>,
-        showRace: Binding<Bool> = .constant(false),
-        inTabBar: Bool = false
+        showRace: Binding<Bool> = .constant(false)
     ) {
         self._showSettings = showSettings
         self._showNew = showNew
         self._showRace = showRace
-        self.inTabBar = inTabBar
     }
     #endif
 
@@ -312,7 +304,7 @@ struct SessionListView: View {
             }
         }
         #else
-        .modifier(ChatsSearch(text: $search, inTabBar: inTabBar))
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search conversations")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button { showSettings = true } label: { ConnectionDot() }
@@ -323,17 +315,9 @@ struct SessionListView: View {
                 }
                 .matchedTransitionSource(id: "quota", in: quotaZoom)
             }
-            if inTabBar {
-                // the floating tab bar owns the bottom edge: compose sits with the other actions on top
-                ToolbarItem(placement: .topBarTrailing) {
-                    iosComposeControl
-                }
-            } else {
-                DefaultToolbarItem(kind: .search, placement: .bottomBar)
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    iosComposeControl
-                }
+            // the floating tab bar owns the bottom edge: compose sits with the other actions on top
+            ToolbarItem(placement: .topBarTrailing) {
+                iosComposeControl
             }
         }
         #endif

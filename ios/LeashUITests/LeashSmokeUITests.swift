@@ -36,7 +36,10 @@ final class LeashSmokeUITests: XCTestCase {
         ]
         app.launch()
 
-        // 1. Open the recorded smoke conversation from the session list.
+        // 1. Open the recorded smoke conversation from the session list (the app starts on Projects).
+        let chatsTab = app.tabBars.buttons.matching(NSPredicate(format: "label IN %@", ["Chats", "对话"])).firstMatch
+        XCTAssertTrue(chatsTab.waitForExistence(timeout: 15), "Chats tab did not appear")
+        chatsTab.tap()
         let sessionById = app.descendants(matching: .any)["session-row-smoke-1"].firstMatch
         let sessionByText = app.staticTexts["Smoke Test Chat"].firstMatch
         let openedRow: XCUIElement

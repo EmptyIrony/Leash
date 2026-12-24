@@ -1,15 +1,16 @@
 import SwiftUI
 
 #if os(iOS)
-/// The iPhone's top level when Team is available: Chats and Team as peer tabs, each with its own stack.
-enum IOSTab: Hashable { case chats, team }
+/// The iPhone's top level: peer tabs, each with its own stack. Team is there when it is available.
+enum IOSTab: Hashable { case projects, chats, team }
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var path = NavigationPath()
     @State private var teamPath = NavigationPath()
-    @State private var tab: IOSTab = .chats
+    @State private var projectsNav = IOSProjectsNavigator()
+    @State private var tab: IOSTab = .projects
     @State private var showSettings = false
     @State private var showNew = false
     @State private var showParallelRace = false
@@ -18,15 +19,15 @@ struct RootView: View {
     @State private var ignitionHasRun = false
     @State private var pendingReplayIgnition = false
     @State private var bootGateWasShown = false
-    /// Whether the last bridge kept Team threads: until this launch's bridge says (ready), the layout starts as it was
-    /// instead of starting as one stack and switching to tabs a moment later.
+    /// Whether the last bridge kept Team threads: until this launch's bridge says (ready), the tabs start as they were
+    /// instead of Team joining them a moment later.
     @AppStorage("teamTabs") private var lastTeamTabs = false
 
     private var showBootGate: Bool {
         !gateDismissed && model.tailnet.enabled && !model.bypassTailnetForTesting && model.isConfigured
     }
 
-    /// Chats | Team tabs: the bridge keeps Team threads, or the sample board is on (Settings).
+    /// The Team tab: the bridge keeps Team threads, or the sample board is on (Settings).
     private var teamAvailable: Bool {
         if TeamModel.shared.forcesSample { return true }
         return model.agents.isEmpty ? lastTeamTabs : model.teamSupported
@@ -36,13 +37,11 @@ struct RootView: View {
         ZStack {
             SpaceBackground()
 
-            Group {
-                if teamAvailable { tabs } else { chatsStack(inTabBar: false) }
-            }
-            .scaleEffect(showBootGate && !reduceMotion ? 0.96 : 1)
-            .opacity(showBootGate ? 0 : 1)
-            .allowsHitTesting(!showBootGate)
-            .accessibilityHidden(showBootGate)
+            tabs
+                .scaleEffect(showBootGate && !reduceMotion ? 0.96 : 1)
+                .opacity(showBootGate ? 0 : 1)
+                .allowsHitTesting(!showBootGate)
+                .accessibilityHidden(showBootGate)
 
             if showBootGate {
                 TailnetBootView(
@@ -54,6 +53,8 @@ struct RootView: View {
                 )
                 .transition(reduceMotion ? .opacity : .scale(scale: 1.04).combined(with: .opacity))
             }
+
+            IOSProjectFeedback()
 
             IOSToastOverlay()
                 .zIndex(30)
@@ -98,6 +99,7 @@ struct RootView: View {
             }
             .sheetDetents([.large])
         }
+        .sheet(item: $projectsNav.file) { f in FileViewer(path: f.path, agent: f.agent, sessionId: f.sessionId) }
         .onAppear {
             if !model.isConfigured {
                 gateDismissed = true
@@ -128,48 +130,72 @@ struct RootView: View {
         }
         .onChange(of: model.teamSupported) { _, on in if !model.agents.isEmpty { lastTeamTabs = on } }
         .onChange(of: model.agents.isEmpty) { _, empty in if !empty { lastTeamTabs = model.teamSupported } }
+        .onChange(of: teamAvailable) { _, there in if !there, tab == .team { tab = .projects } }
     }
 
-    /// The conversation list and the conversations pushed over it. In the tab bar a pushed conversation hides the
-    /// tabs (its composer sits at the bottom edge).
-    private func chatsStack(inTabBar: Bool) -> some View {
+    /// The conversation list and the conversations pushed over it. A pushed conversation hides the tabs (its composer
+    /// sits at the bottom edge).
+    private var chatsStack: some View {
         NavigationStack(path: $path) {
             SessionListView(
                 showSettings: $showSettings,
                 showNew: $showNew,
-                showRace: $showParallelRace,
-                inTabBar: inTabBar
+                showRace: $showParallelRace
             )
                 .navigationDestination(for: String.self) { id in
                     ChatView(store: model.store(for: id), openSession: { next in
                         // Replace, don't stack: Back from the other conversation returns to the list.
                         withAnimation(Motion.layout) { path = NavigationPath([next]) }
-                    }, openTeamThread: inTabBar ? routeToThread : nil)
+                    }, openTeamThread: teamAvailable ? routeToThread : nil)
                     // Swapping the stack's only conversation for another (the banner above, a Bark tap, the Live
                     // Activity) keeps the same slot, so without this SwiftUI reuses the view and its @State: the
                     // composer's draft would follow into the other conversation. A new id leaves first (saving the
                     // draft under its own conversation) and opens the next one fresh.
                     .id(id)
-                    .toolbar(inTabBar ? .hidden : .automatic, for: .tabBar)
+                    .toolbar(.hidden, for: .tabBar)
                 }
                 .navigationDestination(for: FolderRoute.self) {
                     FolderSessionsView(route: $0)
-                        .toolbar(inTabBar ? .hidden : .automatic, for: .tabBar)
+                        .toolbar(.hidden, for: .tabBar)
                 }
         }
     }
 
     private var tabs: some View {
         TabView(selection: $tab) {
+            Tab("Projects", systemImage: "point.3.filled.connected.trianglepath.dotted", value: IOSTab.projects) {
+                IOSProjectsStack(nav: projectsNav, showSettings: $showSettings, openChats: { tab = .chats },
+                                 openTeamThread: teamAvailable ? routeToThread : nil)
+            }
+            .badge(ProjectsModel.shared.waitingCount)
             Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: IOSTab.chats) {
-                chatsStack(inTabBar: true)
+                chatsStack
             }
-            Tab("Team", systemImage: "person.3", value: IOSTab.team) {
-                teamStack
+            if teamAvailable {
+                Tab("Team", systemImage: "person.3", value: IOSTab.team) {
+                    teamStack
+                }
+                .badge(TeamModel.shared.board.needsYouCount)
             }
-            .badge(TeamModel.shared.board.needsYouCount)
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        // for project notes in the other tabs' conversations; the Projects stack sets its own
+        .environment(\.projectRouter, projectsRouter)
+    }
+
+    /// From a conversation in Chats or Team to its project, in the Projects tab.
+    private var projectsRouter: ProjectRouter {
+        ProjectRouter(
+            openProject: { id in routeToProject(id) },
+            openTask: { id, task in routeToProject(id, task: task) },
+            openReport: { id, report in
+                routeToProject(id)
+                projectsNav.openReport(id, report)
+            },
+            openNotes: { id in routeToProject(id, segment: .notes) },
+            openSession: { sid in route(to: sid) },
+            openFile: { path, agent, sid in projectsNav.file = IOSProjectFile(path: path, agent: agent, sessionId: sid) }
+        )
     }
 
     /// The Team board, the threads pushed over it, and conversations opened from a thread (Back returns to it).
@@ -195,6 +221,10 @@ struct RootView: View {
         guard !showBootGate, let request else { return }
         ignitionHasRun = true
         model.openRequest = nil
+        if let project = request.projectId {
+            routeToProject(project, task: request.taskId)
+            return
+        }
         // a Team notification (leash://thread); without Team on screen there is nowhere to show it
         if let tid = request.threadId {
             if teamAvailable { routeToThread(tid) }
@@ -209,8 +239,9 @@ struct RootView: View {
         showSettings = false
         showNew = false
         showParallelRace = false
-        tab = .chats
+        // on screen already, maybe in another tab: a project's coordinator, a task's conversation, a Team thread's
         guard model.visibleSessionId != id else { return }
+        tab = .chats
         if path.isEmpty {
             path.append(id)
         } else {
@@ -218,8 +249,17 @@ struct RootView: View {
         }
     }
 
-    /// A thread from a Team notification, a conversation's Team strip or a new thread made from a conversation:
-    /// the Team tab with that thread over the board.
+    /// A Projects notification, or a project's note in a conversation: the Projects tab with that project (and task) over
+    /// Home.
+    private func routeToProject(_ id: String, task: String? = nil, segment: IOSProjectSegment? = nil) {
+        showSettings = false
+        showNew = false
+        showParallelRace = false
+        projectsNav.file = nil
+        tab = .projects
+        projectsNav.go(to: id, task: task, segment: segment)
+    }
+
     private func triggerColdBootIgnitionIfNeeded() {
         guard !ignitionHasRun, !showBootGate, !bootGateWasShown, model.isConfigured else { return }
         guard model.openRequest == nil else { ignitionHasRun = true; return }
@@ -230,6 +270,8 @@ struct RootView: View {
         showIgnition = true
     }
 
+    /// A thread from a Team notification, a conversation's Team strip or a new thread made from a conversation:
+    /// the Team tab with that thread over the board.
     private func routeToThread(_ id: String) {
         showSettings = false
         showNew = false

@@ -356,22 +356,3 @@ extension View {
     }
 }
 #endif
-
-#if os(iOS)
-/// Search for the conversation list: in the navigation bar next to the Team tab (the tab bar owns the bottom edge),
-/// otherwise minimized into the bottom toolbar.
-struct ChatsSearch: ViewModifier {
-    @Binding var text: String
-    let inTabBar: Bool
-
-    func body(content: Content) -> some View {
-        if inTabBar {
-            content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search conversations")
-        } else {
-            content
-                .searchable(text: $text, prompt: "Search conversations")
-                .searchToolbarBehavior(.minimize)
-        }
-    }
-}
-#endif

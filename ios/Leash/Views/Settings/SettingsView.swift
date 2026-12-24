@@ -96,6 +96,12 @@ struct SettingsView: View {
                     Text("Active Team thread conversations live in the Team tab. Turn this on to also list them in Chats. The sample board tries the Team tab with scripted agents, without running real tasks.")
                 }
 
+                Section {
+                    Toggle("Sample Projects", isOn: Binding(get: { ProjectsModel.shared.forcesSample }, set: { ProjectsModel.shared.forcesSample = $0 }))
+                } header: { Text("Projects") } footer: {
+                    Text("The sample tries the Projects tab with made-up projects, without running real tasks.")
+                }
+
                 Section("Status") {
                     LabeledContent("Connection") { ConnectionPill() }
                     ForEach(model.agents) { a in
