@@ -86,13 +86,13 @@ struct ProjectGraphStage: View {
         return !events.isEmpty || hasRunning
     }
 
-    private var frameInterval: Double {
-        // 30 fps only during brief 0.34–0.7s growth/shift transitions; calm 12 fps for gentle running breath.
-        let wanted: Double = !events.isEmpty ? (1.0 / 30) : (1.0 / 12)
+    private var frameInterval: Double? {
+        // Short geometry transitions run at the display's own rate; running breath uses the ambient 30 fps rate.
         #if os(iOS)
-        return max(wanted, IOSPowerPolicy.shared.ambientFrameInterval)
+        if !events.isEmpty { return IOSPowerPolicy.shared.isEcoMode ? IOSPowerPolicy.shared.ambientFrameInterval : nil }
+        return IOSPowerPolicy.shared.ambientFrameInterval
         #else
-        return wanted
+        return !events.isEmpty ? nil : (1.0 / 30)
         #endif
     }
 
