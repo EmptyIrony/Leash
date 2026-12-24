@@ -227,22 +227,118 @@ function claudeBin() {
 function quota() {
   const claude = claudeBin();
   return new Promise((resolve, reject) => {
-    execFile(claude, ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
+    const child = execFile(claude, ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
       '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'],   // don't spin up the user's MCP servers for a quota read
       { cwd: os.tmpdir(), env: process.env, timeout: 45000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
-        let report = null;
+        let report = null, text = '';
         for (const line of String(stdout || '').split('\n')) {
           if (!line.trim()) continue;
-          try { const j = JSON.parse(line); if (j.usage_report) report = j.usage_report; } catch {}
+          try {
+            const j = JSON.parse(line);
+            if (j.usage_report) report = j.usage_report;
+            const blocks = j?.message?.content;
+            if (Array.isArray(blocks)) {
+              const t = blocks.filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n');
+              if (t) text = t;
+            } else if (typeof j?.local_command_source === 'string' && !text) {
+              text = j.local_command_source.replace(/^<local-command-stdout>|<\/local-command-stdout>$/g, '');
+            }
+          } catch {}
         }
-        if (!report) return reject(err || new Error('no usage_report from claude /usage'));
-        resolve(normalize(report));
+        if (!report && !text) return reject(err || new Error('no usage_report from claude /usage'));
+        const out = normalize(report, text);
+        if (!out.pools.length) return reject(err || new Error('empty quota from claude /usage'));
+        resolve(out);
       });
+    child.stdin?.end();
   });
 }
 
-function normalize(report) {
-  const limits = report?.rate_limits?.limits ?? [];
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+function zonedWallToUtcMs(y, mo, d, h, mi, tz) {
+  const target = Date.UTC(y, mo - 1, d, h, mi, 0);
+  if (!tz) return new Date(y, mo - 1, d, h, mi, 0).getTime();
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  });
+  const partsAsUtc = ms => {
+    const p = Object.fromEntries(fmt.formatToParts(new Date(ms)).filter(x => x.type !== 'literal').map(x => [x.type, Number(x.value)]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour === 24 ? 0 : p.hour, p.minute, p.second);
+  };
+  let guess = target;
+  for (let i = 0; i < 2; i++) guess += target - partsAsUtc(guess);
+  return guess;
+}
+
+function parseResetTime(raw, nowMs) {
+  if (!raw) return null;
+  let s = raw.trim();
+  let tz = null;
+  const tzM = s.match(/\(([^)]+)\)\s*$/);
+  if (tzM) { tz = tzM[1].trim(); s = s.slice(0, tzM.index).trim(); }
+  const timeM = s.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*$/i);
+  if (!timeM) return null;
+  let h = Number(timeM[1]);
+  const mi = timeM[2] ? Number(timeM[2]) : 0;
+  const ap = timeM[3]?.toLowerCase();
+  if (ap === 'am') h = h === 12 ? 0 : h;
+  else if (ap === 'pm') h = h === 12 ? 12 : h + 12;
+  const datePart = s.slice(0, timeM.index).replace(/(?:,|\bat\b)\s*$/i, '').trim();
+  const dateM = datePart.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:,?\s*(\d{4}))?/i);
+  try {
+    const nowFmt = new Intl.DateTimeFormat('en-US', { ...(tz ? { timeZone: tz } : {}), year: 'numeric', month: '2-digit', day: '2-digit' });
+    const np = Object.fromEntries(nowFmt.formatToParts(new Date(nowMs)).filter(x => x.type !== 'literal').map(x => [x.type, Number(x.value)]));
+    let ms;
+    if (dateM) {
+      const mo = MONTHS[dateM[1].toLowerCase().slice(0, 3)];
+      const d = Number(dateM[2]);
+      let y = dateM[3] ? Number(dateM[3]) : np.year;
+      ms = zonedWallToUtcMs(y, mo, d, h, mi, tz);
+      if (!dateM[3] && ms < nowMs - 86400e3) ms = zonedWallToUtcMs(y + 1, mo, d, h, mi, tz);
+    } else {
+      ms = zonedWallToUtcMs(np.year, np.month, np.day, h, mi, tz);
+      if (ms <= nowMs - 60e3) {
+        const next = new Date(Date.UTC(np.year, np.month - 1, np.day + 1));
+        ms = zonedWallToUtcMs(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), h, mi, tz);
+      }
+    }
+    return Number.isFinite(ms) ? new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z') : null;
+  } catch { return null; }
+}
+
+/** Fallback when Claude Code leaves usage_report.rate_limits.limits null (e.g. 2.1.354+) while printing the /usage text. */
+function parseUsageTextLimits(text, nowMs) {
+  const limits = [];
+  for (const rawLine of String(text || '').split('\n')) {
+    const line = rawLine.trim();
+    const m = line.match(/^Current\s+(session|week|day|month)(?:\s*\(([^)]+)\))?\s*:\s*([0-9]+(?:\.[0-9]+)?)%\s*used\b(.*)$/i);
+    if (!m) continue;
+    const period = m[1].toLowerCase();
+    const scopeRaw = m[2]?.trim() || '';
+    const pct = Number(m[3]);
+    if (!Number.isFinite(pct)) continue;
+    const resetM = (m[4] || '').match(/·\s*resets\s+([^·]+?)\s*$/i);
+    const modelName = scopeRaw && !/^all\s+models$/i.test(scopeRaw) ? scopeRaw : null;
+    const group = period === 'session' ? 'session' : period === 'week' ? 'weekly' : period === 'day' ? 'daily' : 'monthly';
+    const kind = period === 'session' ? 'session' : period === 'week' ? (modelName ? 'weekly_scoped' : 'weekly_all') : period;
+    limits.push({
+      kind,
+      group,
+      percent: pct,
+      resets_at: parseResetTime(resetM?.[1], nowMs),
+      is_active: true,
+      ...(modelName ? { scope: { model: { display_name: modelName } } } : {}),
+    });
+  }
+  return limits;
+}
+
+function normalize(report, text = '') {
+  const nowMs = Date.now();
+  const structured = Array.isArray(report?.rate_limits?.limits) ? report.rate_limits.limits : [];
+  const limits = structured.length ? structured : parseUsageTextLimits(text, nowMs);
   const main = { id: 'claude', label: 'Claude', buckets: [] };
   const scoped = [];
   for (const l of limits) {
@@ -253,7 +349,7 @@ function normalize(report) {
   }
   const order = { '5h': 0, weekly: 2, other: 4 };
   main.buckets.sort((a, b) => (order[a.window] ?? 3) - (order[b.window] ?? 3));
-  return { planTier: null, pools: [main, ...scoped].filter(p => p.buckets.length), fetchedAt: Date.now() };
+  return { planTier: null, pools: [main, ...scoped].filter(p => p.buckets.length), fetchedAt: nowMs };
 }
 
 /** starttime (field 22 of /proc/<pid>/stat); comm (field 2) may contain spaces and ')' so split after the last ')'. */
