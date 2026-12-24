@@ -220,7 +220,7 @@ extension ChatView {
                 // the undo window may end while no chat is on screen to see it: no shake-to-undo outlives this view
                 undoManager?.removeAllActions(withTarget: store)
                 #if os(macOS)
-                model.setDraft(draft, for: store.sessionId)
+                keepDraft(for: store.sessionId)
                 #else
                 model.setDraft(iosComposer.draft, for: store.sessionId)
                 #endif
@@ -240,7 +240,7 @@ extension ChatView {
                     if IOSVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)") { IOSVoiceInput.shared.stop() }
                     model.setDraft(iosComposer.draft, for: store.sessionId)
                     #else
-                    model.setDraft(draft, for: store.sessionId)
+                    keepDraft(for: store.sessionId)
                     #endif
                 }
             }
@@ -249,6 +249,14 @@ extension ChatView {
             .onChange(of: draft.isEmpty) { _, empty in if empty { model.setDraft("", for: store.sessionId) } }
             #endif
     }
+
+    #if os(macOS)
+    /// An empty composer has nothing to keep (emptying it already cleared the draft), and the same conversation in the
+    /// other window may have left its draft there.
+    private func keepDraft(for sessionId: String) {
+        if !draft.isEmpty { model.setDraft(draft, for: sessionId) }
+    }
+    #endif
 
     /// Another conversation in this same view (the Mac keeps one chat view as the sidebar selection moves, so a switch
     /// doesn't rebuild the toolbar, the composer and the window's layout): what belonged to the one it showed goes
@@ -261,7 +269,7 @@ extension ChatView {
         #endif
         if let prev = model.existingStore(old) {
             #if os(macOS)
-            model.setDraft(draft, for: old)
+            keepDraft(for: old)
             #else
             model.setDraft(iosComposer.draft, for: old)
             #endif
@@ -387,7 +395,7 @@ extension ChatView {
                 #else
                 IOSToastCenter.shared.show(String(localized: "Forked conversation"), systemImage: "arrow.triangle.branch")
                 #endif
-                if model.visibleSessionId == here { openSession(id) }
+                if model.isOnScreen(here) { openSession(id) }
             } catch {
                 startingNew = false
                 newError = error.localizedDescription
@@ -451,7 +459,7 @@ extension ChatView {
                 startingNew = false
                 Haptics.impact(.medium)
                 // only if the user is still here; a late answer must not pull them out of wherever they went
-                if model.visibleSessionId == here { openSession(id) }
+                if model.isOnScreen(here) { openSession(id) }
             } catch {
                 startingNew = false
                 newError = error.localizedDescription

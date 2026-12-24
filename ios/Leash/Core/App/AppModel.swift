@@ -44,8 +44,6 @@ final class AppModel {
     var lastAttention: PendingRequest?
     /// counts successful attaches: an image the bridge couldn't serve before one (it had restarted) is asked again
     var attachCount = 0
-    /// the conversation currently on screen (set by ChatView)
-    @ObservationIgnored var visibleSessionId: String?
     var agents: [AgentInfo] = []
     /// The bridge keeps Team threads (team.mjs) and this is its latest board ({op: "team"}); the Team views draw it.
     var teamSupported = false

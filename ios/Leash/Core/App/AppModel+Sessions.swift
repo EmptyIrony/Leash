@@ -35,8 +35,9 @@ extension AppModel {
         sessionsError = nil
         // the chat on screen was opened before the list knew its turn had ended (back from the background, a launch):
         // it was read all the same. A hand-made unread mark stays.
-        if chatInView, openRequest == nil, let sid = visibleSessionId,
-           let row = sessions.first(where: { $0.id == sid }), !row.markedUnread, isUnread(row) { markSeen(sid) }
+        if chatInView, openRequest == nil {
+            for row in sessions where isOnScreen(row.id) && !row.markedUnread && isUnread(row) { markSeen(row.id) }
+        }
     }
 
     /// Every conversation in a Team thread ("agent session").
@@ -259,10 +260,20 @@ extension AppModel {
         }
     }
 
+    /// A view shows this conversation. On a Mac several can be on screen at once: two windows, the split deck.
+    func isOnScreen(_ sessionId: String?) -> Bool {
+        guard let sessionId else { return false }
+        return (watchers[sessionId] ?? 0) > 0
+    }
+
+    /// The conversations on screen were read.
+    func markSeenOnScreen() {
+        for sid in watchers.keys where isOnScreen(sid) { markSeen(sid) }
+    }
+
     /// A view showing `s` appeared: it stays attached (live updates) and counts as on screen while any such view is.
     func watch(_ s: ChatStore) {
         watchers[s.sessionId, default: 0] += 1
-        visibleSessionId = s.sessionId
         if chatInView { markSeen(s.sessionId) }   // otherwise when the app comes forward (scenePhaseChanged)
     }
 
@@ -276,7 +287,6 @@ extension AppModel {
         Task {
             try? await Task.sleep(for: .milliseconds(600))
             guard (watchers[s.sessionId] ?? 0) == 0 else { return }
-            if visibleSessionId == s.sessionId { visibleSessionId = nil }
             detach(s)
         }
     }

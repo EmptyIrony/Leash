@@ -22,7 +22,7 @@ extension AppModel {
         link.deskWhy = away ?? (active || notifier.canAlert ? nil : "notifications off")
         // back to the chat a turn finished in (the app forward again, or someone back at the Mac): that counts as
         // opening it (a notification click that brought the app forward to another conversation hasn't shown this one)
-        if chatInView, !couldSee, let sid = visibleSessionId, openRequest == nil { markSeen(sid) }
+        if chatInView, !couldSee, openRequest == nil { markSeenOnScreen() }
         guard active, !wasActive else { return }
         foreground()
         notifier.refresh()

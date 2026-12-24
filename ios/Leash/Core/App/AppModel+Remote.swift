@@ -61,11 +61,9 @@ extension AppModel {
             foreground()
             notifier.refresh()
             syncKeepRunning(trigger: .stateUpdate)
-            // back to the chat it finished in: that counts as opening it
-            if let sid = visibleSessionId {
-                // a tap that brought the app forward to another conversation hasn't shown this one
-                if openRequest == nil { markSeen(sid) }
-            }
+            // back to the chat it finished in: that counts as opening it (a tap that brought the app forward to
+            // another conversation hasn't shown this one)
+            if openRequest == nil { markSeenOnScreen() }
         case .inactive:
             if prev == .active {
                 syncKeepRunning(trigger: .backgrounding)
@@ -224,6 +222,11 @@ extension AppModel {
         let agent = agent ?? existingStore(sid)?.agent ?? sessions.first(where: { $0.id == sid })?.agent ?? "agy"
         guard alertsHere, notifier.turnEnded(sessionId: sid, agent: agent, label: agentLabel(agent), conversation: conversationTitle(sid),
                                  stopReason: stopReason, began: began) else { return }
+        noticedTurnEnd(of: sid, agent: agent)
+    }
+
+    /// Tell the bridge we alerted about what this conversation's turn came to, so Bark doesn't push it too.
+    func noticedTurnEnd(of sid: String, agent: String) {
         let p = NoticedParams(key: nil, agent: agent, sessionId: sid, turnEnd: true)
         Task { _ = try? await link.call("bridge/noticed", JSON(encoding: p), timeout: 10) }
     }

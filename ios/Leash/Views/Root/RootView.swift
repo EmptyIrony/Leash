@@ -249,7 +249,7 @@ struct RootView: View {
         showNew = false
         showParallelRace = false
         // on screen already, maybe in another tab: a project's coordinator, a task's conversation, a Team thread's
-        guard model.visibleSessionId != id else { return }
+        guard !model.isOnScreen(id) else { return }
         tab = .chats
         if path.isEmpty {
             path.append(id)

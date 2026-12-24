@@ -128,7 +128,7 @@ extension AppModel {
                 }
                 if row != sessions[i] { withAnimation(Motion.layout) { sessions[i] = row } }
             }
-            if wasBusy && !isBusy && chatInView && visibleSessionId == sid { markSeen(sid) }
+            if wasBusy && !isBusy && chatInView && isOnScreen(sid) { markSeen(sid) }
         case "session_info":
             guard let push = decodeOrReport(m, as: SessionInfoPush.self, what: "session_info push") else { return }
             let sid = push.sessionId
@@ -185,7 +185,7 @@ extension AppModel {
             }
             if let s = stores[sid], s.lockedBy != nil {
                 s.lockedBy = nil
-                if visibleSessionId == sid { Task { await attach(s) } }
+                if isOnScreen(sid) { Task { await attach(s) } }
             }
         case "quota":
             do {
@@ -242,7 +242,7 @@ extension AppModel {
         refreshPendingCounts()
         if notify {
             lastAttention = req
-            if req.sessionId != visibleSessionId { Haptics.warning() }
+            if !isOnScreen(req.sessionId) { Haptics.warning() }
             // off screen Leash alerts itself (and Bark stays quiet), on the one device that should: alertsHere
             let alerted = !sceneActive && alertsHere && notifier.request(req, label: agentLabel(req.agentId), conversation: conversationTitle(req.sessionId))
             if alerted { noticed(key: key) }
