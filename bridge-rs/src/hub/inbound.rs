@@ -100,9 +100,6 @@ impl Hub {
                 } else {
                     None
                 };
-                if let Some(ref t) = cleaned_title {
-                    st.known_titles.insert(sid.clone(), t.clone());
-                }
                 let s = st.sessions.get_mut(&sid).unwrap();
                 if let Some(t) = cleaned_title {
                     if s.title.as_str() != Some(t.as_str()) {

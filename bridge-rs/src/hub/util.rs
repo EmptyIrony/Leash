@@ -147,6 +147,11 @@ pub fn clean_title(raw: &str) -> Option<String> {
     Some(format!("{}{}", clean, ellipsis))
 }
 
+/// Whether a list title looks like a truncated first user message (ended in `"..."`/`"…"` or had broken UTF-8 stripped).
+pub fn is_truncated_title(raw: &str, cleaned: &str) -> bool {
+    js_trim(raw) != cleaned || cleaned.ends_with("...") || cleaned.ends_with('…')
+}
+
 /// `{...a, ...b}` for objects.
 pub fn spread(a: &Value, b: &Value) -> Value {
     let mut m = a.as_object().cloned().unwrap_or_default();

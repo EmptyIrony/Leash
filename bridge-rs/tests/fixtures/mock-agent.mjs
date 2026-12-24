@@ -468,6 +468,8 @@ async function prompt(m, p, r) {
       if (process.env.MOCK_LIST_ONLY_TITLE === '1') {
         if (text.includes('send-info')) {
           update(sid, { sessionUpdate: 'session_info_update', title: 'Authoritative Info Title' });
+        } else if (text.startsWith('rename-in-list:')) {
+          sObj.title = text.slice('rename-in-list:'.length).trim();
         } else if (text.includes('upgrade-title')) {
           sObj.title = 'Upgraded Summary';
         } else if (text.includes('broken-utf8')) {

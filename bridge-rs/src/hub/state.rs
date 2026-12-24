@@ -106,6 +106,8 @@ pub struct Session {
     pub chosen_mode: Option<String>,
     pub title: Value,
     pub title_source: TitleSource,
+    /// Last cleaned non-empty title observed from `session/list` (to tell a real post-info rename from a stale list title).
+    pub last_list_title: Option<String>,
     pub updated_at: Value,
     pub unlisted: Option<Unlisted>,
     pub synth_user_text: String,
@@ -152,7 +154,7 @@ impl Session {
             archive: Vec::new(), archive_tools: HashMap::new(), archive_trimmed: false, tool_notes: Default::default(), project_notes: Default::default(),
             media: HashMap::new(), seq: 0,
             trimmed: false, loaded: false, loading: None, running: false, last_stop_reason: None, last_error: None, agent_gone: false, config_options: Value::Null,
-            modes: Value::Null, chosen_mode: None, title: Value::Null, title_source: TitleSource::None, updated_at: Value::Null, unlisted: None,
+            modes: Value::Null, chosen_mode: None, title: Value::Null, title_source: TitleSource::None, last_list_title: None, updated_at: Value::Null, unlisted: None,
             synth_user_text: String::new(), auto_approve: false, queue: Vec::new(), steer_after_pending: false, hold_queue: false, accum_usage: None,
             accum_models: Vec::new(), last_usage_model: None, turn_usage_fallback: None, last_session_cost_usd: None, turn_cost_latest: None,
             context_used: None, cache_note: None, cache_message: None, cache: None, compaction: None,
@@ -293,7 +295,7 @@ pub struct State {
     pub pending: OMap<Pending>,
     pub next_key: u64,
     pub known_cwds: OMap<String>,
-    /// Last cleaned title reported by `session/list` (or `session_info_update`) for each conversation.
+    /// Last cleaned title reported by `session/list` for each conversation.
     pub known_titles: OMap<String>,
     /// When each listed conversation last changed, as the agent says (`updatedAt`, ms).
     pub listed_at: OMap<u64>,
