@@ -1,5 +1,5 @@
 import XCTest
-@testable import LeashMac
+@testable import Leash
 
 /// The Mac workspace's layout rules, and the sample projects the screens can be tried on.
 @MainActor
