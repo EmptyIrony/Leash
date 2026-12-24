@@ -33,7 +33,43 @@ struct RootView: View {
         return model.agents.isEmpty ? lastTeamTabs : model.teamSupported
     }
 
+    // Split into pieces so the type checker stays fast.
     var body: some View {
+        sheets(layers)
+        .onAppear {
+            if !model.isConfigured {
+                gateDismissed = true
+                showSettings = true
+            } else if !model.tailnet.enabled {
+                gateDismissed = true
+            } else if case .connected = model.tailnet.status {
+                gateDismissed = true
+            } else {
+                bootGateWasShown = true
+            }
+            triggerColdBootIgnitionIfNeeded()
+        }
+        .onChange(of: model.openRequest, initial: true) { _, request in
+            consumeOpenRequest(request)
+        }
+        .onChange(of: showBootGate) { _, gating in
+            if gating { bootGateWasShown = true }
+            if !gating {
+                consumeOpenRequest(model.openRequest)
+            }
+        }
+        .onChange(of: model.tailnet.enabled) { _, on in
+            if !on { gateDismissed = true }
+        }
+        .onChange(of: model.isConfigured) { _, configured in
+            if !configured { gateDismissed = true }
+        }
+        .onChange(of: model.teamSupported) { _, on in if !model.agents.isEmpty { lastTeamTabs = on } }
+        .onChange(of: model.agents.isEmpty) { _, empty in if !empty { lastTeamTabs = model.teamSupported } }
+        .onChange(of: teamAvailable) { _, there in if !there, tab == .team { tab = .projects } }
+    }
+
+    private var layers: some View {
         ZStack {
             SpaceBackground()
 
@@ -68,6 +104,10 @@ struct RootView: View {
         }
         .animation(Motion.layout, value: showBootGate)
         .onChange(of: tab) { _, _ in Haptics.selection() }
+    }
+
+    private func sheets<Content: View>(_ content: Content) -> some View {
+        content
         .sheet(isPresented: $showSettings, onDismiss: {
             if pendingReplayIgnition {
                 pendingReplayIgnition = false
@@ -100,37 +140,6 @@ struct RootView: View {
             .sheetDetents([.large])
         }
         .sheet(item: $projectsNav.file) { f in FileViewer(path: f.path, agent: f.agent, sessionId: f.sessionId) }
-        .onAppear {
-            if !model.isConfigured {
-                gateDismissed = true
-                showSettings = true
-            } else if !model.tailnet.enabled {
-                gateDismissed = true
-            } else if case .connected = model.tailnet.status {
-                gateDismissed = true
-            } else {
-                bootGateWasShown = true
-            }
-            triggerColdBootIgnitionIfNeeded()
-        }
-        .onChange(of: model.openRequest, initial: true) { _, request in
-            consumeOpenRequest(request)
-        }
-        .onChange(of: showBootGate) { _, gating in
-            if gating { bootGateWasShown = true }
-            if !gating {
-                consumeOpenRequest(model.openRequest)
-            }
-        }
-        .onChange(of: model.tailnet.enabled) { _, on in
-            if !on { gateDismissed = true }
-        }
-        .onChange(of: model.isConfigured) { _, configured in
-            if !configured { gateDismissed = true }
-        }
-        .onChange(of: model.teamSupported) { _, on in if !model.agents.isEmpty { lastTeamTabs = on } }
-        .onChange(of: model.agents.isEmpty) { _, empty in if !empty { lastTeamTabs = model.teamSupported } }
-        .onChange(of: teamAvailable) { _, there in if !there, tab == .team { tab = .projects } }
     }
 
     /// The conversation list and the conversations pushed over it. A pushed conversation hides the tabs (its composer
