@@ -25,7 +25,7 @@ struct ProjectWaitingStrip: View {
             .padding(.leading, 12).padding(.trailing, onDismiss == nil ? 6 : 2)
             .frame(minHeight: Self.height)
             .background(Theme.attention.opacity(0.10), in: shape)
-            .overlay(shape.strokeBorder(Theme.attention.opacity(0.35), lineWidth: 1).allowsHitTesting(false))
+            .overlay { shape.strokeBorder(Theme.attention.opacity(0.35), lineWidth: 1).allowsHitTesting(false) }
             .animation(Motion.quick, value: items.map(\.id))
             .accessibilityElement(children: .contain)
         }

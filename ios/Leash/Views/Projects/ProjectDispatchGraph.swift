@@ -123,7 +123,7 @@ struct ProjectGraphHero: View {
             .frame(height: DispatchGraphLayout.Metrics.heroHeight(lanes: plan.lanes))
             .contentShape(Rectangle())
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .onTapGesture { (at: CGPoint) in tapped(at) }
+            .gesture(SpatialTapGesture().onEnded { tapped($0.location) })
             #if os(macOS)
             .onContinuousHover(coordinateSpace: .local) { phase in
                 switch phase {
