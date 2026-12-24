@@ -1238,3 +1238,21 @@ fn claude_standard_rewind_works_without_air_client_meta() {
 
     h.stop();
 }
+
+#[test]
+fn of_two_prompts_at_once_one_waits_in_the_queue() {
+    let home = std::env::temp_dir().join(format!("leash-race-{}", crate::crypto::random_hex(4))).to_string_lossy().into_owned();
+    std::fs::create_dir_all(&home).unwrap();
+    // the helper that looks at the folder's files before a turn gives the second one time to come in between
+    let h = Hub::new(HubOptions { id: "agy".into(), agent_command: node(), agent_args: vec![mock()], log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0, local_helper: vec![node(), helper_script()], ..Default::default() });
+    h.start_agent();
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => home.as_str() }).unwrap().get("sessionId").to_js_string();
+    let both: Vec<_> = ["one", "two"].into_iter().map(|t| { let (h, c, q) = (h.clone(), p.client.clone(), text_prompt(&sid, t)); rt::background("prompt", move || h.handle_call(Some(&c), "session/prompt", q)) }).collect();
+    let mut said: Vec<String> = both.into_iter().map(|d| { let r = d.wait().unwrap(); r.get("outcome").as_str().or(r.get("stopReason").as_str()).unwrap_or("").to_string() }).collect();
+    said.sort();
+    assert_eq!(said, ["end_turn", "queued"]);
+    h.stop();
+    let _ = std::fs::remove_dir_all(&home);
+}

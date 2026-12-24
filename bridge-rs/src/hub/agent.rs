@@ -79,6 +79,7 @@ impl Hub {
 
     pub(crate) fn set_agent_state(&self, st: &mut State, state: &'static str) {
         st.agent_state = state;
+        st.outbox.push(super::HubEvent::Agent(state));
         self.broadcast(protocol::push("agent", &AgentPush { agent_id: self.id.clone(), agent: self.summary_of(st) }));
     }
 
@@ -272,7 +273,7 @@ impl Hub {
     }
 
     /// What the extensions add to a conversation being created (or, with a session id, loaded); null without any.
-    pub(crate) fn extensions_for(&self, cwd: &str, session_id: Option<&str>, thread: bool, client_id: Option<&str>) -> RpcResult {
+    pub(crate) fn extensions_for(&self, cwd: &str, session_id: Option<&str>, thread: bool, project: Option<&str>, client_id: Option<&str>) -> RpcResult {
         let Some(ext) = &self.extensions else { return Ok(Value::Null) };
         let (transport, in_mcp) = { let st = self.lock(); (self.extension_transport(&st), self.prompt_route(&st).is_none()) };
         let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp };
@@ -280,6 +281,7 @@ impl Hub {
             Some(sid) => { args.set("sessionId", sid); ext.declarations(args) }
             None => {
                 args.set("thread", thread);
+                if let Some(p) = project { args.set("project", p); }
                 if let Some(cid) = client_id { args.set("clientId", cid); }
                 ext.declare(args)
             }

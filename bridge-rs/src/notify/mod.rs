@@ -15,8 +15,10 @@ use crate::hub::{Hub, HubEvent, LogFn, SessionView};
 use crate::json::Value;
 use crate::net::{FetchFn, HttpRequest};
 use crate::platform::{self, Platform};
+use crate::projects::{Notice, Place, Projects};
+use crate::protocol::ProjectWaitReason;
 use crate::rt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// The app sends a WebSocket ping every 15 s while it runs; a client silent for this long is suspended or gone.
 pub const AWAY_MS: u64 = 25000;
@@ -40,6 +42,8 @@ impl Watched for Hub {
 }
 
 pub type ClientsFn = Arc<dyn Fn() -> Vec<ClientRef> + Send + Sync>;
+/// (agent, sessionId): the project a conversation belongs to
+pub type PlaceFn = Arc<dyn Fn(&str, &str) -> Option<Place> + Send + Sync>;
 
 pub struct BarkNotifier {
     pub s: BarkSettings,
@@ -49,6 +53,7 @@ pub struct BarkNotifier {
     pub away_ms: u64,
     pub grace_ms: u64,
     pub timeout_ms: u64,
+    place: Mutex<Option<PlaceFn>>,
 }
 
 fn duration(ms: u64, t: &Text) -> String {
@@ -67,10 +72,10 @@ fn form_encode(s: &str) -> String {
 
 impl BarkNotifier {
     pub fn new(s: BarkSettings, clients: ClientsFn, fetch: FetchFn, log: LogFn) -> Arc<Self> {
-        Arc::new(BarkNotifier { s, clients, fetch, log, away_ms: AWAY_MS, grace_ms: BACKGROUND_GRACE_MS, timeout_ms: 10000 })
+        Self::with_timing(s, clients, fetch, log, AWAY_MS, BACKGROUND_GRACE_MS, 10000)
     }
     pub fn with_timing(s: BarkSettings, clients: ClientsFn, fetch: FetchFn, log: LogFn, away_ms: u64, grace_ms: u64, timeout_ms: u64) -> Arc<Self> {
-        Arc::new(BarkNotifier { s, clients, fetch, log, away_ms, grace_ms, timeout_ms })
+        Arc::new(BarkNotifier { s, clients, fetch, log, away_ms, grace_ms, timeout_ms, place: Mutex::new(None) })
     }
 
     fn log(&self, m: String) { (self.log)(m) }
@@ -80,6 +85,48 @@ impl BarkNotifier {
         let (me, h) = (self.clone(), Arc::new(hub.clone()) as Arc<dyn Watched>);
         hub.on(Arc::new(move |e: &HubEvent| me.on_event(&h, e)));
     }
+
+    /// Listen to the projects: what their tasks come to, and which conversations are theirs (those do not alert on every
+    /// turn's end).
+    pub fn watch_projects(self: &Arc<Self>, projects: &Projects) {
+        let (me, p) = (Arc::downgrade(self), projects.clone());
+        *self.place.lock().unwrap() = Some(Arc::new(move |agent, sid| p.place(agent, sid)));
+        let p = projects.downgrade();
+        projects.on_notice(Arc::new(move |n| {
+            let (Some(me), p) = (me.upgrade(), p.clone()) else { return };
+            let n2 = n.clone();
+            me.on_notice(n, move || p.upgrade().is_some_and(|p| p.still(&n2)));
+        }));
+    }
+    #[cfg(test)]
+    pub fn set_place(&self, f: PlaceFn) { *self.place.lock().unwrap() = Some(f); }
+    fn place_of(&self, hub: &Arc<dyn Watched>, sid: &str) -> Option<Place> { let f = self.place.lock().unwrap().clone(); f.and_then(|f| f(&hub.id(), sid)) }
+
+    /// still: what the notice says holds, and no device alerted about it itself.
+    pub fn on_notice(self: &Arc<Self>, n: Notice, still: impl Fn() -> bool + Send + Sync + 'static) {
+        let t = &self.s.text;
+        let detail = |parts: Vec<String>| {
+            let b = parts.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+            if self.s.detail && !b.is_empty() { b } else { t.open.to_string() }
+        };
+        match n {
+            Notice::Waiting { project_id, project, task_id, title, reason, detail: d, agent_label, .. } => {
+                if !self.s.attention { return; }
+                let head = match reason { ProjectWaitReason::Failed => (t.error)(&agent_label), ProjectWaitReason::AgentDown => (t.down)(&agent_label), ProjectWaitReason::Stopped => (t.stopped)(&agent_label), _ => (t.decide)("Leash") };
+                let body = detail(vec![project.clone(), title, d.map(|d| crate::handoff::words::first_line(&d, 200)).unwrap_or_default()]);
+                let send = self.send_later(head, body, "timeSensitive", self.group(&project), self.project_link(&project_id, Some(&task_id)));
+                self.when_away(send, still, "project task waiting".into());
+            }
+            Notice::Through { project_id, project, ready, total, .. } => {
+                if !self.s.turn_end { return; }
+                let head = (t.through)(if self.s.detail { &project } else { "Leash" });
+                let send = self.send_later(head, (t.ready)(ready, total), "active", self.group(&project), self.project_link(&project_id, None));
+                self.when_away(send, still, "project round".into());
+            }
+        }
+    }
+    /// Bark's group: a project's pushes together, unless its name may not be pushed.
+    fn group(&self, project: &str) -> String { if self.s.detail { project.to_string() } else { "Leash".into() } }
 
     pub fn on_event(self: &Arc<Self>, hub: &Arc<dyn Watched>, e: &HubEvent) {
         match e {
@@ -137,9 +184,15 @@ impl BarkNotifier {
         s.cwd.filter(|c| !c.is_empty()).map(|c| platform::basename(Platform::current(), &c)).unwrap_or_default()
     }
 
-    /// leash://session?id=…&agent=… for a push about one conversation (only when titles may be pushed).
+    /// leash://project?id=…&task=…
+    fn project_link(&self, id: &str, task: Option<&str>) -> Option<String> {
+        self.s.detail.then(|| format!("leash://project?id={}{}", form_encode(id), task.map(|t| format!("&task={}", form_encode(t))).unwrap_or_default()))
+    }
+
+    /// leash://session?id=…&agent=… for a push about one conversation, or its project's (only when titles may be pushed).
     fn link(&self, hub: &Arc<dyn Watched>, sid: &str) -> Option<String> {
         if !self.s.detail || sid.is_empty() { return None; }
+        if let Some(p) = self.place_of(hub, sid) { return self.project_link(&p.project_id, p.task.as_ref().map(|t| t.0.as_str())); }
         Some(format!("leash://session?id={}&agent={}", form_encode(sid), form_encode(&hub.id())))
     }
 
@@ -173,6 +226,8 @@ impl BarkNotifier {
     fn turn_end(self: &Arc<Self>, hub: &Arc<dyn Watched>, s: &SessionView) {
         let reason = s.last_stop_reason.clone().unwrap_or_default();
         if reason == "cancelled" { return; }   // you pressed Stop yourself
+        // a project's conversations: its notices speak for the tasks, and what the bridge woke the coordinator for is theirs
+        if self.place_of(hub, &s.session_id).is_some_and(|p| !p.by_user) { return; }
         // the turn end comes before a queued follow-up is flushed; decide once that has happened
         let (me, hub, s) = (self.clone(), hub.clone(), s.clone());
         rt::set_timeout(0, move || {

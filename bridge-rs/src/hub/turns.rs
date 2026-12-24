@@ -180,17 +180,22 @@ impl Hub {
 
     pub(crate) fn queue_item(&self, st: &mut State, blocks: Vec<Value>, client: Option<&ClientRef>) -> QueueItem {
         let text = blocks.iter().filter(|b| b.get("type").as_str() == Some("text")).map(|b| join_text(b.get("text"))).collect::<Vec<_>>().join("\n");
+        // a project's prompt shows as its words, whoever sends it (a dropped one can be queued again)
+        let note = blocks.iter().find_map(|b| super::projectnotes::unwrap(&st.project_key, b.get("text").str_or_empty())).map(|(n, _)| n);
         let links: Vec<&Value> = blocks.iter().filter(|b| b.get("type").as_str() == Some("resource_link")).collect();
-        let mut echo: Vec<String> = vec![text.clone()];
-        echo.extend(links.iter().map(|b| link_text(b)));
+        let with_links = |text: &str| std::iter::once(text.to_string()).chain(links.iter().map(|b| link_text(b))).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+        let sent_text = with_links(&text);
+        let text = if note.is_none() { text } else {
+            blocks.iter().filter(|b| b.get("type").as_str() == Some("text")).map(|b| join_text(super::projectnotes::words_block(&st.project_key, b).get("text"))).collect::<Vec<_>>().join("\n")
+        };
+        let echo_text = if note.is_none() { sent_text.clone() } else { with_links(&text) };
         let n = st.next_key;
         st.next_key += 1;
         QueueItem {
             id: format!("{}:q{}", self.id, n),
             image_count: blocks.iter().filter(|b| b.get("type").as_str() == Some("image")).count(),
             file_count: links.len(),
-            echo_text: echo.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"),
-            text, blocks, client_id: client.map(|c| c.wire_id()), at: rt::now_ms(), echoed: false,
+            echo_text, sent_text, note, text, blocks, client_id: client.map(|c| c.wire_id()), at: rt::now_ms(), echoed: false,
         }
     }
 
@@ -217,14 +222,15 @@ impl Hub {
         for it in items.iter_mut() {
             let Some(s) = st.sessions.get_mut(sid) else { return };
             // the text also dedupes the agent's own echo of it (a steering fallback re-sends an echoed item)
-            if !it.echo_text.is_empty() {
+            if !it.sent_text.is_empty() {
                 if !s.synth_user_text.is_empty() { s.synth_user_text.push('\n'); }
-                s.synth_user_text.push_str(&it.echo_text);
+                s.synth_user_text.push_str(&it.sent_text);
             }
             if it.echoed { continue; }
             it.echoed = true;
             for block in &it.blocks {
-                let u = obj! { "sessionUpdate" => "user_message_chunk", "content" => block.clone(), "_meta" => LeashMeta { synthetic: Some(true), client_id: it.client_id.clone(), ..Default::default() }.meta() };
+                let content = if it.note.is_some() { super::projectnotes::words_block(&st.project_key, block) } else { block.clone() };
+                let u = obj! { "sessionUpdate" => "user_message_chunk", "content" => content, "_meta" => LeashMeta { synthetic: Some(true), client_id: it.client_id.clone(), project: it.note.clone(), ..Default::default() }.meta() };
                 self.record(st, sid, u);
             }
         }
@@ -268,6 +274,8 @@ impl Hub {
             s.turn_first_output = 0;
             s.speed_clock.reset(now);
             s.last_stop_reason = None;
+            s.last_error = None;
+            s.agent_gone = false;
             s.end_pending = false;
             self.broadcast_turn(st, sid);
         }
@@ -299,6 +307,8 @@ impl Hub {
             }
             Err(e) => {
                 s.last_stop_reason = Some("error".into());
+                s.last_error = Some(e.message.clone());
+                s.agent_gone = e.problem.as_ref().is_some_and(|p| p.kind == CallFailure::AgentExited);
                 if s.inflight <= 1 {
                     self.record_partial_turn_usage(&mut st, sid);
                 }
@@ -364,6 +374,14 @@ impl Hub {
         let prompt_text = if captured_cp.is_some() { super::undo::queue_items_prompt_text(&items) } else { String::new() };
         let (agent, prompt) = {
             let mut st = self.lock();
+            // another prompt got here first, while the files were looked at: this one waits like any sent during a turn
+            // (one that failed to steer is on screen already and joins)
+            if !continued && !items.iter().any(|i| i.echoed) && let Some(s) = st.sessions.get_mut(sid).filter(|s| s.running) {
+                let id = items.last().map(|i| i.id.clone());
+                s.queue.extend(items);
+                self.broadcast_queue(&st, sid);
+                return Ok(protocol::to_value(&PromptHandling { outcome: PromptOutcome::Queued, id }));
+            }
             let prior_turns = captured_cp.as_ref().and_then(|_| st.sessions.get(sid).map(super::undo::count_turns));
             let res = self.prepare_turn_locked(&mut st, sid, items, continued)?;
             if let (Some(cp), Some(turn_index)) = (captured_cp, prior_turns) {
@@ -389,7 +407,9 @@ impl Hub {
         self.broadcast_queue(&st, &sid);
         // the blocks are ACP content: beside the typed result as they are
         let mut out = protocol::to_value(&UnqueueResult { id: it.id });
-        out.set("prompt", it.blocks);
+        // taken back, a project's prompt is the user's to edit: its words, not what the agent alone needs
+        let key = st.project_key.clone();
+        out.set("prompt", if it.note.is_some() { it.blocks.iter().map(|b| super::projectnotes::words_block(&key, b)).collect() } else { it.blocks });
         Ok(out)
     }
 

@@ -1,0 +1,262 @@
+//! A task's life from the project's side: its conversation is made in the background and gets the brief, the user and the
+//! coordinator say things to it, stop it, or put it where they want it.
+
+use super::state::{wait, ProjRec, TaskRec, Tree};
+use super::{moving, no_task, words, Notice, Projects, St};
+use crate::acp::{RpcError, RpcResult};
+use crate::handoff::words::{clip_str, MAX_TEXT};
+use crate::hub::projectnotes::wrap;
+use crate::hub::Hub;
+use crate::json::Value;
+use crate::protocol::*;
+use crate::rt;
+
+/// Something said to a task from the project.
+#[derive(Clone)]
+pub struct Say { pub by: ProjectAuthor, pub text: String, pub extra: Vec<Value> }
+
+impl Say {
+    fn kind(&self) -> ProjectNoteKind { if self.by == ProjectAuthor::You { ProjectNoteKind::Reply } else { ProjectNoteKind::Message } }
+    fn from(&self) -> &'static str {
+        if self.by == ProjectAuthor::You { "The user says this to you from the project in Leash." } else { "The project's coordinator says this to you." }
+    }
+}
+
+pub struct NewTask { pub title: String, pub brief: String, pub agent: String, pub cwd: String, pub id: String, pub tree: Option<(Tree, ProjectWorktree)> }
+
+fn text_block(text: String) -> Value { obj! { "type" => "text", "text" => text } }
+
+/// A prompt of the bridge's: machine for the agent alone, words (never empty) for the user too.
+pub fn prompt_of(key: &str, kind: ProjectNoteKind, events: Option<Vec<ProjectEvent>>, machine: &str, words: &str) -> Value {
+    text_block(wrap(key, &ProjectNote { kind, events }, machine, words))
+}
+
+/// The agent was not there, as opposed to something it said.
+pub fn agent_was_gone(e: &RpcError) -> bool {
+    e.problem.as_ref().is_some_and(|p| matches!(p.kind, CallFailure::AgentExited | CallFailure::AgentNotReady | CallFailure::AgentRestarted))
+}
+
+impl Projects {
+    /// A new task, on its way.
+    pub(super) fn add_task(&self, st: &mut St, pid: &str, n: NewTask) {
+        let now = rt::now_ms();
+        let Some(p) = st.project_mut(pid) else { return };
+        let (tree, worktree) = n.tree.unzip();
+        let mut t = TaskRec {
+            task: ProjectTask {
+                id: n.id.clone(), title: n.title, agent: n.agent.clone(), session_id: None, earlier: vec![], status: ProjectTaskStatus::Working, status_at: now, wait: None,
+                running: false, step: String::new(), summary: None, isolation: if worktree.is_some() { ProjectIsolation::Worktree } else { ProjectIsolation::Shared },
+                worktree, handoff: None, outputs: vec![], spans: vec![], stats: ProjectStats::default(), created_at: now, updated_at: now,
+            },
+            entries: vec![], brief: n.brief.clone(), cwd: n.cwd, briefed: false, since: now, tree, paths: vec![], summed_up: false, marked: false,
+            live: None, ended: (0, 0), starting: false, called_off: false, tidying: false,
+        };
+        t.entry(ProjectEntryKind::Brief, |e| { e.agent = Some(n.agent); e.text = Some(clip_str(&n.brief, MAX_TEXT)); });
+        p.tasks.push(t);
+        self.launch(st, pid, &n.id, None);
+    }
+
+    /// Makes the task a conversation, in the background, and gives it the brief (and what was said to it meanwhile).
+    pub(super) fn launch(&self, st: &mut St, pid: &str, tid: &str, say: Option<Say>) {
+        let Some(p) = st.project_mut(pid) else { return };
+        p.batch = true;
+        p.touch();
+        let Some(t) = p.task_mut(tid) else { return };
+        t.starting = true;
+        t.called_off = false;
+        t.marked = false;
+        t.stand(ProjectTaskStatus::Working, None);
+        t.task.updated_at = rt::now_ms();
+        let (agent, cwd) = (t.task.agent.clone(), t.cwd.clone());
+        self.changed(st);
+        let (me, pid, tid) = (self.clone(), pid.to_string(), tid.to_string());
+        rt::spawn("project-task", move || {
+            drop(me.lock());   // the call that asked for it answers first
+            let made = me.hub(&agent).and_then(|h| h.new_session(Some(&me.client), obj! { "cwd" => cwd.as_str() }).map(|r| (h, r.get("sessionId").to_js_string())));
+            let mut st = me.lock();
+            let key = st.key.clone();
+            let Some(p) = st.project_mut(&pid) else { return };
+            let archived = p.archived();
+            let intro = p.task(&tid).map(|t| words::preamble(p, t)).unwrap_or_default();
+            let Some(t) = p.task_mut(&tid) else { return };
+            t.starting = false;
+            let on = !t.called_off && !archived;
+            let (h, sid) = match made {
+                Ok(m) => m,
+                Err(e) => { if on { me.failed_to_run(&mut st, &pid, &tid, &e); } return; }
+            };
+            t.task.session_id = Some(sid.clone());
+            t.since = rt::now_ms();
+            let mut blocks = Vec::new();
+            if on {
+                let first = !t.briefed;
+                t.briefed = true;
+                if first { blocks.push(prompt_of(&key, ProjectNoteKind::Brief, None, &intro, &t.brief)); }
+                if let Some(s) = say {
+                    // a conversation that carries on for one it has not seen
+                    let machine = if first { s.from().to_string() } else { format!("{}\n\n{}\n{}", intro, words::carried_on(t), s.from()) };
+                    let words = if s.text.is_empty() { &t.task.title } else { &s.text };
+                    if !first || !s.text.is_empty() { blocks.push(prompt_of(&key, s.kind(), None, &machine, words)); }
+                    blocks.extend(s.extra);
+                }
+            }
+            me.adopt(&mut st, &h, &sid, &pid, Some(&tid));
+            if !blocks.is_empty() { me.send_task(&pid, &tid, h, &sid, &cwd, blocks); }
+            me.changed(&mut st);
+        });
+    }
+
+    /// Puts a prompt into a conversation, in the background; a busy one gets it after its turn, or into it (into_turn) where
+    /// its agent takes that. lost: it could not be put there, or its turn failed.
+    pub(super) fn send(&self, h: Hub, sid: &str, cwd: &str, blocks: Vec<Value>, into_turn: bool, lost: impl FnOnce(&Projects, RpcError) + Send + 'static) {
+        let (me, sid, cwd) = (self.clone(), sid.to_string(), cwd.to_string());
+        rt::spawn("project-prompt", move || {
+            drop(me.lock());   // as in launch
+            let r = h.ensure_loaded(&sid, Some(&cwd)).and_then(|_| {
+                let steer = into_turn && { let st = h.lock(); h.steers(&st) };
+                let mut req = obj! { "sessionId" => sid.as_str(), "prompt" => blocks };
+                if steer { req.set("steer", true); }
+                h.prompt(Some(&me.client), req)
+            });
+            if let Err(e) = r { lost(&me, e); }
+        });
+    }
+
+    pub(super) fn send_task(&self, pid: &str, tid: &str, h: Hub, sid: &str, cwd: &str, blocks: Vec<Value>) {
+        let (pid, tid, sid2) = (pid.to_string(), tid.to_string(), sid.to_string());
+        self.send(h.clone(), sid, cwd, blocks, true, move |me, e| {
+            let mut st = me.lock();
+            let Some(t) = st.task_mut(&pid, &tid) else { return };
+            // a turn that ran and failed has said so itself (turns.rs)
+            if t.task.session_id.as_deref() != Some(&sid2) || t.task.status != ProjectTaskStatus::Working || t.live.is_some() || h.is_busy(&sid2) { return; }
+            me.failed_to_run(&mut st, &pid, &tid, &e);
+        });
+    }
+
+    /// Its conversation could not be made, or did not take a prompt.
+    pub(super) fn failed_to_run(&self, st: &mut St, pid: &str, tid: &str, e: &RpcError) {
+        self.log(format!("projects: task {} could not run: {}", tid, e.message));
+        let Some(t) = st.task_mut(pid, tid) else { return };
+        t.stand_noted(ProjectTaskStatus::WaitingOnYou, if agent_was_gone(e) { wait(ProjectWaitReason::AgentDown, None) } else { wait(ProjectWaitReason::Failed, Some(clip_str(&e.message, 600))) });
+        self.settled(st, pid, tid, true, true);
+    }
+
+    /// A task came to rest. tell: the coordinator hears of it; heard: so does the user (not of what they did themselves).
+    pub(super) fn settled(&self, st: &mut St, pid: &str, tid: &str, tell: bool, heard: bool) {
+        let Some(p) = st.project_mut(pid) else { return };
+        p.touch();
+        let now = p.updated_at;
+        let Some(t) = p.task_mut(tid) else { return };
+        t.task.updated_at = now;
+        let waiting = t.task.wait.clone().filter(|w| w.request_key.is_none() && t.task.status == ProjectTaskStatus::WaitingOnYou).map(|w| (w, t.task.clone()));
+        let through = p.batch && !p.tasks.iter().any(TaskRec::under_way);
+        if through { p.batch = false; }
+        if tell && !p.archived() {
+            if p.wakes && !p.news.iter().any(|x| x == tid) { p.news.push(tid.to_string()); }
+        } else { p.news.retain(|x| x != tid); }
+        if heard && !p.archived() {
+            // one or the other: a round that ends with a task waiting has been heard of
+            if let Some((w, t)) = waiting {
+                self.notice(Notice::Waiting { agent_label: self.label(&t.agent), project_id: p.id.clone(), project: p.name.clone(), task_id: t.id, title: t.title, reason: w.reason, detail: w.detail, at: w.at });
+            } else if through {
+                let c = super::view::counts(p);
+                self.notice(Notice::Through { project_id: p.id.clone(), project: p.name.clone(), ready: c.review + c.done, total: p.tasks.len() as u64, at: now });
+            }
+        }
+        if tell { self.wake_soon(st, pid); }
+        self.changed(st);
+    }
+
+    /// The user stepped in: news may reach the coordinator again.
+    pub(super) fn stepped_in(&self, st: &mut St, pid: &str) {
+        let Some(p) = st.project_mut(pid) else { return };
+        p.wakes_used = 0;
+        p.touch();
+        self.wake_soon(st, pid);
+        self.changed(st);
+    }
+
+    pub(super) fn open_task<'a>(&self, st: &'a mut St, pid: &str, tid: &str) -> RpcResult<&'a mut TaskRec> { self.open(st, pid)?.task_mut(tid).ok_or_else(|| no_task(tid)) }
+
+    /// The user or the coordinator says something to a task. A busy one gets it when it can.
+    pub(super) fn say(&self, pid: &str, tid: &str, say: Say) -> RpcResult<()> {
+        let mut st = self.lock();
+        let key = st.key.clone();
+        let intro = { let p = self.open(&mut st, pid)?; p.task(tid).filter(|t| !t.briefed).map(|t| words::preamble(p, t)) };
+        let t = self.open_task(&mut st, pid, tid)?;
+        if t.moving() { return Err(moving()); }
+        let h = self.hub(&t.task.agent.clone())?;
+        let kind = if say.by == ProjectAuthor::You { ProjectEntryKind::You } else { ProjectEntryKind::Coordinator };
+        if !say.text.is_empty() { t.entry(kind, |e| e.text = Some(clip_str(&say.text, MAX_TEXT))); }
+        t.task.updated_at = rt::now_ms();
+        let by = say.by;
+        if t.homeless() || t.task.session_id.is_none() {
+            // its worktree is gone, or it never got to start: it goes on in a new conversation
+            let home = st.project(pid).map(|p| p.cwd.clone()).unwrap_or_default();
+            let t = st.task_mut(pid, tid).expect("looked up above");
+            if t.homeless() { t.cwd = home; t.task.isolation = ProjectIsolation::Shared; }
+            self.leave_conversation(t);
+            self.launch(&mut st, pid, tid, Some(say));
+        } else {
+            let (sid, cwd) = (t.task.session_id.clone().unwrap_or_default(), t.cwd.clone());
+            // stopped before it had its brief: that comes first
+            let mut blocks: Vec<Value> = intro.map(|i| prompt_of(&key, ProjectNoteKind::Brief, None, &i, &t.brief)).into_iter().collect();
+            t.briefed = true;
+            if !t.waits_for_answer() { t.stand(ProjectTaskStatus::Working, None); }
+            t.marked = false;
+            if !say.text.is_empty() { blocks.push(prompt_of(&key, say.kind(), None, say.from(), &say.text)); }
+            blocks.extend(say.extra);
+            let p = st.project_mut(pid).expect("looked up above");
+            p.batch = true;
+            p.touch();
+            self.send_task(pid, tid, h, &sid, &cwd, blocks);
+            self.changed(&mut st);
+        }
+        if by == ProjectAuthor::You { self.stepped_in(&mut st, pid); }
+        Ok(())
+    }
+
+    /// Its conversation becomes an earlier one.
+    pub(super) fn leave_conversation(&self, t: &mut TaskRec) {
+        if let Some(sid) = t.task.session_id.take() {
+            t.task.earlier.push(ProjectPastSession { agent: t.task.agent.clone(), session_id: sid, since: t.since, until: rt::now_ms() });
+        }
+        t.live = None;
+    }
+
+    /// Stops what a task is doing: its turn, its start or its hand-over.
+    pub(super) fn stop_task(&self, pid: &str, tid: &str) -> RpcResult<()> {
+        let mut st = self.lock();
+        let t = self.open_task(&mut st, pid, tid)?;
+        let (sid, handing) = (t.task.session_id.clone().unwrap_or_default(), t.task.handoff.take().is_some());
+        let h = self.hubs.get(&t.task.agent).cloned();
+        if handing || t.starting {
+            t.called_off = t.starting;
+            t.stand_noted(ProjectTaskStatus::WaitingOnYou, wait(ProjectWaitReason::Stopped, None));
+            self.settled(&mut st, pid, tid, false, false);
+        }
+        drop(st);
+        if handing { self.asker.abort(&sid, "the hand-over was stopped"); }
+        // the turn's end says it is stopped
+        else if let Some(h) = h.filter(|h| !sid.is_empty() && h.is_busy(&sid)) { h.cancel(&sid)?; }
+        Ok(())
+    }
+
+    /// Puts a task somewhere by hand; that holds until its next turn starts.
+    pub(super) fn put(&self, pid: &str, tid: &str, status: ProjectTaskStatus, decision: Option<String>, by: ProjectAuthor, summary: Option<String>) -> RpcResult<()> {
+        let mut st = self.lock();
+        let t = self.open_task(&mut st, pid, tid)?;
+        if t.moving() { return Err(moving()); }
+        if let Some(s) = summary { t.task.summary = Some(s); t.summed_up = true; }
+        let same = t.task.status == status && status != ProjectTaskStatus::WaitingOnYou;
+        t.marked = true;
+        if !same { t.stand_noted(status, decision.and_then(|d| wait(ProjectWaitReason::Decision, Some(d)))); }
+        self.settled(&mut st, pid, tid, false, by == ProjectAuthor::Coordinator && status == ProjectTaskStatus::WaitingOnYou);
+        Ok(())
+    }
+
+    /// An id that no task of the project has.
+    pub(super) fn new_task_id(p: &ProjRec) -> String {
+        loop { let id = crate::crypto::random_hex(3); if p.task(&id).is_none() { return id; } }
+    }
+}

@@ -47,7 +47,7 @@ impl Team {
         if t.at(&["sessions", agent]).as_str() != Some(session_id) { return no("This is an earlier conversation of the thread; it carries on elsewhere.".into()); }
         if t.get("doneAt").truthy() { return no("The thread is done.".into()); }
         if t.get("holder").as_str() != Some(agent) { return no(format!("{} holds this thread now, not you.", self.label(&t.get("holder").to_js_string()))); }
-        if t.get("handoff").truthy() || self.asking.lock().unwrap().contains_key(session_id) { return no("The user is handing this thread over already.".into()); }
+        if t.get("handoff").truthy() || self.asker.is_asking(session_id) { return no("The user is handing this thread over already.".into()); }
         if t.get("approval").truthy() { return no("A hand-over of this thread waits for the user already.".into()); }
         if tool == "finish" {
             st.threads.get_mut(&tid).unwrap().set("next", obj! { "finish" => true, "summary" => clip(args.get("summary"), 500), "at" => rt::now_ms() });
@@ -88,7 +88,7 @@ impl Team {
         let to = s(next, "to").to_string();
         Self::entry(t, "agent", obj! { "agent" => from, "text" => next.get("note").clone(), "note" => true, "work" => Value::Null });
         let t = st.threads.get(tid).unwrap();
-        let dir = self.place_for(&st.places, t, &to, None);
+        let dir = self.place_for(t, &to, None);
         let auto = t.get("auto").as_i64().unwrap_or(0);
         let (reason, why) = if auto >= limit { ("limit", format!("{} automatic hand-overs in a row", auto)) }
             else if self.hubs.get(&to).is_none_or(|h| h.agent_state() != "ready") { ("offline", format!("{} is not running", self.label(&to))) }
@@ -127,7 +127,7 @@ impl Team {
         if !a.truthy() { return Err(RpcError::of(-32051, crate::protocol::CallFailure::NothingToApprove, "nothing waits for approval in this thread")); }
         let target = p.to.filter(|t| !t.is_empty()).unwrap_or_else(|| a.get("to").to_js_string());
         self.hub(&target)?;
-        let Some(dir) = self.place_for(&st.places, t, &target, p.cwd.as_deref()) else { return Err(self.needs_folder(&target)) };
+        let Some(dir) = self.place_for(t, &target, p.cwd.as_deref()) else { return Err(self.needs_folder(&target)) };
         let t = st.threads.get_mut(&tid).unwrap();
         t.set("approval", Value::Null);
         t.set("auto", 0);

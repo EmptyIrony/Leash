@@ -29,8 +29,7 @@ impl Hub {
     /// Log an update and send it to the session's phones (not during a load: its replay goes in the attach result).
     /// A tool event is logged cleaned and with the bridge's notes on the tool (toolnotes.rs).
     pub(crate) fn record(&self, st: &mut Locked<'_>, sid: &str, update: Value) {
-        let max = self.max_events;
-        let id = self.id.clone();
+        let project = st.project_sessions.contains_key(sid).then(|| st.project_key.clone());
         let Some(s) = st.sessions.get_mut(sid) else { return };
         s.last_active = rt::now_ms();
         // the latest command list outlives the event log's trim (attach returns it)
@@ -38,6 +37,17 @@ impl Hub {
             let c = update.get("availableCommands");
             s.commands = Some(if c.is_null() { Value::Array(vec![]) } else { c.clone() });
         }
+        match project {
+            Some(key) => for u in s.project_notes.annotate(&key, update) { self.log_update(s, u); },
+            None => self.log_update(s, update),
+        }
+    }
+
+    /// A load is through: what the replay ended on.
+    pub(crate) fn replayed(&self, s: &mut Session) { for u in s.project_notes.flush() { self.log_update(s, u); } }
+
+    fn log_update(&self, s: &mut Session, update: Value) {
+        let max = self.max_events;
         let update = s.tool_notes.annotate(update);
         s.seq += 1;
         let seq = s.seq;
@@ -46,7 +56,7 @@ impl Hub {
         s.events.push_back(entry);
         if s.events.len() > max { trim(s, max); }
         if s.loading.is_some() { return; }
-        let msg = crate::protocol::UpdatePush { agent_id: id, session_id: sid.to_string(), epoch: s.epoch.clone(), seq }.frame((*phone).clone());
+        let msg = crate::protocol::UpdatePush { agent_id: self.id.clone(), session_id: s.session_id.clone(), epoch: s.epoch.clone(), seq }.frame((*phone).clone());
         for c in &s.subscribers { c.send(msg.clone()); }
     }
 

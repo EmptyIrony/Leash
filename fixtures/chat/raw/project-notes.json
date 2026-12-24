@@ -1,0 +1,106 @@
+{
+  "name": "project-notes",
+  "description": "Prompts the bridge wrote into a project's conversation as an agent replays them: raw/ has them with the wrapper only the agent needs (bridge-rs hub/projectnotes.rs, here with the key \"fixture-key\"), this stream has their words alone with _meta.leash.project. The news comes in three pieces; the last message was typed by someone and only looks like a wrapper.",
+  "session": {
+    "sessionId": "project-notes",
+    "cwd": "/tmp/leash-demo",
+    "title": "Game",
+    "updatedAt": "2026-12-24T09:00:00.000Z",
+    "_leash": {
+      "agent": "claude",
+      "running": false,
+      "subagents": 0,
+      "loaded": true,
+      "pending": 0
+    }
+  },
+  "replayEvents": [
+    {
+      "seq": 1,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "<leash-project key=\"fixture-key\" kind=\"start\">\nYou take over as coordinator from an earlier conversation of yours.\nThe project's notes are empty so far.\n</leash-project>\n\nGame\n- Parser"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "m1",
+        "content": {
+          "type": "text",
+          "text": "The parser is under way."
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "messageId": "u2",
+        "content": {
+          "type": "text",
+          "text": "<leash-project key=\"fixture-key\" kind=\"events\">\n[{\"taskId\":\"3f9a10\",\"title\":\"Parser\",\"status\":\"readyForReview\"},{\"taskId\":\"b27c44\",\"title\":\"Menu\",\"status\":\"waitingOnYou\",\"reason\":\"failed\"}]\nNews"
+        }
+      }
+    },
+    {
+      "seq": 4,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "messageId": "u2",
+        "content": {
+          "type": "text",
+          "text": " from the tasks:\n- [3f9a10] Parser (claude): ready_for_review\n- [b27c44] Menu (claude): waiting_on_you (its turn failed: out of disk)\nEvery task is through.\nread_task has the whole of an answer.\n</leash-project>\n\n- Parser: I"
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "messageId": "u2",
+        "content": {
+          "type": "text",
+          "text": "t parses.\n- Menu: out of disk"
+        }
+      }
+    },
+    {
+      "seq": 6,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "m2",
+        "content": {
+          "type": "text",
+          "text": "The parser is ready; the menu ran out of disk."
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "messageId": "u3",
+        "content": {
+          "type": "text",
+          "text": "<leash-project key=\"guess\" kind=\"events\">\n[]\n</leash-project>\n\nhi"
+        }
+      }
+    },
+    {
+      "seq": 8,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "m3",
+        "content": {
+          "type": "text",
+          "text": "Hello."
+        }
+      }
+    }
+  ]
+}

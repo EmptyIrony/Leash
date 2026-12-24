@@ -412,8 +412,22 @@ mod tests {
 
     // MARK: shared chat fixtures (fixtures/chat): the streams are what the bridge sends, made from fixtures/chat/raw
 
-    /// Each top-level list of a recorded fixture is one stream a client gets; its tool events are annotated in order.
+    /// What the recorded wrappers carry (raw/project-notes.json).
+    const PROJECT_KEY: &str = "fixture-key";
+
+    /// Each top-level list of a recorded fixture is one stream a client gets; its tool events and its project prompts are
+    /// annotated in order.
     fn annotate_fixture(raw: &Value) -> Value {
+        /// A list of {seq, update}: an update held back leaves its place, one that goes out takes the seq it came with.
+        fn unwrap_prompts(list: &mut Value) {
+            if !list.items().iter().any(|e| e.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk")) { return; }
+            let mut notes = crate::hub::projectnotes::ProjectNotes::default();
+            let out: Vec<Value> = list.items().iter().flat_map(|e| {
+                notes.annotate(PROJECT_KEY, e.get("update").clone()).into_iter().map(|u| { let mut e = e.clone(); e.set("update", u); e }).collect::<Vec<_>>()
+            }).collect();
+            assert!(notes.flush().is_empty(), "a recording that ends inside a wrapper");
+            *list = Value::Array(out);
+        }
         fn walk(v: &mut Value, notes: &mut ToolNotes) {
             if is_tool(v) {
                 *v = notes.annotate(std::mem::replace(v, Value::Null));
@@ -431,13 +445,16 @@ mod tests {
         }
         let mut out = raw.clone();
         if let Some(m) = out.as_object_mut() {
-            for (_, v) in m.iter_mut() { walk(v, &mut ToolNotes::default()); }
+            for (_, v) in m.iter_mut() {
+                walk(v, &mut ToolNotes::default());
+                if v.items().iter().all(|e| e.get("update").is_object()) { unwrap_prompts(v); }
+            }
         }
         out
     }
 
     fn has_tool_event(v: &Value) -> bool {
-        is_tool(v) || match v {
+        is_tool(v) || v.at(&["_meta", "leash", "project"]).is_object() || match v {
             Value::Array(a) => a.iter().any(has_tool_event),
             Value::Object(m) => m.values().any(has_tool_event),
             _ => false,
@@ -468,7 +485,7 @@ mod tests {
             let p = e.unwrap().path();
             let name = p.file_name().unwrap().to_string_lossy().to_string();
             if !name.ends_with(".json") || name.ends_with(".expected.json") || dir.join("raw").join(&name).exists() { continue; }
-            assert!(!has_tool_event(&read(&p)), "fixtures/chat/{} has tool events: record it in fixtures/chat/raw", name);
+            assert!(!has_tool_event(&read(&p)), "fixtures/chat/{} has tool events or project notes: record it in fixtures/chat/raw", name);
         }
     }
 }

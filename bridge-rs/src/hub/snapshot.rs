@@ -52,6 +52,14 @@ pub fn is_truncation_marker(e: Option<&Ev>) -> bool {
     e.is_some_and(|e| { let l = e.update.get("_meta").get("leash"); l.get("historyTruncated").truthy() && !l.get("subagent").truthy() })
 }
 
+/// Two texts of one message, where a project's prompt is concerned (`_meta.leash.project`): one follows the other without
+/// an answer between them when prompts were queued, and each has its own note.
+fn same_note(a: &Value, b: &Value) -> bool {
+    let note = |u: &Value| u.at(&["_meta", "leash", "project"]).clone();
+    let (x, y) = (note(a), note(b));
+    (x.is_null() && y.is_null()) || (x == y && !a.get("messageId").is_null())
+}
+
 /// Append one event into a compacted timeline, preserving each compacted item's birth `first_seq`.
 pub fn append_compacted(out: &mut Vec<CompactedEv>, tool_index: &mut HashMap<String, usize>, item: CompactedEv) {
     let CompactedEv { first_seq, ev: Ev { seq, update } } = item;
@@ -60,7 +68,7 @@ pub fn append_compacted(out: &mut Vec<CompactedEv>, tool_index: &mut HashMap<Str
         if let Some(prev) = out.last_mut() {
             let pu = &prev.ev.update;
             if pu.get("sessionUpdate").as_str() == Some(&k) && pu.get("content").get("type").as_str() == Some("text")
-                && pu.get("messageId") == update.get("messageId") && subagent_of(pu) == subagent_of(&update) {
+                && pu.get("messageId") == update.get("messageId") && subagent_of(pu) == subagent_of(&update) && same_note(pu, &update) {
                 let text = format!("{}{}", pu.get("content").get("text").to_js_string(), update.get("content").get("text").to_js_string());
                 let mut content = pu.get("content").clone();
                 content.set("text", text);
@@ -157,7 +165,7 @@ pub fn compact_events(events: Vec<Ev>) -> Vec<Ev> {
             if let Some(prev) = out.last_mut() {
                 let pu = &prev.update;
                 if pu.get("sessionUpdate").as_str() == Some(&k) && pu.get("content").get("type").as_str() == Some("text")
-                    && pu.get("messageId") == update.get("messageId") && subagent_of(pu) == subagent_of(&update) {
+                    && pu.get("messageId") == update.get("messageId") && subagent_of(pu) == subagent_of(&update) && same_note(pu, &update) {
                     let text = format!("{}{}", pu.get("content").get("text").to_js_string(), update.get("content").get("text").to_js_string());
                     let mut content = pu.get("content").clone();
                     content.set("text", text);

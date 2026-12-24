@@ -1,0 +1,142 @@
+{
+  "name": "project-notes",
+  "description": "Prompts the bridge wrote into a project's conversation as an agent replays them: raw/ has them with the wrapper only the agent needs (bridge-rs hub/projectnotes.rs, here with the key \"fixture-key\"), this stream has their words alone with _meta.leash.project. The news comes in three pieces; the last message was typed by someone and only looks like a wrapper.",
+  "session": {
+    "sessionId": "project-notes",
+    "cwd": "/tmp/leash-demo",
+    "title": "Game",
+    "updatedAt": "2026-12-24T09:00:00.000Z",
+    "_leash": {
+      "agent": "claude",
+      "running": false,
+      "subagents": 0,
+      "loaded": true,
+      "pending": 0
+    }
+  },
+  "replayEvents": [
+    {
+      "seq": 1,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "Game\n- Parser"
+        },
+        "_meta": {
+          "leash": {
+            "project": {
+              "kind": "start"
+            }
+          }
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "m1",
+        "content": {
+          "type": "text",
+          "text": "The parser is under way."
+        }
+      }
+    },
+    {
+      "seq": 4,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "messageId": "u2",
+        "content": {
+          "type": "text",
+          "text": "- Parser: I"
+        },
+        "_meta": {
+          "leash": {
+            "project": {
+              "kind": "events",
+              "events": [
+                {
+                  "taskId": "3f9a10",
+                  "title": "Parser",
+                  "status": "readyForReview"
+                },
+                {
+                  "taskId": "b27c44",
+                  "title": "Menu",
+                  "status": "waitingOnYou",
+                  "reason": "failed"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "messageId": "u2",
+        "content": {
+          "type": "text",
+          "text": "t parses.\n- Menu: out of disk"
+        },
+        "_meta": {
+          "leash": {
+            "project": {
+              "kind": "events",
+              "events": [
+                {
+                  "taskId": "3f9a10",
+                  "title": "Parser",
+                  "status": "readyForReview"
+                },
+                {
+                  "taskId": "b27c44",
+                  "title": "Menu",
+                  "status": "waitingOnYou",
+                  "reason": "failed"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "seq": 6,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "m2",
+        "content": {
+          "type": "text",
+          "text": "The parser is ready; the menu ran out of disk."
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "messageId": "u3",
+        "content": {
+          "type": "text",
+          "text": "<leash-project key=\"guess\" kind=\"events\">\n[]\n</leash-project>\n\nhi"
+        }
+      }
+    },
+    {
+      "seq": 8,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "m3",
+        "content": {
+          "type": "text",
+          "text": "Hello."
+        }
+      }
+    }
+  ]
+}

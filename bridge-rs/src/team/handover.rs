@@ -31,7 +31,7 @@ impl Team {
         if holder.as_deref() == Some(to.as_str()) && !t.at(&["sessions", &to]).truthy() { return Err(RpcError::of(-32048, CallProblem::new(CallFailure::NoConversationYet).agent(&to), format!("{} has no conversation in this thread yet", self.label(&to)))); }
         self.hub(&to)?;
         let q = clip_str(p.question.as_deref().unwrap_or(""), 2000);
-        let Some(dir) = self.place_for(&st.places, t, &to, p.cwd.as_deref()) else { return Err(self.needs_folder(&to)) };
+        let Some(dir) = self.place_for(t, &to, p.cwd.as_deref()) else { return Err(self.needs_folder(&to)) };
         let t = st.threads.get_mut(&tid).unwrap();
         t.set("error", Value::Null);
         self.touched(t);
@@ -71,8 +71,7 @@ impl Team {
         let result = self.thread_result(&st, &tid);
         drop(st);
         // the note request comes out of the queue it waits in, or the turn writing the note stops
-        let asked = self.asking.lock().unwrap().get(&from_sid).cloned();
-        if let Some(a) = asked { a.abort("You stopped the hand-over."); }
+        self.asker.abort(&from_sid, "You stopped the hand-over.");
         result
     }
 
@@ -142,7 +141,7 @@ impl Team {
                 if let Some(f) = &g.from { if let Some(fd) = t.at(&["cwds", f]).as_str().filter(|d| !d.is_empty()) { learn = Some((f.clone(), fd.to_string())); } }
             }
             st.by_session.insert(key(to, &sid), tid.to_string());
-            if let Some((f, fd)) = learn { self.learn_place(&mut st, &f, &fd, to, dir); }
+            if let Some((f, fd)) = learn { self.places.learn(&self.hubs, &f, &fd, to, dir); }
             drop(st);
             h.unwatch(&sid, &self.client);
         }
@@ -254,27 +253,12 @@ impl Team {
 
     /// Where "to" works on this thread: its folder in it, the one you name, the same folder on the same computer, or one
     /// learned from an earlier hand-over between these computers (None: ask).
-    pub(crate) fn place_for(&self, places: &[Value], t: &Value, to: &str, cwd: Option<&str>) -> Option<String> {
+    pub(crate) fn place_for(&self, t: &Value, to: &str, cwd: Option<&str>) -> Option<String> {
         if t.at(&["cwds", to]).truthy() { return Some(t.at(&["cwds", to]).to_js_string()); }
         if let Some(c) = cwd.filter(|c| !c.is_empty()) { return Some(c.to_string()); }
         let from = t.get("holder").as_str().or_else(|| t.get("participants").idx(0).as_str()).map(String::from);
         let dir = from.as_ref().and_then(|f| t.at(&["cwds", f]).as_str().filter(|d| !d.is_empty()).map(String::from));
         let Some(dir) = dir else { return self.hubs.get(to).map(|h| h.home.clone()) };
-        let from = from.unwrap();
-        if let (Some(a), Some(b)) = (self.hubs.get(&from), self.hubs.get(to)) { if !a.remote && !b.remote { return Some(dir); } }
-        for p in places {
-            let (Some(pf), Some(pt)) = (p.get(&from).as_str().filter(|x| !x.is_empty()), p.get(to).as_str().filter(|x| !x.is_empty())) else { continue };
-            if !within(&dir, pf) { continue; }
-            return Some(format!("{}{}", pt, &dir[pf.len()..]));
-        }
-        None
-    }
-
-    fn learn_place(&self, st: &mut TeamState, a: &str, dir_a: &str, b: &str, dir_b: &str) {
-        if !self.remote(a) && !self.remote(b) { return; }
-        let i = st.places.iter().position(|x| x.get(a).as_str() == Some(dir_a) || x.get(b).as_str() == Some(dir_b));
-        let i = match i { Some(i) => i, None => { st.places.push(Value::object()); st.places.len() - 1 } };
-        st.places[i].set(a, dir_a);
-        st.places[i].set(b, dir_b);
+        self.places.find(&self.hubs, &from.unwrap(), &dir, to)
     }
 }
