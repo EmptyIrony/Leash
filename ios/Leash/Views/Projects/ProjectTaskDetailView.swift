@@ -202,7 +202,11 @@ private struct ProjectTaskPage: View {
     private func takeReplyRequest() {
         guard presenter.replyTo == task.id else { return }
         presenter.replyTo = nil
-        reply.focusTick += 1
+        Task {
+            // a field in a page that is still sliding in does not keep the cursor
+            try? await Task.sleep(for: .milliseconds(400))
+            reply.focusTick += 1
+        }
     }
 }
 

@@ -89,9 +89,7 @@ struct ProjectWorktreeStrip: View {
                     .buttonStyle(.glass)
             }
         }
-        #if os(iOS)
-        .frame(minHeight: 44)
-        #endif
+        .controlSize(ProjectTaskMetrics.control)
         .disabled(!commands.canChangeWorktree || commands.isBusy)
     }
 }

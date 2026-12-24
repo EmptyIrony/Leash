@@ -82,6 +82,8 @@ struct ProjectTaskCommands {
                 do {
                     try await projects.worktree(.remove, id, in: project, force: force)
                 } catch let e as BridgeError where e.isWorktreeUnmerged && !force {
+                    // the first question is still leaving the screen
+                    try? await Task.sleep(for: .milliseconds(450))
                     presenter.askRemoval(.init(projectId: project, taskId: id, unmerged: true))
                     throw CancellationError()   // a question, not a failure
                 }
