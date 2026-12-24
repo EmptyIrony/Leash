@@ -16,7 +16,8 @@ pub fn post(url: &str, key: &str, body: &str) -> std::io::Result<(u16, String)> 
     let (addr, path) = rest.split_once('/').map(|(a, p)| (a, format!("/{}", p))).unwrap_or((rest, "/".into()));
     let mut s = TcpStream::connect(addr)?;
     s.set_read_timeout(Some(Duration::from_secs(24 * 3600)))?;
-    write!(s, "POST {} HTTP/1.1\r\nhost: {}\r\ncontent-type: application/json\r\nauthorization: Bearer {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", path, addr, key, body.len(), body)?;
+    let req = format!("POST {} HTTP/1.1\r\nhost: {}\r\ncontent-type: application/json\r\nauthorization: Bearer {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", path, addr, key, body.len(), body);
+    s.write_all(req.as_bytes())?;
     s.flush()?;
     let mut r = BufReader::new(s);
     let (status, headers) = crate::ws::read_response(&mut r)?;

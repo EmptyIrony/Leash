@@ -41,9 +41,10 @@ fn reply(w: &mut TcpStream, status: u16, body: Option<&Value>) {
     let reason = match status { 200 => "OK", 202 => "Accepted", 400 => "Bad Request", 401 => "Unauthorized", 404 => "Not Found", 413 => "Payload Too Large", _ => "Internal Server Error" };
     let text = body.map(|b| b.to_json()).unwrap_or_default();
     let ctype = if body.is_some() { "content-type: application/json\r\n" } else { "" };
-    let _ = write!(w, "HTTP/1.1 {} {}\r\n{}content-length: {}\r\nconnection: close\r\n\r\n{}", status, reason, ctype, text.len(), text);
+    let raw = format!("HTTP/1.1 {} {}\r\n{}content-length: {}\r\nconnection: close\r\n\r\n{}", status, reason, ctype, text.len(), text);
+    let _ = w.write_all(raw.as_bytes());
     let _ = w.flush();
-    let _ = w.shutdown(Shutdown::Both);
+    let _ = w.shutdown(Shutdown::Write);
 }
 
 fn serve(host: &Arc<ExtensionHost>, s: TcpStream, log: &LogFn) {
@@ -51,11 +52,16 @@ fn serve(host: &Arc<ExtensionHost>, s: TcpStream, log: &LogFn) {
     let mut r = BufReader::new(rs);
     let mut w = s;
     let Ok(Some(req)) = ws::read_request(&mut r) else { return };
-    if req.method != "POST" || req.path() != "/mcp" { return reply(&mut w, 404, None); }
-    let key = req.header("authorization").and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("").to_string();
-    let Some(e) = (if key.is_empty() { None } else { host.by_key(&key) }) else { return reply(&mut w, 401, None) };
     let len: usize = req.header("content-length").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
     if len > MAX_BODY { return reply(&mut w, 413, None); }
+    // Drain the request body before rejecting (401/404): closing a socket with unread bytes sends RST on Windows,
+    // which wipes out the buffered HTTP response on the client as WSAECONNRESET (10054).
+    let drain = |r: &mut BufReader<TcpStream>| {
+        if len > 0 { let _ = std::io::copy(&mut r.by_ref().take(len as u64), &mut std::io::sink()); }
+    };
+    if req.method != "POST" || req.path() != "/mcp" { drain(&mut r); return reply(&mut w, 404, None); }
+    let key = req.header("authorization").and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("").to_string();
+    let Some(e) = (if key.is_empty() { None } else { host.by_key(&key) }) else { drain(&mut r); return reply(&mut w, 401, None) };
     let mut body = vec![0u8; len];
     if r.read_exact(&mut body).is_err() { return; }
     let parse_error = obj! { "jsonrpc" => "2.0", "id" => Value::Null, "error" => obj! { "code" => -32700, "message" => "Parse error" } };
