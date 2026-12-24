@@ -35,6 +35,8 @@ struct IOSProjectUndo: Equatable {
 final class IOSProjectsNavigator {
     var path = NavigationPath()
     var file: IOSProjectFile?
+    /// The New Project sheet, here so a notification can close it over the project it opens.
+    var showsNew = false
     private(set) var undo: IOSProjectUndo?
     /// Kept here and not in the page: a notification changes it also while the page is on screen.
     private var segments: [String: IOSProjectSegment] = [:]

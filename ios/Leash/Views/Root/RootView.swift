@@ -255,7 +255,9 @@ struct RootView: View {
         showSettings = false
         showNew = false
         showParallelRace = false
+        projectsNav.showsNew = false
         projectsNav.file = nil
+        ProjectTaskPresenter.shared.closeSheet()
         tab = .projects
         projectsNav.go(to: id, task: task, segment: segment)
     }

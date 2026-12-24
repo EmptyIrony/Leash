@@ -6,7 +6,7 @@ import SwiftUI
 
 struct IOSProjectsHomeView: View {
     @Environment(AppModel.self) var model
-    let nav: IOSProjectsNavigator
+    @Bindable var nav: IOSProjectsNavigator
     @Binding var showSettings: Bool
     let openChats: () -> Void
 
@@ -15,7 +15,6 @@ struct IOSProjectsHomeView: View {
     @State var showsAllWaiting = false
     @State var archiving: Project?
     @State private var settingsFor: Project?
-    @State private var showNew = false
     /// Nothing came from the bridge for a while: say so instead of showing placeholders.
     @State private var gaveUp = false
     @State private var width: CGFloat = 0
@@ -68,7 +67,7 @@ struct IOSProjectsHomeView: View {
             .navigationSubtitle(summary(stage))
             .inlineNavigationTitle()
             .toolbar { toolbar }
-            .sheet(isPresented: $showNew) { newProject }
+            .sheet(isPresented: $nav.showsNew) { newProject }
             .sheet(item: $settingsFor) { p in
                 ProjectSettingsForm(project: p) { settingsFor = nil }
                     .sheetDetents([.large])
@@ -97,7 +96,7 @@ struct IOSProjectsHomeView: View {
         case .unreadable(let why):
             empty(.unreadable(why)) { showSettings = true }
         case .noProjects:
-            empty(.noProjects) { showNew = true }
+            empty(.noProjects) { nav.showsNew = true }
         }
     }
 
@@ -131,7 +130,7 @@ struct IOSProjectsHomeView: View {
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Button { showNew = true } label: { Label("New Project", systemImage: "plus") }
+            Button { nav.showsNew = true } label: { Label("New Project", systemImage: "plus") }
                 .disabled(!canCreate)
         }
     }
@@ -142,8 +141,8 @@ struct IOSProjectsHomeView: View {
             var t = Transaction()
             t.disablesAnimations = true
             withTransaction(t) { nav.go(to: id, segment: .coordinator) }
-            showNew = false
-        }, cancel: { showNew = false })
+            nav.showsNew = false
+        }, cancel: { nav.showsNew = false })
         .sheetDetents([.large])
     }
 

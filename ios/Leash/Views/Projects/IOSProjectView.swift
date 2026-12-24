@@ -88,7 +88,7 @@ struct IOSProjectView: View {
     private func topBar(_ p: Project) -> some View {
         // the coordinator's own request is in its conversation
         let waits = projects.waiting(in: p).filter { segment != .coordinator || $0.task != nil }
-        let showsStrip = segment != .tasks && !Set(waits.map(\.id)).isSubset(of: closedWaits)
+        let showsStrip = segment != .tasks && !Set(waits.map(Self.key)).isSubset(of: closedWaits)
         return VStack(spacing: 0) {
             if !landscape {
                 segmentPicker(p)
@@ -104,7 +104,7 @@ struct IOSProjectView: View {
             }
             if showsStrip {
                 ProjectWaitingStrip(project: p, onReview: review, onDismiss: {
-                    withAnimation(Motion.layout) { closedWaits.formUnion(waits.map(\.id)) }
+                    withAnimation(Motion.layout) { closedWaits.formUnion(waits.map(Self.key)) }
                 })
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
@@ -114,6 +114,9 @@ struct IOSProjectView: View {
         .animation(Motion.layout, value: showsStrip)
         .animation(Motion.layout, value: projects.isStale)
     }
+
+    /// One wait: a task that waits again later is a new one.
+    private static func key(_ item: ProjectWaitingItem) -> String { item.id + "@" + String(item.since.timeIntervalSince1970) }
 
     private var selection: Binding<IOSProjectSegment> {
         Binding(get: { nav.segment(of: id) }, set: { s in withAnimation(Motion.quick) { nav.show(s, of: id) } })
