@@ -667,6 +667,7 @@ impl Hub {
             max_cp_turn,
             cursor_id.as_deref(),
             air_message_id.as_deref(),
+            false,
         )?;
 
         Ok(protocol::to_value(&ForkResult { session_id: new_sid, parent_session_id: sid, cwd }))
@@ -696,6 +697,7 @@ impl Hub {
             Some(target.index),
             cursor_id,
             air_message_id,
+            true,
         )?;
         Ok(protocol::to_value(&UndoResult {
             mode: UndoKind::Fork,
@@ -721,10 +723,14 @@ impl Hub {
         max_cp_turn: Option<usize>,
         cursor_id: Option<&str>,
         air_message_id: Option<&str>,
+        undo: bool,
     ) -> RpcResult<String> {
         let phone = if phone_use { Some(self.phone.declare()) } else { None };
         let client_id = client.map(|c| c.wire_id());
-        let ext = self.extensions_for(cwd, None, false, client_id.as_deref())?;
+        let project = self.lock().project_sessions.get(sid).cloned();
+        // the conversation that takes a coordinator's place after an undo has its tools; a copy of it has not
+        let coordinator = project.clone().filter(|p| undo && !p.is_empty());
+        let ext = self.extensions_for(cwd, None, false, coordinator.as_deref(), client_id.as_deref())?;
         let drop_all = |phone: &Option<Value>, ext: &Value| {
             if let Some(p) = phone { self.phone.drop_server(p.get("serverId").str_or_empty()); }
             if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } }
@@ -855,6 +861,7 @@ impl Hub {
             if let Some(c) = client { s.subscribe(c); }
             let view = s.view();
             st.outbox.push(HubEvent::Created(view));
+            if project.is_some() { self.forked_project(&mut st, sid, &new_sid, undo); }
 
             // Carry pre-cut checkpoints onto the new branched session so Undo still has snapshots.
             if let Some(prev_cps) = st.checkpoints.get(sid) {
@@ -891,6 +898,7 @@ impl Hub {
         files_reverted: bool,
         reverted_file_count: u64,
     ) -> RpcResult {
+        let project = self.lock().project_sessions.get(sid).cloned();
         let (parent_cfg, parent_modes, parent_auto_approve) = {
             let st = self.lock();
             match st.sessions.get(sid) {
@@ -898,10 +906,13 @@ impl Hub {
                 None => (Value::Null, Value::Null, false),
             }
         };
-        let created = self.new_session(client, obj! { "cwd" => cwd, "phoneUse" => phone_use })?;
+        let mut req = obj! { "cwd" => cwd, "phoneUse" => phone_use };
+        if let Some(p) = project.as_deref().filter(|p| !p.is_empty()) { req.set("projectCoordinator", p); }
+        let created = self.new_session(client, req)?;
         let new_sid = created.get("sessionId").as_str().filter(|s| !s.is_empty())
             .ok_or_else(|| RpcError::internal("session/new returned no sessionId"))?
             .to_string();
+        if project.is_some() { self.forked_project(&mut self.lock(), sid, &new_sid, true); }
         if parent_auto_approve && self.turbo {
             let mut st = self.lock();
             if let Some(s) = st.sessions.get_mut(&new_sid) {
@@ -920,6 +931,13 @@ impl Hub {
             files_reverted,
             reverted_file_count,
         }))
+    }
+
+    /// A conversation branched off a project's one is read the same way; projects/ hears of it.
+    fn forked_project(&self, st: &mut State, from: &str, to: &str, undo: bool) {
+        let p = st.project_sessions.get(from).filter(|_| undo).cloned().unwrap_or_default();
+        st.project_sessions.insert(to.to_string(), p);
+        st.outbox.push(HubEvent::Forked { from: from.to_string(), to: to.to_string(), undo });
     }
 
     /// Best-effort sync of parent session's active model, thought_level, and mode onto a freshly forked/created session.

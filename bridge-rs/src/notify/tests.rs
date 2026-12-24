@@ -46,7 +46,7 @@ fn rig(bark: Value, clients: Vec<ClientRef>, status: u16) -> Rig {
     let l2 = logs.clone();
     let n = BarkNotifier::with_timing(bark_settings(&raw).unwrap().unwrap(), Arc::new(move || clients.clone()), fetch, Arc::new(move |m| l2.lock().unwrap().push(m)), AWAY, GRACE, 1000);
     let hub = Arc::new(FakeHub::default());
-    hub.sessions.lock().unwrap().insert("s1".into(), SessionView { session_id: "s1".into(), cwd: Some("/x/proj".into()), title: "Fix the parser".into(), running: false, last_stop_reason: None, turn_start: 0, turn_ended_at: None, end_noticed_at: None, turn_seq: 0, loaded: true, queue_ids: vec![] });
+    hub.sessions.lock().unwrap().insert("s1".into(), SessionView { session_id: "s1".into(), cwd: Some("/x/proj".into()), title: "Fix the parser".into(), running: false, last_stop_reason: None, turn_start: 0, turn_ended_at: None, end_noticed_at: None, turn_seq: 0, loaded: true, queue_ids: vec![], error: None, agent_gone: false });
     Rig { n, hub, sent, logs }
 }
 

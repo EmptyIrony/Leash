@@ -211,7 +211,7 @@ impl ExtensionsApi for ExtensionHost {
         let client_id = a.get("clientId").as_str().filter(|s| !s.is_empty());
         let mut picked = vec![];
         for ext in &self.exts {
-            let cx = AttachCtx { agent_id, agent_label: label, cwd, thread: a.get("thread").truthy(), client_id };
+            let cx = AttachCtx { agent_id, agent_label: label, cwd, thread: a.get("thread").truthy(), project: a.get("project").as_str(), client_id };
             let binding = ext.attach(&cx).unwrap_or_else(|e| { self.log(format!("extension {}: attach failed: {}", ext.name(), e)); Value::Null });
             if binding.is_null() || binding.as_bool() == Some(false) { continue; }
             if transport.is_empty() {

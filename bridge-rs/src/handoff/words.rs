@@ -96,7 +96,7 @@ impl TurnReader {
 
 /// The echo of a prompt that came from a client, not from the bridge itself.
 pub fn typed(u: &Value) -> bool {
-    u.at(&["_meta", "leash", "synthetic"]).truthy() && !matches!(u.at(&["_meta", "leash", "clientId"]).as_str(), Some(TEAM_CLIENT | PROJECT_CLIENT))
+    u.at(&["_meta", "leash", "synthetic"]).truthy() && !u.at(&["_meta", "leash", "project"]).truthy() && !matches!(u.at(&["_meta", "leash", "clientId"]).as_str(), Some(TEAM_CLIENT | PROJECT_CLIENT))
 }
 
 pub fn turn_summary(events: &[(u64, Arc<Value>)], since: u64) -> TurnSummary {

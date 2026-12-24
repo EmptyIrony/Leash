@@ -30,6 +30,7 @@ mod undo;
 pub mod update;
 mod calls;
 pub mod toolnotes;
+pub mod projectnotes;
 
 pub use state::SessionView;
 pub use update::{AgentUpdateOutcome, UpdateAgentFn};
@@ -203,6 +204,14 @@ pub enum HubEvent {
     Created(SessionView),
     /// a permission or elicitation request waits on a phone: {key, method, sessionId, params, ...}
     Attention(Value),
+    /// such a request no longer waits (answered: a client answered it, else it was withdrawn)
+    Resolved { session_id: String, key: String, answered: bool },
+    /// what a project conversation's context holds (tokens), as its agent says
+    Context { session_id: String, used: u64, size: u64 },
+    /// the agent came up or went down (agent_state)
+    Agent(&'static str),
+    /// a conversation was branched off `from`; undo: it takes its place (an undo that needs a new conversation)
+    Forked { from: String, to: String, undo: bool },
 }
 
 pub type Listener = Arc<dyn Fn(&HubEvent) + Send + Sync>;
@@ -449,7 +458,7 @@ impl Hub {
                     synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
                     btw_forks: HashMap::new(), hidden_sessions, interrupted_on_restart,
-                    orchestrator: o.orchestrator, last_standalone_model: None, checkpoints, agent_update: None, bytes_per_token,
+                    orchestrator: o.orchestrator, project_key: String::new(), project_sessions: HashMap::new(), last_standalone_model: None, checkpoints, agent_update: None, bytes_per_token,
                 }),
                 listeners: Mutex::new(Vec::new()),
                 timers: Mutex::new(Vec::new()),
@@ -580,8 +589,20 @@ impl Hub {
     /// The log after `seq`, as recorded (team.rs reads a turn's output).
     pub fn events_after(&self, id: &str, seq: u64) -> Vec<(u64, Arc<Value>)> {
         let st = self.lock();
-        st.sessions.get(id).map(|s| s.events.iter().filter(|e| e.seq > seq).map(|e| (e.seq, e.update.clone())).collect()).unwrap_or_default()
+        // seqs only go up: a turn under way is read again and again, without going over the whole log
+        st.sessions.get(id).map(|s| s.events.range(s.events.partition_point(|e| e.seq <= seq)..).map(|e| (e.seq, e.update.clone())).collect()).unwrap_or_default()
     }
+
+    // ------------------------------------------------------------ projects (projects/)
+
+    /// The key of the wrappers the bridge writes (projectnotes.rs).
+    pub fn set_project_key(&self, key: &str) { self.lock().project_key = key.to_string(); }
+    /// A project's conversation, its coordinator's (of which project) or a task's: replayed prompts of the bridge's are unwrapped.
+    pub fn mark_project(&self, sid: &str, coordinator_of: Option<&str>) { self.lock().project_sessions.insert(sid.to_string(), coordinator_of.unwrap_or("").to_string()); }
+    /// A prompt is in flight there, or a subagent is still working.
+    pub fn is_busy(&self, sid: &str) -> bool { busy_id(&self.lock(), sid) }
+    /// The requests that wait on a phone in a conversation, oldest first.
+    pub fn pending_of(&self, sid: &str) -> Vec<Pending> { self.lock().pending.values().filter(|p| p.session_id == sid).cloned().collect() }
 
     pub fn stderr_tail(&self) -> Vec<String> { self.lock().stderr_tail.iter().cloned().collect() }
 

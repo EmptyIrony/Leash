@@ -14,6 +14,7 @@ pub mod config;
 pub mod localtime;
 pub mod handoff;
 pub mod team;
+pub mod projects;
 pub mod router;
 pub mod net;
 pub mod jev;

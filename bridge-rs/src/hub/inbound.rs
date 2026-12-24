@@ -10,7 +10,9 @@ use crate::json::Value;
 use crate::protocol::{self, RequestMethod, RequestSubagent, ResolveReason, ResolvedPush, SessionInfoPush};
 use crate::rt::{self, Cancel};
 
-pub const TEAM_SERVER: &str = "team";
+/// The tools of the bridge's own MCP servers that need no prompt: the Team board gates hand-overs itself, and a project's
+/// coordinator only plans and hands out.
+const OWN_TOOLS: [(&str, &[&str]); 2] = [("team", &["hand_over", "finish"]), ("project", &crate::projects::TOOLS)];
 
 /// The first allow option: allow_once, else any allow_*.
 fn allow_option(params: &Value) -> Option<Value> {
@@ -105,6 +107,9 @@ impl Hub {
                 if let Some(cost) = crate::usage::usage_update_cost_usd(&u) {
                     s.turn_cost_latest = Some(cost);
                 }
+                if let (true, Some(used), Some(size)) = (st.project_sessions.contains_key(&sid), u.get("used").as_u64(), u.get("size").as_u64()) {
+                    st.outbox.push(HubEvent::Context { session_id: sid.clone(), used, size });
+                }
             }
             _ => {}
         }
@@ -171,8 +176,7 @@ impl Hub {
                 }
                 None => None,
             };
-            // The bridge's own team tools need no prompt: the Team board gates hand-overs itself.
-            if method == "session/request_permission" && subagent.is_none() && self.own_team_tool(&sid, params.get("toolCall")) {
+            if method == "session/request_permission" && subagent.is_none() && self.own_tool(&sid, params.get("toolCall")) {
                 if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
             }
             if method == "session/request_permission" && st.sessions.get(&sid).is_some_and(|s| s.auto_approve) {
@@ -232,16 +236,16 @@ impl Hub {
         if let Some(a) = &agent { let _ = a.respond_error(&rpc_id, obj! { "code" => -32601, "message" => format!("Method not supported by Leash bridge: {}", method) }); }
     }
 
-    /// A permission request for a tool of the team server the bridge serves to this conversation (team.rs).
-    fn own_team_tool(&self, sid: &str, tool_call: &Value) -> bool {
+    /// A permission request for a tool of a server of the bridge's own that it serves to this conversation.
+    fn own_tool(&self, sid: &str, tool_call: &Value) -> bool {
         let cc = tool_call.get("_meta").get("claudeCode");
         let name = if tool_call.get("name").is_null() { cc.get("toolName") } else { tool_call.get("name") };
         let n = name.to_js_string();
-        let team = ["hand_over", "finish"].iter().any(|t| n == format!("mcp_{}_{}", TEAM_SERVER, t) || n == format!("mcp__{}__{}", TEAM_SERVER, t));
-        if !team || name.is_null() { return false; }
+        let own = OWN_TOOLS.iter().find(|(s, tools)| tools.iter().any(|t| n == format!("mcp_{}_{}", s, t) || n == format!("mcp__{}__{}", s, t)));
+        let Some((own, _)) = own.filter(|_| !name.is_null()) else { return false };
         let server = cc.get("mcpServer").get("name");
-        if !server.is_null() && server.as_str() != Some(TEAM_SERVER) { return false; }
-        self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, TEAM_SERVER))
+        if !server.is_null() && server.as_str() != Some(own) { return false; }
+        self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, own))
     }
 
     /// The request is no longer waiting: the `resolved` push, with the answer or the cancel outcome (`result`) when there is one.
@@ -253,6 +257,7 @@ impl Hub {
         let mut msg = protocol::push("resolved", &ResolvedPush { key: key.to_string(), session_id: p.session_id.clone(), reason });
         if let Some(r) = result { msg.set("result", r); }
         self.broadcast(msg);
+        st.outbox.push(HubEvent::Resolved { session_id: p.session_id.clone(), key: key.to_string(), answered: reason == ResolveReason::Answered });
         Some(p)
     }
 

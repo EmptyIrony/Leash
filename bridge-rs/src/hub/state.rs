@@ -44,10 +44,15 @@ pub struct MediaItem { pub mime_type: String, pub data: Arc<String>, pub uses: u
 pub struct QueueItem {
     pub id: String,
     pub blocks: Vec<Value>,
+    /// what phones see of its text (a project's prompt without its wrapper), and with its links as `echo_text`
     pub text: String,
     pub image_count: usize,
     pub file_count: usize,
     pub echo_text: String,
+    /// its text as the agent gets it, to know the agent's own echo of it by
+    pub sent_text: String,
+    /// a prompt of the bridge's own into a project's conversation (projectnotes.rs)
+    pub note: Option<crate::protocol::ProjectNote>,
     /// The connection that sent it (`LeashMeta.clientId` on its echo).
     pub client_id: Option<String>,
     pub at: u64,
@@ -74,6 +79,8 @@ pub struct Session {
     pub archive_trimmed: bool,
     /// What each tool call of the log has said so far, for the notes on its next event (toolnotes.rs).
     pub tool_notes: super::toolnotes::ToolNotes,
+    /// a project's prompts being read out of an agent's replay (projectnotes.rs)
+    pub project_notes: super::projectnotes::ProjectNotes,
     pub media: HashMap<String, MediaItem>,
     pub seq: u64,
     pub trimmed: bool,
@@ -81,6 +88,9 @@ pub struct Session {
     pub loading: Option<Deferred<RpcResult<()>>>,
     pub running: bool,
     pub last_stop_reason: Option<String>,
+    /// the last turn failed (stop reason "error"): how, and whether because the agent was gone
+    pub last_error: Option<String>,
+    pub agent_gone: bool,
     pub config_options: Value,
     pub modes: Value,
     pub chosen_mode: Option<String>,
@@ -119,9 +129,9 @@ impl Session {
     pub fn new(session_id: &str, cwd: Option<String>) -> Self {
         Session {
             session_id: session_id.to_string(), cwd, epoch: rt_epoch(), events: VecDeque::new(),
-            archive: Vec::new(), archive_tools: HashMap::new(), archive_trimmed: false, tool_notes: Default::default(),
+            archive: Vec::new(), archive_tools: HashMap::new(), archive_trimmed: false, tool_notes: Default::default(), project_notes: Default::default(),
             media: HashMap::new(), seq: 0,
-            trimmed: false, loaded: false, loading: None, running: false, last_stop_reason: None, config_options: Value::Null,
+            trimmed: false, loaded: false, loading: None, running: false, last_stop_reason: None, last_error: None, agent_gone: false, config_options: Value::Null,
             modes: Value::Null, chosen_mode: None, title: Value::Null, updated_at: Value::Null, unlisted: None,
             synth_user_text: String::new(), auto_approve: false, queue: Vec::new(), steer_after_pending: false, hold_queue: false, accum_usage: None,
             accum_models: Vec::new(), last_usage_model: None, turn_usage_fallback: None, last_session_cost_usd: None, turn_cost_latest: None,
@@ -137,6 +147,7 @@ impl Session {
         self.archive_tools.clear();
         self.archive_trimmed = false;
         self.tool_notes = Default::default();
+        self.project_notes = Default::default();
         self.media.clear();
         self.seq = 0;
         self.trimmed = false;
@@ -151,7 +162,7 @@ impl Session {
         SessionView {
             session_id: self.session_id.clone(), cwd: self.cwd.clone(), running: self.running, last_stop_reason: self.last_stop_reason.clone(),
             turn_start: self.turn_start, turn_ended_at: self.turn_ended_at, end_noticed_at: self.end_noticed_at, turn_seq: self.turn_seq,
-            title: self.title.clone(), loaded: self.loaded, queue_ids: self.queue.iter().map(|q| q.id.clone()).collect(),
+            title: self.title.clone(), loaded: self.loaded, queue_ids: self.queue.iter().map(|q| q.id.clone()).collect(), error: self.last_error.clone(), agent_gone: self.agent_gone,
         }
     }
 }
@@ -186,6 +197,9 @@ pub struct SessionView {
     pub loaded: bool,
     /// what waited in its queue at that moment (a turn that ends hands straight to it)
     pub queue_ids: Vec<String>,
+    /// last_stop_reason "error": what failed, and whether the agent was gone
+    pub error: Option<String>,
+    pub agent_gone: bool,
 }
 
 /// A subagent session the agent announced (or the bridge made up from agy's invoke_subagent).
@@ -271,6 +285,9 @@ pub struct State {
     pub hidden_sessions: HashSet<String>,
     /// Sessions that were running when the previous bridge shut down; shown as `agent_exited` on first attach.
     pub interrupted_on_restart: HashSet<String>,
+    /// this bridge's wrapper key and the projects' conversations: "", or for a coordinator's the project's id
+    pub project_key: String,
+    pub project_sessions: HashMap<String, String>,
     /// Antigravity Orchestrator toggle (None: agent has no Orchestrator; Some(bool): global preference, default true)
     pub orchestrator: Option<bool>,
     /// Last explicitly chosen non-orchestrator model on this hub (used as fallback when Orchestrator is off)

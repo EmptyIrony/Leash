@@ -78,17 +78,20 @@ impl Hub {
     pub fn new_session(&self, client: Option<&ClientRef>, params: Value) -> RpcResult {
         let (agent, phone_use_ok) = { let st = self.lock(); (self.require_agent(&st)?, Core::phone_use(&st)) };
         // phoneUse: the conversation gets the "phone" MCP server (phone.rs); teamThread: it is created for a thread of the
-        // Team board (extensions may attach to it, the bridge's own "team" tools do). The flags are ours, not the agent's.
+        // Team board (extensions may attach to it, the bridge's own "team" tools do); projectCoordinator: it is the
+        // coordinator's of that project (it gets the "project" tools). The flags are ours, not the agent's.
         let phone_use = params.get("phoneUse").truthy();
         let team_thread = params.get("teamThread").truthy();
+        let project = params.get("projectCoordinator").as_str().map(String::from);
         let mut rest = params.clone();
         rest.remove("phoneUse");
         rest.remove("teamThread");
+        rest.remove("projectCoordinator");
         let cwd = if rest.get("cwd").truthy() { rest.get("cwd").to_js_string() } else { self.home.clone() };
         if phone_use && !phone_use_ok { return Err(RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::PhoneUse), format!("{} cannot use an MCP server that Leash serves (it has no MCP over ACP)", self.label))); }
         let phone = if phone_use { Some(self.phone.declare()) } else { None };
         let client_id = client.map(|c| c.wire_id());
-        let ext = self.extensions_for(&cwd, None, team_thread, client_id.as_deref())?;
+        let ext = self.extensions_for(&cwd, None, team_thread, project.as_deref(), client_id.as_deref())?;
         let drop_all = |phone: &Option<Value>, ext: &Value| {
             if let Some(p) = phone { self.phone.drop_server(p.get("serverId").str_or_empty()); }
             if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } }
@@ -349,7 +352,7 @@ impl Hub {
         {
             let mut st = self.lock();
             if let Some(s) = st.sessions.get_mut(sid) {
-                if s.loading.as_ref().is_some_and(|x| x.same(&d)) { s.loading = None; }
+                if s.loading.as_ref().is_some_and(|x| x.same(&d)) { self.replayed(s); s.loading = None; }
             }
         }
         d.resolve(r.clone());
@@ -359,7 +362,7 @@ impl Hub {
     /// session/load (or resume). A conversation created with Phone Use keeps its "phone" server across reloads (its tools
     /// would be gone without) and one created with extensions keeps theirs, with the same bindings.
     fn load(&self, agent: &AcpProcess, sid: &str, cwd: &str, caps: &Value) -> RpcResult<()> {
-        let ext = self.extensions_for(cwd, Some(sid), false, None)?;
+        let ext = self.extensions_for(cwd, Some(sid), false, None, None)?;
         let phone_use = { let st = self.lock(); Core::phone_use(&st) };
         let mut mcp: Vec<Value> = if phone_use { self.phone.declarations(sid) } else { vec![] };
         mcp.extend(ext.get("mcpServers").items().iter().cloned());

@@ -6,8 +6,9 @@
 //!   agent on another computer (Claude Code over SSH) ── mcp/message (MCP over ACP) ─────────────────────▶ bridge ─▶ extension
 //!
 //! Either way the extension's code and secrets stay with the bridge: the agent sees tools, never a token. Whether a
-//! conversation gets an extension is decided when it is created (attach), and kept for its reloads. The bridge has one
-//! of its own, "team" (team.rs here): the tools that let an agent pass a thread on.
+//! conversation gets an extension is decided when it is created (attach), and kept for its reloads. The bridge has two
+//! of its own: "team" (team.rs here), the tools that let an agent pass a thread on, and "project" (project.rs), those
+//! a project's coordinator hands work out with.
 
 use crate::json::Value;
 use crate::rt::Cancel;
@@ -32,10 +33,12 @@ const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 const TOOL_KEYS: [&str; 7] = ["name", "title", "description", "inputSchema", "outputSchema", "annotations", "_meta"];
 const MAX_REMEMBERED: usize = 500;
 /// Names of the bridge's own servers.
-pub const RESERVED: [&str; 1] = ["team"];
+pub const RESERVED: [&str; 2] = ["team", "project"];
 
 /// What attach() learns about a conversation about to be created.
-pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub cwd: &'a str, pub thread: bool, pub client_id: Option<&'a str> }
+pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub cwd: &'a str, pub thread: bool,
+    /// it is created for the coordinator of this project
+    pub project: Option<&'a str>, pub client_id: Option<&'a str> }
 
 /// Who calls a tool.
 pub struct CallCtx<'a> { pub binding: &'a Value, pub agent_id: &'a str, pub session_id: Option<&'a str>, pub cwd: &'a str }
