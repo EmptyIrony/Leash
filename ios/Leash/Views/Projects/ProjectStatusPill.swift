@@ -77,6 +77,7 @@ struct ProjectCountChips: View {
         let color: Color
         let count: Int
         let label: String
+        let short: String
     }
 
     #if os(macOS)
@@ -86,12 +87,14 @@ struct ProjectCountChips: View {
     #endif
 
     private var chips: [Chip] {
-        let all: [(ProjectTaskStatus, String)] = [
-            (.working, String(localized: "\(counts.working) working")), (.waitingOnYou, String(localized: "\(counts.waiting) waiting")),
-            (.readyForReview, String(localized: "\(counts.review) in review")), (.done, String(localized: "\(counts.done) done")),
+        let all: [(ProjectTaskStatus, String, String)] = [
+            (.waitingOnYou, String(localized: "\(counts.waiting) waiting"), String(localized: "count.short.waiting", defaultValue: "\(counts.waiting) waiting")),
+            (.working, String(localized: "\(counts.working) working"), String(localized: "count.short.working", defaultValue: "\(counts.working) working")),
+            (.readyForReview, String(localized: "\(counts.review) in review"), String(localized: "count.short.review", defaultValue: "\(counts.review) review")),
+            (.done, String(localized: "\(counts.done) done"), String(localized: "count.short.done", defaultValue: "\(counts.done) done")),
         ]
         return all.filter { counts[$0.0] > 0 }
-            .map { Chip(id: $0.0.rawValue, symbol: $0.0.symbol, color: $0.0.color, count: counts[$0.0], label: $0.1) }
+            .map { Chip(id: $0.0.rawValue, symbol: $0.0.symbol, color: $0.0.color, count: counts[$0.0], label: $0.1, short: $0.2) }
     }
 
     var body: some View {
@@ -108,6 +111,7 @@ struct ProjectCountChips: View {
             } else {
                 ViewThatFits(in: .horizontal) {
                     row(chips)
+                    row(chips, short: true)
                     VStack(alignment: .leading, spacing: 4) {
                         row(Array(chips.prefix(2)), last: false)
                         row(Array(chips.dropFirst(2)))
@@ -131,16 +135,16 @@ struct ProjectCountChips: View {
         return paused ? words + ", " + String(localized: "Paused") : words
     }
 
-    private func row(_ chips: [Chip], last: Bool = true) -> some View {
-        HStack(spacing: compact ? 8 : 10) {
-            ForEach(chips) { chip($0) }
+    private func row(_ chips: [Chip], last: Bool = true, short: Bool = false) -> some View {
+        HStack(spacing: compact || short ? 8 : 10) {
+            ForEach(chips) { chip($0, short: short) }
             if paused, last { pausedChip }
         }
     }
 
-    private func chip(_ c: Chip) -> some View {
+    private func chip(_ c: Chip, short: Bool = false) -> some View {
         Label {
-            Text(verbatim: compact ? "\(c.count)" : c.label)
+            Text(verbatim: compact ? "\(c.count)" : (short ? c.short : c.label))
                 .monospacedDigit()
                 .contentTransition(.numericText())
                 .lineLimit(1)

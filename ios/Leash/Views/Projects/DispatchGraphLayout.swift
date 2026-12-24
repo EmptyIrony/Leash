@@ -1,254 +1,321 @@
 import CoreGraphics
 import Foundation
 
-/// Where everything in a dispatch graph goes: tasks as branches off the coordinator's trunk, on a time axis that ends
-/// at now. Pure: the same tasks, `now` and size always give the same graph.
+/// Where everything in a dispatch graph goes: a quiet coordinator trunk along the bottom, up to six open task strands
+/// fanning softly upward (newest nearest the trunk, oldest on top), and quiet marks on the trunk for finished tasks.
+/// Pure: the same tasks, `now`, calendar and size always give the same layout.
 struct DispatchGraphLayout: Equatable {
-    /// The sizes of one style.
     struct Metrics: Equatable {
-        /// Seconds from now back to the leading edge.
-        let window: Double
         let maxLanes: Int
-        let leading: CGFloat
-        /// The trunk's distance from the bottom edge.
-        let trunkInset: CGFloat
-        let trunkWidth: CGFloat
-        let railWidth: CGFloat
-        let spanWidth: CGFloat
-        let elbow: CGFloat
-        let headRadius: CGFloat
-        let hasTicks: Bool
+        let leading, trunkWidth, strandWidth, headRadius, lanePitch, trunkGap, topPad, axisHeight: CGFloat
+        let hasTicks, hasIcons: Bool
 
-        static let compact = Metrics(window: 6 * 3600, maxLanes: 5, leading: 4, trunkInset: 6, trunkWidth: 2, railWidth: 1, spanWidth: 3,
-                                     elbow: 6, headRadius: 3, hasTicks: false)
-        static let hero = Metrics(window: 24 * 3600, maxLanes: 10, leading: 12, trunkInset: 26, trunkWidth: 3, railWidth: 1.5, spanWidth: 6,
-                                  elbow: 14, headRadius: 9, hasTicks: true)
+        static let compact = Metrics(maxLanes: 4, leading: 3, trunkWidth: 1.25, strandWidth: 2.0, headRadius: 3.0,
+                                     lanePitch: 7.5, trunkGap: 8.0, topPad: 5.0, axisHeight: 5.0, hasTicks: false, hasIcons: false)
+        static let hero = Metrics(maxLanes: 6, leading: 4, trunkWidth: 1.5, strandWidth: 2.65, headRadius: 7.0,
+                                  lanePitch: 16.0, trunkGap: 16.0, topPad: 11.0, axisHeight: 22.0, hasTicks: true, hasIcons: true)
 
         static let compactHeight: CGFloat = 44
-        static func heroHeight(lanes: Int) -> CGFloat { min(262, max(96, 42 + 22 * CGFloat(lanes))) }
+        static func heroHeight(lanes: Int) -> CGFloat {
+            hero.topPad + CGFloat(max(0, lanes - 1)) * hero.lanePitch + hero.trunkGap + hero.axisHeight
+        }
 
-        /// Compact lanes spread out while there are few, so one or two tasks do not cling to the trunk.
-        func pitch(lanes: Int) -> CGFloat { hasTicks ? 22 : min(11, max(7, 34 / CGFloat(max(1, lanes)))) }
+        func pitch(lanes: Int) -> CGFloat { hasTicks ? lanePitch : min(10, max(6.5, 28 / CGFloat(max(1, lanes)))) }
+        func gap(lanes: Int) -> CGFloat { hasTicks ? trunkGap : min(11, max(7.5, 28 / CGFloat(max(1, lanes)))) }
     }
 
     struct Axis: Equatable {
-        let x0: CGFloat
-        let x1: CGFloat
-        let window: Double
+        let x0, x1: CGFloat
+        let startMs, endMs: Double
+        /// When set, `[startMs, splitMs]` is compressed into the left `compressedShare` of the axis.
+        let splitMs: Double?
+        let compressedShare: CGFloat
 
-        /// 0 at now, 1 at the window's far end and before it: the last minutes get the room, yesterday a sliver.
-        static func depth(age: Double, window: Double) -> Double {
-            min(1, log(1 + max(0, age) / 90) / log(1 + window / 90))
+        var splitX: CGFloat? { splitMs == nil ? nil : x0 + (x1 - x0) * compressedShare }
+
+        func x(ms: Double) -> CGFloat {
+            let clamped = min(max(ms, startMs), endMs)
+            guard let sp = splitMs else {
+                return x0 + CGFloat((clamped - startMs) / max(1000, endMs - startMs)) * (x1 - x0)
+            }
+            let sx = x0 + (x1 - x0) * compressedShare
+            if clamped <= sp { return x0 + CGFloat((clamped - startMs) / max(1000, sp - startMs)) * (sx - x0) }
+            return sx + CGFloat((clamped - sp) / max(1000, endMs - sp)) * (x1 - sx)
         }
-
-        func x(age: Double) -> CGFloat { x1 - CGFloat(Self.depth(age: age, window: window)) * (x1 - x0) }
     }
 
-    /// One stretch of work on a lane.
-    struct Bar: Equatable {
-        let x0: CGFloat
-        let x1: CGFloat
-        /// The turn is under way.
-        let live: Bool
-    }
+    struct SpanRange: Equatable { let x0, x1: CGFloat; let live: Bool }
 
+    /// One open task strand: peels softly off the trunk (`fork` → `land`) with asymmetric cubic Bézier handles, then
+    /// runs horizontally to its head.
     struct Branch: Equatable, Identifiable {
         let id: String
         let lane: Int
-        let y: CGFloat
-        /// Where it leaves the trunk; the leading edge for one handed out before the window, which comes in on its lane.
-        let fork: CGFloat
+        let y, fork, land, trueStartX, head, end: CGFloat
         let entersAtEdge: Bool
-        /// How wide its bends are.
-        let elbow: CGFloat
-        /// Where its head stands; for a done one, where it is back on the trunk.
-        let head: CGFloat
-        /// The last x it takes on its lane.
-        let end: CGFloat
-        let merges: Bool
-        /// Done long ago or in no time: only its dot on the trunk is left.
-        let folded: Bool
-        let bars: [Bar]
+        let spans: [SpanRange]
 
-        var railStart: CGFloat { entersAtEdge ? fork : fork + elbow }
-        var railEnd: CGFloat { merges ? head - elbow : head }
+        /// Asymmetric Bézier handle ratios: gentle takeoff, long lazy ease into the lane.
+        static let c1Frac: CGFloat = 0.36
+        static let c2Frac: CGFloat = 0.88
+
+        func curvePoint(t: CGFloat, trunkY: CGFloat) -> CGPoint {
+            let run = max(0, land - fork)
+            let c1x = fork + run * Self.c1Frac, c2x = land - run * Self.c2Frac
+            let u = 1 - t, u2 = u * u, t2 = t * t
+            return CGPoint(
+                x: u2 * u * fork + 3 * u2 * t * c1x + 3 * u * t2 * c2x + t2 * t * land,
+                y: u2 * u * trunkY + 3 * u2 * t * trunkY + 3 * u * t2 * y + t2 * t * y
+            )
+        }
+    }
+
+    struct DoneMark: Equatable, Identifiable {
+        let id: String
+        let x: CGFloat
+        let count: Int
+        let taskIds: [String]
     }
 
     struct Tick: Equatable {
-        /// Seconds before now.
-        let age: Double
+        enum Kind: Equatable { case earlier, clock(Date), now }
+        let kind: Kind
         let x: CGFloat
+        let priority: Int
     }
 
     let metrics: Metrics
     let axis: Axis
     let trunkY: CGFloat
     let lanes: Int
-    /// By when they were handed out.
     let branches: [Branch]
+    let doneMarks: [DoneMark]
     let ticks: [Tick]
-    /// Tasks left out because every lane is taken.
     let hidden: Int
 
-    static func make(tasks: [ProjectTask], now: Date, size: CGSize, metrics m: Metrics) -> DispatchGraphLayout {
+    static func make(tasks: [ProjectTask], now: Date, size: CGSize, metrics m: Metrics, calendar: Calendar = .current) -> DispatchGraphLayout {
         let plan = Plan(tasks: tasks, now: now, metrics: m)
-        let axis = Axis(x0: m.leading, x1: max(m.leading, size.width - m.headRadius - 4), window: m.window)
-        let trunkY = size.height - m.trunkInset
-        let pitch = m.pitch(lanes: plan.lanes)
-        var taken = [CGFloat](repeating: axis.x0, count: plan.lanes)
-        var branches: [Branch] = []
-        for slot in plan.slots {
-            let floor = slot.folded ? axis.x0 : taken[slot.lane]
-            let b = branch(slot, axis: axis, y: trunkY - pitch * CGFloat(slot.lane + 1), floor: floor, metrics: m)
-            if !slot.folded { taken[slot.lane] = b.end }
-            branches.append(b)
-        }
-        let ages: [Double] = size.width < 320 ? [0, 600, 3600, 86_400] : [0, 60, 600, 3600, 21_600, 86_400]
-        return DispatchGraphLayout(metrics: m, axis: axis, trunkY: trunkY, lanes: plan.lanes, branches: branches,
-                                   ticks: m.hasTicks ? ages.map { Tick(age: $0, x: axis.x(age: $0)) } : [], hidden: plan.hidden)
+        let nowMs = now.timeIntervalSince1970 * 1000
+        let x0 = m.leading
+        let x1 = max(x0 + 1, size.width - m.headRadius - (m.hasTicks ? 4 : 2))
+        let trunkY = max(m.topPad + m.gap(lanes: plan.lanes), size.height - m.axisHeight)
+        let (axis, ticks) = makeAxis(plan: plan, nowMs: nowMs, x0: x0, x1: x1, metrics: m, width: size.width, calendar: calendar)
+        let doneMarks = makeDoneMarks(plan.done, axis: axis, x0: x0, x1: x1, metrics: m)
+        let rightmostDone = doneMarks.map { $0.x + ($0.count > 1 ? 13 : 6) }.max() ?? x0
+        let branches = makeBranches(plan.open, axis: axis, nowMs: nowMs, trunkY: trunkY,
+                                    x0: x0, x1: x1, rightmostDone: rightmostDone, width: size.width, metrics: m)
+        return DispatchGraphLayout(metrics: m, axis: axis, trunkY: trunkY, lanes: plan.lanes,
+                                   branches: branches, doneMarks: doneMarks, ticks: ticks, hidden: plan.hidden)
     }
 
-    /// How many lanes the tasks take, whatever the width.
     static func lanes(tasks: [ProjectTask], now: Date, metrics: Metrics) -> Int { Plan(tasks: tasks, now: now, metrics: metrics).lanes }
 
-    /// The branch under a point: the nearest lane that is taken there.
+    /// Nearest open strand under a tap or pointer.
     func branch(at p: CGPoint) -> Branch? {
-        let reach = metrics.pitch(lanes: lanes) * 0.75
-        let slack = metrics.headRadius
-        var best: (branch: Branch, distance: CGFloat)?
-        for b in branches {
-            let distance: CGFloat = b.folded ? hypot(p.x - b.head, p.y - trunkY) : abs(p.y - b.y)
-            guard distance <= reach, p.x >= b.fork - slack, p.x <= b.end + slack else { continue }
-            if best.map({ distance < $0.distance }) ?? true { best = (b, distance) }
+        let reach = max(metrics.lanePitch * 0.85, 14), slack = metrics.headRadius + 8
+        var best: (branch: Branch, dist: CGFloat)?
+        for b in branches where p.x >= b.fork - slack && p.x <= b.end + slack {
+            let d = abs(p.y - b.y)
+            if d <= reach, best.map({ d < $0.dist }) ?? true { best = (b, d) }
         }
         return best?.branch
     }
 
-    private static func branch(_ slot: Plan.Slot, axis: Axis, y: CGFloat, floor: CGFloat, metrics m: Metrics) -> Branch {
-        let t = slot.task
-        let done = t.status == .done
-        let head = axis.x(age: slot.headAge)
-        if slot.folded {
-            return Branch(id: t.id, lane: slot.lane, y: y, fork: head, entersAtEdge: false, elbow: 0, head: head, end: head, merges: true, folded: true, bars: [])
+    // MARK: - Axis (stepped windows, round clock ticks, honest compression)
+
+    private static func makeAxis(plan: Plan, nowMs: Double, x0: CGFloat, x1: CGFloat,
+                                 metrics m: Metrics, width: CGFloat, calendar: Calendar) -> (Axis, [Tick]) {
+        let wide = width >= 520, dayMs = 24 * 3600_000.0
+        let earliestMs = (plan.open + plan.done).map { min($0.createdAt, nowMs) }.min()
+        func linear(_ winMs: Double, _ step: Int) -> (Axis, [Tick]) {
+            let axis = Axis(x0: x0, x1: x1, startMs: nowMs - winMs, endMs: nowMs, splitMs: nil, compressedShare: 0)
+            return (axis, m.hasTicks ? linearTicks(axis: axis, stepMinutes: step, calendar: calendar) : [])
         }
-        let end = done ? head : axis.x1
-        let entersAtEdge = slot.startAge > m.window
-        // a task of the last seconds still gets its bend, as far as the one before it on the lane allows
-        let room = done ? m.elbow : m.elbow + m.headRadius + m.spanWidth
-        let fork = entersAtEdge ? axis.x0 : min(head, max(floor, min(axis.x(age: slot.startAge), head - room)))
-        let bends: CGFloat = done && !entersAtEdge ? 2 : 1
-        let elbow = min(m.elbow, max(0, (done ? head - fork : head - fork - m.headRadius) / bends))
-        let railStart = entersAtEdge ? fork : fork + elbow
-        let railEnd = done ? head - elbow : head
-        return Branch(id: t.id, lane: slot.lane, y: y, fork: fork, entersAtEdge: entersAtEdge, elbow: elbow, head: head, end: end, merges: done,
-                      folded: false, bars: bars(t, slot: slot, axis: axis, from: railStart, to: railEnd, thickness: m.spanWidth))
+        guard let earliestMs else { return linear(3600_000, wide ? 15 : 30) }
+        let totalSpan = max(0, nowMs - earliestMs)
+        if plan.open.isEmpty || totalSpan <= 85 * 60_000 {
+            let (w, s) = steppedWindow(spanMs: min(totalSpan, dayMs), wide: wide)
+            return linear(w, s)
+        }
+        let recentStarts = plan.open.flatMap(\.spans).map { min($0.start, nowMs) }.filter { $0 >= nowMs - 2 * 3600_000 }
+        if plan.done.isEmpty, let rMin = recentStarts.min(), nowMs - rMin <= 95 * 60_000, rMin - earliestMs >= 2.5 * 3600_000 {
+            let (w, s) = steppedWindow(spanMs: nowMs - rMin, wide: wide)
+            return linear(w, s)
+        }
+        if let openFirst = plan.open.map({ min($0.createdAt, nowMs) }).min(), !plan.done.isEmpty, nowMs - openFirst <= 3.5 * 3600_000 {
+            let splitMs = floorMs(openFirst, stepMinutes: 60, calendar: calendar)
+            if splitMs > earliestMs, plan.done.contains(where: { min($0.statusAt, nowMs) <= splitMs }) {
+                let startMs = max(nowMs - dayMs, floorMs(earliestMs - 30 * 60_000, stepMinutes: 60, calendar: calendar))
+                let axis = Axis(x0: x0, x1: x1, startMs: startMs, endMs: nowMs, splitMs: splitMs, compressedShare: wide ? 0.20 : 0.21)
+                return (axis, m.hasTicks ? splitTicks(axis: axis, wide: wide, calendar: calendar) : [])
+            }
+        }
+        let (w, s) = steppedWindow(spanMs: min(totalSpan, dayMs), wide: wide)
+        return linear(w, s)
     }
 
-    private static func bars(_ t: ProjectTask, slot: Plan.Slot, axis: Axis, from: CGFloat, to: CGFloat, thickness: CGFloat) -> [Bar] {
-        guard to - from >= thickness else { return [] }
-        return t.spans.compactMap { s in
-            let start = slot.age(s.start), end = s.end.map(slot.age) ?? 0
-            guard end <= axis.window else { return nil }
-            var a = min(to, max(from, axis.x(age: start))), b = min(to, max(from, axis.x(age: end)))
-            if b - a < thickness {   // never thinner than it is tall
-                let mid = min(to - thickness / 2, max(from + thickness / 2, (a + b) / 2))
-                a = mid - thickness / 2
-                b = mid + thickness / 2
+    private static func steppedWindow(spanMs: Double, wide: Bool) -> (Double, Int) {
+        let m = spanMs / 60_000
+        if m <= 8 { return (10 * 60_000, 5) }
+        if m <= 24 { return (30 * 60_000, 10) }
+        if m <= 52 { return (60 * 60_000, 15) }
+        if m <= 105 { return (120 * 60_000, 30) }
+        if m <= 210 { return (240 * 60_000, 60) }
+        if m <= 420 { return (480 * 60_000, wide ? 120 : 180) }
+        return (24 * 3600_000, wide ? 240 : 360)
+    }
+
+    private static func floorMs(_ ms: Double, stepMinutes: Int, calendar: Calendar) -> Double {
+        let d = Date(timeIntervalSince1970: ms / 1000)
+        var c = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: d)
+        let floored = (((c.hour ?? 0) * 60 + (c.minute ?? 0)) / stepMinutes) * stepMinutes
+        c.hour = floored / 60; c.minute = floored % 60; c.second = 0
+        return (calendar.date(from: c) ?? d).timeIntervalSince1970 * 1000
+    }
+
+    private static func linearTicks(axis: Axis, stepMinutes: Int, calendar: Calendar) -> [Tick] {
+        var out = [Tick(kind: .now, x: axis.x1, priority: 0)]
+        let stepMs = Double(stepMinutes) * 60_000
+        var cur = floorMs(axis.startMs, stepMinutes: stepMinutes, calendar: calendar)
+        if cur < axis.startMs - 1 { cur += stepMs }
+        var p = 2
+        while cur < axis.endMs - stepMs * 0.25 {
+            out.append(Tick(kind: .clock(Date(timeIntervalSince1970: cur / 1000)), x: axis.x(ms: cur), priority: p))
+            cur += stepMs; p += 1
+        }
+        return out
+    }
+
+    private static func splitTicks(axis: Axis, wide: Bool, calendar: Calendar) -> [Tick] {
+        guard let splitMs = axis.splitMs else { return [] }
+        var out = [
+            Tick(kind: .now, x: axis.x1, priority: 0),
+            Tick(kind: .clock(Date(timeIntervalSince1970: splitMs / 1000)), x: axis.x(ms: splitMs), priority: 1),
+            Tick(kind: .earlier, x: axis.x0, priority: 2),
+        ]
+        let stepMs = Double(wide ? 30 : 60) * 60_000
+        var cur = splitMs + stepMs, p = 3
+        while cur < axis.endMs - stepMs * 0.22 {
+            out.append(Tick(kind: .clock(Date(timeIntervalSince1970: cur / 1000)), x: axis.x(ms: cur), priority: p))
+            cur += stepMs; p += 1
+        }
+        return out
+    }
+
+    // MARK: - Trunk done marks & open strands
+
+    private static func makeDoneMarks(_ done: [ProjectTask], axis: Axis, x0: CGFloat, x1: CGFloat, metrics m: Metrics) -> [DoneMark] {
+        guard !done.isEmpty else { return [] }
+        let minGap: CGFloat = m.hasTicks ? 22 : 12
+        let lo = x0 + (m.hasTicks ? 10 : 5), hi = max(lo, (axis.splitX ?? x1) - (m.hasTicks ? 10 : 6))
+        var groups: [[ProjectTask]] = [], xs: [CGFloat] = []
+        for t in done {
+            let tx = max(lo, min(hi, axis.x(ms: min(t.statusAt, axis.endMs))))
+            if let last = xs.last, abs(tx - last) < minGap {
+                groups[groups.count - 1].append(t)
+                let avg = groups[groups.count - 1].map { max(lo, min(hi, axis.x(ms: min($0.statusAt, axis.endMs)))) }.reduce(0, +)
+                xs[xs.count - 1] = avg / CGFloat(groups[groups.count - 1].count)
+            } else {
+                groups.append([t]); xs.append(tx)
             }
-            return Bar(x0: a, x1: b, live: s.end == nil && t.running && t.status == .working)
+        }
+        return zip(groups, xs).map { DoneMark(id: $0.map(\.id).joined(separator: "-"), x: $1, count: $0.count, taskIds: $0.map(\.id)) }
+    }
+
+    private static func makeBranches(_ open: [ProjectTask], axis: Axis, nowMs: Double, trunkY: CGFloat,
+                                     x0: CGFloat, x1: CGFloat, rightmostDone: CGFloat, width: CGFloat, metrics m: Metrics) -> [Branch] {
+        guard !open.isEmpty else { return [] }
+        let wide = width >= 520, pitch = m.pitch(lanes: open.count), gap = m.gap(lanes: open.count)
+        let runPerH: CGFloat = m.hasTicks ? (wide ? 3.5 : 2.9) : 1.9
+        let minRun: CGFloat = m.hasTicks ? (wide ? 155 : 108) : 28
+        let waitReserve: CGFloat = m.hasTicks ? (m.headRadius + 15) : (m.headRadius + 6)
+        let floorX = axis.splitX != nil ? max(x0, rightmostDone + (m.hasTicks ? 4 : 2)) : x0
+
+        struct Draft { let lane: Int; let task: ProjectTask; let y, trueStartX, headX, endX: CGFloat; let enters: Bool; var fork, land: CGFloat }
+
+        var drafts: [Draft] = open.enumerated().map { i, t in
+            let y = trunkY - gap - CGFloat(i) * pitch, createdMs = min(t.createdAt, nowMs), enters = createdMs < axis.startMs
+            let trueStartX = axis.x(ms: createdMs)
+            let headMs: Double = t.status == .working ? nowMs : min((t.status == .waitingOnYou ? t.wait?.at : nil) ?? t.statusAt, nowMs)
+            let rawHead = axis.x(ms: headMs)
+            let headX = t.status == .waitingOnYou ? max(x0 + m.headRadius + 4, min(rawHead, x1 - waitReserve)) : rawHead
+            let endX: CGFloat = (t.status == .working || t.status == .waitingOnYou) ? x1 : headX
+            if enters { return Draft(lane: i, task: t, y: y, trueStartX: x0, headX: headX, endX: endX, enters: true, fork: x0, land: x0) }
+            let run = max(minRun, (trunkY - y) * runPerH)
+            let maxLand = max(x0 + 8, headX - m.headRadius - (m.hasTicks ? 3 : 1))
+            let targetLand = min(maxLand, trueStartX + run * 0.45)
+            let fork = max(floorX, targetLand - run)
+            let land = min(maxLand, max(targetLand, fork + run * 0.82))
+            return Draft(lane: i, task: t, y: y, trueStartX: trueStartX, headX: headX, endX: endX, enters: false, fork: fork, land: land)
+        }
+
+        // Enforce non-crossing invariants: older higher strands satisfy fork_upper < fork_lower and land_upper <= land_lower.
+        let minForkGap: CGFloat = m.hasTicks ? (wide ? 34 : 24) : 8
+        let minCurveRun: CGFloat = m.hasTicks ? 42 : 12
+        if drafts.count >= 2 {
+            for i in 1..<drafts.count where !drafts[i].enters && !drafts[i - 1].enters && drafts[i].land > drafts[i - 1].land {
+                let d = drafts[i].land - drafts[i - 1].land
+                drafts[i].land = drafts[i - 1].land
+                drafts[i].fork = max(floorX, drafts[i].fork - d)
+            }
+            for i in stride(from: drafts.count - 2, through: 0, by: -1) where !drafts[i].enters && !drafts[i + 1].enters {
+                let olderFork = drafts[i + 1].fork
+                if drafts[i].fork < olderFork + minForkGap {
+                    let target = min(max(olderFork + 2, drafts[i].headX - m.headRadius - minCurveRun), olderFork + minForkGap)
+                    if target > drafts[i].fork {
+                        let d = target - drafts[i].fork
+                        drafts[i].fork = target
+                        let maxLand = max(target + 6, drafts[i].headX - m.headRadius - (m.hasTicks ? 3 : 1))
+                        drafts[i].land = min(maxLand, max(target + 6, drafts[i].land + d * 0.55))
+                    }
+                }
+            }
+            for i in 1..<drafts.count where !drafts[i].enters && !drafts[i - 1].enters {
+                if drafts[i].land > drafts[i - 1].land { drafts[i].land = drafts[i - 1].land }
+                if drafts[i].fork >= drafts[i - 1].fork { drafts[i].fork = max(x0, drafts[i - 1].fork - 2) }
+                if drafts[i].fork > drafts[i].land - 4 { drafts[i].fork = max(x0, drafts[i].land - 4) }
+            }
+        }
+
+        return drafts.map { d in
+            let limitX = max(d.fork, d.headX - m.headRadius + 0.5)
+            let spans: [SpanRange] = d.task.spans.compactMap { sp in
+                let s0 = min(sp.start, nowMs), s1 = min(sp.end ?? nowMs, nowMs)
+                guard s1 > axis.startMs, s0 < nowMs else { return nil }
+                let a = axis.x(ms: s0), b = min(limitX, axis.x(ms: s1))
+                guard b > d.fork, a < limitX else { return nil }
+                return SpanRange(x0: a, x1: max(a, b), live: sp.end == nil && d.task.running && d.task.status == .working)
+            }
+            return Branch(id: d.task.id, lane: d.lane, y: d.y, fork: d.fork, land: max(d.fork, d.land),
+                          trueStartX: d.trueStartX, head: d.headX, end: d.endX, entersAtEdge: d.enters, spans: spans)
         }
     }
 }
 
-// MARK: - which tasks, on which lanes
-
 extension DispatchGraphLayout {
-    /// The tasks a graph shows and the lane of each. By time alone, so a graph's height does not hang on its width.
     struct Plan {
-        struct Slot {
-            let task: ProjectTask
-            let now: Double
-            let start: Double
-            /// When it gives its lane back; an open task keeps it.
-            let end: Double
-            let folded: Bool
-            var lane = 0
-
-            func age(_ ms: Double) -> Double { max(0, (now - ms) / 1000) }
-            var startAge: Double { age(start) }
-            var headAge: Double {
-                switch task.status {
-                case .working: 0
-                case .waitingOnYou: age(task.wait?.at ?? task.statusAt)
-                case .readyForReview, .done: age(task.statusAt)
-                }
-            }
-        }
-
-        /// A done branch narrower than this share of the axis is only a dot.
-        private static let foldShare = 0.012
-
-        private(set) var slots: [Slot] = []
-        private(set) var lanes = 0
-        private(set) var hidden = 0
+        let open, done: [ProjectTask]
+        let hidden: Int
+        var lanes: Int { open.count }
 
         init(tasks: [ProjectTask], now: Date, metrics m: Metrics) {
-            let ms = now.timeIntervalSince1970 * 1000
-            let candidates: [Slot] = tasks.compactMap { t in
-                guard t.status != .done || (ms - t.statusAt) / 1000 <= m.window else { return nil }
-                let end = t.status == .done ? max(t.createdAt, t.statusAt) : Double.infinity
-                return Slot(task: t, now: ms, start: t.createdAt, end: end, folded: t.status == .done && Self.folds(t, now: ms, window: m.window))
-            }
-            // the ones that matter first; a later one stays only where a lane is free
-            var kept: [Slot] = []
-            for s in candidates.sorted(by: Self.matters) {
-                if s.folded || Self.fits(s, among: kept, lanes: m.maxLanes) { kept.append(s) }
-            }
-            hidden = candidates.count - kept.count
-            kept.sort { $0.start == $1.start ? $0.task.id < $1.task.id : $0.start < $1.start }
-
-            var free: [Double] = []   // when each lane's last task gave it back
-            for i in kept.indices where !kept[i].folded {
-                if let lane = free.firstIndex(where: { $0 <= kept[i].start }) {
-                    kept[i].lane = lane
-                    free[lane] = kept[i].end
-                } else {
-                    kept[i].lane = free.count
-                    free.append(kept[i].end)
-                }
-            }
-            slots = kept
-            lanes = free.count
+            let nowMs = now.timeIntervalSince1970 * 1000
+            let allOpen = tasks.filter { $0.status != .done }
+            let kept = Array(allOpen.sorted(by: Self.matters).prefix(m.maxLanes))
+            hidden = max(0, allOpen.count - kept.count)
+            open = kept.sorted { $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt > $1.createdAt }
+            done = tasks.filter { $0.status == .done && (nowMs - $0.statusAt) <= 24 * 3600_000 }
+                .sorted { $0.statusAt == $1.statusAt ? $0.id < $1.id : $0.statusAt < $1.statusAt }
         }
 
-        private static func folds(_ t: ProjectTask, now: Double, window: Double) -> Bool {
-            let from = Axis.depth(age: (now - t.createdAt) / 1000, window: window)
-            let to = Axis.depth(age: (now - t.statusAt) / 1000, window: window)
-            return from - to < foldShare && now - t.statusAt > 60_000
-        }
-
-        /// As many tasks at any one time as there are lanes.
-        private static func fits(_ s: Slot, among kept: [Slot], lanes: Int) -> Bool {
-            let beside = kept.filter { !$0.folded && $0.start < s.end && s.start < $0.end }
-            let moments = [s.start] + beside.map(\.start).filter { $0 > s.start }
-            return moments.allSatisfy { at in beside.filter { $0.start <= at && at < $0.end }.count < lanes }
-        }
-
-        /// Waiting (the longest first), then working, then to review, then done (the newest first).
-        private static func matters(_ a: Slot, _ b: Slot) -> Bool {
-            let ra = rank(a.task.status), rb = rank(b.task.status)
+        private static func matters(_ a: ProjectTask, _ b: ProjectTask) -> Bool {
+            let ra = rank(a.status), rb = rank(b.status)
             if ra != rb { return ra < rb }
-            if a.task.statusAt != b.task.statusAt { return ra == 0 ? a.task.statusAt < b.task.statusAt : a.task.statusAt > b.task.statusAt }
-            return a.task.id < b.task.id
+            return a.createdAt == b.createdAt ? a.id < b.id : a.createdAt > b.createdAt
         }
 
         private static func rank(_ s: ProjectTaskStatus) -> Int {
-            switch s {
-            case .waitingOnYou: 0
-            case .working: 1
-            case .readyForReview: 2
-            case .done: 3
-            }
+            switch s { case .waitingOnYou: 0; case .working: 1; case .readyForReview: 2; case .done: 3 }
         }
     }
 }

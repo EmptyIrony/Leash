@@ -1,56 +1,66 @@
 import SwiftUI
 
-/// The graph before there is anything to show: a dashed trunk and three branches that draw themselves in once.
+/// The graph before there is anything to show: a quiet bottom trunk and three soft flowing strands fanning gently
+/// upward in the same asymmetric Bézier family as the live graph.
 struct ProjectGraphPlaceholder: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drawn = false
 
-    /// Fork, end and height of each branch, as shares of the frame; one is still out.
-    private static let branches: [(from: CGFloat, to: CGFloat, lane: CGFloat, merges: Bool)] = [
-        (0.10, 0.62, 0.52, true), (0.26, 0.96, 0.30, false), (0.48, 0.90, 0.08, true),
+    /// Takeoff, landing, head and height share of each placeholder strand (oldest/highest first).
+    private static let strands: [(fork: CGFloat, land: CGFloat, end: CGFloat, y: CGFloat)] = [
+        (0.08, 0.72, 0.86, 0.22),
+        (0.22, 0.78, 0.94, 0.44),
+        (0.42, 0.86, 0.96, 0.66),
     ]
 
     var body: some View {
         ZStack {
-            line(ProjectGhostLine(from: 0.02, to: 0.98, lane: nil, merges: false), order: 0)
-            ForEach(0..<Self.branches.count, id: \.self) { i in
-                let b = Self.branches[i]
-                line(ProjectGhostLine(from: b.from, to: b.to, lane: b.lane, merges: b.merges), order: i + 1)
+            strand(ProjectGhostStrand(fork: 0.04, land: 0.96, end: 0.96, y: nil), width: 1.5, order: 0)
+            ForEach(0..<Self.strands.count, id: \.self) { i in
+                let s = Self.strands[i]
+                strand(ProjectGhostStrand(fork: s.fork, land: s.land, end: s.end, y: s.y), width: 2.2, order: i + 1)
             }
         }
         .onAppear { drawn = true }
         .accessibilityHidden(true)
     }
 
-    private func line(_ shape: ProjectGhostLine, order: Int) -> some View {
+    private func strand(_ shape: ProjectGhostStrand, width: CGFloat, order: Int) -> some View {
         shape
-            .trim(from: 0, to: drawn ? 1 : 0)
-            .stroke(Theme.textTertiary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3, 3]))
-            .animation(Motion.draw.delay(0.12 * Double(order)), value: drawn)
+            .trim(from: 0, to: (drawn || reduceMotion) ? 1 : 0)
+            .stroke(Theme.textTertiary.opacity(order == 0 ? 0.34 : 0.42),
+                    style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+            .opacity((drawn || reduceMotion) ? 1 : 0)
+            .animation(Motion.draw.delay(reduceMotion ? 0 : 0.10 * Double(order)), value: drawn)
     }
 }
 
-/// The trunk (no lane), or a branch off it.
-private struct ProjectGhostLine: Shape {
-    let from: CGFloat
-    let to: CGFloat
-    let lane: CGFloat?
-    let merges: Bool
+/// Quiet trunk (no `y`), or a soft `s1-breeze` strand peeling off it.
+private struct ProjectGhostStrand: Shape {
+    let fork: CGFloat
+    let land: CGFloat
+    let end: CGFloat
+    let y: CGFloat?
 
     func path(in rect: CGRect) -> Path {
         let trunk = rect.minY + rect.height * 0.86
-        let x0 = rect.minX + rect.width * from, x1 = rect.minX + rect.width * to
+        let x0 = rect.minX + rect.width * fork
+        let xEnd = rect.minX + rect.width * end
         var p = Path()
         p.move(to: CGPoint(x: x0, y: trunk))
-        guard let lane else {
-            p.addLine(to: CGPoint(x: x1, y: trunk))
+        guard let y else {
+            p.addLine(to: CGPoint(x: xEnd, y: trunk))
             return p
         }
-        let y = rect.minY + rect.height * lane, e = rect.width * 0.09
-        p.addCurve(to: CGPoint(x: x0 + e, y: y), control1: CGPoint(x: x0 + e / 2, y: trunk), control2: CGPoint(x: x0 + e / 2, y: y))
-        p.addLine(to: CGPoint(x: merges ? x1 - e : x1, y: y))
-        if merges {
-            p.addCurve(to: CGPoint(x: x1, y: trunk), control1: CGPoint(x: x1 - e / 2, y: y), control2: CGPoint(x: x1 - e / 2, y: trunk))
-        }
+        let xLand = rect.minX + rect.width * land
+        let laneY = rect.minY + rect.height * y
+        let run = max(0, xLand - x0)
+        p.addCurve(
+            to: CGPoint(x: xLand, y: laneY),
+            control1: CGPoint(x: x0 + run * DispatchGraphLayout.Branch.c1Frac, y: trunk),
+            control2: CGPoint(x: xLand - run * DispatchGraphLayout.Branch.c2Frac, y: laneY)
+        )
+        if xEnd > xLand { p.addLine(to: CGPoint(x: xEnd, y: laneY)) }
         return p
     }
 }
