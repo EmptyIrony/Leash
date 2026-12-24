@@ -284,6 +284,34 @@ data class AgentsResult (
     val agents: List<AgentSummary>
 )
 
+/// A project's colour, a role of the apps' own palettes.
+@Serializable
+enum class ProjectTint(val string: String) {
+    @SerialName("indigo")
+    Indigo("indigo"),
+    @SerialName("cyan")
+    Cyan("cyan"),
+    @SerialName("mint")
+    Mint("mint"),
+    @SerialName("amber")
+    Amber("amber"),
+    @SerialName("coral")
+    Coral("coral"),
+    @SerialName("magenta")
+    Magenta("magenta"),
+}
+
+/// An archived project, as the list of them shows it.
+@Serializable
+data class ArchivedProject (
+    val id: String,
+    val name: String,
+    val tint: ProjectTint,
+    val agent: String,
+    val tasks: Long,
+    val archivedAt: Long
+)
+
 /// `bridge/attach` params (and `session/load`, which attaches from the start). With the app's `epoch` and `sinceSeq`
 /// the bridge sends only what came after, when it still has all of it.
 @Serializable
@@ -637,6 +665,311 @@ data class BridgeHost (
     val usage: Boolean
 )
 
+/// A conversation a task or a coordinator moved on from.
+@Serializable
+data class ProjectPastSession (
+    val agent: String,
+    val sessionId: String,
+    val since: Long,
+    val until: Long
+)
+
+/// The conversation the user talks to a project through.
+@Serializable
+data class ProjectCoordinator (
+    /// Absent while it is being started, or when it could not be (`error`).
+    val sessionId: String? = null,
+    /// When this conversation began.
+    val since: Long,
+    val running: Boolean,
+    /// Requests in it that wait for the user.
+    val pending: Long,
+    /// Its last answer's first line ("" before there is one).
+    val step: String,
+    /// Tokens in its context and the most it takes, when its agent says.
+    val contextUsed: Long? = null,
+    val contextSize: Long? = null,
+    /// Its context is filling up: time for a fresh conversation (`projects/coordinatorReset`).
+    val crowded: Boolean,
+    /// The conversations it had before, oldest first.
+    val earlier: List<ProjectPastSession>,
+    val error: BoardProblem? = null
+)
+
+/// Where a task stands.
+@Serializable
+enum class ProjectTaskStatus(val string: String) {
+    /// Its agent is at it (or about to be).
+    @SerialName("working")
+    Working("working"),
+    /// It cannot go on without the user: `wait` says why.
+    @SerialName("waitingOnYou")
+    WaitingOnYou("waitingOnYou"),
+    /// Its agent is through; the user or the coordinator checks it.
+    @SerialName("readyForReview")
+    ReadyForReview("readyForReview"),
+    @SerialName("done")
+    Done("done"),
+}
+
+/// Why a task waits on the user.
+@Serializable
+enum class ProjectWaitReason(val string: String) {
+    /// A tool needs the user's permission (`requestKey`: the request in `pending`).
+    @SerialName("permission")
+    Permission("permission"),
+    /// The agent asked the user a question with a form (`requestKey`).
+    @SerialName("question")
+    Question("question"),
+    /// A choice the user has to make (`detail`: what, in the coordinator's words).
+    @SerialName("decision")
+    Decision("decision"),
+    /// Its turn failed (`detail`: the agent's words).
+    @SerialName("failed")
+    Failed("failed"),
+    /// Its agent is not running.
+    @SerialName("agentDown")
+    AgentDown("agentDown"),
+    /// Its turn was stopped before it was through (by the user, or by a restart).
+    @SerialName("stopped")
+    Stopped("stopped"),
+}
+
+@Serializable
+data class ProjectTaskWait (
+    val reason: ProjectWaitReason,
+    val at: Long,
+    val requestKey: String? = null,
+    /// The agent's or the coordinator's own words, shown as they are.
+    val detail: String? = null
+)
+
+/// Where a task's agent works.
+@Serializable
+enum class ProjectIsolation(val string: String) {
+    /// In the project's folder, with everyone else.
+    @SerialName("shared")
+    Shared("shared"),
+    /// In a git worktree of its own (`worktree`).
+    @SerialName("worktree")
+    Worktree("worktree"),
+}
+
+@Serializable
+enum class ProjectWorktreeState(val string: String) {
+    /// It is there, with its branch.
+    @SerialName("active")
+    Active("active"),
+    /// Its branch was merged into the project's folder and the worktree removed.
+    @SerialName("merged")
+    Merged("merged"),
+    /// It was removed without a merge (the user said so).
+    @SerialName("removed")
+    Removed("removed"),
+}
+
+/// A task's own git worktree.
+@Serializable
+data class ProjectWorktree (
+    val path: String,
+    val branch: String,
+    /// The branch (or commit) of the project's folder it started from.
+    val base: String,
+    val state: ProjectWorktreeState,
+    /// Commits on its branch that the base does not have.
+    val ahead: Long,
+    /// It has changes that are not committed.
+    val dirty: Boolean
+)
+
+/// A task on its way to another agent: the one that has it is writing its handoff note.
+@Serializable
+data class ProjectHandoff (
+    val to: String,
+    val at: Long
+)
+
+@Serializable
+enum class ProjectOutputKind(val string: String) {
+    /// A file it made or changed (`target`: its path).
+    @SerialName("file")
+    File("file"),
+    /// A git commit (`target`: its hash).
+    @SerialName("commit")
+    Commit("commit"),
+    /// A git branch (`target`: its name).
+    @SerialName("branch")
+    Branch("branch"),
+    /// A plan, a study, a report in Markdown (`target`: its path).
+    @SerialName("doc")
+    Doc("doc"),
+    /// A test, build or lint run (`target`: the command; `passed`).
+    @SerialName("check")
+    Check("check"),
+    /// A web address (`target`).
+    @SerialName("link")
+    Link("link"),
+}
+
+/// Something a task produced.
+@Serializable
+data class ProjectOutput (
+    val id: String,
+    val kind: ProjectOutputKind,
+    val label: String,
+    val target: String,
+    val at: Long,
+    /// file: lines added and removed so far.
+    val adds: Long? = null,
+    val dels: Long? = null,
+    /// check: how it went.
+    val passed: Boolean? = null
+)
+
+/// One turn's stretch of time (`end` absent: it is still going).
+@Serializable
+data class ProjectSpan (
+    val start: Long,
+    val end: Long? = null
+)
+
+/// What a task's turns came to, or a whole project's.
+@Serializable
+data class ProjectStats (
+    val turns: Long,
+    val tools: Long,
+    /// Time its agents worked (parallel turns each count; a turn under way counts once it ends).
+    val activeMs: Long,
+    /// Files changed, and the lines.
+    val files: Long,
+    val adds: Long,
+    val dels: Long,
+    val commits: Long,
+    val checksPassed: Long,
+    val checksFailed: Long
+)
+
+/// One piece of a project's work, in a conversation of its own.
+@Serializable
+data class ProjectTask (
+    val id: String,
+    val title: String,
+    /// Who has it.
+    val agent: String,
+    /// Its conversation (absent while it is being started).
+    val sessionId: String? = null,
+    /// Conversations it had with other agents before, oldest first.
+    val earlier: List<ProjectPastSession>,
+    val status: ProjectTaskStatus,
+    /// When it came to that status.
+    val statusAt: Long,
+    /// waitingOnYou: why.
+    val wait: ProjectTaskWait? = null,
+    /// Its conversation is in a turn.
+    val running: Boolean,
+    /// Its latest news in a line, in its agent's words ("" before there are any).
+    val step: String,
+    /// What came of it, in a few lines (the coordinator's words, else the start of its agent's last answer).
+    val summary: String? = null,
+    val isolation: ProjectIsolation,
+    val worktree: ProjectWorktree? = null,
+    val handoff: ProjectHandoff? = null,
+    /// Newest first.
+    val outputs: List<ProjectOutput>,
+    /// Its turns, oldest first (the last 40).
+    val spans: List<ProjectSpan>,
+    val stats: ProjectStats,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+
+/// How many of a project's tasks stand where.
+@Serializable
+data class ProjectCounts (
+    val working: Long,
+    val waiting: Long,
+    val review: Long,
+    val done: Long
+)
+
+/// Who wrote something.
+@Serializable
+enum class ProjectAuthor(val string: String) {
+    @SerialName("you")
+    You("you"),
+    @SerialName("coordinator")
+    Coordinator("coordinator"),
+}
+
+/// A project's shared notes without their text (`projects/context` has it).
+@Serializable
+data class ProjectContextInfo (
+    /// Goes up with every change; `projects/contextSet` names the one it was edited from.
+    val revision: Long,
+    val chars: Long,
+    /// How they start.
+    val preview: String,
+    val updatedAt: Long? = null,
+    val by: ProjectAuthor? = null
+)
+
+/// A report the coordinator wrote, without its body.
+@Serializable
+data class ProjectReportHead (
+    val id: String,
+    val at: Long,
+    val title: String,
+    /// What it comes to, in a sentence.
+    val headline: String
+)
+
+/// News of tasks that reaches the coordinator on its own, as a prompt from the bridge.
+@Serializable
+data class ProjectWakes (
+    val enabled: Boolean,
+    /// Prompts of that kind in a row since the user last stepped in, and the most before they wait.
+    val used: Long,
+    val limit: Long,
+    /// There is news, but the limit is reached: `projects/resume` (or a message to the coordinator) lets it through.
+    val held: Boolean
+)
+
+/// A project: its coordinator, its tasks, its notes and its reports.
+@Serializable
+data class Project (
+    val id: String,
+    val name: String,
+    val tint: ProjectTint,
+    /// The coordinator's agent, and its tasks' unless the user names another.
+    val agent: String,
+    /// Its folder on that agent's computer.
+    val cwd: String,
+    val coordinator: ProjectCoordinator,
+    /// In the order they were started.
+    val tasks: List<ProjectTask>,
+    val counts: ProjectCounts,
+    val stats: ProjectStats,
+    val context: ProjectContextInfo,
+    /// Newest first.
+    val reports: List<ProjectReportHead>,
+    val wakes: ProjectWakes,
+    val createdAt: Long,
+    /// The last change worth noticing (a task's status, a report, a message; not every step).
+    val updatedAt: Long
+)
+
+/// Every project, for the apps to draw from.
+@Serializable
+data class ProjectsBoard (
+    /// Those with something waiting on the user first, then by `updatedAt`, newest first.
+    val projects: List<Project>,
+    /// Newest first.
+    val archived: List<ArchivedProject>,
+    /// Tasks (and coordinators) waiting on the user, over all projects.
+    val waiting: Long,
+    val updatedAt: Long
+)
+
 /// The `ready` push (sent on connect, plus `pending`: the `request` pushes still waiting) and the `bridge/info` result.
 @Serializable
 data class BridgeInfo (
@@ -646,6 +979,8 @@ data class BridgeInfo (
     val running: List<String>,
     /// The Team board; absent on a bridge without one.
     val team: BoardSnapshot? = null,
+    /// The projects (`projects/*`); absent on a bridge without them.
+    val projects: ProjectsBoard? = null,
     /// A Mac with someone at it is connected: it alerts, the phones hold back.
     val desk: Boolean
 )
@@ -843,6 +1178,31 @@ enum class CallFailure(val string: String) {
     /// Team: nothing in the thread waits for approval.
     @SerialName("nothingToApprove")
     NothingToApprove("nothingToApprove"),
+    /// Projects: no such project.
+    @SerialName("noProject")
+    NoProject("noProject"),
+    /// Projects: no such task in the project.
+    @SerialName("noTask")
+    NoTask("noTask"),
+    /// Projects: no such report in the project.
+    @SerialName("noReport")
+    NoReport("noReport"),
+    /// Projects: the project is archived; restore it first.
+    @SerialName("projectArchived")
+    ProjectArchived("projectArchived"),
+    /// Projects: the shared notes changed since the revision they were edited from.
+    @SerialName("contextChanged")
+    ContextChanged("contextChanged"),
+    /// Projects: the task is being started or handed on; wait for that.
+    @SerialName("taskBusy")
+    TaskBusy("taskBusy"),
+    /// Projects: the task's worktree has work that was not merged.
+    @SerialName("worktreeUnmerged")
+    WorktreeUnmerged("worktreeUnmerged"),
+    /// Projects: the task's branch does not merge cleanly (or the project's folder has changes in the way); nothing was
+    /// changed.
+    @SerialName("mergeConflict")
+    MergeConflict("mergeConflict"),
 }
 
 /// Who holds a conversation (`lockedElsewhere`), as the agent's session lock says.
@@ -1065,6 +1425,47 @@ data class ToolNote (
     val commit: Boolean
 )
 
+/// Who a prompt in a project's conversation came from, when it was not typed there by the user.
+@Serializable
+enum class ProjectNoteKind(val string: String) {
+    /// The bridge briefed the conversation (a coordinator's start, with the notes and the tasks so far).
+    @SerialName("start")
+    Start("start"),
+    /// The coordinator gave the task out.
+    @SerialName("brief")
+    Brief("brief"),
+    /// The coordinator said something to the task.
+    @SerialName("message")
+    Message("message"),
+    /// The user said something to the task from the project (not in the conversation itself).
+    @SerialName("reply")
+    Reply("reply"),
+    /// The bridge told the coordinator what became of tasks (`events`).
+    @SerialName("events")
+    Events("events"),
+    /// Another agent handed the task on with a note.
+    @SerialName("handoff")
+    Handoff("handoff"),
+}
+
+/// A task's news as the coordinator was told.
+@Serializable
+data class ProjectEvent (
+    val taskId: String,
+    val title: String,
+    val status: ProjectTaskStatus,
+    val reason: ProjectWaitReason? = null
+)
+
+/// `_meta.leash.project` on the echo of such a prompt: its content is the words alone, without what the bridge put
+/// around them for the agent.
+@Serializable
+data class ProjectNote (
+    val kind: ProjectNoteKind,
+    /// events: which tasks (absent otherwise).
+    val events: List<ProjectEvent>? = null
+)
+
 /// `_meta.leash` on an ACP update: what the bridge knows about it that the agent did not say. Every field is absent
 /// unless it applies (flags are never `false`).
 @Serializable
@@ -1080,7 +1481,9 @@ data class LeashMeta (
     /// The connection that sent the prompt this echoes (`team` for the Team board).
     val clientId: String? = null,
     /// A tool event's notes, over everything the agent sent for that tool call.
-    val tool: ToolNote? = null
+    val tool: ToolNote? = null,
+    /// A prompt in a project's conversation that the user did not type there.
+    val project: ProjectNote? = null
 )
 
 /// The `bridge/media` result: at most 128 K characters of the picture's base64 from `offset`; the app asks on until it
@@ -1176,6 +1579,249 @@ data class PresenceFrame (
     val visible: Boolean,
     val desk: Boolean? = null,
     val why: String? = null
+)
+
+/// The `projects/context` and `projects/contextSet` result: the shared notes.
+@Serializable
+data class ProjectContextResult (
+    val markdown: String,
+    val info: ProjectContextInfo
+)
+
+/// `projects/contextSet`: the notes as the user edited them from `revision`; it fails with `contextChanged` when they
+/// have changed since.
+@Serializable
+data class ProjectContextSetParams (
+    val projectId: String,
+    val markdown: String,
+    val revision: Long
+)
+
+/// `projects/create`: a project and its coordinator's conversation. `goal`: the user's first message to it.
+@Serializable
+data class ProjectCreateParams (
+    val name: String,
+    val agent: String,
+    /// The agent's home when absent.
+    val cwd: String? = null,
+    val tint: ProjectTint? = null,
+    /// The shared notes to start with (Markdown).
+    val context: String? = null,
+    val goal: String? = null
+)
+
+@Serializable
+enum class ProjectEntryKind(val string: String) {
+    /// What the coordinator asked for when it gave the task out.
+    @SerialName("brief")
+    Brief("brief"),
+    /// The coordinator said something to it.
+    @SerialName("coordinator")
+    Coordinator("coordinator"),
+    /// The user said something to it.
+    @SerialName("you")
+    You("you"),
+    /// Its agent's answer at the end of a turn (`work`).
+    @SerialName("agent")
+    Agent("agent"),
+    /// It came to `status` (`reason`; `text`: a word on it, if any).
+    @SerialName("status")
+    Status("status"),
+    /// It went from `agent` to `to` (`text`: the note).
+    @SerialName("handoff")
+    Handoff("handoff"),
+}
+
+/// A line of a task's record: `kind` says which of the optional fields it has.
+@Serializable
+data class ProjectEntry (
+    val id: String,
+    val at: Long,
+    val kind: ProjectEntryKind,
+    val agent: String? = null,
+    val text: String? = null,
+    val work: BoardWork? = null,
+    val status: ProjectTaskStatus? = null,
+    val reason: ProjectWaitReason? = null,
+    val to: String? = null
+)
+
+/// `projects/archive` (its running turns are stopped, nothing is deleted), `projects/restore`, `projects/resume`,
+/// `projects/coordinatorReset` (a new conversation of the same agent's, briefed by the bridge) and `projects/context`.
+@Serializable
+data class ProjectIdParams (
+    val projectId: String
+)
+
+/// A task's row in a report's timeline, as it was when the report was written.
+@Serializable
+data class ProjectLane (
+    val taskId: String,
+    val title: String,
+    val agent: String,
+    val status: ProjectTaskStatus,
+    val spans: List<ProjectSpan>
+)
+
+/// How a number in a report looks.
+@Serializable
+enum class ProjectTone(val string: String) {
+    @SerialName("neutral")
+    Neutral("neutral"),
+    @SerialName("good")
+    Good("good"),
+    @SerialName("attention")
+    Attention("attention"),
+    @SerialName("bad")
+    Bad("bad"),
+}
+
+/// A number the coordinator put at the top of a report, in its own words.
+@Serializable
+data class ProjectMetric (
+    val label: String,
+    val value: String,
+    val tone: ProjectTone
+)
+
+/// The `projects/report` result: the coordinator's words, and what the bridge counted when it wrote them.
+@Serializable
+data class ProjectReport (
+    val head: ProjectReportHead,
+    /// Markdown.
+    val body: String,
+    /// At most six.
+    val metrics: List<ProjectMetric>,
+    val counts: ProjectCounts,
+    val stats: ProjectStats,
+    val lanes: List<ProjectLane>,
+    /// The tasks' outputs worth showing, newest first (at most 40).
+    val outputs: List<ProjectOutput>
+)
+
+/// `projects/report`
+@Serializable
+data class ProjectReportParams (
+    val projectId: String,
+    val reportId: String
+)
+
+/// The result of the calls that change a project (create, update, restore, resume, coordinatorReset). The board follows
+/// as a `projects` push.
+@Serializable
+data class ProjectResult (
+    val project: Project
+)
+
+/// The `projects/task` result: a task with its record.
+@Serializable
+data class ProjectTaskDetail (
+    val task: ProjectTask,
+    /// Oldest first (the last 100).
+    val entries: List<ProjectEntry>
+)
+
+/// `projects/taskHandoff`: gives a task to another agent, with a note from the one that has it. `cwd`: the folder on
+/// its computer when that is another one and the bridge does not know it (the call fails with `needsFolder`).
+@Serializable
+data class ProjectTaskHandoffParams (
+    val projectId: String,
+    val taskId: String,
+    val to: String,
+    /// What the user wants from it.
+    val question: String? = null,
+    val cwd: String? = null
+)
+
+/// `projects/task` and `projects/taskStop` (stops its turn).
+@Serializable
+data class ProjectTaskParams (
+    val projectId: String,
+    val taskId: String
+)
+
+/// A picture that goes with something the user says in a thread or a hand-over.
+@Serializable
+data class TeamImage (
+    /// image/jpeg when absent.
+    val mimeType: String? = null,
+    /// base64
+    val data: String
+)
+
+/// A file already uploaded to the holder's computer (the resource link `bridge/upload` gave back).
+@Serializable
+data class TeamAttachment (
+    val uri: String,
+    val name: String? = null,
+    val mimeType: String? = null,
+    val size: Long? = null
+)
+
+/// `projects/taskReply`: the user to a task (text, pictures, files: at least one). A busy one gets it when it can.
+@Serializable
+data class ProjectTaskReplyParams (
+    val projectId: String,
+    val taskId: String,
+    val text: String? = null,
+    val images: List<TeamImage>? = null,
+    val attachments: List<TeamAttachment>? = null
+)
+
+/// The result of the calls that change a task (taskReply, taskStop, taskStatus, taskHandoff, taskWorktree).
+@Serializable
+data class ProjectTaskResult (
+    val task: ProjectTask
+)
+
+/// `projects/taskStatus`: the user marks a task done (`done`) or takes that back (`readyForReview`).
+@Serializable
+data class ProjectTaskStatusParams (
+    val projectId: String,
+    val taskId: String,
+    val status: ProjectTaskStatus
+)
+
+@Serializable
+enum class ProjectWorktreeAction(val string: String) {
+    /// Merges its branch into the project's folder, then removes the worktree (`mergeConflict`: nothing was changed).
+    @SerialName("merge")
+    Merge("merge"),
+    /// Removes the worktree. Without `force` it fails with `worktreeUnmerged` when work would be lost.
+    @SerialName("remove")
+    Remove("remove"),
+}
+
+/// `projects/taskWorktree`
+@Serializable
+data class ProjectTaskWorktreeParams (
+    val projectId: String,
+    val taskId: String,
+    val action: ProjectWorktreeAction,
+    val force: Boolean? = null
+)
+
+/// `projects/update`: what is present changes. `cwd` holds for tasks started from then on.
+@Serializable
+data class ProjectUpdateParams (
+    val projectId: String,
+    val name: String? = null,
+    val tint: ProjectTint? = null,
+    val cwd: String? = null,
+    /// Task news reaches the coordinator on its own.
+    val wakes: Boolean? = null
+)
+
+/// The `projects` push: something in them changed.
+@Serializable
+data class ProjectsPush (
+    val board: ProjectsBoard
+)
+
+/// The `projects/list` result.
+@Serializable
+data class ProjectsResult (
+    val board: ProjectsBoard
 )
 
 /// What the bridge did with a message it did not run as a turn of its own.
@@ -1386,6 +2032,18 @@ data class SessionThreadRef (
     val earlier: Boolean
 )
 
+/// The project a conversation belongs to (`SessionEntry.project`).
+@Serializable
+data class SessionProjectRef (
+    val id: String,
+    val name: String,
+    /// The task it is the conversation of (absent: it is the coordinator's).
+    val taskId: String? = null,
+    /// An earlier conversation of the coordinator's or the task's.
+    val earlier: Boolean,
+    val archived: Boolean
+)
+
 /// One conversation in the list.
 @Serializable
 data class SessionEntry (
@@ -1413,7 +2071,9 @@ data class SessionEntry (
     /// When it was last read on any device (bridge ms), and whether it was marked unread by hand.
     val seenAt: Long? = null,
     val markedUnread: Boolean,
-    val thread: SessionThreadRef? = null
+    val thread: SessionThreadRef? = null,
+    /// The project whose coordinator or task it is.
+    val project: SessionProjectRef? = null
 )
 
 /// The `session_flags` push: Turbo (`bridge/setAutoApprove`) changed for a conversation.
@@ -1511,24 +2171,6 @@ data class TeamApproveParams (
     val threadId: String,
     val to: String? = null,
     val cwd: String? = null
-)
-
-/// A file already uploaded to the holder's computer (the resource link `bridge/upload` gave back).
-@Serializable
-data class TeamAttachment (
-    val uri: String,
-    val name: String? = null,
-    val mimeType: String? = null,
-    val size: Long? = null
-)
-
-/// A picture that goes with something the user says in a thread or a hand-over.
-@Serializable
-data class TeamImage (
-    /// image/jpeg when absent.
-    val mimeType: String? = null,
-    /// base64
-    val data: String
 )
 
 /// `team/handOver`: gives a thread to `to`; its holder writes a handoff note first. `cwd`: the folder on `to`'s

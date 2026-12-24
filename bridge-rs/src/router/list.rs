@@ -2,7 +2,7 @@
 //! the bridge's `_leash` marks added (hub's session/list, then Team's and the read marks); here it becomes the wire type.
 
 use crate::json::Value;
-use crate::protocol::{SessionEntry, SessionThreadRef};
+use crate::protocol::{SessionEntry, SessionProjectRef, SessionThreadRef};
 
 /// A listed item as the apps get it; None for one without a sessionId (the agent's mistake: left out).
 pub fn session_entry(item: &Value) -> Option<SessionEntry> {
@@ -12,6 +12,11 @@ pub fn session_entry(item: &Value) -> Option<SessionEntry> {
     let t = l.get("thread");
     let thread = t.get("id").as_str().map(|id| SessionThreadRef {
         id: id.to_string(), title: t.get("title").as_str().unwrap_or("").to_string(), done: t.get("done").truthy(), earlier: t.get("earlier").truthy(),
+    });
+    let p = l.get("project");
+    let project = p.get("id").as_str().map(|id| SessionProjectRef {
+        id: id.to_string(), name: p.get("name").as_str().unwrap_or("").to_string(), task_id: text(p.get("taskId")),
+        earlier: p.get("earlier").truthy(), archived: p.get("archived").truthy(),
     });
     Some(SessionEntry {
         session_id: sid.to_string(),
@@ -29,6 +34,7 @@ pub fn session_entry(item: &Value) -> Option<SessionEntry> {
         seen_at: l.get("seenAt").as_u64(),
         marked_unread: l.get("markedUnread").truthy(),
         thread,
+        project,
     })
 }
 

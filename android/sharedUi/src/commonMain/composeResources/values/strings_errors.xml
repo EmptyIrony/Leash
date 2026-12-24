@@ -93,4 +93,5 @@
     <string name="call_no_schedule">This schedule no longer exists.</string>
     <string name="call_schedule_starting">It is starting already.</string>
     <string name="call_nothing_to_approve">Nothing in this thread waits for approval.</string>
+    <string name="call_projects_elsewhere">Do this from Projects on the iPhone or the Mac.</string>
 </resources>

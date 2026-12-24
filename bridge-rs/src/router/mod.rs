@@ -153,6 +153,7 @@ impl Router {
             // a turn waiting on its subagents counts
             running: hubs.iter().flat_map(|h| h.running_ids()).collect(),
             team: Some(self.team.board_wire()),
+            projects: None,
             desk: self.desk_attended(),
         }
     }

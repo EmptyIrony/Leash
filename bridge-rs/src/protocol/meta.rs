@@ -5,7 +5,7 @@
 //! update's JSON ([`LeashMeta::write_into`], held to serde by a test) instead of printing and reparsing them, and the apps
 //! read one only when an update has `_meta.leash`.
 
-use super::Count;
+use super::{Count, ProjectNote};
 use crate::json::{Map, Value};
 use serde::{Deserialize, Serialize};
 use typeshare_annotation::typeshare;
@@ -34,6 +34,9 @@ pub struct LeashMeta {
     /// A tool event's notes, over everything the agent sent for that tool call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<ToolNote>,
+    /// A prompt in a project's conversation that the user did not type there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectNote>,
 }
 
 /// What the bridge works out once about a tool call (hub/toolnotes.rs), so the apps need not: numbers and kinds.
@@ -79,6 +82,8 @@ impl LeashMeta {
         if let Some(s) = &self.subagent { m.insert("subagent", s.as_str()); }
         if let Some(s) = &self.client_id { m.insert("clientId", s.as_str()); }
         if let Some(t) = &self.tool { m.insert("tool", t.to_value()); }
+        // rare (one per prompt from a project), so serde writes it
+        if let Some(p) = &self.project { m.insert("project", super::to_value(p)); }
     }
 
     /// `u` with these fields merged into its `_meta.leash` (`{...u, _meta: {...meta, leash: {...meta.leash, ...self}}}`),

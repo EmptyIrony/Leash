@@ -10,5 +10,21 @@
     "dels": 3,
     "created": false,
     "commit": true
+  },
+  "project": {
+    "kind": "events",
+    "events": [
+      {
+        "taskId": "k7m2",
+        "title": "Shop dialog freezes",
+        "status": "waitingOnYou",
+        "reason": "failed"
+      },
+      {
+        "taskId": "p9q4",
+        "title": "Balance the first boss",
+        "status": "done"
+      }
+    ]
   }
 }

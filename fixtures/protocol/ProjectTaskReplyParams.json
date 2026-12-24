@@ -1,0 +1,16 @@
+{
+  "projectId": "p1a2b3",
+  "taskId": "k7m2",
+  "text": "Use the new layout",
+  "images": [
+    {
+      "mimeType": "image/jpeg",
+      "data": "/9j/4AAQ"
+    }
+  ],
+  "attachments": [
+    {
+      "uri": "file:///Users/me/notes.md"
+    }
+  ]
+}

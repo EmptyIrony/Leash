@@ -1,0 +1,109 @@
+{
+  "task": {
+    "id": "k7m2",
+    "title": "Shop dialog freezes",
+    "agent": "claude",
+    "sessionId": "s-claude-5",
+    "earlier": [
+      {
+        "agent": "codex",
+        "sessionId": "s-codex-3",
+        "since": 1797290000000,
+        "until": 1797293000000
+      }
+    ],
+    "status": "waitingOnYou",
+    "statusAt": 1797299100000,
+    "wait": {
+      "reason": "permission",
+      "at": 1797299100000,
+      "requestKey": "claude:r3",
+      "detail": "git push origin shop-dialog"
+    },
+    "running": true,
+    "step": "Found it: the tween never completes when the shop closes",
+    "summary": "The close tween waits on a freed node.",
+    "isolation": "worktree",
+    "worktree": {
+      "path": "/Users/me/.leash/worktrees/p1a2b3/k7m2",
+      "branch": "leash/shop-dialog-freezes",
+      "base": "main",
+      "state": "active",
+      "ahead": 2,
+      "dirty": true
+    },
+    "handoff": {
+      "to": "agy",
+      "at": 1797299200000
+    },
+    "outputs": [
+      {
+        "id": "o1",
+        "kind": "file",
+        "label": "shop_dialog.gd",
+        "target": "/Users/me/game/ui/shop_dialog.gd",
+        "at": 1797299000000,
+        "adds": 24,
+        "dels": 6
+      },
+      {
+        "id": "o2",
+        "kind": "commit",
+        "label": "Finish the close tween",
+        "target": "9f3c1ab",
+        "at": 1797299000000
+      },
+      {
+        "id": "o3",
+        "kind": "branch",
+        "label": "leash/shop-dialog-freezes",
+        "target": "leash/shop-dialog-freezes",
+        "at": 1797299000000
+      },
+      {
+        "id": "o4",
+        "kind": "doc",
+        "label": "Findings",
+        "target": "/Users/me/game/docs/shop.md",
+        "at": 1797299000000
+      },
+      {
+        "id": "o5",
+        "kind": "check",
+        "label": "Unit tests",
+        "target": "npm test",
+        "at": 1797299000000,
+        "passed": false
+      },
+      {
+        "id": "o6",
+        "kind": "link",
+        "label": "PR #12",
+        "target": "https://example.com/pull/12",
+        "at": 1797299000000
+      }
+    ],
+    "spans": [
+      {
+        "start": 1797290000000,
+        "end": 1797291200000
+      },
+      {
+        "start": 1797298000000
+      }
+    ],
+    "stats": {
+      "turns": 3,
+      "tools": 41,
+      "activeMs": 1260000,
+      "files": 4,
+      "adds": 182,
+      "dels": 37,
+      "commits": 2,
+      "checksPassed": 1,
+      "checksFailed": 1
+    },
+    "createdAt": 1797290000000,
+    "updatedAt": 1797299200000
+  }
+}

@@ -3,7 +3,7 @@
 //! `session_unlocked`, `session_rewound`), and who read what (`read`, `bridge/read`, `bridge/noticed`).
 //! The bridge keeps agents' list items as the agents send them and builds these where they go out (router/list.rs).
 
-use super::{Count, Millis};
+use super::{Count, Millis, SessionProjectRef};
 use serde::{Deserialize, Serialize};
 use typeshare_annotation::typeshare;
 
@@ -58,6 +58,9 @@ pub struct SessionEntry {
     pub marked_unread: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<SessionThreadRef>,
+    /// The project whose coordinator or task it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<SessionProjectRef>,
 }
 
 /// Every agent's conversations, newest first: the `sessions` push (when the list changed) and the `session/list`

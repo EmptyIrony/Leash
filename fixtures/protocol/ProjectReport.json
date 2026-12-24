@@ -1,0 +1,70 @@
+{
+  "head": {
+    "id": "r1",
+    "at": 1797299400000,
+    "title": "Shop, day 2",
+    "headline": "The freeze is fixed; the boss still needs numbers."
+  },
+  "body": "## What changed\n\n- The close tween finishes.\n",
+  "metrics": [
+    {
+      "label": "Freezes",
+      "value": "0",
+      "tone": "good"
+    },
+    {
+      "label": "Open questions",
+      "value": "1",
+      "tone": "attention"
+    }
+  ],
+  "counts": {
+    "working": 1,
+    "waiting": 0,
+    "review": 1,
+    "done": 2
+  },
+  "stats": {
+    "turns": 3,
+    "tools": 41,
+    "activeMs": 1260000,
+    "files": 4,
+    "adds": 182,
+    "dels": 37,
+    "commits": 2,
+    "checksPassed": 1,
+    "checksFailed": 1
+  },
+  "lanes": [
+    {
+      "taskId": "k7m2",
+      "title": "Shop dialog freezes",
+      "agent": "claude",
+      "status": "done",
+      "spans": [
+        {
+          "start": 1797290000000,
+          "end": 1797291200000
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "id": "o1",
+      "kind": "file",
+      "label": "shop_dialog.gd",
+      "target": "/Users/me/game/ui/shop_dialog.gd",
+      "at": 1797299000000,
+      "adds": 24,
+      "dels": 6
+    },
+    {
+      "id": "o2",
+      "kind": "commit",
+      "label": "Finish the close tween",
+      "target": "9f3c1ab",
+      "at": 1797299000000
+    }
+  ]
+}

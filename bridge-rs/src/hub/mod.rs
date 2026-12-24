@@ -548,7 +548,7 @@ impl Hub {
 
     /// Standalone use (tests / one agent, no Router): just this agent, no Team.
     pub fn info(&self) -> BridgeInfo {
-        BridgeInfo { bridge: self.bridge_host(), agents: vec![self.agent_summary()], running: self.running_ids(), team: None, desk: false }
+        BridgeInfo { bridge: self.bridge_host(), agents: vec![self.agent_summary()], running: self.running_ids(), team: None, projects: None, desk: false }
     }
 
     /// The apps' form of a waiting permission / elicitation request (`ready`'s and `bridge/attach`'s `pending`): a

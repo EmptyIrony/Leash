@@ -74,6 +74,8 @@ fun leashMetaOf(update: JsonElement): LeashMeta? {
     return LeashMeta(
         synthetic = o.flag("synthetic"), shell = o.flag("shell"), historyTruncated = o.flag("historyTruncated"),
         subagent = o.text("subagent"), clientId = o.text("clientId"), tool = tool,
+        // at most one per prompt a project sent, so the generated decoder reads it
+        project = decodeProtocol<ProjectNote>(o["project"] ?: JsonNull, "_meta.leash.project"),
     )
 }
 

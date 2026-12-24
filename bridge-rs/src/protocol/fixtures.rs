@@ -235,7 +235,147 @@ fn session_entry() -> SessionEntry {
         updated_at: Some("2026-12-15T09:30:00.000Z".into()), running: false, subagents: 0, loaded: true, pending: 1, locked_by: None,
         stop_reason: Some("end_turn".into()), turn_ended_at: Some(1797299000000), seen_at: Some(1797298000000), marked_unread: false,
         thread: Some(SessionThreadRef { id: "a1b2c3".into(), title: "Fix the save migration".into(), done: false, earlier: false }),
+        project: Some(SessionProjectRef { id: "p1a2b3".into(), name: "Shop and UI".into(), task_id: Some("k7m2".into()), earlier: false, archived: false }),
     }
+}
+
+fn project_stats() -> ProjectStats {
+    ProjectStats { turns: 3, tools: 41, active_ms: 1260000, files: 4, adds: 182, dels: 37, commits: 2, checks_passed: 1, checks_failed: 1 }
+}
+
+/// A task stopped on a permission, in a worktree of its own, that came from another agent.
+fn project_task() -> ProjectTask {
+    let out = |id: &str, kind: ProjectOutputKind, label: &str, target: &str| ProjectOutput {
+        id: id.into(), kind, label: label.into(), target: target.into(), at: 1797299000000, adds: None, dels: None, passed: None,
+    };
+    ProjectTask {
+        id: "k7m2".into(), title: "Shop dialog freezes".into(), agent: "claude".into(), session_id: Some("s-claude-5".into()),
+        earlier: vec![ProjectPastSession { agent: "codex".into(), session_id: "s-codex-3".into(), since: 1797290000000, until: 1797293000000 }],
+        status: ProjectTaskStatus::WaitingOnYou, status_at: 1797299100000,
+        wait: Some(ProjectTaskWait { reason: ProjectWaitReason::Permission, at: 1797299100000, request_key: Some("claude:r3".into()), detail: Some("git push origin shop-dialog".into()) }),
+        running: true, step: "Found it: the tween never completes when the shop closes".into(), summary: Some("The close tween waits on a freed node.".into()),
+        isolation: ProjectIsolation::Worktree,
+        worktree: Some(ProjectWorktree {
+            path: "/Users/me/.leash/worktrees/p1a2b3/k7m2".into(), branch: "leash/shop-dialog-freezes".into(), base: "main".into(),
+            state: ProjectWorktreeState::Active, ahead: 2, dirty: true,
+        }),
+        handoff: Some(ProjectHandoff { to: "agy".into(), at: 1797299200000 }),
+        outputs: vec![
+            ProjectOutput { adds: Some(24), dels: Some(6), ..out("o1", ProjectOutputKind::File, "shop_dialog.gd", "/Users/me/game/ui/shop_dialog.gd") },
+            out("o2", ProjectOutputKind::Commit, "Finish the close tween", "9f3c1ab"),
+            out("o3", ProjectOutputKind::Branch, "leash/shop-dialog-freezes", "leash/shop-dialog-freezes"),
+            out("o4", ProjectOutputKind::Doc, "Findings", "/Users/me/game/docs/shop.md"),
+            ProjectOutput { passed: Some(false), ..out("o5", ProjectOutputKind::Check, "Unit tests", "npm test") },
+            out("o6", ProjectOutputKind::Link, "PR #12", "https://example.com/pull/12"),
+        ],
+        spans: vec![ProjectSpan { start: 1797290000000, end: Some(1797291200000) }, ProjectSpan { start: 1797298000000, end: None }],
+        stats: project_stats(), created_at: 1797290000000, updated_at: 1797299200000,
+    }
+}
+
+/// A task being started: only what it cannot do without.
+fn starting_task() -> ProjectTask {
+    ProjectTask {
+        id: "p9q4".into(), title: "Balance the first boss".into(), agent: "claude".into(), session_id: None, earlier: vec![], status: ProjectTaskStatus::Working,
+        status_at: 1797299300000, wait: None, running: false, step: "".into(), summary: None, isolation: ProjectIsolation::Shared, worktree: None, handoff: None,
+        outputs: vec![], spans: vec![], stats: ProjectStats::default(), created_at: 1797299300000, updated_at: 1797299300000,
+    }
+}
+
+fn project_context_info() -> ProjectContextInfo {
+    ProjectContextInfo { revision: 4, chars: 1820, preview: "# Shop\nGodot 4, C#. Never touch the save format.".into(), updated_at: Some(1797298000000), by: Some(ProjectAuthor::Coordinator) }
+}
+
+fn report_head() -> ProjectReportHead {
+    ProjectReportHead { id: "r1".into(), at: 1797299400000, title: "Shop, day 2".into(), headline: "The freeze is fixed; the boss still needs numbers.".into() }
+}
+
+fn project() -> Project {
+    Project {
+        id: "p1a2b3".into(), name: "Shop and UI".into(), tint: ProjectTint::Cyan, agent: "claude".into(), cwd: "/Users/me/game".into(),
+        coordinator: ProjectCoordinator {
+            session_id: Some("s-claude-4".into()), since: 1797289000000, running: false, pending: 1, step: "Two tasks are out; one waits for you.".into(),
+            context_used: Some(148000), context_size: Some(200000), crowded: true,
+            earlier: vec![ProjectPastSession { agent: "claude".into(), session_id: "s-claude-3".into(), since: 1797200000000, until: 1797289000000 }],
+            error: Some(BoardProblem { text: "Claude Code: overloaded".into(), at: 1797298500000 }),
+        },
+        tasks: vec![project_task(), starting_task()],
+        counts: ProjectCounts { working: 1, waiting: 1, review: 0, done: 0 },
+        stats: project_stats(), context: project_context_info(), reports: vec![report_head()],
+        wakes: ProjectWakes { enabled: true, used: 12, limit: 12, held: true },
+        created_at: 1797200000000, updated_at: 1797299300000,
+    }
+}
+
+fn projects_board() -> ProjectsBoard {
+    let bare = Project {
+        id: "p4d5e6".into(), name: "Notes".into(), tint: ProjectTint::Amber, agent: "codex".into(),
+        coordinator: ProjectCoordinator {
+            session_id: None, since: 1797299500000, running: false, pending: 0, step: "".into(), context_used: None, context_size: None, crowded: false,
+            earlier: vec![], error: None,
+        },
+        tasks: vec![], counts: ProjectCounts::default(), stats: ProjectStats::default(),
+        context: ProjectContextInfo { revision: 0, chars: 0, preview: "".into(), updated_at: None, by: None }, reports: vec![],
+        wakes: ProjectWakes { enabled: false, used: 0, limit: 12, held: false }, ..project()
+    };
+    ProjectsBoard {
+        projects: vec![project(), bare],
+        archived: vec![ArchivedProject { id: "p0".into(), name: "Tutorial".into(), tint: ProjectTint::Mint, agent: "agy".into(), tasks: 9, archived_at: 1797100000000 }],
+        waiting: 2, updated_at: 1797299500000,
+    }
+}
+
+fn project_samples() -> Vec<(&'static str, Value)> {
+    let (p, k) = ("p1a2b3".to_string(), "k7m2".to_string());
+    let entry = |id: &str, at: Millis, kind: ProjectEntryKind| ProjectEntry { id: id.into(), at, kind, agent: None, text: None, work: None, status: None, reason: None, to: None };
+    vec![
+        sample("ProjectsPush", ProjectsPush { board: projects_board() }),
+        sample("ProjectsResult", ProjectsResult { board: ProjectsBoard { projects: vec![], archived: vec![], waiting: 0, updated_at: 1797299500000 } }),
+        sample("ProjectResult", ProjectResult { project: project() }),
+        sample("ProjectTaskResult", ProjectTaskResult { task: project_task() }),
+        sample("ProjectTaskDetail", ProjectTaskDetail {
+            task: starting_task(),
+            entries: vec![
+                ProjectEntry { text: Some("Find out why the shop dialog freezes.".into()), ..entry("n1", 1797290000000, ProjectEntryKind::Brief) },
+                ProjectEntry { agent: Some("codex".into()), text: Some("The tween never ends.".into()), work: Some(BoardWork { ms: 1200000, tools: 18 }), ..entry("n2", 1797291200000, ProjectEntryKind::Agent) },
+                ProjectEntry { agent: Some("codex".into()), to: Some("claude".into()), text: Some("Reproduced; the fix is in shop_dialog.gd.".into()), ..entry("n3", 1797293000000, ProjectEntryKind::Handoff) },
+                ProjectEntry { text: Some("Keep the easing.".into()), ..entry("n4", 1797294000000, ProjectEntryKind::Coordinator) },
+                ProjectEntry { text: Some("And add a test.".into()), ..entry("n5", 1797295000000, ProjectEntryKind::You) },
+                ProjectEntry { status: Some(ProjectTaskStatus::WaitingOnYou), reason: Some(ProjectWaitReason::Decision), text: Some("Keep the old layout?".into()), ..entry("n6", 1797296000000, ProjectEntryKind::Status) },
+            ],
+        }),
+        sample("ProjectContextResult", ProjectContextResult { markdown: "# Shop\nGodot 4, C#. Never touch the save format.\n".into(), info: project_context_info() }),
+        sample("ProjectReport", ProjectReport {
+            head: report_head(), body: "## What changed\n\n- The close tween finishes.\n".into(),
+            metrics: vec![
+                ProjectMetric { label: "Freezes".into(), value: "0".into(), tone: ProjectTone::Good },
+                ProjectMetric { label: "Open questions".into(), value: "1".into(), tone: ProjectTone::Attention },
+            ],
+            counts: ProjectCounts { working: 1, waiting: 0, review: 1, done: 2 }, stats: project_stats(),
+            lanes: vec![ProjectLane {
+                task_id: k.clone(), title: "Shop dialog freezes".into(), agent: "claude".into(), status: ProjectTaskStatus::Done,
+                spans: vec![ProjectSpan { start: 1797290000000, end: Some(1797291200000) }],
+            }],
+            outputs: project_task().outputs[..2].to_vec(),
+        }),
+        sample("ProjectCreateParams", ProjectCreateParams {
+            name: "Shop and UI".into(), agent: "claude".into(), cwd: Some("/Users/me/game".into()), tint: Some(ProjectTint::Magenta),
+            context: Some("Godot 4, C#.".into()), goal: Some("Make the shop shine".into()),
+        }),
+        sample("ProjectUpdateParams", ProjectUpdateParams { project_id: p.clone(), name: Some("Shop".into()), tint: Some(ProjectTint::Coral), cwd: Some("/Users/me/game2".into()), wakes: Some(false) }),
+        sample("ProjectIdParams", ProjectIdParams { project_id: p.clone() }),
+        sample("ProjectContextSetParams", ProjectContextSetParams { project_id: p.clone(), markdown: "Godot 4, C#.".into(), revision: 4 }),
+        sample("ProjectTaskParams", ProjectTaskParams { project_id: p.clone(), task_id: k.clone() }),
+        sample("ProjectTaskReplyParams", ProjectTaskReplyParams {
+            project_id: p.clone(), task_id: k.clone(), text: Some("Use the new layout".into()),
+            images: Some(vec![TeamImage { mime_type: Some("image/jpeg".into()), data: "/9j/4AAQ".into() }]),
+            attachments: Some(vec![TeamAttachment { uri: "file:///Users/me/notes.md".into(), name: None, mime_type: None, size: None }]),
+        }),
+        sample("ProjectTaskStatusParams", ProjectTaskStatusParams { project_id: p.clone(), task_id: k.clone(), status: ProjectTaskStatus::ReadyForReview }),
+        sample("ProjectTaskHandoffParams", ProjectTaskHandoffParams { project_id: p.clone(), task_id: k.clone(), to: "codex".into(), question: Some("Review it".into()), cwd: Some("/home/me/game".into()) }),
+        sample("ProjectTaskWorktreeParams", ProjectTaskWorktreeParams { project_id: p.clone(), task_id: k, action: ProjectWorktreeAction::Merge, force: Some(true) }),
+        sample("ProjectReportParams", ProjectReportParams { project_id: p, report_id: "r1".into() }),
+    ]
 }
 
 fn queued_prompt() -> QueuedPrompt {
@@ -247,7 +387,7 @@ fn update_push() -> UpdatePush {
 }
 
 pub fn samples() -> Vec<(&'static str, Value)> {
-    vec![
+    let mut all = vec![
         sample("UsageReport", usage_report()),
         sample("UsageQueryParams", UsageQueryParams { period: UsagePeriod::Today, agent: Some("claude".into()) }),
         sample("UsageBudgetParams", UsageBudgetParams { key: "claude:claude:5h".into(), mode: QuotaBudgetMode::Custom, usd: Some(35.5) }),
@@ -287,6 +427,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             agents: vec![claude_agent(), agy_agent()],
             running: vec!["s-claude-1".into()],
             team: Some(BoardSnapshot { threads: vec![], done: vec![], done_today: 0, schedules: vec![], standing: BTreeMap::new(), ..board() }),
+            projects: Some(projects_board()),
             desk: true,
         }),
         sample("AgentsResult", AgentsResult { agents: vec![agy_agent(), codex_agent()] }),
@@ -317,7 +458,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
                 SessionEntry {
                     session_id: "s-agy-9".into(), agent: "agy".into(), cwd: None, title: None, updated_at: None, running: true, subagents: 2, loaded: false, pending: 0,
                     locked_by: Some("claude-desktop".into()), stop_reason: None, turn_ended_at: None, seen_at: None, marked_unread: true,
-                    thread: Some(SessionThreadRef { id: "d4e5f6".into(), title: "Ship 1.2".into(), done: true, earlier: true }),
+                    thread: Some(SessionThreadRef { id: "d4e5f6".into(), title: "Ship 1.2".into(), done: true, earlier: true }), project: None,
                 },
             ],
             failed: vec!["codex".into()],
@@ -434,7 +575,9 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             rewind: Some(RewindRefusal::BackgroundWork), size: Some(40_000_000), limit: Some(33_554_432),
             path: Some("/Users/me/game/build".into()), io: Some("EACCES".into()),
         }),
-    ]
+    ];
+    all.extend(project_samples());
+    all
 }
 
 /// Every field set, so the apps' hand-written reader is held to the generated decoder on each.
@@ -442,6 +585,13 @@ fn leash_meta() -> LeashMeta {
     LeashMeta {
         synthetic: Some(true), shell: Some(true), history_truncated: Some(true), subagent: Some("s-claude-sub-1".into()), client_id: Some("3".into()),
         tool: Some(ToolNote { edited_path: Some("/Users/me/game/src/save.rs".into()), adds: 12, dels: 3, created: false, commit: true }),
+        project: Some(ProjectNote {
+            kind: ProjectNoteKind::Events,
+            events: Some(vec![
+                ProjectEvent { task_id: "k7m2".into(), title: "Shop dialog freezes".into(), status: ProjectTaskStatus::WaitingOnYou, reason: Some(ProjectWaitReason::Failed) },
+                ProjectEvent { task_id: "p9q4".into(), title: "Balance the first boss".into(), status: ProjectTaskStatus::Done, reason: None },
+            ]),
+        }),
     }
 }
 

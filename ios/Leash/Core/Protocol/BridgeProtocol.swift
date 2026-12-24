@@ -345,6 +345,35 @@ struct AgentsResult: Codable, Hashable, Sendable {
     }
 }
 
+/// A project's colour, a role of the apps' own palettes.
+enum ProjectTint: String, Codable, Hashable, Sendable {
+    case indigo
+    case cyan
+    case mint
+    case amber
+    case coral
+    case magenta
+}
+
+/// An archived project, as the list of them shows it.
+struct ArchivedProject: Codable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let tint: ProjectTint
+    let agent: String
+    let tasks: Int
+    let archivedAt: Double
+
+    init(id: String, name: String, tint: ProjectTint, agent: String, tasks: Int, archivedAt: Double) {
+        self.id = id
+        self.name = name
+        self.tint = tint
+        self.agent = agent
+        self.tasks = tasks
+        self.archivedAt = archivedAt
+    }
+}
+
 /// `bridge/attach` params (and `session/load`, which attaches from the start). With the app's `epoch` and `sinceSeq`
 /// the bridge sends only what came after, when it still has all of it.
 struct AttachParams: Codable, Hashable, Sendable {
@@ -853,6 +882,411 @@ struct BridgeHost: Codable, Hashable, Sendable {
     }
 }
 
+/// A conversation a task or a coordinator moved on from.
+struct ProjectPastSession: Codable, Hashable, Sendable {
+    let agent: String
+    let sessionId: String
+    let since: Double
+    let until: Double
+
+    init(agent: String, sessionId: String, since: Double, until: Double) {
+        self.agent = agent
+        self.sessionId = sessionId
+        self.since = since
+        self.until = until
+    }
+}
+
+/// The conversation the user talks to a project through.
+struct ProjectCoordinator: Codable, Hashable, Sendable {
+    /// Absent while it is being started, or when it could not be (`error`).
+    let sessionId: String?
+    /// When this conversation began.
+    let since: Double
+    let running: Bool
+    /// Requests in it that wait for the user.
+    let pending: Int
+    /// Its last answer's first line ("" before there is one).
+    let step: String
+    /// Tokens in its context and the most it takes, when its agent says.
+    let contextUsed: Int?
+    let contextSize: Int?
+    /// Its context is filling up: time for a fresh conversation (`projects/coordinatorReset`).
+    let crowded: Bool
+    /// The conversations it had before, oldest first.
+    let earlier: [ProjectPastSession]
+    let error: BoardProblem?
+
+    init(sessionId: String?, since: Double, running: Bool, pending: Int, step: String, contextUsed: Int?, contextSize: Int?, crowded: Bool, earlier: [ProjectPastSession], error: BoardProblem?) {
+        self.sessionId = sessionId
+        self.since = since
+        self.running = running
+        self.pending = pending
+        self.step = step
+        self.contextUsed = contextUsed
+        self.contextSize = contextSize
+        self.crowded = crowded
+        self.earlier = earlier
+        self.error = error
+    }
+}
+
+/// Where a task stands.
+enum ProjectTaskStatus: String, Codable, Hashable, Sendable {
+    /// Its agent is at it (or about to be).
+    case working
+    /// It cannot go on without the user: `wait` says why.
+    case waitingOnYou
+    /// Its agent is through; the user or the coordinator checks it.
+    case readyForReview
+    case done
+}
+
+/// Why a task waits on the user.
+enum ProjectWaitReason: String, Codable, Hashable, Sendable {
+    /// A tool needs the user's permission (`requestKey`: the request in `pending`).
+    case permission
+    /// The agent asked the user a question with a form (`requestKey`).
+    case question
+    /// A choice the user has to make (`detail`: what, in the coordinator's words).
+    case decision
+    /// Its turn failed (`detail`: the agent's words).
+    case failed
+    /// Its agent is not running.
+    case agentDown
+    /// Its turn was stopped before it was through (by the user, or by a restart).
+    case stopped
+}
+
+struct ProjectTaskWait: Codable, Hashable, Sendable {
+    let reason: ProjectWaitReason
+    let at: Double
+    let requestKey: String?
+    /// The agent's or the coordinator's own words, shown as they are.
+    let detail: String?
+
+    init(reason: ProjectWaitReason, at: Double, requestKey: String?, detail: String?) {
+        self.reason = reason
+        self.at = at
+        self.requestKey = requestKey
+        self.detail = detail
+    }
+}
+
+/// Where a task's agent works.
+enum ProjectIsolation: String, Codable, Hashable, Sendable {
+    /// In the project's folder, with everyone else.
+    case shared
+    /// In a git worktree of its own (`worktree`).
+    case worktree
+}
+
+enum ProjectWorktreeState: String, Codable, Hashable, Sendable {
+    /// It is there, with its branch.
+    case active
+    /// Its branch was merged into the project's folder and the worktree removed.
+    case merged
+    /// It was removed without a merge (the user said so).
+    case removed
+}
+
+/// A task's own git worktree.
+struct ProjectWorktree: Codable, Hashable, Sendable {
+    let path: String
+    let branch: String
+    /// The branch (or commit) of the project's folder it started from.
+    let base: String
+    let state: ProjectWorktreeState
+    /// Commits on its branch that the base does not have.
+    let ahead: Int
+    /// It has changes that are not committed.
+    let dirty: Bool
+
+    init(path: String, branch: String, base: String, state: ProjectWorktreeState, ahead: Int, dirty: Bool) {
+        self.path = path
+        self.branch = branch
+        self.base = base
+        self.state = state
+        self.ahead = ahead
+        self.dirty = dirty
+    }
+}
+
+/// A task on its way to another agent: the one that has it is writing its handoff note.
+struct ProjectHandoff: Codable, Hashable, Sendable {
+    let to: String
+    let at: Double
+
+    init(to: String, at: Double) {
+        self.to = to
+        self.at = at
+    }
+}
+
+enum ProjectOutputKind: String, Codable, Hashable, Sendable {
+    /// A file it made or changed (`target`: its path).
+    case file
+    /// A git commit (`target`: its hash).
+    case commit
+    /// A git branch (`target`: its name).
+    case branch
+    /// A plan, a study, a report in Markdown (`target`: its path).
+    case doc
+    /// A test, build or lint run (`target`: the command; `passed`).
+    case check
+    /// A web address (`target`).
+    case link
+}
+
+/// Something a task produced.
+struct ProjectOutput: Codable, Hashable, Sendable {
+    let id: String
+    let kind: ProjectOutputKind
+    let label: String
+    let target: String
+    let at: Double
+    /// file: lines added and removed so far.
+    let adds: Int?
+    let dels: Int?
+    /// check: how it went.
+    let passed: Bool?
+
+    init(id: String, kind: ProjectOutputKind, label: String, target: String, at: Double, adds: Int?, dels: Int?, passed: Bool?) {
+        self.id = id
+        self.kind = kind
+        self.label = label
+        self.target = target
+        self.at = at
+        self.adds = adds
+        self.dels = dels
+        self.passed = passed
+    }
+}
+
+/// One turn's stretch of time (`end` absent: it is still going).
+struct ProjectSpan: Codable, Hashable, Sendable {
+    let start: Double
+    let end: Double?
+
+    init(start: Double, end: Double?) {
+        self.start = start
+        self.end = end
+    }
+}
+
+/// What a task's turns came to, or a whole project's.
+struct ProjectStats: Codable, Hashable, Sendable {
+    let turns: Int
+    let tools: Int
+    /// Time its agents worked (parallel turns each count; a turn under way counts once it ends).
+    let activeMs: Double
+    /// Files changed, and the lines.
+    let files: Int
+    let adds: Int
+    let dels: Int
+    let commits: Int
+    let checksPassed: Int
+    let checksFailed: Int
+
+    init(turns: Int, tools: Int, activeMs: Double, files: Int, adds: Int, dels: Int, commits: Int, checksPassed: Int, checksFailed: Int) {
+        self.turns = turns
+        self.tools = tools
+        self.activeMs = activeMs
+        self.files = files
+        self.adds = adds
+        self.dels = dels
+        self.commits = commits
+        self.checksPassed = checksPassed
+        self.checksFailed = checksFailed
+    }
+}
+
+/// One piece of a project's work, in a conversation of its own.
+struct ProjectTask: Codable, Hashable, Sendable {
+    let id: String
+    let title: String
+    /// Who has it.
+    let agent: String
+    /// Its conversation (absent while it is being started).
+    let sessionId: String?
+    /// Conversations it had with other agents before, oldest first.
+    let earlier: [ProjectPastSession]
+    let status: ProjectTaskStatus
+    /// When it came to that status.
+    let statusAt: Double
+    /// waitingOnYou: why.
+    let wait: ProjectTaskWait?
+    /// Its conversation is in a turn.
+    let running: Bool
+    /// Its latest news in a line, in its agent's words ("" before there are any).
+    let step: String
+    /// What came of it, in a few lines (the coordinator's words, else the start of its agent's last answer).
+    let summary: String?
+    let isolation: ProjectIsolation
+    let worktree: ProjectWorktree?
+    let handoff: ProjectHandoff?
+    /// Newest first.
+    let outputs: [ProjectOutput]
+    /// Its turns, oldest first (the last 40).
+    let spans: [ProjectSpan]
+    let stats: ProjectStats
+    let createdAt: Double
+    let updatedAt: Double
+
+    init(id: String, title: String, agent: String, sessionId: String?, earlier: [ProjectPastSession], status: ProjectTaskStatus, statusAt: Double, wait: ProjectTaskWait?, running: Bool, step: String, summary: String?, isolation: ProjectIsolation, worktree: ProjectWorktree?, handoff: ProjectHandoff?, outputs: [ProjectOutput], spans: [ProjectSpan], stats: ProjectStats, createdAt: Double, updatedAt: Double) {
+        self.id = id
+        self.title = title
+        self.agent = agent
+        self.sessionId = sessionId
+        self.earlier = earlier
+        self.status = status
+        self.statusAt = statusAt
+        self.wait = wait
+        self.running = running
+        self.step = step
+        self.summary = summary
+        self.isolation = isolation
+        self.worktree = worktree
+        self.handoff = handoff
+        self.outputs = outputs
+        self.spans = spans
+        self.stats = stats
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+/// How many of a project's tasks stand where.
+struct ProjectCounts: Codable, Hashable, Sendable {
+    let working: Int
+    let waiting: Int
+    let review: Int
+    let done: Int
+
+    init(working: Int, waiting: Int, review: Int, done: Int) {
+        self.working = working
+        self.waiting = waiting
+        self.review = review
+        self.done = done
+    }
+}
+
+/// Who wrote something.
+enum ProjectAuthor: String, Codable, Hashable, Sendable {
+    case you
+    case coordinator
+}
+
+/// A project's shared notes without their text (`projects/context` has it).
+struct ProjectContextInfo: Codable, Hashable, Sendable {
+    /// Goes up with every change; `projects/contextSet` names the one it was edited from.
+    let revision: Int
+    let chars: Int
+    /// How they start.
+    let preview: String
+    let updatedAt: Double?
+    let by: ProjectAuthor?
+
+    init(revision: Int, chars: Int, preview: String, updatedAt: Double?, by: ProjectAuthor?) {
+        self.revision = revision
+        self.chars = chars
+        self.preview = preview
+        self.updatedAt = updatedAt
+        self.by = by
+    }
+}
+
+/// A report the coordinator wrote, without its body.
+struct ProjectReportHead: Codable, Hashable, Sendable {
+    let id: String
+    let at: Double
+    let title: String
+    /// What it comes to, in a sentence.
+    let headline: String
+
+    init(id: String, at: Double, title: String, headline: String) {
+        self.id = id
+        self.at = at
+        self.title = title
+        self.headline = headline
+    }
+}
+
+/// News of tasks that reaches the coordinator on its own, as a prompt from the bridge.
+struct ProjectWakes: Codable, Hashable, Sendable {
+    let enabled: Bool
+    /// Prompts of that kind in a row since the user last stepped in, and the most before they wait.
+    let used: Int
+    let limit: Int
+    /// There is news, but the limit is reached: `projects/resume` (or a message to the coordinator) lets it through.
+    let held: Bool
+
+    init(enabled: Bool, used: Int, limit: Int, held: Bool) {
+        self.enabled = enabled
+        self.used = used
+        self.limit = limit
+        self.held = held
+    }
+}
+
+/// A project: its coordinator, its tasks, its notes and its reports.
+struct Project: Codable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let tint: ProjectTint
+    /// The coordinator's agent, and its tasks' unless the user names another.
+    let agent: String
+    /// Its folder on that agent's computer.
+    let cwd: String
+    let coordinator: ProjectCoordinator
+    /// In the order they were started.
+    let tasks: [ProjectTask]
+    let counts: ProjectCounts
+    let stats: ProjectStats
+    let context: ProjectContextInfo
+    /// Newest first.
+    let reports: [ProjectReportHead]
+    let wakes: ProjectWakes
+    let createdAt: Double
+    /// The last change worth noticing (a task's status, a report, a message; not every step).
+    let updatedAt: Double
+
+    init(id: String, name: String, tint: ProjectTint, agent: String, cwd: String, coordinator: ProjectCoordinator, tasks: [ProjectTask], counts: ProjectCounts, stats: ProjectStats, context: ProjectContextInfo, reports: [ProjectReportHead], wakes: ProjectWakes, createdAt: Double, updatedAt: Double) {
+        self.id = id
+        self.name = name
+        self.tint = tint
+        self.agent = agent
+        self.cwd = cwd
+        self.coordinator = coordinator
+        self.tasks = tasks
+        self.counts = counts
+        self.stats = stats
+        self.context = context
+        self.reports = reports
+        self.wakes = wakes
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+/// Every project, for the apps to draw from.
+struct ProjectsBoard: Codable, Hashable, Sendable {
+    /// Those with something waiting on the user first, then by `updatedAt`, newest first.
+    let projects: [Project]
+    /// Newest first.
+    let archived: [ArchivedProject]
+    /// Tasks (and coordinators) waiting on the user, over all projects.
+    let waiting: Int
+    let updatedAt: Double
+
+    init(projects: [Project], archived: [ArchivedProject], waiting: Int, updatedAt: Double) {
+        self.projects = projects
+        self.archived = archived
+        self.waiting = waiting
+        self.updatedAt = updatedAt
+    }
+}
+
 /// The `ready` push (sent on connect, plus `pending`: the `request` pushes still waiting) and the `bridge/info` result.
 struct BridgeInfo: Codable, Hashable, Sendable {
     let bridge: BridgeHost
@@ -861,14 +1295,17 @@ struct BridgeInfo: Codable, Hashable, Sendable {
     let running: [String]
     /// The Team board; absent on a bridge without one.
     let team: BoardSnapshot?
+    /// The projects (`projects/*`); absent on a bridge without them.
+    let projects: ProjectsBoard?
     /// A Mac with someone at it is connected: it alerts, the phones hold back.
     let desk: Bool
 
-    init(bridge: BridgeHost, agents: [AgentSummary], running: [String], team: BoardSnapshot?, desk: Bool) {
+    init(bridge: BridgeHost, agents: [AgentSummary], running: [String], team: BoardSnapshot?, projects: ProjectsBoard?, desk: Bool) {
         self.bridge = bridge
         self.agents = agents
         self.running = running
         self.team = team
+        self.projects = projects
         self.desk = desk
     }
 }
@@ -1044,6 +1481,23 @@ enum CallFailure: String, Codable, Hashable, Sendable {
     case scheduleStarting
     /// Team: nothing in the thread waits for approval.
     case nothingToApprove
+    /// Projects: no such project.
+    case noProject
+    /// Projects: no such task in the project.
+    case noTask
+    /// Projects: no such report in the project.
+    case noReport
+    /// Projects: the project is archived; restore it first.
+    case projectArchived
+    /// Projects: the shared notes changed since the revision they were edited from.
+    case contextChanged
+    /// Projects: the task is being started or handed on; wait for that.
+    case taskBusy
+    /// Projects: the task's worktree has work that was not merged.
+    case worktreeUnmerged
+    /// Projects: the task's branch does not merge cleanly (or the project's folder has changes in the way); nothing was
+    /// changed.
+    case mergeConflict
 }
 
 /// Who holds a conversation (`lockedElsewhere`), as the agent's session lock says.
@@ -1338,6 +1792,50 @@ struct ToolNote: Codable, Hashable, Sendable {
     }
 }
 
+/// Who a prompt in a project's conversation came from, when it was not typed there by the user.
+enum ProjectNoteKind: String, Codable, Hashable, Sendable {
+    /// The bridge briefed the conversation (a coordinator's start, with the notes and the tasks so far).
+    case start
+    /// The coordinator gave the task out.
+    case brief
+    /// The coordinator said something to the task.
+    case message
+    /// The user said something to the task from the project (not in the conversation itself).
+    case reply
+    /// The bridge told the coordinator what became of tasks (`events`).
+    case events
+    /// Another agent handed the task on with a note.
+    case handoff
+}
+
+/// A task's news as the coordinator was told.
+struct ProjectEvent: Codable, Hashable, Sendable {
+    let taskId: String
+    let title: String
+    let status: ProjectTaskStatus
+    let reason: ProjectWaitReason?
+
+    init(taskId: String, title: String, status: ProjectTaskStatus, reason: ProjectWaitReason?) {
+        self.taskId = taskId
+        self.title = title
+        self.status = status
+        self.reason = reason
+    }
+}
+
+/// `_meta.leash.project` on the echo of such a prompt: its content is the words alone, without what the bridge put
+/// around them for the agent.
+struct ProjectNote: Codable, Hashable, Sendable {
+    let kind: ProjectNoteKind
+    /// events: which tasks (absent otherwise).
+    let events: [ProjectEvent]?
+
+    init(kind: ProjectNoteKind, events: [ProjectEvent]?) {
+        self.kind = kind
+        self.events = events
+    }
+}
+
 /// `_meta.leash` on an ACP update: what the bridge knows about it that the agent did not say. Every field is absent
 /// unless it applies (flags are never `false`).
 struct LeashMeta: Codable, Hashable, Sendable {
@@ -1353,14 +1851,17 @@ struct LeashMeta: Codable, Hashable, Sendable {
     let clientId: String?
     /// A tool event's notes, over everything the agent sent for that tool call.
     let tool: ToolNote?
+    /// A prompt in a project's conversation that the user did not type there.
+    let project: ProjectNote?
 
-    init(synthetic: Bool?, shell: Bool?, historyTruncated: Bool?, subagent: String?, clientId: String?, tool: ToolNote?) {
+    init(synthetic: Bool?, shell: Bool?, historyTruncated: Bool?, subagent: String?, clientId: String?, tool: ToolNote?, project: ProjectNote?) {
         self.synthetic = synthetic
         self.shell = shell
         self.historyTruncated = historyTruncated
         self.subagent = subagent
         self.clientId = clientId
         self.tool = tool
+        self.project = project
     }
 }
 
@@ -1510,6 +2011,352 @@ struct PresenceFrame: Codable, Hashable, Sendable {
         self.visible = visible
         self.desk = desk
         self.why = why
+    }
+}
+
+/// The `projects/context` and `projects/contextSet` result: the shared notes.
+struct ProjectContextResult: Codable, Hashable, Sendable {
+    let markdown: String
+    let info: ProjectContextInfo
+
+    init(markdown: String, info: ProjectContextInfo) {
+        self.markdown = markdown
+        self.info = info
+    }
+}
+
+/// `projects/contextSet`: the notes as the user edited them from `revision`; it fails with `contextChanged` when they
+/// have changed since.
+struct ProjectContextSetParams: Codable, Hashable, Sendable {
+    let projectId: String
+    let markdown: String
+    let revision: Int
+
+    init(projectId: String, markdown: String, revision: Int) {
+        self.projectId = projectId
+        self.markdown = markdown
+        self.revision = revision
+    }
+}
+
+/// `projects/create`: a project and its coordinator's conversation. `goal`: the user's first message to it.
+struct ProjectCreateParams: Codable, Hashable, Sendable {
+    let name: String
+    let agent: String
+    /// The agent's home when absent.
+    let cwd: String?
+    let tint: ProjectTint?
+    /// The shared notes to start with (Markdown).
+    let context: String?
+    let goal: String?
+
+    init(name: String, agent: String, cwd: String?, tint: ProjectTint?, context: String?, goal: String?) {
+        self.name = name
+        self.agent = agent
+        self.cwd = cwd
+        self.tint = tint
+        self.context = context
+        self.goal = goal
+    }
+}
+
+enum ProjectEntryKind: String, Codable, Hashable, Sendable {
+    /// What the coordinator asked for when it gave the task out.
+    case brief
+    /// The coordinator said something to it.
+    case coordinator
+    /// The user said something to it.
+    case you
+    /// Its agent's answer at the end of a turn (`work`).
+    case agent
+    /// It came to `status` (`reason`; `text`: a word on it, if any).
+    case status
+    /// It went from `agent` to `to` (`text`: the note).
+    case handoff
+}
+
+/// A line of a task's record: `kind` says which of the optional fields it has.
+struct ProjectEntry: Codable, Hashable, Sendable {
+    let id: String
+    let at: Double
+    let kind: ProjectEntryKind
+    let agent: String?
+    let text: String?
+    let work: BoardWork?
+    let status: ProjectTaskStatus?
+    let reason: ProjectWaitReason?
+    let to: String?
+
+    init(id: String, at: Double, kind: ProjectEntryKind, agent: String?, text: String?, work: BoardWork?, status: ProjectTaskStatus?, reason: ProjectWaitReason?, to: String?) {
+        self.id = id
+        self.at = at
+        self.kind = kind
+        self.agent = agent
+        self.text = text
+        self.work = work
+        self.status = status
+        self.reason = reason
+        self.to = to
+    }
+}
+
+/// `projects/archive` (its running turns are stopped, nothing is deleted), `projects/restore`, `projects/resume`,
+/// `projects/coordinatorReset` (a new conversation of the same agent's, briefed by the bridge) and `projects/context`.
+struct ProjectIdParams: Codable, Hashable, Sendable {
+    let projectId: String
+
+    init(projectId: String) {
+        self.projectId = projectId
+    }
+}
+
+/// A task's row in a report's timeline, as it was when the report was written.
+struct ProjectLane: Codable, Hashable, Sendable {
+    let taskId: String
+    let title: String
+    let agent: String
+    let status: ProjectTaskStatus
+    let spans: [ProjectSpan]
+
+    init(taskId: String, title: String, agent: String, status: ProjectTaskStatus, spans: [ProjectSpan]) {
+        self.taskId = taskId
+        self.title = title
+        self.agent = agent
+        self.status = status
+        self.spans = spans
+    }
+}
+
+/// How a number in a report looks.
+enum ProjectTone: String, Codable, Hashable, Sendable {
+    case neutral
+    case good
+    case attention
+    case bad
+}
+
+/// A number the coordinator put at the top of a report, in its own words.
+struct ProjectMetric: Codable, Hashable, Sendable {
+    let label: String
+    let value: String
+    let tone: ProjectTone
+
+    init(label: String, value: String, tone: ProjectTone) {
+        self.label = label
+        self.value = value
+        self.tone = tone
+    }
+}
+
+/// The `projects/report` result: the coordinator's words, and what the bridge counted when it wrote them.
+struct ProjectReport: Codable, Hashable, Sendable {
+    let head: ProjectReportHead
+    /// Markdown.
+    let body: String
+    /// At most six.
+    let metrics: [ProjectMetric]
+    let counts: ProjectCounts
+    let stats: ProjectStats
+    let lanes: [ProjectLane]
+    /// The tasks' outputs worth showing, newest first (at most 40).
+    let outputs: [ProjectOutput]
+
+    init(head: ProjectReportHead, body: String, metrics: [ProjectMetric], counts: ProjectCounts, stats: ProjectStats, lanes: [ProjectLane], outputs: [ProjectOutput]) {
+        self.head = head
+        self.body = body
+        self.metrics = metrics
+        self.counts = counts
+        self.stats = stats
+        self.lanes = lanes
+        self.outputs = outputs
+    }
+}
+
+/// `projects/report`
+struct ProjectReportParams: Codable, Hashable, Sendable {
+    let projectId: String
+    let reportId: String
+
+    init(projectId: String, reportId: String) {
+        self.projectId = projectId
+        self.reportId = reportId
+    }
+}
+
+/// The result of the calls that change a project (create, update, restore, resume, coordinatorReset). The board follows
+/// as a `projects` push.
+struct ProjectResult: Codable, Hashable, Sendable {
+    let project: Project
+
+    init(project: Project) {
+        self.project = project
+    }
+}
+
+/// The `projects/task` result: a task with its record.
+struct ProjectTaskDetail: Codable, Hashable, Sendable {
+    let task: ProjectTask
+    /// Oldest first (the last 100).
+    let entries: [ProjectEntry]
+
+    init(task: ProjectTask, entries: [ProjectEntry]) {
+        self.task = task
+        self.entries = entries
+    }
+}
+
+/// `projects/taskHandoff`: gives a task to another agent, with a note from the one that has it. `cwd`: the folder on
+/// its computer when that is another one and the bridge does not know it (the call fails with `needsFolder`).
+struct ProjectTaskHandoffParams: Codable, Hashable, Sendable {
+    let projectId: String
+    let taskId: String
+    let to: String
+    /// What the user wants from it.
+    let question: String?
+    let cwd: String?
+
+    init(projectId: String, taskId: String, to: String, question: String?, cwd: String?) {
+        self.projectId = projectId
+        self.taskId = taskId
+        self.to = to
+        self.question = question
+        self.cwd = cwd
+    }
+}
+
+/// `projects/task` and `projects/taskStop` (stops its turn).
+struct ProjectTaskParams: Codable, Hashable, Sendable {
+    let projectId: String
+    let taskId: String
+
+    init(projectId: String, taskId: String) {
+        self.projectId = projectId
+        self.taskId = taskId
+    }
+}
+
+/// A picture that goes with something the user says in a thread or a hand-over.
+struct TeamImage: Codable, Hashable, Sendable {
+    /// image/jpeg when absent.
+    let mimeType: String?
+    /// base64
+    let data: String
+
+    init(mimeType: String?, data: String) {
+        self.mimeType = mimeType
+        self.data = data
+    }
+}
+
+/// A file already uploaded to the holder's computer (the resource link `bridge/upload` gave back).
+struct TeamAttachment: Codable, Hashable, Sendable {
+    let uri: String
+    let name: String?
+    let mimeType: String?
+    let size: Int?
+
+    init(uri: String, name: String?, mimeType: String?, size: Int?) {
+        self.uri = uri
+        self.name = name
+        self.mimeType = mimeType
+        self.size = size
+    }
+}
+
+/// `projects/taskReply`: the user to a task (text, pictures, files: at least one). A busy one gets it when it can.
+struct ProjectTaskReplyParams: Codable, Hashable, Sendable {
+    let projectId: String
+    let taskId: String
+    let text: String?
+    let images: [TeamImage]?
+    let attachments: [TeamAttachment]?
+
+    init(projectId: String, taskId: String, text: String?, images: [TeamImage]?, attachments: [TeamAttachment]?) {
+        self.projectId = projectId
+        self.taskId = taskId
+        self.text = text
+        self.images = images
+        self.attachments = attachments
+    }
+}
+
+/// The result of the calls that change a task (taskReply, taskStop, taskStatus, taskHandoff, taskWorktree).
+struct ProjectTaskResult: Codable, Hashable, Sendable {
+    let task: ProjectTask
+
+    init(task: ProjectTask) {
+        self.task = task
+    }
+}
+
+/// `projects/taskStatus`: the user marks a task done (`done`) or takes that back (`readyForReview`).
+struct ProjectTaskStatusParams: Codable, Hashable, Sendable {
+    let projectId: String
+    let taskId: String
+    let status: ProjectTaskStatus
+
+    init(projectId: String, taskId: String, status: ProjectTaskStatus) {
+        self.projectId = projectId
+        self.taskId = taskId
+        self.status = status
+    }
+}
+
+enum ProjectWorktreeAction: String, Codable, Hashable, Sendable {
+    /// Merges its branch into the project's folder, then removes the worktree (`mergeConflict`: nothing was changed).
+    case merge
+    /// Removes the worktree. Without `force` it fails with `worktreeUnmerged` when work would be lost.
+    case remove
+}
+
+/// `projects/taskWorktree`
+struct ProjectTaskWorktreeParams: Codable, Hashable, Sendable {
+    let projectId: String
+    let taskId: String
+    let action: ProjectWorktreeAction
+    let force: Bool?
+
+    init(projectId: String, taskId: String, action: ProjectWorktreeAction, force: Bool?) {
+        self.projectId = projectId
+        self.taskId = taskId
+        self.action = action
+        self.force = force
+    }
+}
+
+/// `projects/update`: what is present changes. `cwd` holds for tasks started from then on.
+struct ProjectUpdateParams: Codable, Hashable, Sendable {
+    let projectId: String
+    let name: String?
+    let tint: ProjectTint?
+    let cwd: String?
+    /// Task news reaches the coordinator on its own.
+    let wakes: Bool?
+
+    init(projectId: String, name: String?, tint: ProjectTint?, cwd: String?, wakes: Bool?) {
+        self.projectId = projectId
+        self.name = name
+        self.tint = tint
+        self.cwd = cwd
+        self.wakes = wakes
+    }
+}
+
+/// The `projects` push: something in them changed.
+struct ProjectsPush: Codable, Hashable, Sendable {
+    let board: ProjectsBoard
+
+    init(board: ProjectsBoard) {
+        self.board = board
+    }
+}
+
+/// The `projects/list` result.
+struct ProjectsResult: Codable, Hashable, Sendable {
+    let board: ProjectsBoard
+
+    init(board: ProjectsBoard) {
+        self.board = board
     }
 }
 
@@ -1802,6 +2649,25 @@ struct SessionThreadRef: Codable, Hashable, Sendable {
     }
 }
 
+/// The project a conversation belongs to (`SessionEntry.project`).
+struct SessionProjectRef: Codable, Hashable, Sendable {
+    let id: String
+    let name: String
+    /// The task it is the conversation of (absent: it is the coordinator's).
+    let taskId: String?
+    /// An earlier conversation of the coordinator's or the task's.
+    let earlier: Bool
+    let archived: Bool
+
+    init(id: String, name: String, taskId: String?, earlier: Bool, archived: Bool) {
+        self.id = id
+        self.name = name
+        self.taskId = taskId
+        self.earlier = earlier
+        self.archived = archived
+    }
+}
+
 /// One conversation in the list.
 struct SessionEntry: Codable, Hashable, Sendable {
     let sessionId: String
@@ -1829,8 +2695,10 @@ struct SessionEntry: Codable, Hashable, Sendable {
     let seenAt: Double?
     let markedUnread: Bool
     let thread: SessionThreadRef?
+    /// The project whose coordinator or task it is.
+    let project: SessionProjectRef?
 
-    init(sessionId: String, agent: String, cwd: String?, title: String?, updatedAt: String?, running: Bool, subagents: Int, loaded: Bool, pending: Int, lockedBy: String?, stopReason: String?, turnEndedAt: Double?, seenAt: Double?, markedUnread: Bool, thread: SessionThreadRef?) {
+    init(sessionId: String, agent: String, cwd: String?, title: String?, updatedAt: String?, running: Bool, subagents: Int, loaded: Bool, pending: Int, lockedBy: String?, stopReason: String?, turnEndedAt: Double?, seenAt: Double?, markedUnread: Bool, thread: SessionThreadRef?, project: SessionProjectRef?) {
         self.sessionId = sessionId
         self.agent = agent
         self.cwd = cwd
@@ -1846,6 +2714,7 @@ struct SessionEntry: Codable, Hashable, Sendable {
         self.seenAt = seenAt
         self.markedUnread = markedUnread
         self.thread = thread
+        self.project = project
     }
 }
 
@@ -1999,34 +2868,6 @@ struct TeamApproveParams: Codable, Hashable, Sendable {
         self.threadId = threadId
         self.to = to
         self.cwd = cwd
-    }
-}
-
-/// A file already uploaded to the holder's computer (the resource link `bridge/upload` gave back).
-struct TeamAttachment: Codable, Hashable, Sendable {
-    let uri: String
-    let name: String?
-    let mimeType: String?
-    let size: Int?
-
-    init(uri: String, name: String?, mimeType: String?, size: Int?) {
-        self.uri = uri
-        self.name = name
-        self.mimeType = mimeType
-        self.size = size
-    }
-}
-
-/// A picture that goes with something the user says in a thread or a hand-over.
-struct TeamImage: Codable, Hashable, Sendable {
-    /// image/jpeg when absent.
-    let mimeType: String?
-    /// base64
-    let data: String
-
-    init(mimeType: String?, data: String) {
-        self.mimeType = mimeType
-        self.data = data
     }
 }
 

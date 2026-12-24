@@ -60,6 +60,7 @@ import dev.leash.personal.ui.res.call_nobody_holds
 import dev.leash.personal.ui.res.call_not_a_file
 import dev.leash.personal.ui.res.call_not_attached
 import dev.leash.personal.ui.res.call_nothing_to_approve
+import dev.leash.personal.ui.res.call_projects_elsewhere
 import dev.leash.personal.ui.res.call_outside_home
 import dev.leash.personal.ui.res.call_reattach
 import dev.leash.personal.ui.res.call_requests_pending
@@ -256,6 +257,9 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
             CallFailure.NoSchedule -> s(Res.string.call_no_schedule)
             CallFailure.ScheduleStarting -> s(Res.string.call_schedule_starting)
             CallFailure.NothingToApprove -> s(Res.string.call_nothing_to_approve)
+            // Projects are on the Apple apps only so far
+            CallFailure.NoProject, CallFailure.NoTask, CallFailure.NoReport, CallFailure.ProjectArchived, CallFailure.ContextChanged,
+            CallFailure.TaskBusy, CallFailure.WorktreeUnmerged, CallFailure.MergeConflict -> s(Res.string.call_projects_elsewhere)
         }
     }
 
@@ -365,6 +369,7 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
             Res.string.call_no_schedule,
             Res.string.call_schedule_starting,
             Res.string.call_nothing_to_approve,
+            Res.string.call_projects_elsewhere,
         )
     }
 }

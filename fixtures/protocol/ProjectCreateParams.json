@@ -1,0 +1,8 @@
+{
+  "name": "Shop and UI",
+  "agent": "claude",
+  "cwd": "/Users/me/game",
+  "tint": "magenta",
+  "context": "Godot 4, C#.",
+  "goal": "Make the shop shine"
+}

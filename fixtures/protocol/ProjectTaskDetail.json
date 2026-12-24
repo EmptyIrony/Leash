@@ -1,0 +1,75 @@
+{
+  "task": {
+    "id": "p9q4",
+    "title": "Balance the first boss",
+    "agent": "claude",
+    "earlier": [],
+    "status": "working",
+    "statusAt": 1797299300000,
+    "running": false,
+    "step": "",
+    "isolation": "shared",
+    "outputs": [],
+    "spans": [],
+    "stats": {
+      "turns": 0,
+      "tools": 0,
+      "activeMs": 0,
+      "files": 0,
+      "adds": 0,
+      "dels": 0,
+      "commits": 0,
+      "checksPassed": 0,
+      "checksFailed": 0
+    },
+    "createdAt": 1797299300000,
+    "updatedAt": 1797299300000
+  },
+  "entries": [
+    {
+      "id": "n1",
+      "at": 1797290000000,
+      "kind": "brief",
+      "text": "Find out why the shop dialog freezes."
+    },
+    {
+      "id": "n2",
+      "at": 1797291200000,
+      "kind": "agent",
+      "agent": "codex",
+      "text": "The tween never ends.",
+      "work": {
+        "ms": 1200000,
+        "tools": 18
+      }
+    },
+    {
+      "id": "n3",
+      "at": 1797293000000,
+      "kind": "handoff",
+      "agent": "codex",
+      "text": "Reproduced; the fix is in shop_dialog.gd.",
+      "to": "claude"
+    },
+    {
+      "id": "n4",
+      "at": 1797294000000,
+      "kind": "coordinator",
+      "text": "Keep the easing."
+    },
+    {
+      "id": "n5",
+      "at": 1797295000000,
+      "kind": "you",
+      "text": "And add a test."
+    },
+    {
+      "id": "n6",
+      "at": 1797296000000,
+      "kind": "status",
+      "text": "Keep the old layout?",
+      "status": "waitingOnYou",
+      "reason": "decision"
+    }
+  ]
+}

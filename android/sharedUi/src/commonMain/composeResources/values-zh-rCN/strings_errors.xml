@@ -93,4 +93,5 @@
     <string name="call_no_schedule">这个定时任务已经不存在了。</string>
     <string name="call_schedule_starting">它已经在启动了。</string>
     <string name="call_nothing_to_approve">这个 thread 里没有等待批准的内容。</string>
+    <string name="call_projects_elsewhere">请在 iPhone 或 Mac 的“项目”里操作。</string>
 </resources>

@@ -19,6 +19,13 @@
         "title": "Fix the save migration",
         "done": false,
         "earlier": false
+      },
+      "project": {
+        "id": "p1a2b3",
+        "name": "Shop and UI",
+        "taskId": "k7m2",
+        "earlier": false,
+        "archived": false
       }
     },
     {

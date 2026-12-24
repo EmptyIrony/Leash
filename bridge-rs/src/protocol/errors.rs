@@ -90,6 +90,23 @@ pub enum CallFailure {
     ScheduleStarting,
     /// Team: nothing in the thread waits for approval.
     NothingToApprove,
+    /// Projects: no such project.
+    NoProject,
+    /// Projects: no such task in the project.
+    NoTask,
+    /// Projects: no such report in the project.
+    NoReport,
+    /// Projects: the project is archived; restore it first.
+    ProjectArchived,
+    /// Projects: the shared notes changed since the revision they were edited from.
+    ContextChanged,
+    /// Projects: the task is being started or handed on; wait for that.
+    TaskBusy,
+    /// Projects: the task's worktree has work that was not merged.
+    WorktreeUnmerged,
+    /// Projects: the task's branch does not merge cleanly (or the project's folder has changes in the way); nothing was
+    /// changed.
+    MergeConflict,
 }
 
 /// What an agent cannot do (`unsupported`).
