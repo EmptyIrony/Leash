@@ -262,8 +262,11 @@ final class ProtocolFixturesTests: XCTestCase {
         XCTAssertThrowsError(try FileChunk(result: chunk.with("eof", 1)), "a bool")
         XCTAssertThrowsError(try FileChunk(result: chunk.with("offset", 0.5)), "a whole offset")
 
+        XCTAssertEqual(try decodeBase64("", what: "file"), Data())
+        XCTAssertEqual(try decodeBase64("aA==", what: "file"), Data("h".utf8))
         XCTAssertEqual(try decodeBase64("aGk=", what: "file"), Data("hi".utf8))
-        for bad in ["aGk", "aG=k", "aGk=\n", "aGk-", "YWJjZGVm\n\n\n\n"] {
+        XCTAssertEqual(try decodeBase64("aGlp", what: "file"), Data("hii".utf8))
+        for bad in ["aGk", "aG=k", "aGk=\n", "aGk-", "YWJjZGVm\n\n\n\n", "====", "a===", "aG==aG==", "aGl=", "AB==", "aé=="] {
             XCTAssertThrowsError(try decodeBase64(bad, what: "file"), bad) { XCTAssertTrue($0 is ProtocolError) }
         }
     }
