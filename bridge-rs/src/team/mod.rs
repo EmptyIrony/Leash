@@ -15,7 +15,9 @@
 //! - schedules.rs: schedules and their runs
 //! - handover.rs: hand-overs the user asks for, giving a thread to an agent, failures, folders
 //! - auto.rs: the team tools, and hand-overs the agents ask for
-//! - ask.rs: prompts into a thread's conversations, the handoff-note question, a turn's end
+//! - ask.rs: prompts into a thread's conversations, a turn's end
+//!
+//! What hand-overs share with the projects' tasks (the handoff-note question, folders on other computers) is in handoff/.
 //!
 //! Threads and schedules are kept as JSON objects, as team.json has them. The state sits behind one mutex that is never
 //! held across a call into a hub that can block or end a turn (those run on threads of their own).
@@ -32,6 +34,7 @@ mod tests;
 
 use crate::acp::{RpcError, RpcResult};
 use crate::client::{Client, ClientRef};
+use crate::handoff::{Asker, Places};
 use crate::hub::state::OMap;
 use crate::hub::{Hub, HubEvent, LogFn};
 use crate::json::{self, Value};
@@ -40,11 +43,10 @@ use crate::rt::{self, TimerId};
 use crate::text::js_trim;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
+pub use crate::handoff::NOTE_TIMEOUT_MS;
 pub use util::{team_hint_bare, TEAM_CLIENT, TEAM_SERVER, TEAM_HINT};
 use util::*;
 
-/// How long an agent may take over its handoff note before the hand-over fails (it stays with that agent).
-pub const NOTE_TIMEOUT_MS: u64 = 20 * 60 * 1000;
 const MAX_ENTRIES: usize = 200;
 /// how long a turn change waits before the board goes out (a turn handing straight to a queued one is one change)
 const BUSY_PUSH_MS: u64 = 300;
@@ -69,11 +71,13 @@ pub struct TeamOptions {
     /// the clock schedules go by (tests set their own)
     pub now: NowFn,
     pub schedule_tick_ms: u64,
+    /// folders that are the same project on different agents' computers (kept in this file)
+    pub places: Places,
 }
 
 impl TeamOptions {
     pub fn new(hubs: Vec<Hub>) -> Self {
-        TeamOptions { hubs, file: None, log: Arc::new(|_| {}), broadcast: Arc::new(|_| {}), note_timeout_ms: NOTE_TIMEOUT_MS, now: Arc::new(rt::now_ms), schedule_tick_ms: SCHEDULE_TICK_MS }
+        TeamOptions { hubs, file: None, log: Arc::new(|_| {}), broadcast: Arc::new(|_| {}), note_timeout_ms: NOTE_TIMEOUT_MS, now: Arc::new(rt::now_ms), schedule_tick_ms: SCHEDULE_TICK_MS, places: Places::default() }
     }
 }
 
@@ -85,8 +89,6 @@ pub struct TeamState {
     pub schedules: OMap<Value>,
     /// schedules whose run is starting right now
     pub firing: HashSet<String>,
-    /// folders that are the same project on different agents' computers: [{agentId: dir}]
-    pub places: Vec<Value>,
     /// "agentId sessionId" -> threadId
     pub by_session: HashMap<String, String>,
     /// threadId -> pictures and files that go with your hand-over, given after the note
@@ -107,8 +109,9 @@ pub struct TeamCore {
     /// the stand-in client the bridge's own prompts go out as
     pub client: ClientRef,
     st: Mutex<TeamState>,
-    /// conversations the bridge is asking for a handoff note (sessionId -> the question)
-    asking: Mutex<HashMap<String, Arc<ask::Asked>>>,
+    /// conversations the bridge is asking for a handoff note
+    asker: Asker,
+    places: Places,
     timers: Mutex<Vec<TimerId>>,
 }
 
@@ -136,17 +139,19 @@ impl Team {
     pub fn new(o: TeamOptions) -> Team {
         let order: Vec<String> = o.hubs.iter().map(|h| h.id.clone()).collect();
         let hubs: HashMap<String, Hub> = o.hubs.iter().map(|h| (h.id.clone(), h.clone())).collect();
+        let client = Client::internal(TEAM_CLIENT);
         let team = Team(Arc::new(TeamCore {
             hubs, order, file: o.file, log_fn: o.log, broadcast: o.broadcast, note_timeout_ms: o.note_timeout_ms, now: o.now,
-            client: Client::internal(TEAM_CLIENT),
+            asker: Asker::new(client.clone()), client, places: o.places,
             st: Mutex::new(TeamState {
-                auto_limit: AUTO_LIMIT, standing: Value::object(), threads: OMap::default(), schedules: OMap::default(), firing: HashSet::new(), places: Vec::new(),
+                auto_limit: AUTO_LIMIT, standing: Value::object(), threads: OMap::default(), schedules: OMap::default(), firing: HashSet::new(),
                 by_session: HashMap::new(), carry: HashMap::new(), last_busy: String::new(), busy_timer: None, save_timer: None,
             }),
-            asking: Mutex::new(HashMap::new()),
             timers: Mutex::new(Vec::new()),
         }));
         team.load();
+        let w = team.weak();
+        team.places.kept_by(move || if let Some(t) = Team::upgrade(&w) { let mut st = t.lock(); t.save(&mut st); });
         // conversations of threads from before the team tools: they get them the next time they load
         let grants: Vec<(String, String)> = {
             let st = team.lock();
@@ -195,7 +200,7 @@ impl Team {
         let Ok(text) = std::fs::read_to_string(file) else { return };
         let Ok(data) = json::parse(&text) else { return };
         let mut st = self.lock();
-        st.places = data.get("places").items().to_vec();
+        self.places.set(data.get("places").items().to_vec());
         if let Some(l) = data.at(&["settings", "autoLimit"]).as_f64() { if l >= 0.0 && l.fract() == 0.0 { st.auto_limit = l as i64; } }
         if let Some(m) = data.at(&["settings", "standing"]).as_object() {
             for (id, text) in m.iter() { if let Some(text) = text.as_str().filter(|t| !js_trim(t).is_empty()) { st.standing.set(id.clone(), clip_str(text, MAX_STANDING)); } }
@@ -235,7 +240,7 @@ impl Team {
             for k in Self::keys_of(&t) { st.by_session.remove(&k); }
         }
         let data = obj! {
-            "version" => 1, "settings" => obj! { "autoLimit" => st.auto_limit, "standing" => st.standing.clone() }, "places" => st.places.clone(),
+            "version" => 1, "settings" => obj! { "autoLimit" => st.auto_limit, "standing" => st.standing.clone() }, "places" => self.places.all(),
             "schedules" => st.schedules.values().cloned().collect::<Vec<_>>(), "threads" => st.threads.values().cloned().collect::<Vec<_>>(),
         };
         drop(st);

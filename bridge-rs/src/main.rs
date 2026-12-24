@@ -12,6 +12,7 @@ pub mod ws;
 pub mod server;
 pub mod config;
 pub mod localtime;
+pub mod handoff;
 pub mod team;
 pub mod router;
 pub mod net;
