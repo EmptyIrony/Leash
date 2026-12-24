@@ -76,7 +76,7 @@ struct MacSidebarView: View {
 
         all.reserveCapacity(model.sessions.count)
         for s in model.sessions {
-            if hiddenThreadSids.contains(s.id) && s.id != sel && s.pendingCount == 0 { continue }
+            if hiddenThreadSids.contains(s.id) || (s.livesInProject && !searching && !showThreadSessions), s.id != sel, s.pendingCount == 0 { continue }
             if let fId, s.agent != fId { continue }
             if !q.isEmpty,
                !s.displayTitle.localizedCaseInsensitiveContains(q),

@@ -139,6 +139,14 @@ extension CallProblem {
         case .noSchedule: return String(localized: "This schedule no longer exists.")
         case .scheduleStarting: return String(localized: "It is starting already.")
         case .nothingToApprove: return String(localized: "Nothing in this thread waits for approval.")
+        case .noProject: return String(localized: "This project no longer exists.")
+        case .noTask: return String(localized: "This task no longer exists.")
+        case .noReport: return String(localized: "This report no longer exists.")
+        case .projectArchived: return String(localized: "This project is archived. Restore it first.")
+        case .contextChanged: return String(localized: "The notes changed while you were editing them.")
+        case .taskBusy: return String(localized: "The task is starting or changing hands. Try again in a moment.")
+        case .worktreeUnmerged: return String(localized: "The worktree has work that is not merged yet.")
+        case .mergeConflict: return String(localized: "The branch does not merge cleanly. Nothing was changed.")
         }
     }
 }
@@ -194,6 +202,8 @@ struct SessionSummary: Identifiable, Hashable {
     /// The Team thread it belongs to (its id and title), when it is one agent's conversation in a thread.
     var threadId: String? = nil
     var thread: String? = nil
+    /// The project whose coordinator or task it is.
+    var project: SessionProjectRef? = nil
 
     var displayTitle: String {
         if let t = title, !t.isEmpty { return t }
@@ -214,7 +224,7 @@ extension SessionSummary {
                   updatedAt: e.updatedAt.flatMap { Self.iso.date(from: $0) ?? Self.isoNoFrac.date(from: $0) },
                   running: e.running || e.subagents > 0, pendingCount: e.pending, lockedBy: e.lockedBy, lastStopReason: e.stopReason,
                   turnEndedAt: Self.date(e.turnEndedAt), seenAt: Self.date(e.seenAt), markedUnread: e.markedUnread,
-                  threadId: e.thread?.id, thread: e.thread?.title)
+                  threadId: e.thread?.id, thread: e.thread?.title, project: e.project)
     }
 }
 
@@ -255,4 +265,7 @@ struct OpenRequest: Equatable {
     let sessionId: String
     /// a Team thread to show instead (Mac: a Team notification's click, leash://thread)
     var threadId: String? = nil
+    /// a project, and a task in it, to show instead (a Projects notification, leash://project)
+    var projectId: String? = nil
+    var taskId: String? = nil
 }

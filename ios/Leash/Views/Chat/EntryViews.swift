@@ -169,7 +169,7 @@ struct UserBubble: View {
 
     /// Something to draw: tag-only messages (a slash-command caveat, …) render nothing.
     static func hasContent(_ m: MessageItem) -> Bool {
-        if !m.images.isEmpty || !m.files.isEmpty { return true }
+        if !m.images.isEmpty || !m.files.isEmpty || m.project != nil { return true }
         // Fast path for normal user prompts (zero regex work on long messages during send/scroll)
         if !m.text.contains("<") && !m.text.contains("](file://") {
             return m.text.contains { !$0.isWhitespace && !$0.isNewline }

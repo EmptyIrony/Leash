@@ -52,6 +52,9 @@ final class AppModel {
     var teamBoard: BoardSnapshot?
     /// Why the last board could not be read (a bridge and app that do not match).
     var teamBoardError: String?
+    /// Every project as the bridge last sent them ({op: "projects"}); nil on a bridge without them. ProjectsModel draws it.
+    var projectsBoard: ProjectsBoard?
+    var projectsBoardError: String?
     var quotas: [String: QuotaInfo] = [:]
     var quotaErrors: [String: String] = [:]
     var usageSupported = false

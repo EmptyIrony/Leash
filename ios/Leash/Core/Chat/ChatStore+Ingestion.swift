@@ -302,6 +302,7 @@ extension ChatStore {
             let shell = leash?.shell == true
             if !shell { resetTurnPlans() }
             appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, seq: seq, synthetic: synthetic, echo: !shell, live: live)
+            if let note = leash?.project, case .message(let sent)? = entries.last, sent.role == .user { sent.project = note }
             return false
         case "agent_message_chunk":
             if live { recordLiveChunk(u["content"]) }

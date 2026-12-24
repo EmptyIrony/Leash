@@ -30,9 +30,12 @@ extension AppModel {
             usageSupported = info.bridge.usage
             teamBoardError = nil
             if info.team != teamBoard { withAnimation(Motion.layout) { teamBoard = info.team } }
+            projectsBoardError = nil
+            if info.projects != projectsBoard { withAnimation(Motion.layout) { projectsBoard = info.projects } }
             deskAttended = info.desk
             // after deskAttended: whether this device alerts depends on it
             TeamAlerts.shared.update()
+            ProjectAlerts.shared.update()
             #if os(iOS)
             announcePhoneUse()
             #else
@@ -144,6 +147,12 @@ extension AppModel {
             TeamAlerts.shared.update()
             // a conversation joined or left a thread: the list marks it
             if AppModel.threadSessions(teamBoard) != before { Task { await refreshSessions() } }
+        case "projects":
+            let before = AppModel.projectSessions(projectsBoard)
+            applyProjectsBoard(m["board"])
+            ProjectAlerts.shared.update()
+            // a conversation joined a project (or its task moved on to another one): the list marks it
+            if AppModel.projectSessions(projectsBoard) != before { Task { await refreshSessions() } }
         case "queue":
             guard let push = decodeOrReport(m, as: QueuePush.self, what: "queue push") else { return }
             if let s = stores[push.sessionId] { s.queued = push.items.map { QueuedMessage($0) } }

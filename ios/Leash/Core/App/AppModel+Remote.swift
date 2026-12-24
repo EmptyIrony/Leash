@@ -19,7 +19,8 @@ extension AppModel {
     // MARK: links
 
     /// leash://pair?… pairs; leash://session?id=…&agent=… opens that conversation; leash://thread?id=… opens that
-    /// Team thread (a Team notification); leash://open just opens the app.
+    /// Team thread (a Team notification); leash://project?id=…&task=… opens that project (and task); leash://open just
+    /// opens the app.
     func open(_ url: URL) {
         guard url.scheme == "leash" else { return }
         switch url.host {
@@ -34,6 +35,11 @@ extension AppModel {
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             guard let id = items.first(where: { $0.name == "id" })?.value, !id.isEmpty else { return }
             openRequest = OpenRequest(sessionId: "", threadId: id)
+        case "project":
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            guard let id = items.first(where: { $0.name == "id" })?.value, !id.isEmpty else { return }
+            let task = items.first(where: { $0.name == "task" })?.value ?? ""
+            openRequest = OpenRequest(sessionId: "", projectId: id, taskId: task.isEmpty ? nil : task)
         case "open":
             break
         default:
@@ -213,6 +219,8 @@ extension AppModel {
 
     /// A turn ended while Leash runs off screen: say so ourselves and tell the bridge, so Bark doesn't too.
     func turnEndedOffScreen(_ sid: String, agent: String?, stopReason: String?, began: Date?) {
+        // a project's tasks end turns all day: ProjectAlerts says what matters
+        guard !ProjectAlerts.shared.coversTurnEnd(of: sid) else { return }
         let agent = agent ?? existingStore(sid)?.agent ?? sessions.first(where: { $0.id == sid })?.agent ?? "agy"
         guard alertsHere, notifier.turnEnded(sessionId: sid, agent: agent, label: agentLabel(agent), conversation: conversationTitle(sid),
                                  stopReason: stopReason, began: began) else { return }

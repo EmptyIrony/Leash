@@ -17,6 +17,8 @@ final class MessageItem: Identifiable {
     /// Earliest bridge event seq of this message (used to target "Undo to this point" unambiguously).
     var firstSeq: Int?
     var synthetic = false
+    /// A project sent it (a brief, task news for the coordinator, …), not the user from here: how it is shown differs.
+    var project: ProjectNote?
     /// On-device Chinese translation for Gemini `.thought` messages (Apple Translation framework).
     var translatedText: String?
     var isTranslating = false
