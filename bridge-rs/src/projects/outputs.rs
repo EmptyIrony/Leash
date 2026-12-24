@@ -71,7 +71,7 @@ fn normalize_input(s: &str, home: Option<&str>, plat: Platform) -> String {
 
 fn strip_win_verbatim(s: &str, plat: Platform) -> String {
     if !plat.is_win() { return s.to_string(); }
-    if s.len() >= 8 && s[..8].eq_ignore_ascii_case(r"\\?\unc\") { format!(r"\\{}", &s[8..]) }
+    if s.get(..8).is_some_and(|h| h.eq_ignore_ascii_case(r"\\?\unc\")) { format!(r"\\{}", &s[8..]) }
     else if let Some(rest) = s.strip_prefix(r"\\?\") { rest.to_string() }
     else { s.to_string() }
 }
@@ -271,7 +271,7 @@ impl FileScope {
             && !raw.starts_with('\\')
             && !looks_windows(raw)
             && !raw.starts_with('~')
-            && !(raw.len() >= 7 && raw[..7].eq_ignore_ascii_case("file://"));
+            && !raw.get(..7).is_some_and(|h| h.eq_ignore_ascii_case("file://"));
         if is_rel {
             return self.places.iter().find(|p| p.base.is_some()).is_some_and(|p| p.contains(raw, true));
         }

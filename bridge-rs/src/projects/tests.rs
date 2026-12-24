@@ -1429,3 +1429,74 @@ fn reconcile_handles_truncated_outputs_past_cap() {
     assert_eq!((task.task.stats.files, task.task.stats.adds, task.task.stats.dels), ((MAX_OUTPUTS + 5) as u64, (MAX_OUTPUTS + 5) as u64 * 10, (MAX_OUTPUTS + 5) as u64));
     assert!(!task.reconcile_file_stats(&scope), "second pass is a no-op");
 }
+
+#[test]
+fn file_scope_and_produced_in_handle_multibyte_utf8_around_prefix_offsets() {
+    let hubs: HashMap<String, Hub> = [
+        ("mac".into(), fake_hub("mac", "/Users/me", false)),
+        ("win".into(), fake_hub("win", r"C:\Users\me", true)),
+    ].into_iter().collect();
+    let places = Places::default();
+
+    // POSIX: relative and absolute paths with CJK (3-byte) and emoji (4-byte) across byte offsets 0..=9 (hits 7 & 8)
+    let p_pos = stub_project("pp", "mac", "/项目/工作", vec![stub_task("tp", "mac", "/项目/工作")]);
+    let s_pos = FileScope::for_task(&hubs, &places, &[p_pos.clone()], &p_pos, &p_pos.tasks[0], false);
+    let mut t_pos = p_pos.tasks[0].clone();
+    let mut expected_pos = 0u64;
+    for pad in 0..=9 {
+        let pre = "a".repeat(pad);
+        for leaf in [format!("{pre}文档/笔记.md"), format!("{pre}🚀📁/文件.rs")] {
+            assert!(s_pos.contains(&leaf), "posix relative inside: {leaf}");
+            t_pos.produced_in(Made::File { path: leaf, adds: 1, dels: 0, created: false }, &s_pos);
+            expected_pos += 1;
+        }
+        for abs_out in [format!("/{pre}文档/笔记.md"), format!("/{pre}🚀📁/外.rs")] {
+            assert!(!s_pos.contains(&abs_out), "posix abs outside: {abs_out}");
+            t_pos.produced_in(Made::File { path: abs_out, adds: 9, dels: 0, created: false }, &s_pos);
+        }
+    }
+    assert!(s_pos.contains("/项目/工作/文档/笔记.md"));
+    assert!(s_pos.contains("/项目/工作/🚀/笔记.md"));
+    assert_eq!((t_pos.task.stats.files, t_pos.task.stats.adds), (expected_pos, expected_pos));
+
+    // Windows drive paths: C:\项目\a.kt (byte 7 & 8 inside '目') and every offset around 7 and 8
+    let p_win = stub_project("pw", "win", r"C:\项目", vec![stub_task("tw", "win", r"C:\项目")]);
+    let s_win = FileScope::for_task(&hubs, &places, &[p_win.clone()], &p_win, &p_win.tasks[0], false);
+    let mut t_win = p_win.tasks[0].clone();
+    assert!(s_win.contains(r"C:\项目\a.kt"));
+    assert!(s_win.contains(r"\\?\C:\项目\a.kt"));
+    t_win.produced_in(Made::File { path: r"C:\项目\a.kt".into(), adds: 3, dels: 1, created: false }, &s_win);
+    let mut expected_win = 1u64;
+    for pad in 0..=9 {
+        let pre = "a".repeat(pad);
+        for rel in [format!(r"{pre}文档\笔记.md"), format!(r"{pre}🚀📁\a.kt")] {
+            assert!(s_win.contains(&rel), "win relative inside: {rel}");
+            t_win.produced_in(Made::File { path: rel, adds: 1, dels: 0, created: false }, &s_win);
+            expected_win += 1;
+        }
+        for abs_out in [format!(r"C:\{pre}项目外\a.kt"), format!(r"C:\{pre}🚀外\a.kt")] {
+            assert!(!s_win.contains(&abs_out), "win abs outside: {abs_out}");
+            t_win.produced_in(Made::File { path: abs_out, adds: 5, dels: 0, created: false }, &s_win);
+        }
+    }
+    assert_eq!(t_win.task.stats.files, expected_win);
+    assert_eq!(t_win.task.stats.adds, 3 + (expected_win - 1));
+
+    // Windows UNC paths with CJK and emoji across offsets 7 and 8
+    let p_unc = stub_project("pu", "win", r"\\服务器\共享\项目", vec![stub_task("tu", "win", r"\\服务器\共享\项目")]);
+    let s_unc = FileScope::for_task(&hubs, &places, &[p_unc.clone()], &p_unc, &p_unc.tasks[0], false);
+    let mut t_unc = p_unc.tasks[0].clone();
+    assert!(s_unc.contains(r"\\服务器\共享\项目\a.kt"));
+    assert!(s_unc.contains(r"\\?\UNC\服务器\共享\项目\a.kt"));
+    t_unc.produced_in(Made::File { path: r"\\服务器\共享\项目\a.kt".into(), adds: 2, dels: 0, created: false }, &s_unc);
+    for pad in 0..=6 {
+        let pre = "s".repeat(pad);
+        let other = format!(r"\\{pre}服\共享\a.kt");
+        assert!(!s_unc.contains(&other), "unc outside: {other}");
+        t_unc.produced_in(Made::File { path: other, adds: 4, dels: 0, created: false }, &s_unc);
+        let emo = format!(r"\\{pre}🚀\📁\a.kt");
+        assert!(!s_unc.contains(&emo), "unc emoji outside: {emo}");
+        t_unc.produced_in(Made::File { path: emo, adds: 4, dels: 0, created: false }, &s_unc);
+    }
+    assert_eq!((t_unc.task.stats.files, t_unc.task.stats.adds), (1, 2));
+}

@@ -373,7 +373,7 @@ pub fn decode_uri_component(s: &str) -> Option<String> {
 }
 
 pub fn path_from_file_uri(uri: &str, p: Platform) -> String {
-    if uri.len() < 7 || !uri[..7].eq_ignore_ascii_case("file://") { return uri.to_string(); }
+    if !uri.get(..7).is_some_and(|h| h.eq_ignore_ascii_case("file://")) { return uri.to_string(); }
     let raw = &uri[7..];
     let d = decode_uri_component(raw).unwrap_or_else(|| raw.to_string());
     if p.is_win() {
@@ -476,6 +476,10 @@ mod tests {
         assert_eq!(safe_path("/C:/Users/u/x", "", "C:\\Users\\u", W).as_deref(), Some("C:\\Users\\u\\x"));
         assert_eq!(safe_path("D:\\x", "", "C:\\Users\\u", W), None);
         assert_eq!(path_from_file_uri("file:///C:/a%20b", W), "C:\\a b");
+        assert_eq!(path_from_file_uri(r"C:\项目\a.kt", W), r"C:\项目\a.kt");
+        assert_eq!(path_from_file_uri("文档/笔记.md", P), "文档/笔记.md");
+        assert_eq!(path_from_file_uri("a文档/笔记.md", P), "a文档/笔记.md");
+        assert_eq!(path_from_file_uri("🚀📁/a.rs", P), "🚀📁/a.rs");
         assert_eq!(file_uri("C:\\a b", W), "file:///C:/a%20b");
         assert_eq!(upload_name("con.txt", W), "_con.txt");
         assert_eq!(upload_name("my file (1).png", P), "my_file_1_.png");
