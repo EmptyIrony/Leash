@@ -115,10 +115,11 @@ async function runOne(sc) {
     await p.until(m => m.op === 'ready');
     await sleep(sc.settle ?? 600);   // the agents start in the background; when the first ready went out is a race
     let seen = p.inbox.length;
+    let calls = 0;
     const ctx = {
       p, home: b.home, vars: {},
       async call(method, params = {}, ms) {
-        const id = steps.length + 1000;
+        const id = 1000 + calls++;
         p.send({ op: 'call', id, method, params });
         return (await p.until(m => m.op === 'result' && m.id === id, ms));
       },

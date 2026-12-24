@@ -6,6 +6,14 @@ const text = t => [{ type: 'text', text: t }];
 const newSession = async (c, agentId) => { const r = await c.call('session/new', { cwd: c.home, ...(agentId ? { agentId } : {}) }); c.vars.sid = r.result?.sessionId; return r; };
 const prompt = (c, t, extra = {}) => c.call('session/prompt', { sessionId: c.vars.sid, prompt: text(t), ...extra }, 15000);
 
+const must = (ok, what) => { if (!ok) throw new Error('not so: ' + what); };
+/** The project c.vars.pid as the last board has it, once f holds. */
+async function board(c, f, ms = 15000) {
+  const last = () => c.p.inbox.findLast(m => m.op === 'projects')?.board.projects.find(p => p.id === c.vars.pid);
+  await c.p.until(() => { const p = last(); return p && f(p); }, ms).catch(() => { throw new Error('no such board; the last: ' + JSON.stringify(last())); });
+  return last();
+}
+
 export const scenarios = [
   {
     name: 'basics',
@@ -162,6 +170,72 @@ export const scenarios = [
       ['schedule', async c => { const r = await c.call('team/schedule', { agent: 'alpha', cwd: c.home, text: 'daily check', time: '09:00', days: [1, 2, 3, 4, 5] }); c.vars.sch = r.result?.schedule?.id ?? r.result?.id; }],
       ['unschedule', c => c.call('team/unschedule', { id: c.vars.sch })],
       ['bad agent', c => c.call('team/start', { agent: 'gamma', cwd: c.home, text: 'x' })],
+    ],
+  },
+  {
+    name: 'project',
+    agents: ['alpha', 'beta'],
+    tail: 600,
+    steps: [
+      // both mocks number their conversations from s1: alpha's go ahead, so none of the project's have the same one
+      ['ids', async c => { for (let i = 0; i < 9; i++) await c.call('session/new', { cwd: c.home, agent: 'alpha' }); }],
+      ['create', async c => {
+        const r = await c.call('projects/create', { name: 'Game', agent: 'alpha', cwd: c.home, goal: 'hello', context: 'Use Rust.' });
+        c.vars.pid = r.result.project.id;
+        const b = await board(c, p => p.coordinator.sessionId && !p.coordinator.running && p.coordinator.step);
+        c.vars.sid = b.coordinator.sessionId;
+      }],
+      // the coordinator starts a task with its own tool, as a model does; the news of it comes back by itself
+      ['spawn', async c => {
+        await prompt(c, 'ext: project spawn_task {"title":"Parser","prompt":"Write it. mock: askform commit newdoc"}');
+        const p = await board(c, p => p.tasks[0]?.wait?.reason === 'question');
+        must(p.tasks[0].agent === 'alpha' && p.counts.waiting === 1, 'the task asks');
+        c.vars.tid = p.tasks[0].id;
+        c.p.send({ op: 'reply', id: 70, key: p.tasks[0].wait.requestKey, result: { action: 'decline' } });
+        const q = await board(c, p => p.tasks[0].status === 'readyForReview' && p.wakes.used === 1 && !p.coordinator.running);
+        must(q.tasks[0].stats.commits === 1 && q.tasks[0].stats.files === 1, 'its outputs');
+      }],
+      ['the prompts as the apps see them', async c => {
+        const r = await c.call('bridge/attach', { sessionId: c.vars.sid });
+        const news = JSON.stringify(r).includes('"kind":"events"') || c.p.inbox.some(m => m.op === 'update' && m.update?._meta?.leash?.project?.kind === 'events');
+        must(news, 'the news is marked');
+        must(!JSON.stringify(c.p.inbox.filter(m => m.op === 'update' && m.update?.sessionUpdate === 'user_message_chunk')).includes('<leash-project'), 'no wrapper on the way to a phone');
+      }],
+      ['notes', async c => {
+        const r = await c.call('projects/contextSet', { projectId: c.vars.pid, markdown: 'Use Rust 2024.', revision: 1 });
+        must(r.result.info.revision === 2, 'saved');
+        const old = await c.call('projects/contextSet', { projectId: c.vars.pid, markdown: 'x', revision: 1 });
+        must(old.error?.kind === 'contextChanged' || JSON.stringify(old).includes('contextChanged'), 'an old revision is refused');
+        await prompt(c, 'ext: project update_context {"markdown":"mine","revision":1}');
+        must((await c.call('projects/context', { projectId: c.vars.pid })).result.markdown === 'Use Rust 2024.', 'the user keeps their words');
+      }],
+      ['hand off', async c => {
+        await c.call('projects/taskHandoff', { projectId: c.vars.pid, taskId: c.vars.tid, to: 'beta', question: 'mock: say half' });
+        await board(c, p => p.tasks[0].agent === 'beta' && (p.tasks[0].wait || p.tasks[0].status === 'readyForReview'), 20000);
+      }],
+      ['done and a report', async c => {
+        await c.call('projects/taskStop', { projectId: c.vars.pid, taskId: c.vars.tid });
+        await c.call('projects/taskStatus', { projectId: c.vars.pid, taskId: c.vars.tid, status: 'done' });
+        await prompt(c, 'ext: project publish_report {"title":"Milestone","headline":"It parses.","body":"# Done"}');
+        const p = await board(c, p => p.reports.length === 1 && p.counts.done === 1);
+        const r = await c.call('projects/report', { projectId: c.vars.pid, reportId: p.reports[0].id });
+        must(r.result.head.headline === 'It parses.' && r.result.lanes.length === 1, 'the report');
+      }],
+      ['marks in the list', async c => {
+        const r = await c.call('session/list', {});
+        must(r.result.sessions.some(s => s.project?.id === c.vars.pid && s.project.taskId === c.vars.tid), 'the task\'s conversation is marked');
+      }],
+      ['fresh coordinator', async c => {
+        await board(c, p => !p.coordinator.running);
+        await c.call('projects/coordinatorReset', { projectId: c.vars.pid });
+        await board(c, p => p.coordinator.earlier.length === 1 && p.coordinator.step && !p.coordinator.running);
+      }],
+      ['archive and restore', async c => {
+        const r = await c.call('projects/archive', { projectId: c.vars.pid });
+        must(r.result.board.archived.length === 1 && !r.result.board.projects.length, 'archived');
+        await c.call('projects/restore', { projectId: c.vars.pid });
+        must((await c.call('projects/list')).result.board.projects.length === 1, 'back');
+      }],
     ],
   },
   {
