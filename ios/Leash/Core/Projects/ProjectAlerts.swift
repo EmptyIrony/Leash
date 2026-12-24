@@ -18,10 +18,17 @@ final class ProjectAlerts {
         let body: String
         let project: String
         var task: String?
+        /// A round of tasks that is through: when its newest one was (milliseconds).
+        var round: Int?
+        /// The task whose conversation tells the bridge that Leash alerted (waiting: that task; a round: its newest).
+        /// Bark pushes both otherwise, and never a report.
+        var about: ProjectTask?
     }
 
     /// What was there on the last board; nil until the first one.
     private var known: Set<String>?
+    /// The newest round told of each project: the coordinator's next turn, or a task of it marked done, is no new one.
+    private var rounds: [String: Int] = [:]
 
     /// The bridge speaks for this conversation's project: its turns ending is not news of its own.
     func coversTurnEnd(of sid: String) -> Bool {
@@ -34,18 +41,25 @@ final class ProjectAlerts {
         let app = AppModel.shared
         guard let board = app.projectsBoard else { return }
         let items = Self.items(board)
+        let last = known, told = rounds
         let now = Set(items.keys)
-        defer { known = now }
-        guard let known else { return }
+        known = now
+        for item in items.values {
+            if let round = item.round { rounds[item.project] = max(rounds[item.project] ?? 0, round) }
+        }
+        guard let last else { return }
 
-        let gone = known.subtracting(now)
+        let gone = last.subtracting(now)
         if !gone.isEmpty {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: gone.map { "project." + $0 })
         }
         // in front, the screen shows it; one device alerts, never two (AppModel.alertsHere)
         guard !app.sceneActive, app.alertsHere, LocalNotifier.shared.canAlert else { return }
-        for key in now.subtracting(known) {
-            if let item = items[key] { post(id: "project." + key, item) }
+        for key in now.subtracting(last) {
+            guard let item = items[key] else { continue }
+            if let round = item.round, round <= told[item.project] ?? 0 { continue }
+            post(id: "project." + key, item)
+            if let t = item.about, let sid = t.sessionId { app.noticedTurnEnd(of: sid, agent: t.agent) }
         }
     }
 
@@ -55,13 +69,15 @@ final class ProjectAlerts {
             for t in p.tasks {
                 guard t.status == .waitingOnYou, let w = t.wait, w.requestKey == nil, w.reason != .stopped else { continue }
                 out["waiting.\(p.id).\(t.id).\(Int(w.at))"] = Item(title: w.reason.title, subtitle: p.name + " · " + t.title, body: w.detail ?? "",
-                                                                 project: p.id, task: t.id)
+                                                                 project: p.id, task: t.id, about: t)
             }
-            // the round is through: nothing works any more, and something is there to check
-            if p.counts.working == 0, p.counts.waiting == 0, p.counts.review > 0, !p.coordinator.running,
+            // the round is through: nothing works any more, and something is there to check. The coordinator may be at it
+            // already (the bridge doesn't wait for it either, and Bark would speak first)
+            if p.counts.working == 0, p.counts.waiting == 0, p.counts.review > 0,
                let last = p.tasks(.readyForReview).first {
                 out["through.\(p.id).\(Int(last.statusAt))"] = Item(title: String(localized: "\(p.counts.review) tasks ready for review"), subtitle: p.name,
-                                                                  body: p.tasks(.readyForReview).prefix(3).map(\.title).joined(separator: "\n"), project: p.id)
+                                                                  body: p.tasks(.readyForReview).prefix(3).map(\.title).joined(separator: "\n"), project: p.id,
+                                                                  round: Int(last.statusAt), about: last)
             }
             if let r = p.reports.first {
                 out["report.\(r.id)"] = Item(title: r.title, subtitle: p.name, body: r.headline, project: p.id)
