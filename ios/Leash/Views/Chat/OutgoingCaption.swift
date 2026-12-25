@@ -33,6 +33,9 @@ struct OutgoingCaption: View {
         .foregroundStyle(Theme.textTertiary)
     }
 
+    static let iosMinTapHeight: CGFloat = 44
+    static let iosTapPadV: CGFloat = 15
+
     private var dot: some View { Text(verbatim: "·").accessibilityHidden(true) }
 
     /// A word to tap; its hit area is larger than the word without making the line taller.
@@ -42,7 +45,8 @@ struct OutgoingCaption: View {
                 .fontWeight(.medium)
                 .foregroundStyle(Theme.accent)
                 #if os(iOS)
-                .padding(.vertical, 14).padding(.horizontal, 6)
+                .padding(.vertical, Self.iosTapPadV).padding(.horizontal, 6)
+                .frame(minHeight: Self.iosMinTapHeight)
                 #else
                 .padding(.vertical, 4).padding(.horizontal, 3)
                 #endif
@@ -50,7 +54,7 @@ struct OutgoingCaption: View {
         }
         #if os(iOS)
         .buttonStyle(.pressable)
-        .padding(.vertical, -14).padding(.horizontal, -6)
+        .padding(.vertical, -Self.iosTapPadV).padding(.horizontal, -6)
         #else
         .buttonStyle(.plain)
         .padding(.vertical, -4).padding(.horizontal, -3)

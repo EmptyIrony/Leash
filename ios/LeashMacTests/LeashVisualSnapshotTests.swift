@@ -505,4 +505,58 @@ final class LeashVisualSnapshotTests: XCTestCase {
             )
         }
     }
+
+    /// iOS 393 pt user bubbles + OutgoingCaption in zh-Hans (light & dark), plus 44 pt tap-target floor check.
+    func testIOSOutgoingMessagesZhHansDarkAndLight() throws {
+        XCTAssertGreaterThanOrEqual(OutgoingCaption.iosMinTapHeight, 44)
+        XCTAssertGreaterThanOrEqual(OutgoingCaption.iosTapPadV * 2 + 14.3, 44)
+        let bubbleShape = UnevenRoundedRectangle(
+            topLeadingRadius: 20, bottomLeadingRadius: 20,
+            bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous
+        )
+        let rows: [(String, OutgoingMessage.Note)] = [
+            ("帮我重新跑一下测试，顺便看下有没有漏掉的用例。", .waiting),
+            ("把刚才那个连接超时的改动也一并合进去吧。", .notSent),
+            ("确认没问题的话就准备发今晚的版本。", .unsure),
+        ]
+        let outDir = (ProcessInfo.processInfo.environment["LEASH_IOS_OUTBOX_SNAPSHOT_DIR"]
+            ?? (try? String(contentsOfFile: "/tmp/leash_ios_outbox_dir.txt", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+        if let outDir { try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true) }
+
+        for dark in [false, true] {
+            let name = dark ? "ios-states-dark" : "ios-states-light"
+            let rep = renderSnapshot(
+                name,
+                size: CGSize(width: 393, height: 332),
+                dark: dark,
+                view: ZStack(alignment: .topLeading) {
+                    SpaceBackground(stars: true)
+                    VStack(alignment: .trailing, spacing: 20) {
+                        ForEach(rows, id: \.0) { text, note in
+                            VStack(alignment: .trailing, spacing: 4) {
+                                HStack {
+                                    Spacer(minLength: 48)
+                                    Text(verbatim: text)
+                                        .font(.system(size: 16))
+                                        .lineSpacing(3)
+                                        .foregroundStyle(Theme.textPrimary)
+                                        .padding(.horizontal, 14).padding(.vertical, 10)
+                                        .background(Theme.accent.opacity(0.16), in: bubbleShape)
+                                }
+                                OutgoingCaption(note: note, canSend: true, send: {}, discard: {})
+                            }
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 24)
+                }
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+            )
+            if let outDir, let png = rep.representation(using: .png, properties: [:]) {
+                try png.write(to: outDir.appendingPathComponent("\(name).png"))
+            }
+        }
+    }
 }
