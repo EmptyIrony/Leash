@@ -238,8 +238,9 @@ extension AppModel {
         let ids = s.givenBack
         s.givenBack = []
         let taken = ids.compactMap { outbox.takeBack($0) }
-        guard !taken.isEmpty else { return nil }
+        // one that cannot be read stays, and shows as not sent
         withAnimation(Motion.layout) { refreshOutgoing(s) }
+        guard !taken.isEmpty else { return nil }
         return (taken.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n"), taken.flatMap(\.images), taken.flatMap(\.files))
     }
 

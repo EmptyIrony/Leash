@@ -236,6 +236,23 @@ final class OutboxDeliveryTests: XCTestCase {
         XCTAssertEqual(ran, [], "the second does not go without the first")
     }
 
+    func testARefusedMessageThatCannotBeReadShowsAsNotSent() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let disk = try XCTUnwrap(OutboxDisk(directory: dir))
+        let (model, s) = try await open(disk: disk)
+        defer { model.link.disconnect() }
+        model.send(s, text: "no [refuse]", images: [Data([1])])
+        let offered = await waitUntil { !s.givenBack.isEmpty }
+        XCTAssertTrue(offered)
+        disk.flush()
+        for name in try FileManager.default.contentsOfDirectory(atPath: dir.path) where name != "outbox.json" {
+            try FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+        }
+        XCTAssertNil(model.takeBack(s))
+        XCTAssertEqual(s.outgoing.map(\.note), [.notSent])
+    }
+
     func testAMessageParkedByALockIsUnderTheRulesAgain() async throws {
         let (model, s) = try await open()
         defer { model.link.disconnect() }
