@@ -109,7 +109,13 @@ struct MacLiveTelemetryPill: View {
         HStack(spacing: 6) {
             LiveTelemetryDot(phase: snap.phase, tint: aura)
 
-            if let tps = snap.instantTps {
+            if let action = snap.carried {
+                // the pill is as wide as its text: a long command keeps its two ends
+                Text(verbatim: LiveTelemetryFormat.shortened(action, to: compact ? 24 : 40))
+                    .fontWeight(.medium)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize()
+            } else if let tps = snap.instantTps {
                 Text(verbatim: LiveTelemetryFormat.speed(tps))
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.textPrimary)

@@ -76,7 +76,12 @@ struct IOSLiveTelemetryPill: View {
         HStack(spacing: 6) {
             LiveTelemetryDot(phase: snap.phase, tint: tint)
 
-            if let tps = snap.instantTps {
+            if let action = snap.carried {
+                Text(verbatim: action)
+                    .fontWeight(.medium)
+                    .foregroundStyle(Theme.textSecondary)
+                    .truncationMode(.middle)
+            } else if let tps = snap.instantTps {
                 Text(verbatim: LiveTelemetryFormat.speed(tps))
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.textPrimary)

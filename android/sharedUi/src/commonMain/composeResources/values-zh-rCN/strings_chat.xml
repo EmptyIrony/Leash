@@ -47,6 +47,7 @@
     <string name="live_browsing">正在浏览…</string>
     <string name="live_tool">%1$s…</string>
     <string name="live_thinking">思考中…</string>
+    <string name="live_message_next">这一步完成后会处理你的消息</string>
     <string name="needs_approval">需要批准</string>
     <string name="live_subagent">%1$s：%2$s</string>
     <string name="subagent_unnamed">Agent</string>

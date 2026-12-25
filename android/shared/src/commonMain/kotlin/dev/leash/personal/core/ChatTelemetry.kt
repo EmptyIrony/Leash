@@ -89,6 +89,8 @@ data class LiveTelemetrySnapshot(
     val ttftSeconds: Double?,
     val costUsd: Double?,
     val costIsSessionTotal: Boolean,
+    /** What the agent is still at while a message sent into its turn waits (ChatStoreCarried.kt); the phase is Tools then. */
+    val carried: LiveAction? = null,
 )
 
 data class SessionTelemetrySummary(
@@ -178,14 +180,14 @@ fun ChatStore.recordUsageUpdate(u: JsonElement) {
 
 val ChatStore.hasActiveToolsOrSubagents: Boolean
     get() {
+        if (endsWithUserMessage) return carriedStep != null
         if (runningSubagents.isNotEmpty()) return true
         for (i in entries.indices.reversed()) {
             when (val e = entries[i]) {
-                is ChatEntry.Message -> if (e.item.role == MessageItem.Role.User) return false
+                is ChatEntry.Message -> if (e.item.role == MessageItem.Role.User) return openSteps().isNotEmpty()
                 is ChatEntry.Stats -> return false
                 is ChatEntry.Tool -> {
-                    val t = e.item
-                    if (!t.isStepsTool && (t.status == "in_progress" || t.status == "pending" || t.status.isEmpty())) return true
+                    if (!e.item.isStepsTool && e.item.isUnfinished) return true
                 }
                 else -> {}
             }
@@ -225,7 +227,9 @@ fun ChatStore.liveTokensPerSecond(nowMs: Long = Clock.now()): Double? {
 fun ChatStore.liveTelemetrySnapshot(nowMs: Long = Clock.now()): LiveTelemetrySnapshot {
     val instant = liveTokensPerSecond(nowMs)
     val recentChunk = liveTelemetry.lastChunkAtMs?.let { nowMs - it <= ACTIVE_STREAM_TIMEOUT_MS } == true
+    val carried = carriedStep?.action
     val phase = when {
+        carried != null -> LiveTelemetryPhase.Tools
         instant != null || recentChunk -> LiveTelemetryPhase.Streaming
         hasActiveToolsOrSubagents -> LiveTelemetryPhase.Tools
         else -> LiveTelemetryPhase.Thinking
@@ -314,6 +318,7 @@ fun ChatStore.liveTelemetrySnapshot(nowMs: Long = Clock.now()): LiveTelemetrySna
         ttftSeconds = ttft,
         costUsd = costUsd,
         costIsSessionTotal = costIsSessionTotal,
+        carried = carried,
     )
 }
 

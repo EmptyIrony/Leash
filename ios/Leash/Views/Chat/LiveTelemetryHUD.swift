@@ -103,6 +103,12 @@ enum LiveTelemetryFormat {
         return String(format: "%.1fs", seconds)
     }
 
+    static func shortened(_ s: String, to limit: Int) -> String {
+        guard s.count > limit else { return s }
+        let tail = limit / 2
+        return s.prefix(limit - tail - 1) + "…" + s.suffix(tail)
+    }
+
     static func phaseLabel(_ phase: LiveTelemetryPhase) -> LocalizedStringKey {
         switch phase {
         case .streaming: return "Streaming"
@@ -184,9 +190,11 @@ struct TelemetryPopoverView: View {
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary)
                 Spacer()
-                Text(LiveTelemetryFormat.phaseLabel(live.phase))
+                (live.carried.map { Text(verbatim: $0) } ?? Text(LiveTelemetryFormat.phaseLabel(live.phase)))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(live.phase == .streaming ? Theme.running : Theme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
                 if let tps = live.instantTps {

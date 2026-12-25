@@ -23,12 +23,14 @@ struct ActivityRow: View {
     /// A finished turn on the Mac is one line: "✓ Worked for 22s · ran 1 command ⌄".
     private var inlineSummary: Bool {
         #if os(macOS)
-        return !group.live
+        return !active
         #else
         return false
         #endif
     }
 
+    /// The agent is at one of its steps: the running turn's own row, or one above a message sent into the turn.
+    private var active: Bool { group.live || group.working }
     private var expanded: Bool { store.expandedGroups.contains(group.id) }
     private var hasSteps: Bool { group.hasVisibleSteps }
     private var hasExpandableSteps: Bool { !group.visibleTools.isEmpty || !group.subagents.isEmpty }
@@ -52,7 +54,10 @@ struct ActivityRow: View {
         let completedCount = checklist.reduce(0) { $0 + ($1.status == "completed" ? 1 : 0) }
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
-                if isPureThinking {
+                if isPureThinking, let carried = group.carried {
+                    CarriedStepRow(carried: carried, listedIn: group.carriedGroup, store: store)
+                        .transition(Motion.swap)
+                } else if isPureThinking {
                     RoseWaitView(
                         label: String(localized: "status.thinking", defaultValue: "Thinking", comment: "Waiting status label beside the rose figure while the agent is thinking"),
                         labelSize: 13,
@@ -61,7 +66,7 @@ struct ActivityRow: View {
                     .padding(.vertical, 2)
                     .transition(.opacity.animation(.easeOut(duration: StreamTokens.waitFadeOutSeconds)))
                     Spacer(minLength: 4)
-                } else if group.live {
+                } else if active {
                     liveHeaderButton
                         .transition(Motion.swap)
                     Spacer(minLength: 4)
@@ -81,14 +86,15 @@ struct ActivityRow: View {
             }
 
             if expanded {
-                StepList(rows: StepRowModel.build(group.steps), live: group.live, store: store,
+                StepList(rows: StepRowModel.build(group.steps), live: active, store: store,
                          translateThoughts: store.isGeminiTurn(group), openFile: openFile)
                     .padding(.leading, 8)
                     .transition(Motion.reveal)
             }
         }
         .padding(.vertical, 2)
-        .animation(Motion.quick, value: group.live)
+        .animation(Motion.quick, value: active)
+        .animation(Motion.quick, value: group.carried == nil)
         .animation(Motion.quick, value: blocked)
         .animation(Motion.quick, value: hasSteps)
         .animation(Motion.quick, value: group.liveAction)
@@ -125,10 +131,10 @@ struct ActivityRow: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    if let start = turnStartedAt {
+                    if group.live, let start = turnStartedAt {
                         Text(verbatim: "·")
                             .foregroundStyle(Theme.textTertiary.opacity(0.75))
-                        liveTimer(since: start)
+                        ActivityTimer(since: start)
                     }
 
                     if hasExpandableSteps || expanded {
@@ -145,7 +151,8 @@ struct ActivityRow: View {
             .macHover(cornerRadius: 6)
             .padding(.horizontal, -6)
             #else
-            .padding(.vertical, 2)
+            // above a message the row takes the summary's height, so that nothing moves when the step ends
+            .padding(.vertical, group.working ? 0 : 2)
             #endif
             .contentShape(Rectangle())
         }
@@ -173,34 +180,6 @@ struct ActivityRow: View {
         #endif
         .foregroundStyle(ink)
         .shimmer(!blocked, leadingInset: 30)
-    }
-
-    @ViewBuilder private func liveTimer(since start: Date) -> some View {
-        #if os(iOS)
-        if IOSPowerPolicy.shared.isActive {
-            TimelineView(.periodic(from: .now, by: 1)) { tl in
-                let secs = tl.date.timeIntervalSince(start).rounded()
-                Text(durationText(secs))
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(Theme.textTertiary)
-                    .contentTransition(.numericText(countsDown: false))
-                    .animation(Motion.quick, value: secs)
-            }
-        } else {
-            Text(durationText(Date().timeIntervalSince(start).rounded()))
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(Theme.textTertiary)
-        }
-        #else
-        TimelineView(.periodic(from: .now, by: 1)) { tl in
-            let secs = tl.date.timeIntervalSince(start).rounded()
-            Text(durationText(secs))
-                .font(Theme.MacFont.meta.monospacedDigit())
-                .foregroundStyle(Theme.textTertiary)
-                .contentTransition(.numericText(countsDown: false))
-                .animation(Motion.quick, value: secs)
-        }
-        #endif
     }
 
     private var doneHeaderButton: some View {

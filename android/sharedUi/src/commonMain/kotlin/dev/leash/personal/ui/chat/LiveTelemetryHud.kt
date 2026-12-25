@@ -214,8 +214,9 @@ private fun androidx.compose.foundation.layout.RowScope.LivePillContent(store: C
         )
         LiveSpeedBars(snap.bars, tint = c.running)
     } else {
+        val carried = snap.carried
         Text(
-            text = when (snap.phase) {
+            text = if (carried != null) liveText(carried) else when (snap.phase) {
                 LiveTelemetryPhase.Tools -> stringResource(Res.string.telemetry_running_tools)
                 LiveTelemetryPhase.Streaming -> stringResource(Res.string.telemetry_streaming)
                 LiveTelemetryPhase.Thinking -> stringResource(Res.string.thinking_plain)
@@ -223,9 +224,10 @@ private fun androidx.compose.foundation.layout.RowScope.LivePillContent(store: C
             style = Leash.type.caption.medium(),
             color = c.textSecondary,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = if (carried != null) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
+            modifier = if (carried != null) Modifier.weight(1f) else Modifier,
         )
-        if (tps != null) {
+        if (tps != null && carried == null) {
             Text(
                 text = "${tps.roundToInt()}/s",
                 style = Leash.type.caption.tabular(),
@@ -255,7 +257,7 @@ private fun androidx.compose.foundation.layout.RowScope.LivePillContent(store: C
         )
     }
 
-    Spacer(Modifier.weight(1f))
+    if (snap.carried == null) Spacer(Modifier.weight(1f))
 
     Text(
         text = formatElapsedTenth(elapsedSec),

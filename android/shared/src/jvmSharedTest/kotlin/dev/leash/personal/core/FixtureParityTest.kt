@@ -148,6 +148,8 @@ class FixtureParityTest {
                 "hasStats" to (g.stats != null), "turnModel" to g.turnModel,
                 "planEntries" to g.planEntries.map { obj("title" to it.content, "status" to it.status) },
                 "checklist" to checklist(g.visibleChecklist), "steps" to g.steps.map(::entry),
+                "working" to g.working.takeIf { it },
+                "carried" to g.carried?.let { obj("step" to entry(it.step), "messageNext" to it.messageNext, "listed" to (g.carriedGroup != null)) },
             )
         }
         is DisplayItem.Segment -> obj("kind" to "segment", "live" to (d.segment.liveLine != null), "steps" to d.segment.steps.map(::entry))

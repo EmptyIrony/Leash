@@ -4,12 +4,14 @@ import SwiftUI
 extension ChatStore {
     func reset(events: [JSON]) {
         cancelThoughtIdleTranslation()
+        let began = toolIndex.compactMapValues(\.startedAt)
         entries = []
         toolIndex = [:]
         resetTurnPlans()
         subIndex = [:]
         promptSuggestions = []
         for e in events { apply(e["update"] ?? .null, seq: e["seq"]?.int) }
+        for (id, at) in began { toolIndex[id]?.startedAt = at }
         adoptedEcho = nil; echoImagesToSkip = 0
         cachedDisplayItems = nil
         structureVersion += 1
@@ -283,16 +285,11 @@ extension ChatStore {
         case "tool_call":
             guard let id = u["toolCallId"]?.string else { return false }
             if let existing = toolIndex[id] { existing.apply(u, leash: leash); return true }
-            let t = ToolItem(toolCallId: id)
-            t.apply(u, leash: leash)
-            toolIndex[id] = t
-            entries.append(.tool(t))
+            addTool(id, u, leash: leash, live: live)
             return true
         case "tool_call_update":
             guard let id = u["toolCallId"]?.string else { return false }
-            if let t = toolIndex[id] { t.apply(u, leash: leash) } else {
-                let t = ToolItem(toolCallId: id); t.apply(u, leash: leash); toolIndex[id] = t; entries.append(.tool(t))
-            }
+            if let t = toolIndex[id] { t.apply(u, leash: leash) } else { addTool(id, u, leash: leash, live: live) }
             return true
         case "plan":
             return applyPlanEntries(u["entries"]?.array ?? [])
@@ -430,6 +427,14 @@ extension ChatStore {
         default:
             break
         }
+    }
+
+    private func addTool(_ id: String, _ u: JSON, leash: LeashMeta?, live: Bool) {
+        let t = ToolItem(toolCallId: id)
+        t.apply(u, leash: leash)
+        if live { t.startedAt = Date() }
+        toolIndex[id] = t
+        entries.append(.tool(t))
     }
 
     private func resetTurnPlans() {

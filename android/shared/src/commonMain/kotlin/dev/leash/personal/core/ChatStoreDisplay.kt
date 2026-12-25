@@ -6,6 +6,7 @@ internal fun ChatStore.buildDisplayItems(): List<DisplayItem> {
     val answers = mutableListOf<MessageItem>()
     var latestChanges: Int? = null
     var committedSince = false
+    val open = openSteps().mapTo(mutableSetOf()) { it.id }
 
     fun demoteAnswers() {
         if (answers.isEmpty()) return
@@ -26,7 +27,10 @@ internal fun ChatStore.buildDisplayItems(): List<DisplayItem> {
             when {
                 g.live && g.id !in expandedGroups -> out += liveTimeline(g)
                 g.live -> out += DisplayItem.Activity(g)
-                else -> out += finishedTimeline(g)
+                else -> for (item in finishedTimeline(g)) {
+                    (item as? DisplayItem.Activity)?.group?.let { a -> a.working = a.steps.any { it.id in open } }
+                    out += item
+                }
             }
             if (!g.live) {
                 changes = TurnChanges.from(g)
@@ -86,7 +90,15 @@ internal fun ChatStore.buildDisplayItems(): List<DisplayItem> {
             val lastIsUser = out.lastOrNull() is DisplayItem.User
             if (lastIsUser || out.isEmpty() || answers.isNotEmpty()) group = ActivityGroup(liveGroupId)
         }
-        group?.live = true
+        group?.let { g ->
+            g.live = true
+            if (g.steps.isEmpty() && answers.isEmpty()) carriedStep?.let { carried ->
+                g.carried = carried
+                g.carriedGroup = out.firstNotNullOfOrNull { item ->
+                    (item as? DisplayItem.Activity)?.group?.takeIf { a -> a.steps.any { it.id == carried.step.id } }?.id
+                }
+            }
+        }
     }
     flush()
     latestChanges?.let { i -> if (!committedSince) (out[i] as? DisplayItem.Changes)?.changes?.canCommit = true }

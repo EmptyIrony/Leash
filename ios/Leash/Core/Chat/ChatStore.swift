@@ -246,6 +246,7 @@ final class ChatStore {
         /// the newest turn's changes (by index in `out`), and whether a commit ran in or after that turn
         var latestChanges: Int?
         var committedSince = false
+        let open = Set(openSteps().map(\.id))
 
         func demoteAnswers() {
             guard !answers.isEmpty else { return }
@@ -266,7 +267,7 @@ final class ChatStore {
                 } else if g.live {
                     out.append(.activity(g))
                 } else {
-                    out.append(contentsOf: finishedTimeline(g))
+                    out.append(contentsOf: finishedTimeline(g).map { $0.working(at: open) })
                 }
                 if !g.live {
                     changes = TurnChanges(g)
@@ -325,6 +326,7 @@ final class ChatStore {
                 if lastIsUser || out.isEmpty || !answers.isEmpty { group = ActivityGroup(id: liveGroupID) }
             }
             group?.live = true
+            if answers.isEmpty { group?.carry(carriedStep, from: out) }
         }
         flush()
         if let i = latestChanges, !committedSince, case .changes(var c) = out[i] { c.canCommit = true; out[i] = .changes(c) }
