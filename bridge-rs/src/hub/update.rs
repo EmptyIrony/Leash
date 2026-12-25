@@ -402,6 +402,22 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_that_exits_at_its_start_did_not_start() {
+        let h = Hub::new(HubOptions {
+            id: "agy".into(), agent_command: node(), agent_args: vec!["-e".into(), "console.error('no config'); process.exitCode = 3".into()], agent_env: platform::process_env(),
+            log: Arc::new(|_| {}), home: std::env::temp_dir().to_string_lossy().into_owned(), locks: Locks::Off, idle_close_ms: 0, ..Default::default()
+        });
+        { let mut st = h.lock(); h.set_agent_update(&mut st, update(AgentUpdateStage::Restarting, None, None, None, None)); }
+        h.start_agent();
+        let s = h.agent_summary();
+        assert_eq!(h.agent_state(), "down");
+        assert_eq!(s.error.unwrap().kind, protocol::AgentProblemKind::StartFailed);
+        let u = s.update.unwrap();
+        assert_eq!((u.state, u.failure), (AgentUpdateStage::Failed, Some(AgentUpdateFailure::RestartFailed)));
+        h.stop();
+    }
+
+    #[test]
     fn update_agent_restarts_and_finishes_as_updated() {
         let calls = Arc::new(AtomicUsize::new(0));
         let c = calls.clone();

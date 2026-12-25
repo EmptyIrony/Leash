@@ -387,6 +387,72 @@ fn a_message_the_agent_stopped_on_is_not_done() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The bridge knows that the agent is gone before anyone hears it from a call: what a client asks then is not judged by
+/// the conversation as it was with that agent.
+#[test]
+fn nobody_hears_of_the_exit_before_the_bridge_knows() {
+    let dir = state_dir();
+    let h = restartable(&dir);
+    let p = phone(1, "a");
+    h.add_client(&p.client);
+    h.attach(Some(&p.client), &obj! { "sessionId" => "old-1" }).unwrap();
+    let turn: Arc<std::sync::OnceLock<rt::Deferred<RpcResult>>> = Default::default();
+    let early: Arc<Mutex<Vec<String>>> = Default::default();
+    // the same agent again, with its exit held up on the way to the hub while a client looks
+    let (agent, generation) = {
+        let mut st = h.lock();
+        st.agent_gen += 1;
+        let generation = st.agent_gen;
+        let (h2, p2, turn2, early2) = (h.clone(), phone(2, "a"), turn.clone(), early.clone());
+        let sink: crate::acp::EventSink = Arc::new(move |e| {
+            if matches!(e, crate::acp::AcpEvent::Exit { .. }) {
+                let agent = h2.lock().agent.clone().unwrap();
+                if agent.waiting() == 0 {
+                    let _ = turn2.get().unwrap().wait();
+                    early2.lock().unwrap().extend(asked(&h2, &p2, "old-1", &["m1"]));
+                }
+                if agent.notify("x", obj! {}).is_err() { early2.lock().unwrap().push("a call made now fails".into()); }
+            }
+            h2.on_agent_event(generation, e);
+        });
+        let agent = crate::acp::AcpProcess::start(crate::acp::AcpSpawn { command: &st.agent_command, args: &st.agent_args, cwd: None, env: &st.agent_env, log: Arc::new(|_| {}) }, sink);
+        (st.agent.replace(agent.clone()).unwrap(), generation)
+    };
+    agent.stop();   // the first one; its exit is of an older start
+    let (h2, c2) = (h.clone(), p.client.clone());
+    assert!(turn.set(rt::background("turn", move || h2.handle_call(Some(&c2), "session/prompt", msg("old-1", "m1", "slow one")))).is_ok());
+    p.wait_op("update", |m| m.at(&["update", "_meta", "leash", "promptId"]).as_str() == Some("m1"));
+    let agent = { let st = h.lock(); assert_eq!(st.agent_gen, generation); st.agent.clone().unwrap() };
+    while agent.waiting() == 0 { rt::sleep_ms(5); }
+    agent.stop();
+    assert!(turn.get().unwrap().wait().is_err());
+    assert_eq!(*early.lock().unwrap(), Vec::<String>::new(), "told while the hub still had the agent");
+    { let st = h.lock(); assert!(st.agent.is_none() && !st.sessions.get("old-1").unwrap().loaded); }
+    h.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// It goes while it is asked to take a message into a turn, and that turn is over: the message is on screen, but may not
+/// have arrived.
+#[test]
+fn a_message_the_agent_left_with_is_not_running_for_ever() {
+    let h = hub(&[]);
+    let p = phone(1, "a");
+    h.add_client(&p.client);
+    let sid = session(&h, &p);
+    send(&h, &p, msg(&sid, "m1", "hello"));
+    let mut it = { let mut st = h.lock(); h.queue_item(&mut st, msg(&sid, "m2", "and this").get("prompt").items().to_vec(), None) };
+    (it.prompt_id, it.echoed) = (Some("m2".into()), true);
+    {
+        let mut st = h.lock();
+        st.sent.insert("m2", &sid, false, protocol::PromptState::Running);
+        st.agent_state = "down";
+    }
+    assert!(h.run_turn(&sid, vec![it], obj! { "sessionId" => sid.as_str() }, false).is_err());
+    assert_eq!(h.sent_state(&mut h.lock(), "m2"), protocol::PromptState::Unsure);
+    h.stop();
+}
+
 #[test]
 fn a_prompt_that_is_called_off_leaves_the_queue_alone() {
     let h = hub(&[]);

@@ -505,7 +505,7 @@ impl Hub {
                 subagent_status: o.subagent_status, synth_subagent_grace_ms: o.synth_subagent_grace_ms,
                 extensions: o.extensions.filter(|e| e.size() > 0), phone, usage: o.usage, cache_policy: o.prompt_cache, update_agent: o.update_agent, quota: Mutex::new(None), clients, log_fn,
                 st: Mutex::new(State {
-                    agent: None, agent_gen: 0, agent_state: "down", agent_info: Value::Null, agent_error: None, agent_command: o.agent_command,
+                    agent: None, agent_gen: 0, agent_state: "down", start_failed: false, agent_info: Value::Null, agent_error: None, agent_command: o.agent_command,
                     agent_args: o.agent_args, agent_env: o.agent_env, unavailable: o.unavailable, restart_delay: 1000, restart_timer: None,
                     stopping: false, steering_broken: false, native_subagents: false, stderr_tail: VecDeque::new(), sessions: OMap::default(),
                     pending: OMap::default(), next_key: 1, sent, known_cwds: OMap::default(), known_titles: OMap::default(), listed_at: OMap::default(), children: OMap::default(),

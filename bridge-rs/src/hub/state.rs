@@ -289,6 +289,8 @@ pub struct State {
     /// which start of the agent `agent` is (exit events of an older one are ignored)
     pub agent_gen: u64,
     pub agent_state: &'static str,
+    /// this start of the agent failed, and `agent_error` says why
+    pub start_failed: bool,
     pub agent_info: Value,
     /// why the agent is down (the apps word it)
     pub agent_error: Option<crate::protocol::AgentProblem>,

@@ -172,14 +172,22 @@ impl AcpProcess {
         me
     }
 
+    /// Called once. The sink hears of the exit before any call fails with it, so whoever such an error wakes finds the
+    /// hub's state without this agent. Until then a call made now waits like the others. That cannot lock up: the sink
+    /// never waits for a call, as it also runs on the thread that reads the answers.
     fn on_exit(&self, code: Option<i32>, signal: Option<i32>, err: Option<String>, sink: &EventSink) {
-        if !self.inner.alive.swap(false, Ordering::SeqCst) { return; }
+        *self.inner.pid.lock().unwrap() = None;   // gone: `stop` must not kill whoever gets the number next
+        let msg = format!("agent process exited{}", err.as_ref().map(|e| format!(": {}", e)).unwrap_or_default());
+        sink(AcpEvent::Exit { code, signal, error: err });
+        self.inner.alive.store(false, Ordering::SeqCst);
         *self.inner.stdin.lock().unwrap() = None;
         let pending: Vec<_> = self.inner.pending.lock().unwrap().drain().map(|(_, d)| d).collect();
-        let msg = format!("agent process exited{}", err.as_ref().map(|e| format!(": {}", e)).unwrap_or_default());
         for d in pending { d.resolve(Err(RpcError::of(-32099, CallFailure::AgentExited, msg.clone()))); }
-        sink(AcpEvent::Exit { code, signal, error: err });
     }
+
+    /// How many calls wait for an answer.
+    #[cfg(test)]
+    pub fn waiting(&self) -> usize { self.inner.pending.lock().unwrap().len() }
 
     fn dispatch(&self, m: Value, sink: &EventSink) {
         let method = m.get("method").as_str().map(String::from);

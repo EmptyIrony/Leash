@@ -69,7 +69,7 @@ impl SentLog {
 
     fn forget(&mut self, id: &str) { if let Some(e) = self.all.remove(id) { e.taken.resolve(()); } }
 
-    fn insert(&mut self, id: &str, session: &str, shell: bool, state: PromptState) {
+    pub(super) fn insert(&mut self, id: &str, session: &str, shell: bool, state: PromptState) {
         self.prune();
         self.all.insert(id.to_string(), Sent { session: session.into(), state, shell, at: rt::now_ms(), queue_id: None, text: None, prev: None, turns: 0, same: 0, steering: false, stale: false, taken: Deferred::new() });
     }
