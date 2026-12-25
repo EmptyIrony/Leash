@@ -248,4 +248,111 @@ final class AttachmentMappingTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: staleDir.path))
         XCTAssertTrue(fm.fileExists(atPath: freshDir.path))
     }
+
+    func testLoadForUploadAcceptsPlainNonScopedURLAndPreservesNameAndBytes() throws {
+        let fm = FileManager.default
+        let tmpDir = fm.temporaryDirectory.appending(path: "leash-upload-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmpDir) }
+
+        let noteURL = URL(fileURLWithPath: tmpDir.appending(path: "notes.txt").path)
+        let photoURL = URL(fileURLWithPath: tmpDir.appending(path: "diagram.png").path)
+        let noteBytes = Data("plain file bytes".utf8)
+        let photoBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        try noteBytes.write(to: noteURL)
+        try photoBytes.write(to: photoURL)
+
+        // Returning false from startAccessingSecurityScopedResource() (as on iOS asCopy: true copies) must succeed
+        // and must not call stopAccessingSecurityScopedResource().
+        var startCalls = 0
+        var stopCalls = 0
+        let result = PendingFile.loadForUpload(
+            .success([noteURL, photoURL]),
+            removeCopies: false,
+            startSecurityScope: { _ in startCalls += 1; return false },
+            stopSecurityScope: { _ in stopCalls += 1 }
+        )
+        XCTAssertEqual(startCalls, 2)
+        XCTAssertEqual(stopCalls, 0)
+        XCTAssertNil(result.errorMessage)
+        XCTAssertEqual(result.files.count, 2)
+        XCTAssertEqual(result.files[0].name, "notes.txt")
+        XCTAssertEqual(result.files[0].size, noteBytes.count)
+        XCTAssertEqual(result.files[1].name, "diagram.png")
+        XCTAssertEqual(result.files[1].size, photoBytes.count)
+        if case .upload(let loadedNote) = result.files[0].source {
+            XCTAssertEqual(loadedNote, noteBytes)
+        } else {
+            XCTFail("Expected .upload source")
+        }
+        if case .upload(let loadedPhoto) = result.files[1].source {
+            XCTAssertEqual(loadedPhoto, photoBytes)
+        } else {
+            XCTFail("Expected .upload source")
+        }
+        // Without removeCopies, originals stay on disk until removed explicitly.
+        XCTAssertTrue(fm.fileExists(atPath: noteURL.path))
+        XCTAssertTrue(fm.fileExists(atPath: photoURL.path))
+
+        PendingFile.removeTemporaryCopies([noteURL, photoURL])
+        XCTAssertFalse(fm.fileExists(atPath: noteURL.path))
+        XCTAssertFalse(fm.fileExists(atPath: photoURL.path))
+    }
+
+    func testLoadForUploadRemovesTemporaryCopyImmediatelyAfterReading() throws {
+        let fm = FileManager.default
+        let inboxDir = fm.temporaryDirectory.appending(path: "leash-inbox-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: inboxDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: inboxDir) }
+
+        let copyURL = inboxDir.appending(path: "picked.pdf")
+        let payload = Data("pdf-copy-content".utf8)
+        try payload.write(to: copyURL)
+
+        let result = PendingFile.loadForUpload(.success([copyURL]), removeCopies: true)
+        XCTAssertNil(result.errorMessage)
+        XCTAssertEqual(result.files.count, 1)
+        XCTAssertEqual(result.files[0].name, "picked.pdf")
+        if case .upload(let loaded) = result.files[0].source {
+            XCTAssertEqual(loaded, payload)
+        } else {
+            XCTFail("Expected in-memory upload data")
+        }
+        // Bytes are already in memory, so the temporary copy must be gone immediately.
+        XCTAssertFalse(fm.fileExists(atPath: copyURL.path))
+    }
+
+    func testLoadForUploadReportsErrorsAndNeverFailsSilently() throws {
+        let fm = FileManager.default
+        let tmpDir = fm.temporaryDirectory.appending(path: "leash-upload-err-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmpDir) }
+
+        // 1. Unreadable file (no read permissions) reports error and still cleans up temporary copy.
+        let lockedURL = tmpDir.appending(path: "locked.txt")
+        try Data("secret".utf8).write(to: lockedURL)
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: lockedURL.path)
+        let lockedResult = PendingFile.loadForUpload(.success([lockedURL]), removeCopies: true)
+        XCTAssertTrue(lockedResult.files.isEmpty)
+        XCTAssertEqual(lockedResult.unreadable, ["locked.txt"])
+        XCTAssertNotNil(lockedResult.errorMessage)
+        XCTAssertFalse(fm.fileExists(atPath: lockedURL.path))
+
+        // 2. Missing file reports unreadable error.
+        let missingURL = tmpDir.appending(path: "missing.txt")
+        let missingResult = PendingFile.loadForUpload(.success([missingURL]), removeCopies: true)
+        XCTAssertTrue(missingResult.files.isEmpty)
+        XCTAssertEqual(missingResult.unreadable, ["missing.txt"])
+        XCTAssertNotNil(missingResult.errorMessage)
+
+        // 3. Picker-level failure surfaces an error message instead of returning empty silence.
+        let pickerError = NSError(domain: "LeashTest", code: 42, userInfo: [NSLocalizedDescriptionKey: "Picker failed"])
+        let failedUpload = PendingFile.loadForUpload(.failure(pickerError))
+        XCTAssertTrue(failedUpload.files.isEmpty)
+        XCTAssertEqual(failedUpload.errorMessage, "Picker failed")
+
+        let failedMac = PendingFile.load(.failure(pickerError), hostContext: nil)
+        XCTAssertTrue(failedMac.files.isEmpty)
+        XCTAssertEqual(failedMac.errorMessage, "Picker failed")
+    }
 }

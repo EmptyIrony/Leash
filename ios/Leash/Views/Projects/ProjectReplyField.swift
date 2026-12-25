@@ -49,7 +49,7 @@ struct ProjectReplyField: View {
         .animation(Motion.layout, value: reply.images.count + reply.files.count)
         .animation(Motion.quick, value: focused || canSend)
         .photosPicker(isPresented: $picksPhotos, selection: $picked, maxSelectionCount: 4, matching: .images)
-        .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { reply.add(load($0)) }
+        .attachmentFilePicker(isPresented: $picksFiles) { reply.add(load($0)) }
         .onChange(of: picked) { _, items in loadPictures(items) }
         .onChange(of: reply.focusTick) { _, _ in focused = true }
         .composerKeys(focused: focused && commands.canReply, pastes: true) { paste($0) }

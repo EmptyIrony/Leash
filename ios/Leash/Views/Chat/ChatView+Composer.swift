@@ -236,7 +236,7 @@ extension ChatView {
             if let e { AccessibilityNotification.Announcement(e).post() }
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) {
+        .attachmentFilePicker(isPresented: $showFileImporter) {
             #if os(macOS)
             addFiles(PendingFile.load($0, agent: store.agent, model: model))
             #else
