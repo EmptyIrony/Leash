@@ -50,7 +50,11 @@ final class OutboxTests: XCTestCase {
         XCTAssertEqual([a, b, other].map { box.item($0)?.state }, [.late, .held, .waiting])
         XCTAssertNil(box.next(in: "s", now: at(360)))
         let c = message(box, "c", at: at(370))
-        XCTAssertEqual(box.item(c)?.state, .held, "written without a link behind them")
+        XCTAssertEqual(box.next(in: "s", now: at(370))?.id, c, "the user saw them and wrote on, also without a link")
+        let e = message(box, "e", at: at(371))
+        box.expire(now: at(370 + Outbox.autoSendLimit))
+        XCTAssertEqual([c, e].map { box.item($0)?.state }, [.late, .held], "it holds what waited behind it")
+        box.remove(e)
 
         // sent on a working link, with the unsent ones before the user's eyes: it goes
         let d = message(box, "d", sendingNow: true, at: at(380))
@@ -62,7 +66,13 @@ final class OutboxTests: XCTestCase {
         XCTAssertEqual(box.item(b)?.state, .held, "sending the first does not send the rest")
         box.sendAgain(b, after: nil, sendingNow: false, now: at(401))
         XCTAssertEqual(box.items(in: "s").map(\.id), [a, b, c], "what the user sends follows in order")
-        XCTAssertEqual(box.items(in: "s").map(\.state), [.waiting, .waiting, .held])
+        XCTAssertEqual(box.items(in: "s").map(\.state), [.waiting, .waiting, .late])
+
+        let shell = Outbox()
+        let refused = shell.write("make", kind: .shell, in: "s", agent: "claude", after: nil, sendingNow: false, now: t0).id
+        let behind = message(shell, "b")
+        shell.setNotSent(refused, .failed)
+        XCTAssertEqual(shell.next(in: "s", now: t0)?.id, behind, "a command holds nothing")
 
         for why in [OutboxItem.State.failed, .movedOn, .unsure] {
             let box = Outbox()

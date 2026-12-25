@@ -61,6 +61,8 @@ struct OutboxItem: Codable, Identifiable, Equatable {
     var attempted = false
     /// The user took it out of the bridge's queue to have it back, and the answer may have been lost.
     var wantedBack: Bool?
+    /// What was not sent already when the user wrote this: they saw it and wrote on, so it does not hold this one.
+    var seen: [String]?
     var state: State = .waiting
 
     var blobs: [String] { images + files.compactMap(\.blob) }
@@ -204,12 +206,13 @@ final class Outbox {
             #endif
             }
         }
+        item.seen = items(in: sessionId).filter(\.state.isNotSent).map(\.id)
         put(item, byUser: sendingNow, ahead: sendingNow)
         save(adding: added)
         return item
     }
 
-    /// `ahead`: the user sends it with what was not sent before their eyes. It goes before that, or it would be held too.
+    /// `ahead`: before what was not sent, as the transcript is about to have it.
     private func put(_ item: OutboxItem, byUser sendingNow: Bool, ahead: Bool) {
         if sendingNow { byUser.insert(item.id) }
         let at = ahead ? items.firstIndex { $0.sessionId == item.sessionId && $0.state.isNotSent } : nil
@@ -247,13 +250,15 @@ final class Outbox {
     }
 
     /// Once a message is not sent, those after it in the conversation do not go out by themselves either: "now push it"
-    /// is not what the user meant without the first half. One the bridge may have is not judged before it was asked.
+    /// is not what the user meant without the first half. One the bridge may have is not judged before it was asked. A
+    /// command holds nothing.
     private func holdBack() -> Set<String> {
-        var broken = Set<String>(), changed = Set<String>()
+        var broken: [String: Set<String>] = [:], changed = Set<String>()
         for i in items.indices {
             let item = items[i]
-            if item.state.isNotSent { broken.insert(item.sessionId) }
-            guard broken.contains(item.sessionId), item.kind == .message, item.state == .waiting, !item.attempted, !isUnderWay(item.id) else { continue }
+            guard item.kind == .message else { continue }
+            if item.state.isNotSent { broken[item.sessionId, default: []].insert(item.id) }
+            guard broken[item.sessionId]?.isSubset(of: item.seen ?? []) == false, item.state == .waiting, !item.attempted, !isUnderWay(item.id) else { continue }
             items[i].state = .held
             byUser.remove(item.id)
             quiet.remove(item.id)

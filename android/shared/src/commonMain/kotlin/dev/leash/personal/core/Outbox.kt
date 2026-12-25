@@ -33,6 +33,8 @@ data class OutboxItem(
     val attempted: Boolean = false,
     /** The user took it out of the bridge's queue to have it back, and the answer may have been lost. */
     val wantedBack: Boolean = false,
+    /** What was not sent already when the user wrote this: they saw it and wrote on, so it does not hold this one. */
+    val seen: List<String> = emptyList(),
     val state: State = State.Waiting,
 ) {
     enum class Kind { Message, Shell }
@@ -194,6 +196,7 @@ class Outbox(private val scope: CoroutineScope, private val store: OutboxStore? 
             files = files.map { OutboxItem.File(it.name, it.size.toLong(), blob = hold(it.data)) } +
                 links.map { OutboxItem.File(it["name"].string.orEmpty(), it["size"].long, link = it) },
             steer = steer, writtenAt = Clock.now(), after = after,
+            seen = inSession(sessionId).filter { it.state.isNotSent }.map { it.id },
         )
         if (quiet) this.quiet += item.id
         put(item, sendingNow, ahead = sendingNow)
@@ -201,7 +204,7 @@ class Outbox(private val scope: CoroutineScope, private val store: OutboxStore? 
         return item(item.id) ?: item
     }
 
-    /** [ahead]: the user sends it with what was not sent before their eyes. It goes before that, or it would be held too. */
+    /** [ahead]: before what was not sent, as the transcript is about to have it. */
     private fun put(item: OutboxItem, sendingNow: Boolean, ahead: Boolean) {
         if (sendingNow) byUser += item.id
         val at = if (ahead) items.indexOfFirst { it.sessionId == item.sessionId && it.state.isNotSent } else -1
@@ -239,14 +242,16 @@ class Outbox(private val scope: CoroutineScope, private val store: OutboxStore? 
 
     /**
      * Once a message is not sent, those after it in the conversation do not go out by themselves either: "now push it" is not what
-     * the user meant without the first half. One the bridge may have is not judged before it was asked.
+     * the user meant without the first half. One the bridge may have is not judged before it was asked. A command holds
+     * nothing.
      */
     private fun holdBack(): Set<String> {
-        val broken = HashSet<String>()
+        val broken = HashMap<String, MutableSet<String>>()
         val changed = HashSet<String>()
         val next = items.map { i ->
-            if (i.state.isNotSent) broken += i.sessionId
-            if (i.sessionId !in broken || i.kind != OutboxItem.Kind.Message || i.state != OutboxItem.State.Waiting || i.attempted || isUnderWay(i.id)) return@map i
+            if (i.kind != OutboxItem.Kind.Message) return@map i
+            if (i.state.isNotSent) broken.getOrPut(i.sessionId) { HashSet() } += i.id
+            if (broken[i.sessionId].orEmpty().all { it in i.seen } || i.state != OutboxItem.State.Waiting || i.attempted || isUnderWay(i.id)) return@map i
             byUser -= i.id
             quiet -= i.id
             changed += i.sessionId
