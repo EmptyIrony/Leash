@@ -216,7 +216,7 @@ struct SubagentTranscript: View {
                 if g.live {
                     if !item.needsAction && !g.hasVisibleSteps {
                         RoseWaitView(
-                            label: String(localized: "Thinking"),
+                            label: String(localized: "status.thinking", defaultValue: "Thinking", comment: "Waiting status label beside the rose figure while the agent is thinking"),
                             labelSize: 13,
                             startedAt: item.startedAt
                         )

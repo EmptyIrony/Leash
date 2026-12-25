@@ -107,7 +107,7 @@
     <string name="allow">Allow</string>
     <string name="deny">Deny</string>
     <!-- chips -->
-    <string name="thinking">Thinking</string>
+    <string name="thinking">Effort</string>
     <string name="provider_other">Other</string>
     <string name="effort_blurb_default">Use the model’s own default.</string>
     <string name="effort_blurb_low">Fastest answers, light reasoning.</string>

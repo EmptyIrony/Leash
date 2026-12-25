@@ -445,7 +445,7 @@ struct StatsLine: View {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
                     if let t = stats.ttftMs { GridRow { label("First token"); value(durationText(Double(t) / 1000)) } }
                     if let d = stats.durationMs { GridRow { label("Duration"); value(durationText(Double(d) / 1000)) } }
-                    if let t = stats.thoughtTokens { GridRow { label("Thinking"); value(compactNumber(t) + " tok") } }
+                    if let t = stats.thoughtTokens { GridRow { label(verbatim: String(localized: "stats.thinking", defaultValue: "Thinking", comment: "Turn statistics row label for thinking tokens")); value(compactNumber(t) + " tok") } }
                     if let c = stats.cachedTokens, c > 0 { GridRow { label("Cached"); value(compactNumber(c) + " tok") } }
                     if let usd = stats.costUsd, usd > 0 { GridRow { label("Est. Cost"); value(UsageFormat.usd(usd)) } }
                     if let r = stats.stopReason { GridRow { label("Stop"); value(r) } }
@@ -471,8 +471,10 @@ struct StatsLine: View {
     }
     #if os(macOS)
     private func label(_ s: LocalizedStringKey) -> some View { Text(s).font(Theme.MacFont.meta).foregroundStyle(Theme.textTertiary) }
+    private func label(verbatim s: String) -> some View { Text(verbatim: s).font(Theme.MacFont.meta).foregroundStyle(Theme.textTertiary) }
     #else
     private func label(_ s: LocalizedStringKey) -> some View { Text(s).font(.caption2).foregroundStyle(Theme.textTertiary) }
+    private func label(verbatim s: String) -> some View { Text(verbatim: s).font(.caption2).foregroundStyle(Theme.textTertiary) }
     #endif
     private func value(_ s: String) -> some View { Text(s).font(Theme.monoSmall).foregroundStyle(Theme.textSecondary) }
 }

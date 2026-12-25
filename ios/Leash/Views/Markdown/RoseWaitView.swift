@@ -5,7 +5,7 @@ import SwiftUI
 /// "Thinking" label. Skips appearing if the first chunk arrives within 300ms; otherwise fades in over
 /// 280ms from scale 0.9 and fades out over 200ms when streaming begins. Driven by `StreamFrameClock`.
 struct RoseWaitView: View {
-    var label: String = String(localized: "Thinking")
+    var label: String = String(localized: "status.thinking", defaultValue: "Thinking", comment: "Waiting status label beside the rose figure while the agent is thinking")
     var labelSize: CGFloat = 13
     /// When the turn started (used to honour the 300ms fast-chunk grace period accurately).
     var startedAt: Date? = nil

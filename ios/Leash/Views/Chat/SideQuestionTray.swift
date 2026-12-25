@@ -91,7 +91,7 @@ struct SideQuestionTray: View {
             Label(e, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(Theme.danger)
                 .padding(.trailing, 8).padding(.bottom, 6)
         } else {
-            RoseWaitView(label: String(localized: "Thinking"), labelSize: 13)
+            RoseWaitView(label: String(localized: "status.thinking", defaultValue: "Thinking", comment: "Waiting status label beside the rose figure while the agent is thinking"), labelSize: 13)
                 .frame(minHeight: 32, alignment: .leading)
                 .padding(.bottom, 4)
                 .transition(.opacity.animation(.easeOut(duration: StreamTokens.waitFadeOutSeconds)))

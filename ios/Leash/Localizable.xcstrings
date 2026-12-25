@@ -11356,16 +11356,6 @@
         }
       }
     },
-    "Thinking": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "思考强度"
-          }
-        }
-      }
-    },
     "Thinking…": {
       "localizations": {
         "zh-Hans": {
@@ -18651,6 +18641,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 完成"
+          }
+        }
+      }
+    },
+    "picker.effort": {
+      "comment": "Title of the thinking effort picker",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Effort"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "思考强度"
+          }
+        }
+      }
+    },
+    "stats.thinking": {
+      "comment": "Turn statistics row label for thinking tokens",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thinking"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "思考"
+          }
+        }
+      }
+    },
+    "status.thinking": {
+      "comment": "Waiting status label beside the rose figure while the agent is thinking",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thinking"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "思考中"
           }
         }
       }

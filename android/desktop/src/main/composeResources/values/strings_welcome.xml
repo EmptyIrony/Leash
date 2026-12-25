@@ -51,7 +51,7 @@
     <string name="welcome_starter_bugs_prompt">Check this codebase for easily missed edge cases, concurrency hazards or performance bottlenecks.</string>
     <string name="welcome_starter_ideas">Suggest improvements</string>
     <string name="welcome_starter_ideas_prompt">Looking at architecture, performance and the user experience, give the 3 improvements most worth making.</string>
-    <string name="welcome_effort">Thinking</string>
+    <string name="welcome_effort">Effort</string>
     <string name="welcome_orchestrator">Orchestrator</string>
     <string name="welcome_ws_search">Search folders…</string>
     <string name="welcome_ws_cc_note">Claude Code maps ~/workspace → /config/workspace</string>

@@ -97,7 +97,7 @@ struct ModelEffortPopover: View {
                     .buttonStyle(.pressable)
                     .accessibilityLabel(Text("Switch model, \(m.currentName)"))
                 } else {
-                    Text("Thinking")
+                    Text(String(localized: "picker.effort", defaultValue: "Effort", comment: "Title of the thinking effort picker"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.textSecondary)
                 }

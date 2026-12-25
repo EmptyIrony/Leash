@@ -54,7 +54,7 @@ struct ActivityRow: View {
             HStack(alignment: .center, spacing: 8) {
                 if isPureThinking {
                     RoseWaitView(
-                        label: String(localized: "Thinking"),
+                        label: String(localized: "status.thinking", defaultValue: "Thinking", comment: "Waiting status label beside the rose figure while the agent is thinking"),
                         labelSize: 13,
                         startedAt: turnStartedAt
                     )
