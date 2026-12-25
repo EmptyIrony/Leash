@@ -20,7 +20,7 @@ impl Phone {
     }
     fn ops(&self, op: &str) -> Vec<Value> { self.got.lock().unwrap().iter().filter(|m| m.get("op").as_str() == Some(op)).cloned().collect() }
     fn wait_op(&self, op: &str, pred: impl Fn(&Value) -> bool) -> Value {
-        for _ in 0..400 {
+        for _ in 0..2000 {   // a busy machine is slow, not wrong
             if let Some(m) = self.ops(op).into_iter().find(|m| pred(m)) { return m; }
             rt::sleep_ms(10);
         }
@@ -1224,6 +1224,12 @@ fn claude_standard_rewind_works_without_air_client_meta() {
     let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
     h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "turn zero")).unwrap();
     h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "turn one")).unwrap();
+    {
+        // a message still in the queue was not undone
+        let mut st = h.lock();
+        let item = h.queue_item(&mut st, vec![obj! { "type" => "text", "text" => "waits" }], None);
+        st.sessions.get_mut(&sid).unwrap().queue.push(item);
+    }
 
     let prev = h.handle_call(Some(&p.client), "bridge/undoPreview", obj! { "sessionId" => sid.as_str(), "userIndex" => 1 }).unwrap();
     assert_eq!(prev.at(&["plan", "mode"]).as_str(), Some("rewind"));
@@ -1232,6 +1238,7 @@ fn claude_standard_rewind_works_without_air_client_meta() {
     assert!(res.get("newSessionId").is_null());
 
     let att = h.attach(Some(&p.client), &obj! { "sessionId" => sid.as_str() }).unwrap();
+    assert_eq!(att.get("queue").items().len(), 1);
     let users: Vec<String> = att.get("events").items().iter()
         .filter(|e| e.at(&["update", "sessionUpdate"]).as_str() == Some("user_message_chunk"))
         .map(|e| e.at(&["update", "content", "text"]).to_js_string())

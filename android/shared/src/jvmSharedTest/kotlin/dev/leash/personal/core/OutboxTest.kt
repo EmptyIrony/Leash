@@ -53,8 +53,7 @@ class OutboxTest {
         assertEquals(OutboxItem.State.Late, o.state(fresh))
         assertEquals(OutboxItem.State.Waiting, o.state(tried))
         o.apply(PromptStatus(tried, PromptState.Unknown))
-        o.expire()
-        assertEquals(OutboxItem.State.Late, o.state(tried))
+        assertEquals("the one before it was not sent", OutboxItem.State.Held, o.state(tried))
         assertNull(o.nextDeadline)
     }
 
@@ -73,7 +72,9 @@ class OutboxTest {
         assertEquals(OutboxItem.State.Waiting, after(PromptState.Accepted))
         assertEquals(OutboxItem.State.HandedOver, after(PromptState.Queued))
         assertEquals(OutboxItem.State.Unsure, after(PromptState.Unsure))
-        for (s in listOf(PromptState.Running, PromptState.Done, PromptState.Dropped)) assertNull(after(s))
+        assertEquals(OutboxItem.State.Taken, after(PromptState.Running))
+        for (s in listOf(PromptState.Done, PromptState.Dropped)) assertNull(after(s))
+        assertNull("too late: it runs", after(PromptState.Running) { discard(it) })
         // what the user threw away stays until the bridge was told, unless the agent has it anyway
         assertEquals(OutboxItem.State.Discarding, after(PromptState.Unknown) { discard(it) })
         assertEquals(OutboxItem.State.Discarding, after(PromptState.Queued) { discard(it) })
@@ -104,8 +105,9 @@ class OutboxTest {
         val b = o.sendAgain(unsure, basis, sendingNow = false)!!
         assertNotEquals(unsure, b.id)
         assertFalse(b.attempted || o.isByUser(b.id))
-        assertEquals(listOf(last, a.id, b.id), o.items.map { it.id })
-        assertNull("one that is on its way already", o.sendAgain(last, basis, sendingNow = true))
+        assertEquals("what the user sends follows in order", listOf(a.id, b.id, last), o.items.map { it.id })
+        assertEquals("sending the first does not send the rest", OutboxItem.State.Held, o.state(last))
+        assertNull("one that is on its way already", o.sendAgain(a.id, basis, sendingNow = true))
     }
 
     @Test fun aShellCommandIsNeverNextAndShowsOnlyWhenItWasNotSent() = runTest {
@@ -118,6 +120,128 @@ class OutboxTest {
         assertEquals(OutboxItem.State.Late, o.state(id))
         assertEquals(listOf(id), o.bubbles("s").map { it.id })
         assertNull(o.next("s"))
+    }
+
+    // MARK: one that was not sent
+
+    /** "Now push it" does not go out without the message before it. */
+    @Test fun onceOneIsNotSentTheLaterOnesAreTheUsersToSendToo() = runTest {
+        val o = outbox()
+        val a = o.write("a")
+        now += 240_000
+        val b = o.write("b"); val other = o.write("other", "claude", "x").id
+        now += 120_000
+        assertEquals(setOf("s"), o.expire())
+        assertEquals(listOf(OutboxItem.State.Late, OutboxItem.State.Held, OutboxItem.State.Waiting), listOf(a, b, other).map { o.state(it) })
+        val c = o.write("c")
+        assertEquals("written without a link behind them", OutboxItem.State.Held, o.state(c))
+
+        // sent on a working link, with the unsent ones before the user's eyes: it goes
+        val d = o.write("d", sendingNow = true)
+        assertEquals(d, o.next("s")!!.id)
+        o.remove(d)
+        assertNull(o.next("s"))
+
+        o.sendAgain(a, null, sendingNow = false)
+        assertEquals("sending the first does not send the rest", OutboxItem.State.Held, o.state(b))
+        o.sendAgain(b, null, sendingNow = false)
+        assertEquals(listOf(a, b, c), o.inSession("s").map { it.id })
+        assertEquals(listOf(OutboxItem.State.Waiting, OutboxItem.State.Waiting, OutboxItem.State.Held), o.inSession("s").map { it.state })
+
+        for (why in listOf(OutboxItem.State.Failed, OutboxItem.State.MovedOn, OutboxItem.State.Unsure)) {
+            val box = outbox()
+            val first = box.write("a", sendingNow = true); val next = box.write("b", sendingNow = true)
+            box.begin(first)
+            box.setNotSent(first, why)
+            assertEquals("$why", OutboxItem.State.Held, box.state(next))
+            box.discard(first)
+            assertNull("discarding the first does not send the rest", box.next("s"))
+        }
+    }
+
+    /** Sent by the user on a working link, it is held to no rule; that ends as soon as it has to wait. */
+    @Test fun aMessageThatHasToWaitIsUnderTheRulesAgain() = runTest {
+        for (wait in listOf<(Outbox, String) -> Unit>({ o, id -> o.park(id) }, { o, _ -> o.conversationLeft("s") }, { o, _ -> o.linkDown() })) {
+            val o = outbox()
+            val id = o.write("a", sendingNow = true)
+            o.begin(id)
+            assertNull(o.nextDeadline)
+            wait(o, id)
+            o.release(id)
+            assertFalse(o.isByUser(id))
+            now += 5 * 3600_000L
+            o.expire()
+            assertEquals(OutboxItem.State.Late, o.state(id))
+        }
+    }
+
+    // MARK: until the agent has it
+
+    /** The echo comes before the agent has the message, so the copy here outlives it. */
+    @Test fun aCopyIsKeptUntilTheTurnIsOver() = runTest {
+        fun taken(o: Outbox) = o.write("a", sendingNow = true).also { o.begin(it); o.attempt(it); o.take(it) }
+        val o = outbox()
+        val id = taken(o)
+        assertEquals(OutboxItem.State.Taken, o.state(id))
+        assertTrue("out of sight", o.bubbles("s").isEmpty())
+        val next = o.write("b")
+        assertEquals("the next one does not wait for the turn", next, o.next("s")!!.id)
+        o.remove(next)
+        o.turnEnded("s")
+        assertEquals("its own call says what became of it", OutboxItem.State.Taken, o.state(id))
+        o.answered(id)
+        o.turnEnded("other")
+        assertEquals(OutboxItem.State.Taken, o.state(id))
+        o.turnEnded("s")
+        assertNull(o.state(id))
+
+        for ((state, becomes) in listOf(PromptState.Running to OutboxItem.State.Taken, PromptState.Unsure to OutboxItem.State.Unsure,
+            PromptState.Unknown to OutboxItem.State.Waiting, PromptState.Queued to OutboxItem.State.HandedOver, PromptState.Done to null, PromptState.Dropped to null)) {
+            val box = outbox()
+            val copy = taken(box)
+            box.linkDown()
+            assertEquals(mapOf("s" to "claude"), box.sessionsNeedingLink())
+            assertEquals(listOf(copy), box.toAskAbout("s"))
+            assertFalse("nothing is on its way", box.isBusy("s"))
+            box.apply(PromptStatus(copy, state))
+            assertEquals("$state", becomes, box.state(copy))
+        }
+    }
+
+    /** The bridge forgets after seven days: then "unknown" does not say that a message never ran. */
+    @Test fun anOldMessageTheBridgeDoesNotKnowMayHaveRun() = runTest {
+        val o = outbox()
+        val id = o.write("a")
+        o.attempt(id)
+        o.linkDown()
+        now += 8L * 24 * 3600_000
+        o.apply(PromptStatus(id, PromptState.Unknown))
+        assertEquals(OutboxItem.State.Unsure, o.state(id))
+    }
+
+    /** Taken out of the bridge's queue to be edited, and the answer with its text got lost. */
+    @Test fun aMessageTheUserWantsBackIsNotDropped() = runTest {
+        for ((state, becomes) in listOf(PromptState.Dropped to OutboxItem.State.Failed, PromptState.Unknown to OutboxItem.State.Failed,
+            PromptState.Queued to OutboxItem.State.HandedOver, PromptState.Done to null)) {
+            val o = outbox()
+            val id = o.write("a")
+            o.attempt(id); o.handOver(id); o.wantBack(id); o.linkDown()
+            o.apply(PromptStatus(id, state))
+            assertEquals("$state", becomes, o.items.firstOrNull()?.state)
+            if (state == PromptState.Dropped) assertNotEquals("the bridge does not take that id again", id, o.items.single().id)
+        }
+    }
+
+    @Test fun uploadsAreRepeatedBeforeTheHostClearsThemAway() = runTest {
+        val o = outbox()
+        val id = o.write("s", "claude", "see", files = listOf(PendingFile("a.txt", byteArrayOf(1)))).id
+        assertTrue(o.item(id)!!.files[0].needsUpload())
+        o.uploaded(id, 0, jsonObj("type" to "resource_link", "uri" to "file:///tmp/a.txt"))
+        now += 3600_000
+        assertFalse(o.item(id)!!.files[0].needsUpload())
+        now += 2L * 24 * 3600_000
+        assertTrue(o.item(id)!!.files[0].needsUpload())
+        assertFalse("one that was there from the start", OutboxItem.File("b", link = jsonObj("uri" to "file:///b")).needsUpload())
     }
 
     @Test fun aLostLinkMakesEverythingWaitForTheNextOne() = runTest {
@@ -144,7 +268,7 @@ class OutboxTest {
     @Test fun theFilesHoldTheOutboxAndNothingElse() = runTest {
         withFolder { folder ->
             val store = FileOutboxStore(folder)
-            assertTrue(store.load().isEmpty())
+            assertEquals(emptyList<OutboxItem>(), store.load())
             assertTrue(store.save(listOf(item("1", listOf("p1"))), mapOf("p1" to byteArrayOf(1, 2)), emptyList()))
             assertEquals(listOf(item("1", listOf("p1"))), FileOutboxStore(folder).load())
             assertArrayEquals(byteArrayOf(1, 2), store.blob("p1"))
@@ -162,7 +286,8 @@ class OutboxTest {
         withFolder { folder ->
             folder.mkdirs()
             File(folder, "outbox.json").writeText("not json")
-            assertTrue(FileOutboxStore(folder).load().isEmpty())
+            assertEquals(emptyList<OutboxItem>(), FileOutboxStore(folder).load())
+            assertEquals("kept as it was", "not json", File(folder, "outbox-damaged.json").readText())
             // a folder that cannot be made: a file is in its place
             val blocked = File(folder, "blocked").apply { writeText("x") }
             assertFalse(FileOutboxStore(blocked).save(listOf(item("1")), emptyMap(), emptyList()))
@@ -176,9 +301,55 @@ class OutboxTest {
             override suspend fun blob(name: String): ByteArray? = null
         }
         val o = outbox(full)
+        o.load()
         val i = o.write("s", "claude", "photo", images = listOf(byteArrayOf(7)))
         runCurrent()
         assertArrayEquals(byteArrayOf(7), o.blob(i.images.single()))
+    }
+
+    /** One that cannot be decoded does not take the others with it, nor their pictures. */
+    @Test fun aDamagedEntryIsSetAside() = runTest {
+        withFolder { folder ->
+            val store = FileOutboxStore(folder)
+            store.save(listOf(item("1", listOf("p1")), item("2", listOf("p2"))), mapOf("p1" to byteArrayOf(1), "p2" to byteArrayOf(2)), emptyList())
+            val index = File(folder, "outbox.json")
+            index.writeText(index.readText().replaceFirst("HandedOver", "Damaged"))
+            assertEquals(listOf("2"), FileOutboxStore(folder).load()!!.map { it.id })
+            assertTrue("\"1\"" in File(folder, "outbox-damaged.json").readText())
+            assertArrayEquals(byteArrayOf(1), store.blob("p1"))
+        }
+    }
+
+    /** What cannot be read now is not written over, and comes back. */
+    @Test fun anIndexThatCannotBeReadNowIsNotLost() = runTest {
+        withFolder { folder ->
+            FileOutboxStore(folder).save(listOf(item("1", listOf("p1"))), mapOf("p1" to byteArrayOf(1)), emptyList())
+            // a folder in its place stands for a file that cannot be opened
+            val index = File(folder, "outbox.json"); val aside = File(folder, "aside.json")
+            assertTrue(index.renameTo(aside) && index.mkdir())
+            assertNull(FileOutboxStore(folder).load())
+            assertTrue(index.delete() && aside.renameTo(index))
+            assertEquals(listOf("1"), FileOutboxStore(folder).load()!!.map { it.id })
+            assertArrayEquals(byteArrayOf(1), FileOutboxStore(folder).blob("p1"))
+        }
+        val store = object : OutboxStore {
+            var readable = false
+            val inner = InMemoryOutboxStore(listOf(item("old").copy(sessionId = "x", writtenAt = now)))
+            override suspend fun load() = if (readable) inner.load() else null
+            override suspend fun save(items: List<OutboxItem>, adding: Map<String, ByteArray>, removing: List<String>) = inner.save(items, adding, removing)
+            override suspend fun blob(name: String) = inner.blob(name)
+        }
+        val o = outbox(store)
+        assertFalse(o.load())
+        val new = o.write("s", "claude", "new", images = listOf(byteArrayOf(7)))
+        runCurrent()
+        assertEquals(listOf("old"), store.inner.items.map { it.id })
+        store.readable = true
+        assertTrue(o.load())
+        runCurrent()
+        assertEquals(listOf("old", new.id), o.items.map { it.id })
+        assertEquals(listOf("old", new.id), store.inner.items.map { it.id })
+        assertArrayEquals(byteArrayOf(7), store.inner.blob(new.images.single()))
     }
 
     @Test fun loadingDropsWhatNobodyTouchedForAMonth() = runTest {

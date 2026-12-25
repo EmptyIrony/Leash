@@ -479,6 +479,7 @@ impl Hub {
         let hidden_sessions = load_hidden_ids(o.state_dir.as_deref(), &id);
         let checkpoints = undo::load_checkpoints(o.state_dir.as_deref(), &id);
         let sent = sent::SentLog::load(sent::sent_path(o.state_dir.as_deref(), &id).as_deref());
+        if sent.is_unread() { (o.log)(format!("the record of sent prompts ({}) cannot be read: a message an app asks about may have run", id)); }
         let bytes_per_token = crate::usage::BytesPerToken::load(bytes_per_token_path(o.state_dir.as_deref(), &id).as_deref());
         let state_dir = o.state_dir.clone();
         let idle_close_ms = o.idle_close_ms;

@@ -56,7 +56,7 @@ final class BridgeConnection: NSObject {
     /// Waits for the answer to a ping…
     private var pongTask: Task<Void, Never>?
     /// …the one whose answer is due first: later pings do not move that.
-    private var pongDue: (pinged: Date, patience: TimeInterval)?
+    private var pongDue: (pinged: Date, patience: TimeInterval, mostExtra: TimeInterval)?
     private var pingNumber = 0
     private var networkMonitor: NWPathMonitor?
     private var network = NetworkChanges()
@@ -183,7 +183,7 @@ final class BridgeConnection: NSObject {
     func check() {
         guard state == .connected else { ensureConnected(); return }
         guard let task else { return }
-        ping(task, gen: generation, patience: route == nil ? LinkTiming.check : LinkTiming.checkThroughTailnet)
+        ping(task, gen: generation, patience: route == nil ? LinkTiming.check : LinkTiming.checkThroughTailnet, mostExtra: LinkTiming.mostExtraForCheck)
     }
 
     // MARK: network
@@ -362,7 +362,7 @@ final class BridgeConnection: NSObject {
     }
 
     /// Pings, and replaces the link when nothing comes back in time.
-    private func ping(_ t: URLSessionWebSocketTask, gen: Int, patience: TimeInterval) {
+    private func ping(_ t: URLSessionWebSocketTask, gen: Int, patience: TimeInterval, mostExtra: TimeInterval = LinkTiming.mostExtra) {
         pingNumber += 1
         let number = pingNumber
         let mark = timing.sent
@@ -376,17 +376,17 @@ final class BridgeConnection: NSObject {
             }
         }
         let now = Date()
-        if let due = pongDue, due.pinged.addingTimeInterval(due.patience) <= now.addingTimeInterval(patience) { return }
+        if let due = pongDue, due.mostExtra <= mostExtra, due.pinged.addingTimeInterval(due.patience) <= now.addingTimeInterval(patience) { return }
         pongAnswered()
-        pongDue = (now, patience)
+        pongDue = (now, patience, mostExtra)
         pongTask = Task { [weak self] in
             while true {
                 guard !Task.isCancelled, let self, gen == self.generation, self.task === t else { return }
-                let deadline = self.timing.deadline(pinged: now, heard: self.lastInboundAt, patience: patience)
+                let deadline = self.timing.deadline(pinged: now, heard: self.lastInboundAt, patience: patience, mostExtra: mostExtra)
                 let late = -deadline.timeIntervalSinceNow
                 if late >= 0 {
                     // The app (or the computer) slept through the deadline: the answer may just not have been read yet.
-                    if late > 3 { self.pongDue = nil; self.ping(t, gen: gen, patience: LinkTiming.check); return }
+                    if late > 3 { self.pongDue = nil; self.ping(t, gen: gen, patience: LinkTiming.check, mostExtra: LinkTiming.mostExtraForCheck); return }
                     self.replace(t, error: BridgeError(code: -4, message: "The bridge stopped answering"), gen: gen)
                     return
                 }

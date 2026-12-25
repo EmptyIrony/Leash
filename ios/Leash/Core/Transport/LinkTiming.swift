@@ -18,6 +18,8 @@ struct LinkTiming {
     /// At most this much more for bytes under way.
     static let mostExtra: TimeInterval = 10 * 60
     static let mostExtraForReady: TimeInterval = 2 * 60
+    /// The same when there is a reason to doubt the link: what was given to a dead one must not hide that for minutes.
+    static let mostExtraForCheck: TimeInterval = 30
     /// The bridge announces frames from this size on (`bulk`).
     static let bulkFrame = 64 * 1024
 
@@ -44,9 +46,29 @@ struct LinkTiming {
     }
 
     /// When a link whose ping is still unanswered counts as dead. Any frame that arrives is a sign of life.
-    func deadline(pinged: Date, heard: Date, patience: TimeInterval) -> Date {
-        max(pinged, heard).addingTimeInterval(patience + extra)
+    func deadline(pinged: Date, heard: Date, patience: TimeInterval, mostExtra: TimeInterval = Self.mostExtra) -> Date {
+        max(pinged, heard).addingTimeInterval(patience + min(mostExtra, extra))
     }
+}
+
+/// How much of a transcript is asked for at once. A page that did not come in time is asked for again in smaller ones,
+/// until the network changes.
+struct PageSize {
+    /// The bridge's own page, and the smallest it makes (bridge-rs snapshot.rs).
+    static let standard = 512 * 1024
+    static let smallest = 64 * 1024
+    /// A connection that goes sooner did not go because of the page.
+    static let slow: TimeInterval = 10
+
+    /// Nil: as large as the bridge makes them.
+    private(set) var bytes: Int?
+
+    mutating func missed(after waited: TimeInterval, timedOut: Bool) {
+        guard timedOut || waited >= Self.slow else { return }
+        bytes = max(Self.smallest, (bytes ?? Self.standard) / 4)
+    }
+
+    mutating func reset() { bytes = nil }
 }
 
 /// What a change of the network asks of the link. A path that flaps reports many changes: they are taken together, and

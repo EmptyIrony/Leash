@@ -5,7 +5,9 @@ import dev.leash.personal.core.protocol.AgentSummary
 import dev.leash.personal.core.protocol.BridgeHost
 import dev.leash.personal.core.protocol.BridgeInfo
 import dev.leash.personal.core.protocol.PromptState
+import dev.leash.personal.core.protocol.RequeueResult
 import dev.leash.personal.core.protocol.ShellResult
+import dev.leash.personal.core.protocol.UnqueueResult
 import dev.leash.personal.core.protocol.UploadResult
 import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.CompletableDeferred
@@ -29,6 +31,9 @@ class FakeBridge(private val link: FakeLink) {
     /** The link goes before the next message or command reaches the bridge, or after it did and before any answer. */
     var loseNextFrame = false
     var loseNextAnswer = false
+    var refusesRequeue = false
+    /** The size of the last page asked for. */
+    var pageBytes: Long? = null
 
     private class Queued(val id: String, val text: String)
     private val queue = mutableListOf<Queued>()
@@ -38,6 +43,8 @@ class FakeBridge(private val link: FakeLink) {
     private var running: String? = null
     private var turnStartedAt = 0L
     private var othersWroteAt = 0
+    /** Where the running turn starts in the log. */
+    private var turnAt = 0
     private val open = mutableListOf<CompletableDeferred<JsonElement>>()
 
     init {
@@ -56,8 +63,24 @@ class FakeBridge(private val link: FakeLink) {
             if (state == null || state == PromptState.Queued) { queue.removeAll { it.id == id }; sent[id] = PromptState.Dropped; pushQueue() }
             jsonObj("state" to sent.getValue(id).string)
         }
+        link.on("bridge/unqueue") { p ->
+            val q = queue.firstOrNull { "q-" + it.id == p["id"].string } ?: throw BridgeError(BridgeError.ALREADY_SENT, "ran already")
+            queue -= q
+            sent[q.id] = PromptState.Dropped
+            pushQueue()
+            answers(JsonObject(UnqueueResult(p["id"].string!!).toProtocolJson().jsonObject + jsonObj("prompt" to listOf(jsonObj("type" to "text", "text" to q.text))).jsonObject))
+        }
+        link.on("bridge/requeue") { p ->
+            if (refusesRequeue) throw BridgeError(-32603, "refused")
+            val q = Queued(p["id"].string!!.removePrefix("q-"), p["prompt"][0]["text"].string!!)
+            queue += q
+            sent[q.id] = PromptState.Queued
+            pushQueue()
+            answers(RequeueResult("q-" + q.id, 0).toProtocolJson())
+        }
         link.on("bridge/shell") { p ->
             takes()
+            if (REFUSE in p["command"].string!!) throw BridgeError(-32603, "refused")
             val id = p["id"].string!!
             if (id in sent) throw BridgeError(BridgeError.ALREADY_SENT, "ran already")
             sent[id] = PromptState.Done
@@ -90,12 +113,16 @@ class FakeBridge(private val link: FakeLink) {
         waiting.forEach { it.completeExceptionally(closed()) }
     }
 
-    /** The bridge process stops and starts: it loses its queue, and what it was handing to the agent it cannot account for. */
-    fun restart() {
+    /**
+     * The bridge process stops and starts: it loses its queue, and reads the conversation from the agent again. A message that did
+     * not get to the agent in time ([arrived]) is not in there, and the bridge cannot account for it.
+     */
+    fun restart(arrived: Boolean = true) {
         down()
         for (q in queue) sent.remove(q.id)
         queue.clear()
-        running?.let { sent[it] = PromptState.Unsure }
+        running?.let { sent[it] = if (arrived) PromptState.Done else PromptState.Unsure }
+        if (running != null && !arrived) { while (events.size > turnAt) events.removeAt(events.size - 1); epoch++ }
         running = null
         boot++
     }
@@ -138,6 +165,7 @@ class FakeBridge(private val link: FakeLink) {
         turnStartedAt = Clock.now()
         sent[id] = PromptState.Running
         ran += text
+        turnAt = events.size
         user(text, id)
         pushTurn()
     }
@@ -162,7 +190,8 @@ class FakeBridge(private val link: FakeLink) {
         val text = p["prompt"][0]["text"].string.orEmpty()
         sent[id]?.let { return jsonObj("outcome" to "alreadySent", "state" to it.string) }
         val after = p["after"]
-        if (after != null && othersWroteAt > after["seq"].int!!) return jsonObj("outcome" to "movedOn")
+        if (after != null && (after["epoch"].string!!.isEmpty() || othersWroteAt > after["seq"].int!!)) return jsonObj("outcome" to "movedOn")
+        if (REFUSE in text) throw BridgeError(-32603, "refused")
         if (running != null) {
             queue += Queued(id, text)
             sent[id] = PromptState.Queued
@@ -177,6 +206,7 @@ class FakeBridge(private val link: FakeLink) {
 
     private fun attach(p: JsonElement): JsonElement {
         val since = p["sinceSeq"].int ?: 0
+        pageBytes = p["pageBytes"].long
         val reset = p["epoch"].string != "e$epoch"
         val from = if (reset) 0 else since
         attached = true
@@ -187,5 +217,10 @@ class FakeBridge(private val link: FakeLink) {
             "title" to "A", "autoApprove" to false, "phoneUse" to false, "extensions" to emptyList<String>(), "queue" to items(), "pending" to emptyList<JsonElement>(),
             "outbox" to p["outbox"].array?.map { jsonObj("id" to it.string, "state" to (sent[it.string!!] ?: PromptState.Unknown).string) },
         )
+    }
+
+    companion object {
+        /** A message or command with this in it is refused. */
+        const val REFUSE = "[refuse]"
     }
 }

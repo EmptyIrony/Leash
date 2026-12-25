@@ -187,12 +187,13 @@ final class FakeBridgeReplayTests: XCTestCase {
     }
 
     /// End-to-end WebSocket regression for BUG #3:
-    /// Sending a message mid-turn when the bridge rejects it must set `composerError` AND restore `unsentDraft`.
+    /// Sending a message mid-turn when the bridge rejects it must set `composerError` AND give the text back.
     func testReplayBug3_MidTurnSendErrorDropsUnsentDraftOverWebSocket() async throws {
         let model = try await connectModel()
         defer { model.link.disconnect() }
 
         let store = model.store(for: "midturn-error")
+        model.watch(store)
         await model.attach(store)
         XCTAssertTrue(store.running)
 
@@ -203,9 +204,9 @@ final class FakeBridgeReplayTests: XCTestCase {
         }
         XCTAssertTrue(gotError, "Expected bridge error in composerError")
         XCTAssertEqual(
-            store.unsentDraft,
+            model.takeBack(store)?.text,
             "Important follow-up that must not vanish",
-            "Refused mid-turn prompt must be restored to unsentDraft so the user does not lose it"
+            "Refused mid-turn prompt must go back into the composer so the user does not lose it"
         )
     }
 

@@ -123,30 +123,40 @@ internal fun AppModel.sendQueuedImpl(st: ChatStore) {
 
 internal fun AppModel.unqueueImpl(st: ChatStore, q: QueuedMessage) {
     st.queued = st.queued.filter { it.id != q.id }
+    // when the answer gets lost, the copy here comes back once the bridge says that it let go of the message
+    q.promptId?.let { outbox.wantBack(it) }
     scope.launch {
         try {
             val blocks = unqueuePrompt(st, q)
-            val links = blocks.mapNotNull(FileRef::linkText)
-            val text = (blocks.filter { it["type"].string == "text" }.mapNotNull { it["text"].string } + links).joinToString("\n")
-            val imgs = blocks.filter { it["type"].string == "image" }.mapNotNull { it["data"].string }.mapNotNull(::decodeBase64)
-            if (text.isNotEmpty()) {
-                val prev = st.unsentDraft
-                st.unsentDraft = if (prev.isNullOrEmpty()) text else "$prev\n$text"
-            }
-            if (imgs.isNotEmpty()) st.unsentImages = (st.unsentImages ?: emptyList()) + imgs
+            q.promptId?.let(outbox::remove)
+            putBack(st, blocks)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if ((e as? BridgeError)?.code != BridgeError.ALREADY_SENT) st.composerError = e.toProblem()
+            val code = (e as? BridgeError)?.code
+            if (!answerLost(e)) q.promptId?.let { outbox.wantBack(it, false) }
+            // otherwise it went out with the turn that just ended
+            if (code != BridgeError.ALREADY_SENT) st.composerError = e.toProblem()
         }
     }
+}
+
+/** What was asked for may have been done all the same. */
+private fun answerLost(e: Exception) = (e as? BridgeError)?.code.let { it == BridgeError.CLOSED || it == BridgeError.TIMEOUT }
+
+/**
+ * The content of a message taken out of the bridge's queue is the user's again. Attached files are already on the host: they come
+ * back as "[@name](file://…)" links (what Claude Code itself sends).
+ */
+private fun AppModel.putBack(st: ChatStore, blocks: List<JsonElement>) {
+    val text = (blocks.filter { it["type"].string == "text" }.mapNotNull { it["text"].string } + blocks.mapNotNull(FileRef::linkText)).joinToString("\n")
+    putBack(st, text, blocks.filter { it["type"].string == "image" }.mapNotNull { it["data"].string }.mapNotNull(::decodeBase64))
 }
 
 /** `bridge/unqueue`: the queued message's prompt blocks, loose ACP JSON beside the typed [UnqueueResult]. */
 private suspend fun AppModel.unqueuePrompt(st: ChatStore, q: QueuedMessage): List<JsonElement> {
     val r = link.call("bridge/unqueue", UnqueueParams(sessionId = st.sessionId, id = q.id, agent = st.agent).toProtocolJson())
     decodeProtocol<UnqueueResult>(r, "bridge/unqueue result") ?: throw ProtocolError("bridge/unqueue result", IllegalArgumentException("no result"))
-    q.promptId?.let(outbox::remove)   // the user has it back
     return r["prompt"].array ?: emptyList()
 }
 
@@ -168,6 +178,9 @@ internal fun AppModel.removeQueuedImpl(st: ChatStore, q: QueuedMessage) {
     }
     scope.launch {
         delay(queueUndoWindowMs)
+        if (st.removedQueued?.token != removed.token) return@launch
+        // for good now (one removed earlier is dropped by the bridge's answer at the next attach)
+        if (st.removedPrompt?.await() != null) q.promptId?.let(outbox::remove)
         if (st.removedQueued?.token == removed.token) st.forgetRemovedQueued()
     }
 }
@@ -181,7 +194,9 @@ internal fun AppModel.undoRemoveQueuedImpl(st: ChatStore) {
     scope.launch {
         val blocks = taken.await()
         if (blocks.isNullOrEmpty()) {
+            // it had already gone out, or the answer got lost: then the next attach says whether it is out
             st.queued = st.queued.filter { it.id != q.id }
+            q.promptId?.let { outbox.wantBack(it) }
             return@launch
         }
         try {
@@ -194,6 +209,10 @@ internal fun AppModel.undoRemoveQueuedImpl(st: ChatStore) {
             st.queued = st.queued.filter { it.id != q.id }
             st.composerError = e.toProblem()
             hooks.haptic(Haptic.Error)
+            // the bridge does not have it any more, unless only its answer got lost
+            val id = q.promptId
+            if (answerLost(e) && id != null && outbox.item(id) != null) outbox.wantBack(id)
+            else { id?.let(outbox::remove); putBack(st, blocks) }
         }
     }
 }

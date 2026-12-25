@@ -108,22 +108,30 @@ extension AppModel {
     /// Take a queued message back from the bridge into the composer, to edit it.
     func unqueue(_ s: ChatStore, _ q: QueuedMessage) {
         s.queued.removeAll { $0.id == q.id }
+        // when the answer gets lost, the copy here comes back once the bridge says that it let go of the message
+        if let id = q.promptId { outbox.wantBack(id) }
         Task {
             do {
                 let blocks = try await unqueuePrompt(s, q)
                 if let id = q.promptId { outbox.remove(id) }
-                // attached files are already on the host: they come back as "[@name](file://…)" links (what Claude Code itself sends)
-                let links = blocks.compactMap(AppModel.linkText)
-                let text = (blocks.filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string } + links).joined(separator: "\n")
-                let imgs = blocks.filter { $0["type"]?.string == "image" }.compactMap { $0["data"]?.string }.compactMap { Data(base64Encoded: $0) }
-                if !text.isEmpty { s.unsentDraft = s.unsentDraft.map { $0.isEmpty ? text : $0 + "\n" + text } ?? text }
-                if !imgs.isEmpty { s.unsentImages = (s.unsentImages ?? []) + imgs }
-            } catch let e as BridgeError where e.code == BridgeError.alreadySent {
-                // it went out with the turn that just ended
+                putBack(blocks, s)
+            } catch let e as BridgeError where e.isConnectionLost || e.code == BridgeError.timeout.code {
+                s.composerError = e.localizedDescription
             } catch {
-                s.composerError = error.localizedDescription
+                if let id = q.promptId { outbox.wantBack(id, false) }
+                // otherwise it went out with the turn that just ended
+                if (error as? BridgeError)?.code != BridgeError.alreadySent { s.composerError = error.localizedDescription }
             }
         }
+    }
+
+    /// The content of a message taken out of the bridge's queue is the user's again. Attached files are already on the
+    /// host: they come back as "[@name](file://…)" links (what Claude Code itself sends).
+    private func putBack(_ blocks: [JSON], _ s: ChatStore) {
+        let links = blocks.compactMap(AppModel.linkText)
+        let text = (blocks.filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string } + links).joined(separator: "\n")
+        let images = blocks.filter { $0["type"]?.string == "image" }.compactMap { $0["data"]?.string }.compactMap { Data(base64Encoded: $0) }
+        putBack(text, images: images, s)
     }
 
     /// How long a removed queued message can be put back. With VoiceOver or Switch Control on, reaching Undo takes
@@ -167,8 +175,9 @@ extension AppModel {
         if !s.queued.contains(where: { $0.id == q.id }) { s.queued.insert(q, at: min(removed.index, s.queued.count)) }
         Task {
             guard let blocks = await taken.value, !blocks.isEmpty else {
-                // it had already gone out (or the removal failed): nothing to put back
+                // it had already gone out, or the answer got lost: then the next attach says whether it is out
                 s.queued.removeAll { $0.id == q.id }
+                if let id = q.promptId { outbox.wantBack(id) }
                 return
             }
             do {
@@ -179,6 +188,14 @@ extension AppModel {
                 s.queued.removeAll { $0.id == q.id }
                 s.composerError = error.localizedDescription
                 Haptics.error()
+                // the bridge does not have it any more, unless only its answer got lost
+                let e = error as? BridgeError
+                if e?.isConnectionLost == true || e?.code == BridgeError.timeout.code, let id = q.promptId, outbox.item(id) != nil {
+                    outbox.wantBack(id)
+                } else {
+                    if let id = q.promptId { outbox.remove(id) }
+                    putBack(blocks, s)
+                }
             }
         }
     }

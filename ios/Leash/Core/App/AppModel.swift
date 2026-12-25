@@ -99,6 +99,8 @@ final class AppModel {
     let link: BridgeConnection
     /// The user's messages the bridge has not confirmed (AppModel+Outbox).
     @ObservationIgnored let outbox: Outbox
+    /// Of transcripts, on this network.
+    @ObservationIgnored var pageSize = PageSize()
     /// Outbox messages whose turn is shown before the bridge says it runs.
     @ObservationIgnored var openingTurns: Set<String> = []
     /// Conversations attached only until their waiting messages are out.
@@ -205,7 +207,10 @@ final class AppModel {
             self.connection = s
             if wasUp { self.linkWentDown() }
         }
-        link.onNetworkChange = { [weak self] in self?.tailnet.networkChanged() }
+        link.onNetworkChange = { [weak self] in
+            self?.tailnet.networkChanged()
+            self?.pageSize.reset()
+        }
         link.onMessage = { [weak self] m in self?.handle(m) }
         link.agentLabel = { [weak self] id in self?.agentLabel(id) ?? id }
         if isConfigured { reconfigure() }

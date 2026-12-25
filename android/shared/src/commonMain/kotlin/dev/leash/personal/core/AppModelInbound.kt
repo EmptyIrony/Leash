@@ -82,9 +82,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             scope.launch { refreshSessions() }
             scope.launch { refreshQuota() }
             visitOutbox()
-            for (st in stores.values.toList()) {
-                if ((st.attached || st.pendingAttach) && s.isReady(st.agent)) scope.launch { attach(st) }
-            }
+            attachWaiting()
         }
         "agent" -> {
             val push = decodeOrReport<AgentPush>(m, "agent push") ?: return
@@ -98,9 +96,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             if (a.id == "agy" || s.agents.size == 1) applyAgent(a)
             if (s.agentState == "ready" || a.state == AgentState.Ready) {
                 scope.launch { refreshSessions() }
-                for (st in stores.values.toList()) {
-                    if ((st.attached || st.pendingAttach) && s.isReady(st.agent)) scope.launch { attach(st) }
-                }
+                attachWaiting()
             }
         }
         "update" -> {
@@ -152,13 +148,16 @@ internal fun AppModel.handleMessage(m: JsonElement) {
         }
         "queue" -> {
             val push = decodeOrReport<QueuePush>(m, "queue push") ?: return
-            for (q in push.items) q.promptId?.let(outbox::handOver)
+            for (q in push.items) q.promptId?.let(::handedOver)
             stores[push.sessionId]?.let { st ->
                 st.queued = push.items.map(QueuedMessage::of)
                 pump(st)
             }
         }
-        "shell" -> decodeOrReport<ShellPush>(m, "shell push")?.let { push -> stores[push.sessionId]?.shellRunning = push.running }
+        "shell" -> decodeOrReport<ShellPush>(m, "shell push")?.let { push ->
+            stores[push.sessionId]?.shellRunning = push.running
+            if (!push.running) turnOver(push.sessionId, null, OutboxItem.Kind.Shell)
+        }
         "session_flags" -> {
             val push = decodeOrReport<SessionFlagsPush>(m, "session_flags push") ?: return
             stores[push.sessionId]?.autoApprove = push.autoApprove
@@ -175,7 +174,11 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             val push = decodeOrReport<SessionLockedPush>(m, "session_locked push") ?: return
             val sid = push.sessionId
             val by = push.lockedBy
-            stores[sid]?.let { if (!it.running) { it.lockedBy = by; it.attached = false; it.pendingAttach = false } }
+            outbox.conversationLeft(sid)
+            stores[sid]?.let {
+                if (!it.running) { it.lockedBy = by; it.attached = false; it.pendingAttach = false }
+                outboxMoved(it)
+            }
             set { copy(sessions = sessions.map { if (it.id == sid && it.lockedBy != by) it.copy(lockedBy = by) else it }) }
         }
         "session_unlocked" -> {
@@ -220,6 +223,11 @@ internal fun AppModel.handleMessage(m: JsonElement) {
     }
 }
 
+/** Conversations that are to be attached again, or for the first time. */
+internal fun AppModel.attachWaiting() {
+    for (st in stores.values.toList()) if ((st.attached || st.pendingAttach) && s.isReady(st.agent)) scope.launch { attach(st) }
+}
+
 private fun AppModel.handleTurn(m: JsonElement) {
     val turn = decodeOrReport<TurnPush>(m, "turn push") ?: return
     val sid = turn.sessionId
@@ -246,6 +254,7 @@ private fun AppModel.handleTurn(m: JsonElement) {
         st.running = isRunning
         if (!isRunning) st.lastStopReason = stopReason
     }
+    if (!isRunning) turnOver(sid, stopReason)
     set {
         copy(sessions = sessions.map { row ->
             if (row.id != sid) row else {

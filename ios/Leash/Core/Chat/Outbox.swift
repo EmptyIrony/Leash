@@ -10,15 +10,20 @@ struct OutboxItem: Codable, Identifiable, Equatable {
         case waiting
         /// In the bridge's queue: the queue tray shows it. Kept until it ran, since a bridge that restarts loses its queue.
         case handedOver
+        /// The transcript shows it, or is about to. Kept, out of sight, until the turn is over: a bridge that stops before
+        /// the agent has it can only say so to an app that still asks.
+        case taken
         /// Not sent, and not by itself any more: it waited too long, someone wrote in the conversation meanwhile, the
         /// bridge refused it.
         case late, movedOn, failed
+        /// A message before it in the conversation was not sent, so this one is the user's to send as well.
+        case held
         /// The bridge stopped while it was on its way to the agent, and cannot say whether it got there.
         case unsure
         /// Thrown away by the user after it had left once; the bridge still has to hear of it.
         case discarding
 
-        var isNotSent: Bool { self == .late || self == .movedOn || self == .failed || self == .unsure }
+        var isNotSent: Bool { self == .late || self == .movedOn || self == .failed || self == .held || self == .unsure }
     }
 
     struct File: Codable, Equatable {
@@ -31,6 +36,13 @@ struct OutboxItem: Codable, Identifiable, Equatable {
         var isDirectory = false
         /// Where it lies on the agent's host (a resource_link block), once it was uploaded.
         var link: JSON?
+        /// The host clears uploads away after three days.
+        var uploadedAt: Date?
+
+        func needsUpload(now: Date = Date()) -> Bool {
+            guard link != nil else { return true }
+            return blob != nil && now.timeIntervalSince(uploadedAt ?? .distantPast) > 24 * 3600
+        }
     }
 
     var id: String
@@ -47,6 +59,8 @@ struct OutboxItem: Codable, Identifiable, Equatable {
     var after: PromptBasis?
     /// It may have reached the bridge.
     var attempted = false
+    /// The user took it out of the bridge's queue to have it back, and the answer may have been lost.
+    var wantedBack: Bool?
     var state: State = .waiting
 
     var blobs: [String] { images + files.compactMap(\.blob) }
@@ -60,17 +74,29 @@ final class Outbox {
     static let autoSendLimit: TimeInterval = 5 * 60
     /// What nobody sent or discarded in this time is dropped at the next start.
     private static let keep: TimeInterval = 30 * 24 * 3600
+    /// The bridge remembers what it ran for seven days. When it does not know one older than this, that says nothing.
+    static let bridgeRemembers: TimeInterval = 6 * 24 * 3600
 
     private(set) var items: [OutboxItem]
     /// Message under way per conversation: one at a time, so they arrive in order. `run` tells one attempt from the next.
     private var underWay: [String: (id: String, run: Int)] = [:]
     private var shellsUnderWay: Set<String> = []
     private var runs = 0
-    /// Sent by the user on a working link. Without it a message goes out only if the conversation did not move on.
+    /// Given to the bridge on this connection, and not answered yet.
+    private var calls: Set<String> = []
+    /// The bridge is being told that these are not wanted.
+    private var unsending: Set<String> = []
+    /// Sent by the user on a working link, and on its way since. Without it a message goes out only in time, and only if
+    /// the conversation did not move on. It is lost for good as soon as the message has to wait for anything else (`park`,
+    /// `conversationLeft`, `linkDown`).
     private var byUser: Set<String> = []
     /// Sent again once already because the conversation had to be loaded first.
     private var reloaded: Set<String> = []
     private let disk: OutboxDisk?
+    /// What is on disk could not be read yet, and is not written over before it was.
+    private var unread = false
+    /// The last save failed: the next one writes the bytes again too.
+    private var diskFailed = false
     /// Bytes that are not on disk (yet).
     private var held: [String: Data] = [:]
     /// Sent into a running turn just now: the queue tray is about to show it, so it gets no bubble yet.
@@ -80,7 +106,18 @@ final class Outbox {
 
     init(disk: OutboxDisk? = nil, now: Date = Date()) {
         self.disk = disk
-        items = (disk?.load() ?? []).filter { now.timeIntervalSince($0.writtenAt) < Self.keep }
+        items = []
+        unread = disk != nil
+        readDisk(now: now)
+    }
+
+    /// Reads what is on disk, if that was not possible before. True when there is something new.
+    @discardableResult
+    func readDisk(now: Date = Date()) -> Bool {
+        guard unread, let kept = disk?.load() else { return false }
+        unread = false
+        items = kept.filter { now.timeIntervalSince($0.writtenAt) < Self.keep } + items
+        return !kept.isEmpty
     }
 
     // MARK: reading
@@ -94,6 +131,7 @@ final class Outbox {
     }
     func isByUser(_ id: String) -> Bool { byUser.contains(id) }
     func isQuiet(_ id: String) -> Bool { quiet.contains(id) }
+    func isUnsending(_ id: String) -> Bool { unsending.contains(id) }
     func data(_ blob: String) -> Data? { held[blob] ?? disk?.blob(blob) }
 
     /// Ids to ask the bridge about on attach: whatever may have reached it and is not being answered right now.
@@ -166,10 +204,26 @@ final class Outbox {
             #endif
             }
         }
-        if sendingNow { byUser.insert(id) }
-        items.append(item)
+        put(item, byUser: sendingNow, ahead: sendingNow)
         save(adding: added)
         return item
+    }
+
+    /// `ahead`: the user sends it with what was not sent before their eyes. It goes before that, or it would be held too.
+    private func put(_ item: OutboxItem, byUser sendingNow: Bool, ahead: Bool) {
+        if sendingNow { byUser.insert(item.id) }
+        let at = ahead ? items.firstIndex { $0.sessionId == item.sessionId && $0.state.isNotSent } : nil
+        items.insert(item, at: at ?? items.endIndex)
+    }
+
+    /// Something the user gets back without a composer to put it in: not sent, under an id of its own.
+    func putBack(_ text: String, images: [Data], in sessionId: String, agent: String, now: Date = Date()) -> String {
+        let names = images.map { _ in UUID().uuidString }
+        var item = OutboxItem(id: UUID().uuidString, sessionId: sessionId, agent: agent, kind: .message, text: text, images: names, writtenAt: now)
+        item.state = .failed
+        items.append(item)
+        save(adding: Dictionary(uniqueKeysWithValues: zip(names, images)))
+        return item.id
     }
 
     /// The next message to go out in a conversation; nil while one is under way or none waits.
@@ -187,7 +241,24 @@ final class Outbox {
             items[i].state = .late
             changed.insert(items[i].sessionId)
         }
+        changed.formUnion(holdBack())
         if !changed.isEmpty { save() }
+        return changed
+    }
+
+    /// Once a message is not sent, those after it in the conversation do not go out by themselves either: "now push it"
+    /// is not what the user meant without the first half. One the bridge may have is not judged before it was asked.
+    private func holdBack() -> Set<String> {
+        var broken = Set<String>(), changed = Set<String>()
+        for i in items.indices {
+            let item = items[i]
+            if item.state.isNotSent { broken.insert(item.sessionId) }
+            guard broken.contains(item.sessionId), item.kind == .message, item.state == .waiting, !item.attempted, !isUnderWay(item.id) else { continue }
+            items[i].state = .held
+            byUser.remove(item.id)
+            quiet.remove(item.id)
+            changed.insert(item.sessionId)
+        }
         return changed
     }
 
@@ -202,10 +273,16 @@ final class Outbox {
     }
 
     /// A frame with it is about to leave.
-    func attempt(_ id: String) { change(id) { $0.attempted = true } }
+    func attempt(_ id: String) {
+        calls.insert(id)
+        change(id) { $0.attempted = true }
+    }
 
-    func uploaded(_ id: String, file index: Int, as link: JSON) {
-        change(id) { if $0.files.indices.contains(index) { $0.files[index].link = link } }
+    /// The bridge answered, or never will on this connection.
+    func answered(_ id: String) { calls.remove(id) }
+
+    func uploaded(_ id: String, file index: Int, as link: JSON, now: Date = Date()) {
+        change(id) { if $0.files.indices.contains(index) { $0.files[index].link = link; $0.files[index].uploadedAt = now } }
         // the echo names it the same way
         if let item = item(id), let b = bubbles[id] { b.files = item.files.map(Self.ref) }
     }
@@ -220,6 +297,18 @@ final class Outbox {
         for (sid, u) in underWay where u.id == id { underWay[sid] = nil }
     }
 
+    /// It could not go after all, and waits: from now on under the rules for what goes out by itself.
+    func park(_ id: String) {
+        release(id)
+        byUser.remove(id)
+        quiet.remove(id)
+    }
+
+    /// The conversation is locked, or not open any more: nothing in it is on its way as the user sent it.
+    func conversationLeft(_ sessionId: String) {
+        for i in items(in: sessionId) { byUser.remove(i.id); quiet.remove(i.id) }
+    }
+
     /// True once per message: load the conversation and send it again.
     func reloadOnce(_ id: String) -> Bool { reloaded.insert(id).inserted }
 
@@ -227,6 +316,8 @@ final class Outbox {
     func linkDown() {
         underWay = [:]
         shellsUnderWay = []
+        calls = []
+        unsending = []
         byUser = []
         reloaded = []
         quiet = []
@@ -235,22 +326,37 @@ final class Outbox {
     /// The bridge has it in its queue.
     func handOver(_ id: String) {
         guard item(id)?.state != .discarding else { return }
-        release(id)
-        change(id) { $0.state = .handedOver }
+        park(id)
+        change(id) { $0.state = .handedOver; $0.wantedBack = nil }
+    }
+
+    /// Its echo came, or the bridge says that it runs: the transcript has it, and this copy waits for the end of the turn.
+    func take(_ id: String) {
+        guard let item = item(id) else { return }
+        guard item.state != .discarding else { remove(id); return }
+        park(id)
+        bubbles[id] = nil   // its row is the transcript's now
+        change(id) { $0.attempted = true; $0.state = .taken; $0.wantedBack = nil }
+    }
+
+    /// The turn (or the command) ended as it should: the agent has what was in it. One whose own call is still open is
+    /// not in it yet, or the answer says so.
+    func turnEnded(in sessionId: String, kind: OutboxItem.Kind = .message) {
+        for i in items(in: sessionId) where i.kind == kind && i.state == .taken && !calls.contains(i.id) { remove(i.id) }
     }
 
     func setNotSent(_ id: String, _ why: OutboxItem.State) {
-        release(id)
+        park(id)
         guard item(id)?.state != .discarding else { remove(id); return }
         change(id) { $0.state = why }
     }
 
     /// Done with: the bridge has it for good, or the user has it back.
     func remove(_ id: String) {
-        release(id)
-        byUser.remove(id)
+        park(id)
         reloaded.remove(id)
-        quiet.remove(id)
+        calls.remove(id)
+        unsending.remove(id)
         bubbles[id] = nil
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         let gone = items.remove(at: i)
@@ -259,23 +365,31 @@ final class Outbox {
     }
 
     /// What the bridge says became of an item it was asked about.
-    func apply(_ status: PromptStatus) {
+    func apply(_ status: PromptStatus, now: Date = Date()) {
         guard let item = item(status.id), !isUnderWay(status.id) else { return }
         switch status.state {
         case .unknown:
             // it never got there, or it waited in the queue of a bridge that restarted
             if item.state == .discarding { remove(item.id); return }
+            guard now.timeIntervalSince(item.writtenAt) < Self.bridgeRemembers else { setNotSent(item.id, .unsure); return }
             change(item.id) {
                 $0.attempted = false
-                if $0.kind == .shell { $0.state = $0.state.isNotSent ? $0.state : .late } else if $0.state == .handedOver { $0.state = .waiting }
+                if $0.wantedBack == true { $0.state = .failed; $0.wantedBack = nil }
+                else if $0.kind == .shell { $0.state = $0.state.isNotSent ? $0.state : .late }
+                else if $0.state == .handedOver || $0.state == .taken { $0.state = .waiting }
             }
         case .accepted:
-            if item.kind == .shell { remove(item.id) }
-            else if item.state == .handedOver { change(item.id) { $0.state = .waiting } }
+            if item.kind == .shell { take(item.id) }
+            else if item.state == .handedOver || item.state == .taken { change(item.id) { $0.state = .waiting } }
         case .queued:
-            if item.state != .discarding { handOver(item.id) }
-        case .running, .done, .dropped:
+            handOver(item.id)
+        case .running:
+            take(item.id)
+        case .done:
             remove(item.id)
+        case .dropped:
+            // the bridge does not take this id again
+            if item.wantedBack == true { setNotSent(renew(item.id), .failed) } else { remove(item.id) }
         case .unsure:
             setNotSent(item.id, .unsure)
         }
@@ -283,24 +397,45 @@ final class Outbox {
 
     // MARK: the user's choice
 
-    /// Send on one that was not sent. It goes to the end, as if written now. One nobody can account for gets a new id:
-    /// the user decided that it runs again.
+    /// Send on one that was not sent: as if written now, after what waits already and before the others that were not sent.
+    /// One nobody can account for gets a new id: the user decided that it runs again.
     func sendAgain(_ id: String, after: PromptBasis?, sendingNow: Bool, now: Date = Date()) {
-        guard let i = items.firstIndex(where: { $0.id == id }), items[i].state.isNotSent else { return }
+        guard let state = item(id)?.state, state.isNotSent else { return }
+        let id = state == .unsure ? renew(id) : id
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         var item = items.remove(at: i)
-        if item.state == .unsure {
-            item.id = UUID().uuidString
-            item.attempted = false
-            bubbles[item.id] = bubbles.removeValue(forKey: id)
-            bubbles[item.id]?.promptId = item.id
-        }
         item.state = .waiting
         item.writtenAt = now
         item.after = after
         reloaded.remove(id)
-        if sendingNow { byUser.insert(item.id) }
-        items.append(item)
+        put(item, byUser: sendingNow, ahead: true)
         save()
+    }
+
+    /// The same message under an id the bridge has not had.
+    @discardableResult
+    private func renew(_ id: String) -> String {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return id }
+        let new = UUID().uuidString
+        items[i].id = new
+        items[i].attempted = false
+        items[i].wantedBack = nil
+        bubbles[new] = bubbles.removeValue(forKey: id)
+        bubbles[new]?.promptId = new
+        return new
+    }
+
+    /// The user takes it out of the bridge's queue. If the answer gets lost, the next attach tells whether it is out.
+    func wantBack(_ id: String, _ on: Bool = true) { change(id) { $0.wantedBack = on ? true : nil } }
+
+    /// What a composer on screen takes over: the message is the composer's from here on. Nil when it is not there any
+    /// more, or not all of it can be read (it then stays where it is, as not sent).
+    func takeBack(_ id: String) -> (text: String, images: [Data], files: [PendingFile])? {
+        guard let item = item(id), item.kind == .message, item.state == .failed else { return nil }
+        let images = item.images.compactMap(data), files = item.files.compactMap(pendingFile)
+        guard images.count == item.images.count, files.count == item.files.count else { return nil }
+        remove(id)
+        return (item.text, images, files)
     }
 
     func discard(_ id: String) {
@@ -308,9 +443,10 @@ final class Outbox {
         if item.attempted { change(id) { $0.state = .discarding } } else { remove(id) }
     }
 
-    /// The files as the composer had them.
-    func pendingFiles(_ item: OutboxItem) -> [PendingFile] { item.files.compactMap(pendingFile) }
+    /// The bridge hears that it is not wanted; the next message does not wait for that.
+    func unsend(_ id: String, _ on: Bool) { if on { unsending.insert(id) } else { unsending.remove(id) } }
 
+    /// The file as the composer had it.
     func pendingFile(_ f: OutboxItem.File) -> PendingFile? {
         if let blob = f.blob { return data(blob).map { PendingFile(name: f.name, data: $0) } }
         #if os(macOS)
@@ -332,65 +468,17 @@ final class Outbox {
     }
 
     private func save(adding: [String: Data] = [:], removing: [String] = []) {
+        _ = holdBack()
         held.merge(adding) { $1 }
-        guard let disk else { return }
+        readDisk()
+        guard let disk, !unread else { diskFailed = true; return }
+        let adding = diskFailed ? held : adding
+        diskFailed = false
         let names = Array(adding.keys)
         disk.save(items, adding: adding, removing: removing) { written in
-            guard written else { return }
-            Task { @MainActor [weak self] in for n in names { self?.held[n] = nil } }
-        }
-    }
-}
-
-/// The outbox on disk: an index, and one file per picture or attachment. Written in order on a queue of its own, blobs
-/// before the index that names them, the index in one step, so a kill at any moment leaves a readable outbox.
-final class OutboxDisk: @unchecked Sendable {
-    private let directory: URL
-    private let queue = DispatchQueue(label: "dev.leash.outbox", qos: .userInitiated)
-    private var index: URL { directory.appendingPathComponent("outbox.json") }
-
-    init?(directory: URL?) {
-        guard var url = directory else { return nil }
-        do { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) } catch { return nil }
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? url.setResourceValues(values)
-        self.directory = url
-    }
-
-    /// Application Support/Outbox.
-    static func standard() -> OutboxDisk? {
-        let base = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        return OutboxDisk(directory: base?.appendingPathComponent("Outbox", isDirectory: true))
-    }
-
-    func load() -> [OutboxItem] {
-        queue.sync {
-            guard let data = try? Data(contentsOf: index), let items = try? JSONDecoder().decode([OutboxItem].self, from: data) else { return [] }
-            // written, but the app was killed before the index named them (or after it stopped to)
-            let known = Set(items.flatMap(\.blobs) + [index.lastPathComponent])
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] where !known.contains(name) {
-                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            Task { @MainActor [weak self] in
+                if written { for n in names { self?.held[n] = nil } } else { self?.diskFailed = true }
             }
-            return items
         }
     }
-
-    func save(_ items: [OutboxItem], adding: [String: Data], removing: [String], done: @escaping @Sendable (Bool) -> Void) {
-        queue.async { [self] in
-            do {
-                for (name, data) in adding { try data.write(to: directory.appendingPathComponent(name), options: .atomic) }
-                try JSONEncoder().encode(items).write(to: index, options: .atomic)
-                for name in removing { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
-                done(true)
-            } catch { done(false) }
-        }
-    }
-
-    func blob(_ name: String) -> Data? {
-        queue.sync { try? Data(contentsOf: directory.appendingPathComponent(name), options: .mappedIfSafe) }
-    }
-
-    /// Everything saved so far is on disk (tests).
-    func flush() { queue.sync {} }
 }

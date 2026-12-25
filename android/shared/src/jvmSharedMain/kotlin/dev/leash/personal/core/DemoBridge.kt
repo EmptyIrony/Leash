@@ -97,6 +97,8 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
 
     /** What became of each prompt, by the app's id: one runs once, as with the real bridge. */
     private val sent = HashMap<String, PromptState>()
+    /** Messages taken out of the queue, by their id there: `bridge/requeue` puts one in again. */
+    private val takenBack = HashMap<String, String>()
     private val sessions = LinkedHashMap<String, Sess>()
     private val media = DemoMedia()
     private val pending = LinkedHashMap<String, JsonElement>()
@@ -539,7 +541,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         val i = s.queue.indexOfFirst { it.id == id }
         if (i < 0) throw BridgeError(BridgeError.ALREADY_SENT, "already sent")
         val q = s.queue.removeAt(i)
-        q.promptId?.let { sent[it] = PromptState.Dropped }
+        q.promptId?.let { sent[it] = PromptState.Dropped; takenBack[q.id] = it }
         broadcastQueue(s)
         // a queued message that held a photo gives it back with its text
         val photos = (0 until q.imageCount.toInt()).map { jsonObj("type" to "image", "mimeType" to "image/png", "data" to java.util.Base64.getEncoder().encodeToString(DemoFiles.png(160, 120, boxes = true))) }
@@ -550,7 +552,8 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         val text = (params["prompt"].array ?: emptyList()).firstOrNull { it["type"].string == "text" }["text"].string ?: ""
         val id = params["id"].string ?: (s.agent + ":q" + s.nextQueue++)
         val index = minOf(params["index"].int ?: s.queue.size, s.queue.size)
-        s.queue.add(index, QueuedPrompt(id = id, text = text, imageCount = 0, fileCount = 0, at = Clock.now()))
+        val promptId = takenBack.remove(id)?.also { sent[it] = PromptState.Queued }
+        s.queue.add(index, QueuedPrompt(id = id, text = text, imageCount = 0, fileCount = 0, at = Clock.now(), promptId = promptId))
         broadcastQueue(s)
         return RequeueResult(id, index.toLong()).toProtocolJson()
     }

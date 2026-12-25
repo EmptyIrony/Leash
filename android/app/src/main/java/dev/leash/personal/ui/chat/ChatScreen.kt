@@ -159,14 +159,6 @@ fun ChatScreen(
         onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(draft.text.isEmpty()) { if (draft.text.isEmpty()) model.setDraft("", sessionId) }
-    val unsent = store.unsentDraft
-    LaunchedEffect(unsent) {
-        if (!unsent.isNullOrEmpty()) {
-            val t = ComposerLogic.withUnsent(draft.text, unsent)
-            draft = TextFieldValue(t, TextRange(t.length))
-            store.unsentDraft = null
-        }
-    }
 
     var images by remember(sessionId) { mutableStateOf<List<ByteArray>>(emptyList()) }
     var files by remember(sessionId) { mutableStateOf<List<PendingFile>>(emptyList()) }
@@ -222,13 +214,16 @@ fun ChatScreen(
             else if (r.unreadable.isNotEmpty()) { store.composerError = Problem(unreadableText(r.unreadable)); buzz(Haptic.Error) }
         }
     }
-    val unsentImages = store.unsentImages
-    LaunchedEffect(unsentImages) {
-        if (!unsentImages.isNullOrEmpty()) { images = unsentImages + images; store.unsentImages = null }
-    }
-    val unsentFiles = store.unsentFiles
-    LaunchedEffect(unsentFiles) {
-        if (!unsentFiles.isNullOrEmpty()) { files = unsentFiles + files; store.unsentFiles = null }
+    val givenBack = store.givenBack
+    LaunchedEffect(givenBack) {
+        val back = model.takeBack(store) ?: return@LaunchedEffect
+        if (back.text.isNotEmpty()) {
+            val t = ComposerLogic.withUnsent(draft.text, back.text)
+            draft = TextFieldValue(t, TextRange(t.length))
+            model.setDraft(t, sessionId)   // its only copy now
+        }
+        images = back.images + images
+        files = back.files + files
     }
     fun clearComposerError() { store.composerError = null }
 

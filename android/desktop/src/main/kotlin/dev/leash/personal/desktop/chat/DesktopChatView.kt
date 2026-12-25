@@ -154,20 +154,15 @@ internal fun DesktopChatView(
     val draftText by rememberUpdatedState(cs.draft.text)
     DisposableEffect(sessionId) { onDispose { model.setDraft(draftText, sessionId) } }
     LaunchedEffect(cs.draft.text.isEmpty()) { if (cs.draft.text.isEmpty()) model.setDraft("", sessionId) }
-    val unsent = store.unsentDraft
-    LaunchedEffect(unsent) {
-        if (!unsent.isNullOrEmpty()) {
-            cs.setText(ComposerLogic.withUnsent(cs.draft.text, unsent))
-            store.unsentDraft = null
+    val givenBack = store.givenBack
+    LaunchedEffect(givenBack) {
+        val back = model.takeBack(store) ?: return@LaunchedEffect
+        if (back.text.isNotEmpty()) {
+            cs.setText(ComposerLogic.withUnsent(cs.draft.text, back.text))
+            model.setDraft(cs.draft.text, sessionId)   // its only copy now
         }
-    }
-    val unsentImages = store.unsentImages
-    LaunchedEffect(unsentImages) {
-        if (!unsentImages.isNullOrEmpty()) { cs.images = unsentImages + cs.images; store.unsentImages = null }
-    }
-    val unsentFiles = store.unsentFiles
-    LaunchedEffect(unsentFiles) {
-        if (!unsentFiles.isNullOrEmpty()) { cs.files = unsentFiles.map { DeskAttachment.Upload(it) } + cs.files; store.unsentFiles = null }
+        cs.images = back.images + cs.images
+        cs.files = back.files.map { DeskAttachment.Upload(it) } + cs.files
     }
     // the primary pane takes the keyboard when the conversation opens
     LaunchedEffect(sessionId) { if (primary) cs.requestFocus() }

@@ -209,10 +209,11 @@ extension AppModel {
         }
         let wasRunning = s.running
         let prevEpoch = s.epoch
+        let askedAt = Date()
         do {
             flushBufferedChunks(for: s.sessionId)
             let asked = outbox.toAskAbout(in: s.sessionId)
-            let params = AttachParams(sessionId: s.sessionId, sinceSeq: s.lastSeq, epoch: s.epoch, cwd: s.cwd, paged: true, pageBytes: nil,
+            let params = AttachParams(sessionId: s.sessionId, sinceSeq: s.lastSeq, epoch: s.epoch, cwd: s.cwd, paged: true, pageBytes: pageSize.bytes,
                                       outbox: asked.isEmpty ? nil : asked, agent: s.agent)
             let r = try await link.call("bridge/attach", JSON(encoding: params), timeout: 120)
             // the typed rest without the transcript: a multi-megabyte snapshot is not re-encoded to decode it
@@ -257,6 +258,7 @@ extension AppModel {
             s.pendingAttach = false
         } catch {
             s.loadError = error.localizedDescription
+            pageMissed(error, since: askedAt)
             // with the next connection (one that was attached before is attached again anyway)
             if (error as? BridgeError)?.isConnectionLost == true, !s.attached { s.pendingAttach = true }
         }
@@ -269,9 +271,10 @@ extension AppModel {
     func loadMoreHistory(_ s: ChatStore) async {
         guard s.attached, s.hasMoreHistory, !s.loadingMoreHistory, let cursor = s.oldestHistoryCursor else { return }
         let epochAtStart = s.epoch
+        let askedAt = Date()
         s.loadingMoreHistory = true
         defer { s.loadingMoreHistory = false }
-        let params = HistoryParams(sessionId: s.sessionId, before: cursor, maxBytes: nil, epoch: epochAtStart, agent: s.agent)
+        let params = HistoryParams(sessionId: s.sessionId, before: cursor, maxBytes: pageSize.bytes, epoch: epochAtStart, agent: s.agent)
         do {
             let r = try await link.call("bridge/history", JSON(encoding: params), timeout: 60)
             guard s.epoch == epochAtStart else { return }
@@ -294,7 +297,14 @@ extension AppModel {
             s.hasMoreHistory = false
         } catch {
             // Keep hasMoreHistory intact so scrolling up again or tapping retries cleanly.
+            pageMissed(error, since: askedAt)
         }
+    }
+
+    /// A page of transcript did not come: the next one is smaller, if this one was too much for the link.
+    private func pageMissed(_ error: Error, since asked: Date) {
+        guard let e = error as? BridgeError, e.isConnectionLost || e.code == BridgeError.timeout.code else { return }
+        pageSize.missed(after: Date().timeIntervalSince(asked), timedOut: !e.isConnectionLost)
     }
 
     /// A view shows this conversation. On a Mac several can be on screen at once: two windows, the split deck.
@@ -320,6 +330,7 @@ extension AppModel {
         let n = max(0, (watchers[s.sessionId] ?? 1) - 1)
         watchers[s.sessionId] = n
         guard n == 0 else { return }
+        withdraw(s.givenBack, s)   // no composer to take it: it stays in the transcript
         if chatInView { markSeen(s.sessionId) }   // a turn that ended while it was open was seen
         Task {
             try? await Task.sleep(for: .milliseconds(600))
@@ -333,6 +344,7 @@ extension AppModel {
         s.attached = false
         s.inSync = false
         s.pendingAttach = false
+        outbox.conversationLeft(s.sessionId)
         let p = DetachParams(sessionId: s.sessionId, agent: s.agent)
         Task { _ = try? await link.call("bridge/detach", JSON(encoding: p)) }
     }

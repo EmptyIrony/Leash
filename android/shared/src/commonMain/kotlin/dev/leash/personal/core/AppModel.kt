@@ -86,6 +86,8 @@ class AppModel(
     internal var outboxTimer: kotlinx.coroutines.Job? = null
     /** Conversations attached only for what the outbox still has to do in them. */
     internal val outboxVisits = mutableSetOf<String>()
+    /** Of transcripts, on this network. */
+    internal val pageSize = PageSize()
     /** Discarded messages the bridge is being told of. */
     internal val unsending = mutableSetOf<String>()
 
@@ -336,7 +338,10 @@ class AppModel(
     /** [teamCall] for one that changes something: done once, also when the connection goes before its answer. */
     suspend fun teamChange(method: String, params: JsonElement): JsonElement = link.callOnce(method, params, 30_000)
 
-    fun networkChanged() { if (s.isConfigured) link.networkChanged() }
+    fun networkChanged() {
+        pageSize.reset()
+        if (s.isConfigured) link.networkChanged()
+    }
 
     fun releaseConnection() {
         if (sceneActive || link.state == LinkState.Idle) return
@@ -492,6 +497,7 @@ class AppModel(
         val n = maxOf(0, (watchers[st.sessionId] ?: 1) - 1)
         watchers[st.sessionId] = n
         if (n != 0) return
+        withdraw(st, st.givenBack)   // no composer to take it: it stays in the transcript
         if (sceneActive) markSeen(st.sessionId)
         scope.launch {
             delay(600)
@@ -505,6 +511,7 @@ class AppModel(
     fun detach(st: ChatStore) {
         st.attached = false
         st.pendingAttach = false
+        outbox.conversationLeft(st.sessionId)
         scope.launch { runCatching { link.call("bridge/detach", DetachParams(st.sessionId, st.agent).toProtocolJson()) } }
     }
 
@@ -522,6 +529,8 @@ class AppModel(
     ) = sendImpl(st, text, images, files, attachments, steer)
     /** Send and Discard under a message that is not sent ([OutgoingMessage.id]). */
     fun sendAgain(st: ChatStore, id: String) = sendAgainImpl(st, id)
+    /** For a composer when [ChatStore.givenBack] is not empty: what it takes over, in front of what is typed there. */
+    suspend fun takeBack(st: ChatStore): Outbox.Returned? = takeBackImpl(st)
     fun discard(st: ChatStore, id: String) = discardImpl(st, id)
     fun runShell(st: ChatStore, command: String) = runShellImpl(st, command)
     fun askSideQuestion(st: ChatStore, question: String) = askSideQuestionImpl(st, question)

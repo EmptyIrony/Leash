@@ -337,6 +337,32 @@ class BridgeConnectionTest {
         assertEquals(2, r.transport.sockets.size)
     }
 
+    /** What was given to a dead link must not hide for minutes that it is dead. */
+    @Test fun checkDoesNotWaitForAllThatIsUnderWay() = runTest {
+        val r = connected()
+        r.transport.last.answersPings = false
+        val d = async { runCatching { r.link.call("bridge/upload", jsonObj("data" to "x".repeat(3 * 1024 * 1024)), timeoutMs = null) } }
+        runCurrent()
+        r.link.check()
+        after(34_900)
+        assertEquals(1, r.transport.sockets.size)
+        after(200)
+        assertEquals(2, r.transport.sockets.size)
+        assertTrue(d.isCompleted)
+    }
+
+    @Test fun pagesGetSmallerWhenTheyDoNotCome() {
+        val size = PageSize()
+        size.missed(2_000, timedOut = false)
+        assertNull("the link went, but not because of the page", size.bytes)
+        size.missed(40_000, timedOut = false)
+        assertEquals(128L * 1024, size.bytes)
+        size.missed(60_000, timedOut = true); size.missed(60_000, timedOut = true)
+        assertEquals(64L * 1024, size.bytes)
+        size.reset()
+        assertNull(size.bytes)
+    }
+
     @Test fun checkConnectsWhenThereIsNoLink() = runTest {
         val r = connected()
         r.drop(); runCurrent()

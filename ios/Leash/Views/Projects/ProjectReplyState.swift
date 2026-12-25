@@ -145,7 +145,9 @@ final class ProjectReplyState {
     private func giveBack(_ item: ProjectSentReply, to task: String, pictures: [ProjectReplyImage], picked: [PendingFile]) {
         withAnimation(Motion.layout) {
             sent.removeAll { $0.id == item.id }
-            if (projects.replyDrafts[task] ?? "").trimmed.isEmpty { projects.replyDrafts[task] = item.text }
+            // in front of what was typed meanwhile
+            let typed = projects.replyDrafts[task] ?? ""
+            projects.replyDrafts[task] = typed.trimmed.isEmpty ? item.text : item.text + "\n" + typed
             images = pictures + images
             files = picked + files
         }
