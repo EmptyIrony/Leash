@@ -484,4 +484,90 @@ final class LeashVisualSnapshotTests: XCTestCase {
             }
         }
     }
+
+    private func makeCarriedStore(agent: String) -> ChatStore {
+        let store = ChatStore(sessionId: "steer-\(agent)")
+        store.agent = agent
+        store.running = true
+        let cmd = "git clone --depth 1 --branch 5.8 https://example.com/engine/engine.git"
+        func user(_ text: String) -> JSON {
+            ["sessionUpdate": "user_message_chunk", "content": ["type": "text", "text": .string(text)],
+             "_meta": ["leash": ["synthetic": true]]]
+        }
+        let updates: [JSON] = [
+            user("把引擎源码拉下来，然后编译"),
+            ["sessionUpdate": "tool_call", "toolCallId": "r", "title": "Read BUILD.md", "kind": "read", "status": "completed"],
+            ["sessionUpdate": "tool_call", "toolCallId": "c", "title": .string(cmd), "kind": "execute", "status": "in_progress",
+             "rawInput": ["command": .string(cmd)]],
+            user("顺便把 samples 去掉"),
+        ]
+        for (i, u) in updates.enumerated() { store.ingest(seq: i + 1, update: u, live: true) }
+        for case .tool(let t) in store.entries where t.toolCallId == "c" { t.startedAt = Date().addingTimeInterval(-134) }
+        store.turnStartedAt = Date().addingTimeInterval(-171)
+        return store
+    }
+
+    /// Carried step row in zh-Hans dark: Mac width (with & without the "next" line) and iPhone 393 pt width.
+    func testCarriedStepDarkZhHans() throws {
+        let outDir = (ProcessInfo.processInfo.environment["LEASH_STEER_SNAPSHOT_DIR"]
+            ?? (try? String(contentsOfFile: "/tmp/leash_steer_dir.txt", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+        if let outDir { try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true) }
+
+        @ViewBuilder func macTranscript(_ store: ChatStore) -> some View {
+            ZStack(alignment: .topLeading) {
+                Theme.macCanvas
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(store.displayItems()) { item in
+                        switch item {
+                        case .user(let m): UserBubble(item: m)
+                        case .activity(let g): ActivityRow(group: g, store: store, turnStartedAt: store.turnStartedAt, openFile: { _ in })
+                        default: EmptyView()
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+        }
+
+        let withNext = makeCarriedStore(agent: "claude")
+        let noNext = makeCarriedStore(agent: "codex")
+        XCTAssertEqual(withNext.carriedStep?.messageNext, true)
+        XCTAssertEqual(noNext.carriedStep?.messageNext, false)
+
+        let shots: [(String, CGSize, AnyView)] = [
+            ("mac-carried-with-next", CGSize(width: 520, height: 270), AnyView(macTranscript(withNext))),
+            ("mac-carried-no-next", CGSize(width: 520, height: 250), AnyView(macTranscript(noNext))),
+            ("mac-carried-ios-width", CGSize(width: 393, height: 340), AnyView(ZStack(alignment: .topLeading) {
+                SpaceBackground(stars: true)
+                VStack(alignment: .leading, spacing: 10) {
+                    let bubble = UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous)
+                    ForEach(withNext.displayItems()) { item in
+                        switch item {
+                        case .user(let m):
+                            HStack {
+                                Spacer(minLength: 48)
+                                Text(verbatim: m.text).font(.system(size: 16)).lineSpacing(3).foregroundStyle(Theme.textPrimary)
+                                    .padding(.horizontal, 14).padding(.vertical, 10).background(Theme.accent.opacity(0.16), in: bubble)
+                            }
+                        case .activity(let g): ActivityRow(group: g, store: withNext, turnStartedAt: withNext.turnStartedAt, openFile: { _ in })
+                        default: EmptyView()
+                        }
+                    }
+                    Divider().overlay(Theme.hairline).padding(.vertical, 4)
+                    if let c = noNext.carriedStep {
+                        CarriedStepRow(carried: c, listedIn: nil, store: noNext)
+                    }
+                }
+                .padding(16)
+            }.environment(\.locale, Locale(identifier: "zh-Hans")))),
+        ]
+        for (name, size, view) in shots {
+            let rep = renderSnapshot(name, size: size, dark: true, view: view)
+            if let outDir, let png = rep.representation(using: .png, properties: [:]) {
+                try png.write(to: outDir.appendingPathComponent("\(name).png"))
+            }
+        }
+    }
 }
