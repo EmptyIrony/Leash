@@ -104,6 +104,11 @@ class ProtocolFixturesTest {
         "PromptCachePush" to serializer<PromptCachePush>(),
         "PromptHandling" to serializer<PromptHandling>(),
         "PromptParams" to serializer<PromptParams>(),
+        "PromptBasis" to serializer<PromptBasis>(),
+        "PromptStatus" to serializer<PromptStatus>(),
+        "UnsendParams" to serializer<UnsendParams>(),
+        "UnsendResult" to serializer<UnsendResult>(),
+        "BulkPush" to serializer<BulkPush>(),
         "QueuePush" to serializer<QueuePush>(),
         "RequeueParams" to serializer<RequeueParams>(),
         "RequeueResult" to serializer<RequeueResult>(),
@@ -279,8 +284,8 @@ class ProtocolFixturesTest {
         val missingReason = ProtocolJson.parseToJsonElement("""{"key":"claude:r3","sessionId":"s"}""")
         assertTrue("the reason is required", runCatching { decodeProtocol<ResolvedPush>(missingReason, "resolved") }.exceptionOrNull() is ProtocolError)
 
-        val sent = PromptParams(sessionId = "s", steer = true).toProtocolJson().withField("prompt", JsonArray(emptyList()))
-        assertEquals("""{"sessionId":"s","steer":true,"prompt":[]}""", sent.toString())
+        val sent = PromptParams(sessionId = "s", id = "p", steer = true).toProtocolJson().withField("prompt", JsonArray(emptyList()))
+        assertEquals("""{"sessionId":"s","id":"p","steer":true,"prompt":[]}""", sent.toString())
     }
 
     @Test

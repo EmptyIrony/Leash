@@ -149,7 +149,7 @@ extension ChatView {
 
     /// Handles Finder drag-and-drop onto the macOS composer card.
     func handleMacDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard composerEnabled, !isShell, !isBtw else { return false }
+        guard canWrite, !isShell, !isBtw else { return false }
         let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         guard !fileProviders.isEmpty else { return false }
         for provider in fileProviders {
@@ -304,10 +304,9 @@ extension ChatView {
                 }
             }
             ForEach(files) { f in
-                ComposerFileChip(file: f, uploading: uploading) {
+                ComposerFileChip(file: f, uploading: false) {
                     files.removeAll { $0.id == f.id }
-                    if let e = uploadError, store.composerError == e { store.composerError = nil }
-                    uploadError = nil
+                    store.composerError = nil
                 }
             }
         }
@@ -342,7 +341,7 @@ extension ChatView {
                 .textFieldStyle(.plain)
                 .onSubmit { send(); composerFocused = true }
                 .focused($composerFocused)
-                .disabled(!composerEnabled)
+                .disabled(!canWrite)
                 .onKeyPress(.return, phases: .down) { press in
                     if press.modifiers.contains(.command) { send(); return .handled }
                     return .ignored
@@ -391,9 +390,9 @@ extension ChatView {
         // a click in the card's margin around the text also puts the cursor in the field
         .background {
             Color.clear.contentShape(Rectangle())
-                .onTapGesture { if composerEnabled { composerFocused = true } }
+                .onTapGesture { if canWrite { composerFocused = true } }
         }
-        .opacity(composerEnabled ? 1 : 0.5)
+        .opacity(canWrite ? 1 : 0.5)
     }
 }
 #endif

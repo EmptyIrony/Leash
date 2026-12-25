@@ -94,13 +94,13 @@ extension ChatView {
     var shellCommand: String { String(draft.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var canSend: Bool {
-        guard model.isReady(store.agent) && store.attached else { return false }
         // not held back by a running turn: that is what side questions are for
-        if isBtw { return !btwQuestion.isEmpty && !sideQuestionsFull }
-        if isShell { return !shellCommand.isEmpty && !store.running && !store.shellRunning }
-        if uploading { return false }
-        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty || !files.isEmpty
+        if isBtw { return composerEnabled && !btwQuestion.isEmpty && !sideQuestionsFull }
+        if isShell { return composerEnabled && !shellCommand.isEmpty && !store.running && !store.shellRunning }
+        return canWrite && hasDraft
     }
+    /// Messages can be written and sent without a connection too; they go out later.
+    var canWrite: Bool { model.canWrite(store) }
     var composerEnabled: Bool { model.isReady(store.agent) && store.attached }
 
     var slab: some View {
@@ -142,10 +142,9 @@ extension ChatView {
                             }
                         }
                         ForEach(files) { f in
-                            ComposerFileChip(file: f, uploading: uploading) {
+                            ComposerFileChip(file: f, uploading: false) {
                                 files.removeAll { $0.id == f.id }
-                                if let e = uploadError, store.composerError == e { store.composerError = nil }
-                                uploadError = nil
+                                store.composerError = nil
                             }
                         }
                     }
@@ -183,7 +182,7 @@ extension ChatView {
                         .allowsHitTesting(!iosVoiceActive)
                         #endif
                         .frame(minHeight: 34)
-                        .disabled(!composerEnabled)
+                        .disabled(!canWrite)
                         .onKeyPress(.return, phases: .down) { press in
                             if press.modifiers.contains(.command) { send(); return .handled }
                             return .ignored
@@ -225,7 +224,7 @@ extension ChatView {
         .frame(minHeight: 48)
         .glassEffect(.regular.tint(slabTint), in: .rect(cornerRadius: Theme.Radius.composer))
         .glassEffectID("slab", in: glassNS)
-        .opacity(composerEnabled ? 1 : 0.5)
+        .opacity(canWrite ? 1 : 0.5)
         .animation(Motion.quick, value: isShell)
         .animation(Motion.quick, value: isBtw)
         .animation(Motion.quick, value: pickedCommand?.name)
@@ -295,7 +294,7 @@ extension ChatView {
             }
             .menuOrder(.fixed)
             .customLabelMenu()
-            .disabled(!composerEnabled)
+            .disabled(!canWrite)
             .accessibilityLabel("Add")
         }
     }
@@ -307,7 +306,7 @@ extension ChatView {
             Text(verbatim: message).foregroundStyle(Theme.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             // a 20 pt glyph with a 44 pt hit area that doesn't grow the line
-            Button { store.composerError = nil; uploadError = nil } label: {
+            Button { store.composerError = nil } label: {
                 Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(Theme.textSecondary)
                     .frame(width: 20, height: 20)
                     .padding(12)

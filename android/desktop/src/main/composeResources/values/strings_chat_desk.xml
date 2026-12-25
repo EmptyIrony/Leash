@@ -76,7 +76,6 @@
     <string name="chatd_quota">Quota</string>
     <string name="chatd_remove_attachment">Remove</string>
     <string name="chatd_send_hint">Enter to send · Shift+Enter for a new line</string>
-    <string name="chatd_sending">Sending…</string>
     <string name="chatd_shell_in">Shell · %1$s</string>
     <string name="chatd_shell_running">Running…</string>
     <string name="chatd_shell_toggle">Run a shell command (!)</string>

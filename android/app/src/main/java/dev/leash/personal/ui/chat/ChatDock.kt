@@ -62,6 +62,7 @@ internal fun ChatDock(
     trayVisible: Boolean,
     running: Boolean,
     composerEnabled: Boolean,
+    canWrite: Boolean,
     composerFocused: Boolean,
     draft: TextFieldValue,
     onDraftChange: (TextFieldValue) -> Unit,
@@ -70,7 +71,6 @@ internal fun ChatDock(
     kind: DraftKind,
     images: List<ByteArray>,
     files: List<PendingFile>,
-    uploading: Boolean,
     composerError: String?,
     pickedCommand: AgentCommand?,
     modeStatus: ModeStatus?,
@@ -208,7 +208,7 @@ internal fun ChatDock(
                     value = draft,
                     onValueChange = onDraftChange,
                     placeholder = placeholder,
-                    enabled = composerEnabled,
+                    enabled = canWrite,
                     running = running,
                     canSend = canSend,
                     canSteer = state.steers(agent),
@@ -218,7 +218,7 @@ internal fun ChatDock(
                     commandStatus = pickedCommand,
                     modeStatus = modeStatus,
                     attachments = if (hasAttachments && kind == DraftKind.Message) ({
-                        ComposerAttachments(images, files, uploading, onRemoveImage = onRemoveImage, onRemoveFile = onRemoveFile)
+                        ComposerAttachments(images, files, uploading = false, onRemoveImage = onRemoveImage, onRemoveFile = onRemoveFile)
                     }) else null,
                     add = addActions,
                     focusRequester = focusRequester,

@@ -5,7 +5,11 @@ import SwiftUI
 /// {op: "projects"} push. On the sample they change only the sample.
 extension ProjectsModel {
     private func call<P: Encodable>(_ method: String, _ params: P, timeout: TimeInterval = 60) async throws -> JSON {
-        try await app.link.call("projects/" + method, JSON(encoding: params), timeout: timeout)
+        // reading can be done again at will; a stop made late could stop the task's next turn
+        if ["context", "report", "task", "taskStop"].contains(method) {
+            return try await app.link.call("projects/" + method, JSON(encoding: params), timeout: timeout)
+        }
+        return try await app.link.callOnce("projects/" + method, JSON(encoding: params), timeout: timeout)
     }
 
     // MARK: projects

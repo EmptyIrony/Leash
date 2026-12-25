@@ -1,5 +1,10 @@
 {
   "sessionId": "s-claude-1",
+  "id": "p-1",
+  "after": {
+    "epoch": "e-7f3a",
+    "seq": 57
+  },
   "steer": true,
   "agent": "claude"
 }

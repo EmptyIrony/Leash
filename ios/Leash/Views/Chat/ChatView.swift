@@ -31,12 +31,9 @@ struct ChatView: View {
 
     @State var draft = ""
     @State var images: [Data] = []
-    /// files picked in the composer; stored on the agent's host when the message is sent
+    /// files picked in the composer; stored on the agent's host when the message goes out
     @State var files: [PendingFile] = []
     @State var showFileImporter = false
-    @State var uploading = false
-    /// The composer error this view put up for a failed upload: removing a file it names clears it.
-    @State var uploadError: String?
     @State var pickerItems: [PhotosPickerItem] = []
     /// Following the newest output; cleared when the user scrolls up, set again at the bottom or on send.
     @State var pinned = true
@@ -77,7 +74,7 @@ struct ChatView: View {
     @FocusState var composerFocused: Bool
     @Namespace var glassNS
     @Namespace var quotaNS
-    /// The optimistic bubble has waited ≥ 2 s for its echo: show "Sending…" under it.
+    /// A message on its way has waited ≥ 2 s for its echo: show "Sending…" under it.
     @State var sendingSlow = false
     /// The agent's mark above an empty conversation.
     @ScaledMetric(relativeTo: .title2) var emptyMark: CGFloat = 28
@@ -131,7 +128,7 @@ struct ChatView: View {
     var body: some View {
         #if os(macOS)
         lifecycle(folderActions(chrome(scrollArea)))
-            .composerKeys(focused: composerFocused && composerEnabled, pastes: !isShell && !isBtw, onTab: { acceptPromptSuggestion() }) { takePasted($0) }
+            .composerKeys(focused: composerFocused && canWrite, pastes: !isShell && !isBtw, onTab: { acceptPromptSuggestion() }) { takePasted($0) }
         #else
         lifecycle(folderActions(chrome(scrollArea)))
         #endif

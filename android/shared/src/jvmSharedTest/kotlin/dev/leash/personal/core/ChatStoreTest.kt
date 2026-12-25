@@ -19,6 +19,10 @@ class ChatStoreTest {
 
     private fun ChatStore.feed(vararg updates: JsonElement) = updates.forEach { ingest(lastSeq + 1, it) }
 
+    /** This app's message p1 on its way, and what its echo carries. */
+    private fun ChatStore.sends(item: MessageItem) { outgoing = listOf(OutgoingMessage("p1", item, OutboxItem.State.Waiting, underWay = true, opensTurn = true)) }
+    private val own = jsonObj("leash" to jsonObj("synthetic" to true, "promptId" to "p1"))
+
     /** The bridge's notes on a tool event (`_meta.leash.tool`, bridge-rs hub/toolnotes.rs). */
     private fun notes(path: String? = null, adds: Int = 0, dels: Int = 0, created: Boolean = false, commit: Boolean = false) =
         jsonObj("leash" to jsonObj("tool" to jsonObj("editedPath" to path, "adds" to adds, "dels" to dels, "created" to created, "commit" to commit)))
@@ -145,12 +149,15 @@ class ChatStoreTest {
     @Test fun theOptimisticBubbleIsAdoptedByTheEchoInPlace() {
         val s = ChatStore("s1")
         val bubble = MessageItem(MessageItem.Role.User, "hello", null).also { it.synthetic = true }
-        s.pendingEcho = PendingEcho(bubble)
+        s.sends(bubble)
         s.running = true
         // before the echo: the bubble is the last user row, and no live group yet
         assertEquals(listOf("User"), s.displayItems().map { it::class.simpleName })
-        s.feed(chunk("user_message_chunk", "hello", "srv-1", jsonObj("leash" to jsonObj("synthetic" to true))))
-        assertNull(s.pendingEcho)
+        var echoed: String? = null
+        s.onEcho = { echoed = it }
+        s.feed(chunk("user_message_chunk", "hello", "srv-1", own))
+        assertEquals("p1", echoed)
+        assertTrue(s.outgoing.isEmpty())
         val row = (s.entries.single() as ChatEntry.Message).item
         assertSame(bubble, row)
         assertEquals("srv-1", row.messageId)
@@ -163,10 +170,42 @@ class ChatStoreTest {
         s.feed(chunk("user_message_chunk", "from another device", "u9", jsonObj("leash" to jsonObj("synthetic" to true))))
         assertEquals("from another device", (s.entries.single() as ChatEntry.Message).item.text)
         val b = MessageItem(MessageItem.Role.User, "typed", null)
-        s.pendingEcho = PendingEcho(b)
+        s.sends(b)
         s.feed(chunk("user_message_chunk", "<bash-input>ls</bash-input>", "sh1", jsonObj("leash" to jsonObj("synthetic" to true, "shell" to true))))
-        assertNotNull(s.pendingEcho)
+        assertEquals(1, s.outgoing.size)
         assertEquals(2, s.entries.size)
+        // the same words from someone else are not this app's message
+        s.feed(chunk("user_message_chunk", "typed", "u10", jsonObj("leash" to jsonObj("synthetic" to true, "promptId" to "theirs"))))
+        assertEquals(1, s.outgoing.size)
+        assertEquals(3, s.entries.size)
+    }
+
+    @Test fun messagesTheBridgeSentAsOnePromptStayApartAndCountAsOneTurn() {
+        fun meta(id: String) = jsonObj("leash" to jsonObj("synthetic" to true, "promptId" to id))
+        val s = ChatStore("s1")
+        s.feed(
+            chunk("user_message_chunk", "one", "u1", meta("p1")), chunk("user_message_chunk", "one more block", "u1", meta("p1")),
+            chunk("user_message_chunk", "two", "u1", meta("p2")), chunk("agent_message_chunk", "ok", "a1"), chunk("user_message_chunk", "three", "u2", meta("p3")),
+        )
+        val users = s.entries.mapNotNull { (it as? ChatEntry.Message)?.item?.takeIf { m -> m.role == MessageItem.Role.User } }
+        assertEquals(listOf("one\none more block", "two", "three"), users.map { it.text })
+        assertEquals(listOf(0, 0, 1), users.map(s::userTurnIndex))
+    }
+
+    @Test fun anEchoInASnapshotAlsoTellsWhichMessageArrived() {
+        val s = ChatStore("s1")
+        val seen = mutableListOf<String>()
+        s.onEcho = { seen += it }
+        s.reset(listOf(jsonObj("seq" to 1, "update" to chunk("user_message_chunk", "hello", "u1", own))))
+        assertEquals(listOf("p1"), seen)
+    }
+
+    @Test fun whatWaitsIsDrawnAfterTheTranscriptAndHidesNoRunningTurn() {
+        val s = ChatStore("s1")
+        s.running = true
+        s.feed(chunk("user_message_chunk", "go", "u"))
+        s.outgoing = listOf(OutgoingMessage("p2", MessageItem(MessageItem.Role.User, "later", null), OutboxItem.State.Waiting))
+        assertEquals(listOf("User", "Activity", "User"), s.displayItems().map { it::class.simpleName })
     }
 
     @Test fun syntheticUserBlocksOfOnePromptJoinWithANewline() {
@@ -241,10 +280,10 @@ class ChatStoreTest {
             val s = ChatStore("s1")
             val photos = listOf(ChatImage.Local(byteArrayOf(1)), ChatImage.Local(byteArrayOf(2)))
             val bubble = MessageItem(MessageItem.Role.User, if (textFirst) "see" else "", null).also { it.synthetic = true; it.images += photos }
-            s.pendingEcho = PendingEcho(bubble)
-            if (textFirst) s.feed(userBlock(text("see")))
-            s.feed(userBlock(ref("m_1")), userBlock(ref("m_2")))
-            assertNull(s.pendingEcho)
+            s.sends(bubble)
+            if (textFirst) s.feed(userBlock(text("see"), meta = own))
+            s.feed(userBlock(ref("m_1"), meta = own), userBlock(ref("m_2"), meta = own))
+            assertTrue(s.outgoing.isEmpty())
             val row = (s.entries.single() as ChatEntry.Message).item
             assertSame(bubble, row)
             assertEquals(photos, row.images.toList())
@@ -253,8 +292,8 @@ class ChatStoreTest {
 
     @Test fun aBubbleWithoutPhotosTakesTheEchosFirstImage() {
         val s = ChatStore("s1")
-        s.pendingEcho = PendingEcho(MessageItem(MessageItem.Role.User, "", null))
-        s.feed(userBlock(ref("m_held")))
+        s.sends(MessageItem(MessageItem.Role.User, "", null))
+        s.feed(userBlock(ref("m_held"), meta = own))
         assertEquals(1, (s.entries.single() as ChatEntry.Message).item.images.size)
     }
 

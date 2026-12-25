@@ -55,6 +55,7 @@ final class ChatStore {
     /// Text the bridge refused to send (conversation locked) or a queued message taken back; the composer puts it back.
     var unsentDraft: String?
     var unsentImages: [Data]?
+    var unsentFiles: [PendingFile]?
     /// Messages sent mid-turn that wait on the bridge for the turn to end (agents without steering, or "interrupt and send").
     var queued: [QueuedMessage] = []
     /// The queued message just removed, offered back until the undo window ends or the queue moves on.
@@ -72,8 +73,16 @@ final class ChatStore {
         sideQuestions[i].answer = answer
         sideQuestions[i].error = error
     }
-    /// optimistic user bubble shown until the bridge echoes the user message
-    var pendingEcho: PendingEcho?
+    /// The user's messages the bridge has not confirmed, in order, after the transcript (AppModel keeps this up to date).
+    var outgoing: [OutgoingMessage] = []
+    /// A message is on its way whose turn has nothing in the transcript yet.
+    var awaitsEcho: Bool { outgoing.contains(where: \.opensTurn) }
+    /// The transcript holds the user message with this id.
+    @ObservationIgnored var onPromptSeen: ((String) -> Void)?
+    /// Attached over the connection that is up now: the conversation is as the bridge has it.
+    @ObservationIgnored var inSync = false
+    /// When the running turn started, exactly as the bridge says it (which turn a stop is meant for).
+    @ObservationIgnored var turnStamp: Double?
     /// bumps on structural transcript changes (entries added/reset, tool status/diff updates) — NOT on text streaming chunks
     var structureVersion = 0
     @ObservationIgnored var cachedDisplayItems: [DisplayItem]?
@@ -82,7 +91,7 @@ final class ChatStore {
     struct DisplayCacheKey: Equatable {
         let structureVersion: Int
         let running: Bool
-        let pendingEchoID: UUID?
+        let outgoing: [OutgoingMessage]
         let expandedGroups: Set<UUID>
     }
 
@@ -198,12 +207,16 @@ final class ChatStore {
     /// 0-based visible user-turn index matching bridge-rs `undo::extract_turns` (fallback if `firstSeq` is unavailable).
     func userTurnIndex(for target: MessageItem) -> Int? {
         var idx = 0
+        var previous: MessageItem?   // the entry before, when it is a counted user message
         for entry in entries {
-            guard case .message(let m) = entry, m.role == .user else { continue }
+            guard case .message(let m) = entry, m.role == .user else { previous = nil; continue }
             let trimmed = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if UserSegment.isContinuation(m.text) || trimmed.hasPrefix("<bash-input>") { continue }
+            if UserSegment.isContinuation(m.text) || trimmed.hasPrefix("<bash-input>") { previous = nil; continue }
+            // messages sent one right after the other are one turn to the bridge
+            if let previous, previous.messageId == m.messageId { idx -= 1 }
             if m === target { return idx }
             idx += 1
+            previous = m
         }
         return nil
     }
@@ -214,7 +227,7 @@ final class ChatStore {
         let key = DisplayCacheKey(
             structureVersion: structureVersion,
             running: running,
-            pendingEchoID: pendingEcho?.id,
+            outgoing: outgoing,
             expandedGroups: expandedGroups
         )
         if let cached = cachedDisplayItems, cachedDisplayKey == key {
@@ -303,9 +316,9 @@ final class ChatStore {
                 flush(); out.append(.notice(n))
             }
         }
-        // While the optimistic bubble waits for its echo, nothing in `entries` belongs to the new turn yet: a live
+        // While a sent message waits for its echo, nothing in `entries` belongs to the new turn yet: a live
         // group now would sit above the bubble and then jump below it when the echo lands.
-        if running && pendingEcho == nil {
+        if running && !awaitsEcho {
             // the trailing group (or a fresh one) is live; an answer streaming at the end stays visible
             if group == nil {
                 let lastIsUser: Bool = { if case .user? = out.last { return true }; return false }()
@@ -315,8 +328,8 @@ final class ChatStore {
         }
         flush()
         if let i = latestChanges, !committedSince, case .changes(var c) = out[i] { c.canCommit = true; out[i] = .changes(c) }
-        // the optimistic bubble is drawn as the transcript's last user row, so the echo can adopt it in place
-        if let p = pendingEcho { out.append(.user(p.item)) }
+        // what is still to be sent is drawn as the transcript's last user rows, so the echo can adopt one in place
+        for o in outgoing { out.append(.user(o.item)) }
         return out
     }
 

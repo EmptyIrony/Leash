@@ -44,6 +44,8 @@ final class TailnetController {
     @ObservationIgnored private var connecting: (id: Int, task: Task<Void, Error>)?
     @ObservationIgnored private var nextTaskId = 0
     @ObservationIgnored private var monitor: Task<Void, Never>?
+    /// The network changed under the running node: how many connections through it were tried since (nil: no doubt).
+    @ObservationIgnored private var attemptsSinceChange: Int?
 
     private static let hostname = "leash-ios"
 
@@ -64,9 +66,22 @@ final class TailnetController {
     /// built-in Tailscale is off (connect directly). Throws a TunnelError: `retry` false when only the user can fix it.
     func proxyPort(host: String, port: Int) async throws -> Int? {
         guard enabled else { return nil }
+        if let n = attemptsSinceChange {
+            // It finds its way over the new network by itself as a rule. A first connection that failed says it did not.
+            if n >= 1 { stop() } else { attemptsSinceChange = n + 1 }
+        }
         try await bringUp()
         do { return try await TailnetNode.proxyPort(host: host, port: port) }
         catch { throw TunnelError(message: error.localizedDescription, retry: true) }
+    }
+
+    func networkChanged() {
+        if running { attemptsSinceChange = 0 }
+    }
+
+    /// The bridge answered through the node.
+    func reachedBridge() {
+        attemptsSinceChange = nil
     }
 
     /// Starts the node without a target (Settings, to show the status before a bridge is paired).
@@ -85,6 +100,7 @@ final class TailnetController {
     func stop() {
         generation += 1
         monitor?.cancel(); monitor = nil
+        attemptsSinceChange = nil
         connecting = nil
         let wasActive = desired || running
         desired = false; running = false; runningFingerprint = nil

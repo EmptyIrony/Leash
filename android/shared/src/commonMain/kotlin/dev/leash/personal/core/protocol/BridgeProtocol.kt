@@ -254,7 +254,7 @@ data class RequestSubagent (
 @Serializable
 data class AgentRequest (
     val agentId: String,
-    /// The bridge's id for it (`claude:r3`: its agent first).
+    /// The bridge's id for it (`claude:r3.5f0c`: its agent first; the end is this bridge run's, so no later request has it).
     val key: String,
     val method: RequestMethod,
     val sessionId: String,
@@ -325,6 +325,9 @@ data class AttachParams (
     /// A fresh snapshot is cut to its newest `pageBytes` (default 512 KB); older pages come from `bridge/history`.
     val paged: Boolean? = null,
     val pageBytes: Long? = null,
+    /// The ids of the prompts and shell commands the app has not seen confirmed: `AttachResult.outbox` says what became
+    /// of each, as of this snapshot.
+    val outbox: List<String>? = null,
     val agent: String? = null
 )
 
@@ -337,7 +340,9 @@ data class QueuedPrompt (
     val imageCount: Long,
     val fileCount: Long,
     /// When it was queued (bridge ms).
-    val at: Long
+    val at: Long,
+    /// The id its app gave it (`PromptParams.id`); absent on the bridge's own.
+    val promptId: String? = null
 )
 
 /// A conversation's context in the provider's prompt cache, and what sending it again costs (API prices, the context
@@ -359,6 +364,40 @@ data class PromptCache (
     val notable: Boolean,
     /// What the cache has saved this conversation so far.
     val savedUsd: Double? = null
+)
+
+/// What became of a prompt (or a "!" shell command) by the id its app gave it.
+@Serializable
+enum class PromptState(val string: String) {
+    /// The bridge has not taken it: it never got here, it was refused, or it still waited (in the queue, say) when the
+    /// bridge stopped. Sending it is safe.
+    @SerialName("unknown")
+    Unknown("unknown"),
+    /// It is being looked at.
+    @SerialName("accepted")
+    Accepted("accepted"),
+    /// It waits in the conversation's queue.
+    @SerialName("queued")
+    Queued("queued"),
+    /// The agent has it, and its turn is not over.
+    @SerialName("running")
+    Running("running"),
+    /// The agent had it and its turn is over.
+    @SerialName("done")
+    Done("done"),
+    /// It was taken back before it went out, and will not run.
+    @SerialName("dropped")
+    Dropped("dropped"),
+    /// It was going to the agent when the bridge stopped, and nothing says whether it arrived: only the user can decide.
+    @SerialName("unsure")
+    Unsure("unsure"),
+}
+
+/// One prompt's state in `AttachResult.outbox`.
+@Serializable
+data class PromptStatus (
+    val id: String,
+    val state: PromptState
 )
 
 /// The `bridge/attach` result. Beside these fields it carries, as loose ACP JSON: `events` (`[{seq, update}]`, the
@@ -394,7 +433,9 @@ data class AttachResult (
     val hasMore: Boolean? = null,
     val oldestCursor: Long? = null,
     /// Its prompt cache, when the bridge knows of one.
-    val cache: PromptCache? = null
+    val cache: PromptCache? = null,
+    /// What became of the prompts asked about (`AttachParams.outbox`), in that order.
+    val outbox: List<PromptStatus>? = null
 )
 
 /// `bridge/setAutoApprove` params (Turbo for one conversation).
@@ -685,7 +726,9 @@ data class BridgeHost (
     /// The Team board (`team/*`).
     val team: Boolean,
     /// Usage reports (`bridge/usage`).
-    val usage: Boolean
+    val usage: Boolean,
+    /// This run of the bridge: a call sent again with its `once` key is only recognized by the run that had it first.
+    val boot: String
 )
 
 /// A conversation a task or a coordinator moved on from.
@@ -1113,6 +1156,13 @@ data class BtwParams (
     val agent: String? = null
 )
 
+/// The `bulk` push: a large frame (`bytes`) comes next on this connection. On a slow one nothing else is heard until it is
+/// through, which is not a dead connection: the app waits longer for its `pong`.
+@Serializable
+data class BulkPush (
+    val bytes: Long
+)
+
 /// What went wrong.
 @Serializable
 enum class CallFailure(val string: String) {
@@ -1342,6 +1392,8 @@ data class CallProblem (
 @Serializable
 data class CancelParams (
     val sessionId: String,
+    /// The turn the user stopped (its `startedAt`): one that comes late must not stop the next turn. Absent: any turn.
+    val turnStartedAt: Long? = null,
     val agent: String? = null
 )
 
@@ -1535,6 +1587,8 @@ data class LeashMeta (
     val subagent: String? = null,
     /// The connection that sent the prompt this echoes (`team` for the Team board).
     val clientId: String? = null,
+    /// The id its app gave the prompt this echoes (`PromptParams.id`, `ShellParams.id`).
+    val promptId: String? = null,
     /// A tool event's notes, over everything the agent sent for that tool call.
     val tool: ToolNote? = null,
     /// A prompt in a project's conversation that the user did not type there.
@@ -1879,6 +1933,13 @@ data class ProjectsResult (
     val board: ProjectsBoard
 )
 
+/// The point in a conversation's log that the user had seen when they wrote a message.
+@Serializable
+data class PromptBasis (
+    val epoch: String,
+    val seq: Long
+)
+
 /// The `prompt_cache` push: a conversation's prompt cache was used, changed or is gone (`cache` absent).
 @Serializable
 data class PromptCachePush (
@@ -1902,6 +1963,12 @@ enum class PromptOutcome(val string: String) {
     /// `bridge/continue`: a turn is running already.
     @SerialName("alreadyRunning")
     AlreadyRunning("alreadyRunning"),
+    /// The bridge had this id before (`state`: what became of it); it did not run again.
+    @SerialName("alreadySent")
+    AlreadySent("alreadySent"),
+    /// Not sent: the conversation went on since `after`, or the bridge cannot tell. The user decides.
+    @SerialName("movedOn")
+    MovedOn("movedOn"),
 }
 
 /// The `session/prompt` and `bridge/continue` result when the bridge did not run a turn for it. One that ran answers
@@ -1910,14 +1977,24 @@ enum class PromptOutcome(val string: String) {
 data class PromptHandling (
     val outcome: PromptOutcome,
     /// `queued`, `queuedToSteer`: the queued message's id (absent when only earlier queued ones go in).
-    val id: String? = null
+    val id: String? = null,
+    /// `alreadySent`: what became of the first one.
+    val state: PromptState? = null
 )
 
 /// `session/prompt` params. Beside these, `prompt` (ACP content blocks, loose JSON): empty with `steer` sends what is
 /// queued. Idle, it starts a turn; mid-turn it waits in the queue, or with `steer` goes in after the current step.
+///
+/// The bridge runs an `id` once: a repeated one is answered with what became of the first (`alreadySent`), so an app that
+/// lost the connection sends the same message again under the same id.
 @Serializable
 data class PromptParams (
     val sessionId: String,
+    /// The message's own id, made by the app (a UUID). It comes back on the echo (`LeashMeta.promptId`).
+    val id: String,
+    /// Sent by the app itself, some time after the user wrote it: what the conversation looked like to them. If someone
+    /// else wrote in it since, the bridge does not send it (`movedOn`). Absent when the user sends it now.
+    val after: PromptBasis? = null,
     val steer: Boolean? = null,
     val agent: String? = null
 )
@@ -2198,10 +2275,13 @@ data class SessionUnlockedPush (
     val sessionId: String
 )
 
-/// `bridge/shell` params: run `command` in the conversation's folder on the agent's host, between turns.
+/// `bridge/shell` params: run `command` in the conversation's folder on the agent's host, between turns. An `id` runs once:
+/// a repeated one fails with `alreadySent` (-32024).
 @Serializable
 data class ShellParams (
     val sessionId: String,
+    /// The command's own id, made by the app (a UUID); `AttachParams.outbox` asks after it like after a prompt's.
+    val id: String,
     val command: String,
     val agent: String? = null
 )
@@ -2483,6 +2563,21 @@ data class UnqueueParams (
 @Serializable
 data class UnqueueResult (
     val id: String
+)
+
+/// `bridge/unsend` params: the user discarded a message the bridge may have (`id`: `PromptParams.id`). One it does not
+/// have, or that waits in the queue, will not run any more.
+@Serializable
+data class UnsendParams (
+    val sessionId: String,
+    val id: String,
+    val agent: String? = null
+)
+
+/// The `bridge/unsend` result: `dropped`, or what it had already become.
+@Serializable
+data class UnsendResult (
+    val state: PromptState
 )
 
 /// The `update` push: one event of a conversation's log, to the apps attached to it. Its `update` is the agent's ACP

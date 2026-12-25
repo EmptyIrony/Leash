@@ -119,10 +119,21 @@ class ComposerLogicTest {
         assertEquals("x", ComposerLogic.leaveMode("x", DraftKind.Message))
     }
 
-    @Test fun attachmentsAloneCanBeSentButNotWhileTheyUpload() {
+    @Test fun aMessageCanBeWrittenWithoutAConnectionButNotWhereItCannotGo() {
+        fun can(agentReady: Boolean = true, connected: Boolean = true, attached: Boolean = true, locked: Boolean = false, loadFailed: Boolean = false) =
+            ComposerLogic.canWrite(agentReady, connected, attached, locked, loadFailed)
+        assertTrue(can())
+        assertTrue(can(connected = false, agentReady = false, attached = false))
+        assertTrue(can(attached = false))   // still loading
+        assertFalse(can(attached = false, loadFailed = true))
+        assertFalse(can(agentReady = false))
+        assertFalse(can(locked = true))
+        assertFalse(can(connected = false, locked = true))
+    }
+
+    @Test fun attachmentsAloneCanBeSent() {
         assertTrue(ComposerLogic.canSend(true, "", hasAttachments = true))
         assertFalse(ComposerLogic.canSend(true, "", hasAttachments = false))
-        assertFalse(ComposerLogic.canSend(true, "hi", hasAttachments = true, uploading = true))
         assertFalse(ComposerLogic.canSend(false, "hi", hasAttachments = true))
         assertEquals(ActionGlyph.Send, ComposerLogic.glyph(false, "", true, hasAttachments = true))
         assertEquals(ActionGlyph.Stop, ComposerLogic.glyph(true, "", true, hasAttachments = false))

@@ -39,7 +39,7 @@ final class ConversationInvariantsTests: XCTestCase {
     // MARK: - Holding Invariants
 
     /// I1: Every DisplayItem emitted by ChatStore.displayItems() has a unique UUID across all turn shapes
-    /// (live, finished, expanded, collapsed, thoughts, tools, subagents, plans, notices, stats, pendingEcho).
+    /// (live, finished, expanded, collapsed, thoughts, tools, subagents, plans, notices, stats, outgoing).
     func testI1_DisplayItemsAlwaysHaveUniqueIDsAcrossAllTurnShapes() throws {
         let store = ChatStore(sessionId: "i1-all-shapes")
         let fullTurn = try TestFixtures.loadJSON("full-turn-tools-diff")
@@ -145,10 +145,10 @@ final class ConversationInvariantsTests: XCTestCase {
         }
     }
 
-    /// I5: Optimistic pendingEcho sits as the last user row, suppresses premature live group creation,
+    /// I5: A message on its way sits as the last user row, suppresses premature live group creation,
     /// adopts the bridge's echo in-place (preserving MessageItem.id), skips duplicate local images,
     /// and is NEVER adopted by synthetic shell ("!") user_message_chunk entries.
-    func testI5_PendingEchoAdoptionPreservesIdentityAndIgnoresShell() {
+    func testI5_EchoAdoptionPreservesIdentityAndIgnoresShell() {
         let store = ChatStore(sessionId: "i5-echo")
         let imgBytes = Data([0xFF, 0xD8, 0xFF, 0xD9])
         let optimistic = MessageItem(role: .user, text: "Check screenshot", messageId: nil)
@@ -156,33 +156,41 @@ final class ConversationInvariantsTests: XCTestCase {
         optimistic.images = [.local(imgBytes)]
         let originalID = optimistic.id
 
-        store.pendingEcho = PendingEcho(item: optimistic)
+        store.outgoing = [OutgoingMessage(id: "p1", item: optimistic, writtenAt: Date(), note: .sending, opensTurn: true)]
         store.running = true
 
-        // While pendingEcho is waiting, no live ActivityGroup should appear above it.
+        // While it waits for its echo, no live ActivityGroup should appear above it.
         let beforeItems = store.displayItems()
         XCTAssertEqual(beforeItems.count, 1)
         if case .user(let u) = beforeItems[0] {
             XCTAssertEqual(u.id, originalID)
         } else {
-            XCTFail("Expected pendingEcho user bubble alone")
+            XCTFail("Expected the user bubble alone")
         }
 
-        // A shell entry must NOT adopt pendingEcho.
+        // A shell entry must NOT adopt the bubble.
         store.ingest(seq: 1, update: [
             "sessionUpdate": "user_message_chunk",
             "content": ["type": "text", "text": "<bash-input>ls</bash-input>"],
             "_meta": ["leash": ["synthetic": true, "shell": true]],
         ], live: true)
-        XCTAssertNotNil(store.pendingEcho, "Shell user_message_chunk must not consume pendingEcho")
+        XCTAssertEqual(store.outgoing.count, 1, "Shell user_message_chunk must not consume the bubble")
 
-        // Real bridge echo text adopts pendingEcho in place, keeping originalID.
+        // Nor does a message with another id (from another device).
         store.ingest(seq: 2, update: [
             "sessionUpdate": "user_message_chunk",
-            "content": ["type": "text", "text": "Check screenshot"],
-            "_meta": ["leash": ["synthetic": true]],
+            "content": ["type": "text", "text": "From the Mac"],
+            "_meta": ["leash": ["synthetic": true, "promptId": "p0"]],
         ], live: true)
-        XCTAssertNil(store.pendingEcho)
+        XCTAssertEqual(store.outgoing.count, 1)
+
+        // The bridge's echo of it takes its place, keeping originalID.
+        store.ingest(seq: 3, update: [
+            "sessionUpdate": "user_message_chunk",
+            "content": ["type": "text", "text": "Check screenshot"],
+            "_meta": ["leash": ["synthetic": true, "promptId": "p1"]],
+        ], live: true)
+        XCTAssertTrue(store.outgoing.isEmpty)
         if case .message(let adopted)? = store.entries.last {
             XCTAssertEqual(adopted.id, originalID, "Adopted echo must keep exact MessageItem UUID")
             XCTAssertEqual(adopted.images.count, 1)
@@ -191,16 +199,16 @@ final class ConversationInvariantsTests: XCTestCase {
         }
 
         // Echo's image block must be skipped (already shown locally) instead of duplicating.
-        store.ingest(seq: 3, update: [
+        store.ingest(seq: 4, update: [
             "sessionUpdate": "user_message_chunk",
             "content": ["type": "image", "ref": "img-hash-1", "mimeType": "image/jpeg"],
-            "_meta": ["leash": ["synthetic": true]],
+            "_meta": ["leash": ["synthetic": true, "promptId": "p1"]],
         ], live: true)
         if case .message(let adopted)? = store.entries.last {
             XCTAssertEqual(adopted.images.count, 1, "Echoed image block should be deduplicated")
         }
 
-        // Now that pendingEcho is nil and running is true, live ActivityGroup appears below the user bubble.
+        // Now that nothing waits and running is true, live ActivityGroup appears below the user bubble.
         let afterItems = store.displayItems()
         XCTAssertTrue(afterItems.contains { if case .activity(let g) = $0 { return g.live }; return false })
     }
@@ -437,7 +445,7 @@ final class ConversationInvariantsTests: XCTestCase {
 
         let attachResp = AttachResult(sessionId: "bug1", cwd: nil, epoch: "ep1", lastSeq: 13, reset: false, running: true, subagents: 0,
                                       lastStopReason: nil, turnStartedAt: nil, bytesPerToken: 4, title: nil, autoApprove: false,
-                                      phoneUse: false, extensions: [], queue: [], hasMore: nil, oldestCursor: nil, cache: nil)
+                                      phoneUse: false, extensions: [], queue: [], hasMore: nil, oldestCursor: nil, cache: nil, outbox: nil)
         let missed: [JSON] = [
             ["seq": 11, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[11]"]]],
             ["seq": 12, "update": ["sessionUpdate": "agent_message_chunk", "messageId": "m1", "content": ["type": "text", "text": "[12]"]]],

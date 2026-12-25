@@ -26,18 +26,22 @@ async function startBridge(sc) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-sc-rust-'));
   fs.mkdirSync(path.join(home, '.leash'));
   sc.setup?.(home);
-  const agents = (sc.agents ?? ['mock']).map(id => ({ id, label: id.toUpperCase(), command: process.execPath, args: [MOCK], cwd: home, ...(sc.agentExtra ?? {}) }));
+  const agents = (sc.agents ?? ['mock']).map(id => ({ id, label: id.toUpperCase(), command: process.execPath, args: [MOCK, ...(sc.mockArgs ?? [])], cwd: home, ...(sc.agentExtra ?? {}) }));
   fs.writeFileSync(path.join(home, '.leash/config.json'), JSON.stringify({ token: 'sekrit', port: 8787, bind: '127.0.0.1', agents, ...(sc.config ?? {}) }));
   const port = await freePort();
   const env = { ...process.env, HOME: home, USERPROFILE: home, LEASH_PORT: String(port) };
   delete env.LEASH_LOG_FILE; delete env.LEASH_HOME; delete env.TYPESAFE_API_KEY;
-  const child = spawn(rustBin, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let log = '';
-  child.stdout.on('data', d => { log += d; });
-  child.stderr.on('data', d => { log += d; });
-  for (let i = 0; i < 200 && !log.includes('listening on'); i++) await sleep(50);
-  if (!log.includes('listening on')) { child.kill(); throw new Error('rust bridge did not start:\n' + log); }
-  return { home, port, child, log: () => log, stop: async () => {
+  let child;
+  const start = async () => {
+    child = spawn(rustBin, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let log = '';
+    child.stdout.on('data', d => { log += d; });
+    child.stderr.on('data', d => { log += d; });
+    for (let i = 0; i < 200 && !log.includes('listening on'); i++) await sleep(50);
+    if (!log.includes('listening on')) { child.kill(); throw new Error('rust bridge did not start:\n' + log); }
+  };
+  await start();
+  return { home, port, restart: async () => { await stop(child); await start(); }, stop: async () => {
     await stop(child);
     // on Windows the Bun the bridge unpacked into this home can stay locked for a while after it stops (cause not pinned
     // down: no process is left, and the folder deletes fine later): a temp folder left behind is no failure
@@ -109,29 +113,35 @@ async function runOne(sc) {
   const norm = normalizer(b.home);
   const steps = [];
   const errors = [];
-  let p;
+  let seen = 0;
+  let calls = 0;
+  const ctx = {
+    p: null, home: b.home, vars: {},
+    async call(method, params = {}, ms) {
+      const id = 1000 + calls++;
+      ctx.p.send({ op: 'call', id, method, params });
+      return (await ctx.p.until(m => m.op === 'result' && m.id === id, ms));
+    },
+    /** A new link, once the old one is gone (restart: and the bridge was started again meanwhile). */
+    async connect({ restart = false } = {}) {
+      ctx.p?.close();
+      if (restart) await b.restart();
+      ctx.p = await phone(b.port);
+      await ctx.p.until(m => m.op === 'ready');
+      await sleep(sc.settle ?? 600);   // the agents start in the background; when the first ready went out is a race
+      seen = ctx.p.inbox.length;
+    },
+  };
   try {
-    p = await phone(b.port);
-    await p.until(m => m.op === 'ready');
-    await sleep(sc.settle ?? 600);   // the agents start in the background; when the first ready went out is a race
-    let seen = p.inbox.length;
-    let calls = 0;
-    const ctx = {
-      p, home: b.home, vars: {},
-      async call(method, params = {}, ms) {
-        const id = 1000 + calls++;
-        p.send({ op: 'call', id, method, params });
-        return (await p.until(m => m.op === 'result' && m.id === id, ms));
-      },
-    };
+    await ctx.connect();
     for (const [name, step] of sc.steps) {
       try { await step(ctx); } catch (e) { errors.push(`  step ${name}: ${e.message}`); }
       await sleep(sc.tail ?? 400);   // past the team board's 300 ms busy push, so it lands in the step that caused it
-      const got = p.inbox.slice(seen).filter(m => !(sc.ignore ?? []).includes(m.op)).map(norm).map(m => JSON.stringify(m));
-      seen = p.inbox.length;
+      const got = ctx.p.inbox.slice(seen).filter(m => !(sc.ignore ?? []).includes(m.op)).map(norm).map(m => JSON.stringify(m));
+      seen = ctx.p.inbox.length;
       steps.push({ name, msgs: got.sort() });
     }
-  } finally { p?.close(); await b.stop(); }
+  } finally { ctx.p?.close(); await b.stop(); }
   return { steps, errors };
 }
 

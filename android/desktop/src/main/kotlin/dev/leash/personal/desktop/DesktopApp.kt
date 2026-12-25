@@ -4,6 +4,8 @@ import dev.leash.personal.core.AppHooks
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.BridgeConnection
 import dev.leash.personal.core.DemoBridge
+import dev.leash.personal.core.FileOutboxStore
+import dev.leash.personal.core.InMemoryOutboxStore
 import dev.leash.personal.core.InMemorySettingsStore
 import dev.leash.personal.core.OkHttpTransport
 import dev.leash.personal.core.Settings
@@ -14,6 +16,8 @@ import dev.leash.personal.desktop.app.DesktopPrefs
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.settings.FileSettingsStore
 import dev.leash.personal.desktop.settings.desktopSecretBox
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,16 +25,21 @@ import kotlinx.coroutines.SupervisorJob
 /**
  * The desktop's [AppModel] wiring (the Android app's LeashApplication): the real link speaks to the bridge as the Windows client,
  * the demo bridge is always there (Settings toggle, `--demo`, screenshots), no embedded Tailscale (the user runs the Tailscale
- * Windows client) and no on-device thought translation. [scope] must be confined to one thread.
+ * Windows client) and no on-device thought translation. [folder] keeps this installation's id and the unsent messages (null:
+ * nothing is kept). [scope] must be confined to one thread.
  */
-fun desktopModel(scope: CoroutineScope, settings: SettingsStore, hooks: AppHooks = object : AppHooks {}): AppModel = AppModel(
+fun desktopModel(scope: CoroutineScope, settings: SettingsStore, hooks: AppHooks = object : AppHooks {}, folder: File? = null): AppModel = AppModel(
     scope = scope,
     settings = settings,
-    realLink = BridgeConnection(scope, OkHttpTransport(clientName = OkHttpTransport.CLIENT_WINDOWS)),
+    realLink = BridgeConnection(scope, OkHttpTransport(
+        clientName = OkHttpTransport.CLIENT_WINDOWS,
+        device = folder?.let { OkHttpTransport.deviceId(File(it, "device-id")) } ?: UUID.randomUUID().toString(),
+    )),
     demoLink = { DemoBridge(scope) },
     hooks = hooks,
     tailnet = null,
     thoughtTranslator = ThoughtTranslator(scope, UnsupportedThoughtTranslationBackend),
+    outboxStore = folder?.let { FileOutboxStore(File(it, "outbox")) } ?: InMemoryOutboxStore(),
 )
 
 /**
@@ -44,6 +53,7 @@ class DesktopApp(demo: Boolean) {
         scope,
         if (demo) InMemorySettingsStore(Settings(useDemo = true)) else FileSettingsStore(FileSettingsStore.settingsFile(), desktopSecretBox()),
         hooks,
+        folder = if (demo) null else FileSettingsStore.settingsFile().toFile().parentFile,
     )
     val prefs = DesktopPrefs(if (demo) null else DesktopPrefs.beside(FileSettingsStore.settingsFile()))
     val shell = DesktopShell(model, scope, prefs)

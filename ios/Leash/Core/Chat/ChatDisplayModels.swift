@@ -287,12 +287,29 @@ struct SessionMode: Identifiable, Hashable {
     let name: String
 }
 
-/// The user's message drawn in the transcript the moment it is sent, until the bridge's echo of it arrives
-/// and takes its place (same text, images and files, so the swap is invisible).
-struct PendingEcho: Identifiable {
-    let id = UUID()
+/// A message of the user's the bridge has not confirmed (Outbox), drawn after the transcript. Its echo takes its place
+/// (same text, images and files, so the swap is invisible).
+struct OutgoingMessage: Identifiable, Hashable {
+    enum Note {
+        /// On its way.
+        case sending
+        /// No link: it goes out by itself later.
+        case waiting
+        /// It does not go out by itself any more.
+        case notSent
+        /// Nobody can say whether it was sent.
+        case unsure
+    }
+
+    let id: String
     let item: MessageItem
-    let sentAt = Date()
+    let writtenAt: Date
+    var note: Note
+    /// It starts a turn the transcript has nothing of yet.
+    var opensTurn = false
+
+    static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.item === b.item && a.note == b.note && a.opensTurn == b.opensTurn }
+    func hash(into h: inout Hasher) { h.combine(id); h.combine(note); h.combine(opensTurn) }
 }
 
 /// A message waiting on the bridge until the running turn ends; not in the transcript yet.
@@ -301,12 +318,14 @@ struct QueuedMessage: Identifiable, Hashable {
     let text: String
     let imageCount: Int
     var fileCount: Int = 0
+    /// The id its app gave it.
+    var promptId: String?
 }
 
 extension QueuedMessage {
     /// A queue item from the bridge (`queue` push, `bridge/attach`).
     init(_ q: QueuedPrompt) {
-        self.init(id: q.id, text: q.text, imageCount: q.imageCount, fileCount: q.fileCount)
+        self.init(id: q.id, text: q.text, imageCount: q.imageCount, fileCount: q.fileCount, promptId: q.promptId)
     }
 }
 

@@ -45,15 +45,20 @@ class BridgeError(
         const val ALREADY_SENT = -32024
         /** reply: the request was already answered */
         const val ALREADY_RESOLVED = -32002
+        /** the bridge has no such conversation loaded for this client: attach first */
+        const val NOT_ATTACHED = -32004
         const val CLOSED = -1
         const val TIMEOUT = -2
         const val NO_REPLY = -4
+        const val UNANSWERED = -5
 
         fun notConnected() = BridgeError(CLOSED, "Not connected to the bridge", issue = Issue.NotConnected)
         /** -32020 as the bridge sends it (the demo bridge and tests). */
         fun lockedElsewhere(by: String, message: String = "conversation is busy in $by") =
             BridgeError(LOCKED_ELSEWHERE, message, problem = CallProblem(CallFailure.LockedElsewhere, holder = LockHolder(entrypoint = by)))
         fun timeout() = BridgeError(TIMEOUT, "Request timed out", issue = Issue.TimedOut)
+        /** [BridgeLink.callOnce]: the connection went before the answer came, and the bridge can no longer say what became of the call. */
+        fun unanswered() = BridgeError(UNANSWERED, "The connection dropped before the answer came. Check whether it went through.", issue = Issue.Unanswered)
     }
 }
 
@@ -93,15 +98,33 @@ interface BridgeLink {
     fun configure(host: String, port: Int, token: String)
     fun connect()
 
-    /** Reconnect right away if not connected (e.g. the app came to the foreground). */
+    /** Reconnect right away if not connected. */
     fun ensureConnected()
     fun disconnect()
 
-    /** Drop the socket and connect again right away (the device's network changed: the old socket is dead, it just does not know yet). */
-    fun reconnect()
+    /**
+     * There is a reason to doubt the link (the app came to the front): connect if it is down, and if it looks up, have it
+     * prove that soon. One that answers stays.
+     */
+    fun check()
+
+    /** The device is on another network, or back on one: a link that is up is checked, one that is down tries again soon. */
+    fun networkChanged()
+
+    /** The bridge process this link leads to (`ready.bridge.boot`), set by the app: its memory of [callOnce] calls ends with it. */
+    var boot: String?
+        get() = null
+        set(_) {}
 
     /** Call a bridge / ACP method. `timeoutMs` null = wait forever (session/prompt). */
     suspend fun call(method: String, params: JsonElement = JsonObject(emptyMap()), timeoutMs: Long? = 30_000): JsonElement
+
+    /**
+     * [call] for a method that changes something. When the connection goes before the answer, the call is made again on the
+     * next one under the same key, and the bridge gives the first one's answer instead of doing it twice. Where the bridge has
+     * forgotten it (it was restarted) or does not come back in time, this throws [BridgeError.unanswered].
+     */
+    suspend fun callOnce(method: String, params: JsonElement, timeoutMs: Long? = 30_000): JsonElement = call(method, params, timeoutMs)
 
     /** Answer a permission / elicitation and wait for the bridge to confirm it (-32002: already resolved). */
     suspend fun replyConfirmed(key: String, result: JsonElement, timeoutMs: Long = 10_000): JsonElement

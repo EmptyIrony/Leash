@@ -7,6 +7,15 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use typeshare_annotation::typeshare;
 
+/// The `bulk` push: a large frame (`bytes`) comes next on this connection. On a slow one nothing else is heard until it is
+/// through, which is not a dead connection: the app waits longer for its `pong`.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkPush {
+    pub bytes: Count,
+}
+
 /// The `phone_request` push, to one app: POST `body` with `headers` to Swipt and answer with a [`PhoneResponse`] of
 /// the same `id` within `timeoutMs`.
 #[typeshare]

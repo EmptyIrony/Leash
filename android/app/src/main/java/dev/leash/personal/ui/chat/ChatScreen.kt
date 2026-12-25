@@ -48,8 +48,6 @@ import dev.leash.personal.core.FileLimits
 import dev.leash.personal.core.Haptic
 import dev.leash.personal.core.PendingFile
 import dev.leash.personal.core.Problem
-import dev.leash.personal.core.toProblem
-import dev.leash.personal.core.upload
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.voice.AndroidVoiceInput
 import dev.leash.personal.ui.components.errorWords
@@ -126,6 +124,7 @@ fun ChatScreen(
     val composerError = store.composerError?.let(errors::problemText)
     val agentReady = state.isReady(agent)
     val composerEnabled = ComposerLogic.enabled(agentReady, attached)
+    val canWrite = ComposerLogic.canWrite(agentReady, state.isConnected, attached, lockedBy != null, store.loadError != null)
 
     val listState = rememberLazyListState()
     var pinned by remember { mutableStateOf(true) }
@@ -171,15 +170,13 @@ fun ChatScreen(
 
     var images by remember(sessionId) { mutableStateOf<List<ByteArray>>(emptyList()) }
     var files by remember(sessionId) { mutableStateOf<List<PendingFile>>(emptyList()) }
-    var uploading by remember(sessionId) { mutableStateOf(false) }
-    var uploadError by remember(sessionId) { mutableStateOf<Problem?>(null) }
     val asksSideQuestions = state.asksSideQuestions(agent)
     val kind = ComposerLogic.kind(draft.text, asksSideQuestions)
     val hasAttachments = images.isNotEmpty() || files.isNotEmpty()
     val sideQuestions = store.sideQuestions
     val sideQuestionsFull = sideQuestions.size >= model.maxSideQuestions
     val shellRunning = store.shellRunning
-    val canSend = ComposerLogic.canSend(composerEnabled, draft.text, kind, hasAttachments, uploading, running, shellRunning, sideQuestionsFull)
+    val canSend = ComposerLogic.canSend(if (kind == DraftKind.Message) canWrite else composerEnabled, draft.text, kind, hasAttachments, running, shellRunning, sideQuestionsFull)
     val sideQuestionCommand = AgentCommand("btw", stringResource(R.string.btw_command_desc), stringResource(R.string.btw_command_hint))
     val imageInput = state.agent(agent)?.imageInput ?: state.imageInput
     val modeStatus = when (kind) {
@@ -229,7 +226,11 @@ fun ChatScreen(
     LaunchedEffect(unsentImages) {
         if (!unsentImages.isNullOrEmpty()) { images = unsentImages + images; store.unsentImages = null }
     }
-    fun clearComposerError() { store.composerError = null; uploadError = null }
+    val unsentFiles = store.unsentFiles
+    LaunchedEffect(unsentFiles) {
+        if (!unsentFiles.isNullOrEmpty()) { files = unsentFiles + files; store.unsentFiles = null }
+    }
+    fun clearComposerError() { store.composerError = null }
 
     var launchTick by remember { mutableIntStateOf(0) }
     var settleTick by remember { mutableIntStateOf(0) }
@@ -242,39 +243,13 @@ fun ChatScreen(
         if (AndroidVoiceInput.shared.isRecording(voiceOwner)) AndroidVoiceInput.shared.stop(skipFinalDecode = true)
         if (!canSend || kind != DraftKind.Message) return
         clearComposerError()
-        val text = draft.text.trim()
-        val imgs = images
-        val picked = files
-        if (picked.isEmpty()) {
-            model.send(store, text, imgs, steer = steer && running)
-            draft = TextFieldValue("")
-            images = emptyList()
-            pinned = true
-            launchTick++
-            buzz(Haptic.Light)
-            return
-        }
-        uploading = true
-        scope.launch {
-            try {
-                val links = picked.map { model.upload(it, store) }
-                model.send(store, text, imgs, links, steer = steer && store.running)
-                if (draft.text.trim() == text) draft = TextFieldValue("")
-                if (images == imgs) images = emptyList()
-                files = files.filter { f -> picked.none { it.id == f.id } }
-                pinned = true
-                launchTick++
-                buzz(Haptic.Light)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                store.composerError = e.toProblem()
-                uploadError = store.composerError
-                buzz(Haptic.Error)
-            } finally {
-                uploading = false
-            }
-        }
+        model.send(store, draft.text.trim(), images, files, steer = steer && running)
+        draft = TextFieldValue("")
+        images = emptyList()
+        files = emptyList()
+        pinned = true
+        launchTick++
+        buzz(Haptic.Light)
     }
 
     fun send() {
@@ -419,10 +394,10 @@ fun ChatScreen(
                     pending = pending, subagents = subagents, sideQuestions = sideQuestions,
                     queued = queued, removedQueued = removedQueued, commands = commands,
                     promptSuggestions = store.promptSuggestions,
-                    trayVisible = trayVisible, running = running, composerEnabled = composerEnabled,
+                    trayVisible = trayVisible, running = running, composerEnabled = composerEnabled, canWrite = canWrite,
                     composerFocused = composerFocused, draft = draft, onDraftChange = { draft = it },
                     placeholder = placeholder, canSend = canSend, kind = kind, images = images, files = files,
-                    uploading = uploading, composerError = composerError, pickedCommand = pickedCommand,
+                    composerError = composerError, pickedCommand = pickedCommand,
                     modeStatus = modeStatus,
                     addActions = ComposerAddActions(
                         onPhoto = if (imageInput && images.size < AttachmentPolicy.MAX_PHOTOS) ({ photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) else null,
@@ -435,8 +410,8 @@ fun ChatScreen(
                     onRemoveImage = { i -> images = images.filterIndexed { j, _ -> j != i } },
                     onRemoveFile = { f ->
                         files = files.filter { it.id != f.id }
-                        if (uploadError != null && store.composerError == uploadError) store.composerError = null
-                        uploadError = null
+                        // what was wrong may have been that file
+                        clearComposerError()
                     },
                     onSend = ::send, onStop = ::stopTurn, onSendNext = { sendDraft(true) },
                     onSendQueued = ::sendQueuedNow, onDismissError = { clearComposerError() },

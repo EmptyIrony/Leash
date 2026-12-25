@@ -53,7 +53,6 @@ import dev.leash.personal.desktop.res.chatd_jump_to_latest
 import dev.leash.personal.desktop.res.chatd_load_earlier
 import dev.leash.personal.desktop.res.chatd_loading_conversation
 import dev.leash.personal.desktop.res.chatd_loading_earlier
-import dev.leash.personal.desktop.res.chatd_sending
 import dev.leash.personal.desktop.res.chatd_starter_bugs
 import dev.leash.personal.desktop.res.chatd_starter_bugs_prompt
 import dev.leash.personal.desktop.res.chatd_starter_explain
@@ -68,6 +67,7 @@ import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.ui.problemText
 import dev.leash.personal.ui.chat.DisplayRow
 import dev.leash.personal.ui.chat.LoadError
+import dev.leash.personal.ui.chat.OutgoingCaption
 import dev.leash.personal.ui.chat.UndoTarget
 import dev.leash.personal.ui.chat.UserSegment
 import dev.leash.personal.ui.chat.canContinueStop
@@ -87,7 +87,6 @@ import dev.leash.personal.ui.design.components.LoadingState
 import dev.leash.personal.ui.design.components.RaisedCard
 import dev.leash.personal.ui.design.components.ScrollToBottomButton
 import dev.leash.personal.ui.res.retry
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -213,9 +212,9 @@ internal fun DesktopTranscript(
         }
     }
 
-    val echoId = store.pendingEcho?.id
-    var sendingSlow by remember { mutableStateOf(false) }
-    LaunchedEffect(echoId) { sendingSlow = false; if (echoId != null) { delay(2_000); sendingSlow = true } }
+    // messages not in the transcript yet are its last rows
+    val outgoing = store.outgoing
+    val online = agentReady && store.attached
 
     val c = Leash.colors
     Box(modifier.fillMaxSize()) {
@@ -241,13 +240,14 @@ internal fun DesktopTranscript(
                 LoadingState(stringResource(Res.string.chatd_loading_conversation), Modifier.fillMaxWidth().padding(top = 96.dp), delayMs = 0)
             } else if (loadError != null && empty) item("load-error") {
                 Reading { LoadError(loadError, enabled = agentReady) { scope.launch { model.attach(store) } } }
-            } else if (store.attached && empty && !running) item("empty") {
+            } else if (store.attached && empty && !running && outgoing.isEmpty()) item("empty") {
                 EmptyStarter(state, store, composerEnabled, onStarter)
             }
             itemsIndexed(items, key = { _, it -> it.id }) { idx, item ->
-                val liveTail = running && idx == items.lastIndex
+                val liveTail = running && idx == items.lastIndex - outgoing.size
+                val waiting = if (item is DisplayItem.User) outgoing.firstOrNull { it.item === item.item } else null
                 val undo: (() -> Unit)? = if (
-                    canUndoBase && item is DisplayItem.User && store.pendingEcho?.item !== item.item &&
+                    canUndoBase && item is DisplayItem.User && waiting == null &&
                     !UserSegment.isContinuation(item.item.text) && !item.item.text.trimStart().startsWith("<bash-input>")
                 ) {
                     { onUndoTarget(UndoTarget.from(item.item, store.userTurnIndex(item.item))) }
@@ -256,11 +256,11 @@ internal fun DesktopTranscript(
                     { onForkAnswer(item.item.firstSeq, item.item.messageId) }
                 } else null
                 Reading(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.layout())) {
-                    DisplayRow(item, idx == 0, store, blocked, liveTail = liveTail, onUndoUser = undo, onForkAnswer = fork, onOpenSubagent = onOpenSubagent)
+                    Column {
+                        DisplayRow(item, idx == 0, store, blocked, liveTail = liveTail, onUndoUser = undo, onForkAnswer = fork, onOpenSubagent = onOpenSubagent)
+                        if (waiting != null) OutgoingCaption(model, store, waiting, online, style = DeskType.meta, height = 32.dp)
+                    }
                 }
-            }
-            if ((sendingSlow || !state.isConnected) && echoId != null) item("sending") {
-                Reading { Text(stringResource(Res.string.chatd_sending), Modifier.fillMaxWidth(), style = DeskType.meta, color = c.textTertiary, textAlign = TextAlign.End) }
             }
             if (stopReason != null && stopReason != "end_turn" && !running) item("stop") {
                 Reading {

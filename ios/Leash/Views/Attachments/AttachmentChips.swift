@@ -65,7 +65,7 @@ struct FileChip: View {
     @State private var open = false
 
     var body: some View {
-        Button { open = true } label: {
+        Button { if !ref.isHere { open = true } } label: {
             #if os(macOS)
             // a compact desktop chip on the sunken surface, hairline-bordered
             HStack(spacing: 8) {

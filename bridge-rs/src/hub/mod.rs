@@ -9,6 +9,7 @@
 //! - locks.rs: "open elsewhere" locks and idle closing
 //! - sessions.rs: session/new, load, list and attach
 //! - turns.rs: prompts, steering, the queue
+//! - sent.rs: what became of each prompt an app sent, so none runs twice
 //! - extras.rs: "!" shell, /btw, uploads, browsing and reading files
 //! - calls.rs: the phone's calls, dispatched
 //!
@@ -24,6 +25,7 @@ mod subagents;
 mod inbound;
 mod locks;
 mod promptcache;
+mod sent;
 mod sessions;
 mod turns;
 mod extras;
@@ -288,6 +290,9 @@ pub struct Core {
     listeners: Mutex<Vec<Listener>>,
     timers: Mutex<Vec<TimerId>>,
     project_prompt: Mutex<Option<ProjectPromptFn>>,
+    /// this start of the hub: ends its request keys and queue ids, so an answer to an old one finds nothing
+    boot: String,
+    sent_write: Mutex<()>,
 }
 
 /// A hub; clones share it.
@@ -335,6 +340,12 @@ impl PhoneApi for NoPhone {
 
 impl Core {
     pub fn log(&self, s: impl AsRef<str>) { (self.log_fn)(format!("[{}] {}", self.id, s.as_ref())) }
+    /// A key for a request (`r`) or a queued message (`q`): `claude:r3.5f0c2a`.
+    pub(crate) fn next_key(&self, st: &mut State, kind: char) -> String {
+        let n = st.next_key;
+        st.next_key += 1;
+        format!("{}:{}{}.{}", self.id, kind, n, self.boot)
+    }
     pub fn lock(&self) -> Locked<'_> { Locked { core: self, g: Some(self.st.lock().unwrap()) } }
 
     /// Send to every client (hub.broadcast: agentId added).
@@ -406,6 +417,12 @@ impl Core {
     }
 }
 
+/// This run of the bridge (`BridgeHost.boot`): what it only keeps in memory is gone under another one.
+pub fn boot_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| crate::crypto::random_hex(6))
+}
+
 fn bytes_per_token_path(state_dir: Option<&str>, id: &str) -> Option<String> {
     state_dir.map(|d| platform::join(platform::Platform::current(), &[d, &format!("bytes-per-token-{}.json", id)]))
 }
@@ -461,6 +478,7 @@ impl Hub {
         let interrupted_on_restart = load_interrupted_ids(o.state_dir.as_deref(), &id);
         let hidden_sessions = load_hidden_ids(o.state_dir.as_deref(), &id);
         let checkpoints = undo::load_checkpoints(o.state_dir.as_deref(), &id);
+        let sent = sent::SentLog::load(sent::sent_path(o.state_dir.as_deref(), &id).as_deref());
         let bytes_per_token = crate::usage::BytesPerToken::load(bytes_per_token_path(o.state_dir.as_deref(), &id).as_deref());
         let state_dir = o.state_dir.clone();
         let idle_close_ms = o.idle_close_ms;
@@ -489,7 +507,7 @@ impl Hub {
                     agent: None, agent_gen: 0, agent_state: "down", agent_info: Value::Null, agent_error: None, agent_command: o.agent_command,
                     agent_args: o.agent_args, agent_env: o.agent_env, unavailable: o.unavailable, restart_delay: 1000, restart_timer: None,
                     stopping: false, steering_broken: false, native_subagents: false, stderr_tail: VecDeque::new(), sessions: OMap::default(),
-                    pending: OMap::default(), next_key: 1, known_cwds: OMap::default(), known_titles: OMap::default(), listed_at: OMap::default(), children: OMap::default(),
+                    pending: OMap::default(), next_key: 1, sent, known_cwds: OMap::default(), known_titles: OMap::default(), listed_at: OMap::default(), children: OMap::default(),
                     synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
                     btw_forks: HashMap::new(), hidden_sessions, interrupted_on_restart,
@@ -498,6 +516,8 @@ impl Hub {
                 listeners: Mutex::new(Vec::new()),
                 timers: Mutex::new(Vec::new()),
                 project_prompt: Mutex::new(None),
+                boot: crate::crypto::random_hex(3),
+                sent_write: Mutex::new(()),
             }
         });
         let hub = Hub(core);
@@ -581,7 +601,7 @@ impl Hub {
     pub fn bridge_host(&self) -> BridgeHost {
         BridgeHost {
             version: BRIDGE_VERSION.into(), protocol_version: BRIDGE_PROTOCOL.into(), hostname: platform::hostname(), home: self.home.clone(),
-            platform: platform::Platform::node_name().into(), multi_agent: false, team: false, usage: false,
+            platform: platform::Platform::node_name().into(), multi_agent: false, team: false, usage: false, boot: boot_id().into(),
         }
     }
 

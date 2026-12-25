@@ -55,12 +55,7 @@ extension MacWelcomeView {
                     await model.chooseModeAsync(modeVal, for: store)
                 }
 
-                var links: [JSON] = []
-                for f in pickedFiles {
-                    links.append(try await model.upload(f, to: store))
-                }
-
-                model.send(store, text: text, images: imgs, attachments: links)
+                model.send(store, text: text, images: imgs, files: pickedFiles)
                 draft = ""
                 images = []
                 files = []

@@ -4,6 +4,8 @@ use super::*;
 use crate::client::Client;
 use crate::json::Map;
 
+mod sent;
+
 fn node() -> String { std::env::var("LEASH_NODE").unwrap_or_else(|_| if platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() }) }
 fn mock() -> String { format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR")) }
 fn helper_script() -> String { format!("{}/../bridge/remote/helper.mjs", env!("CARGO_MANIFEST_DIR")) }
@@ -61,7 +63,7 @@ fn every_quota_exit_carries_bridge_baselines() {
     check(&protocol::to_value(&h.info().agents[0]).get("quota").clone());
 }
 
-fn text_prompt(sid: &str, text: &str) -> Value { obj! { "sessionId" => sid, "prompt" => vec![obj! { "type" => "text", "text" => text }] } }
+fn text_prompt(sid: &str, text: &str) -> Value { obj! { "sessionId" => sid, "id" => crate::crypto::uuid(), "prompt" => vec![obj! { "type" => "text", "text" => text }] } }
 
 #[test]
 fn a_turn_with_a_permission_request() {
@@ -524,7 +526,7 @@ fn shell_command_triggers_model_turn_with_output() {
         "echo hi && echo err >&2 && exit 2",
         "<bash-input>echo hi &amp;&amp; echo err &gt;&amp;2 &amp;&amp; exit 2</bash-input>",
     );
-    let r = h.handle_call(Some(&p.client), "bridge/shell", obj! { "sessionId" => sid.as_str(), "command" => cmd }).unwrap();
+    let r = h.handle_call(Some(&p.client), "bridge/shell", obj! { "sessionId" => sid.as_str(), "id" => crate::crypto::uuid(), "command" => cmd }).unwrap();
     assert_eq!(r.get("exitCode").as_f64(), Some(2.0));
     assert_eq!(r.get("prompted").as_bool(), Some(true));
     p.wait_op("turn", |m| m.get("sessionId").as_str() == Some(sid.as_str()) && m.get("running").as_bool() == Some(false));

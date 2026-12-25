@@ -100,7 +100,6 @@
     <string name="placeholder_queue">Queue a message…</string>
     <string name="placeholder_agent_down">%1$s is not running</string>
     <string name="placeholder_offline">Bridge offline…</string>
-    <string name="sending">Sending…</string>
     <!-- queue tray -->
     <string name="queued_file">File</string>
     <!-- requests -->

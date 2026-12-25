@@ -237,8 +237,7 @@ impl Hub {
                 let tc = super::toolnotes::annotate_tool_call(params.get("toolCall"));
                 params.set("toolCall", tc);
             }
-            let key = format!("{}:r{}", self.id, st.next_key);
-            st.next_key += 1;
+            let key = self.next_key(&mut st, 'r');
             let now = rt::now_ms();
             if let Some(s) = st.sessions.get_mut(&sid) {
                 if s.running { s.speed_clock.on_permission_request(now, &key); }

@@ -81,6 +81,8 @@ class AppModelTest {
         val hooks = Hooks()
         val model = AppModel(scope.backgroundScope, settings, link, demo?.let { d -> { d } }, hooks)
         val state get() = model.state.value
+        /** A conversation as after its attach. */
+        fun opened(id: String) = model.store(id).also { it.attached = true }
         init {
             link.on("session/list") { jsonObj("sessions" to emptyList<JsonElement>(), "failed" to emptyList<String>()) }
             link.on("bridge/quota") { jsonObj("quota" to null) }
@@ -114,7 +116,7 @@ class AppModelTest {
     private fun readyFrame(pending: List<JsonElement> = emptyList(), running: List<String> = emptyList(), agents: List<AgentSummary> = defaultAgents) = push(
         "ready",
         BridgeInfo(
-            bridge = BridgeHost(version = "1", protocolVersion = 1, hostname = "studio", home = "/Users/me", platform = "darwin", multiAgent = true, team = false, usage = false),
+            bridge = BridgeHost(version = "1", protocolVersion = 1, hostname = "studio", home = "/Users/me", platform = "darwin", multiAgent = true, team = false, usage = false, boot = "b1"),
             agents = agents, running = running, desk = false,
         ).toProtocolJson(),
         "pending" to pending,
@@ -205,7 +207,7 @@ class AppModelTest {
         r.model.start(); runCurrent()
         r.model.sceneChanged(true)
         assertTrue(r.link.visible)
-        assertEquals(1, r.link.ensures)
+        assertEquals(1, r.link.checks)
         r.model.sceneChanged(false)
         assertFalse(r.link.visible)
     }
@@ -215,18 +217,18 @@ class AppModelTest {
         r.model.start(); runCurrent()
         r.model.activityChanged(appActive = true, inView = true)
         assertTrue(r.link.visible)
-        assertEquals(1, r.link.ensures)
+        assertEquals(1, r.link.checks)
         // locked with Leash in front, then unlocked: only what counts as seen changes
         r.model.activityChanged(appActive = true, inView = false)
         assertFalse(r.link.visible)
         r.model.activityChanged(appActive = true, inView = true)
         assertTrue(r.link.visible)
-        assertEquals(1, r.link.ensures)
+        assertEquals(1, r.link.checks)
         // another app in front, then Leash again
         r.model.activityChanged(appActive = false, inView = false)
         assertFalse(r.link.visible)
         r.model.activityChanged(appActive = true, inView = true)
-        assertEquals(2, r.link.ensures)
+        assertEquals(2, r.link.checks)
     }
 
     @Test fun aDesktopChatCountsAsSeenWhenSomeoneIsBackAtThePc() = runTest {
@@ -711,6 +713,12 @@ class AppModelTest {
         assertEquals("a", r.link.callsOf("bridge/detach").single()["sessionId"].string)
     }
 
+    @Test fun theBootOfTheBridgeReachesTheLink() = runTest {
+        val r = Rig(this)
+        connect(r)
+        assertEquals("b1", r.link.boot)
+    }
+
     // MARK: sending
 
     private fun promptParams(r: Rig) = r.link.callsOf("session/prompt").single()
@@ -718,13 +726,15 @@ class AppModelTest {
     @Test fun sendingWhileIdleDrawsAnEchoAndStartsATurn() = runTest {
         val r = Rig(this)
         connect(r)
-        val st = r.model.store("a")
+        val st = r.opened("a")
         st.agent = "claude"
         r.link.on("session/prompt") { jsonObj("stopReason" to "end_turn") }
         r.model.send(st, "hello", listOf(byteArrayOf(1, 2)))
         assertTrue(st.running)
-        assertEquals("hello", st.pendingEcho!!.item.text)
-        assertEquals(1, st.pendingEcho!!.item.images.size)
+        val bubble = st.outgoing.single()
+        assertEquals("hello", bubble.item.text)
+        assertEquals(1, bubble.item.images.size)
+        assertTrue(bubble.underWay && bubble.opensTurn)
         assertTrue("a" in r.state.running)
         assertEquals(listOf("a"), r.hooks.started)
         runCurrent()
@@ -733,26 +743,28 @@ class AppModelTest {
         assertEquals(listOf("text", "image"), p["prompt"].array!!.map { it["type"].string })
         assertEquals("AQI=", p["prompt"][1]["data"].string)
         assertNull(p["steer"])
+        assertEquals(bubble.id, p["id"].string)
+        assertNull(p["after"])   // the user just sent it: it goes in any case
     }
 
     @Test fun aMessageThatTheBridgeQueuedShowsNoBubble() = runTest {
         val r = Rig(this)
         connect(r)
-        val st = r.model.store("a")
+        val st = r.opened("a")
         r.link.on("session/prompt") { jsonObj("outcome" to "queued", "id" to "q1") }
         r.model.send(st, "hello")
         runCurrent()
-        assertNull(st.pendingEcho)
+        assertTrue(st.outgoing.isEmpty())
     }
 
     @Test fun midTurnSendHasNoBubbleAndSteerIsPassedThrough() = runTest {
         val r = Rig(this)
         connect(r)
-        val st = r.model.store("a")
+        val st = r.opened("a")
         st.running = true
         r.link.on("session/prompt") { jsonObj("outcome" to "steered") }
         r.model.send(st, "more", steer = true)
-        assertNull(st.pendingEcho)
+        assertTrue(st.outgoing.isEmpty())
         runCurrent()
         assertEquals(true, promptParams(r)["steer"].bool)
         assertTrue(r.hooks.started.isEmpty())
@@ -761,11 +773,11 @@ class AppModelTest {
     @Test fun lockedElsewhereReturnsTheDraftAndStopsTheTurn() = runTest {
         val r = Rig(this)
         connect(r)
-        val st = r.model.store("a")
+        val st = r.opened("a")
         r.link.on("session/prompt") { throw BridgeError.lockedElsewhere("cli") }
         r.model.send(st, "hello", attachments = listOf(jsonObj("type" to "resource_link", "uri" to "file:///x/a.txt", "name" to "a.txt")))
         runCurrent()
-        assertNull(st.pendingEcho)
+        assertTrue(st.outgoing.isEmpty())
         assertFalse(st.running)
         assertFalse("a" in r.state.running)
         assertEquals("cli", st.lockedBy)
@@ -776,23 +788,24 @@ class AppModelTest {
     @Test fun changedElsewhereReloadsThenResendsOnce() = runTest {
         val r = Rig(this)
         connect(r)
-        val st = r.model.store("a")
+        val st = r.opened("a")
         var tries = 0
-        r.link.on("session/prompt") { if (tries++ == 0) throw BridgeError(BridgeError.CHANGED_ELSEWHERE, "changed") else jsonObj("stopReason" to "end_turn") }
+        r.link.on("session/prompt") { if (tries++ == 0) throw BridgeError(BridgeError.CHANGED_ELSEWHERE, "changed") else CompletableDeferred<JsonElement>().await() }
         r.link.on("bridge/attach") { attachResult() }
         r.model.send(st, "hello")
         runCurrent()
         assertEquals(2, r.link.callsOf("session/prompt").size)
+        assertEquals(1, r.link.callsOf("session/prompt").map { it["id"].string }.toSet().size)
         assertEquals(1, r.link.callsOf("bridge/attach").size)
         assertTrue(st.attached)
-        assertNotNull(st.pendingEcho)   // the resend drew its bubble again
+        assertTrue(st.outgoing.single().underWay)
         assertTrue(st.running)
     }
 
     @Test fun aSecondChangedElsewhereDoesNotLoop() = runTest {
         val r = Rig(this)
         connect(r)
-        val st = r.model.store("a")
+        val st = r.opened("a")
         r.link.on("session/prompt") { throw BridgeError(BridgeError.CHANGED_ELSEWHERE, "changed") }
         r.link.on("bridge/attach") { attachResult() }
         r.model.send(st, "hello")
@@ -805,26 +818,42 @@ class AppModelTest {
     @Test fun aRefusedSendPutsTheDraftBackWithTheError() = runTest {
         val r = Rig(this)
         connect(r)
-        val st = r.model.store("a")
+        val st = r.opened("a")
         r.link.on("session/prompt") { throw BridgeError(-32000, "agent is down") }
         r.model.send(st, "hello")
         runCurrent()
-        assertNull(st.pendingEcho)
+        assertTrue(st.outgoing.isEmpty())
         assertFalse(st.running)
         assertEquals("hello", st.unsentDraft)
         assertEquals(Problem("agent is down"), st.composerError)
         assertTrue(Haptic.Error in r.hooks.haptics)
     }
 
-    @Test fun aDroppedConnectionKeepsTheBubbleAndTheTurn() = runTest {
+    @Test fun aRefusedSendPutsPicturesAndFilesBackToo() = runTest {
         val r = Rig(this)
         connect(r)
-        val st = r.model.store("a")
+        val st = r.opened("a")
+        r.link.on("bridge/upload") { throw BridgeError(-32000, "disk full") }
+        r.model.send(st, "hello", listOf(byteArrayOf(1)), files = listOf(PendingFile("a.txt", byteArrayOf(2))))
+        // the file is encoded on another thread
+        for (n in 1..500) { runCurrent(); if (st.unsentDraft != null) break; Thread.sleep(10) }
+        assertTrue(r.link.callsOf("session/prompt").isEmpty())
+        assertEquals("hello", st.unsentDraft)
+        assertEquals(1, st.unsentImages!!.size)
+        assertEquals(listOf("a.txt"), st.unsentFiles!!.map { it.name })
+        assertTrue(st.outgoing.isEmpty())
+        assertFalse(st.running)
+    }
+
+    @Test fun aDroppedConnectionKeepsTheMessageWaiting() = runTest {
+        val r = Rig(this)
+        connect(r)
+        val st = r.opened("a")
         r.link.on("session/prompt") { throw BridgeError(BridgeError.CLOSED, "Connection closed") }
         r.model.send(st, "hello")
         runCurrent()
-        assertNotNull(st.pendingEcho)
-        assertTrue(st.running)
+        assertEquals(OutboxItem.State.Waiting, st.outgoing.single().state)
+        assertFalse(st.running)
         assertNull(st.composerError)
     }
 
@@ -839,7 +868,7 @@ class AppModelTest {
     @Test fun sendQueuedSteersWithAnEmptyPrompt() = runTest {
         val r = Rig(this)
         connect(r, readyFrame())
-        val st = r.model.store("a")
+        val st = r.opened("a")
         st.agent = "claude"; st.attached = true
         st.queued = listOf(QueuedMessage("q1", "x", 0))
         r.model.sendQueued(st)
@@ -847,6 +876,7 @@ class AppModelTest {
         val p = promptParams(r)
         assertEquals(0, p["prompt"].array!!.size)
         assertEquals(true, p["steer"].bool)
+        assertFalse(p["id"].string.isNullOrEmpty())
         assertTrue(st.running)
     }
 
@@ -1106,6 +1136,7 @@ class AppModelTest {
         connect(r)
         r.link.on("session/prompt") { jsonObj("stopReason" to "end_turn") }
         r.hooks.askDealtWith = false
+        r.opened("a")
         r.model.send(r.model.store("a"), "one"); runCurrent()
         assertEquals(1, r.hooks.asks)
         assertFalse(r.state.notificationsAsked)
@@ -1128,18 +1159,18 @@ class AppModelTest {
         assertFalse(r.settings.value.keepAlive)
     }
 
-    @Test fun aNetworkChangeReconnectsOnlyAConnectionThatExists() = runTest {
+    @Test fun aNetworkChangeAndComingToTheFrontHaveTheLinkChecked() = runTest {
         val r = Rig(this)
         connect(r)
         r.model.networkChanged()
-        assertEquals(1, r.link.reconnects)
-        r.link.set(LinkState.Idle)
-        r.model.networkChanged()
-        assertEquals(1, r.link.reconnects)
+        assertEquals(1, r.link.networkChanges)
+        val checks = r.link.checks
+        r.model.foreground()
+        assertEquals(checks + 1, r.link.checks)
         val unpaired = Rig(this, InMemorySettingsStore())
         unpaired.model.start(); runCurrent()
         unpaired.model.networkChanged()
-        assertEquals(0, unpaired.link.reconnects)
+        assertEquals(0, unpaired.link.networkChanges)
     }
 
     @Test fun releasingTheConnectionNeedsAnOffScreenApp() = runTest {
@@ -1152,9 +1183,9 @@ class AppModelTest {
         r.model.releaseConnection()
         assertEquals(LinkState.Idle, r.state.connection)
         // coming back reconnects
-        val ensures = r.link.ensures
+        val checks = r.link.checks
         r.model.sceneChanged(true)
-        assertEquals(ensures + 1, r.link.ensures)
+        assertEquals(checks + 1, r.link.checks)
     }
 
     @Test fun anAnswerFromANotificationOnAColdProcessWaitsForTheSettingsAndTheReadyFrame() = runTest {

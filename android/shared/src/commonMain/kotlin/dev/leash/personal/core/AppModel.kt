@@ -10,7 +10,6 @@ import dev.leash.personal.core.protocol.AgentUpdate
 import dev.leash.personal.core.protocol.AgentUpdateFailure
 import dev.leash.personal.core.protocol.AgentUpdateResult
 import dev.leash.personal.core.protocol.AgentUpdateStage
-import dev.leash.personal.core.protocol.CancelParams
 import dev.leash.personal.core.protocol.DetachParams
 import dev.leash.personal.core.protocol.NoticedParams
 import dev.leash.personal.core.protocol.ReadParams
@@ -44,6 +43,7 @@ class AppModel(
     var hooks: AppHooks = object : AppHooks {},
     val tailnet: TailnetController? = null,
     val thoughtTranslator: ThoughtTranslator = ThoughtTranslator(scope, UnsupportedThoughtTranslationBackend),
+    outboxStore: OutboxStore = InMemoryOutboxStore(),
 ) {
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state
@@ -77,6 +77,18 @@ class AppModel(
     internal var quotaRefreshedAtMs: Long? = null
     val maxSideQuestions = 3
     private val watchers = mutableMapOf<String, Int>()
+    internal fun isWatched(sessionId: String) = (watchers[sessionId] ?: 0) > 0
+
+    private val realOutbox = Outbox(scope, outboxStore)
+    /** What the user sent and the bridge has not confirmed; the demo bridge has one of its own. */
+    internal var outbox = realOutbox
+        private set
+    internal var outboxTimer: kotlinx.coroutines.Job? = null
+    /** Conversations attached only for what the outbox still has to do in them. */
+    internal val outboxVisits = mutableSetOf<String>()
+    /** Discarded messages the bridge is being told of. */
+    internal val unsending = mutableSetOf<String>()
+
     internal val bufferedChunks = mutableMapOf<String, MutableList<Pair<Int, JsonElement>>>()
     internal var chunkFlushJob: kotlinx.coroutines.Job? = null
 
@@ -87,6 +99,7 @@ class AppModel(
         scope.launch {
             val st = settings.load()
             tailnet?.awaitLoaded()
+            realOutbox.load()
             val demo = st.useDemo && demoLink != null
             val configured = demo || (st.host.isNotEmpty() && st.token.isNotEmpty())
             val needsGate = tailnet != null && tailnet.enabled && configured && !demo &&
@@ -116,6 +129,7 @@ class AppModel(
     private fun resetLive() {
         chunkFlushJob?.cancel(); chunkFlushJob = null; bufferedChunks.clear()
         stores.clear(); turnStarts.clear(); watchers.clear(); quotaRefreshedAtMs = null
+        outbox.linkDown(); outboxVisits.clear(); outboxTimer?.cancel()
         hooks.reset()
         set {
             copy(
@@ -159,9 +173,12 @@ class AppModel(
             link.disconnect()
             link = next
         }
+        outbox = if (link === realLink) realOutbox else Outbox(scope)
         link.onState = { st ->
             if (st is LinkState.Failed && s.connection != st) hooks.haptic(Haptic.Error)
+            val wentDown = s.isConnected && st != LinkState.Connected
             set { copy(connection = st) }
+            if (wentDown) outboxLinkDown()
         }
         link.onMessage = { m -> handleMessage(m) }
         link.agentLabel = { id -> s.agentLabel(id) }
@@ -316,7 +333,10 @@ class AppModel(
     suspend fun teamCall(method: String, params: JsonElement = JsonObject(emptyMap())): JsonElement =
         link.call(method, params, 30_000)
 
-    fun networkChanged() { if (s.isConfigured && link.state != LinkState.Idle) link.reconnect() }
+    /** [teamCall] for one that changes something: done once, also when the connection goes before its answer. */
+    suspend fun teamChange(method: String, params: JsonElement): JsonElement = link.callOnce(method, params, 30_000)
+
+    fun networkChanged() { if (s.isConfigured) link.networkChanged() }
 
     fun releaseConnection() {
         if (sceneActive || link.state == LinkState.Idle) return
@@ -329,7 +349,8 @@ class AppModel(
 
     fun foreground() {
         if (!s.isConfigured) { if (s.settingsLoaded) tailnet?.warmUp(); return }
-        link.ensureConnected()
+        link.check()
+        expireOutbox()
         if (s.isConnected) {
             scope.launch { refreshSessions() }
             scope.launch { refreshQuota() }
@@ -423,7 +444,9 @@ class AppModel(
         s.sessions.firstOrNull { it.id == id }?.let { st.cwd = it.cwd; st.title = it.title }
         knownAgent(id)?.let { st.agent = it }
         st.running = id in s.running
+        st.onEcho = { promptId -> echoed(st, promptId) }
         stores[id] = st
+        syncOutgoing(st)
         return st
     }
 
@@ -474,7 +497,8 @@ class AppModel(
             delay(600)
             if ((watchers[st.sessionId] ?: 0) != 0) return@launch
             if (visibleSessionId == st.sessionId) visibleSessionId = null
-            detach(st)
+            // what is still to be sent goes first ([outboxMoved] detaches then)
+            if (outbox.isBusy(st.sessionId)) outboxVisits += st.sessionId else detach(st)
         }
     }
 
@@ -488,8 +512,17 @@ class AppModel(
 
     // MARK: messaging, modes & requests
 
-    fun send(st: ChatStore, text: String, images: List<ByteArray> = emptyList(), attachments: List<JsonElement> = emptyList(), steer: Boolean = false, retried: Boolean = false) =
-        sendImpl(st, text, images, attachments, steer, retried)
+    /**
+     * Sends a message, now or (written offline, or lost with the connection) as soon as the conversation is back on a working
+     * link. [files] are uploaded on the way; [attachments] are `resource_link` blocks for files the agent opens where they are.
+     */
+    fun send(
+        st: ChatStore, text: String, images: List<ByteArray> = emptyList(), files: List<PendingFile> = emptyList(),
+        attachments: List<JsonElement> = emptyList(), steer: Boolean = false,
+    ) = sendImpl(st, text, images, files, attachments, steer)
+    /** Send and Discard under a message that is not sent ([OutgoingMessage.id]). */
+    fun sendAgain(st: ChatStore, id: String) = sendAgainImpl(st, id)
+    fun discard(st: ChatStore, id: String) = discardImpl(st, id)
     fun runShell(st: ChatStore, command: String) = runShellImpl(st, command)
     fun askSideQuestion(st: ChatStore, question: String) = askSideQuestionImpl(st, question)
     fun closeSideQuestion(st: ChatStore, id: PlatformUuid) { st.sideQuestions = st.sideQuestions.filter { it.id != id } }
@@ -498,7 +531,7 @@ class AppModel(
     fun unqueue(st: ChatStore, q: QueuedMessage) = unqueueImpl(st, q)
     fun removeQueued(st: ChatStore, q: QueuedMessage) = removeQueuedImpl(st, q)
     fun undoRemoveQueued(st: ChatStore) = undoRemoveQueuedImpl(st)
-    fun cancel(st: ChatStore) { scope.launch { runCatching { link.call("session/cancel", CancelParams(sessionId = st.sessionId, agent = st.agent).toProtocolJson()) } } }
+    fun cancel(st: ChatStore) = cancelImpl(st)
     fun setConfig(st: ChatStore, option: ConfigOption, value: JsonElement) = setConfigImpl(st, option, value)
     fun needsApproveAllConfirmation(mode: String): Boolean = approvesAll(mode) && !(if (mode == "bypassPermissions") s.bypassConfirmed else s.turboConfirmed)
     fun confirmApproveAll(mode: String) { set { if (mode == "bypassPermissions") copy(bypassConfirmed = true) else copy(turboConfirmed = true) }; persist() }

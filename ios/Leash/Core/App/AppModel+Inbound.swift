@@ -15,6 +15,8 @@ extension AppModel {
                 agentState = "unknown"
                 return
             }
+            link.boot = info.bridge.boot
+            tailnet.reachedBridge()
             applyAgent(info.agents.first(where: { $0.id == "agy" }) ?? info.agents.first)
             bridgeHome = info.bridge.home
             bridgeHostname = info.bridge.hostname
@@ -48,6 +50,7 @@ extension AppModel {
             Task { await refreshSessions() }
             Task { await refreshQuota() }
             for s in stores.values where s.attached || s.pendingAttach { Task { await attach(s) } }
+            attachForOutbox()
         case "agent":
             guard let a = decodeOrReport(m, as: AgentPush.self, what: "agent push")?.agent else { return }
             if let i = agents.firstIndex(where: { $0.id == a.id }) { agents[i] = AgentInfo(a) } else { agents.append(AgentInfo(a)) }
@@ -113,6 +116,7 @@ extension AppModel {
             if isBusy { turnStarts[sid] = startedAt ?? turnStarts[sid] ?? Date() } else { turnStarts[sid] = nil }
             if let s = stores[sid] {
                 s.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(from: .number(turn.bytesPerToken))
+                s.turnStamp = turn.startedAt
                 if let startedAt { s.turnStartedAt = startedAt }
                 else if isRunning && !s.running { s.turnStartedAt = Date() }
                 if isRunning && !s.running { s.lastStopReason = nil }
@@ -156,7 +160,11 @@ extension AppModel {
             if AppModel.projectSessions(projectsBoard) != before { Task { await refreshSessions() } }
         case "queue":
             guard let push = decodeOrReport(m, as: QueuePush.self, what: "queue push") else { return }
-            if let s = stores[push.sessionId] { s.queued = push.items.map { QueuedMessage($0) } }
+            if let s = stores[push.sessionId] {
+                s.queued = push.items.map { QueuedMessage($0) }
+                for q in s.queued { if let id = q.promptId { handedOver(id) } }
+                pump(s)
+            }
         case "prompt_cache":
             guard let push = decodeOrReport(m, as: PromptCachePush.self, what: "prompt_cache push") else { return }
             stores[push.sessionId]?.promptCache = push.cache

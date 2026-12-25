@@ -6385,6 +6385,16 @@
         }
       }
     },
+    "May not have been sent": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不确定是否已发送"
+          }
+        }
+      }
+    },
     "Merge": {
       "localizations": {
         "zh-Hans": {
@@ -7424,6 +7434,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "未运行"
+          }
+        }
+      }
+    },
+    "Not sent": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未发送"
           }
         }
       }
@@ -10977,6 +10997,16 @@
         }
       }
     },
+    "The connection dropped before the answer came. Check whether it went through.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接中断，没有收到结果，请先确认是否已生效。"
+          }
+        }
+      }
+    },
     "The conversation sat idle, so what came before is now a summary and your next message costs less. Details may be missing.": {
       "localizations": {
         "zh-Hans": {
@@ -12197,6 +12227,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "等你处理"
+          }
+        }
+      }
+    },
+    "Waiting to send": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待发送"
           }
         }
       }

@@ -81,7 +81,7 @@ internal fun ChatStore.buildDisplayItems(): List<DisplayItem> {
             is ChatEntry.Notice -> { flush(); out += DisplayItem.Notice(e.item) }
         }
     }
-    if (running && pendingEcho == null) {
+    if (running && outgoing.none { it.opensTurn }) {
         if (group == null) {
             val lastIsUser = out.lastOrNull() is DisplayItem.User
             if (lastIsUser || out.isEmpty() || answers.isNotEmpty()) group = ActivityGroup(liveGroupId)
@@ -90,7 +90,7 @@ internal fun ChatStore.buildDisplayItems(): List<DisplayItem> {
     }
     flush()
     latestChanges?.let { i -> if (!committedSince) (out[i] as? DisplayItem.Changes)?.changes?.canCommit = true }
-    pendingEcho?.let { out += DisplayItem.User(it.item) }
+    for (o in outgoing) out += DisplayItem.User(o.item)
     return out
 }
 

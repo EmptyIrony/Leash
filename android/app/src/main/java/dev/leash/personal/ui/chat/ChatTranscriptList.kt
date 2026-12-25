@@ -39,7 +39,6 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.R
@@ -72,7 +71,6 @@ import dev.leash.personal.ui.design.components.RaisedCard
 import dev.leash.personal.ui.design.components.TopBar
 import dev.leash.personal.ui.res.back
 import dev.leash.personal.ui.res.copied_path
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import dev.leash.personal.ui.res.Res
@@ -194,9 +192,9 @@ internal fun ChatTranscriptList(
         }
     }
 
-    val echoId = store.pendingEcho?.id
-    var sendingSlow by remember { mutableStateOf(false) }
-    LaunchedEffect(echoId) { sendingSlow = false; if (echoId != null) { delay(2_000); sendingSlow = true } }
+    // messages not in the transcript yet are its last rows
+    val outgoing = store.outgoing
+    val online = agentReady && attached
 
     val c = Leash.colors
     LazyColumn(
@@ -225,7 +223,7 @@ internal fun ChatTranscriptList(
             LoadingState(stringResource(R.string.loading_conversation), Modifier.fillMaxWidth().padding(top = 96.dp), delayMs = 0)
         } else if (loadError != null && empty) item("load-error") {
             LoadError(loadError, enabled = agentReady) { scope.launch { model.attach(store) } }
-        } else if (attached && empty && !running) item("empty") {
+        } else if (attached && empty && !running && outgoing.isEmpty()) item("empty") {
             Column(Modifier.fillMaxWidth().padding(top = 120.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AgentIcon(agent, 32.dp)
                 Text(stringResource(when (agent) { "claude" -> R.string.ask_claude; "codex" -> R.string.ask_codex; else -> R.string.ask_agent }), style = Leash.type.title3, color = c.textPrimary)
@@ -233,9 +231,10 @@ internal fun ChatTranscriptList(
             }
         }
         itemsIndexed(items, key = { _, it -> it.id }) { idx, item ->
-            val isLiveTail = running && idx == items.lastIndex
+            val isLiveTail = running && idx == items.lastIndex - outgoing.size
+            val waiting = if (item is DisplayItem.User) outgoing.firstOrNull { it.item === item.item } else null
             val undoAction: (() -> Unit)? = if (
-                canUndoBase && item is DisplayItem.User && store.pendingEcho?.item !== item.item &&
+                canUndoBase && item is DisplayItem.User && waiting == null &&
                 !UserSegment.isContinuation(item.item.text) && !item.item.text.trimStart().startsWith("<bash-input>")
             ) {
                 { onUndoTarget(UndoTarget.from(item.item, store.userTurnIndex(item.item))) }
@@ -243,8 +242,8 @@ internal fun ChatTranscriptList(
             val forkAction: (() -> Unit)? = if (canForkBase && !isLiveTail && item is DisplayItem.Answer) {
                 { onForkAnswer(item.item.firstSeq, item.item.messageId) }
             } else null
-            val isFreshSent = item is DisplayItem.User && store.pendingEcho?.item === item.item
-            Box(Modifier.animateItem(placementSpec = Motion.layout())) {
+            val isFreshSent = waiting != null
+            Column(Modifier.animateItem(placementSpec = Motion.layout())) {
                 if (isFreshSent) {
                     val visible = remember(item.id) { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
                     val risePx = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }
@@ -254,10 +253,8 @@ internal fun ChatTranscriptList(
                 } else {
                     DisplayRow(item, idx == 0, store, blocked, liveTail = isLiveTail, onUndoUser = undoAction, onForkAnswer = forkAction) { child -> onOpenSubagent(sessionId, child) }
                 }
+                if (waiting != null) OutgoingCaption(model, store, waiting, online)
             }
-        }
-        if ((sendingSlow || !state.isConnected) && echoId != null) item("sending") {
-            Text(stringResource(R.string.sending), Modifier.fillMaxWidth(), style = Leash.type.caption, color = c.textTertiary, textAlign = TextAlign.End)
         }
         if (stopReason != null && stopReason != "end_turn" && !running) item("stop") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

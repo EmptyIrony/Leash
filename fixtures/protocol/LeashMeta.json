@@ -4,6 +4,7 @@
   "historyTruncated": true,
   "subagent": "s-claude-sub-1",
   "clientId": "3",
+  "promptId": "p-1",
   "tool": {
     "editedPath": "/Users/me/game/src/save.rs",
     "adds": 12,

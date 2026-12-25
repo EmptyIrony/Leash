@@ -1,10 +1,18 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 // The scenarios run.mjs plays against both bridges. A step is [name, async ctx => {...}]: ctx.call(method, params)
 // sends a call and waits for its result; ctx.p.send / ctx.p.until talk to the socket directly; ctx.vars carries ids
 // between steps. Everything the phone receives during a step is compared.
 const text = t => [{ type: 'text', text: t }];
 const newSession = async (c, agentId) => { const r = await c.call('session/new', { cwd: c.home, ...(agentId ? { agentId } : {}) }); c.vars.sid = r.result?.sessionId; return r; };
-const prompt = (c, t, extra = {}) => c.call('session/prompt', { sessionId: c.vars.sid, prompt: text(t), ...extra }, 15000);
+const prompt = (c, t, extra = {}) => c.call('session/prompt', { sessionId: c.vars.sid, id: randomUUID(), prompt: text(t), ...extra }, 15000);
+
+/** Loads the conversation as the app does after a reconnect: what became of these messages, and the user's texts. */
+async function attach(c, outbox) {
+  const r = (await c.call('bridge/attach', { sessionId: c.vars.sid, sinceSeq: 0, outbox }, 15000)).result;
+  const texts = r?.events?.map(e => e.update).filter(u => u.sessionUpdate === 'user_message_chunk').map(u => u.content.text);
+  return { states: outbox.map(id => r?.outbox?.find(s => s.id === id)?.state), texts };
+}
 
 const must = (ok, what) => { if (!ok) throw new Error('not so: ' + what); };
 /** The project c.vars.pid as the last board has it, once f holds. */
@@ -33,7 +41,7 @@ export const scenarios = [
     steps: [
       ['new session', c => newSession(c)],
       ['edit asks', async c => {
-        c.p.send({ op: 'call', id: 50, method: 'session/prompt', params: { sessionId: c.vars.sid, prompt: text('edit it') } });
+        c.p.send({ op: 'call', id: 50, method: 'session/prompt', params: { sessionId: c.vars.sid, id: randomUUID(), prompt: text('edit it') } });
         const q = await c.p.until(m => m.op === 'request');
         c.vars.key = q.key;
       }],
@@ -43,7 +51,7 @@ export const scenarios = [
       }],
       ['reply twice', async c => { c.p.send({ op: 'reply', id: 52, key: c.vars.key, result: {} }); await c.p.until(m => m.id === 52); }],
       ['deny', async c => {
-        c.p.send({ op: 'call', id: 53, method: 'session/prompt', params: { sessionId: c.vars.sid, prompt: text('edit again') } });
+        c.p.send({ op: 'call', id: 53, method: 'session/prompt', params: { sessionId: c.vars.sid, id: randomUUID(), prompt: text('edit again') } });
         const q = await c.p.until(m => m.op === 'request' && m.key !== c.vars.key);
         c.p.send({ op: 'reply', id: 54, key: q.key, result: { outcome: { outcome: 'selected', optionId: 'deny' } } });
         await c.p.until(m => m.op === 'result' && m.id === 53);
@@ -59,9 +67,9 @@ export const scenarios = [
     steps: [
       ['new session', c => newSession(c)],
       ['slow, then a queued prompt', async c => {
-        c.p.send({ op: 'call', id: 60, method: 'session/prompt', params: { sessionId: c.vars.sid, prompt: text('slow one') } });
+        c.p.send({ op: 'call', id: 60, method: 'session/prompt', params: { sessionId: c.vars.sid, id: randomUUID(), prompt: text('slow one') } });
         await c.p.until(m => m.op === 'turn' && m.running);
-        c.p.send({ op: 'call', id: 61, method: 'session/prompt', params: { sessionId: c.vars.sid, prompt: text('after that') } });
+        c.p.send({ op: 'call', id: 61, method: 'session/prompt', params: { sessionId: c.vars.sid, id: randomUUID(), prompt: text('after that') } });
         await c.p.until(m => m.op === 'queue' || (m.op === 'result' && m.id === 61));
       }],
       ['cancel', async c => {
@@ -70,6 +78,38 @@ export const scenarios = [
         await c.p.until(m => m.op === 'result' && m.id === 61, 10000);
       }],
       ['stubborn', c => prompt(c, 'stubborn')],
+    ],
+  },
+  {
+    name: 'a message on a weak link',
+    mockArgs: ['--store'],
+    steps: [
+      ['new session', c => newSession(c)],
+      ['the link goes before the answer', async c => {
+        c.vars.first = randomUUID();
+        c.p.send({ op: 'call', id: 80, method: 'session/prompt', params: { sessionId: c.vars.sid, id: c.vars.first, prompt: text('hi from the train') } });
+        await c.p.until(m => m.op === 'turn' && m.running);
+        await c.connect();
+        must((await attach(c, [c.vars.first])).states[0] !== 'unknown', 'the bridge knows the message');
+        must((await prompt(c, 'hi from the train', { id: c.vars.first })).result?.outcome === 'alreadySent', 'a repeated id is not run');
+      }],
+      ['twice into the queue', async c => {
+        c.vars.queued = randomUUID();
+        c.p.send({ op: 'call', id: 81, method: 'session/prompt', params: { sessionId: c.vars.sid, id: randomUUID(), prompt: text('slow one') } });
+        await c.p.until(m => m.op === 'turn' && m.running);
+        must((await prompt(c, 'after that', { id: c.vars.queued })).result?.outcome === 'queued', 'it is queued');
+        const again = (await prompt(c, 'after that', { id: c.vars.queued })).result;
+        must(again?.outcome === 'alreadySent' && again.state === 'queued', 'it is queued once: ' + JSON.stringify(again));
+      }],
+      ['the bridge restarts', async c => {
+        await c.connect({ restart: true });
+        const { states } = await attach(c, [c.vars.first, c.vars.queued]);
+        must(states[0] === 'done' && states[1] === 'unknown', 'one ran, the other went with the queue: ' + states);
+        await prompt(c, 'after that', { id: c.vars.queued });
+        must((await prompt(c, 'after that', { id: c.vars.queued })).result?.state === 'done', 'it ran');
+        const { texts } = await attach(c, []);
+        for (const t of ['hi from the train', 'after that']) must(texts.filter(x => x === t).length === 1, t + ' is there once: ' + JSON.stringify(texts));
+      }],
     ],
   },
   {
@@ -87,7 +127,7 @@ export const scenarios = [
     steps: [
       ['new session', c => newSession(c)],
       ['delegate', async c => {
-        c.p.send({ op: 'call', id: 70, method: 'session/prompt', params: { sessionId: c.vars.sid, prompt: text('delegate please') } });
+        c.p.send({ op: 'call', id: 70, method: 'session/prompt', params: { sessionId: c.vars.sid, id: randomUUID(), prompt: text('delegate please') } });
         const q = await c.p.until(m => m.op === 'request');
         c.p.send({ op: 'reply', id: 71, key: q.key, result: { outcome: { outcome: 'selected', optionId: 'allow' } } });
         await c.p.until(m => m.op === 'result' && m.id === 70);
@@ -99,12 +139,12 @@ export const scenarios = [
     steps: [
       ['new session', c => newSession(c)],
       ['echo', async c => {
-        await c.call('bridge/shell', { sessionId: c.vars.sid, command: 'echo leash' });
+        await c.call('bridge/shell', { sessionId: c.vars.sid, id: randomUUID(), command: 'echo leash' });
         await c.p.until(m => m.op === 'shell' && !m.running);
         await c.p.until(m => m.op === 'turn' && !m.running);
       }],
-      ['empty', c => c.call('bridge/shell', { sessionId: c.vars.sid, command: ' ' })],
-      ['unknown session', c => c.call('bridge/shell', { sessionId: 'nope', command: 'ls' })],
+      ['empty', c => c.call('bridge/shell', { sessionId: c.vars.sid, id: randomUUID(), command: ' ' })],
+      ['unknown session', c => c.call('bridge/shell', { sessionId: 'nope', id: randomUUID(), command: 'ls' })],
     ],
   },
   {

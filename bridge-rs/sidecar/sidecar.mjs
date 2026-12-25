@@ -18,12 +18,15 @@
 //     bridge/call {name, method, params}                         -> result
 //     bridge/reply {name, key, result?, error?}                  -> {ok: true}
 //     log {text}                                                 (notification)
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
 const RESERVED = new Set(['team']);
+// calls the bridge runs once per id (session/prompt, bridge/shell): each of an extension's is a new one unless it says so
+const ONCE = new Set(['session/prompt', 'bridge/shell']);
 const extensions = new Map();
 const bridges = new Map();   // name -> internal bridge wrapper
 const running = new Map();   // inbound request id (JSON) -> AbortController
@@ -99,7 +102,7 @@ function ensureBridge(name) {
     clientId: 'ext:' + name,
     get ready() { return lastReady; },
     call(method, params = {}) {
-      return rpcCall('bridge/call', { name, method, params: params ?? {} });
+      return rpcCall('bridge/call', { name, method, params: { ...(ONCE.has(method) ? { id: randomUUID() } : {}), ...params } });
     },
     reply(key, result, error) {
       const p = { name, key };

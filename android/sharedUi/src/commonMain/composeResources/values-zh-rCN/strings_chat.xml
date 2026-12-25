@@ -189,4 +189,9 @@
     <string name="quota_chip_weekly">周</string>
     <string name="quota_chip_daily">日</string>
     <string name="quota_chip_monthly">月</string>
+    <string name="outgoing_sending">正在发送…</string>
+    <string name="outgoing_waiting">等待发送</string>
+    <string name="outgoing_not_sent">未发送</string>
+    <string name="outgoing_unsure">不确定是否已发送</string>
+    <string name="outgoing_discard">放弃</string>
 </resources>

@@ -7,10 +7,12 @@ import dev.leash.personal.core.protocol.FileData
 import dev.leash.personal.core.protocol.FileText
 import dev.leash.personal.core.protocol.FileChunk
 import dev.leash.personal.core.protocol.UploadResult
+import dev.leash.personal.core.protocol.ShellParams
 import dev.leash.personal.core.protocol.ShellPush
 import dev.leash.personal.core.protocol.ShellResult
 import dev.leash.personal.core.protocol.BtwAnswer
 import dev.leash.personal.core.protocol.AgentState
+import dev.leash.personal.core.protocol.AttachParams
 import dev.leash.personal.core.protocol.AttachResult
 import dev.leash.personal.core.protocol.AgentSummary
 import dev.leash.personal.core.protocol.AgentUpdate
@@ -20,9 +22,13 @@ import dev.leash.personal.core.protocol.AgentUpdateStage
 import dev.leash.personal.core.protocol.AutoApproveResult
 import dev.leash.personal.core.protocol.BridgeHost
 import dev.leash.personal.core.protocol.BridgeInfo
+import dev.leash.personal.core.protocol.CancelParams
 import dev.leash.personal.core.protocol.OkResult
 import dev.leash.personal.core.protocol.PromptHandling
 import dev.leash.personal.core.protocol.PromptOutcome
+import dev.leash.personal.core.protocol.PromptParams
+import dev.leash.personal.core.protocol.PromptState
+import dev.leash.personal.core.protocol.PromptStatus
 import dev.leash.personal.core.protocol.QueuePush
 import dev.leash.personal.core.protocol.QueuedPrompt
 import dev.leash.personal.core.protocol.QuotaBucket
@@ -40,8 +46,11 @@ import dev.leash.personal.core.protocol.SessionEntry
 import dev.leash.personal.core.protocol.SessionList
 import dev.leash.personal.core.protocol.TurnPush
 import dev.leash.personal.core.protocol.UnqueueResult
+import dev.leash.personal.core.protocol.UnsendParams
+import dev.leash.personal.core.protocol.UnsendResult
 import dev.leash.personal.core.protocol.UpdatePush
 import dev.leash.personal.core.protocol.decodeProtocol
+import dev.leash.personal.core.protocol.decodeResult
 import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -70,6 +79,9 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         val events = mutableListOf<JsonElement>()
         var seq = 0
         var running = false
+            set(v) { if (field != v) { field = v; startedAt = Clock.now() } }
+        /** The running turn's start, which a stop names. */
+        var startedAt = 0L
         var subscribed = false
         val queue = mutableListOf<QueuedPrompt>()
         var job: Job? = null
@@ -80,6 +92,11 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         var mode = "default"
     }
 
+    /** A prompt on its way to the scripted agent: its text and the id the app gave it (none for the scripted queue's own). */
+    private class Prompt(val text: String, val id: String?)
+
+    /** What became of each prompt, by the app's id: one runs once, as with the real bridge. */
+    private val sent = HashMap<String, PromptState>()
     private val sessions = LinkedHashMap<String, Sess>()
     private val media = DemoMedia()
     private val pending = LinkedHashMap<String, JsonElement>()
@@ -111,6 +128,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         add("demo-changes", "claude", "Rename the helpers", "2026-11-26T01:40:00Z", events = DemoScript.changesHistory())
         add("demo-embed", "agy", "Chart the benchmark results", "2026-11-26T01:50:00Z", events = DemoScript.embedHistory())
         add("demo-subagent-live", "claude", "Index the repository", "2026-11-26T02:20:00Z", events = DemoScript.subagentLiveHistory()).running = true
+        sessions.values.filter { it.running }.forEach { it.startedAt -= 20_000 }
         pending["claude:3"] = DemoScript.permissionRequest("claude:3", "demo-subagent-live", "claude", subagent = true)
         pending["claude:1"] = DemoScript.permissionRequest("claude:1", "demo-permission", "claude")
         pending["claude:2"] = DemoScript.questionRequest("claude:2", "demo-permission", "claude")
@@ -135,7 +153,8 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
 
     override fun ensureConnected() { if (state != LinkState.Connected && state != LinkState.Connecting) connect() }
 
-    override fun reconnect() {}   // the device's network changing means nothing here
+    override fun check() = ensureConnected()
+    override fun networkChanged() {}   // the device's network changing means nothing here
 
     override fun disconnect() {
         generation++
@@ -150,7 +169,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
 
     private fun ready(): JsonElement {
         val info = BridgeInfo(
-            bridge = BridgeHost(version = "demo", protocolVersion = 1, hostname = "demo-bridge", home = DemoScript.HOME, platform = "darwin", multiAgent = true, team = false, usage = true),
+            bridge = BridgeHost(version = "demo", protocolVersion = 1, hostname = "demo-bridge", home = DemoScript.HOME, platform = "darwin", multiAgent = true, team = false, usage = true, boot = "demo"),
             agents = listOf(
                 agent("agy", "Antigravity", "Antigravity (demo)", turbo = true, btw = false, quota = quota()),
                 agent("claude", "Claude Code", "Claude Code (demo)", turbo = false, btw = true, quota = DemoScript.claudeQuota()),
@@ -194,7 +213,12 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
             "bridge/detach" -> { s?.subscribed = false; OkResult(true).toProtocolJson() }
             "session/new" -> newSession(params)
             "session/prompt" -> prompt(s ?: throw BridgeError(-32004, "attach to the session before prompting"), params)
-            "session/cancel" -> { s?.let { cancel(it) }; OkResult(true).toProtocolJson() }
+            "session/cancel" -> {
+                val turn = decodeResult<CancelParams>(params, "demo cancel params").turnStartedAt
+                if (s != null && (turn == null || turn == s.startedAt)) cancel(s)
+                OkResult(true).toProtocolJson()
+            }
+            "bridge/unsend" -> unsend(s ?: throw BridgeError(-32004, "unknown session"), decodeResult(params, "demo unsend params"))
             "session/set_config_option" -> {
                 val value = params["value"].string ?: "sonnet"
                 s?.let { if (params["configId"].string == "thought_level") it.effort = value else it.model = value }
@@ -260,12 +284,14 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
     private fun attach(s: Sess, params: JsonElement): JsonElement {
         s.lockedBy?.let { throw BridgeError.lockedElsewhere(it) }
         s.subscribed = true
+        val asked = decodeResult<AttachParams>(params, "demo attach params").outbox
         val since = params["sinceSeq"].int ?: 0
         val delta = params["epoch"].string == DemoScript.EPOCH && since > 0 && since <= s.seq
         val result = AttachResult(
             sessionId = s.id, cwd = DemoScript.PROJECT, epoch = DemoScript.EPOCH, lastSeq = s.seq.toLong(), reset = !delta, running = s.running, subagents = 0,
-            lastStopReason = "end_turn", turnStartedAt = if (s.running) Clock.now() - 20_000 else null, bytesPerToken = 4.0, title = s.title,
+            lastStopReason = "end_turn", turnStartedAt = if (s.running) s.startedAt else null, bytesPerToken = 4.0, title = s.title,
             autoApprove = false, phoneUse = false, extensions = emptyList(), queue = s.queue.toList(),
+            outbox = asked?.map { PromptStatus(it, sent[it] ?: PromptState.Unknown) },
         )
         // ACP content rides beside the typed fields, as the bridge sends it
         return JsonObject(result.toProtocolJson().jsonObject + jsonObj(
@@ -331,9 +357,12 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
 
     /** "!" shell mode: the command and its output go into the transcript the way Claude Code writes them. */
     private suspend fun shell(s: Sess, params: JsonElement): JsonElement {
-        val cmd = (params["command"].string ?: "").trim()
+        val p = decodeResult<ShellParams>(params, "demo shell params")
+        val cmd = p.command.trim()
         if (cmd.isEmpty()) throw BridgeError(-32602, "command required")
         if (s.running) throw BridgeError(-32022, "the agent is working; run shell commands between turns")
+        if (p.id in sent) throw BridgeError(BridgeError.ALREADY_SENT, "the bridge had this command before", problem = CallProblem(CallFailure.AlreadySent))
+        sent[p.id] = PromptState.Done
         emit(push("shell", ShellPush(s.agent, s.id, running = true).toProtocolJson()))
         delay(700)
         val (out, err, code) = when {
@@ -344,8 +373,8 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
             else -> Triple("", "demo: " + cmd.substringBefore(' ') + ": command not found\n", 127)
         }
         fun esc(t: String) = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        record(s, DemoScript.user("<bash-input>" + esc(cmd) + "</bash-input>", "sh-in-" + s.seq))
-        record(s, DemoScript.user("<bash-stdout>" + esc(out) + "</bash-stdout><bash-stderr>" + esc(err) + "</bash-stderr>" + (if (code != 0) "<bash-exit-code>$code</bash-exit-code>" else ""), "sh-out-" + s.seq))
+        record(s, DemoScript.user("<bash-input>" + esc(cmd) + "</bash-input>", "sh-in-" + s.seq, p.id))
+        record(s, DemoScript.user("<bash-stdout>" + esc(out) + "</bash-stdout><bash-stderr>" + esc(err) + "</bash-stderr>" + (if (code != 0) "<bash-exit-code>$code</bash-exit-code>" else ""), "sh-out-" + s.seq, p.id))
         emit(push("shell", ShellPush(s.agent, s.id, running = false).toProtocolJson()))
         return ShellResult(code.toLong(), timedOut = false, truncated = false, prompted = false).toProtocolJson()
     }
@@ -370,16 +399,38 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
 
     private fun broadcastTurn(s: Sess, running: Boolean, stopReason: String? = null) =
         emit(push("turn", TurnPush(agentId = s.agent, sessionId = s.id, running = running, subagents = 0, stopReason = if (running) null else stopReason,
-            startedAt = if (running) Clock.now() else null, turnEndedAt = if (running) null else Clock.now(), bytesPerToken = 4.0).toProtocolJson()))
+            startedAt = if (running) s.startedAt else null, turnEndedAt = if (running) null else Clock.now(), bytesPerToken = 4.0).toProtocolJson()))
 
     private fun broadcastQueue(s: Sess) = emit(push("queue", QueuePush(agentId = s.agent, sessionId = s.id, items = s.queue.toList()).toProtocolJson()))
 
     private fun promptText(params: JsonElement) =
         (params["prompt"].array ?: emptyList()).filter { it["type"].string == "text" }.joinToString("\n") { it["text"].string ?: "" }
 
-    private fun takeQueue(s: Sess): List<String> = s.queue.map { it.text }.also { s.queue.clear(); broadcastQueue(s) }
+    private fun takeQueue(s: Sess): List<Prompt> = s.queue.map { Prompt(it.text, it.promptId) }.also { s.queue.clear(); broadcastQueue(s) }
+
+    /** Each prompt is echoed as its own message, with the id its app gave it. */
+    private fun echo(s: Sess, items: List<Prompt>, messageId: String, extra: List<JsonElement> = emptyList()) {
+        items.forEachIndexed { i, p ->
+            p.id?.let { sent[it] = PromptState.Running }
+            if (p.text.isNotEmpty()) record(s, DemoScript.user(p.text, messageId, p.id))
+            // photos and files come with the prompt that started the turn
+            if (i == items.lastIndex) extra.forEach { record(s, DemoScript.userBlock(it, messageId, p.id)) }
+        }
+    }
+
+    private fun unsend(s: Sess, p: UnsendParams): JsonElement {
+        val state = sent[p.id]
+        if (state == null || state == PromptState.Queued) {
+            sent[p.id] = PromptState.Dropped
+            if (s.queue.removeAll { it.promptId == p.id }) broadcastQueue(s)
+        }
+        return UnsendResult(sent.getValue(p.id)).toProtocolJson()
+    }
 
     private suspend fun prompt(s: Sess, params: JsonElement): JsonElement {
+        val p = decodeResult<PromptParams>(params, "demo prompt params")
+        if (p.id.isEmpty()) throw BridgeError(-32602, "id required")
+        sent[p.id]?.let { return PromptHandling(PromptOutcome.AlreadySent, state = it).toProtocolJson() }
         val text = promptText(params)
         val blocks = params["prompt"].array ?: emptyList()
         // error states for UI checks: the words in the message pick what the demo answers with
@@ -387,35 +438,38 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         if ("locked elsewhere" in low) throw BridgeError.lockedElsewhere("cli")
         if ("changed elsewhere" in low && !s.changedOnce) { s.changedOnce = true; throw BridgeError(BridgeError.CHANGED_ELSEWHERE, "The conversation changed elsewhere") }
         if ("refuse" in low) throw BridgeError(-32000, "The demo agent refuses this message")
+        if ("moved on" in low) return PromptHandling(PromptOutcome.MovedOn).toProtocolJson()
+        if ("not sure" in low) return PromptHandling(PromptOutcome.AlreadySent, state = PromptState.Unsure).toProtocolJson()
+        val mine = listOfNotNull(Prompt(text, p.id).takeIf { blocks.isNotEmpty() })
         if (!s.running) {
-            val items = takeQueue(s) + listOfNotNull(text.takeIf { blocks.isNotEmpty() })
+            val items = takeQueue(s) + mine
             if (items.isEmpty()) throw BridgeError(-32602, "prompt required")
-            return runTurn(s, items.filter { it.isNotEmpty() }, blocks.filter { it["type"].string != "text" })
+            return runTurn(s, items, blocks.filter { it["type"].string != "text" })
         }
         if (params["steer"].bool == true) {
-            val items = takeQueue(s) + listOfNotNull(text.takeIf { blocks.isNotEmpty() })
+            val items = takeQueue(s) + mine
             if (items.isEmpty()) throw BridgeError(-32602, "prompt required")
-            record(s, DemoScript.user(items.joinToString("\n"), "u-steer-" + s.seq))
+            echo(s, items, "u-steer-" + s.seq)
             return PromptHandling(PromptOutcome.Steered).toProtocolJson()
         }
         if (blocks.isEmpty()) throw BridgeError(-32602, "prompt required")
         val id = s.agent + ":q" + s.nextQueue++
-        s.queue += QueuedPrompt(id = id, text = text, imageCount = 0, fileCount = 0, at = Clock.now())
+        s.queue += QueuedPrompt(id = id, text = text, imageCount = 0, fileCount = 0, at = Clock.now(), promptId = p.id)
+        sent[p.id] = PromptState.Queued
         broadcastQueue(s)
         return PromptHandling(PromptOutcome.Queued, id).toProtocolJson()
     }
 
     /** One scripted turn; returns when it ends (the real bridge answers session/prompt then). */
-    private suspend fun runTurn(s: Sess, items: List<String>, extra: List<JsonElement> = emptyList()): JsonElement {
+    private suspend fun runTurn(s: Sess, prompts: List<Prompt>, extra: List<JsonElement> = emptyList()): JsonElement {
+        val items = prompts.map { it.text }
         val done = CompletableDeferred<JsonElement>()
         s.running = true
         s.job = scope.launch {
             var stop = "end_turn"
             try {
                 broadcastTurn(s, true)
-                val uid = "u-" + s.seq
-                record(s, DemoScript.user(items.joinToString("\n"), uid))
-                extra.forEach { record(s, DemoScript.userBlock(it, uid)) }
+                echo(s, prompts, "u-" + s.seq, extra)
                 delay(300)
                 record(s, DemoScript.thought("Let me look at "))
                 delay(250)
@@ -460,6 +514,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
                 throw e
             } finally {
                 s.running = false
+                prompts.forEach { p -> p.id?.let { sent[it] = PromptState.Done } }
                 if (s.title == null) s.title = items.first().take(40)
                 broadcastTurn(s, false, stop)
                 done.complete(jsonObj("stopReason" to stop, "usage" to jsonObj("inputTokens" to 1000, "outputTokens" to 40)))
@@ -484,6 +539,7 @@ class DemoBridge(private val scope: CoroutineScope) : BridgeLink {
         val i = s.queue.indexOfFirst { it.id == id }
         if (i < 0) throw BridgeError(BridgeError.ALREADY_SENT, "already sent")
         val q = s.queue.removeAt(i)
+        q.promptId?.let { sent[it] = PromptState.Dropped }
         broadcastQueue(s)
         // a queued message that held a photo gives it back with its text
         val photos = (0 until q.imageCount.toInt()).map { jsonObj("type" to "image", "mimeType" to "image/png", "data" to java.util.Base64.getEncoder().encodeToString(DemoFiles.png(160, 120, boxes = true))) }

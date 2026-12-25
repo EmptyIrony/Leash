@@ -52,6 +52,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                 val r = decodeOrReport<AgentRequest>(p, "request") ?: continue
                 pend[r.key] = PendingRequest.of(r, p["params"] ?: JsonNull)
             }
+            link.boot = info.bridge.boot
             val teamCap = info.bridge.team
             set {
                 copy(
@@ -80,6 +81,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             refreshPendingCounts()
             scope.launch { refreshSessions() }
             scope.launch { refreshQuota() }
+            visitOutbox()
             for (st in stores.values.toList()) {
                 if ((st.attached || st.pendingAttach) && s.isReady(st.agent)) scope.launch { attach(st) }
             }
@@ -150,7 +152,11 @@ internal fun AppModel.handleMessage(m: JsonElement) {
         }
         "queue" -> {
             val push = decodeOrReport<QueuePush>(m, "queue push") ?: return
-            stores[push.sessionId]?.queued = push.items.map(QueuedMessage::of)
+            for (q in push.items) q.promptId?.let(outbox::handOver)
+            stores[push.sessionId]?.let { st ->
+                st.queued = push.items.map(QueuedMessage::of)
+                pump(st)
+            }
         }
         "shell" -> decodeOrReport<ShellPush>(m, "shell push")?.let { push -> stores[push.sessionId]?.shellRunning = push.running }
         "session_flags" -> {
@@ -232,6 +238,8 @@ private fun AppModel.handleTurn(m: JsonElement) {
     hooks.turnChanged(sid, isBusy, stopReason, startedAt)
     stores[sid]?.let { st ->
         st.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(JsonPrimitive(turn.bytesPerToken))
+        st.openingTurn = null
+        st.turnStamp = if (isRunning) startedAt else null
         if (startedAt != null) st.turnStartedAtMs = startedAt
         else if (isRunning && !st.running) st.turnStartedAtMs = Clock.now()
         if (isRunning && !st.running) st.lastStopReason = null
