@@ -428,7 +428,7 @@ final class DispatchGraphLayoutTests: XCTestCase {
         renderRealView("tasks_case-d_light", width: 393, fixedHeight: nil, dark: false, dir: dirURL, view: tasksPage(pD))
 
         renderRealView("mac_tasks_case-d_dark", width: 760, fixedHeight: 520, dark: true, dir: dirURL,
-                       view: MacProjectTaskList(project: pD, state: MacProjectsState(isMain: true), height: 640, selected: nil).background(Theme.macCanvas).environment(appModel))
+                       view: MacProjectTaskList(project: pD, state: MacProjectsState(isMain: true), height: 640).background(Theme.macCanvas).environment(appModel))
         renderRealView("project-card_compact_dark", width: 393, fixedHeight: nil, dark: true, dir: dirURL,
                        view: ProjectCard(project: pC, style: .row).padding(16).background(SpaceBackground()).environment(appModel))
         renderRealView("project-card_compact_light", width: 393, fixedHeight: nil, dark: false, dir: dirURL,

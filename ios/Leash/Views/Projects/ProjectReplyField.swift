@@ -2,13 +2,17 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The user's line to a task, docked under its page: words, pictures, files, and Stop while its agent works.
+/// The user's line to a task, docked under its page: words, pictures, files, and (iPhone) Stop while its agent works.
 struct ProjectReplyField: View {
     let project: Project
     let task: ProjectTask
     let reply: ProjectReplyState
     /// Lines it grows to before it scrolls.
     var maxLines = 5
+    #if os(macOS)
+    /// Nothing in it, and the cursor left it (true: by Esc).
+    var onAbandon: (Bool) -> Void = { _ in }
+    #endif
 
     @FocusState private var focused: Bool
     @State private var picksPhotos = false
@@ -40,7 +44,9 @@ struct ProjectReplyField: View {
             HStack(alignment: .bottom, spacing: 0) {
                 add
                 field
+                #if os(iOS)
                 if task.running { stop.transition(Motion.trailingPop) }
+                #endif
                 send
             }
         }
@@ -54,8 +60,28 @@ struct ProjectReplyField: View {
         .attachmentFilePicker(isPresented: $picksFiles) { reply.add(load($0)) }
         .onChange(of: picked) { _, items in loadPictures(items) }
         .onChange(of: reply.focusTick) { _, _ in focused = true }
+        #if os(macOS)
+        .onAppear {
+            guard reply.takesCursor else { return }
+            reply.takesCursor = false
+            focused = true
+        }
+        .onChange(of: focused) { _, now in
+            // a picker takes the keyboard for a moment
+            if !now, isEmpty, !picksPhotos, !picksFiles { onAbandon(false) }
+        }
+        .onKeyPress(.escape) {
+            guard isEmpty else { return .ignored }
+            onAbandon(true)
+            return .handled
+        }
+        #endif
         .composerKeys(focused: focused && commands.canReply, pastes: true) { paste($0) }
     }
+
+    #if os(macOS)
+    private var isEmpty: Bool { draft.wrappedValue.trimmed.isEmpty && !reply.hasAttachments && !reply.uploading && reply.error == nil }
+    #endif
 
     // MARK: parts
 
@@ -97,6 +123,8 @@ struct ProjectReplyField: View {
         .accessibilityLabel("Add")
     }
 
+    #if os(iOS)
+    // on the Mac it is in the row over the field
     private var stop: some View {
         Button { commands.stop() } label: {
             Image(systemName: "stop.fill")
@@ -110,6 +138,7 @@ struct ProjectReplyField: View {
         .help(Text("Stop Task"))
         .accessibilityLabel("Stop Task")
     }
+    #endif
 
     private var send: some View {
         ProjectSendButton(enabled: canSend, busy: reply.uploading, action: submit)
@@ -181,6 +210,11 @@ struct ProjectReplyField: View {
 
     private func submit() {
         guard canSend else { return }
+        #if os(macOS)
+        // it closes as the words leave
+        reply.isOpen = false
+        reply.closesBySending = !reply.hasAttachments
+        #endif
         reply.send(to: task, in: project.id)
     }
 

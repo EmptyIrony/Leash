@@ -1,49 +1,97 @@
 #if os(macOS)
 import SwiftUI
 
-/// The lower edge of a task's page on the Mac: what can be done with the task now, over the line back to its agent.
-/// It has a place of its own under the page, so neither ever covers the other.
+/// The lower edge of a task's page on the Mac: what can be done with the task now, in one row. Reply opens a field under
+/// it, which stays while something is in it, so the coordinator's composer is otherwise the only one on screen. It has a
+/// place of its own under the page, so neither ever covers the other.
 struct MacProjectTaskDock: View {
     let project: Project
     let task: ProjectTask
     let reply: ProjectReplyState
-    let isShort: Bool
+    let style: MacProjectTaskPageStyle
+    /// The page's own, so the actions stand under its text.
+    let margin: CGFloat
+
+    @Environment(\.projectRouter) private var router
+    private var projects: ProjectsModel { .shared }
+    private var commands: ProjectTaskCommands { ProjectTaskCommands(project: project, task: task) }
 
     /// Taking it in is the next step. Work that a finished task left in its worktree is easy to forget.
-    private var hasActions: Bool { task.status == .readyForReview || (task.status == .done && task.hasOpenWorktree) }
+    private var takesIn: Bool { task.status == .readyForReview || (task.status == .done && task.hasOpenWorktree) }
+
+    private var replying: Bool {
+        reply.isOpen || reply.hasAttachments || reply.uploading || reply.error != nil || !(projects.replyDrafts[task.id] ?? "").trimmed.isEmpty
+    }
 
     var body: some View {
         VStack(spacing: 8) {
-            if hasActions { actions.transition(Motion.reveal) }
-            ProjectReplyField(project: project, task: task, reply: reply, maxLines: isShort ? 2 : 5)
+            actions
+            if replying {
+                ProjectReplyField(project: project, task: task, reply: reply, maxLines: style.isShort ? 2 : 5) { byKey in
+                    withAnimation(Motion.layout) { reply.isOpen = false }
+                    if byKey { style.onReplyClosed() }
+                }
+                .transition(Motion.reveal)
+            }
         }
-        .frame(maxWidth: 760)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, margin)
+        .frame(maxWidth: Theme.readingWidth)
         .padding(.top, 8)
-        .padding(.bottom, 12)
+        .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
         .fixedSize(horizontal: false, vertical: true)
         .background(Theme.macSunkenBg)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.macHairline).frame(height: 1) }
-        .animation(Motion.layout, value: hasActions)
+        .overlay(alignment: .top) {
+            if style.isRuled { Rectangle().fill(Theme.macHairline).frame(height: 1) }
+        }
+        .animation(Motion.layout, value: takesIn)
+        .animation(Motion.layout, value: replying)
+        .onChange(of: replying) { _, now in
+            // not when the user went elsewhere, whose keyboard this must not take
+            if !now, reply.closesBySending { style.onReplyClosed() }
+            reply.closesBySending = false
+        }
     }
 
     private var actions: some View {
         HStack(spacing: 8) {
-            Image(systemName: ProjectStatusStyle(task.status).symbol)
-                .font(.system(size: 11.5))
-                .foregroundStyle(ProjectStatusStyle(task.status).color)
-                .accessibilityHidden(true)
-            state
-                .font(ProjectTaskFont.meta)
-                .foregroundStyle(Theme.textSecondary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if task.hasOpenWorktree { more }
-            MacProjectTaskNextButton(project: project, task: task, prominent: true)
+            Group {
+                if takesIn {
+                    HStack(spacing: 8) {
+                        Image(systemName: ProjectStatusStyle(task.status).symbol)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(ProjectStatusStyle(task.status).color)
+                            .accessibilityHidden(true)
+                        state
+                            .font(ProjectTaskFont.meta)
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            more
+            if task.running {
+                Button { commands.stop() } label: { Text("Stop").lineLimit(1).fixedSize() }
+                    .buttonStyle(.glass)
+                    .disabled(!commands.canStop || commands.isBusy)
+                    .help(Text("Stop Task"))
+                    .transition(Motion.pop)
+            }
+            if !replying {
+                Button { withAnimation(Motion.layout) { reply.write() } } label: { Text("Reply").lineLimit(1).fixedSize() }
+                    .buttonStyle(.glass)
+                    .disabled(!commands.canReply)
+                    .help(Text("Reply (R)"))
+                    .transition(Motion.pop)
+            }
+            if takesIn {
+                MacProjectTaskNextButton(project: project, task: task, prominent: true).transition(Motion.pop)
+            }
         }
         .frame(minHeight: 28)
-        .padding(.leading, 6)
+        .animation(Motion.layout, value: task.running)
     }
 
     private var state: Text {
@@ -52,14 +100,8 @@ struct MacProjectTaskDock: View {
     }
 
     private var more: some View {
-        let commands = ProjectTaskCommands(project: project, task: task)
-        return Menu {
-            if task.status != .done {
-                Button { commands.finish() } label: { Label("Mark as Done", systemImage: "checkmark.circle") }
-                    .disabled(!commands.canFinish)
-            }
-            Button(role: .destructive) { commands.askToRemoveWorktree() } label: { Label("Remove Worktree…", systemImage: "trash") }
-                .disabled(!commands.canChangeWorktree)
+        Menu {
+            ProjectTaskMenu(project: project, task: task, router: router)
         } label: {
             Image(systemName: "ellipsis").frame(width: 18, height: 16)
         }
@@ -73,40 +115,36 @@ struct MacProjectTaskDock: View {
     }
 }
 
-/// A task's full conversation and its menu: beside its title, or in the bar that leads back to the list.
-struct MacProjectTaskCommands: View {
-    let project: Project
+/// How a task's page stands in the workspace's pane, and what it tells it.
+struct MacProjectTaskPageStyle {
+    /// Little height to share between the page and its reply.
+    var isShort = false
+    /// Its dock has a line of its own.
+    var isRuled = true
+    /// The height that shows everything on it, dock included.
+    var onHeight: (CGFloat) -> Void = { _ in }
+    /// The keyboard goes back to the pane.
+    var onReplyClosed: () -> Void = {}
+}
+
+/// A task's full conversation, in the bar that leads back to the list.
+struct MacProjectConversationButton: View {
     let task: ProjectTask
     @Environment(\.projectRouter) private var router
 
     var body: some View {
-        HStack(spacing: 4) {
-            if let sid = task.sessionId {
-                Button { router.openSession(sid) } label: {
-                    Image(systemName: "bubble.left.and.text.bubble.right")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .macHover()
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(Text("Open Full Conversation"))
-                .accessibilityLabel(Text("Open Full Conversation"))
-            }
-            Menu {
-                ProjectTaskMenu(project: project, task: task, router: router)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 12.5, weight: .semibold))
+        if let sid = task.sessionId {
+            Button { router.openSession(sid) } label: {
+                Image(systemName: "bubble.left.and.text.bubble.right")
+                    .font(.system(size: 12.5))
                     .foregroundStyle(Theme.textSecondary)
                     .frame(width: 28, height: 28)
+                    .macHover()
                     .contentShape(Rectangle())
             }
-            .customLabelMenu()
-            .fixedSize()
-            .help(Text("More"))
-            .accessibilityLabel(Text("More"))
+            .buttonStyle(.plain)
+            .help(Text("Open Full Conversation"))
+            .accessibilityLabel(Text("Open Full Conversation"))
         }
     }
 }

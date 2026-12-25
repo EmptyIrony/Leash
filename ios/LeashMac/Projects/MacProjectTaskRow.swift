@@ -5,8 +5,7 @@ import SwiftUI
 struct MacProjectTaskRow: View {
     let project: Project
     let task: ProjectTask
-    let selected: Bool
-    /// The hairline over it, which the selection's fill replaces.
+    /// The hairline over it.
     let divided: Bool
 
     @Environment(\.projectRouter) private var router
@@ -27,7 +26,6 @@ struct MacProjectTaskRow: View {
                 Button(action: open) { words }
                     .buttonStyle(.plain)
                     .accessibilityHint(Text("Open Task"))
-                    .accessibilityAddTraits(selected ? .isSelected : [])
                 if task.status == .readyForReview { MacProjectTaskNextButton(project: project, task: task, prominent: false) }
             }
             ProjectTaskErrors(keys: [task.id, task.replyKey])
@@ -36,20 +34,19 @@ struct MacProjectTaskRow: View {
         .padding(.horizontal, Self.inset)
         .padding(.vertical, 9)
         .background {
-            if selected { shape.fill(Theme.macSelectedBg) } else if hovering { shape.fill(Theme.macHoverBg) }
+            if hovering { shape.fill(Theme.macHoverBg) }
         }
         .overlay(alignment: .top) {
             Rectangle().fill(Theme.macHairline)
                 .frame(height: 1)
                 .padding(.leading, Self.inset + Self.icon + Self.gap)
                 .padding(.trailing, Self.inset)
-                .opacity(divided && !selected ? 1 : 0)
+                .opacity(divided ? 1 : 0)
         }
         .contentShape(shape)
         .onTapGesture(perform: open)
         .onHover { hovering = $0 }
         .animation(Motion.quick, value: hovering)
-        .animation(Motion.quick, value: selected)
         .projectTaskActions(project: project, task: task)
     }
 
