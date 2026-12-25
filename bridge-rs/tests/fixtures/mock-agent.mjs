@@ -1,13 +1,14 @@
 // A fake `agy acp` that speaks enough ACP v1 to exercise the bridge.
 import readline from 'node:readline';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 
 const sessions = new Map(); // id -> {cwd, history: [update]}
 let n = 0; let pid = 1000;
 const pendingClient = new Map();
 const out = m => process.stdout.write(JSON.stringify(m) + '\n');
-const update = (sessionId, u) => { out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: u } }); sessions.get(sessionId)?.history.push(u); };
+const update = (sessionId, u) => { out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: u } }); sessions.get(sessionId)?.history.push(u); store(); };
 const ask = (method, params) => { const id = pid++; return Object.assign(new Promise(res => { pendingClient.set(id, res); out({ jsonrpc: '2.0', id, method, params }); }), { id }); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // MOCK_MODES: "1" (agy-like configOptions + modes, starting in "default"), "modes-only" (no mode configOption),
@@ -125,6 +126,17 @@ sessions.set('old-1', { cwd: '/tmp/proj', title: 'Old chat', history: [
   { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Hi! ' } },
   { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'How can I help?' } },
 ] });
+
+// --store: like a real agent, still have the conversations after a restart (a file in the agent's folder)
+const STORE = process.argv.includes('--store') ? 'mock-sessions.json' : null;
+function store() {
+  if (STORE) fs.writeFileSync(STORE, JSON.stringify({ n, sessions: [...sessions].map(([id, s]) => [id, { cwd: s.cwd, title: s.title, model: s.model, mode: s.mode, history: s.history }]) }));
+}
+if (STORE && fs.existsSync(STORE)) {
+  const kept = JSON.parse(fs.readFileSync(STORE, 'utf8'));
+  n = kept.n;
+  for (const [id, s] of kept.sessions) sessions.set(id, s);
+}
 
 async function handle(m) {
   const r = (result) => out({ jsonrpc: '2.0', id: m.id, result });
