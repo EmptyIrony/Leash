@@ -138,6 +138,7 @@ struct IOSTeamThreadDock: View {
         .sheet(isPresented: $showVoiceSettings) {
             IOSVoiceSettingsSheet()
         }
+        .attachmentFilePicker(isPresented: $showFileImporter) { addFiles(PendingFile.load($0)) }
     }
 
     func actionErrorTray(_ message: String) -> some View {
@@ -342,7 +343,6 @@ struct IOSTeamThreadDock: View {
         }
         .onChange(of: composer.draft) { _, _ in if composer.composerError != nil && !composer.uploading { composer.composerError = nil } }
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
     }
 
     func composerErrorLine(_ message: String) -> some View {

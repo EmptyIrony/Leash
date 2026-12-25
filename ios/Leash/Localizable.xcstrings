@@ -3842,6 +3842,16 @@
         }
       }
     },
+    "Couldn't read the selected file.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取所选文件。"
+          }
+        }
+      }
+    },
     "Couldn't read: %@": {
       "localizations": {
         "zh-Hans": {

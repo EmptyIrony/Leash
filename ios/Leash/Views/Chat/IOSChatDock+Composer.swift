@@ -153,7 +153,6 @@ extension IOSChatDock {
             if let e { AccessibilityNotification.Announcement(e).post() }
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
     }
 
     var slabTint: Color {
