@@ -55,8 +55,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-private data class IgnitionNode(val id: String, val callsign: String, val ready: Boolean)
-
 /**
  * Cold-boot & Settings-replay Orbit avionics ignition overlay mirroring iOS `IOSIgnitionOverlay.swift`
  * (including Light Mode contrast fixes from commit `742fa91`).
@@ -80,7 +78,7 @@ fun IgnitionOverlay(
         if (present.isNotEmpty()) present
         else canonical.map { (id, callsign) -> IgnitionNode(id, callsign, false) }
     }
-    val anyReady = nodes.any { it.ready }
+    val anyReady = nodes.any { it.isReady }
 
     val dialScale = remember { Animatable(if (reduced) 1f else 0.86f) }
     val dialAlpha = remember { Animatable(if (reduced) 1f else 0f) }
@@ -366,10 +364,10 @@ fun IgnitionOverlay(
                                     Modifier
                                         .size(4.dp)
                                         .clip(CircleShape)
-                                        .background(if (node.ready) tint else c.attention)
+                                        .background(if (node.isReady) tint else c.attention)
                                 )
                                 Text(
-                                    text = if (node.ready) "RDY" else "SYNC",
+                                    text = if (node.isReady) "RDY" else "SYNC",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 8.sp,
                                     color = c.textTertiary,
