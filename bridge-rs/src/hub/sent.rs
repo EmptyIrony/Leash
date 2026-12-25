@@ -300,8 +300,8 @@ impl Hub {
             let turns: Vec<String> = extract_turns(s).iter().map(|t| prompt_hash(&t.prompt_text)).collect();
             prev = turns.last().cloned();
             same = text.as_ref().map_or(0, |t| found_at(&turns, t, prev.as_ref()).len() as u64);
-            // a log that lost its start cannot count
-            count = if s.trimmed || s.archive_trimmed { u64::MAX } else { turns.len() as u64 };
+            // a history that lost its start cannot count (`trimmed` alone: the start is in the archive, which was read too)
+            count = if s.archive_trimmed { u64::MAX } else { turns.len() as u64 };
         }
         for id in ids {
             st.sent.set(id, PromptState::Running);

@@ -134,7 +134,13 @@ class OutboxTest {
         assertEquals(setOf("s"), o.expire())
         assertEquals(listOf(OutboxItem.State.Late, OutboxItem.State.Held, OutboxItem.State.Waiting), listOf(a, b, other).map { o.state(it) })
         val c = o.write("c")
-        assertEquals("written without a link behind them", OutboxItem.State.Held, o.state(c))
+        assertEquals("the user saw them and wrote on, also without a link", c, o.next("s")!!.id)
+        now += 1_000
+        val e = o.write("e")
+        now += Outbox.AUTO_SEND_LIMIT_MS - 1_000
+        o.expire()
+        assertEquals("it holds what waited behind it", listOf(OutboxItem.State.Late, OutboxItem.State.Held), listOf(c, e).map { o.state(it) })
+        o.remove(e)
 
         // sent on a working link, with the unsent ones before the user's eyes: it goes
         val d = o.write("d", sendingNow = true)
@@ -146,7 +152,12 @@ class OutboxTest {
         assertEquals("sending the first does not send the rest", OutboxItem.State.Held, o.state(b))
         o.sendAgain(b, null, sendingNow = false)
         assertEquals(listOf(a, b, c), o.inSession("s").map { it.id })
-        assertEquals(listOf(OutboxItem.State.Waiting, OutboxItem.State.Waiting, OutboxItem.State.Held), o.inSession("s").map { it.state })
+        assertEquals(listOf(OutboxItem.State.Waiting, OutboxItem.State.Waiting, OutboxItem.State.Late), o.inSession("s").map { it.state })
+
+        val shell = outbox()
+        val refused = shell.write("make", kind = OutboxItem.Kind.Shell); val behind = shell.write("b")
+        shell.setNotSent(refused, OutboxItem.State.Failed)
+        assertEquals("a command holds nothing", behind, shell.next("s")!!.id)
 
         for (why in listOf(OutboxItem.State.Failed, OutboxItem.State.MovedOn, OutboxItem.State.Unsure)) {
             val box = outbox()
@@ -217,6 +228,15 @@ class OutboxTest {
         now += 8L * 24 * 3600_000
         o.apply(PromptStatus(id, PromptState.Unknown))
         assertEquals(OutboxItem.State.Unsure, o.state(id))
+
+        // one that the bridge had taken is no question any more
+        for (state in listOf(PromptState.Unknown, PromptState.Unsure)) {
+            val taken = o.write("b")
+            o.take(taken)
+            now += 8L * 24 * 3600_000
+            o.apply(PromptStatus(taken, state))
+            assertNull("$state", o.state(taken))
+        }
     }
 
     /** Taken out of the bridge's queue to be edited, and the answer with its text got lost. */

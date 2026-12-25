@@ -109,8 +109,9 @@ impl Hub {
         let s = st.sessions.get_mut(&sid).unwrap();
         if !s.running {
             s.steer_after_pending = false;
+            let first = s.queue_rewound;
             let mut items = if alone { vec![] } else { self.take_queue(&mut st, &sid) };
-            items.extend(item);
+            items.splice(if first { 0..0 } else { items.len()..items.len() }, item);
             if items.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
             drop(st);
             return self.run_turn_cancellable(&sid, items, rest, false, cancel);
@@ -274,6 +275,7 @@ impl Hub {
 
     pub(crate) fn take_queue(&self, st: &mut State, sid: &str) -> Vec<QueueItem> {
         let Some(s) = st.sessions.get_mut(sid) else { return vec![] };
+        s.queue_rewound = false;
         if s.queue.is_empty() { return vec![]; }
         let mut items = std::mem::take(&mut s.queue);
         for it in &mut items { it.waited = true; }

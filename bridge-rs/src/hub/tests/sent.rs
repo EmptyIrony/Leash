@@ -354,7 +354,11 @@ fn the_same_words_twice_are_not_taken_for_an_arrival() {
     h.add_client(&p.client);
     h.attach(Some(&p.client), &obj! { "sessionId" => "old-1" }).unwrap();
     // "hello from the desktop", then these: the last two each come after the same words
-    for id in ["a", "b", "c"] { send(&h, &p, msg("old-1", id, "go on")); }
+    for id in ["a", "b"] { send(&h, &p, msg("old-1", id, "go on")); }
+    // a conversation so long that its start is in the archive still counts its turns
+    let step = |n: u64| obj! { "sessionUpdate" => "tool_call", "toolCallId" => format!("t{n}"), "title" => "step", "status" => "completed" };
+    { let mut st = h.lock(); let mut n = 0; while !st.sessions.get("old-1").unwrap().trimmed { h.record(&mut st, "old-1", step(n)); n += 1; } }
+    send(&h, &p, msg("old-1", "c", "go on"));
     assert_eq!(asked(&h, &p, "old-1", &["third", "fourth"]), ["done", "unsure"]);
     let saved = crate::json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
     let kept = |id: &str| { let v = saved.items().iter().find(|v| v.get("id").as_str() == Some(id)).unwrap().clone(); (v.get("turns").as_u64(), v.get("same").as_u64()) };

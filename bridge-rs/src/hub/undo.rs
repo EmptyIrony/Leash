@@ -1009,6 +1009,7 @@ fn truncate_session_before(s: &mut Session, cut_seq: u64) {
         .or_else(|| s.archive.last().map(|a| a.ev.seq))
         .unwrap_or(0);
     // what waits in the queue was not undone: it stays there, on screen, for the user
+    s.queue_rewound = !s.queue.is_empty();
     s.steer_after_pending = false;
     s.hold_queue = false;
     s.last_stop_reason = None;

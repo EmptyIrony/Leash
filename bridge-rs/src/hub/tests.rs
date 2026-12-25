@@ -1245,6 +1245,14 @@ fn claude_standard_rewind_works_without_air_client_meta() {
         .collect();
     assert_eq!(users, vec!["turn zero"]);
 
+    // what is written in place of the undone message goes before what waited behind that
+    h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "turn one again")).unwrap();
+    let att = h.attach(Some(&p.client), &obj! { "sessionId" => sid.as_str() }).unwrap();
+    let words = att.get("events").to_json();
+    let at = |t: &str| words.find(t).unwrap_or_else(|| panic!("{t} is not in {words}"));
+    assert!(at("turn zero") < at("turn one again") && at("turn one again") < at("waits"));
+    assert!(att.get("queue").items().is_empty());
+
     h.stop();
 }
 
