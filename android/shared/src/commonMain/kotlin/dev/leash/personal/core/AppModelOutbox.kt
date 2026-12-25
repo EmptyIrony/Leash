@@ -260,7 +260,13 @@ private fun AppModel.pumpLater(st: ChatStore) {
 internal fun AppModel.runShellImpl(st: ChatStore, command: String) {
     val cmd = command.trim().replace('“', '"').replace('”', '"').replace('‘', '\'').replace('’', '\'').replace("—", "--")
     if (cmd.isEmpty() || st.shellRunning) return
-    if (!s.isConnected) { notConnected(st); return }
+    if (!s.isConnected) {
+        // the composer has let go of it: it stays, for the user to run or throw away
+        outbox.setNotSent(outbox.write(st.sessionId, st.agent, cmd, kind = OutboxItem.Kind.Shell).id, OutboxItem.State.Failed)
+        outboxMoved(st)
+        notConnected(st)
+        return
+    }
     startShell(st, outbox.write(st.sessionId, st.agent, cmd, kind = OutboxItem.Kind.Shell, sendingNow = true))
 }
 

@@ -358,8 +358,13 @@ class AppModelOutboxTest {
         val r = open()
         r.down()
         r.model.runShell(r.st, "ls"); r.settle()
-        assertTrue(r.model.outbox.items.isEmpty())
         assertEquals(Issue.NotConnected, r.st.composerError!!.issue)
+        assertEquals("the composer has let go of it", listOf("! ls"), r.st.outgoing.map { it.item.text })
+        r.up()
+        assertTrue("it never runs by itself", r.bridge.shells.isEmpty())
+        r.model.sendAgain(r.st, r.st.outgoing.single().id); r.settle()
+        assertEquals(listOf("ls"), r.bridge.shells)
+        assertTrue(r.model.outbox.items.isEmpty())
     }
 
     @Test fun aRefusedCommandIsStillTheUsers() = runTest {
