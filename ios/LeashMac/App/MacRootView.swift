@@ -16,7 +16,7 @@ struct MacRootView: View {
             MacSidebarView(
                 onOpenSwitcher: { withAnimation(Motion.quick) { navigation.showQuickSwitcher = true } }
             )
-            .navigationSplitViewColumnWidth(min: 204, ideal: 226, max: 300)
+            .navigationSplitViewColumnWidth(min: 204, ideal: 260, max: 300)
         } detail: {
             NavigationStack(path: $projects.path) {
                 detail
