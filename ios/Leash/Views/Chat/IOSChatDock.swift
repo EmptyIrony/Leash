@@ -300,6 +300,7 @@ struct IOSChatDock: View {
         .sheet(isPresented: $showVoiceSettings) {
             IOSVoiceSettingsSheet()
         }
+        .attachmentFilePicker(isPresented: $showFileImporter) { addFiles(PendingFile.load($0)) }
     }
 }
 #endif
