@@ -33,6 +33,7 @@ mod calls;
 pub mod toolnotes;
 pub mod projectnotes;
 
+pub use locks::COORDINATOR_IDLE_CLOSE_MS;
 pub use state::SessionView;
 pub use update::{AgentUpdateOutcome, UpdateAgentFn};
 use crate::acp::{RpcError, RpcResult};
@@ -640,7 +641,8 @@ impl Hub {
         let f = self.project_prompt.lock().unwrap().clone()?;
         f(sid)
     }
-    /// A project's conversation, its coordinator's (of which project) or a task's: replayed prompts of the bridge's are unwrapped.
+    /// A project's conversation: `Some(pid)` for an active project's current coordinator, `None` for a task, earlier
+    /// coordinator, or archived project. Replayed prompts of the bridge's are unwrapped for all of them.
     pub fn mark_project(&self, sid: &str, coordinator_of: Option<&str>) { self.lock().project_sessions.insert(sid.to_string(), coordinator_of.unwrap_or("").to_string()); }
     /// A prompt is in flight there, or a subagent is still working.
     pub fn is_busy(&self, sid: &str) -> bool { busy_id(&self.lock(), sid) }

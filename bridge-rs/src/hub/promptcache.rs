@@ -94,10 +94,12 @@ impl Hub {
         let Some(s) = st.sessions.get_mut(&sid) else { return };
         match msg.get("type").as_str().unwrap_or("") {
             "system" if msg.get("subtype").as_str() == Some("compact_boundary") => {
+                s.last_active = rt::now_ms();
                 self.forget_cache(st, &sid);
                 st.outbox.push(super::HubEvent::Compacted { session_id: sid });
             }
             "conversation_reset" => {
+                s.last_active = rt::now_ms();
                 self.forget_cache(st, &sid);
                 st.outbox.push(super::HubEvent::Compacted { session_id: sid });
             }
@@ -105,6 +107,7 @@ impl Hub {
                 let m = msg.get("message");
                 let model = m.get("model").as_str().unwrap_or("");
                 if model.is_empty() || model == "<synthetic>" { return; }
+                s.last_active = rt::now_ms();
                 let usage = TokenBreakdown::from_value(m.get("usage"));
                 let known = s.cache_note.as_ref().map(|n| n.ttl_ms);
                 let cached = usage.cached_read_tokens + usage.cached_write_tokens > 0;

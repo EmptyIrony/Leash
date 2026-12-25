@@ -461,6 +461,7 @@ impl Hub {
             s.end_pending = false;
             let now = rt::now_ms();
             s.turn_ended_at = Some(now);
+            s.last_active = now;
             if own { s.ext_baseline = Some((now + 3000) as f64); }
             let v = s.view();
             st.outbox.push(HubEvent::TurnEnd(v));

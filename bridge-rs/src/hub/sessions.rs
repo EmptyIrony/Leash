@@ -121,6 +121,7 @@ impl Hub {
             if !Self::same_agent(&st, &agent) { return Err(RpcError::of(-32099, CallFailure::AgentRestarted, "agent restarted during session/new")); }
             let s = st.sessions.get_mut(&sid).unwrap();
             s.loaded = true;
+            s.last_active = rt::now_ms();
             s.unlisted = Some(Unlisted { at: rt::iso_now(), title: Value::Null, prompted: false });
             if let Some(c) = client { s.subscribe(c); }
             let v = s.view();
@@ -469,6 +470,7 @@ impl Hub {
         self.restore_compaction(&mut st, sid);
         let s = st.sessions.get_mut(sid).unwrap();
         s.loaded = true;
+        s.last_active = rt::now_ms();
         s.released_elsewhere = false;
         Ok(())
     }

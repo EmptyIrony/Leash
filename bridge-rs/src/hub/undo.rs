@@ -862,6 +862,7 @@ impl Hub {
             s.title = parent_title.clone();
             s.title_source = parent_title_source;
             s.loaded = true;
+            s.last_active = rt::now_ms();
             s.last_session_cost_usd = Some(0.0);
             s.unlisted = Some(Unlisted { at: rt::iso_now(), title: parent_title, prompted: true });
             if let Some(c) = client { s.subscribe(c); }
@@ -942,6 +943,7 @@ impl Hub {
     /// A conversation branched off a project's one is read the same way; projects/ hears of it.
     fn forked_project(&self, st: &mut State, from: &str, to: &str, undo: bool) {
         let p = st.project_sessions.get(from).filter(|_| undo).cloned().unwrap_or_default();
+        if undo && !p.is_empty() { st.project_sessions.insert(from.to_string(), String::new()); }
         st.project_sessions.insert(to.to_string(), p);
         st.outbox.push(HubEvent::Forked { from: from.to_string(), to: to.to_string(), undo });
     }

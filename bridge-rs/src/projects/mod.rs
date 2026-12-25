@@ -191,17 +191,22 @@ impl Projects {
         for h in self.hubs.values() { h.set_project_key(&st.key); }
         for (k, (pid, tid)) in &st.by_session {
             let Some((h, sid)) = k.split_once(' ').and_then(|(a, sid)| Some((self.hubs.get(a)?, sid))) else { continue };
-            let current = tid.is_none() && st.project(pid).is_some_and(|p| p.coordinator.session_id.as_deref() == Some(sid));
-            h.mark_project(sid, current.then_some(pid.as_str()));
-            if let Some(e) = h.extensions.as_ref().filter(|_| current) {
-                let mut b = obj! { "project" => pid.as_str() };
-                if let Some(p) = st.project(pid) {
-                    if let Some(n) = &p.coordinator.prompt_notes { b.set("notes", n.as_str()); }
-                    if let Some(r) = p.coordinator.prompt_notes_revision { b.set("notesRevision", r); }
-                }
-                e.grant(&h.id, sid, PROJECT_SERVER, b);
+            let proj = st.project(pid);
+            let current = tid.is_none() && proj.is_some_and(|p| p.coordinator.session_id.as_deref() == Some(sid));
+            let active = current && proj.is_some_and(|p| !p.archived());
+            h.mark_project(sid, active.then_some(pid.as_str()));
+            if current {
+                if let Some(p) = proj { self.grant_coordinator(h, p, sid); }
             }
         }
+    }
+
+    pub(super) fn grant_coordinator(&self, h: &Hub, p: &ProjRec, sid: &str) {
+        let Some(e) = h.extensions.as_ref() else { return };
+        let mut b = obj! { "project" => p.id.as_str() };
+        if let Some(n) = &p.coordinator.prompt_notes { b.set("notes", n.as_str()); }
+        if let Some(r) = p.coordinator.prompt_notes_revision { b.set("notesRevision", r); }
+        e.grant(&h.id, sid, PROJECT_SERVER, b);
     }
 
     pub fn downgrade(&self) -> WeakProjects { WeakProjects(Arc::downgrade(&self.0)) }
@@ -247,7 +252,8 @@ impl Projects {
     /// A conversation just made: from here on it is this project's.
     fn adopt(&self, st: &mut St, h: &Hub, sid: &str, pid: &str, tid: Option<&str>) {
         st.by_session.insert(key(&h.id, sid), (pid.to_string(), tid.map(String::from)));
-        h.mark_project(sid, tid.is_none().then_some(pid));
+        let active = tid.is_none() && st.project(pid).is_some_and(|p| !p.archived());
+        h.mark_project(sid, active.then_some(pid));
         h.unwatch(sid, &self.client);
     }
 

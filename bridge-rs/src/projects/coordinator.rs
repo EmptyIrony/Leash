@@ -156,11 +156,15 @@ impl Projects {
                         // the user's own words, so nothing is put around them
                         me.send_coordinator(&mut st, &pid, h, &sid, &cwd, vec![obj! { "type" => "text", "text" => g.as_str() }], move |me, e| {
                             let mut st = me.lock();
-                            let Some(c) = st.project_mut(&back).map(|p| &mut p.coordinator).filter(|c| !c.used) else { return };
-                            c.goal = Some(g);
-                            c.goal_sent = false;
-                            c.session_id = None;
-                            c.error = Some(BoardProblem { text: clip_str(&e.message, 600), at: rt::now_ms() });
+                            let Some(p) = st.project_mut(&back) else { return };
+                            if p.coordinator.used { return; }
+                            let old_sid = p.coordinator.session_id.take();
+                            p.coordinator.goal = Some(g);
+                            p.coordinator.goal_sent = false;
+                            p.coordinator.error = Some(BoardProblem { text: clip_str(&e.message, 600), at: rt::now_ms() });
+                            if let Some(old_sid) = old_sid {
+                                if let Some(h) = me.hubs.get(&p.agent) { h.mark_project(&old_sid, None); }
+                            }
                             me.changed(&mut st);
                         });
                     }
