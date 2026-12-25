@@ -135,11 +135,12 @@ struct LivingHorizonBar: View {
     }
 
     /// Pure GPU Canvas pass for thinking, tools, and speed-reactive streaming phases.
-    private func runningCanvas(frame: LivingHorizonFrame) -> some View {
-        let primary = auraPrimary
-        let secondary = auraSecondary
+    func runningCanvas(frame: LivingHorizonFrame) -> some View {
+        Self.runningCanvas(frame: frame, primary: auraPrimary, secondary: auraSecondary, dark: colorScheme == .dark)
+    }
+
+    static func runningCanvas(frame: LivingHorizonFrame, primary: Color, secondary: Color, dark: Bool) -> some View {
         let thought = Theme.thoughtInk
-        let dark = colorScheme == .dark
 
         return Canvas { ctx, size in
             guard size.width > 1, size.height > 0 else { return }
@@ -428,7 +429,7 @@ private enum HeartbeatPhase: CaseIterable {
     }
 }
 
-private struct LivingHorizonFrame: Sendable {
+struct LivingHorizonFrame: Sendable {
     let sweepPhase, breathPhase, streamingMix, thinkingMix, toolsMix, intensity: Double
 }
 

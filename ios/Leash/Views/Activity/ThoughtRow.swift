@@ -39,7 +39,8 @@ struct ThoughtRow: View {
                     color: (live || translating) ? Theme.accent.opacity(0.85) : Theme.thoughtInk.opacity(0.72),
                     pulsing: (live || translating) && !reduceMotion && windowVisible
                 )
-                .frame(width: Self.glyphColumn, height: 15)
+                .fixedSize()
+                .frame(width: Self.glyphColumn)
                 .accessibilityHidden(true)
                 #else
                 Image(systemName: "brain")

@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import CoreText
 import QuartzCore
 import SwiftUI
 
@@ -22,9 +23,9 @@ struct MacLiveTelemetryDotLayer: NSViewRepresentable {
 }
 
 final class MacLiveTelemetryDotHostView: NSView {
-    private static let animKey = "leash.telemetryPulse"
-    private let halo = CALayer()
-    private let core = CALayer()
+    static let animKey = "leash.telemetryPulse"
+    let halo = CALayer()
+    let core = CALayer()
     private var currentColor: Color = Theme.running
     private var currentAnimate = false
 
@@ -94,6 +95,7 @@ final class MacLiveTelemetryDotHostView: NSView {
             group.autoreverses = true
             group.repeatCount = .infinity
             group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            group.beginTime = CACurrentMediaTime()
             group.isRemovedOnCompletion = false
             halo.add(group, forKey: Self.animKey)
         }
@@ -101,37 +103,30 @@ final class MacLiveTelemetryDotHostView: NSView {
     }
 }
 
-/// `CATextLayer`-backed stopwatch for `LiveElapsedText` and `ActivityTimer` on macOS.
-/// Updates its text directly on a Core Animation text layer without touching `NSTextField` Auto Layout,
-/// SwiftUI's `ViewGraph`, or Liquid Glass `FlexCoreInteractionModifier`; only invalidates intrinsic size
-/// when the formatted character count changes (e.g. `9.9s` → `10.0s`).
+/// CoreText-backed 10Hz/1Hz stopwatch for `LiveElapsedText` on macOS.
+/// Draws directly into a dedicated layer without touching `NSTextField` Auto Layout, SwiftUI's `ViewGraph`,
+/// or Liquid Glass `FlexCoreInteractionModifier`, while exposing full VoiceOver static-text accessibility
+/// and exact typographic baseline metrics matching SwiftUI `Text`.
 struct MacLiveElapsedTextView: NSViewRepresentable {
-    enum Style {
-        case telemetry
-        case duration
-    }
-
     let startedAt: Date
     let animate: Bool
-    var style: Style = .telemetry
 
     func makeNSView(context: Context) -> MacLiveElapsedHostView {
         let v = MacLiveElapsedHostView()
-        v.configure(startedAt: startedAt, animate: animate, style: style)
+        v.configure(startedAt: startedAt, animate: animate)
         return v
     }
 
     func updateNSView(_ view: MacLiveElapsedHostView, context: Context) {
-        view.configure(startedAt: startedAt, animate: animate, style: style)
+        view.configure(startedAt: startedAt, animate: animate)
     }
 }
 
 final class MacLiveElapsedHostView: NSView {
     private static let font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-    private let textLayer = CATextLayer()
+    private let textLayer = CoreTextLineLayer()
     private var startedAt: Date = .now
     private var animate = false
-    private var style: MacLiveElapsedTextView.Style = .telemetry
     private var timer: Timer?
     private var currentText = ""
     private var lastCharCount = -1
@@ -139,16 +134,18 @@ final class MacLiveElapsedHostView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    // VoiceOver: expose the live elapsed string as a static text element.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityValue() -> Any? { currentText }
+    override func accessibilityLabel() -> String? { currentText }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         textLayer.font = Self.font
-        textLayer.fontSize = Self.font.pointSize
         textLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
-        textLayer.alignmentMode = .left
-        textLayer.isWrapped = false
-        textLayer.truncationMode = .none
-        textLayer.actions = ["bounds": NSNull(), "position": NSNull(), "string": NSNull(), "foregroundColor": NSNull(), "contents": NSNull()]
+        textLayer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
         layer?.addSublayer(textLayer)
         applyColor()
     }
@@ -163,6 +160,10 @@ final class MacLiveElapsedHostView: NSView {
 
     override var firstBaselineOffsetFromTop: CGFloat {
         ceil(Self.font.ascender)
+    }
+
+    override var lastBaselineOffsetFromBottom: CGFloat {
+        ceil(abs(Self.font.descender))
     }
 
     override func layout() {
@@ -182,33 +183,24 @@ final class MacLiveElapsedHostView: NSView {
         super.viewDidMoveToWindow()
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         textLayer.contentsScale = scale
+        textLayer.setNeedsDisplay()
         updateTimer()
     }
 
     private func applyColor() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            textLayer.foregroundColor = NSColor(Theme.textTertiary).cgColor
-            CATransaction.commit()
+            textLayer.color = NSColor(Theme.textTertiary).cgColor
+            textLayer.setNeedsDisplay()
         }
     }
 
-    func configure(startedAt: Date, animate: Bool, style: MacLiveElapsedTextView.Style) {
-        let changed = self.startedAt != startedAt || self.animate != animate || self.style != style
+    func configure(startedAt: Date, animate: Bool) {
+        let changed = self.startedAt != startedAt || self.animate != animate
         self.startedAt = startedAt
         self.animate = animate
-        self.style = style
         if changed || lastCharCount < 0 {
             refreshText()
             updateTimer()
-        }
-    }
-
-    private func tickInterval(elapsed: TimeInterval) -> TimeInterval {
-        switch style {
-        case .telemetry: return elapsed >= 60 ? 1.0 : 0.1
-        case .duration: return 1.0
         }
     }
 
@@ -217,13 +209,13 @@ final class MacLiveElapsedHostView: NSView {
         timer = nil
         guard animate, window != nil else { return }
         let elapsed = max(0, Date.now.timeIntervalSince(startedAt))
-        let step = tickInterval(elapsed: elapsed)
+        let step: TimeInterval = elapsed >= 60 ? 1.0 : 0.1
         let t = Timer(timeInterval: step, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let nowElapsed = max(0, Date.now.timeIntervalSince(self.startedAt))
                 self.refreshText(elapsed: nowElapsed)
-                if self.style == .telemetry, step < 0.5, nowElapsed >= 60 {
+                if step < 0.5, nowElapsed >= 60 {
                     self.updateTimer()
                 }
             }
@@ -235,21 +227,45 @@ final class MacLiveElapsedHostView: NSView {
 
     private func refreshText(elapsed: TimeInterval? = nil) {
         let secs = elapsed ?? max(0, Date.now.timeIntervalSince(startedAt))
-        let text: String = switch style {
-        case .telemetry: LiveTelemetryFormat.elapsed(secs)
-        case .duration: durationText(secs.rounded())
-        }
+        let text = LiveTelemetryFormat.elapsed(secs)
         guard text != currentText else { return }
         currentText = text
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        textLayer.string = text
-        CATransaction.commit()
+        textLayer.text = text
+        textLayer.setNeedsDisplay()
         if text.count != lastCharCount {
             lastCharCount = text.count
-            let sample = (text as NSString).size(withAttributes: [.font: Self.font])
-            cachedSize = NSSize(width: ceil(sample.width) + 2, height: ceil(sample.height))
+            let attr = NSAttributedString(string: text, attributes: [.font: Self.font])
+            let line = CTLineCreateWithAttributedString(attr)
+            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+            let width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+            cachedSize = NSSize(width: ceil(width), height: ceil(ascent + descent + leading))
             invalidateIntrinsicContentSize()
+        }
+    }
+
+    /// Lightweight CoreText layer whose baseline matches AppKit/SwiftUI `Text` vertically.
+    private final class CoreTextLineLayer: CALayer {
+        var font: NSFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        var color: CGColor = NSColor.tertiaryLabelColor.cgColor
+        var text: String = ""
+
+        override func draw(in ctx: CGContext) {
+            guard !text.isEmpty else { return }
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor(cgColor: color) ?? NSColor.tertiaryLabelColor,
+            ]
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
+            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+            _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+            let lineHeight = ascent + descent + leading
+            // Center the typographic box inside bounds (matches SwiftUI Text in a center-aligned HStack).
+            let baselineY = (bounds.height - lineHeight) * 0.5 + descent
+            ctx.saveGState()
+            ctx.textMatrix = .identity
+            ctx.textPosition = CGPoint(x: 0, y: baselineY)
+            CTLineDraw(line, ctx)
+            ctx.restoreGState()
         }
     }
 }

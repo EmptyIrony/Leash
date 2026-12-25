@@ -29,7 +29,7 @@ final class CoreAnimationVisualTests: XCTestCase {
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                 colorSpaceName: .calibratedRGB, bytesPerRow: width * 4, bitsPerPixel: 32
             )!
-            bytes.withUnsafeBytes { src in
+            _ = bytes.withUnsafeBytes { src in
                 memcpy(rep.bitmapData!, src.baseAddress!, bytes.count)
             }
             try rep.representation(using: .png, properties: [:])!.write(to: url)

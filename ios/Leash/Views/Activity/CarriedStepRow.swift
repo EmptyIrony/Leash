@@ -98,8 +98,20 @@ struct ActivityTimer: View {
                 .foregroundStyle(Theme.textTertiary)
         }
         #else
-        MacLiveElapsedTextView(startedAt: start, animate: windowVisible, style: .duration)
-            .fixedSize()
+        if windowVisible {
+            TimelineView(.periodic(from: .now, by: 1)) { tl in
+                let secs = tl.date.timeIntervalSince(start).rounded()
+                Text(durationText(secs))
+                    .font(Theme.MacFont.meta.monospacedDigit())
+                    .foregroundStyle(Theme.textTertiary)
+                    .contentTransition(.numericText(countsDown: false))
+                    .animation(Motion.quick, value: secs)
+            }
+        } else {
+            Text(durationText(Date().timeIntervalSince(start).rounded()))
+                .font(Theme.MacFont.meta.monospacedDigit())
+                .foregroundStyle(Theme.textTertiary)
+        }
         #endif
     }
 }

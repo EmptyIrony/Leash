@@ -48,7 +48,7 @@ struct RoseWaitView: View {
 
     private var roseCanvas: some View {
         #if os(macOS)
-        MacRoseCanvasLayerView(ink: ink, animate: shown && windowVisible && !reduceMotion, reduceMotion: reduceMotion)
+        MacRoseCanvasLayerView(ink: ink, dark: scheme == .dark, animate: shown && windowVisible && !reduceMotion, reduceMotion: reduceMotion)
         #else
         Canvas { ctx, size in
             Self.drawRose(&ctx, size: size, ink: ink, elapsed: elapsed, reducedMotion: reduceMotion)
@@ -64,7 +64,7 @@ struct RoseWaitView: View {
             .overlay {
                 if !reduceMotion {
                     #if os(macOS)
-                    MacRoseSheenLayerView(ink: ink, animate: shown && windowVisible)
+                    MacRoseSheenLayerView(ink: ink, dark: scheme == .dark, animate: shown && windowVisible)
                         .blendMode(.sourceAtop)
                         .allowsHitTesting(false)
                     #else

@@ -96,7 +96,8 @@ final class MacLiveDotsHostView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        guard let window else { return }
+        let scale = window.backingScaleFactor
         layer?.contentsScale = scale
         for cell in cellLayers {
             cell.halo.contentsScale = scale
@@ -209,6 +210,11 @@ final class MacLiveDotsHostView: NSView {
                 haloScales.append(NSNumber(value: (0.82 + 0.56 * e) / maxHaloFactor))
                 haloColors.append([c, clear])
             }
+
+            cell.active.backgroundColor = actColors[0]
+            cell.active.opacity = actAlphas[0].floatValue
+            cell.halo.colors = haloColors[0]
+            cell.halo.opacity = haloAlphas[0].floatValue
 
             cell.substrate.add(Self.keyframe("transform.scale", values: scales, keyTimes: keyTimes, beginTime: beginTime), forKey: Self.animKey)
 
