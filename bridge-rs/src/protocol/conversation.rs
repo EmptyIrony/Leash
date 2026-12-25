@@ -270,7 +270,8 @@ pub struct PromptParams {
     /// The message's own id, made by the app (a UUID). It comes back on the echo (`LeashMeta.promptId`).
     pub id: String,
     /// Sent by the app itself, some time after the user wrote it: what the conversation looked like to them. If someone
-    /// else wrote in it since, the bridge does not send it (`movedOn`). Absent when the user sends it now.
+    /// else wrote in it since, the bridge does not send it (`movedOn`). Written before the app had loaded the conversation:
+    /// an empty epoch, which fits nothing. Absent only when the user sends it now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<PromptBasis>,
     #[serde(skip_serializing_if = "Option::is_none")]

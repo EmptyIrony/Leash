@@ -268,27 +268,20 @@ struct IOSChatDock: View {
         .onChange(of: composer.draft.isEmpty) { _, empty in
             if empty { model.setDraft("", for: store.sessionId) }
         }
-        .onChange(of: store.unsentDraft) { _, t in
-            if let t, !t.isEmpty {
-                composer.draft = composer.draft.isEmpty ? t : t + "\n" + composer.draft
-                store.unsentDraft = nil
+        // goes in front of whatever is being typed
+        .onChange(of: store.givenBack) { _, _ in
+            guard let back = model.takeBack(store) else { return }
+            if !back.text.isEmpty {
+                composer.draft = composer.draft.isEmpty ? back.text : back.text + "\n" + composer.draft
+                model.setDraft(composer.draft, for: store.sessionId)   // its only copy now
             }
-        }
-        .onChange(of: store.unsentImages) { _, imgs in
-            if let imgs, !imgs.isEmpty {
-                store.unsentImages = nil
-                Task {
-                    let built = await IOSEfficiencyExecutor.run {
-                        imgs.map { IOSDraftImage.fromPreparedJPEG($0) }
-                    }
-                    composer.images.insert(contentsOf: built, at: 0)
+            composer.files.insert(contentsOf: back.files, at: 0)
+            guard !back.images.isEmpty else { return }
+            Task {
+                let built = await IOSEfficiencyExecutor.run {
+                    back.images.map { IOSDraftImage.fromPreparedJPEG($0) }
                 }
-            }
-        }
-        .onChange(of: store.unsentFiles) { _, back in
-            if let back, !back.isEmpty {
-                composer.files.insert(contentsOf: back, at: 0)
-                store.unsentFiles = nil
+                composer.images.insert(contentsOf: built, at: 0)
             }
         }
         .alert("需要 Google AI Studio API Key", isPresented: $showVoiceKeyAlert) {

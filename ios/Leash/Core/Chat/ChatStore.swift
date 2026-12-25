@@ -52,10 +52,9 @@ final class ChatStore {
     var loadError: String?
     /// Set while another client (Claude Code terminal / desktop app) has this conversation open: "cli", "claude-desktop", …
     var lockedBy: String?
-    /// Text the bridge refused to send (conversation locked) or a queued message taken back; the composer puts it back.
-    var unsentDraft: String?
-    var unsentImages: [Data]?
-    var unsentFiles: [PendingFile]?
+    /// Messages in the outbox the user may have back: refused while they watched, or taken out of the queue. A composer on
+    /// screen takes them over (`AppModel.takeBack`); any it does not take stay in the transcript as not sent.
+    var givenBack: [String] = []
     /// Messages sent mid-turn that wait on the bridge for the turn to end (agents without steering, or "interrupt and send").
     var queued: [QueuedMessage] = []
     /// The queued message just removed, offered back until the undo window ends or the queue moves on.

@@ -75,7 +75,7 @@ class BridgeConnection(
     private val latency = LinkLatency()
     /** The ping whose answer is due first: later ones do not move that. */
     private var pongDue: PongDue? = null
-    private class PongDue(val pingedAt: Long, val patienceMs: Long)
+    private class PongDue(val pingedAt: Long, val patienceMs: Long, val mostExtraMs: Long)
 
     private var networkJob: Job? = null
     private var networkConnectAt: Long? = null
@@ -185,7 +185,7 @@ class BridgeConnection(
 
     override fun check() {
         if (state != LinkState.Connected) ensureConnected()
-        else ping(if (tunnelled) LinkTiming.CHECK_THROUGH_TAILNET_MS else LinkTiming.CHECK_MS)
+        else ping(if (tunnelled) LinkTiming.CHECK_THROUGH_TAILNET_MS else LinkTiming.CHECK_MS, LinkTiming.MOST_EXTRA_FOR_CHECK_MS)
     }
 
     /** A path that flaps reports many changes: they are taken together, and the back-off goes on as always. */
@@ -271,14 +271,14 @@ class BridgeConnection(
     }
 
     /** Pings, and replaces the link when nothing comes back in time. */
-    private fun ping(patienceMs: Long) {
+    private fun ping(patienceMs: Long, mostExtraMs: Long = LinkTiming.MOST_EXTRA_MS) {
         val number = ++pingNumber
         pingMarks[number] = timing.sent
         val at = now()
         pingSentAt[number] = at
         try { sendRaw(jsonObj("op" to "ping", "t" to number)) } catch (e: BridgeError) { replace(); return }
-        pongDue?.let { if (it.pingedAt + it.patienceMs <= at + patienceMs) return }
-        pongDue = PongDue(at, patienceMs)
+        pongDue?.let { if (it.mostExtraMs <= mostExtraMs && it.pingedAt + it.patienceMs <= at + patienceMs) return }
+        pongDue = PongDue(at, patienceMs, mostExtraMs)
         watchPong()
     }
 
@@ -289,11 +289,11 @@ class BridgeConnection(
         val gen = generation
         pongJob = scope.launch {
             while (gen == generation) {
-                val late = now() - timing.deadline(due.pingedAt, heardAt, due.patienceMs)
+                val late = now() - timing.deadline(due.pingedAt, heardAt, due.patienceMs, due.mostExtraMs)
                 when {
                     late < 0 -> delay(-late)
                     // the device slept through the deadline: the answer may just not have been read yet
-                    late > SLEPT_MS -> { pongDue = null; pongJob = null; ping(LinkTiming.CHECK_MS); return@launch }
+                    late > SLEPT_MS -> { pongDue = null; pongJob = null; ping(LinkTiming.CHECK_MS, LinkTiming.MOST_EXTRA_FOR_CHECK_MS); return@launch }
                     else -> { replace(); return@launch }
                 }
             }

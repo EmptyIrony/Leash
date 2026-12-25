@@ -573,14 +573,12 @@ impl Hub {
             let Some(s) = st.sessions.get_mut(sid) else {
                 return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session"));
             };
-            let waiting: Vec<String> = s.queue.iter().filter_map(|q| q.prompt_id.clone()).collect();
             truncate_session_before(s, target.first_seq);
             let epoch = s.epoch.clone();
             let last_seq = s.seq;
             if let Some(list) = st.checkpoints.get_mut(sid) {
                 list.retain(|c| c.turn_index < target.index);
             }
-            for id in waiting { self.sent_set(&mut st, &id, crate::protocol::PromptState::Dropped); }
             self.forget_cache(&mut st, sid);
             st.outbox.push(HubEvent::Rewound { session_id: sid.to_string() });
             let snap = serialize_checkpoints(&st.checkpoints);
@@ -590,7 +588,6 @@ impl Hub {
 
         let h = self.clone();
         rt::spawn("save-checkpoints", move || h.persist_checkpoints_snapshot(cp_snapshot));
-        self.save_sent();
 
         Ok(protocol::to_value(&UndoResult {
             mode: UndoKind::Rewind,
@@ -1011,7 +1008,7 @@ fn truncate_session_before(s: &mut Session, cut_seq: u64) {
     s.seq = s.events.back().map(|e| e.seq)
         .or_else(|| s.archive.last().map(|a| a.ev.seq))
         .unwrap_or(0);
-    s.queue.clear();
+    // what waits in the queue was not undone: it stays there, on screen, for the user
     s.steer_after_pending = false;
     s.hold_queue = false;
     s.last_stop_reason = None;

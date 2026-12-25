@@ -180,6 +180,8 @@ function withPromptId(frame, id) {
 // small): a prompt id runs once, and what is in a message says how the link treats it, the first time it comes:
 //   [lost]    the connection goes before the bridge has it      [cut]   it goes once the bridge has it, before any answer
 //   [queue]   it waits in the queue                             [stuck] the bridge takes it and never says anything
+//   [gone]    the bridge shows it, and restarts before the agent has it
+//   [refuse]  the bridge refuses it (each time)                 [unanswered] taken out of the queue, but the answer is lost
 // GET /outbox/<session> tells what ran; /outbox/<session>/elsewhere (someone else writes), /restart (the bridge restarts:
 // its queue is gone, and what was under way is unsure), /run (the queue goes out) change it.
 const outboxSessions = new Map();
@@ -229,12 +231,23 @@ function pushQueue(sid) {
   return items;
 }
 
+// The bridge restarts: a queue is gone, what was under way is unsure, and the log is the agent's (`kept` of it).
+function restart(sid, kept) {
+  const s = outboxSession(sid);
+  boot = crypto.randomUUID();
+  s.queue = [];
+  for (const [id, state] of s.prompts) if (state === 'queued') s.prompts.delete(id); else if (state === 'running') s.prompts.set(id, 'unsure');
+  if (kept < s.seq) { s.events = s.events.filter(e => e.seq <= kept); s.seq = kept; s.epoch = crypto.randomUUID(); }
+  for (const c of clients) c.drop();
+}
+
 async function outboxCall(client, sid, method, params, ok, err) {
   const s = outboxSession(sid);
   const first = (id, mark, text) => text.includes(mark) && !s.treated.has(id + mark) && s.treated.add(id + mark);
   switch (method) {
     case 'bridge/attach': {
       client.attachedTo.add(sid);
+      s.pageBytes = params.pageBytes ?? null;
       const same = params.epoch === s.epoch;
       return ok({
         sessionId: sid, cwd: '/tmp/leash-demo', epoch: s.epoch, lastSeq: s.seq, reset: !same, running: false, subagents: 0,
@@ -250,9 +263,17 @@ async function outboxCall(client, sid, method, params, ok, err) {
       if (first(id, '[lost]', text)) return client.drop();
       const known = s.prompts.get(id);
       if (known) return ok({ outcome: 'alreadySent', state: known });
-      if (params.after && s.elsewhere > params.after.seq) return ok({ outcome: 'movedOn' });
+      if (params.after && (!params.after.epoch || s.elsewhere > params.after.seq)) return ok({ outcome: 'movedOn' });
       if (text.includes('[refuse]')) return err(-32603, 'refused');
       if (first(id, '[stuck]', text)) { s.prompts.set(id, 'running'); return; }
+      if (first(id, '[gone]', text)) {
+        const kept = s.seq;
+        s.prompts.set(id, 'running');
+        turn(sid, true);
+        for (const content of prompt) record(sid, { sessionUpdate: 'user_message_chunk', content, _meta: { leash: { synthetic: true, promptId: id } } });
+        setTimeout(() => restart(sid, kept), 300);
+        return;
+      }
       if (text.includes('[queue]')) {
         s.prompts.set(id, 'queued');
         s.queue.push({ id, blocks: prompt });
@@ -272,8 +293,20 @@ async function outboxCall(client, sid, method, params, ok, err) {
       pushQueue(sid);
       return ok({ state: 'dropped' });
     }
+    case 'bridge/unqueue': {
+      const q = s.queue.find(q => `q-${q.id}` === params.id);
+      if (!q) return err(-32024, 'message already sent', { kind: 'alreadySent' });
+      s.queue = s.queue.filter(x => x !== q);
+      s.prompts.set(q.id, 'dropped');
+      if (first(q.id, '[unanswered]', textOf(q.blocks))) return client.drop();
+      pushQueue(sid);
+      return ok({ id: params.id, prompt: q.blocks });
+    }
+    case 'bridge/requeue':
+      return err(-32603, 'refused');
     case 'bridge/shell': {
       const { id, command } = params;
+      if (command.includes('[refuse]')) return err(-32603, 'refused');
       if (first(id, '[lost]', command)) return client.drop();
       if (s.prompts.has(id)) return err(-32024, 'already sent', { kind: 'alreadySent' });
       s.prompts.set(id, 'done');
@@ -306,13 +339,8 @@ function outboxControl(sid, what) {
     pushQueue(sid);
     for (const q of queue) runPrompt(sid, q.id, q.blocks);
   }
-  if (what === 'restart') {
-    boot = crypto.randomUUID();
-    s.queue = [];
-    for (const [id, state] of s.prompts) if (state === 'queued') s.prompts.delete(id); else if (state === 'running') s.prompts.set(id, 'unsure');
-    for (const c of clients) c.drop();
-  }
-  return { ran: s.ran, shells: s.shells, stops: s.stops, files: s.files, queued: s.queue.length };
+  if (what === 'restart') restart(sid, s.seq);
+  return { ran: s.ran, shells: s.shells, stops: s.stops, files: s.files, queued: s.queue.length, pageBytes: s.pageBytes };
 }
 
 // The link itself, for every connection: GET /link/mute (open ones say nothing any more, no pong either),

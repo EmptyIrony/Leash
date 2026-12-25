@@ -16,9 +16,10 @@ extension AppModel {
         return isConnected ? isReady(s.agent) && s.attached : isConfigured
     }
 
-    /// The conversation as it is on screen, for a message that goes out later.
-    private func basis(_ s: ChatStore) -> PromptBasis? {
-        s.epoch.map { PromptBasis(epoch: $0, seq: s.lastSeq) }
+    /// The conversation as it is on screen, for a message that goes out later. Nothing was on screen before it was loaded
+    /// once: that fits no conversation, and the user decides when they have seen it.
+    private func basis(_ s: ChatStore) -> PromptBasis {
+        PromptBasis(epoch: s.epoch ?? "", seq: s.epoch == nil ? 0 : s.lastSeq)
     }
 
     // MARK: messages
@@ -47,12 +48,13 @@ extension AppModel {
         let next = outbox.items(in: s.sessionId).compactMap { i -> OutgoingMessage? in
             let note: OutgoingMessage.Note
             switch i.state {
-            case .handedOver, .discarding: return nil
+            case .handedOver, .taken, .discarding: return nil
             case .waiting:
                 // a command is not shown while it runs, nor before the bridge was asked what became of it
                 if i.kind == .shell || outbox.isQuiet(i.id) { return nil }
                 note = up || outbox.isUnderWay(i.id) ? .sending : .waiting
-            case .late, .movedOn, .failed: note = .notSent
+            case .failed where s.givenBack.contains(i.id): return nil   // the composer is about to have it
+            case .late, .movedOn, .failed, .held: note = .notSent
             case .unsure: note = .unsure
             }
             return OutgoingMessage(id: i.id, item: outbox.bubble(i), writtenAt: i.writtenAt, note: note, opensTurn: openingTurns.contains(i.id))
@@ -63,12 +65,18 @@ extension AppModel {
     /// Sends the next waiting message of a conversation, if there is one and it can go.
     func pump(_ s: ChatStore) {
         defer { refreshOutgoing(s); watchDeadline(); giveUpLink(s) }
-        guard canGoOut(s) else { outbox.expire(); return }
-        for i in outbox.items(in: s.sessionId) where i.state == .discarding && !outbox.isUnderWay(i.id) { unsend(i, s) }
+        guard canGoOut(s) else {
+            // while it is loaded again for a message (`refused`), that one is still on its way
+            if !s.attaching { outbox.conversationLeft(s.sessionId) }
+            expireOutbox()
+            return
+        }
+        expireOutbox()
+        for i in outbox.items(in: s.sessionId) where i.state == .discarding && !outbox.isUnsending(i.id) { unsend(i, s) }
         guard let item = outbox.next(in: s.sessionId) else { return }
         let run = outbox.begin(item.id)
         // without files it goes in this very step, so the bubble and the running turn appear together
-        if item.files.allSatisfy({ $0.link != nil }) { startTurn(item, s) }
+        if !item.files.contains(where: { $0.needsUpload() }) { startTurn(item, s) }
         Task { await deliver(item.id, run: run, to: s) }
     }
 
@@ -93,22 +101,26 @@ extension AppModel {
 
     private func deliver(_ id: String, run: Int, to s: ChatStore) async {
         defer { withAnimation(Motion.layout) { pump(s) } }
+        let byUser = outbox.isByUser(id)
         do {
-            for (i, f) in (outbox.item(id)?.files ?? []).enumerated() where f.link == nil {
-                guard let picked = outbox.pendingFile(f) else { throw BridgeError(code: -3, message: String(localized: "Couldn't read: \(f.name)")) }
+            for (i, f) in (outbox.item(id)?.files ?? []).enumerated() where f.needsUpload() {
+                guard let picked = outbox.pendingFile(f) else { throw unreadable(f.name) }
                 let link = try await upload(picked, to: s)
                 outbox.uploaded(id, file: i, as: link)
                 guard outbox.isCurrent(id, run: run) else { return }
             }
             guard let item = outbox.item(id), item.state == .waiting else { outbox.release(id); return }
-            guard canGoOut(s) else { outbox.release(id); return }
+            // locked or closed while its files went up: it was meant for the conversation as it was then
+            guard canGoOut(s) else { outbox.park(id); return }
+            let prompt = try promptBlocks(item)
             startTurn(item, s)
             refreshOutgoing(s)
             syncKeepRunning(trigger: outbox.isByUser(id) ? .userInitiated : .stateUpdate)
+            let after = outbox.isByUser(id) ? nil : item.after ?? PromptBasis(epoch: "", seq: 0)
+            let params = try JSON(encoding: PromptParams(sessionId: s.sessionId, id: id, after: after, steer: item.steer ? true : nil, agent: s.agent))
             outbox.attempt(id)
-            let byUser = outbox.isByUser(id)
-            let params = try JSON(encoding: PromptParams(sessionId: s.sessionId, id: id, after: byUser ? nil : item.after, steer: item.steer ? true : nil, agent: s.agent))
-            let r = try await link.call("session/prompt", params.with("prompt", .array(promptBlocks(item))), timeout: nil)
+            let r = try await link.call("session/prompt", params.with("prompt", .array(prompt)), timeout: nil)
+            outbox.answered(id)
             // a turn that ran answers with the agent's own result, which has no outcome
             guard r["outcome"] != nil else { openingTurns.remove(id); outbox.remove(id); return }
             let handled = try r.decoded(as: PromptHandling.self, what: "session/prompt result")
@@ -116,21 +128,31 @@ extension AppModel {
             // the bridge is still looking at the first one: ask again shortly
             if handled.outcome == .alreadySent, handled.state == .accepted { try? await Task.sleep(for: .seconds(2)) }
         } catch {
-            guard outbox.item(id) != nil else {
+            let e = error as? BridgeError
+            if e?.isConnectionLost != true { outbox.answered(id) }
+            guard let item = outbox.item(id), item.state != .taken else {
                 // its echo has come: what went wrong is the turn, which the bridge logs as a notice
-                if !((error as? BridgeError)?.isConnectionLost ?? false) { Haptics.error() }
+                guard e?.isConnectionLost != true else { return }
+                Haptics.error()
+                // an agent that stopped may not have it: the next attach says so
+                if e?.problem?.kind != .agentExited { outbox.remove(id) }
                 return
             }
             guard outbox.isCurrent(id, run: run) else { return }   // the connection went (linkWentDown)
-            await refused(id, error, s)
+            await refused(id, error, byUser: byUser, s)
         }
     }
 
-    private func promptBlocks(_ item: OutboxItem) -> [JSON] {
+    private func unreadable(_ name: String) -> BridgeError {
+        BridgeError(code: -3, message: String(localized: "Couldn't read: \(name)"))
+    }
+
+    /// All of the message, or none of it.
+    private func promptBlocks(_ item: OutboxItem) throws -> [JSON] {
         var blocks: [JSON] = []
         if !item.text.isEmpty { blocks.append(["type": "text", "text": .string(item.text)]) }
         for name in item.images {
-            guard let data = outbox.data(name) else { continue }
+            guard let data = outbox.data(name) else { throw unreadable(String(localized: "Photo")) }
             blocks.append(["type": "image", "mimeType": "image/jpeg", "data": .string(data.base64EncodedString())])
         }
         return blocks + item.files.compactMap(\.link)
@@ -146,7 +168,7 @@ extension AppModel {
             outbox.handOver(id)
         case .steered, .alreadyRunning:
             openingTurns.remove(id)
-            outbox.remove(id)
+            outbox.take(id)
         case .movedOn:
             takeBackTurn(id, s)
             outbox.setNotSent(id, .movedOn)
@@ -158,14 +180,14 @@ extension AppModel {
     }
 
     /// The message was not taken.
-    private func refused(_ id: String, _ error: Error, _ s: ChatStore) async {
+    private func refused(_ id: String, _ error: Error, byUser: Bool, _ s: ChatStore) async {
         let e = error as? BridgeError
         takeBackTurn(id, s)
         if e?.code == BridgeError.lockedElsewhere {
             // opened on the computer meanwhile: nothing was sent
             s.lockedBy = e?.holder ?? "other"
             s.attached = false
-            giveBack(id, s, why: nil)
+            giveBack(id, s, byUser: byUser, why: nil)
             return
         }
         if e?.code == BridgeError.changedElsewhere || e?.problem?.kind == .unknownSession, outbox.reloadOnce(id) {
@@ -173,25 +195,60 @@ extension AppModel {
             // transcript, then send on top of it
             outbox.release(id)
             await attach(s)
-            if s.lockedBy != nil { giveBack(id, s, why: nil) }
+            if s.lockedBy != nil { giveBack(id, s, byUser: byUser, why: nil) }
             return
         }
-        giveBack(id, s, why: error.localizedDescription)
+        giveBack(id, s, byUser: byUser, why: error.localizedDescription)
     }
 
-    /// The user is still there: text, pictures and files go back into the composer. A message that went out by itself stays
-    /// in the transcript as not sent.
-    private func giveBack(_ id: String, _ s: ChatStore, why: String?) {
+    /// It stays in the transcript as not sent. Is the user still there, the composer may take it over (`takeBack`).
+    private func giveBack(_ id: String, _ s: ChatStore, byUser: Bool, why: String?) {
         guard let item = outbox.item(id), !item.state.isNotSent else { return }
         Haptics.error()
-        guard outbox.isByUser(id) else { withAnimation(Motion.layout) { outbox.setNotSent(id, .failed); refreshOutgoing(s) }; return }
-        let images = item.images.compactMap { outbox.data($0) }
-        let files = outbox.pendingFiles(item)
-        withAnimation(Motion.layout) { outbox.remove(id); refreshOutgoing(s) }
-        if !item.text.isEmpty { s.unsentDraft = item.text }
-        if !images.isEmpty { s.unsentImages = images }
-        if !files.isEmpty { s.unsentFiles = files }
-        if let why { s.composerError = why }
+        outbox.setNotSent(id, .failed)
+        if byUser, outbox.item(id) != nil {
+            if let why { s.composerError = why }
+            offer(id, s)
+        }
+        withAnimation(Motion.layout) { refreshOutgoing(s) }
+    }
+
+    /// To the composer of this conversation, if one is on screen. It takes it at once, or the message shows as not sent.
+    private func offer(_ id: String, _ s: ChatStore) {
+        guard isOnScreen(s.sessionId) else { return }
+        s.givenBack.append(id)
+        refreshOutgoing(s)
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            withdraw([id], s)
+        }
+    }
+
+    /// No composer took these.
+    func withdraw(_ ids: [String], _ s: ChatStore) {
+        guard s.givenBack.contains(where: ids.contains) else { return }
+        s.givenBack.removeAll(where: ids.contains)
+        withAnimation(Motion.layout) { refreshOutgoing(s) }
+    }
+
+    /// The composer takes what it was offered, all of it in the order it was written. It is the composer's from then on:
+    /// what was typed there meanwhile stays after it.
+    func takeBack(_ s: ChatStore) -> (text: String, images: [Data], files: [PendingFile])? {
+        guard !s.givenBack.isEmpty else { return nil }
+        let ids = s.givenBack
+        s.givenBack = []
+        let taken = ids.compactMap { outbox.takeBack($0) }
+        guard !taken.isEmpty else { return nil }
+        withAnimation(Motion.layout) { refreshOutgoing(s) }
+        return (taken.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n"), taken.flatMap(\.images), taken.flatMap(\.files))
+    }
+
+    /// Text the user gets back from the bridge (a message taken out of its queue, an undone one).
+    func putBack(_ text: String, images: [Data] = [], _ s: ChatStore) {
+        guard !text.isEmpty || !images.isEmpty else { return }
+        let id = outbox.putBack(text, images: images, in: s.sessionId, agent: s.agent)
+        offer(id, s)
+        withAnimation(Motion.layout) { refreshOutgoing(s) }
     }
 
     // MARK: the user's choice
@@ -222,18 +279,18 @@ extension AppModel {
 
     /// Tells the bridge that a message it may have is not wanted. One that is with the agent already stays.
     private func unsend(_ item: OutboxItem, _ s: ChatStore) {
-        _ = outbox.begin(item.id)
+        outbox.unsend(item.id, true)
         Task {
             do {
                 let r = try await link.call("bridge/unsend", JSON(encoding: UnsendParams(sessionId: item.sessionId, id: item.id, agent: s.agent)))
                 _ = try r.decoded(as: UnsendResult.self, what: "bridge/unsend result")
                 outbox.remove(item.id)
             } catch let e as BridgeError where e.isConnectionLost || e.code == BridgeError.timeout.code {
-                outbox.release(item.id)   // with the next connection
+                outbox.unsend(item.id, false)   // with the next connection
             } catch {
                 outbox.remove(item.id)
             }
-            giveUpLink(s)
+            pump(s)
         }
     }
 
@@ -255,7 +312,8 @@ extension AppModel {
     /// Connected: conversations with something to send, or with something the bridge has to be asked about, are attached
     /// too, though nobody looks at them.
     func attachForOutbox() {
-        outbox.expire()
+        if outbox.readDisk() { for s in stores.values { refreshOutgoing(s) } }
+        expireOutbox()
         for (sid, agent) in outbox.sessionsNeedingLink {
             let s = store(for: sid)
             guard !s.attached, !s.pendingAttach, !s.attaching else { continue }
@@ -281,13 +339,21 @@ extension AppModel {
         outbox.handOver(id)
     }
 
-    /// Its echo is in the transcript: the bridge has it for good.
+    /// Its echo is in the transcript. The bridge writes down that it gave it to the agent only after that, so the copy
+    /// here stays until the turn is over.
     func promptSeen(_ id: String, _ s: ChatStore) {
         openingTurns.remove(id)
-        guard outbox.item(id) != nil else { return }
-        outbox.remove(id)
+        guard let item = outbox.item(id), item.state != .taken else { return }
+        outbox.take(id)
         refreshOutgoing(s)
         Task { withAnimation(Motion.layout) { pump(s) } }
+    }
+
+    /// The turn of a conversation ended, or its command did. When the agent stopped in the middle, what it has is asked
+    /// at the next attach.
+    func turnEnded(_ sessionId: String, stopReason: String?, kind: OutboxItem.Kind = .message) {
+        guard stopReason != "error", stopReason != "agent_exited" else { return }
+        outbox.turnEnded(in: sessionId, kind: kind)
     }
 
     /// A conversation attached only for its waiting messages is let go once they are out.
@@ -311,10 +377,15 @@ extension AppModel {
         deadlineTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(0.1, at.timeIntervalSinceNow + 0.1)))
             guard !Task.isCancelled, let self else { return }
-            let changed = self.outbox.expire()
-            withAnimation(Motion.layout) { for sid in changed { if let s = self.stores[sid] { self.refreshOutgoing(s) } } }
+            self.expireOutbox()
             self.watchDeadline()
         }
+    }
+
+    /// Messages that waited too long are not sent by themselves any more, in every conversation.
+    private func expireOutbox() {
+        let changed = outbox.expire().compactMap { stores[$0] }
+        if !changed.isEmpty { withAnimation(Motion.layout) { changed.forEach(refreshOutgoing) } }
     }
 
     // MARK: shell
@@ -339,14 +410,21 @@ extension AppModel {
                     .decoded(as: ShellResult.self, what: "bridge/shell result")
                 outbox.remove(id)
                 if r.exitCode != 0 { Haptics.warning() }
-            } catch let e as BridgeError where e.isConnectionLost {
+            } catch let e as BridgeError where e.isConnectionLost || e.code == BridgeError.timeout.code {
                 // the next attach says whether it ran
                 outbox.release(id)
-            } catch {
+                if !e.isConnectionLost { Task { await attach(s) } }
+            } catch let e as BridgeError where e.code == BridgeError.alreadySent {
                 outbox.remove(id)
-                if (error as? BridgeError)?.code != BridgeError.alreadySent { s.composerError = error.localizedDescription; Haptics.error() }
+            } catch {
+                // refused before it ran: the command is still the user's
+                if outbox.item(id)?.state == .taken { outbox.remove(id) } else { outbox.setNotSent(id, .failed) }
+                s.composerError = error.localizedDescription
+                Haptics.error()
             }
+            outbox.answered(id)
             s.shellRunning = false
+            withAnimation(Motion.layout) { refreshOutgoing(s) }
         }
     }
 

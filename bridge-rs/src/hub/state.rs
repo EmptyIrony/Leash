@@ -57,6 +57,8 @@ pub struct QueueItem {
     pub client_id: Option<String>,
     pub at: u64,
     pub echoed: bool,
+    /// it waited in the queue before it was taken out to go to the agent
+    pub waited: bool,
     /// the id its app gave it (sent.rs), and that app's device
     pub prompt_id: Option<String>,
     pub device: Option<String>,

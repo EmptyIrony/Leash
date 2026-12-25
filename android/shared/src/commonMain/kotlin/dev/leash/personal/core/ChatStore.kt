@@ -73,9 +73,8 @@ class ChatStore(
     var composerError: Problem? by tracked(null)
     var loadError: Problem? by tracked(null)
     var lockedBy: String? by tracked(null)
-    var unsentDraft: String? by tracked(null)
-    var unsentImages: List<ByteArray>? by tracked(null)
-    var unsentFiles: List<PendingFile>? by tracked(null)
+    /** Outbox messages the user gets back: the composer on screen takes them at once ([AppModel.takeBack]). */
+    var givenBack: List<String> by tracked(emptyList())
     var queued: List<QueuedMessage> by tracked(emptyList())
     var removedQueued: RemovedQueued? by tracked(null)
     var removedPrompt: Deferred<List<JsonElement>?>? = null

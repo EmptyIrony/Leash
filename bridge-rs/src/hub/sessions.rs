@@ -493,7 +493,7 @@ impl Hub {
         let mut st = self.lock();
         let pending: Vec<Value> = st.pending.values().filter(|p| p.session_id == sid).map(|p| self.pending_item(p)).collect();
         let subagents = subagents_running(&st, &sid);
-        let outbox = p.outbox.as_ref().map(|ids| ids.iter().map(|id| PromptStatus { id: id.clone(), state: self.sent_state(&mut st, id) }).collect());
+        let outbox = p.outbox.as_ref().map(|ids| ids.iter().map(|id| PromptStatus { id: id.clone(), state: self.asked_state(&mut st, id) }).collect());
         let sweep = warm && was_loaded && st.locks_cache.as_ref().is_some_and(|c| rt::now_ms().saturating_sub(c.at) >= self.locks_max_age_ms);
         let was_interrupted = st.interrupted_on_restart.remove(&sid);
         let s = st.sessions.get_mut(&sid).unwrap();

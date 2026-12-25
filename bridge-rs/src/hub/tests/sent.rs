@@ -159,7 +159,7 @@ fn a_restart_between_two_sends() {
 
     // and one that is in the conversation the agent kept did arrive
     let words = crate::hub::undo::prompt_hash("hello from the desktop");
-    let row = |id: &str, prev: Option<&str>| { let mut v = obj! { "id" => id, "session" => "old-1", "state" => "running", "at" => rt::now_ms(), "text" => words.as_str() }; if let Some(p) = prev { v.set("prev", p); } v };
+    let row = |id: &str, prev: Option<&str>| { let mut v = obj! { "id" => id, "session" => "old-1", "state" => "running", "at" => rt::now_ms(), "text" => words.as_str(), "turns" => prev.map_or(0, |_| 1), "same" => 0 }; if let Some(p) = prev { v.set("prev", p); } v };
     std::fs::write(h.sent_file().unwrap(), Value::Array(vec![row("m4", None), row("m5", Some("another"))]).to_json()).unwrap();
     let h = restartable(&dir);
     h.add_client(&p.client);
@@ -195,6 +195,8 @@ fn a_message_sent_late_only_fits_the_conversation_its_user_saw() {
     assert!(ran(send(&h, &p, msg("old-1", "m5", "late"))));
     // a log the bridge does not know (it restarted, say): it cannot tell
     assert!(moved(send(&h, &p, late("m6", &obj! { "epoch" => "gone", "seq" => 3 }))));
+    // nor can it for one written before the app had seen anything of the conversation
+    assert!(moved(send(&h, &p, late("m6", &obj! { "epoch" => "", "seq" => 0 }))));
     h.stop();
 }
 
@@ -268,4 +270,185 @@ fn an_answer_from_before_a_restart_finds_no_request() {
     assert_eq!(h.pending_items().len(), 1);
     h.stop();
     let _ = turn.wait();
+}
+
+/// `hub` as one that is killed: what it and its `turn` do while stopping does not reach the file.
+fn killed(h: Hub, turn: Option<rt::Deferred<RpcResult>>) {
+    let file = h.sent_file().unwrap();
+    let kept = std::fs::read(&file).ok();
+    h.stop();
+    if let Some(turn) = turn { let _ = turn.wait(); }
+    match kept { Some(k) => std::fs::write(&file, k).unwrap(), None => { let _ = std::fs::remove_file(&file); } }
+}
+
+#[test]
+fn a_message_put_back_in_the_queue_is_not_dropped_after_a_restart() {
+    let dir = state_dir();
+    let h = restartable(&dir);
+    let p = phone(1, "a");
+    h.add_client(&p.client);
+    h.attach(Some(&p.client), &obj! { "sessionId" => "old-1" }).unwrap();
+    let (h2, c2) = (h.clone(), p.client.clone());
+    let turn = rt::background("turn", move || h2.handle_call(Some(&c2), "session/prompt", msg("old-1", "m1", "slow one")));
+    p.wait_op("turn", |m| m.get("running").truthy());
+    let q = send(&h, &p, msg("old-1", "m2", "waits"));
+    let it = h.unqueue(&obj! { "sessionId" => "old-1", "id" => q.get("id").clone() }).unwrap();
+    h.requeue(Some(&p.client), &obj! { "sessionId" => "old-1", "id" => it.get("id").clone(), "prompt" => it.get("prompt").clone() }).unwrap();
+    killed(h, Some(turn));
+    let h = restartable(&dir);
+    h.add_client(&p.client);
+    // it never ran: the app that kept it sends it again
+    assert_eq!(asked(&h, &p, "old-1", &["m2"]), ["unknown"]);
+    h.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_lost_record_never_says_that_a_message_did_not_run() {
+    let dir = state_dir();
+    let start = || { let h = restartable(&dir); let p = phone(1, "a"); h.add_client(&p.client); (h, p) };
+    let file = { let (h, p) = start(); let f = h.sent_file().unwrap(); assert_eq!(asked(&h, &p, "old-1", &["m1"]), ["unknown"], "no file yet: nothing was sent"); h.stop(); f };
+    for broken in ["", "[{\"id\":\"m1\",\"sess", "{}", "[{\"id\":\"m1\"}]"] {
+        std::fs::write(&file, broken).unwrap();
+        let (h, p) = start();
+        assert_eq!(asked(&h, &p, "old-1", &["m1"]), ["unsure"], "{broken}");
+        // what is sent now runs, and the file it makes still says that something is missing
+        assert_eq!(send(&h, &p, msg("old-1", "m2", "new")).get("stopReason").as_str(), Some("end_turn"));
+        h.stop();
+        let (h, p) = start();
+        assert_eq!(asked(&h, &p, "old-1", &["m1", "m2"]), ["unsure", "done"], "{broken}");
+        h.stop();
+    }
+    // a file that cannot be written: the old one must not speak for a message it lacks
+    std::fs::remove_file(&file).unwrap();
+    let (h, p) = start();
+    h.attach(Some(&p.client), &obj! { "sessionId" => "old-1" }).unwrap();
+    send(&h, &p, msg("old-1", "m3", "written"));
+    std::fs::create_dir(format!("{file}.new")).unwrap();
+    send(&h, &p, msg("old-1", "m4", "not written"));
+    killed(h, None);
+    let (h, p) = start();
+    assert_eq!(asked(&h, &p, "old-1", &["m4"]), ["unsure"]);
+    // written as soon as it can be, with all that is known
+    send(&h, &p, msg("old-1", "m5", "not written either"));
+    std::fs::remove_dir(format!("{file}.new")).unwrap();
+    h.save_sent();
+    killed(h, None);
+    let (h, p) = start();
+    assert_eq!(asked(&h, &p, "old-1", &["m5"]), ["done"]);
+    h.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_same_words_twice_are_not_taken_for_an_arrival() {
+    let dir = state_dir();
+    let hash = crate::hub::undo::prompt_hash("go on");
+    let row = |id: &str, turns: u64, same: u64| obj! { "id" => id, "session" => "old-1", "state" => "running", "at" => rt::now_ms(), "text" => hash.as_str(), "prev" => hash.as_str(), "turns" => turns, "same" => same };
+    let h = restartable(&dir);
+    let file = h.sent_file().unwrap();
+    h.stop();
+    std::fs::write(&file, Value::Array(vec![row("third", 3, 1), row("fourth", 4, 2)]).to_json()).unwrap();
+    let h = restartable(&dir);
+    let p = phone(1, "a");
+    h.add_client(&p.client);
+    h.attach(Some(&p.client), &obj! { "sessionId" => "old-1" }).unwrap();
+    // "hello from the desktop", then these: the last two each come after the same words
+    for id in ["a", "b", "c"] { send(&h, &p, msg("old-1", id, "go on")); }
+    assert_eq!(asked(&h, &p, "old-1", &["third", "fourth"]), ["done", "unsure"]);
+    let saved = crate::json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let kept = |id: &str| { let v = saved.items().iter().find(|v| v.get("id").as_str() == Some(id)).unwrap().clone(); (v.get("turns").as_u64(), v.get("same").as_u64()) };
+    assert_eq!((kept("a"), kept("b"), kept("c")), ((Some(1), Some(0)), (Some(2), Some(0)), (Some(3), Some(1))));
+    h.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_message_the_agent_stopped_on_is_not_done() {
+    let dir = state_dir();
+    let h = restartable(&dir);
+    let p = phone(1, "a");
+    h.add_client(&p.client);
+    h.attach(Some(&p.client), &obj! { "sessionId" => "old-1" }).unwrap();
+    let (h2, c2) = (h.clone(), p.client.clone());
+    let turn = rt::background("turn", move || h2.handle_call(Some(&c2), "session/prompt", msg("old-1", "m1", "slow one")));
+    p.wait_op("update", |m| m.at(&["update", "_meta", "leash", "promptId"]).as_str() == Some("m1"));
+    let agent = h.lock().agent.clone().unwrap();
+    agent.stop();
+    assert!(turn.wait().is_err());
+    for _ in 0..600 { if h.agent_state() == "ready" { break; } rt::sleep_ms(100); }
+    // the conversation as the agent kept it lacks the message
+    assert_eq!(asked(&h, &p, "old-1", &["m1"]), ["unsure"]);
+    h.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_prompt_that_is_called_off_leaves_the_queue_alone() {
+    let h = hub(&[]);
+    let p = phone(1, "a");
+    h.add_client(&p.client);
+    let sid = session(&h, &p);
+    let (h2, c2, m) = (h.clone(), p.client.clone(), msg(&sid, "m0", "slow one"));
+    let turn = rt::background("turn", move || h2.handle_call(Some(&c2), "session/prompt", m));
+    p.wait_op("update", |m| m.at(&["update", "_meta", "leash", "promptId"]).as_str() == Some("m0"));
+    assert_eq!(send(&h, &p, msg(&sid, "m1", "the user's")).get("outcome").as_str(), Some("queued"));
+    h.handle_call(None, "session/cancel", obj! { "sessionId" => sid.as_str() }).unwrap();
+    turn.wait().unwrap();
+    let queued = || h.attach(None, &obj! { "sessionId" => sid.as_str() }).unwrap().get("queue").items().iter().map(|q| q.get("promptId").to_js_string()).collect::<Vec<_>>();
+    let own = |text: &str| obj! { "sessionId" => sid.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => text }] };
+    assert_eq!(queued(), ["m1"]);
+    let cancel = rt::Cancel::new();
+    let (h2, own2, cancel2) = (h.clone(), own("a slow project prompt"), cancel.clone());
+    let turn = rt::background("project", move || h2.prompt_cancellable(None, own2, Some(&cancel2)));
+    p.wait_op("update", |m| m.at(&["update", "content", "text"]).as_str() == Some("a slow project prompt"));
+    cancel.cancel();
+    assert_eq!(turn.wait().unwrap().get("stopReason").as_str(), Some("cancelled"));
+    assert_eq!((queued(), shown(&h, &sid, "m1")), (vec!["m1".to_string()], 0));
+    // one that runs is followed by it
+    h.prompt_cancellable(None, own("another"), Some(&rt::Cancel::new())).unwrap();
+    for _ in 0..100 { if asked(&h, &p, &sid, &["m1"]) == ["done"] { break; } rt::sleep_ms(50); }
+    assert_eq!((queued().len(), shown(&h, &sid, "m1")), (0, 1));
+    h.stop();
+}
+
+#[test]
+fn messages_that_waited_wait_again_when_there_is_no_agent() {
+    let h = hub(&[]);
+    let p = phone(1, "a");
+    h.add_client(&p.client);
+    let sid = session(&h, &p);
+    let (h2, c2, m) = (h.clone(), p.client.clone(), msg(&sid, "m1", "slow one"));
+    let turn = rt::background("turn", move || h2.handle_call(Some(&c2), "session/prompt", m));
+    p.wait_op("turn", |m| m.get("running").truthy());
+    send(&h, &p, msg(&sid, "m2", "waits"));
+    h.handle_call(None, "session/cancel", obj! { "sessionId" => sid.as_str() }).unwrap();
+    turn.wait().unwrap();
+    let items = { let mut st = h.lock(); let items = h.take_queue(&mut st, &sid); st.agent_state = "down"; items };
+    assert!(h.run_turn(&sid, items, obj! { "sessionId" => sid.as_str() }, false).is_err());
+    let waits: Vec<String> = h.lock().sessions.get(&sid).unwrap().queue.iter().filter_map(|q| q.prompt_id.clone()).collect();
+    assert_eq!(waits, ["m2"]);
+    h.stop();
+}
+
+#[test]
+fn the_end_of_a_turn_does_not_vouch_for_a_message_still_on_its_way_into_it() {
+    let h = hub(&[("MOCK_STEERING", "1")]);
+    let p = phone(1, "a");
+    h.add_client(&p.client);
+    let sid = session(&h, &p);
+    let (h2, c2, m) = (h.clone(), p.client.clone(), msg(&sid, "m1", "slow one"));
+    let turn = rt::background("turn", move || h2.handle_call(Some(&c2), "session/prompt", m));
+    p.wait_op("turn", |m| m.get("running").truthy());
+    let mut steer = msg(&sid, "m2", "and this");
+    steer.set("steer", true);
+    assert_eq!(send(&h, &p, steer).get("outcome").as_str(), Some("steered"));
+    let item = { let mut st = h.lock(); let mut it = h.queue_item(&mut st, vec![], None); it.prompt_id = Some("m2".into()); [it] };
+    // as if the agent had not answered yet
+    { let mut st = h.lock(); h.sent_steering(&mut st, &item, true); h.sent_done(&mut st, &sid); }
+    assert_eq!(asked(&h, &p, &sid, &["m1", "m2"]), ["done", "running"]);
+    { let mut st = h.lock(); h.sent_steering(&mut st, &item, false); }
+    turn.wait().unwrap();
+    assert_eq!(asked(&h, &p, &sid, &["m2"]), ["done"]);
+    h.stop();
 }

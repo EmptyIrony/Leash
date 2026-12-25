@@ -34,6 +34,26 @@ final class LinkTimingTests: XCTestCase {
         XCTAssertEqual(timing.extra, LinkTiming.mostExtra, accuracy: 0.001)
     }
 
+    func testADoubtfulLinkHasToProveItselfSoonWhateverWasGivenToIt() {
+        var timing = LinkTiming()
+        timing.sending(3 * 1024 * 1024)
+        XCTAssertEqual(timing.deadline(pinged: at(0), heard: at(0), patience: LinkTiming.check, mostExtra: LinkTiming.mostExtraForCheck), at(35))
+        XCTAssertEqual(timing.deadline(pinged: at(0), heard: at(0), patience: LinkTiming.pong), at(202), "the usual ping leaves a slow upload its time")
+    }
+
+    func testPagesGetSmallerWhenTheyDoNotCome() {
+        var size = PageSize()
+        size.missed(after: 2, timedOut: false)
+        XCTAssertNil(size.bytes, "the link went, but not because of the page")
+        size.missed(after: 40, timedOut: false)
+        XCTAssertEqual(size.bytes, 128 * 1024)
+        size.missed(after: 60, timedOut: true)
+        size.missed(after: 60, timedOut: true)
+        XCTAssertEqual(size.bytes, 64 * 1024)
+        size.reset()
+        XCTAssertNil(size.bytes)
+    }
+
     func testAConnectionThatGetsOnHasMoreTimeThanAnUnreachableHost() {
         var timing = LinkTiming()
         XCTAssertEqual(timing.openingDeadline(started: at(0), opened: nil), at(20))

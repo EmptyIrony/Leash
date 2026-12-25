@@ -183,15 +183,15 @@ extension ChatView {
             .onChange(of: store.sessionId) { old, _ in switchConversation(from: old) }
             #if os(macOS)
             .onChange(of: pickerItems) { _, items in loadPicked(items) }
-            .onChange(of: store.unsentDraft) { _, t in
-                // a queued message taken back goes in front of whatever is being typed
-                if let t, !t.isEmpty { draft = draft.isEmpty ? t : t + "\n" + draft; store.unsentDraft = nil }
-            }
-            .onChange(of: store.unsentImages) { _, imgs in
-                if let imgs, !imgs.isEmpty { images.insert(contentsOf: imgs, at: 0); store.unsentImages = nil }
-            }
-            .onChange(of: store.unsentFiles) { _, back in
-                if let back, !back.isEmpty { files.insert(contentsOf: back, at: 0); store.unsentFiles = nil }
+            .onChange(of: store.givenBack) { _, _ in
+                // goes in front of whatever is being typed
+                guard let back = model.takeBack(store) else { return }
+                if !back.text.isEmpty {
+                    draft = draft.isEmpty ? back.text : back.text + "\n" + draft
+                    model.setDraft(draft, for: store.sessionId)   // its only copy now
+                }
+                images.insert(contentsOf: back.images, at: 0)
+                files.insert(contentsOf: back.files, at: 0)
             }
             #endif
         return base

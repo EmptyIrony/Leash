@@ -1,15 +1,19 @@
 package dev.leash.personal.core
 
 import dev.leash.personal.core.protocol.PromptState
+import dev.leash.personal.core.protocol.UploadResult
+import dev.leash.personal.core.protocol.toProtocolJson
 import dev.leash.personal.ui.chat.OutgoingNote
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,11 +45,16 @@ class AppModelOutboxTest {
         fun awaitRan() { for (n in 1..500) { settle(); if (bridge.ran.isNotEmpty()) return; Thread.sleep(10) } }
         fun awaitUpload() { for (n in 1..500) { settle(); if (bridge.uploads.isNotEmpty()) return; Thread.sleep(10) } }
 
-        /** The agent got exactly [texts], the transcript shows each once, and nothing is left over. */
+        /** The agent got exactly [texts], the transcript shows each once, and nothing is to be sent any more. */
         fun settled(vararg texts: String) {
             assertEquals(texts.toList(), bridge.ran)
             assertEquals(texts.toList(), texts())
-            assertTrue("${model.outbox.items}", model.outbox.items.isEmpty() && st.outgoing.isEmpty())
+            assertTrue("${model.outbox.items}", model.outbox.items.all { it.state == OutboxItem.State.Taken } && st.outgoing.isEmpty())
+        }
+        /** [settled], and the turns are over. */
+        fun over(vararg texts: String) {
+            settled(*texts)
+            assertTrue("${model.outbox.items}", model.outbox.items.isEmpty())
         }
     }
 
@@ -76,7 +85,7 @@ class AppModelOutboxTest {
         assertTrue(r.st.running)
         r.bridge.endTurn(); r.settle()
         assertFalse(r.st.running)
-        r.settled("hello")
+        r.over("hello")
     }
 
     @Test fun theLinkGoesBeforeTheBridgeHasTheMessage() = runTest {
@@ -119,6 +128,8 @@ class AppModelOutboxTest {
         assertEquals(listOf("first"), r.bridge.ran)
         r.bridge.endTurn(); r.settle(); r.bridge.endTurn(); r.settle()
         r.settled("first", "second", "third")
+        r.bridge.endTurn(); r.settle()
+        r.over("first", "second", "third")
     }
 
     @Test fun aMessageMidTurnIsTheQueuesFromTheStart() = runTest {
@@ -132,6 +143,7 @@ class AppModelOutboxTest {
         assertTrue(r.st.outgoing.isEmpty())
         r.bridge.endTurn(); r.settle()
         assertEquals(listOf("later"), r.bridge.ran)
+        r.bridge.endTurn(); r.settle()
         assertTrue(r.model.outbox.items.isEmpty())
     }
 
@@ -143,16 +155,15 @@ class AppModelOutboxTest {
         r.bridge.restart(); r.settle()
         // the row of the old queue is still on screen: it says nothing about the new bridge
         assertEquals(1, r.st.queued.size)
-        assertEquals(1, r.model.outbox.items.size)
+        assertEquals(listOf(OutboxItem.State.Taken, OutboxItem.State.HandedOver), r.model.outbox.items.map { it.state })
         assertEquals(2, r.prompts.size)
         // it may have run by now, so no wait makes it "not sent" before the bridge was asked
         advanceTimeBy(Outbox.AUTO_SEND_LIMIT_MS - 1_000); r.settle()
-        assertEquals(OutboxItem.State.HandedOver, r.model.outbox.items.single().state)
+        assertEquals(OutboxItem.State.HandedOver, r.model.outbox.items.last().state)
         r.up()
         assertEquals(3, r.prompts.size)
         assertEquals(r.prompts[1]["id"], r.prompts[2]["id"])
-        assertEquals(listOf("go", "later"), r.bridge.ran)
-        assertTrue(r.model.outbox.items.isEmpty())
+        r.settled("go", "later")
         assertTrue(r.st.queued.isEmpty())
     }
 
@@ -164,7 +175,7 @@ class AppModelOutboxTest {
         r.up()
         assertEquals(2, r.prompts.size)
         assertEquals(listOf("go"), r.bridge.ran)
-        assertEquals(OutboxItem.State.HandedOver, r.model.outbox.items.single().state)
+        assertEquals(listOf(OutboxItem.State.Taken, OutboxItem.State.HandedOver), r.model.outbox.items.map { it.state })
         r.bridge.endTurn(); r.settle()
         r.settled("go", "later")
     }
@@ -242,6 +253,7 @@ class AppModelOutboxTest {
         r.model.sendAgain(r.st, r.st.outgoing.single().id); r.settle()
         assertEquals(listOf("mine"), r.bridge.ran)
         assertEquals(listOf("someone else", "mine"), r.texts())
+        r.bridge.endTurn(); r.settle()
         assertTrue(r.model.outbox.items.isEmpty())
     }
 
@@ -299,6 +311,7 @@ class AppModelOutboxTest {
             next.awaitRan()
             assertEquals(listOf("before the kill"), next.bridge.ran)
             assertEquals(listOf("a.txt"), next.bridge.uploads)
+            next.bridge.endTurn(); next.settle()
             assertTrue(next.model.outbox.items.isEmpty())
             assertFalse("nobody looks at it: it is detached again", next.st.attached)
             assertEquals(1, next.link.callsOf("bridge/detach").size)
@@ -345,8 +358,228 @@ class AppModelOutboxTest {
         val r = open()
         r.down()
         r.model.runShell(r.st, "ls"); r.settle()
-        assertTrue(r.model.outbox.items.isEmpty())
         assertEquals(Issue.NotConnected, r.st.composerError!!.issue)
+        assertEquals("the composer has let go of it", listOf("! ls"), r.st.outgoing.map { it.item.text })
+        r.up()
+        assertTrue("it never runs by itself", r.bridge.shells.isEmpty())
+        r.model.sendAgain(r.st, r.st.outgoing.single().id); r.settle()
+        assertEquals(listOf("ls"), r.bridge.shells)
+        assertTrue(r.model.outbox.items.isEmpty())
+    }
+
+    @Test fun aRefusedCommandIsStillTheUsers() = runTest {
+        val r = open()
+        r.model.runShell(r.st, "make " + FakeBridge.REFUSE); r.settle()
+        assertEquals("! make " + FakeBridge.REFUSE, r.st.outgoing.single().item.text)
+        assertEquals(listOf(OutboxItem.State.Failed), r.states)
+        assertEquals("refused", r.st.composerError!!.message)
+    }
+
+    // MARK: the only copy of what the user wrote
+
+    @Test fun aRefusedMessageIsNotLostWhenNoComposerTakesIt() = runTest {
+        val r = open()
+        r.send("first " + FakeBridge.REFUSE)
+        assertTrue("the composer is about to have it", r.st.outgoing.isEmpty())
+        r.send("second " + FakeBridge.REFUSE)
+        assertEquals(2, r.model.outbox.items.size)
+        r.model.unwatch(r.st); r.settle()
+        assertEquals(listOf("first " + FakeBridge.REFUSE, "second " + FakeBridge.REFUSE), r.st.outgoing.map { it.item.text }.sorted())
+        assertEquals(List(2) { OutboxItem.State.Failed }, r.states)
+        r.model.watch(r.st)
+        assertNull("it stays where it is", r.model.takeBack(r.st))
+
+        // nobody took it in time
+        r.model.discard(r.st, r.st.outgoing[0].id); r.model.discard(r.st, r.st.outgoing[0].id); r.settle()
+        r.send("third " + FakeBridge.REFUSE)
+        assertTrue(r.st.outgoing.isEmpty())
+        advanceTimeBy(600); r.settle()
+        assertEquals(listOf("third " + FakeBridge.REFUSE), r.st.outgoing.map { it.item.text })
+    }
+
+    @Test fun aComposerGetsEveryRefusedMessage() = runTest {
+        val r = open()
+        r.send("one " + FakeBridge.REFUSE)
+        r.model.send(r.st, "two " + FakeBridge.REFUSE, listOf(byteArrayOf(5))); r.settle()
+        val back = r.model.takeBack(r.st)!!
+        assertEquals(setOf("one " + FakeBridge.REFUSE, "two " + FakeBridge.REFUSE), back.text.lines().toSet())
+        assertEquals(1, back.images.size)
+        assertTrue(r.model.outbox.items.isEmpty() && r.st.outgoing.isEmpty())
+        assertNull(r.model.takeBack(r.st))
+    }
+
+    /** The bridge showed the message, and stopped before the agent had it. */
+    @Test fun aMessageThatWasShownButNeverArrivedComesBack() = runTest {
+        val r = open()
+        r.send("hello")
+        r.bridge.endTurn(); r.settle()
+        r.over("hello")
+        r.send("shown")
+        assertEquals("once, not twice", listOf("hello", "shown"), r.texts())
+        assertTrue(r.st.outgoing.isEmpty())
+        r.bridge.restart(arrived = false); r.settle()
+        r.up()
+        assertEquals(listOf("hello"), r.texts())
+        assertEquals(listOf(OutboxItem.State.Unsure), r.states)
+        assertEquals("shown", r.st.outgoing.single().item.text)
+    }
+
+    @Test fun aQueuedMessageComesBackThoughTheAnswerIsLost() = runTest {
+        val r = open()
+        r.bridge.othersTurn(); r.settle()
+        r.send("edit me")
+        r.bridge.loseNextAnswer = true
+        r.model.unqueue(r.st, r.st.queued.single()); r.settle()
+        r.up()
+        assertEquals(listOf("edit me"), r.st.outgoing.map { it.item.text })
+        assertEquals(listOf(OutboxItem.State.Failed), r.states)
+    }
+
+    @Test fun aRemovedMessageThatCannotGoBackIntoTheQueueIsNotLost() = runTest {
+        val r = open()
+        r.bridge.othersTurn(); r.settle()
+        r.send("keep me")
+        r.bridge.refusesRequeue = true
+        r.model.removeQueued(r.st, r.st.queued.single())
+        r.model.undoRemoveQueued(r.st); r.settle()
+        assertTrue(r.st.queued.isEmpty())
+        assertEquals("keep me", r.model.takeBack(r.st)!!.text)
+    }
+
+    @Test fun aRemovedMessagePutBackSurvivesARestartOfTheBridge() = runTest {
+        val r = open()
+        r.bridge.othersTurn(); r.settle()
+        r.send("later")
+        r.model.removeQueued(r.st, r.st.queued.single()); r.settle()
+        r.model.undoRemoveQueued(r.st); r.settle()
+        assertEquals(1, r.st.queued.size)
+        r.bridge.restart(); r.settle()
+        r.up()
+        assertEquals(listOf("later"), r.bridge.ran)
+    }
+
+    @Test fun aRemovedMessageIsGoneOnceTheUndoWindowEnds() = runTest {
+        val r = open()
+        r.bridge.othersTurn(); r.settle()
+        r.send("later")
+        r.model.removeQueued(r.st, r.st.queued.single()); r.settle()
+        assertEquals("Undo may still need it", 1, r.model.outbox.items.size)
+        advanceTimeBy(4_100); r.settle()
+        assertTrue(r.model.outbox.items.isEmpty())
+    }
+
+    @Test fun aMessageIsSentWithAllOfItsPicturesOrNotAtAll() = runTest {
+        val disk = InMemoryOutboxStore()
+        val r = open(disk)
+        r.down()
+        r.model.send(r.st, "look", listOf(byteArrayOf(1))); r.settle()
+        disk.blobs.clear()
+        r.up()
+        assertTrue(r.prompts.isEmpty())
+        assertFalse(r.st.running)
+        assertEquals(listOf(OutboxItem.State.Failed), r.states)
+    }
+
+    /** The host clears uploads away after three days. */
+    @Test fun anOldUploadIsRepeated() = runTest {
+        val r = open()
+        r.down()
+        r.send("see", listOf(PendingFile("a.txt", byteArrayOf(1))))
+        val id = r.st.outgoing.single().id
+        r.model.outbox.uploaded(id, 0, jsonObj("type" to "resource_link", "uri" to "file:///up/old.txt", "name" to "a.txt"))
+        advanceTimeBy(4L * 24 * 3600_000); r.settle()
+        r.up()
+        r.model.sendAgain(r.st, id)
+        r.awaitRan()
+        assertEquals(listOf("a.txt"), r.bridge.uploads)
+        assertEquals("file:///up/a.txt", r.prompts.single()["prompt"][1]["uri"].string)
+    }
+
+    // MARK: what goes out by itself
+
+    /** Sent on a working link, stopped by a lock: it is an old message like any other by the time the computer lets go. */
+    @Test fun aMessageParkedByALockIsUnderTheRulesAgain() = runTest {
+        val r = open()
+        val stored = CompletableDeferred<JsonElement>()
+        r.link.on("bridge/upload") { stored.await() }
+        r.send("stale", listOf(PendingFile("a.txt", byteArrayOf(1))))
+        for (n in 1..500) { r.settle(); if (r.link.callsOf("bridge/upload").isNotEmpty()) break; Thread.sleep(10) }
+        r.link.emit(jsonObj("op" to "session_locked", "agentId" to "claude", "sessionId" to "a", "lockedBy" to "cli")); r.settle()
+        stored.complete(UploadResult("/up/a.txt", "file:///up/a.txt", "a.txt", 1, "text/plain").toProtocolJson())
+        for (n in 1..500) { r.settle(); if (r.model.outbox.nextDeadline != null) break; Thread.sleep(10) }
+        assertNotNull("it can become too old", r.model.outbox.nextDeadline)
+        r.bridge.othersWrote("elsewhere")
+        r.link.emit(jsonObj("op" to "session_unlocked", "agentId" to "claude", "sessionId" to "a")); r.settle()
+        assertEquals(listOf(OutboxItem.State.MovedOn), r.states)
+        assertTrue(r.bridge.ran.isEmpty())
+    }
+
+    @Test fun aMessageBehindOneTheLockRefusedDoesNotGoByItself() = runTest {
+        val r = open()
+        r.link.on("session/prompt") { throw BridgeError.lockedElsewhere("cli") }
+        r.model.send(r.st, "first"); r.model.send(r.st, "second"); r.settle()
+        r.model.unwatch(r.st); r.settle()
+        assertEquals(listOf(OutboxItem.State.Failed, OutboxItem.State.Held), r.states)
+        assertEquals(1, r.prompts.size)
+        assertFalse(r.model.outbox.items.any { r.model.outbox.isByUser(it.id) })
+    }
+
+    @Test fun laterMessagesDoNotGoWithoutTheOneBeforeThem() = runTest {
+        val r = open()
+        r.down()
+        r.send("delete the folder")
+        advanceTimeBy(Outbox.AUTO_SEND_LIMIT_MS - 60_000); r.settle()
+        r.send("now push it"); r.send("and tell me")
+        advanceTimeBy(60_000); r.settle()
+        assertEquals(listOf(OutboxItem.State.Late, OutboxItem.State.Held, OutboxItem.State.Held), r.states)
+        r.up()
+        assertTrue(r.prompts.isEmpty())
+        r.model.sendAgain(r.st, r.st.outgoing[0].id)
+        r.model.sendAgain(r.st, r.st.outgoing[1].id); r.settle()
+        r.model.discard(r.st, r.st.outgoing.last().id); r.settle()
+        r.bridge.endTurn(); r.settle()
+        r.settled("delete the folder", "now push it")
+    }
+
+    /** Written before the app had loaded the conversation: nobody knows what the user would have seen. */
+    @Test fun aMessageWrittenBlindIsTheUsersToSend() = runTest {
+        Clock.now = { 1_000_000L + testScheduler.currentTime }
+        val r = Rig(this).start()
+        r.st.agent = "claude"
+        r.model.watch(r.st)
+        r.send("blind")
+        r.bridge.othersWrote("elsewhere")
+        r.up()
+        assertEquals(listOf(OutboxItem.State.MovedOn), r.states)
+        assertTrue(r.bridge.ran.isEmpty())
+        r.model.sendAgain(r.st, r.st.outgoing.single().id); r.settle()
+        assertEquals(listOf("blind"), r.bridge.ran)
+    }
+
+    /** The queue tray is about to show a message sent into a running turn; when it does not, a bubble does. */
+    @Test fun aMessageMidTurnIsNotOutOfSightForLong() = runTest {
+        val r = open()
+        r.bridge.othersTurn(); r.settle()
+        r.link.on("session/prompt") { CompletableDeferred<JsonElement>().await() }
+        r.send("later")
+        assertTrue(r.st.outgoing.isEmpty())
+        advanceTimeBy(2_100); r.settle()
+        assertEquals(listOf("later"), r.st.outgoing.map { it.item.text })
+    }
+
+    // MARK: the link
+
+    @Test fun aPageThatDidNotComeIsAskedForInSmallerOnes() = runTest {
+        val r = open()
+        assertNull(r.bridge.pageBytes)
+        r.link.on("bridge/history") { throw BridgeError.timeout() }
+        r.st.hasMoreHistory = true; r.st.oldestHistoryCursor = 9
+        assertFalse(r.model.loadMoreHistory(r.st))
+        r.model.attach(r.st)
+        assertEquals(128L * 1024, r.bridge.pageBytes)
+        r.model.networkChanged()
+        r.model.attach(r.st)
+        assertNull(r.bridge.pageBytes)
     }
 
     @Test fun aStopNamesItsTurnAndIsRepeatedOnlyForThatTurn() = runTest {

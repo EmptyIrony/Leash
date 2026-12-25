@@ -38,6 +38,19 @@ pub fn save_config(cfg: &Value, dir: &str) -> std::io::Result<()> {
     write_private(&p, &(cfg.to_json_pretty() + "\n"))
 }
 
+/// Replace a file only its owner can read: beside it, then over it, and on disk before this returns. Killed at any point,
+/// the old file or the new one is there, never half of one.
+pub fn replace_private(path: &str, data: &str) -> std::io::Result<()> {
+    let tmp = format!("{}.new", path);
+    write_private(&tmp, data)?;
+    std::fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    // the rename itself is in the directory (a directory cannot be opened like this on Windows, nor needs to be)
+    #[cfg(unix)]
+    if let Some(dir) = std::path::Path::new(path).parent() { std::fs::File::open(dir)?.sync_all()?; }
+    Ok(())
+}
+
 /// Write a file only its owner can read (mode 0600 when it is created).
 pub fn write_private(path: &str, data: &str) -> std::io::Result<()> {
     let mut o = std::fs::OpenOptions::new();

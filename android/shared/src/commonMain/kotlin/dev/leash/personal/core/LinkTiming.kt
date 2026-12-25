@@ -26,8 +26,8 @@ class LinkTiming {
         if (openedAt == null) startedAt + OPEN_MS else openedAt + READY_MS + extra(announced, MOST_EXTRA_FOR_READY_MS)
 
     /** When a link whose ping is still unanswered counts as dead. Any frame that arrives is a sign of life. */
-    fun deadline(pingedAt: Long, heardAt: Long, patienceMs: Long): Long =
-        maxOf(pingedAt, heardAt) + patienceMs + extra(sent - confirmed + announced, MOST_EXTRA_MS)
+    fun deadline(pingedAt: Long, heardAt: Long, patienceMs: Long, mostExtraMs: Long = MOST_EXTRA_MS): Long =
+        maxOf(pingedAt, heardAt) + patienceMs + extra(sent - confirmed + announced, mostExtraMs)
 
     companion object {
         const val PING_EVERY_MS = 15_000L
@@ -45,11 +45,37 @@ class LinkTiming {
         /** At most this much more for bytes under way. */
         const val MOST_EXTRA_MS = 10 * 60_000L
         const val MOST_EXTRA_FOR_READY_MS = 2 * 60_000L
+        /** The same when there is a reason to doubt the link: what was given to a dead one must not hide that for minutes. */
+        const val MOST_EXTRA_FOR_CHECK_MS = 30_000L
         /** The bridge announces frames from this size on. */
         const val BULK_FRAME = 64 * 1024
         /** A changed network is acted on once it has been quiet this long, and starts at most one connection every [NETWORK_SPACING_MS]. */
         const val NETWORK_SETTLE_MS = 500L
         const val NETWORK_SPACING_MS = 3_000L
+    }
+}
+
+/**
+ * How much of a transcript is asked for at once. A page that did not come in time is asked for again in smaller ones, until the
+ * network changes.
+ */
+class PageSize {
+    /** Null: as large as the bridge makes them. */
+    var bytes: Long? = null
+        private set
+
+    fun missed(afterMs: Long, timedOut: Boolean) {
+        if (timedOut || afterMs >= SLOW_MS) bytes = maxOf(SMALLEST, (bytes ?: STANDARD) / 4)
+    }
+
+    fun reset() { bytes = null }
+
+    private companion object {
+        /** The bridge's own page, and the smallest it makes (bridge-rs snapshot.rs). */
+        const val STANDARD = 512L * 1024
+        const val SMALLEST = 64L * 1024
+        /** A connection that goes sooner did not go because of the page. */
+        const val SLOW_MS = 10_000L
     }
 }
 

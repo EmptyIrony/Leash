@@ -774,6 +774,7 @@ class AppModelTest {
         val r = Rig(this)
         connect(r)
         val st = r.opened("a")
+        r.model.watch(st)
         r.link.on("session/prompt") { throw BridgeError.lockedElsewhere("cli") }
         r.model.send(st, "hello", attachments = listOf(jsonObj("type" to "resource_link", "uri" to "file:///x/a.txt", "name" to "a.txt")))
         runCurrent()
@@ -781,7 +782,8 @@ class AppModelTest {
         assertFalse(st.running)
         assertFalse("a" in r.state.running)
         assertEquals("cli", st.lockedBy)
-        assertEquals("hello\n[@a.txt](file:///x/a.txt)", st.unsentDraft)
+        assertEquals("hello\n[@a.txt](file:///x/a.txt)", r.model.takeBack(st)!!.text)
+        assertTrue(r.model.outbox.items.isEmpty() && st.outgoing.isEmpty())
         assertEquals(listOf("a"), r.hooks.aborted)
     }
 
@@ -806,25 +808,27 @@ class AppModelTest {
         val r = Rig(this)
         connect(r)
         val st = r.opened("a")
+        r.model.watch(st)
         r.link.on("session/prompt") { throw BridgeError(BridgeError.CHANGED_ELSEWHERE, "changed") }
         r.link.on("bridge/attach") { attachResult() }
         r.model.send(st, "hello")
         runCurrent()
         assertEquals(2, r.link.callsOf("session/prompt").size)
         assertEquals(Problem("changed"), st.composerError)
-        assertEquals("hello", st.unsentDraft)
+        assertEquals("hello", r.model.takeBack(st)!!.text)
     }
 
     @Test fun aRefusedSendPutsTheDraftBackWithTheError() = runTest {
         val r = Rig(this)
         connect(r)
         val st = r.opened("a")
+        r.model.watch(st)
         r.link.on("session/prompt") { throw BridgeError(-32000, "agent is down") }
         r.model.send(st, "hello")
         runCurrent()
         assertTrue(st.outgoing.isEmpty())
         assertFalse(st.running)
-        assertEquals("hello", st.unsentDraft)
+        assertEquals("hello", r.model.takeBack(st)!!.text)
         assertEquals(Problem("agent is down"), st.composerError)
         assertTrue(Haptic.Error in r.hooks.haptics)
     }
@@ -833,14 +837,16 @@ class AppModelTest {
         val r = Rig(this)
         connect(r)
         val st = r.opened("a")
+        r.model.watch(st)
         r.link.on("bridge/upload") { throw BridgeError(-32000, "disk full") }
         r.model.send(st, "hello", listOf(byteArrayOf(1)), files = listOf(PendingFile("a.txt", byteArrayOf(2))))
         // the file is encoded on another thread
-        for (n in 1..500) { runCurrent(); if (st.unsentDraft != null) break; Thread.sleep(10) }
+        for (n in 1..500) { runCurrent(); if (st.givenBack.isNotEmpty()) break; Thread.sleep(10) }
         assertTrue(r.link.callsOf("session/prompt").isEmpty())
-        assertEquals("hello", st.unsentDraft)
-        assertEquals(1, st.unsentImages!!.size)
-        assertEquals(listOf("a.txt"), st.unsentFiles!!.map { it.name })
+        val back = r.model.takeBack(st)!!
+        assertEquals("hello", back.text)
+        assertEquals(1, back.images.size)
+        assertEquals(listOf("a.txt"), back.files.map { it.name })
         assertTrue(st.outgoing.isEmpty())
         assertFalse(st.running)
     }
@@ -886,14 +892,16 @@ class AppModelTest {
         val r = Rig(this)
         connect(r)
         val st = r.model.store("a")
+        r.model.watch(st)
         st.queued = listOf(QueuedMessage("q1", "x", 1))
         r.link.on("bridge/unqueue") { jsonObj("id" to "q1", "prompt" to listOf(jsonObj("type" to "text", "text" to "later"),
             jsonObj("type" to "image", "data" to "AQI="), jsonObj("type" to "resource_link", "uri" to "file:///x/a.txt", "name" to "a.txt"))) }
         r.model.unqueue(st, st.queued[0])
         assertTrue(st.queued.isEmpty())
         runCurrent()
-        assertEquals("later\n[@a.txt](file:///x/a.txt)", st.unsentDraft)
-        assertEquals(1, st.unsentImages!!.size)
+        val back = r.model.takeBack(st)!!
+        assertEquals("later\n[@a.txt](file:///x/a.txt)", back.text)
+        assertEquals(1, back.images.size)
     }
 
     @Test fun anUnqueueOfAMessageThatAlreadyWentOutIsQuiet() = runTest {
@@ -904,7 +912,7 @@ class AppModelTest {
         r.link.on("bridge/unqueue") { throw BridgeError(BridgeError.ALREADY_SENT, "sent") }
         r.model.unqueue(st, st.queued[0]); runCurrent()
         assertNull(st.composerError)
-        assertNull(st.unsentDraft)
+        assertTrue(st.givenBack.isEmpty() && r.model.outbox.items.isEmpty())
     }
 
     @Test fun removeThenUndoPutsTheMessageBackWhereItWas() = runTest {

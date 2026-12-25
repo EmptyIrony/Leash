@@ -198,7 +198,8 @@ class DemoBridgeTest {
         advanceTimeBy(500); runCurrent()
         m.send(st, "not sure this arrived")
         advanceTimeBy(500); runCurrent()
-        assertEquals(listOf(OutboxItem.State.MovedOn, OutboxItem.State.Unsure), st.outgoing.map { it.state })
+        // what the user sends goes before what was not sent
+        assertEquals(listOf(OutboxItem.State.Unsure, OutboxItem.State.MovedOn), st.outgoing.map { it.state })
         assertFalse(st.running)
         for (o in st.outgoing) m.discard(st, o.id)
         advanceTimeBy(500); runCurrent()

@@ -31,9 +31,7 @@ extension AppModel {
         } else {
             // In-place rewind: resync the truncated transcript and restore the undone prompt into the composer.
             await attach(s)
-            if !result.promptText.isEmpty {
-                s.unsentDraft = result.promptText
-            }
+            putBack(result.promptText, s)
         }
         return result
     }

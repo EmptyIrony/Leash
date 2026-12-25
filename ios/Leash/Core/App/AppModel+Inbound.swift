@@ -123,6 +123,7 @@ extension AppModel {
                 s.running = isRunning
                 if !isRunning { s.lastStopReason = turn.stopReason }
             }
+            if !isRunning { turnEnded(sid, stopReason: turn.stopReason) }
             if let i = sessions.firstIndex(where: { $0.id == sid }) {
                 var row = sessions[i]
                 row.running = isBusy
@@ -173,6 +174,7 @@ extension AppModel {
         case "shell":
             guard let push = decodeOrReport(m, as: ShellPush.self, what: "shell push") else { return }
             stores[push.sessionId]?.shellRunning = push.running
+            if !push.running { turnEnded(push.sessionId, stopReason: nil, kind: .shell) }
         case "session_flags":
             guard let push = decodeOrReport(m, as: SessionFlagsPush.self, what: "session_flags push") else { return }
             if let s = stores[push.sessionId] { s.autoApprove = push.autoApprove }
@@ -187,7 +189,9 @@ extension AppModel {
             guard let push = decodeOrReport(m, as: SessionLockedPush.self, what: "session_locked push") else { return }
             let sid = push.sessionId
             let by = push.lockedBy
+            outbox.conversationLeft(sid)
             if let s = stores[sid], !s.running { s.lockedBy = by; s.attached = false; s.pendingAttach = false }
+            if let s = stores[sid] { refreshOutgoing(s) }
             if let i = sessions.firstIndex(where: { $0.id == sid }), sessions[i].lockedBy != by {
                 withAnimation(Motion.layout) { sessions[i].lockedBy = by }
             }

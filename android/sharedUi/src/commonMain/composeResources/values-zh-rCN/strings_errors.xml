@@ -27,6 +27,8 @@
     <string name="issue_file_too_large">%1$s 超过 %2$s</string>
     <string name="issue_upload_failed">上传失败</string>
     <string name="issue_no_file_data">Bridge 没有返回文件内容</string>
+    <string name="issue_unreadable">无法读取：%1$s</string>
+    <string name="issue_unreadable_photo">无法读取：照片</string>
     <string name="issue_no_session_id">Agent 没有返回 session id</string>
     <string name="issue_no_answer">没有收到回答。</string>
     <string name="issue_unanswered">连接中断，没有收到结果，请先确认是否已生效。</string>
