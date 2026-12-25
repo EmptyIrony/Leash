@@ -35,13 +35,30 @@ final class ProjectReplyState {
     var error: String?
     private(set) var sent: [ProjectSentReply] = []
     /// Goes up when something wants the cursor in the field.
-    var focusTick = 0
+    private(set) var focusTick = 0
+    #if os(macOS)
+    /// The user asked for the field, which the Mac shows only then, or while something is in it.
+    var isOpen = false
+    /// The field that opens takes the cursor.
+    @ObservationIgnored var takesCursor = false
+    /// It closes because its words were sent.
+    @ObservationIgnored var closesBySending = false
+    #endif
 
     @ObservationIgnored private var uploaded: [String: JSON] = [:]
     @ObservationIgnored private var seen: Set<String> = []
     private var projects: ProjectsModel { .shared }
 
     var hasAttachments: Bool { !images.isEmpty || !files.isEmpty }
+
+    /// Puts the cursor in the field; on the Mac this also opens it.
+    func write() {
+        #if os(macOS)
+        isOpen = true
+        takesCursor = true
+        #endif
+        focusTick += 1
+    }
 
     // MARK: attachments
 
@@ -157,3 +174,26 @@ final class ProjectReplyState {
         AccessibilityNotification.Announcement(message).post()
     }
 }
+
+#if os(macOS)
+/// The replies being written, by task: what was picked for one is still there after a look at another task.
+@MainActor
+final class MacProjectReplies {
+    static let shared = MacProjectReplies()
+    private var byTask: [String: ProjectReplyState] = [:]
+
+    subscript(task: String) -> ProjectReplyState {
+        if let r = byTask[task] { return r }
+        let r = ProjectReplyState()
+        byTask[task] = r
+        return r
+    }
+
+    /// The task's page closed: an empty field is closed with it, and nothing is kept for it.
+    func leave(_ task: String) {
+        guard let r = byTask[task] else { return }
+        r.isOpen = false
+        if !r.hasAttachments, !r.uploading, r.sent.isEmpty, r.error == nil { byTask[task] = nil }
+    }
+}
+#endif

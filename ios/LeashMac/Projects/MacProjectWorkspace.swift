@@ -88,10 +88,6 @@ private struct MacProjectColumns: View {
             divider(height: height)
             if showsPane {
                 MacProjectPane(project: project, state: state, layout: layout)
-                    .overlay(alignment: .top) {
-                        // from the toolbar, whose glass has no edge of its own over it
-                        if stacked { Rectangle().fill(Theme.macHairline).frame(height: 1) }
-                    }
                     .transition(.opacity)
                     .splitPart(.pane, length: paneLength(height))
             }
@@ -104,10 +100,15 @@ private struct MacProjectColumns: View {
     private func paneLength(_ total: CGFloat) -> CGFloat? {
         guard stacked else { return side ? layout.paneWidth : nil }
         switch state.paneMode {
-        case .split: return MacProjectLayout.paneHeight(total: total, ratio: prefs.ratio)
+        case .split: return splitHeight(total)
         case .collapsed: return MacProjectLayout.tabBarHeight
         case .maximized: return nil
         }
+    }
+
+    /// As tall as what it shows, or as the user left it.
+    private func splitHeight(_ total: CGFloat) -> CGFloat {
+        MacProjectLayout.paneHeight(total: total, content: state.paneContent, needs: state.paneNeed, dragged: prefs.dragged[state.paneContent])
     }
 
     @ViewBuilder private func divider(height: CGFloat) -> some View {
@@ -118,7 +119,8 @@ private struct MacProjectColumns: View {
             MacVerticalSplitHandle(
                 onDragChanged: { dy in drag(dy, height: height) },
                 onDragEnded: { dragStart = nil },
-                onReset: { withAnimation(Motion.layout) { prefs.ratio = MacProjectPanePrefs.defaultRatio } }
+                onReset: { withAnimation(Motion.layout) { prefs.dragged[state.paneContent] = nil } },
+                isQuiet: true
             )
             .splitPart(.divider, length: MacVerticalSplitHandle.height)
         } else if stacked {
@@ -130,13 +132,13 @@ private struct MacProjectColumns: View {
     /// From the height on screen, so the divider follows the pointer also where the pane stands at its minimum.
     private func drag(_ dy: CGFloat, height: CGFloat) {
         guard height > 0 else { return }
-        let base = dragStart ?? MacProjectLayout.paneHeight(total: height, ratio: prefs.ratio) / height
+        let base = dragStart ?? splitHeight(height) / height
         if dragStart == nil { dragStart = base }
         let next = min(max(base + dy / height, MacProjectLayout.ratios.lowerBound), MacProjectLayout.ratios.upperBound)
-        if abs(next - prefs.ratio) > 0.0005 { prefs.ratio = next }
+        if abs(next - (prefs.dragged[state.paneContent] ?? 0)) > 0.0005 { prefs.dragged[state.paneContent] = next }
     }
 
-    /// Beside the pane what waits is on screen already; stacked, the list may be scrolled away or on another tab.
+    /// Beside the pane, and in the overview, what waits is on screen already.
     @ViewBuilder private var strip: some View {
         let items = ProjectsModel.shared.waiting(in: project)
         if showsStrip(items) {
@@ -152,7 +154,7 @@ private struct MacProjectColumns: View {
     private func showsStrip(_ items: [ProjectWaitingItem]) -> Bool {
         switch layout.kind {
         case .side: return false
-        case .stacked: return state.showsStrip(for: items)
+        case .stacked: return !state.showsOverview && state.showsStrip(for: items)
         case .paging: return state.page != .tasks && state.showsStrip(for: items)
         }
     }

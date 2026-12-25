@@ -8,14 +8,16 @@ struct MacVerticalSplitHandle: View {
     let onDragChanged: (CGFloat) -> Void
     let onDragEnded: () -> Void
     let onReset: () -> Void
+    /// On the ground of what is over it, so that one line parts it from what is under it.
+    var isQuiet = false
 
     @State private var hovering = false
     @State private var dragging = false
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: isQuiet ? .bottom : .center) {
             Rectangle()
-                .fill(Theme.bgRaised)
+                .fill(isQuiet ? Theme.macSunkenBg : Theme.bgRaised)
             Rectangle()
                 .fill(hovering || dragging ? Theme.accent.opacity(0.45) : Theme.macHairline)
                 .frame(height: hovering || dragging ? 1.5 : 1)

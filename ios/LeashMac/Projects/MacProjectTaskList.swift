@@ -7,7 +7,6 @@ struct MacProjectTaskList: View {
     let state: MacProjectsState
     /// The pane's: a short one folds the graph.
     let height: CGFloat
-    let selected: String?
 
     /// nil until the user folds or unfolds it: it is open once everything is done.
     @State private var doneOpen: Bool?
@@ -124,27 +123,17 @@ struct MacProjectTaskList: View {
         case .coordinator(let item):
             ProjectWaitCard(item: item, showsProject: false)
                 .padding(.bottom, 8)
-        case .waiting(let task, let item):
+        case .waiting(_, let item):
             ProjectWaitCard(item: item, showsProject: false)
-                .overlay { ring(task) }
                 .padding(.bottom, 8)
         case .task(let task, let first):
-            MacProjectTaskRow(project: project, task: task, selected: task.id == selected, divided: !first)
+            MacProjectTaskRow(project: project, task: task, divided: !first)
         case .more:
             Button("Show All") { withAnimation(Motion.layout) { showsAllDone = true } }
                 .buttonStyle(.borderless)
                 .font(Theme.MacFont.trayDetail)
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
-        }
-    }
-
-    /// A waiting card has no selected look of its own.
-    @ViewBuilder private func ring(_ task: ProjectTask) -> some View {
-        if task.id == selected {
-            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                .strokeBorder(Theme.accent.opacity(0.7), lineWidth: 1.5)
-                .allowsHitTesting(false)
         }
     }
 }

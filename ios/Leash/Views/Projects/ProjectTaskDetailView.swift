@@ -7,10 +7,7 @@ struct ProjectTaskDetailView: View {
     let projectId: String
     let taskId: String
     #if os(macOS)
-    /// Its conversation and menu beside the title: no bar over the page has them.
-    var showsCommands = false
-    /// Little height to share between the page and its dock.
-    var isShort = false
+    var style = MacProjectTaskPageStyle()
     #endif
     private var projects: ProjectsModel { .shared }
 
@@ -25,7 +22,7 @@ struct ProjectTaskDetailView: View {
 
     private func page(_ project: Project, _ task: ProjectTask) -> some View {
         #if os(macOS)
-        ProjectTaskPage(project: project, task: task, showsCommands: showsCommands, isShort: isShort)
+        ProjectTaskPage(project: project, task: task, style: style)
         #else
         ProjectTaskPage(project: project, task: task)
         #endif
@@ -35,13 +32,23 @@ struct ProjectTaskDetailView: View {
 private struct ProjectTaskPage: View {
     let project: Project
     let task: ProjectTask
-    #if os(macOS)
-    let showsCommands: Bool
-    let isShort: Bool
-    #endif
-
-    @State private var reply = ProjectReplyState()
+    @State private var reply: ProjectReplyState
     @State private var width: CGFloat = 0
+    #if os(macOS)
+    let style: MacProjectTaskPageStyle
+    @State private var contentHeight: CGFloat = 0
+    @State private var dockHeight: CGFloat = 0
+
+    init(project: Project, task: ProjectTask, style: MacProjectTaskPageStyle) {
+        (self.project, self.task, self.style) = (project, task, style)
+        _reply = State(initialValue: MacProjectReplies.shared[task.id])
+    }
+    #else
+    init(project: Project, task: ProjectTask) {
+        (self.project, self.task) = (project, task)
+        _reply = State(initialValue: ProjectReplyState())
+    }
+    #endif
     @State private var loadError: String?
     @State private var loadedAt = Date.distantPast
     /// Try Again after the record failed to load.
@@ -68,9 +75,14 @@ private struct ProjectTaskPage: View {
         // under the page, not over it: whatever the reply grows to, neither covers the other
         VStack(spacing: 0) {
             page.frame(minHeight: 0)
-            MacProjectTaskDock(project: project, task: task, reply: reply, isShort: isShort)
+            MacProjectTaskDock(project: project, task: task, reply: reply, style: style, margin: margin)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
                 .layoutPriority(1)
         }
+        .onChange(of: contentHeight + dockHeight) { _, height in
+            if contentHeight > 0, dockHeight > 0 { style.onHeight(height) }
+        }
+        .onDisappear { MacProjectReplies.shared.leave(task.id) }
         #else
         page.safeAreaBar(edge: .bottom, spacing: 0) { dock }
         #endif
@@ -82,8 +94,11 @@ private struct ProjectTaskPage: View {
                 .padding(.horizontal, margin)
                 .padding(.top, 12)
                 .padding(.bottom, 20)
-                .frame(maxWidth: isWide ? 1120 : 760, alignment: .leading)
+                .frame(maxWidth: readingWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
+                #if os(macOS)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                #endif
         }
         #if os(iOS)
         .scrollDismissesKeyboard(.interactively)
@@ -96,12 +111,15 @@ private struct ProjectTaskPage: View {
     // MARK: layout
 
     #if os(macOS)
-    private var isWide: Bool { width >= 980 }
-    private var margin: CGFloat { width < 560 ? 16 : 24 }
+    private let isWide = false
+    private var margin: CGFloat { width < 560 ? 16 : 20 }
+    /// The conversation's own column.
+    private var readingWidth: CGFloat { Theme.readingWidth }
     #else
     @Environment(\.verticalSizeClass) private var verticalSize
     private var isWide: Bool { verticalSize == .compact && width >= 700 }
     private var margin: CGFloat { 16 }
+    private var readingWidth: CGFloat { isWide ? 1120 : 760 }
     #endif
 
     @ViewBuilder private var content: some View {
@@ -135,14 +153,7 @@ private struct ProjectTaskPage: View {
     }
 
     private var header: some View {
-        #if os(macOS)
-        HStack(alignment: .top, spacing: 8) {
-            ProjectTaskHeader(task: task)
-            if showsCommands { MacProjectTaskCommands(project: project, task: task) }
-        }
-        #else
         ProjectTaskHeader(task: task)
-        #endif
     }
 
     /// How it got there.
@@ -153,7 +164,7 @@ private struct ProjectTaskPage: View {
 
     @ViewBuilder private var waiting: some View {
         if task.needsYou {
-            ProjectWaitBlock(project: project, task: task, request: projects.request(for: task), place: .page) { reply.focusTick += 1 }
+            ProjectWaitBlock(project: project, task: task, request: projects.request(for: task), place: .page) { reply.write() }
                 .projectCard(attention: true)
                 .transition(Motion.reveal)
         }
@@ -180,7 +191,7 @@ private struct ProjectTaskPage: View {
                             .messageMenu(summary, markdown: true)
                     }
                     if task.status == .readyForReview {
-                        ProjectReviewActions(project: project, task: task) { reply.focusTick += 1 }
+                        ProjectReviewActions(project: project, task: task) { reply.write() }
                     }
                 }
                 .projectCard()
@@ -267,7 +278,7 @@ private struct ProjectTaskPage: View {
         Task {
             // a field in a page that is still sliding in does not keep the cursor
             try? await Task.sleep(for: .milliseconds(400))
-            reply.focusTick += 1
+            withAnimation(Motion.layout) { reply.write() }
         }
     }
 }

@@ -9061,6 +9061,16 @@
         }
       }
     },
+    "Reply (R)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回复 (R)"
+          }
+        }
+      }
+    },
     "Reply to this task…": {
       "localizations": {
         "zh-Hans": {
