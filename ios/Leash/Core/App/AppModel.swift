@@ -29,6 +29,10 @@ final class AppModel {
 
     // live state
     var connection: BridgeConnection.State = .idle
+    /// How this device currently reaches the bridge (direct vs Tailscale DERP relay, or local/unknown).
+    var linkPath: LinkPathPush?
+    /// Smoothed WebSocket ping-to-pong round-trip latency in ms.
+    var linkLatencyMs: Int?
     var agentState: String = "unknown"
     var agentError: AgentProblem?
     var agentName: String?
@@ -92,11 +96,24 @@ final class AppModel {
     }
     /// when each running turn began
     @ObservationIgnored var turnStarts: [String: Date] = [:]
+    /// Sessions the user wrote into directly on this device (so a task conversation behaves like an ordinary one).
+    @ObservationIgnored var userPromptedSessions: Set<String> = []
     @ObservationIgnored var backgroundJobs = 0
     /// Conversations started with Phone Use (the bridge says so on create and attach), kept across launches.
     @ObservationIgnored private(set) var phoneUseSessions: Set<String> = [] { didSet { if persistSettings { UserDefaults.standard.set(Array(phoneUseSessions), forKey: "phoneUseSessions") } } }
     var notifier: LocalNotifier { .shared }
-    let link = BridgeConnection()
+    let link: BridgeConnection
+    /// The user's messages the bridge has not confirmed (AppModel+Outbox).
+    @ObservationIgnored let outbox: Outbox
+    /// Of transcripts, on this network.
+    @ObservationIgnored var pageSize = PageSize()
+    /// Outbox messages whose turn is shown before the bridge says it runs.
+    @ObservationIgnored var openingTurns: Set<String> = []
+    /// Conversations attached only until their waiting messages are out.
+    @ObservationIgnored var borrowed: Set<String> = []
+    @ObservationIgnored var deadlineTask: Task<Void, Never>?
+    /// Stops the connection swallowed, by conversation: the turn (its `startedAt`) each was for.
+    @ObservationIgnored var stops: [String: Double] = [:]
     /// Built-in Tailscale (Settings): the bridge connection goes through the node it runs in-process.
     let tailnet = TailnetController()
     /// moves with every list asked for or pushed: only the newest one is applied
@@ -144,10 +161,14 @@ final class AppModel {
         return (h, p, t)
     }
 
-    init(persisting: Bool = true) {
+    /// `outboxDisk`: where unsent messages are kept (tests; the app's own place otherwise).
+    init(persisting: Bool = true, outboxDisk: OutboxDisk? = nil) {
         let inUnitTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         let testArgs = (persisting && !inUnitTests) ? Self.testBridgeArgs() : nil
-        self.persistSettings = persisting && !inUnitTests && testArgs == nil
+        let persists = persisting && !inUnitTests && testArgs == nil
+        self.persistSettings = persists
+        self.outbox = Outbox(disk: outboxDisk ?? (persists ? OutboxDisk.standard() : nil))
+        self.link = BridgeConnection(installId: persists ? Self.installId() : UUID().uuidString)
         self.bypassTailnetForTesting = !persisting || inUnitTests || testArgs != nil
         if !inUnitTests {
             Task.detached(priority: .utility) { FetchedFile.cleanupStaleTempFiles() }
@@ -188,11 +209,33 @@ final class AppModel {
         link.onState = { [weak self] s in
             guard let self else { return }
             if case .failed = s, self.connection != s { Haptics.error() }   // e.g. token rejected
+            let wasUp = self.connection == .connected
             self.connection = s
+            if s != .connected {
+                self.linkPath = nil
+                self.linkLatencyMs = nil
+            }
+            if wasUp { self.linkWentDown() }
+        }
+        link.onLatency = { [weak self] ms in
+            guard let self else { return }
+            if self.linkLatencyMs != ms { self.linkLatencyMs = ms }
+        }
+        link.onNetworkChange = { [weak self] in
+            self?.tailnet.networkChanged()
+            self?.pageSize.reset()
         }
         link.onMessage = { [weak self] m in self?.handle(m) }
         link.agentLabel = { [weak self] id in self?.agentLabel(id) ?? id }
         if isConfigured { reconfigure() }
+    }
+
+    /// Tells this installation from the user's other devices, on the bridge.
+    private static func installId() -> String {
+        if let id = UserDefaults.standard.string(forKey: "installId") { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: "installId")
+        return id
     }
 
     func reconfigure() {
@@ -221,7 +264,7 @@ final class AppModel {
 
     func foreground() {
         guard isConfigured else { return }
-        link.ensureConnected()
+        link.check()
         if isConnected {
             Task { await refreshSessions() }
             Task { await refreshQuota() }

@@ -138,7 +138,7 @@ extension ChatView {
               !store.running,
               !store.shellRunning,
               store.lockedBy == nil,
-              store.pendingEcho?.item !== m,
+              !store.outgoing.contains(where: { $0.item === m }),
               model.isReady(store.agent),
               model.agent(store.agent)?.canUndo == true else { return false }
         let trimmed = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -179,23 +179,26 @@ extension ChatView {
                 await model.attach(store)
             }
             .task(id: store.sessionId) { await model.refreshQuotaIfStale() }
-            .task(id: store.pendingEcho?.id) { await watchSending() }
+            .task(id: store.outgoing.first(where: { $0.note == .sending })?.id) { await watchSending() }
             .onChange(of: store.sessionId) { old, _ in switchConversation(from: old) }
             #if os(macOS)
             .onChange(of: pickerItems) { _, items in loadPicked(items) }
-            .onChange(of: store.unsentDraft) { _, t in
-                // a queued message taken back goes in front of whatever is being typed
-                if let t, !t.isEmpty { draft = draft.isEmpty ? t : t + "\n" + draft; store.unsentDraft = nil }
-            }
-            .onChange(of: store.unsentImages) { _, imgs in
-                if let imgs, !imgs.isEmpty { images.insert(contentsOf: imgs, at: 0); store.unsentImages = nil }
+            .onChange(of: store.givenBack) { _, _ in
+                // goes in front of whatever is being typed
+                guard let back = model.takeBack(store) else { return }
+                if !back.text.isEmpty {
+                    draft = draft.isEmpty ? back.text : back.text + "\n" + draft
+                    model.setDraft(draft, for: store.sessionId)   // its only copy now
+                }
+                images.insert(contentsOf: back.images, at: 0)
+                files.insert(contentsOf: back.files, at: 0)
             }
             #endif
         return base
             .haptic(.impact(weight: .light), trigger: sendTick)                                   // message leaves
             .haptic(.impact(flexibility: .rigid, intensity: 0.9), trigger: stopTick)              // hard stop
-            .haptic(.warning, trigger: pendingHere.count) { old, new in new > old }               // agent needs you
-            .haptic(.success, trigger: store.running) { was, now in was && !now && turnWasLong }  // long task done
+            .haptic(.warning, trigger: pendingHere.count) { old, new in new > old && scenePhase == .active && model.isOnScreen(store.sessionId) }
+            .haptic(.success, trigger: store.running) { was, now in was && !now && turnWasLong && scenePhase == .active && model.isOnScreen(store.sessionId) }
             #if os(macOS)
             .haptic(.selection, trigger: images.count + files.count) { old, new in new > old }     // photo / file attached
             #endif
@@ -283,8 +286,6 @@ extension ChatView {
         pickerItems = []
         showFileImporter = false
         showPhotoPicker = false
-        uploading = false
-        uploadError = nil
         #else
         iosComposer.reset(draft: model.drafts[store.sessionId] ?? "")
         #endif

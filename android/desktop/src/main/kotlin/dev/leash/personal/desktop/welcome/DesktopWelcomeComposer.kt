@@ -47,8 +47,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.PendingFile
-import dev.leash.personal.core.toProblem
-import dev.leash.personal.core.upload
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.shell_close
@@ -103,7 +101,6 @@ import dev.leash.personal.ui.welcome.WorkspaceResolution
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import org.jetbrains.compose.resources.stringResource
 import java.awt.FileDialog
@@ -192,9 +189,7 @@ private suspend fun AppModel.launchFromHome(s: WelcomeComposerState, cwd: String
         st.modelOption?.let { opt -> if (modelVal.isNotEmpty() && opt.choices.any { it.value == modelVal } && (opt.current as? JsonPrimitive)?.content != modelVal) setConfig(st, opt, JsonPrimitive(modelVal)) }
         st.effortOption?.let { opt -> if (!effortVal.isNullOrEmpty() && opt.choices.any { it.value == effortVal } && (opt.current as? JsonPrimitive)?.content != effortVal) setConfig(st, opt, JsonPrimitive(effortVal)) }
         if (!modeVal.isNullOrEmpty()) choose(modeVal, st)
-        val links = mutableListOf<JsonElement>()
-        for (f in files) links += upload(f, st)
-        send(st, text, attachments = links)
+        send(st, text, files = files)
         s.draft = ""
         s.files.clear()
         onStarted(sid)

@@ -85,7 +85,7 @@ fn serve_takes_a_phone_and_stops_on_sigterm() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let sid = r.split(r#""sessionId":""#).nth(1).and_then(|x| x.split('"').next()).unwrap_or_else(|| panic!("{}", r)).to_string();
-    ws_send(&mut s, &format!(r#"{{"op":"call","id":2,"method":"session/prompt","params":{{"sessionId":"{}","prompt":[{{"type":"text","text":"hi"}}]}}}}"#, sid));
+    ws_send(&mut s, &format!(r#"{{"op":"call","id":2,"method":"session/prompt","params":{{"id":"p1","sessionId":"{}","prompt":[{{"type":"text","text":"hi"}}]}}}}"#, sid));
     ws_text_until(&mut s, r#""op":"update""#);
     assert!(ws_text_until(&mut s, r#""id":2"#).contains("end_turn"));
     // SIGTERM: a clean shutdown

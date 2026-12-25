@@ -295,7 +295,7 @@ struct RequestSubagent: Codable, Hashable, Sendable {
 /// Answer it with `{op: "reply", key, result}`.
 struct AgentRequest: Codable, Hashable, Sendable {
     let agentId: String
-    /// The bridge's id for it (`claude:r3`: its agent first).
+    /// The bridge's id for it (`claude:r3.5f0c`: its agent first; the end is this bridge run's, so no later request has it).
     let key: String
     let method: RequestMethod
     let sessionId: String
@@ -386,15 +386,19 @@ struct AttachParams: Codable, Hashable, Sendable {
     /// A fresh snapshot is cut to its newest `pageBytes` (default 512 KB); older pages come from `bridge/history`.
     let paged: Bool?
     let pageBytes: Int?
+    /// The ids of the prompts and shell commands the app has not seen confirmed: `AttachResult.outbox` says what became
+    /// of each, as of this snapshot.
+    let outbox: [String]?
     let agent: String?
 
-    init(sessionId: String, sinceSeq: Int?, epoch: String?, cwd: String?, paged: Bool?, pageBytes: Int?, agent: String?) {
+    init(sessionId: String, sinceSeq: Int?, epoch: String?, cwd: String?, paged: Bool?, pageBytes: Int?, outbox: [String]?, agent: String?) {
         self.sessionId = sessionId
         self.sinceSeq = sinceSeq
         self.epoch = epoch
         self.cwd = cwd
         self.paged = paged
         self.pageBytes = pageBytes
+        self.outbox = outbox
         self.agent = agent
     }
 }
@@ -408,13 +412,16 @@ struct QueuedPrompt: Codable, Hashable, Sendable {
     let fileCount: Int
     /// When it was queued (bridge ms).
     let at: Double
+    /// The id its app gave it (`PromptParams.id`); absent on the bridge's own.
+    let promptId: String?
 
-    init(id: String, text: String, imageCount: Int, fileCount: Int, at: Double) {
+    init(id: String, text: String, imageCount: Int, fileCount: Int, at: Double, promptId: String?) {
         self.id = id
         self.text = text
         self.imageCount = imageCount
         self.fileCount = fileCount
         self.at = at
+        self.promptId = promptId
     }
 }
 
@@ -446,6 +453,36 @@ struct PromptCache: Codable, Hashable, Sendable {
         self.missUsd = missUsd
         self.notable = notable
         self.savedUsd = savedUsd
+    }
+}
+
+/// What became of a prompt (or a "!" shell command) by the id its app gave it.
+enum PromptState: String, Codable, Hashable, Sendable {
+    /// The bridge has not taken it: it never got here, it was refused, or it still waited (in the queue, say) when the
+    /// bridge stopped. Sending it is safe.
+    case unknown
+    /// It is being looked at.
+    case accepted
+    /// It waits in the conversation's queue.
+    case queued
+    /// The agent has it, and its turn is not over.
+    case running
+    /// The agent had it and its turn is over.
+    case done
+    /// It was taken back before it went out, and will not run.
+    case dropped
+    /// It was going to the agent when the bridge stopped, and nothing says whether it arrived: only the user can decide.
+    case unsure
+}
+
+/// One prompt's state in `AttachResult.outbox`.
+struct PromptStatus: Codable, Hashable, Sendable {
+    let id: String
+    let state: PromptState
+
+    init(id: String, state: PromptState) {
+        self.id = id
+        self.state = state
     }
 }
 
@@ -482,8 +519,10 @@ struct AttachResult: Codable, Hashable, Sendable {
     let oldestCursor: Int?
     /// Its prompt cache, when the bridge knows of one.
     let cache: PromptCache?
+    /// What became of the prompts asked about (`AttachParams.outbox`), in that order.
+    let outbox: [PromptStatus]?
 
-    init(sessionId: String, cwd: String?, epoch: String, lastSeq: Int, reset: Bool, running: Bool, subagents: Int, lastStopReason: String?, turnStartedAt: Double?, bytesPerToken: Double, title: String?, autoApprove: Bool, phoneUse: Bool, extensions: [String], queue: [QueuedPrompt], hasMore: Bool?, oldestCursor: Int?, cache: PromptCache?) {
+    init(sessionId: String, cwd: String?, epoch: String, lastSeq: Int, reset: Bool, running: Bool, subagents: Int, lastStopReason: String?, turnStartedAt: Double?, bytesPerToken: Double, title: String?, autoApprove: Bool, phoneUse: Bool, extensions: [String], queue: [QueuedPrompt], hasMore: Bool?, oldestCursor: Int?, cache: PromptCache?, outbox: [PromptStatus]?) {
         self.sessionId = sessionId
         self.cwd = cwd
         self.epoch = epoch
@@ -502,6 +541,7 @@ struct AttachResult: Codable, Hashable, Sendable {
         self.hasMore = hasMore
         self.oldestCursor = oldestCursor
         self.cache = cache
+        self.outbox = outbox
     }
 }
 
@@ -903,8 +943,10 @@ struct BridgeHost: Codable, Hashable, Sendable {
     let team: Bool
     /// Usage reports (`bridge/usage`).
     let usage: Bool
+    /// This run of the bridge: a call sent again with its `once` key is only recognized by the run that had it first.
+    let boot: String
 
-    init(version: String, protocolVersion: Int, hostname: String, home: String, platform: String, multiAgent: Bool, team: Bool, usage: Bool) {
+    init(version: String, protocolVersion: Int, hostname: String, home: String, platform: String, multiAgent: Bool, team: Bool, usage: Bool, boot: String) {
         self.version = version
         self.protocolVersion = protocolVersion
         self.hostname = hostname
@@ -913,6 +955,7 @@ struct BridgeHost: Codable, Hashable, Sendable {
         self.multiAgent = multiAgent
         self.team = team
         self.usage = usage
+        self.boot = boot
     }
 }
 
@@ -1470,6 +1513,16 @@ struct BtwParams: Codable, Hashable, Sendable {
     }
 }
 
+/// The `bulk` push: a large frame (`bytes`) comes next on this connection. On a slow one nothing else is heard until it is
+/// through, which is not a dead connection: the app waits longer for its `pong`.
+struct BulkPush: Codable, Hashable, Sendable {
+    let bytes: Int
+
+    init(bytes: Int) {
+        self.bytes = bytes
+    }
+}
+
 /// What went wrong.
 enum CallFailure: String, Codable, Hashable, Sendable {
     /// The bridge has no such conversation (any more).
@@ -1651,10 +1704,13 @@ struct CallProblem: Codable, Hashable, Sendable {
 /// `session/cancel` params: Stop. The queue stays for the user to send, edit or drop. The result is an `OkResult`.
 struct CancelParams: Codable, Hashable, Sendable {
     let sessionId: String
+    /// The turn the user stopped (its `startedAt`): one that comes late must not stop the next turn. Absent: any turn.
+    let turnStartedAt: Double?
     let agent: String?
 
-    init(sessionId: String, agent: String?) {
+    init(sessionId: String, turnStartedAt: Double?, agent: String?) {
         self.sessionId = sessionId
+        self.turnStartedAt = turnStartedAt
         self.agent = agent
     }
 }
@@ -1918,19 +1974,42 @@ struct LeashMeta: Codable, Hashable, Sendable {
     let subagent: String?
     /// The connection that sent the prompt this echoes (`team` for the Team board).
     let clientId: String?
+    /// The id its app gave the prompt this echoes (`PromptParams.id`, `ShellParams.id`).
+    let promptId: String?
     /// A tool event's notes, over everything the agent sent for that tool call.
     let tool: ToolNote?
     /// A prompt in a project's conversation that the user did not type there.
     let project: ProjectNote?
 
-    init(synthetic: Bool?, shell: Bool?, historyTruncated: Bool?, subagent: String?, clientId: String?, tool: ToolNote?, project: ProjectNote?) {
+    init(synthetic: Bool?, shell: Bool?, historyTruncated: Bool?, subagent: String?, clientId: String?, promptId: String?, tool: ToolNote?, project: ProjectNote?) {
         self.synthetic = synthetic
         self.shell = shell
         self.historyTruncated = historyTruncated
         self.subagent = subagent
         self.clientId = clientId
+        self.promptId = promptId
         self.tool = tool
         self.project = project
+    }
+}
+
+/// How this client's socket reaches the bridge (Tailscale direct vs DERP relay, or local).
+enum LinkPathKind: String, Codable, Hashable, Sendable {
+    case direct
+    case relayed
+    case local
+    case unknown
+}
+
+/// The `link_path` push, to one client: whether its connection to the bridge runs direct, over a Tailscale DERP
+/// relay (`relay`: region code such as `"tok"`), on the local network/loopback, or unknown.
+struct LinkPathPush: Codable, Hashable, Sendable {
+    let kind: LinkPathKind
+    let relay: String?
+
+    init(kind: LinkPathKind, relay: String?) {
+        self.kind = kind
+        self.relay = relay
     }
 }
 
@@ -2429,6 +2508,17 @@ struct ProjectsResult: Codable, Hashable, Sendable {
     }
 }
 
+/// The point in a conversation's log that the user had seen when they wrote a message.
+struct PromptBasis: Codable, Hashable, Sendable {
+    let epoch: String
+    let seq: Int
+
+    init(epoch: String, seq: Int) {
+        self.epoch = epoch
+        self.seq = seq
+    }
+}
+
 /// The `prompt_cache` push: a conversation's prompt cache was used, changed or is gone (`cache` absent).
 struct PromptCachePush: Codable, Hashable, Sendable {
     let agentId: String
@@ -2452,6 +2542,10 @@ enum PromptOutcome: String, Codable, Hashable, Sendable {
     case steered
     /// `bridge/continue`: a turn is running already.
     case alreadyRunning
+    /// The bridge had this id before (`state`: what became of it); it did not run again.
+    case alreadySent
+    /// Not sent: the conversation went on since `after`, or the bridge cannot tell. The user decides.
+    case movedOn
 }
 
 /// The `session/prompt` and `bridge/continue` result when the bridge did not run a turn for it. One that ran answers
@@ -2460,22 +2554,36 @@ struct PromptHandling: Codable, Hashable, Sendable {
     let outcome: PromptOutcome
     /// `queued`, `queuedToSteer`: the queued message's id (absent when only earlier queued ones go in).
     let id: String?
+    /// `alreadySent`: what became of the first one.
+    let state: PromptState?
 
-    init(outcome: PromptOutcome, id: String?) {
+    init(outcome: PromptOutcome, id: String?, state: PromptState?) {
         self.outcome = outcome
         self.id = id
+        self.state = state
     }
 }
 
 /// `session/prompt` params. Beside these, `prompt` (ACP content blocks, loose JSON): empty with `steer` sends what is
 /// queued. Idle, it starts a turn; mid-turn it waits in the queue, or with `steer` goes in after the current step.
+///
+/// The bridge runs an `id` once: a repeated one is answered with what became of the first (`alreadySent`), so an app that
+/// lost the connection sends the same message again under the same id.
 struct PromptParams: Codable, Hashable, Sendable {
     let sessionId: String
+    /// The message's own id, made by the app (a UUID). It comes back on the echo (`LeashMeta.promptId`).
+    let id: String
+    /// Sent by the app itself, some time after the user wrote it: what the conversation looked like to them. If someone
+    /// else wrote in it since, the bridge does not send it (`movedOn`). Written before the app had loaded the conversation:
+    /// an empty epoch, which fits nothing. Absent only when the user sends it now.
+    let after: PromptBasis?
     let steer: Bool?
     let agent: String?
 
-    init(sessionId: String, steer: Bool?, agent: String?) {
+    init(sessionId: String, id: String, after: PromptBasis?, steer: Bool?, agent: String?) {
         self.sessionId = sessionId
+        self.id = id
+        self.after = after
         self.steer = steer
         self.agent = agent
     }
@@ -2894,14 +3002,18 @@ struct SessionUnlockedPush: Codable, Hashable, Sendable {
     }
 }
 
-/// `bridge/shell` params: run `command` in the conversation's folder on the agent's host, between turns.
+/// `bridge/shell` params: run `command` in the conversation's folder on the agent's host, between turns. An `id` runs once:
+/// a repeated one fails with `alreadySent` (-32024).
 struct ShellParams: Codable, Hashable, Sendable {
     let sessionId: String
+    /// The command's own id, made by the app (a UUID); `AttachParams.outbox` asks after it like after a prompt's.
+    let id: String
     let command: String
     let agent: String?
 
-    init(sessionId: String, command: String, agent: String?) {
+    init(sessionId: String, id: String, command: String, agent: String?) {
         self.sessionId = sessionId
+        self.id = id
         self.command = command
         self.agent = agent
     }
@@ -3303,6 +3415,29 @@ struct UnqueueResult: Codable, Hashable, Sendable {
 
     init(id: String) {
         self.id = id
+    }
+}
+
+/// `bridge/unsend` params: the user discarded a message the bridge may have (`id`: `PromptParams.id`). One it does not
+/// have, or that waits in the queue, will not run any more.
+struct UnsendParams: Codable, Hashable, Sendable {
+    let sessionId: String
+    let id: String
+    let agent: String?
+
+    init(sessionId: String, id: String, agent: String?) {
+        self.sessionId = sessionId
+        self.id = id
+        self.agent = agent
+    }
+}
+
+/// The `bridge/unsend` result: `dropped`, or what it had already become.
+struct UnsendResult: Codable, Hashable, Sendable {
+    let state: PromptState
+
+    init(state: PromptState) {
+        self.state = state
     }
 }
 

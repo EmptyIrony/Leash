@@ -4,7 +4,9 @@ import dev.leash.personal.ui.markdown.Block
 import dev.leash.personal.ui.markdown.MarkdownInline
 import dev.leash.personal.ui.markdown.MarkdownImages
 import dev.leash.personal.ui.markdown.MarkdownParser
+import dev.leash.personal.ui.markdown.MarkdownStreamSanitizer
 import dev.leash.personal.ui.markdown.Span
+import dev.leash.personal.ui.markdown.StreamingMarkdownCache
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -62,6 +64,38 @@ class MarkdownParserTest {
         val b = MarkdownParser.parse("Saved to `out/shot.png` and /abs/dir/two.jpg.\n\nAgain out/shot.png")
         val m = b.filterIsInstance<Block.MentionedImages>()
         assertEquals(listOf(listOf("out/shot.png", "/abs/dir/two.jpg")), m.map { it.srcs })
+    }
+
+    @Test fun streamingHoldsBackHalfWrittenImagePathsAndEmitsCompletedOnes() {
+        val example = "新二维码：/config/workspace/GameDesign/games/cliff-stop/verification/qr.png"
+
+        // Bare path at the streaming tail must not flash a placeholder until terminated or settled.
+        assertTrue(MarkdownParser.parse(example, streaming = true).none { it is Block.MentionedImages })
+        assertTrue(MarkdownParser.parse("$example.", streaming = true).none { it is Block.MentionedImages })
+        assertTrue(MarkdownParser.parse("见 /tmp/scan.tif", streaming = true).none { it is Block.MentionedImages })
+
+        // Unclosed backtick auto-closed by MarkdownStreamSanitizer at tail must also stay held back.
+        val sanitizedUnclosed = MarkdownStreamSanitizer.sanitizeDocument("see `out/shot.png")
+        assertTrue(MarkdownParser.parse(sanitizedUnclosed, streaming = true).none { it is Block.MentionedImages })
+
+        // Once followed by a delimiter or closed link, emit immediately while streaming.
+        val terminated = MarkdownParser.parse("$example\n请扫码", streaming = true).filterIsInstance<Block.MentionedImages>()
+        assertEquals(listOf(listOf("/config/workspace/GameDesign/games/cliff-stop/verification/qr.png")), terminated.map { it.srcs })
+
+        val linked = MarkdownParser.parse("查看 [二维码](/tmp/qr.png)", streaming = true).filterIsInstance<Block.MentionedImages>()
+        assertEquals(listOf(listOf("/tmp/qr.png")), linked.map { it.srcs })
+
+        // Settled parse emits paths at the very end of the message.
+        val settled = MarkdownParser.parse(example, streaming = false).filterIsInstance<Block.MentionedImages>()
+        assertEquals(listOf(listOf("/config/workspace/GameDesign/games/cliff-stop/verification/qr.png")), settled.map { it.srcs })
+
+        // Incremental streaming cache preserves the 8-image per-message cap and deduplication across blocks.
+        val cache = StreamingMarkdownCache()
+        val tenPaths = (1..10).joinToString("\n\n") { "img $it: /tmp/p$it.png done" }
+        val streamingAll = cache.parse(tenPaths, live = true).filterIsInstance<Block.MentionedImages>().flatMap { it.srcs }
+        assertEquals(8, streamingAll.size)
+        val settledAll = cache.parse(tenPaths, live = false).filterIsInstance<Block.MentionedImages>().flatMap { it.srcs }
+        assertEquals(8, settledAll.size)
     }
 
     @Test fun agentEmbedBlock() {

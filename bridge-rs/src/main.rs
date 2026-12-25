@@ -9,6 +9,7 @@ pub mod text;
 pub mod client;
 pub mod hub;
 pub mod ws;
+pub mod tailscale;
 pub mod server;
 pub mod config;
 pub mod localtime;

@@ -67,6 +67,7 @@ class WsClient {
     this.closed = false;
     this.fragOpcode = null;
     this.fragChunks = [];
+    this.attachedTo = new Set();
 
     socket.on('data', chunk => this._onData(chunk));
     socket.on('close', () => this._cleanup());
@@ -74,13 +75,19 @@ class WsClient {
   }
 
   sendJson(obj) {
-    if (this.closed || this.socket.destroyed) return;
+    if (this.closed || this.muted || this.socket.destroyed) return;
     const payload = Buffer.from(JSON.stringify(obj), 'utf8');
     this.socket.write(encodeWsFrame(0x1, payload));
   }
 
+  /** The connection goes, without a word. */
+  drop() {
+    this.socket.destroy();
+    this._cleanup();
+  }
+
   sendPong(payload) {
-    if (this.closed || this.socket.destroyed) return;
+    if (this.closed || this.muted || this.socket.destroyed) return;
     this.socket.write(encodeWsFrame(0xA, payload));
   }
 
@@ -162,6 +169,189 @@ class WsClient {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// A frame of a recorded prompt stream, with the id the app gave the prompt on its echo.
+function withPromptId(frame, id) {
+  const u = frame.update;
+  if (frame.op !== 'update' || u?.sessionUpdate !== 'user_message_chunk' || u._meta?.leash?.shell) return frame;
+  return { ...frame, update: { ...u, _meta: { ...u._meta, leash: { synthetic: true, ...u._meta?.leash, promptId: id } } } };
+}
+
+// Conversations "outbox-…" live as long as this process, whatever happens to a connection (bridge-rs hub/sent.rs in
+// small): a prompt id runs once, and what is in a message says how the link treats it, the first time it comes:
+//   [lost]    the connection goes before the bridge has it      [cut]   it goes once the bridge has it, before any answer
+//   [queue]   it waits in the queue                             [stuck] the bridge takes it and never says anything
+//   [gone]    the bridge shows it, and restarts before the agent has it
+//   [refuse]  the bridge refuses it (each time)                 [unanswered] taken out of the queue, but the answer is lost
+// GET /outbox/<session> tells what ran; /outbox/<session>/elsewhere (someone else writes), /restart (the bridge restarts:
+// its queue is gone, and what was under way is unsure), /run (the queue goes out) change it.
+const outboxSessions = new Map();
+let boot = crypto.randomUUID();
+
+function outboxSession(sid) {
+  let s = outboxSessions.get(sid);
+  if (!s) {
+    s = { epoch: crypto.randomUUID(), seq: 0, events: [], prompts: new Map(), queue: [], ran: [], shells: [], treated: new Set(), stops: [], elsewhere: 0, files: 0 };
+    outboxSessions.set(sid, s);
+  }
+  return s;
+}
+
+function record(sid, update) {
+  const s = outboxSession(sid);
+  s.seq += 1;
+  s.events.push({ seq: s.seq, update });
+  for (const c of clients) if (c.attachedTo.has(sid)) c.sendJson({ op: 'update', agentId: 'agy', sessionId: sid, epoch: s.epoch, seq: s.seq, update });
+}
+
+const textOf = blocks => blocks.filter(b => b.type === 'text').map(b => b.text ?? '').join('\n');
+
+function runPrompt(sid, id, blocks) {
+  const s = outboxSession(sid);
+  s.ran.push(textOf(blocks));
+  s.prompts.set(id, 'running');
+  turn(sid, true);
+  for (const content of blocks) record(sid, { sessionUpdate: 'user_message_chunk', content, _meta: { leash: { synthetic: true, promptId: id } } });
+  record(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `re: ${textOf(blocks)}` } });
+  record(sid, { sessionUpdate: 'leash_turn_stats', stopReason: 'end_turn' });
+  s.prompts.set(id, 'done');
+  turn(sid, false);
+}
+
+// protocol::TurnPush
+function turn(sid, running) {
+  const push = { op: 'turn', agentId: 'agy', sessionId: sid, running, subagents: 0, bytesPerToken: 4 };
+  Object.assign(push, running ? { startedAt: Date.now() } : { stopReason: 'end_turn', turnEndedAt: Date.now() });
+  for (const c of clients) if (c.attachedTo.has(sid)) c.sendJson(push);
+}
+
+function pushQueue(sid) {
+  const s = outboxSession(sid);
+  const items = s.queue.map(q => ({ id: `q-${q.id}`, text: textOf(q.blocks), imageCount: 0, fileCount: 0, at: 1, promptId: q.id }));
+  for (const c of clients) if (c.attachedTo.has(sid)) c.sendJson({ op: 'queue', agentId: 'agy', sessionId: sid, items });
+  return items;
+}
+
+// The bridge restarts: a queue is gone, what was under way is unsure, and the log is the agent's (`kept` of it).
+function restart(sid, kept) {
+  const s = outboxSession(sid);
+  boot = crypto.randomUUID();
+  s.queue = [];
+  for (const [id, state] of s.prompts) if (state === 'queued') s.prompts.delete(id); else if (state === 'running') s.prompts.set(id, 'unsure');
+  if (kept < s.seq) { s.events = s.events.filter(e => e.seq <= kept); s.seq = kept; s.epoch = crypto.randomUUID(); }
+  for (const c of clients) c.drop();
+}
+
+async function outboxCall(client, sid, method, params, ok, err) {
+  const s = outboxSession(sid);
+  const first = (id, mark, text) => text.includes(mark) && !s.treated.has(id + mark) && s.treated.add(id + mark);
+  switch (method) {
+    case 'bridge/attach': {
+      client.attachedTo.add(sid);
+      s.pageBytes = params.pageBytes ?? null;
+      const same = params.epoch === s.epoch;
+      return ok({
+        sessionId: sid, cwd: '/tmp/leash-demo', epoch: s.epoch, lastSeq: s.seq, reset: !same, running: false, subagents: 0,
+        lastStopReason: s.ran.length ? 'end_turn' : null, bytesPerToken: 4, title: 'Outbox', autoApprove: false, phoneUse: false, extensions: [],
+        queue: s.queue.map(q => ({ id: `q-${q.id}`, text: textOf(q.blocks), imageCount: 0, fileCount: 0, at: 1, promptId: q.id })),
+        outbox: params.outbox?.map(id => ({ id, state: s.prompts.get(id) ?? 'unknown' })),
+        pending: [], availableCommands: [], configOptions: [], events: same ? s.events.filter(e => e.seq > params.sinceSeq) : s.events,
+      });
+    }
+    case 'session/prompt': {
+      const { id, prompt } = params;
+      const text = textOf(prompt);
+      if (first(id, '[lost]', text)) return client.drop();
+      const known = s.prompts.get(id);
+      if (known) return ok({ outcome: 'alreadySent', state: known });
+      if (params.after && (!params.after.epoch || s.elsewhere > params.after.seq)) return ok({ outcome: 'movedOn' });
+      if (text.includes('[refuse]')) return err(-32603, 'refused');
+      if (first(id, '[stuck]', text)) { s.prompts.set(id, 'running'); return; }
+      if (first(id, '[gone]', text)) {
+        const kept = s.seq;
+        s.prompts.set(id, 'running');
+        turn(sid, true);
+        for (const content of prompt) record(sid, { sessionUpdate: 'user_message_chunk', content, _meta: { leash: { synthetic: true, promptId: id } } });
+        setTimeout(() => restart(sid, kept), 300);
+        return;
+      }
+      if (text.includes('[queue]')) {
+        s.prompts.set(id, 'queued');
+        s.queue.push({ id, blocks: prompt });
+        if (first(id, '[cut]', text)) return client.drop();
+        pushQueue(sid);
+        return ok({ outcome: 'queued', id: `q-${id}` });
+      }
+      if (first(id, '[cut]', text)) { client.attachedTo.delete(sid); runPrompt(sid, id, prompt); return client.drop(); }
+      runPrompt(sid, id, prompt);
+      return ok({ stopReason: 'end_turn' });
+    }
+    case 'bridge/unsend': {
+      const state = s.prompts.get(params.id);
+      if (state !== 'queued' && state) return ok({ state });
+      s.queue = s.queue.filter(q => q.id !== params.id);
+      s.prompts.set(params.id, 'dropped');
+      pushQueue(sid);
+      return ok({ state: 'dropped' });
+    }
+    case 'bridge/unqueue': {
+      const q = s.queue.find(q => `q-${q.id}` === params.id);
+      if (!q) return err(-32024, 'message already sent', { kind: 'alreadySent' });
+      s.queue = s.queue.filter(x => x !== q);
+      s.prompts.set(q.id, 'dropped');
+      if (first(q.id, '[unanswered]', textOf(q.blocks))) return client.drop();
+      pushQueue(sid);
+      return ok({ id: params.id, prompt: q.blocks });
+    }
+    case 'bridge/requeue':
+      return err(-32603, 'refused');
+    case 'bridge/shell': {
+      const { id, command } = params;
+      if (command.includes('[refuse]')) return err(-32603, 'refused');
+      if (first(id, '[lost]', command)) return client.drop();
+      if (s.prompts.has(id)) return err(-32024, 'already sent', { kind: 'alreadySent' });
+      s.prompts.set(id, 'done');
+      s.shells.push(command);
+      if (first(id, '[cut]', command)) return client.drop();
+      return ok({ exitCode: 0, timedOut: false, truncated: false, prompted: true });
+    }
+    case 'bridge/upload':
+      s.files += 1;
+      return ok({ path: `/tmp/up/${params.name}`, name: params.name, uri: `file:///tmp/up/${params.name}`, size: 1, mimeType: 'text/plain' });
+    case 'session/cancel':
+      s.stops.push(params.turnStartedAt ?? null);
+      return ok({ ok: true });
+    case 'bridge/detach':
+      client.attachedTo.delete(sid);
+      return ok({ ok: true });
+    default:
+      return err(-32601, `fake bridge does not implement ${method}`);
+  }
+}
+
+function outboxControl(sid, what) {
+  const s = outboxSession(sid);
+  if (what === 'elsewhere') {
+    record(sid, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'someone else' }, _meta: { leash: { synthetic: true, promptId: crypto.randomUUID() } } });
+    s.elsewhere = s.seq;
+  }
+  if (what === 'run') {
+    const queue = s.queue.splice(0);
+    pushQueue(sid);
+    for (const q of queue) runPrompt(sid, q.id, q.blocks);
+  }
+  if (what === 'restart') restart(sid, s.seq);
+  return { ran: s.ran, shells: s.shells, stops: s.stops, files: s.files, queued: s.queue.length, pageBytes: s.pageBytes };
+}
+
+// The link itself, for every connection: GET /link/mute (open ones say nothing any more, no pong either),
+// /link/ready/<ms> (new ones wait that long for `ready`), /link (how many connections there were, and are).
+const linkState = { readyDelay: 0, opened: 0 };
+function linkControl(what, value) {
+  if (what === 'mute') for (const c of clients) c.muted = true;
+  if (what === 'ready') linkState.readyDelay = Number(value) || 0;
+  return { opened: linkState.opened, open: clients.size };
+}
+
 function createSessionState() {
   const smokeAttach = structuredClone(fixtures.smoke.attach);
   return {
@@ -185,7 +375,7 @@ function readyPayload() {
     op: 'ready',
     bridge: {
       version: '0.1.0', protocolVersion: 1, hostname: 'leash-smoke', home: '/tmp/leash-smoke', platform: 'darwin',
-      multiAgent: true, team: false, usage: false,
+      multiAgent: true, team: false, usage: false, boot,
     },
     agents: [
       agentSummary('agy', 'Antigravity', 'Antigravity', { turbo: true }),
@@ -235,6 +425,7 @@ async function handleCall(client, state, id, method, params) {
   const ok = result => client.sendJson({ op: 'result', id, result });
   // like the bridge: its own failures name a kind (bridge-rs protocol/errors.rs CallProblem), the message is for logs
   const err = (code, message, problem) => client.sendJson({ op: 'result', id, error: { code, message, ...(problem ? { problem } : {}) } });
+  if (params?.sessionId?.startsWith('outbox-')) return outboxCall(client, params.sessionId, method, params, ok, err);
 
   switch (method) {
     case 'session/list':
@@ -395,7 +586,8 @@ async function handleCall(client, state, id, method, params) {
     case 'session/prompt': {
       const sid = params?.sessionId;
       const blocks = Array.isArray(params?.prompt) ? params.prompt : [];
-      const promptText = blocks.filter(b => b.type === 'text').map(b => b.text ?? '').join('\n');
+      const promptText = textOf(blocks);
+      if (!params?.id) return err(-32602, 'invalid params: missing field `id`');
 
       if (sid === 'midturn-error') {
         return err(-32601, 'Antigravity does not support steering mid-turn', { kind: 'unsupported', agent: 'agy', feature: 'steering' });
@@ -403,7 +595,7 @@ async function handleCall(client, state, id, method, params) {
 
       if (sid === 'full-turn-tools-diff') {
         for (const frame of fixtures.fullTurn.promptStream) {
-          client.sendJson(frame);
+          client.sendJson(withPromptId(frame, params.id));
           await sleep(5);
         }
         return ok({ stopReason: 'end_turn' });
@@ -411,7 +603,7 @@ async function handleCall(client, state, id, method, params) {
 
       if (sid === 'subagent-and-permission') {
         for (const frame of fixtures.subagent.frames) {
-          client.sendJson(frame);
+          client.sendJson(withPromptId(frame, params.id));
           await sleep(5);
         }
         return ok({ stopReason: 'end_turn' });
@@ -431,7 +623,7 @@ async function handleCall(client, state, id, method, params) {
         recordAndSend({
           sessionUpdate: 'user_message_chunk',
           content: { type: 'text', text: promptText },
-          _meta: { leash: { synthetic: true } },
+          _meta: { leash: { synthetic: true, promptId: params.id } },
         });
         await sleep(tpl.chunkDelayMs);
         for (const thought of tpl.thoughtChunks) {
@@ -473,6 +665,13 @@ const server = http.createServer((req, res) => {
     const body = JSON.stringify({ ok: true, name: 'leash-fake-bridge' });
     res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
     res.end(body);
+    return;
+  }
+  const [, area, sid, what] = url.pathname.split('/');
+  const control = area === 'outbox' && sid ? outboxControl(sid, what) : area === 'link' ? linkControl(sid, what) : null;
+  if (control) {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(control));
     return;
   }
   res.writeHead(404);
@@ -522,7 +721,8 @@ server.on('upgrade', (req, socket) => {
     () => clients.delete(client)
   );
   clients.add(client);
-  client.sendJson(readyPayload());
+  linkState.opened += 1;
+  setTimeout(() => client.sendJson(readyPayload()), linkState.readyDelay);
 });
 
 server.listen(cfg.port, cfg.host, () => {

@@ -112,6 +112,9 @@ import dev.leash.personal.ui.res.issue_tailnet_unreadable
 import dev.leash.personal.ui.res.issue_timed_out
 import dev.leash.personal.ui.res.issue_token_rejected
 import dev.leash.personal.ui.res.issue_upload_failed
+import dev.leash.personal.ui.res.issue_unanswered
+import dev.leash.personal.ui.res.issue_unreadable
+import dev.leash.personal.ui.res.issue_unreadable_photo
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -169,8 +172,10 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
         Issue.FileTooLarge -> s(Res.string.issue_file_too_large, detail ?: "", FileLimits.MAX_UPLOAD_TEXT)
         Issue.UploadFailed -> s(Res.string.issue_upload_failed)
         Issue.NoFileData -> s(Res.string.issue_no_file_data)
+        Issue.Unreadable -> if (detail == null) s(Res.string.issue_unreadable_photo) else s(Res.string.issue_unreadable, detail)
         Issue.NoSessionId -> s(Res.string.issue_no_session_id)
         Issue.NoAnswer -> s(Res.string.issue_no_answer)
+        Issue.Unanswered -> s(Res.string.issue_unanswered)
         Issue.TailnetUnreadable -> s(Res.string.issue_tailnet_unreadable)
         Issue.TailnetUnexpected -> s(Res.string.issue_tailnet_unexpected)
         Issue.TailnetNoRoute -> s(Res.string.issue_tailnet_no_route)
@@ -303,8 +308,11 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
             Res.string.issue_file_too_large,
             Res.string.issue_upload_failed,
             Res.string.issue_no_file_data,
+            Res.string.issue_unreadable,
+            Res.string.issue_unreadable_photo,
             Res.string.issue_no_session_id,
             Res.string.issue_no_answer,
+            Res.string.issue_unanswered,
             Res.string.issue_tailnet_unreadable,
             Res.string.issue_tailnet_unexpected,
             Res.string.issue_tailnet_no_route,

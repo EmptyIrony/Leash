@@ -49,7 +49,7 @@ struct LeashCommands: Commands {
                 withAnimation(Motion.layout) { navigation.showInspector.toggle() }
             }
             .keyboardShortcut("i", modifiers: [.command, .option])
-            Button(panelIsAtBottom ? "Dock Panel to Right" : "Dock Panel to Bottom") {
+            Button(dockTitle) {
                 if let frontProject { frontProject.flipPlacement() } else { navigation.toggleInspectorDockPosition() }
             }
             .keyboardShortcut("l", modifiers: [.command, .option])
@@ -95,14 +95,6 @@ struct LeashCommands: Commands {
                 navigation.showDailyReceipt = true
             }
             .keyboardShortcut("d", modifiers: [.command, .shift])
-            Button("Pin Ambient Floating Pill") {
-                let pinned = MacAmbientPillController.shared.togglePinned()
-                MacToastCenter.shared.show(
-                    pinned ? String(localized: "Ambient pill pinned") : String(localized: "Ambient pill set to auto"),
-                    systemImage: pinned ? "pin.fill" : "sparkles"
-                )
-            }
-            .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Refresh") {
                 Task {
                     await model.refreshSessions()
@@ -159,9 +151,10 @@ struct LeashCommands: Commands {
 }
 
 extension LeashCommands {
-    fileprivate var panelIsAtBottom: Bool {
-        if let frontProject { return frontProject.layoutKind == .stacked }
-        return navigation.effectiveInspectorPlacement == .bottom
+    /// Where ⌥⌘L takes the panel in front: a project's goes on top, a conversation's to the bottom.
+    fileprivate var dockTitle: LocalizedStringKey {
+        if let frontProject { return frontProject.layoutKind == .side ? "Dock Panel to Top" : "Dock Panel to Right" }
+        return navigation.effectiveInspectorPlacement == .bottom ? "Dock Panel to Right" : "Dock Panel to Bottom"
     }
 
     /// The new project's sheet, in the Projects window when that is in front.

@@ -37,7 +37,7 @@ private struct RemoteImageTile: View {
     @Environment(\.embedAgent) private var agent
     @Environment(\.transcriptSession) private var session
     @State private var loaded: LoadedImage?
-    @State private var failure: String?
+    @State private var failure: (reason: String, retryReason: InlineImageRetryReason?)?
     @State private var attempt = 0
 
     var body: some View {
@@ -45,16 +45,26 @@ private struct RemoteImageTile: View {
         let shown = loaded ?? RemoteImageLoader.shared.cached(image.ref)
         let size = image.pixelSize ?? RemoteImageLoader.shared.knownSize(image.ref)
         // a ZStack, not a Group: the task must outlive the switch between placeholder, failure and tile
-        ZStack {
+        ZStack(alignment: .topLeading) {
             if let shown {
                 ImageTile(image: shown.thumbnail, data: shown.data, name: name, pixelSize: shown.pixelSize,
                           maxWidth: maxWidth, maxHeight: maxHeight, cornerRadius: cornerRadius)
+                    .transition(.opacity)
             } else if let failure {
-                // over the placeholder's footprint, so failing and retrying don't move the transcript
-                placeholder(size).hidden()
-                ImageFailureRow(title: String(localized: "Image"), reason: failure, retry: { attempt += 1 })
+                if let retryReason = failure.retryReason {
+                    sizedBox(size) {
+                        ImageFailureTile(fileName: name, reason: retryReason, cornerRadius: cornerRadius, retry: { attempt += 1 })
+                    }
+                    .transition(.opacity)
+                } else {
+                    // over the placeholder's footprint, so failing and retrying don't move the transcript
+                    placeholder(size).hidden()
+                    ImageFailureRow(title: String(localized: "Image"), reason: failure.reason, retry: { attempt += 1 })
+                        .transition(.opacity)
+                }
             } else {
                 placeholder(size)
+                    .transition(.opacity)
             }
         }
         .task(id: attempt) { await load() }
@@ -64,12 +74,18 @@ private struct RemoteImageTile: View {
     }
 
     @ViewBuilder private func placeholder(_ size: CGSize?) -> some View {
+        sizedBox(size) {
+            ImageLoadingBox(fileName: name, cornerRadius: cornerRadius)
+        }
+    }
+
+    @ViewBuilder private func sizedBox<Content: View>(_ size: CGSize?, @ViewBuilder content: () -> Content) -> some View {
         if let size {
-            ImageFit(pixelSize: size, maxWidth: maxWidth, maxHeight: maxHeight) {
-                ImageLoadingBox(cornerRadius: cornerRadius)
-            }
+            ImageFit(pixelSize: size, maxWidth: maxWidth, maxHeight: maxHeight) { content() }
         } else {
-            ImageLoadingBox(cornerRadius: cornerRadius).frame(maxWidth: maxWidth).frame(height: 180)
+            content()
+                .frame(maxWidth: min(maxWidth, ImageLoadingBox.defaultMaxWidth))
+                .frame(height: min(maxHeight, ImageLoadingBox.defaultHeight))
         }
     }
 
@@ -79,64 +95,14 @@ private struct RemoteImageTile: View {
         guard loaded == nil, let session else { return }
         failure = nil
         do {
-            loaded = try await RemoteImageLoader.shared.image(image.ref, sessionId: session, agent: agent, link: model.link)
+            let result = try await RemoteImageLoader.shared.image(image.ref, sessionId: session, agent: agent, link: model.link)
+            withAnimation(Motion.quick) { loaded = result }
         } catch {
-            if !Task.isCancelled && !(error is CancellationError) { failure = error.localizedDescription }
-        }
-    }
-}
-
-/// The size of an image tile: the image's pixels as points, never upscaled, fitted into the caps and the width offered.
-/// The loaded tile and its placeholder both use it.
-struct ImageFit: Layout {
-    let pixelSize: CGSize
-    let maxWidth: CGFloat
-    let maxHeight: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard pixelSize.width > 0, pixelSize.height > 0 else { return .zero }
-        let width = min(maxWidth, proposal.width ?? maxWidth)
-        let scale = max(0, min(1, width / pixelSize.width, maxHeight / pixelSize.height))
-        return CGSize(width: pixelSize.width * scale, height: pixelSize.height * scale)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for view in subviews { view.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
-    }
-}
-
-/// An image on its way.
-struct ImageLoadingBox: View {
-    var cornerRadius: CGFloat = Theme.Radius.row
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(Color.secondaryFill)
-            .overlay { ProgressView() }
-            .accessibilityLabel(Text("Loading image"))
-    }
-}
-
-/// An image that could not be loaded: what, why, and Retry (plus Open for a file on the agent's host).
-struct ImageFailureRow: View {
-    let title: String
-    let reason: String
-    var open: (() -> Void)? = nil
-    let retry: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.attention)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: title).font(.footnote.weight(.medium)).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                Text(reason).font(.caption).foregroundStyle(Theme.textSecondary).lineLimit(2)
+            if !Task.isCancelled && !(error is CancellationError) {
+                let retryReason = InlineImageFailureDisposition.classify(error).retryReason
+                withAnimation(Motion.quick) { failure = (error.localizedDescription, retryReason) }
             }
-            Spacer()
-            if let open { Button("Open", action: open).font(.footnote) }
-            Button("Retry", action: retry).font(.footnote)
         }
-        .padding(12)
-        .frame(maxWidth: 480, alignment: .leading)
-        .background(Theme.bgSunken, in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
     }
 }
 
@@ -147,15 +113,18 @@ struct ImageFailureRow: View {
 final class InlineImageCache {
     static let shared = InlineImageCache()
     var images: [String: (image: PlatformImage, data: Data, name: String)] = [:]
+    /// pixel dimensions known from an early header chunk or prior load
+    var knownSizes: [String: CGSize] = [:]
     /// when each key was last fetched: agents rewrite the same file (screenshot.png), so a copy older than this is refetched
     var fetchedAt: [String: Date] = [:]
-    /// recent failures (reason, when), so scrolling past a path that doesn't exist (yet) doesn't refetch it every time
-    var failed: [String: (reason: String, at: Date)] = [:]
+    /// recent failures (reason, disposition, when), so scrolling past a path that doesn't exist doesn't refetch every time
+    var failed: [String: (reason: String, disposition: InlineImageFailureDisposition, at: Date)] = [:]
     static let fresh: TimeInterval = 30
 }
 
 /// An image from a markdown answer: `![alt](src)` (remote, data:, or a path on the agent's host), or a path the
-/// agent merely mentions (`quiet`: rendered only when it loads, so a false match never shows an error tile).
+/// agent mentions (`quiet`: shows a skeleton while loading, hides quietly if missing or not an image, and keeps a
+/// retryable tile when the connection failed).
 struct MarkdownImage: View {
     let src: String
     var alt: String = ""
@@ -164,59 +133,133 @@ struct MarkdownImage: View {
     @Environment(\.embedAgent) private var agent
     @Environment(\.transcriptSession) private var session
     @State private var loaded: (image: PlatformImage, data: Data, name: String)?
-    @State private var failure: String?
+    @State private var knownSize: CGSize?
+    @State private var failure: (reason: String, disposition: InlineImageFailureDisposition)?
+    @State private var attempt = 0
     @State private var openFile = false
 
     static let maxInlineBytes = 16 * 1024 * 1024
+    static let maxWidth: CGFloat = 480
+    static let maxHeight: CGFloat = 320
     private var key: String { agent + "|" + (session ?? "") + "|" + src }
     private var isRemote: Bool { src.lowercased().hasPrefix("http://") || src.lowercased().hasPrefix("https://") }
     private var localPath: String? {
         if isRemote || src.lowercased().hasPrefix("data:") { return nil }
         return FileRef.path(fromURI: src) ?? (src.removingPercentEncoding ?? src)
     }
+    private var displayName: String {
+        if !alt.isEmpty { return alt }
+        let base = src.split(separator: "?").first.map(String.init) ?? src
+        let last = (base as NSString).lastPathComponent
+        let decoded = last.removingPercentEncoding ?? last
+        return decoded.isEmpty ? String(localized: "Image") : decoded
+    }
 
     var body: some View {
-        // A lazy row scrolled back in starts with fresh @State: read the cache here, not only in .task, so its first
-        // layout already has the image's height (not the 180 pt placeholder, or 0 for a quiet mention) and the
-        // transcript above the viewport doesn't change height under the user's finger.
+        // Read the cache synchronously so a lazy row scrolled back in lays out at the exact image (or hidden) height
+        // on frame 0 without flashing a skeleton or shifting the transcript.
         let cache = InlineImageCache.shared
-        Group {
-            if let shown = loaded ?? cache.images[key] {
+        let shown = loaded ?? cache.images[key]
+        let size = knownSize ?? cache.knownSizes[key]
+        let cachedFailure = cache.failed[key].flatMap { Date().timeIntervalSince($0.at) < InlineImageCache.fresh ? $0 : nil }
+        let currentFailure = failure ?? cachedFailure.map { ($0.reason, $0.disposition) }
+
+        ZStack(alignment: .topLeading) {
+            if let shown {
                 ImageTile(image: shown.image, data: shown.data, name: shown.name, alt: alt, path: localPath)
-            } else if quiet {
-                Color.clear.frame(height: 0)
-            } else if let failure = failure ?? cache.failed[key]?.reason {
-                ImageFailureRow(title: alt.isEmpty ? (src as NSString).lastPathComponent : alt, reason: failure,
-                                open: localPath == nil ? nil : { openFile = true },
-                                retry: { Task { await load(force: true) } })
+                    .transition(.opacity)
+            } else if let currentFailure {
+                if let retryReason = currentFailure.disposition.retryReason {
+                    sizedBox(size) {
+                        ImageFailureTile(fileName: displayName, reason: retryReason, retry: retry)
+                    }
+                    .transition(.opacity)
+                } else if quiet {
+                    Color.clear.frame(width: 0, height: 0)
+                } else {
+                    ImageFailureRow(title: displayName, reason: currentFailure.reason,
+                                    open: localPath == nil ? nil : { openFile = true },
+                                    retry: retry)
+                        .transition(.opacity)
+                }
             } else {
-                ImageLoadingBox().frame(maxWidth: 480).frame(height: 180)
+                sizedBox(size) {
+                    ImageLoadingBox(fileName: displayName)
+                }
+                .transition(.opacity)
             }
         }
-        .task(id: key) { await load(force: false) }
+        .task(id: "\(key)#\(attempt)") { await load(force: attempt > 0) }
+        .onChange(of: model.isConnected) { _, connected in
+            if connected, (failure?.disposition ?? cachedFailure?.disposition)?.retryReason != nil { retry() }
+        }
+        .onChange(of: model.attachCount) { _, _ in
+            if (failure?.disposition ?? cachedFailure?.disposition)?.retryReason != nil { retry() }
+        }
         .sheet(isPresented: $openFile) { if let p = localPath { FileViewer(path: p, agent: agent, sessionId: session) } }
     }
 
-    /// Shows the cached copy at once and refetches it when it is older than 30 s; a failure is never cached, so a
-    /// path mentioned before the file existed shows up once it does (next appearance or Retry).
+    @ViewBuilder private func sizedBox<Content: View>(_ size: CGSize?, @ViewBuilder content: () -> Content) -> some View {
+        if let size {
+            ImageFit(pixelSize: size, maxWidth: Self.maxWidth, maxHeight: Self.maxHeight) { content() }
+        } else {
+            content()
+                .frame(maxWidth: ImageLoadingBox.defaultMaxWidth)
+                .frame(height: ImageLoadingBox.defaultHeight)
+        }
+    }
+
+    private func retry() {
+        let cache = InlineImageCache.shared
+        cache.failed[key] = nil
+        withAnimation(Motion.quick) { failure = nil }
+        attempt += 1
+    }
+
+    /// Shows the cached copy at once and refetches when older than 30 s; missing/non-image failures are remembered for
+    /// 30 s so scrolling doesn't re-probe them, while connection failures retry on reconnect or tap.
     private func load(force: Bool) async {
         let cache = InlineImageCache.shared
         if let c = cache.images[key], loaded?.data != c.data { loaded = c }
         if !force, cache.images[key] != nil, let at = cache.fetchedAt[key], Date().timeIntervalSince(at) < InlineImageCache.fresh { return }
-        if !force, loaded == nil, let f = cache.failed[key], Date().timeIntervalSince(f.at) < InlineImageCache.fresh { failure = f.reason; return }
+        if !force, loaded == nil, let f = cache.failed[key], Date().timeIntervalSince(f.at) < InlineImageCache.fresh {
+            if f.disposition == .hideQuietly || !model.isConnected {
+                failure = (f.reason, f.disposition)
+                return
+            }
+        }
+        if !force, cache.images[key] == nil {
+            // Brief settle delay so rows flung past quickly cancel before hitting the bridge.
+            try? await Task.sleep(for: .milliseconds(60))
+            if Task.isCancelled { return }
+        }
         failure = nil
         do {
             let (data, name) = try await fetch()
+            if Task.isCancelled { return }
             cache.fetchedAt[key] = Date()
             cache.failed[key] = nil
             if cache.images[key]?.data == data { return }
-            guard let ui = PlatformImage(data: data) else { throw BridgeError(code: -3, message: String(localized: "This image format can't be shown inline")) }
+            guard let ui = PlatformImage(data: data) else {
+                throw BridgeError(code: -3, message: String(localized: "This image format can't be shown inline"))
+            }
             let v = (image: ui, data: data, name: name)
             cache.images[key] = v
-            loaded = v
+            cache.knownSizes[key] = ui.tileSize
+            withAnimation(knownSize == nil ? Motion.layout : Motion.quick) {
+                knownSize = ui.tileSize
+                loaded = v
+            }
         } catch {
-            cache.failed[key] = (reason: error.localizedDescription, at: Date())
-            if loaded == nil { failure = error.localizedDescription }
+            if Task.isCancelled || error is CancellationError { return }
+            let disposition = InlineImageFailureDisposition.classify(error)
+            let reason = error.localizedDescription
+            cache.failed[key] = (reason: reason, disposition: disposition, at: Date())
+            if loaded == nil {
+                withAnimation(disposition == .hideQuietly && quiet ? Motion.layout : Motion.quick) {
+                    failure = (reason, disposition)
+                }
+            }
         }
     }
 
@@ -238,7 +281,11 @@ struct MarkdownImage: View {
             return (data, "image")
         }
         guard let p = localPath else { throw BridgeError(code: -3, message: String(localized: "Unsupported image source")) }
-        let f = try await model.fetchFile(p, agent: agent, sessionId: session, maxBytes: Self.maxInlineBytes)
+        let cacheKey = key
+        let f = try await model.fetchImageFile(p, agent: agent, sessionId: session, maxBytes: Self.maxInlineBytes) { sz in
+            InlineImageCache.shared.knownSizes[cacheKey] = sz
+            withAnimation(Motion.layout) { knownSize = sz }
+        }
         return (f.data, f.name)
     }
 }

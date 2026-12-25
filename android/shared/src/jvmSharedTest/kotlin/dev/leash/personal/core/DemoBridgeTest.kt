@@ -10,7 +10,6 @@ import kotlinx.serialization.json.JsonElement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,7 +24,8 @@ class DemoBridgeTest {
         override fun configure(host: String, port: Int, token: String) {}
         override fun connect() = error("realLink must not connect in demo mode")
         override fun ensureConnected() = error("realLink must not connect in demo mode")
-        override fun reconnect() = error("realLink must not reconnect in demo mode")
+        override fun check() = error("realLink must not connect in demo mode")
+        override fun networkChanged() = error("realLink must not connect in demo mode")
         override fun disconnect() { state = LinkState.Idle }
         override suspend fun call(method: String, params: JsonElement, timeoutMs: Long?): JsonElement =
             error("realLink.call($method) must not be called in demo mode")
@@ -125,9 +125,9 @@ class DemoBridgeTest {
         val st = m.store("demo-empty")
         m.attach(st)
         m.send(st, "Please fix the parser")
-        assertNotNull(st.pendingEcho)
+        assertEquals(1, st.outgoing.size)
         advanceTimeBy(1_000); runCurrent()
-        assertNull(st.pendingEcho)   // the echo adopted the bubble
+        assertTrue(st.outgoing.isEmpty())   // the echo adopted the bubble
         assertTrue(st.running)
         advanceTimeBy(10_000); runCurrent()
         assertFalse(st.running)
@@ -173,6 +173,37 @@ class DemoBridgeTest {
         assertTrue(claude.queued.isEmpty())
         assertTrue(claude.entries.any { it is ChatEntry.Message && it.item.text == "also this" })
         advanceTimeBy(10_000); runCurrent()
+    }
+
+    @Test fun aMessageWrittenOfflineWaitsAndGoesOutOnceWhenTheLinkIsBack() = runTest {
+        val m = model()
+        val st = m.store("demo-empty")
+        m.watch(st)
+        m.attach(st)
+        m.link.disconnect(); runCurrent()
+        m.send(st, "written on the train")
+        advanceTimeBy(1_000); runCurrent()
+        assertEquals(listOf(OutboxItem.State.Waiting), st.outgoing.map { it.state })
+        m.link.connect()
+        advanceTimeBy(12_000); runCurrent()
+        assertTrue(st.outgoing.isEmpty() && m.outbox.items.isEmpty())
+        assertEquals(listOf("written on the train"), st.entries.mapNotNull { (it as? ChatEntry.Message)?.item?.takeIf { x -> x.role == MessageItem.Role.User }?.text })
+    }
+
+    @Test fun theDemoShowsAMessageThatWasNotSentAndOneNobodyCanAccountFor() = runTest {
+        val m = model()
+        val st = m.store("demo-empty")
+        m.attach(st)
+        m.send(st, "the chat moved on")
+        advanceTimeBy(500); runCurrent()
+        m.send(st, "not sure this arrived")
+        advanceTimeBy(500); runCurrent()
+        // what the user sends goes before what was not sent
+        assertEquals(listOf(OutboxItem.State.Unsure, OutboxItem.State.MovedOn), st.outgoing.map { it.state })
+        assertFalse(st.running)
+        for (o in st.outgoing) m.discard(st, o.id)
+        advanceTimeBy(500); runCurrent()
+        assertTrue(st.outgoing.isEmpty() && m.outbox.items.isEmpty())
     }
 
     @Test fun cancelStopsTheTurn() = runTest {

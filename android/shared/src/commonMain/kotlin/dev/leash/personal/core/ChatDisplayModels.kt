@@ -14,6 +14,12 @@ class ActivityGroup(val id: PlatformUuid, val steps: MutableList<ChatEntry> = mu
     var live = false
     var answerFollows = false
     var planEntries: List<PlanEntry> = emptyList()
+    /** A live group with nothing in it yet: the step above the user's message the agent is still at (ChatStoreCarried.kt)... */
+    var carried: CarriedStep? = null
+    /** ...and the group that step is listed in. */
+    var carriedGroup: PlatformUuid? = null
+    /** Above a message sent into the running turn: one of its steps still runs, so it is not done. */
+    var working = false
 
     val tools: List<ToolItem> get() = steps.mapNotNull { (it as? ChatEntry.Tool)?.item }
     val subagents: List<SubagentItem> get() = steps.mapNotNull { (it as? ChatEntry.Subagent)?.item }
@@ -79,6 +85,7 @@ class ActivityGroup(val id: PlatformUuid, val steps: MutableList<ChatEntry> = mu
 
     val liveAction: LiveAction
         get() {
+            carried?.let { return it.action }
             val last = steps.lastOrNull()
             if (last != null) {
                 when {
@@ -259,15 +266,24 @@ data class ConfigOption(
 
 data class SessionMode(val id: String, val name: String)
 
-class PendingEcho(val item: MessageItem) {
-    val id: PlatformUuid = randomUuid()
-    val sentAtMs: Long = Clock.now()
-}
+/**
+ * A message of the [Outbox] drawn after the transcript, until the agent's echo makes its [item] a row of it. [id] is the
+ * item's in the outbox.
+ */
+data class OutgoingMessage(
+    val id: String,
+    val item: MessageItem,
+    val state: OutboxItem.State,
+    /** On its way right now. */
+    val underWay: Boolean = false,
+    /** It starts the turn the store shows as running: that turn's work is drawn only once the message is in the transcript. */
+    val opensTurn: Boolean = false,
+)
 
-data class QueuedMessage(val id: String, val text: String, val imageCount: Int, val fileCount: Int = 0) {
+data class QueuedMessage(val id: String, val text: String, val imageCount: Int, val fileCount: Int = 0, val promptId: String? = null) {
     companion object {
         /** A queue item from the bridge (`queue` push, `bridge/attach`). */
-        fun of(q: QueuedPrompt) = QueuedMessage(q.id, q.text, q.imageCount.toInt(), q.fileCount.toInt())
+        fun of(q: QueuedPrompt) = QueuedMessage(q.id, q.text, q.imageCount.toInt(), q.fileCount.toInt(), q.promptId)
     }
 }
 

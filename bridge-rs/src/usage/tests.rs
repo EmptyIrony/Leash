@@ -635,7 +635,7 @@ fn router_and_hub_record_live_turn_into_sqlite_and_serve_bridge_usage() {
     let res = r.call(
         Some(&client),
         "session/prompt",
-        obj! { "sessionId" => sid.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "hello usage" }] },
+        obj! { "id" => crate::crypto::uuid(), "sessionId" => sid.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "hello usage" }] },
     ).unwrap();
     assert_eq!(res.get("stopReason").as_str(), Some("end_turn"));
 
@@ -1284,7 +1284,7 @@ fn failed_turn_err_records_partial_usage_fallback() {
     let err = r.call(
         Some(&client),
         "session/prompt",
-        obj! { "sessionId" => sid.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "fail-with-usage" }] },
+        obj! { "id" => crate::crypto::uuid(), "sessionId" => sid.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "fail-with-usage" }] },
     );
     assert!(err.is_err());
 

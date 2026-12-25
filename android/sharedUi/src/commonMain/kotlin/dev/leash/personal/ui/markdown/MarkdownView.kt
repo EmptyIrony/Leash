@@ -343,7 +343,9 @@ private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color, 
         Block.Rule -> Hairline(Modifier.padding(vertical = 8.dp))
         is Block.Embed -> LocalMarkdownEmbed.current(b.src, Modifier.padding(vertical = 2.dp))
         is Block.Image -> MarkdownImage(b.src, b.alt, modifier = Modifier.padding(vertical = 2.dp))
-        is Block.MentionedImages -> b.srcs.forEach { MarkdownImage(it, quiet = true) }   // shown only when they load
+        is Block.MentionedImages -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            b.srcs.forEach { MarkdownImage(it, quiet = true) }
+        }
     }
 }
 

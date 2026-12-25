@@ -34,8 +34,43 @@ pub struct AttachParams {
     pub paged: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_bytes: Option<Count>,
+    /// The ids of the prompts and shell commands the app has not seen confirmed: `AttachResult.outbox` says what became
+    /// of each, as of this snapshot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outbox: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+}
+
+/// What became of a prompt (or a "!" shell command) by the id its app gave it.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PromptState {
+    /// The bridge has not taken it: it never got here, it was refused, or it still waited (in the queue, say) when the
+    /// bridge stopped. Sending it is safe.
+    Unknown,
+    /// It is being looked at.
+    Accepted,
+    /// It waits in the conversation's queue.
+    Queued,
+    /// The agent has it, and its turn is not over.
+    Running,
+    /// The agent had it and its turn is over.
+    Done,
+    /// It was taken back before it went out, and will not run.
+    Dropped,
+    /// It was going to the agent when the bridge stopped, and nothing says whether it arrived: only the user can decide.
+    Unsure,
+}
+
+/// One prompt's state in `AttachResult.outbox`.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptStatus {
+    pub id: String,
+    pub state: PromptState,
 }
 
 /// One message waiting in a conversation's queue for the turn to end.
@@ -50,6 +85,9 @@ pub struct QueuedPrompt {
     pub file_count: Count,
     /// When it was queued (bridge ms).
     pub at: Millis,
+    /// The id its app gave it (`PromptParams.id`); absent on the bridge's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_id: Option<String>,
 }
 
 /// The `bridge/attach` result. Beside these fields it carries, as loose ACP JSON: `events` (`[{seq, update}]`, the
@@ -95,6 +133,9 @@ pub struct AttachResult {
     /// Its prompt cache, when the bridge knows of one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache: Option<PromptCache>,
+    /// What became of the prompts asked about (`AttachParams.outbox`), in that order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outbox: Option<Vec<PromptStatus>>,
 }
 
 /// A conversation's context in the provider's prompt cache, and what sending it again costs (API prices, the context
@@ -218,15 +259,34 @@ pub struct QueuePush {
 
 /// `session/prompt` params. Beside these, `prompt` (ACP content blocks, loose JSON): empty with `steer` sends what is
 /// queued. Idle, it starts a turn; mid-turn it waits in the queue, or with `steer` goes in after the current step.
+///
+/// The bridge runs an `id` once: a repeated one is answered with what became of the first (`alreadySent`), so an app that
+/// lost the connection sends the same message again under the same id.
 #[typeshare]
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptParams {
     pub session_id: String,
+    /// The message's own id, made by the app (a UUID). It comes back on the echo (`LeashMeta.promptId`).
+    pub id: String,
+    /// Sent by the app itself, some time after the user wrote it: what the conversation looked like to them. If someone
+    /// else wrote in it since, the bridge does not send it (`movedOn`). Written before the app had loaded the conversation:
+    /// an empty epoch, which fits nothing. Absent only when the user sends it now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<PromptBasis>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steer: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+}
+
+/// The point in a conversation's log that the user had seen when they wrote a message.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptBasis {
+    pub epoch: String,
+    pub seq: Count,
 }
 
 /// What the bridge did with a message it did not run as a turn of its own.
@@ -242,6 +302,10 @@ pub enum PromptOutcome {
     Steered,
     /// `bridge/continue`: a turn is running already.
     AlreadyRunning,
+    /// The bridge had this id before (`state`: what became of it); it did not run again.
+    AlreadySent,
+    /// Not sent: the conversation went on since `after`, or the bridge cannot tell. The user decides.
+    MovedOn,
 }
 
 /// The `session/prompt` and `bridge/continue` result when the bridge did not run a turn for it. One that ran answers
@@ -254,6 +318,34 @@ pub struct PromptHandling {
     /// `queued`, `queuedToSteer`: the queued message's id (absent when only earlier queued ones go in).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// `alreadySent`: what became of the first one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<PromptState>,
+}
+
+impl PromptHandling {
+    pub fn new(outcome: PromptOutcome) -> Self { PromptHandling { outcome, id: None, state: None } }
+    pub fn queued(outcome: PromptOutcome, id: Option<String>) -> Self { PromptHandling { outcome, id, state: None } }
+}
+
+/// `bridge/unsend` params: the user discarded a message the bridge may have (`id`: `PromptParams.id`). One it does not
+/// have, or that waits in the queue, will not run any more.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsendParams {
+    pub session_id: String,
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+/// The `bridge/unsend` result: `dropped`, or what it had already become.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsendResult {
+    pub state: PromptState,
 }
 
 /// `bridge/continue` params: go on with an interrupted turn (no new message on screen).
@@ -272,6 +364,9 @@ pub struct ContinueParams {
 #[serde(rename_all = "camelCase")]
 pub struct CancelParams {
     pub session_id: String,
+    /// The turn the user stopped (its `startedAt`): one that comes late must not stop the next turn. Absent: any turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_started_at: Option<Millis>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
 }
@@ -362,7 +457,7 @@ pub struct RequestSubagent {
 #[serde(rename_all = "camelCase")]
 pub struct AgentRequest {
     pub agent_id: String,
-    /// The bridge's id for it (`claude:r3`: its agent first).
+    /// The bridge's id for it (`claude:r3.5f0c`: its agent first; the end is this bridge run's, so no later request has it).
     pub key: String,
     pub method: RequestMethod,
     pub session_id: String,

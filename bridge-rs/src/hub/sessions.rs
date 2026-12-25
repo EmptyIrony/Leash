@@ -10,7 +10,7 @@ use super::{busy, subagents_running, Core, Hub};
 use crate::acp::{AcpProcess, RpcError, RpcResult};
 use crate::client::ClientRef;
 use crate::json::Value;
-use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, AttachParams, AttachResult, HistoryParams, HistoryResult, SessionCreatedPush, SessionInfoPush};
+use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, AttachParams, AttachResult, HistoryParams, HistoryResult, PromptStatus, SessionCreatedPush, SessionInfoPush};
 use super::calls::params_of;
 use crate::rt::{self, Deferred};
 use std::collections::HashSet;
@@ -422,6 +422,7 @@ impl Hub {
                         }
                     }
                     self.replayed(s);
+                    if r.is_ok() { s.compare_prior(); }
                     s.loading = None;
                 }
             }
@@ -492,6 +493,7 @@ impl Hub {
         let mut st = self.lock();
         let pending: Vec<Value> = st.pending.values().filter(|p| p.session_id == sid).map(|p| self.pending_item(p)).collect();
         let subagents = subagents_running(&st, &sid);
+        let outbox = p.outbox.as_ref().map(|ids| ids.iter().map(|id| PromptStatus { id: id.clone(), state: self.asked_state(&mut st, id) }).collect());
         let sweep = warm && was_loaded && st.locks_cache.as_ref().is_some_and(|c| rt::now_ms().saturating_sub(c.at) >= self.locks_max_age_ms);
         let was_interrupted = st.interrupted_on_restart.remove(&sid);
         let s = st.sessions.get_mut(&sid).unwrap();
@@ -543,7 +545,7 @@ impl Hub {
             title: s.title.as_str().map(String::from), auto_approve: s.auto_approve,
             phone_use: self.phone.has(&sid),
             extensions: self.extensions.as_ref().map(|e| e.names(&self.id, &sid)).unwrap_or_default(),
-            queue: s.queue_summary(), has_more, oldest_cursor, cache: super::promptcache::current(s).cloned(),
+            queue: s.queue_summary(), has_more, oldest_cursor, cache: super::promptcache::current(s).cloned(), outbox,
         };
         // the ACP content goes in beside the typed fields as it is (protocol/conversation.rs)
         let mut out = protocol::to_value(&result);

@@ -44,7 +44,7 @@ class OkHttpTransportTest {
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
         }))
         val ev = Events()
-        val sock = OkHttpTransport(clientName = OkHttpTransport.CLIENT_ANDROID).open(Endpoint("ws://${server.hostName}:${server.port}/ws", "secret-token"), ev)
+        val sock = OkHttpTransport(clientName = OkHttpTransport.CLIENT_ANDROID, device = "phone/1").open(Endpoint("ws://${server.hostName}:${server.port}/ws", "secret-token"), ev)
         assertTrue(ev.opened.await(5, TimeUnit.SECONDS))
         assertTrue(ev.gotText.await(5, TimeUnit.SECONDS))
         assertEquals("""{"op":"ready"}""", ev.texts[0])
@@ -54,6 +54,7 @@ class OkHttpTransportTest {
         assertEquals("/ws", req.path)
         assertEquals("Bearer secret-token", req.getHeader("Authorization"))
         assertEquals("android", req.getHeader("X-Leash-Client"))
+        assertEquals("phone/1", req.getHeader("X-Leash-Device"))
         sock.close()
     }
 
@@ -66,7 +67,7 @@ class OkHttpTransportTest {
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
         }))
         val ev = Events()
-        val sock = OkHttpTransport(clientName = OkHttpTransport.CLIENT_ANDROID).open(Endpoint("ws://${server.hostName}:${server.port}/ws", "t"), ev)
+        val sock = OkHttpTransport(clientName = OkHttpTransport.CLIENT_ANDROID, device = "phone/1").open(Endpoint("ws://${server.hostName}:${server.port}/ws", "t"), ev)
         assertTrue(ev.gotText.await(5, TimeUnit.SECONDS))
         // the largest allowed file, base64 inside the call JSON the bridge expects
         val data = java.util.Base64.getEncoder().encodeToString(ByteArray(FileLimits.MAX_UPLOAD_BYTES))
@@ -80,10 +81,21 @@ class OkHttpTransportTest {
         sock.close()
     }
 
+    @Test fun theDeviceIdKeepsTheInstallationAndChangesWithTheProcess() {
+        val folder = java.nio.file.Files.createTempDirectory("leash-device").toFile()
+        val file = java.io.File(folder, "sub/device-id")
+        val first = OkHttpTransport.deviceId(file).split("/")
+        val second = OkHttpTransport.deviceId(file).split("/")
+        assertEquals(2, first.size)
+        assertEquals(first[0], second[0])
+        assertTrue(first[1] != second[1])
+        folder.deleteRecursively()
+    }
+
     @Test fun aRejectedTokenReportsTheHttpStatus() {
         server.enqueue(MockResponse().setResponseCode(401))
         val ev = Events()
-        OkHttpTransport(clientName = OkHttpTransport.CLIENT_ANDROID).open(Endpoint("ws://${server.hostName}:${server.port}/ws", "bad"), ev)
+        OkHttpTransport(clientName = OkHttpTransport.CLIENT_ANDROID, device = "phone/1").open(Endpoint("ws://${server.hostName}:${server.port}/ws", "bad"), ev)
         assertTrue(ev.failed.await(5, TimeUnit.SECONDS))
         assertEquals(401, ev.failures[0].second)
         assertNotNull(ev.failures[0].first)
@@ -101,7 +113,7 @@ class OkHttpTransportTest {
         val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
         val scope = kotlinx.coroutines.CoroutineScope(executor.asCoroutineDispatcher() + kotlinx.coroutines.SupervisorJob())
         try {
-            val link = BridgeConnection(scope, OkHttpTransport(clientName = OkHttpTransport.CLIENT_WINDOWS))
+            val link = BridgeConnection(scope, OkHttpTransport(clientName = OkHttpTransport.CLIENT_WINDOWS, device = "pc/1"))
             link.configure(server.hostName, server.port, "t")
             val connected = CountDownLatch(1)
             link.onState = { if (it == LinkState.Connected) connected.countDown() }

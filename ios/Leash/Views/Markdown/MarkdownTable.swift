@@ -275,11 +275,21 @@ enum MarkdownImages {
         return try! NSRegularExpression(pattern: [code, link, uri, bare].joined(separator: "|"), options: [.caseInsensitive])
     }()
 
-    static func mentions(_ text: String) -> [String] {
+    static func mentions(_ text: String, streamingTail: Bool = false) -> [String] {
         guard text.contains(".") else { return [] }
         let ns = text as NSString
         var out: [String] = []
         for m in mention.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let matchEnd = m.range.location + m.range.length
+            if streamingTail {
+                // While streaming the active tail block, hold back any match that still reaches the end of the text
+                // (or is followed only by a lone trailing dot), because the next token could extend it (.bak, .tiff, …).
+                let isClosedLink = m.range(at: 2).location != NSNotFound
+                if !isClosedLink {
+                    if matchEnd >= ns.length { continue }
+                    if matchEnd == ns.length - 1 && ns.character(at: matchEnd) == 0x2E /* '.' */ { continue }
+                }
+            }
             for g in 1...4 where m.range(at: g).location != NSNotFound {
                 let s = ns.substring(with: m.range(at: g)).trimmingCharacters(in: .whitespaces)
                 if s.contains("*") || s.contains("{") || s.contains("$") || s.contains(" ") || s.lowercased().hasPrefix("http") { continue }
@@ -290,17 +300,17 @@ enum MarkdownImages {
     }
 
     /// After each text block, the images its text mentions (each image once per message, at most 8).
-    static func addMentions(_ blocks: [MarkdownView.Block]) -> [MarkdownView.Block] {
+    static func addMentions(_ blocks: [MarkdownView.Block], streamingTail: Bool = false) -> [MarkdownView.Block] {
         var seen = Set<String>()
         var shown = 0
-        return addMentions(blocks, seen: &seen, shown: &shown)
+        return addMentions(blocks, seen: &seen, shown: &shown, streamingTail: streamingTail)
     }
 
-    static func addMentions(_ blocks: [MarkdownView.Block], seen: inout Set<String>, shown: inout Int) -> [MarkdownView.Block] {
+    static func addMentions(_ blocks: [MarkdownView.Block], seen: inout Set<String>, shown: inout Int, streamingTail: Bool = false) -> [MarkdownView.Block] {
         for b in blocks { if case .image(let s, _) = b { seen.insert(s) } }
         var out: [MarkdownView.Block] = []
         out.reserveCapacity(blocks.count)
-        for b in blocks {
+        for (idx, b) in blocks.enumerated() {
             out.append(b)
             guard shown < 8 else { continue }
             let text: String
@@ -310,8 +320,9 @@ enum MarkdownImages {
             case .table(let h, let rows, _): text = (h + rows.flatMap { $0 }).joined(separator: "\n")
             default: continue
             }
+            let isTail = streamingTail && idx == blocks.count - 1
             var found: [String] = []
-            for s in mentions(text) where !seen.contains(s) && shown + found.count < 8 { seen.insert(s); found.append(s) }
+            for s in mentions(text, streamingTail: isTail) where !seen.contains(s) && shown + found.count < 8 { seen.insert(s); found.append(s) }
             if !found.isEmpty { shown += found.count; out.append(.mentionedImages(found)) }
         }
         return out

@@ -15,7 +15,7 @@ extension AppModel {
     func performUndo(_ s: ChatStore, seq: Int?, messageId: String?, userIndex: Int?, revertFiles: Bool) async throws -> UndoResult {
         let params = UndoParams(sessionId: s.sessionId, seq: seq.flatMap { $0 > 0 ? $0 : nil }, messageId: messageId.flatMap { $0.isEmpty ? nil : $0 },
                                 userIndex: userIndex, revertFiles: revertFiles, agent: s.agent)
-        let result = try await link.call("bridge/undo", JSON(encoding: params), timeout: 45)
+        let result = try await link.callOnce("bridge/undo", JSON(encoding: params), timeout: 45)
             .decoded(as: UndoResult.self, what: "bridge/undo result")
 
         if let newSid = result.newSessionId {
@@ -31,9 +31,7 @@ extension AppModel {
         } else {
             // In-place rewind: resync the truncated transcript and restore the undone prompt into the composer.
             await attach(s)
-            if !result.promptText.isEmpty {
-                s.unsentDraft = result.promptText
-            }
+            putBack(result.promptText, s)
         }
         return result
     }
@@ -41,7 +39,7 @@ extension AppModel {
     func forkSession(_ s: ChatStore, seq: Int? = nil, messageId: String? = nil) async throws -> String {
         let params = ForkParams(sessionId: s.sessionId, seq: seq.flatMap { $0 > 0 ? $0 : nil },
                                 messageId: messageId.flatMap { $0.isEmpty ? nil : $0 }, agent: s.agent)
-        let r = try await link.call("bridge/fork", JSON(encoding: params), timeout: 30)
+        let r = try await link.callOnce("bridge/fork", JSON(encoding: params), timeout: 30)
             .decoded(as: ForkResult.self, what: "bridge/fork result")
         let next = store(for: r.sessionId)
         next.agent = s.agent

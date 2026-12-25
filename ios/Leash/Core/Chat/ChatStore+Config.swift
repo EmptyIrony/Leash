@@ -1,0 +1,41 @@
+import Foundation
+
+// What a conversation can be set to: model, thinking level, mode, and the agent's slash commands.
+extension ChatStore {
+    /// Optimistically reflect a choice before the agent confirms it.
+    func setLocalConfigValue(_ id: String, _ value: JSON) {
+        configOptions = configOptions.map { o in o.id == id ? o.with(current: value) : o }
+    }
+
+    func setConfigOptions(_ j: JSON?) {
+        guard let arr = j?.array else { return }
+        configOptions = arr.compactMap(ConfigOption.init)
+        #if os(macOS)
+        MacModelCatalog.shared.learn(from: self)
+        #endif
+    }
+
+    /// available_commands_update's list (also in bridge/attach's result, which outlives the event log's trim).
+    func setCommands(_ j: JSON?) {
+        guard let arr = j?.array else { return }
+        var seen = Set<String>()   // a name listed twice (project and user command) keeps its first
+        commands = arr.compactMap { c in
+            guard let raw = c["name"]?.string else { return nil }
+            let n = raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
+            guard !n.isEmpty, seen.insert(n).inserted else { return nil }
+            return AgentCommand(name: n, description: c["description"]?.string ?? "", hint: c["input"]?["hint"]?.string)
+        }
+    }
+
+    func setModes(_ j: JSON?) {
+        guard let j, !j.isNull else { return }
+        modes = (j["availableModes"]?.array ?? []).compactMap { m in
+            guard let id = m["id"]?.string else { return nil }
+            return SessionMode(id: id, name: m["name"]?.string ?? id)
+        }
+        currentMode = j["currentModeId"]?.string
+        #if os(macOS)
+        MacModelCatalog.shared.learn(from: self)
+        #endif
+    }
+}

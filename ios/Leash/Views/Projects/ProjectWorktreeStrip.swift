@@ -4,8 +4,10 @@ import SwiftUI
 struct ProjectWorktreeStrip: View {
     let project: Project
     let task: ProjectTask
+    #if os(iOS)
     /// Off while the page's main button is Merge.
     var showsMerge = true
+    #endif
 
     var body: some View {
         if let w = task.worktree {
@@ -23,9 +25,11 @@ struct ProjectWorktreeStrip: View {
                     }
                     Spacer(minLength: 0)
                 }
-                if w.state == .active { buttons }
+                #if os(iOS)
+                if w.state == .active { buttons }   // the Mac's are in the page's dock and menu
+                #endif
             }
-            .projectCard()
+            .projectPageBlock()
             .contextMenu {
                 Button { ProjectTaskToast.copy(w.branch) } label: { Label("Copy Branch Name", systemImage: "arrow.triangle.branch") }
                 Button { ProjectTaskToast.copy(w.path) } label: { Label("Copy Path", systemImage: "doc.on.doc") }
@@ -76,12 +80,10 @@ struct ProjectWorktreeStrip: View {
         }
     }
 
+    #if os(iOS)
     private var buttons: some View {
         let commands = ProjectTaskCommands(project: project, task: task)
         return HStack(spacing: 8) {
-            #if os(macOS)
-            Spacer(minLength: 0)
-            #endif
             Button(role: .destructive) { commands.askToRemoveWorktree() } label: { Text("Remove…").lineLimit(1).trayButtonWidth() }
                 .buttonStyle(.glass)
             if showsMerge {
@@ -92,4 +94,5 @@ struct ProjectWorktreeStrip: View {
         .controlSize(ProjectTaskMetrics.control)
         .disabled(!commands.canChangeWorktree || commands.isBusy)
     }
+    #endif
 }

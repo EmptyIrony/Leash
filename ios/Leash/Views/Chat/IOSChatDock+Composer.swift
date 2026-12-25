@@ -45,13 +45,12 @@ extension IOSChatDock {
                             }
                         }
                         ForEach(composer.files) { f in
-                            ComposerFileChip(file: f, uploading: composer.uploading) {
+                            ComposerFileChip(file: f, uploading: false) {
                                 Haptics.impact(.light, intensity: 0.6)
                                 withAnimation(Motion.quick) {
                                     composer.files.removeAll { $0.id == f.id }
                                 }
-                                if let e = composer.uploadError, store.composerError == e { store.composerError = nil }
-                                composer.uploadError = nil
+                                store.composerError = nil
                             }
                             .transition(Motion.pop)
                         }
@@ -74,7 +73,7 @@ extension IOSChatDock {
                         .opacity(iosVoiceActive ? 0 : 1)
                         .allowsHitTesting(!iosVoiceActive)
                         .frame(minHeight: 34)
-                        .disabled(!composerEnabled)
+                        .disabled(!canWrite)
                         .accessibilityIdentifier("chat-composer-input")
                         .onKeyPress(.return, phases: .down) { press in
                             if press.modifiers.contains(.command) { send(); return .handled }
@@ -98,7 +97,13 @@ extension IOSChatDock {
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                if !isShell && !isBtw && (!(store.running && hasDraft) || iosVoiceCapturing) {
+                if ComposerLogic.showsVoiceButton(
+                    running: store.running,
+                    draft: composer.draft,
+                    isShell: isShell,
+                    isBtw: isBtw,
+                    recording: iosVoiceCapturing
+                ) {
                     IOSVoiceButton(
                         ownerID: voiceOwner,
                         draft: draftBinding,
@@ -138,7 +143,7 @@ extension IOSChatDock {
         }
         .glassEffect(.regular.tint(slabTint), in: .rect(cornerRadius: Theme.Radius.composer))
         .glassEffectID("slab", in: glassNS)
-        .opacity(composerEnabled ? 1 : 0.5)
+        .opacity(canWrite ? 1 : 0.5)
         .animation(Motion.quick, value: isShell)
         .animation(Motion.quick, value: isBtw)
         .animation(Motion.quick, value: pickedCommand?.name)
@@ -148,7 +153,6 @@ extension IOSChatDock {
             if let e { AccessibilityNotification.Announcement(e).post() }
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0)) }
     }
 
     var slabTint: Color {
@@ -200,7 +204,7 @@ extension IOSChatDock {
             }
             .menuOrder(.fixed)
             .customLabelMenu()
-            .disabled(!composerEnabled)
+            .disabled(!canWrite)
             .accessibilityLabel("Add")
         }
     }
@@ -210,7 +214,7 @@ extension IOSChatDock {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger)
             Text(verbatim: message).foregroundStyle(Theme.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button { Haptics.selection(); store.composerError = nil; composer.uploadError = nil } label: {
+            Button { Haptics.selection(); store.composerError = nil } label: {
                 Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(Theme.textSecondary)
                     .frame(width: 20, height: 20)
                     .padding(12)

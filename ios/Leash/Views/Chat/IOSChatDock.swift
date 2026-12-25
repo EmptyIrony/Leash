@@ -34,8 +34,6 @@ final class IOSComposerState {
     var draft: String = ""
     var images: [IOSDraftImage] = []
     var files: [PendingFile] = []
-    var uploading = false
-    var uploadError: String?
     /// Bumped by external menu actions (e.g. "Run Shell Command") to focus the composer field.
     var focusTick = 0
 
@@ -43,8 +41,6 @@ final class IOSComposerState {
         draft = initialDraft
         images = []
         files = []
-        uploading = false
-        uploadError = nil
     }
 }
 
@@ -105,16 +101,16 @@ struct IOSChatDock: View {
     var shellCommand: String { String(composer.draft.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var hasDraft: Bool {
-        !composer.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !composer.images.isEmpty || !composer.files.isEmpty
+        ComposerLogic.hasDraft(composer.draft, hasAttachments: !composer.images.isEmpty || !composer.files.isEmpty)
     }
 
     var canSend: Bool {
-        guard model.isReady(store.agent) && store.attached else { return false }
-        if isBtw { return !btwQuestion.isEmpty && !sideQuestionsFull }
-        if isShell { return !shellCommand.isEmpty && !store.running && !store.shellRunning }
-        if composer.uploading { return false }
-        return hasDraft
+        if isBtw { return composerEnabled && !btwQuestion.isEmpty && !sideQuestionsFull }
+        if isShell { return composerEnabled && !shellCommand.isEmpty && !store.running && !store.shellRunning }
+        return canWrite && hasDraft
     }
+    /// Messages can be written and sent without a connection too; they go out later.
+    var canWrite: Bool { model.canWrite(store) }
 
     var activePromptSuggestion: String? {
         guard composerEnabled, !store.running, !trayVisible,
@@ -272,21 +268,20 @@ struct IOSChatDock: View {
         .onChange(of: composer.draft.isEmpty) { _, empty in
             if empty { model.setDraft("", for: store.sessionId) }
         }
-        .onChange(of: store.unsentDraft) { _, t in
-            if let t, !t.isEmpty {
-                composer.draft = composer.draft.isEmpty ? t : t + "\n" + composer.draft
-                store.unsentDraft = nil
+        // goes in front of whatever is being typed
+        .onChange(of: store.givenBack) { _, _ in
+            guard let back = model.takeBack(store) else { return }
+            if !back.text.isEmpty {
+                composer.draft = composer.draft.isEmpty ? back.text : back.text + "\n" + composer.draft
+                model.setDraft(composer.draft, for: store.sessionId)   // its only copy now
             }
-        }
-        .onChange(of: store.unsentImages) { _, imgs in
-            if let imgs, !imgs.isEmpty {
-                store.unsentImages = nil
-                Task {
-                    let built = await IOSEfficiencyExecutor.run {
-                        imgs.map { IOSDraftImage.fromPreparedJPEG($0) }
-                    }
-                    composer.images.insert(contentsOf: built, at: 0)
+            composer.files.insert(contentsOf: back.files, at: 0)
+            guard !back.images.isEmpty else { return }
+            Task {
+                let built = await IOSEfficiencyExecutor.run {
+                    back.images.map { IOSDraftImage.fromPreparedJPEG($0) }
                 }
+                composer.images.insert(contentsOf: built, at: 0)
             }
         }
         .alert("需要 Google AI Studio API Key", isPresented: $showVoiceKeyAlert) {
@@ -298,6 +293,7 @@ struct IOSChatDock: View {
         .sheet(isPresented: $showVoiceSettings) {
             IOSVoiceSettingsSheet()
         }
+        .attachmentFilePicker(isPresented: $showFileImporter) { addFiles(PendingFile.load($0)) }
     }
 }
 #endif

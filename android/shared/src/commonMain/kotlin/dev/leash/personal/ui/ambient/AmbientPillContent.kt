@@ -3,7 +3,9 @@ package dev.leash.personal.ui.ambient
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.ChatEntry
 import dev.leash.personal.core.ChatStore
+import dev.leash.personal.core.LiveAction
 import dev.leash.personal.core.LiveTelemetryPhase
+import dev.leash.personal.core.LiveTelemetrySnapshot
 import dev.leash.personal.core.MessageItem
 import dev.leash.personal.core.NotificationContent
 import dev.leash.personal.core.PendingRequest
@@ -39,6 +41,8 @@ sealed interface AmbientBadge {
 
 /** What the agent the pill follows is doing (ios runningStatusDescription). */
 sealed interface AmbientActivity {
+    /** The step the agent is still at while a message sent into its turn waits, in the words of its chat. */
+    data class Carried(val action: LiveAction) : AmbientActivity
     data class Tool(val title: String) : AmbientActivity
     data class Subagent(val title: String?) : AmbientActivity
     data class Streaming(val outputTokens: Int) : AmbientActivity
@@ -141,7 +145,7 @@ data class AmbientPillContent(
                 title = title,
                 subtitle = subtitle,
                 badge = badge,
-                activity = activity(followed, snapshot?.phase, snapshot?.outputTokens ?: 0),
+                activity = activity(followed, snapshot),
                 tokensPerSecond = tps,
                 elapsedSeconds = elapsed,
                 readyAgents = state.agents.count { it.isReady },
@@ -161,15 +165,16 @@ data class AmbientPillContent(
                 ?: state.running.sorted().first()
         }
 
-        private fun activity(store: ChatStore?, phase: LiveTelemetryPhase?, outputTokens: Int): AmbientActivity {
-            if (store == null) return AmbientActivity.Working
+        private fun activity(store: ChatStore?, snapshot: LiveTelemetrySnapshot?): AmbientActivity {
+            if (store == null || snapshot == null) return AmbientActivity.Working
+            snapshot.carried?.let { return AmbientActivity.Carried(it) }
             activeTool(store)?.let { return AmbientActivity.Tool(it) }
             store.runningSubagents.lastOrNull()?.let { return AmbientActivity.Subagent(it.title ?: it.agentType) }
-            return when (phase) {
+            val outputTokens = snapshot.outputTokens
+            return when (snapshot.phase) {
                 LiveTelemetryPhase.Streaming -> if (outputTokens > 0) AmbientActivity.Streaming(outputTokens) else AmbientActivity.StreamingResponse
                 LiveTelemetryPhase.Tools -> AmbientActivity.RunningTool
                 LiveTelemetryPhase.Thinking -> AmbientActivity.Thinking
-                null -> AmbientActivity.Working
             }
         }
 

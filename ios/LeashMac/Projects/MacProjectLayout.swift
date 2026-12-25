@@ -1,7 +1,13 @@
 import SwiftUI
 
-/// How a project's workspace is laid out in the area it has: side by side, stacked (a portrait monitor, a narrow window),
-/// or one page at a time. Pure, so it can be checked without a window.
+/// Where the user wants the pane (Tasks, Notes, Reports): by the window's shape, or always in one place.
+enum MacProjectPanePlacement: String, CaseIterable {
+    case auto, trailing, top
+}
+
+/// How a project's workspace is laid out in the area it has: the pane beside the coordinator (a landscape window), the
+/// pane over it (a portrait one, so that the composer stands at the window's lower edge), or one page at a time. Pure,
+/// so it can be checked without a window.
 struct MacProjectLayout: Equatable {
     enum Kind: Equatable { case side, stacked, paging }
     /// The Projects window's own list of projects (the main window has the app's sidebar).
@@ -22,72 +28,116 @@ struct MacProjectLayout: Equatable {
     /// The pane beside the coordinator (.side).
     var paneWidth: CGFloat = 0
 
-    static let pagingBelow: CGFloat = 600
-    static let sideFrom: CGFloat = 1080
+    static let pagingBelow: CGFloat = 440
+    static let paneShare: CGFloat = 0.42
+    static let paneMin: CGFloat = 340
+    static let paneMax: CGFloat = 480
+    static let coordinatorMin: CGFloat = 460
     /// Side by side is kept down to here when the user asked for it.
     static let forcedSideFrom: CGFloat = 760
-    static let paneMin: CGFloat = 340
-    static let paneMax: CGFloat = 460
-    static let coordinatorMin: CGFloat = 460
-    /// The pane shows its task list and a task beside each other from this width.
-    static let splitPaneFrom: CGFloat = 720
-    static let taskListWidth: CGFloat = 320
+    /// How far past the turning point a window goes before the pane moves beside the coordinator by itself. It leaves at
+    /// the turning point, so a window resized around it does not flip back and forth, and a portrait one never has the
+    /// pane at its side.
+    static let squareSlack: CGFloat = 1.04
+    static let widthSlack: CGFloat = 24
     static let tabBarHeight: CGFloat = 36
-    static let ratios: ClosedRange<CGFloat> = 0.24...0.64
-    static let paneMinHeight: CGFloat = 220
+    /// Where the divider can be dragged to.
+    static let ratios: ClosedRange<CGFloat> = 0.06...0.64
+    /// Room for the composer and the last lines above it.
+    static let coordinatorMinHeight: CGFloat = 300
 
-    static func resolve(size: CGSize, placement: MacInspectorPlacement, ownList: Bool, listCollapsed: Bool) -> MacProjectLayout {
+    /// `size`: the workspace's own area, which says what fits. `window`: the whole window, whose shape says where the
+    /// pane goes, so hiding the sidebar moves nothing. `current`: the layout on screen.
+    static func resolve(size: CGSize, window: CGSize, placement: MacProjectPanePlacement, current: Kind? = nil,
+                        ownList: Bool = false, listCollapsed: Bool = false) -> MacProjectLayout {
         if size.width < pagingBelow { return MacProjectLayout(kind: .paging) }
-        let wide = size.width >= sideFrom && size.width >= size.height
-        switch placement {
-        case .bottom:
-            return MacProjectLayout(kind: .stacked)
-        case .trailing:
-            guard size.width >= forcedSideFrom else { return MacProjectLayout(kind: .stacked) }
-            return side(width: size.width, ownList: ownList, listCollapsed: listCollapsed)
-        case .auto:
-            guard wide else { return MacProjectLayout(kind: .stacked) }
-            let layout = side(width: size.width, ownList: ownList, listCollapsed: listCollapsed)
-            let coordinator = size.width - layout.list.width - layout.paneWidth
-            return coordinator >= coordinatorMin ? layout : MacProjectLayout(kind: .stacked)
+        let beside = switch placement {
+        case .top: false
+        case .trailing: size.width >= forcedSideFrom
+        case .auto: goesBeside(size: size, window: window, current: current, ownList: ownList)
         }
+        guard beside else { return MacProjectLayout(kind: .stacked) }
+        return side(width: size.width, ownList: ownList, listCollapsed: listCollapsed)
+    }
+
+    private static func goesBeside(size: CGSize, window: CGSize, current: Kind?, ownList: Bool) -> Bool {
+        let room = paneMin + coordinatorMin + (ownList ? List.rail.width : 0)
+        // the first layout has nothing to flip back to
+        let entering = current == .stacked || current == .paging
+        let shape = window.width > window.height * (entering ? squareSlack : 1)
+        return shape && size.width >= room + (entering ? widthSlack : 0)
     }
 
     /// Room runs out in this order: the list becomes a rail, then the pane goes to its minimum.
     private static func side(width: CGFloat, ownList: Bool, listCollapsed: Bool) -> MacProjectLayout {
         var list: List = ownList ? (listCollapsed ? .rail : .full) : .none
-        var pane = min(max(width * 0.36, paneMin), paneMax)
-        if list == .full, width - list.width - pane < coordinatorMin { list = .rail }
-        let left = width - list.width - pane
-        if left < coordinatorMin { pane = max(paneMin, pane - (coordinatorMin - left)) }
-        return MacProjectLayout(kind: .side, list: list, paneWidth: pane)
+        if list == .full, width - list.width < paneMin + coordinatorMin { list = .rail }
+        let left = width - list.width
+        let pane = max(paneMin, min(left * paneShare, paneMax, left - coordinatorMin))
+        return MacProjectLayout(kind: .side, list: list, paneWidth: pane.rounded())
     }
 
-    /// The pane's height under the coordinator: the user's ratio, with room left for both.
-    static func paneHeight(total: CGFloat, ratio: CGFloat) -> CGFloat {
-        guard total >= paneMinHeight * 2 else { return max(0, total / 2) }
-        let clamped = min(max(ratio, ratios.lowerBound), ratios.upperBound)
-        return min(max(total * clamped, paneMinHeight), total - paneMinHeight)
+    /// What the pane over the coordinator shows, which says how much of the window it may take.
+    enum Content: Hashable {
+        /// The tasks at a glance.
+        case overview
+        /// Something to read: a task, the notes, the reports.
+        case page
+
+        var maxShare: CGFloat { self == .overview ? 1.0 / 3 : 0.45 }
+        /// What it gets in a low window, though that is more than its share: two rows; a title over its docked actions.
+        var minHeight: CGFloat { self == .overview ? 120 : 260 }
     }
+
+    /// The pane's height over the coordinator: what it shows takes (`needs`, nil: all it can get) up to its share, or
+    /// where the user dragged the divider to, with room left for the conversation.
+    static func paneHeight(total: CGFloat, content: Content, needs: CGFloat?, dragged: CGFloat?) -> CGFloat {
+        let room = total >= content.minHeight + coordinatorMinHeight ? total - coordinatorMinHeight : max(0, total * 0.45)
+        if let dragged {
+            let share = min(max(dragged, ratios.lowerBound), ratios.upperBound)
+            return min(max(total * share, content.minHeight), room).rounded()
+        }
+        return min(needs ?? .infinity, max(total * content.maxShare, content.minHeight), room).rounded()
+    }
+
+    /// The row `step` away from `id`: it stops at the ends, and starts at the first when there is none.
+    static func neighbour(of id: String?, step: Int, in ids: [String]) -> String? {
+        guard let i = ids.firstIndex(where: { $0 == id }) else { return ids.first }
+        return ids[min(max(i + step, 0), ids.count - 1)]
+    }
+
+    /// The overview's timeline beside its rows.
+    static func timelineWidth(in width: CGFloat) -> CGFloat { min(max(width * 0.4, 170), 344).rounded() }
 }
 
-/// Where the pane docks and how tall it is: the same in both windows, kept on this Mac.
+/// Where the pane docks, and how tall the user made it: the same in both windows, kept on this Mac.
 @Observable
 @MainActor
 final class MacProjectPanePrefs {
     static let shared = MacProjectPanePrefs()
-    static let defaultRatio: CGFloat = 0.42
-
-    var placement: MacInspectorPlacement = {
-        MacInspectorPlacement(rawValue: UserDefaults.standard.string(forKey: "projectsPanePlacement") ?? "") ?? .auto
+    var placement: MacProjectPanePlacement = {
+        MacProjectPanePlacement(rawValue: UserDefaults.standard.string(forKey: "projectsPanePlacement") ?? "") ?? .auto
     }() {
         didSet { UserDefaults.standard.set(placement.rawValue, forKey: "projectsPanePlacement") }
     }
 
-    var ratio: CGFloat = {
-        let v = UserDefaults.standard.double(forKey: "projectsSplitRatio")
-        return v > 0 ? CGFloat(v) : MacProjectPanePrefs.defaultRatio
+    /// The share of the height the user dragged the divider to, each kind of content for itself; none: as tall as needed.
+    var dragged: [MacProjectLayout.Content: CGFloat] = {
+        var out: [MacProjectLayout.Content: CGFloat] = [:]
+        for content in [MacProjectLayout.Content.overview, .page] {
+            let v = UserDefaults.standard.double(forKey: key(content))
+            if v > 0 { out[content] = CGFloat(v) }
+        }
+        return out
     }() {
-        didSet { UserDefaults.standard.set(Double(ratio), forKey: "projectsSplitRatio") }
+        didSet {
+            for content in [MacProjectLayout.Content.overview, .page] where dragged[content] != oldValue[content] {
+                UserDefaults.standard.set(dragged[content].map(Double.init), forKey: Self.key(content))
+            }
+        }
+    }
+
+    private static func key(_ content: MacProjectLayout.Content) -> String {
+        content == .overview ? "projectsOverviewShare" : "projectsPageShare"
     }
 }

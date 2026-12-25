@@ -39,6 +39,10 @@ struct ProjectDispatchGraph: View {
 struct ProjectGraphHero: View {
     let project: Project
     let tight: Bool
+    /// The drawing alone: what stands beside it says the rest.
+    var isBare = false
+    /// The strand under the pointer.
+    var onPick: (String?) -> Void = { _ in }
     let open: (String) -> Void
 
     @AppStorage("projects.heroCollapsed") private var stored = false
@@ -52,6 +56,16 @@ struct ProjectGraphHero: View {
 
     var body: some View {
         let plan = DispatchGraphLayout.Plan(tasks: project.tasks, now: Date(), metrics: .hero)
+        Group {
+            if isBare { graph(plan) } else { card(plan) }
+        }
+        .animation(Motion.layout, value: plan.lanes)
+        .onChange(of: tight) { chosen = nil }
+        .onChange(of: project.id) { picked = nil }
+        .onChange(of: picked) { _, id in onPick(id) }
+    }
+
+    private func card(_ plan: DispatchGraphLayout.Plan) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             header(hidden: plan.hidden)
             if !collapsed {
@@ -63,9 +77,6 @@ struct ProjectGraphHero: View {
             }
         }
         .projectCard(padding: 12)
-        .animation(Motion.layout, value: plan.lanes)
-        .onChange(of: tight) { chosen = nil }
-        .onChange(of: project.id) { picked = nil }
     }
 
     private func header(hidden: Int) -> some View {

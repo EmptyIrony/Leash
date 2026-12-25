@@ -57,11 +57,16 @@ pub struct QueueItem {
     pub client_id: Option<String>,
     pub at: u64,
     pub echoed: bool,
+    /// it waited in the queue before it was taken out to go to the agent
+    pub waited: bool,
+    /// the id its app gave it (sent.rs), and that app's device
+    pub prompt_id: Option<String>,
+    pub device: Option<String>,
 }
 
 impl QueueItem {
     pub fn summary(&self) -> crate::protocol::QueuedPrompt {
-        crate::protocol::QueuedPrompt { id: self.id.clone(), text: self.text.clone(), image_count: self.image_count as u64, file_count: self.file_count as u64, at: self.at }
+        crate::protocol::QueuedPrompt { id: self.id.clone(), text: self.text.clone(), image_count: self.image_count as u64, file_count: self.file_count as u64, at: self.at, prompt_id: self.prompt_id.clone() }
     }
 }
 
@@ -113,6 +118,8 @@ pub struct Session {
     pub synth_user_text: String,
     pub auto_approve: bool,
     pub queue: Vec<QueueItem>,
+    /// the queue outlived a rewind: what the user writes in place of the undone message goes before it
+    pub queue_rewound: bool,
     pub steer_after_pending: bool,
     pub hold_queue: bool,
     pub accum_usage: Option<Value>,
@@ -145,6 +152,9 @@ pub struct Session {
     pub shell_context: Vec<String>,
     pub shell_running: bool,
     pub end_noticed_at: Option<u64>,
+    /// who wrote here, and the log before the last reload (sent.rs)
+    pub wrote: Vec<super::sent::WroteMark>,
+    pub prior: Option<super::sent::PriorLog>,
 }
 
 impl Session {
@@ -155,15 +165,16 @@ impl Session {
             media: HashMap::new(), seq: 0,
             trimmed: false, loaded: false, loading: None, running: false, last_stop_reason: None, last_error: None, agent_gone: false, config_options: Value::Null,
             modes: Value::Null, chosen_mode: None, title: Value::Null, title_source: TitleSource::None, last_list_title: None, updated_at: Value::Null, unlisted: None,
-            synth_user_text: String::new(), auto_approve: false, queue: Vec::new(), steer_after_pending: false, hold_queue: false, accum_usage: None,
+            synth_user_text: String::new(), auto_approve: false, queue: Vec::new(), queue_rewound: false, steer_after_pending: false, hold_queue: false, accum_usage: None,
             accum_models: Vec::new(), last_usage_model: None, turn_usage_fallback: None, last_session_cost_usd: None, turn_cost_latest: None,
             context_used: None, cache_note: None, cache_message: None, cache: None, compaction: None,
             turn_start: 0, turn_first_output: 0, speed_clock: crate::usage::TurnSpeedClock::default(), subscribers: Vec::new(), commands: None, prompt_suggestions: None, last_active: 0, ext_baseline: None,
             released_elsewhere: false, end_pending: false, turn_ended_at: None, inflight: 0, turn_seq: 0, shell_context: Vec::new(),
-            shell_running: false, end_noticed_at: None,
+            shell_running: false, end_noticed_at: None, wrote: Vec::new(), prior: None,
         }
     }
     pub fn reset_for_reload(&mut self) {
+        self.keep_prior();
         self.epoch = rt_epoch();
         self.events.clear();
         self.archive.clear();
@@ -294,6 +305,8 @@ pub struct State {
     pub sessions: OMap<Session>,
     pub pending: OMap<Pending>,
     pub next_key: u64,
+    /// what became of the prompts the apps sent (sent.rs)
+    pub sent: super::sent::SentLog,
     pub known_cwds: OMap<String>,
     /// Last cleaned title reported by `session/list` for each conversation.
     pub known_titles: OMap<String>,

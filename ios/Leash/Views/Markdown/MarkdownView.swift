@@ -16,7 +16,7 @@ struct MarkdownView: View {
         case rule
         case embed(String)   // <agent-embed src="…"> (Antigravity generative-UI widget)
         case image(String, alt: String)   // ![alt](src) / <img src>
-        case mentionedImages([String])    // image paths the text above lists: shown only when they load
+        case mentionedImages([String])    // image paths the text above lists: skeleton while loading, hides quietly if missing
     }
 
     /// "| a | b |" -> ["a", "b"]; honours \| escapes.
@@ -50,7 +50,7 @@ struct MarkdownView: View {
     /// waiting for its separator would show as a "| a | b |" paragraph and then turn into a table, and a half-typed
     /// row would re-measure every column on each chunk (the table twitched as it streamed in).
     static func parse(_ text: String, streaming: Bool = false) -> [Block] {
-        MarkdownImages.addMentions(parseBlocksWithoutMentions(text, streaming: streaming))
+        MarkdownImages.addMentions(parseBlocksWithoutMentions(text, streaming: streaming), streamingTail: streaming)
     }
 
     /// Inline markdown with quiet inline code: smaller mono, tinted ink, faint background. Memoized: a streaming
@@ -211,7 +211,7 @@ struct MarkdownView: View {
                 var tailSeen = seen
                 var tailShown = shown
                 let tailRaw = parseBlocksWithoutMentions(remainder, streaming: true)
-                let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown)
+                let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown, streamingTail: true)
                 let tailBuilt = pieces(tailBlocks, startingAt: streamingCache.prefixTotal, streamingTail: true)
                 let combined = (pieces: streamingCache.prefixPieces + tailBuilt.pieces, total: tailBuilt.total)
                 streamingCache.lastFullText = text
@@ -221,7 +221,7 @@ struct MarkdownView: View {
                 var tailSeen = streamingCache.seenImages
                 var tailShown = streamingCache.shownMentions
                 let tailRaw = parseBlocksWithoutMentions(tail, streaming: true)
-                let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown)
+                let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown, streamingTail: true)
                 let tailBuilt = pieces(tailBlocks, startingAt: streamingCache.prefixTotal, streamingTail: true)
                 let combined = (pieces: streamingCache.prefixPieces + tailBuilt.pieces, total: tailBuilt.total)
                 streamingCache.lastFullText = text
@@ -243,7 +243,7 @@ struct MarkdownView: View {
             var tailSeen = seen
             var tailShown = shown
             let tailRaw = parseBlocksWithoutMentions(tail, streaming: true)
-            let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown)
+            let tailBlocks = MarkdownImages.addMentions(tailRaw, seen: &tailSeen, shown: &tailShown, streamingTail: true)
             let tailBuilt = pieces(tailBlocks, startingAt: prefixBuilt.total, streamingTail: true)
             let combined = (pieces: prefixBuilt.pieces + tailBuilt.pieces, total: tailBuilt.total)
 

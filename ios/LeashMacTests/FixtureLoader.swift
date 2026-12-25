@@ -40,7 +40,7 @@ enum BridgeFrames {
     /// The hello (protocol::BridgeInfo, plus the requests still waiting).
     static func ready(agents: [AgentSummary] = [], running: [String] = [], usage: Bool = false) throws -> JSON {
         let host = BridgeHost(version: "1", protocolVersion: 1, hostname: "mac", home: "/tmp", platform: "darwin",
-                              multiAgent: true, team: false, usage: usage)
+                              multiAgent: true, team: false, usage: usage, boot: "boot-1")
         var frame = try push("ready", BridgeInfo(bridge: host, agents: agents, running: running, team: nil, projects: nil, desk: false))
         if case .object(var o) = frame { o["pending"] = .array([]); frame = .object(o) }
         return frame

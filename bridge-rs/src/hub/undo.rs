@@ -1008,12 +1008,15 @@ fn truncate_session_before(s: &mut Session, cut_seq: u64) {
     s.seq = s.events.back().map(|e| e.seq)
         .or_else(|| s.archive.last().map(|a| a.ev.seq))
         .unwrap_or(0);
-    s.queue.clear();
+    // what waits in the queue was not undone: it stays there, on screen, for the user
+    s.queue_rewound = !s.queue.is_empty();
     s.steer_after_pending = false;
     s.hold_queue = false;
     s.last_stop_reason = None;
     s.synth_user_text.clear();
     s.shell_context.clear();
+    s.wrote.clear();
+    s.prior = None;
 }
 
 /// Deep-clone a parent session's archive, live events, and referenced media strictly before `cut_seq`.

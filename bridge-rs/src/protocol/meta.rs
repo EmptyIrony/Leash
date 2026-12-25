@@ -31,6 +31,9 @@ pub struct LeashMeta {
     /// The connection that sent the prompt this echoes (`team` for the Team board).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
+    /// The id its app gave the prompt this echoes (`PromptParams.id`, `ShellParams.id`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_id: Option<String>,
     /// A tool event's notes, over everything the agent sent for that tool call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<ToolNote>,
@@ -81,6 +84,7 @@ impl LeashMeta {
         if let Some(b) = self.history_truncated { m.insert("historyTruncated", b); }
         if let Some(s) = &self.subagent { m.insert("subagent", s.as_str()); }
         if let Some(s) = &self.client_id { m.insert("clientId", s.as_str()); }
+        if let Some(s) = &self.prompt_id { m.insert("promptId", s.as_str()); }
         if let Some(t) = &self.tool { m.insert("tool", t.to_value()); }
         // rare (one per prompt from a project), so serde writes it
         if let Some(p) = &self.project { m.insert("project", super::to_value(p)); }

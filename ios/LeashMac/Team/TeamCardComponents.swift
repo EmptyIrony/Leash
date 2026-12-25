@@ -179,6 +179,8 @@ struct TeamCardLiveLine: View {
             switch item {
             case .segment(let seg):
                 if let line = seg.liveLine { return line }
+            case .activity(let g) where g.live && g.carried != nil:
+                return g.liveAction
             case .answer(let m):
                 let line = m.text.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
                 if let line { return String(line).trimmingCharacters(in: .whitespaces) }

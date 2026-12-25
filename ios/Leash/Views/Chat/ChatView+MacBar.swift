@@ -2,6 +2,12 @@
 import SwiftUI
 
 extension ChatView {
+    /// The bar beside a project's pane (about 480 pt): the quota and the context are only their marks, with the numbers
+    /// in their tooltips.
+    var macBarIsCompact: Bool { detailWidth < 560 }
+    /// Narrower still, the permission mode is its symbol too; the model's name takes what is left.
+    var macBarIsTight: Bool { detailWidth < 500 }
+
     var macComposerBar: some View {
         HStack(spacing: 4) {
             macLeadingButton
@@ -11,10 +17,8 @@ extension ChatView {
             macModeMenu
             Spacer(minLength: 6)
             HStack(spacing: 5) {
-                if detailWidth >= 520 {
-                    macQuotaButton
-                    macContextIndicator
-                }
+                macQuotaButton
+                macContextIndicator
                 ProjectComposerFreshButton(sessionId: store.sessionId)
                 if !isShell && !isBtw {
                     MacVoiceButton(
@@ -118,7 +122,7 @@ extension ChatView {
             }
             .menuOrder(.fixed)
             .customLabelMenu()
-            .disabled(!composerEnabled)
+            .disabled(!canWrite)
             .accessibilityLabel("Add")
             .popover(isPresented: $showSecondOpinion, arrowEdge: .top) {
                 MacSecondOpinionPopover(store: store, onDismiss: { showSecondOpinion = false })
@@ -196,7 +200,7 @@ extension ChatView {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: modeIcon(current)).font(.system(size: 12, weight: .semibold))
-                    Text(text).lineLimit(1)
+                    if !macBarIsTight { Text(text).lineLimit(1) }
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).opacity(0.6)
                 }
                 .font(Theme.MacFont.composerControl)
@@ -212,6 +216,9 @@ extension ChatView {
                 .contentShape(Rectangle())
             }
             .customLabelMenu()
+            .help(Text(verbatim: text))
+            .accessibilityLabel(Text("Mode"))
+            .accessibilityValue(Text(verbatim: text))
         }
     }
 
@@ -219,16 +226,18 @@ extension ChatView {
     @ViewBuilder var macQuotaButton: some View {
         let limit = model.quotas[store.agent]?.limiting(forModel: store.modelOption?.current.string, agent: store.agent)
         let pool = limit?.pool
+        let words = (limit?.bucket).flatMap { b in b.fraction.map { "\(b.shortLabel) \(Int(($0 * 100).rounded()))%" } }
         if model.isConnected {
             Button { showQuota = true } label: {
                 HStack(spacing: 5) {
                     if let b = limit?.bucket, let f = b.fraction {
                         RingGauge(fraction: f, size: 12, lineWidth: 1.8, tint: f < 0.4 ? quotaTint(f) : Theme.accent)
-                        Text(verbatim: "\(b.shortLabel) \(Int((f * 100).rounded()))%")
-                            .foregroundStyle(f < 0.4 ? quotaTint(f) : Theme.textSecondary)
+                        if !macBarIsCompact, let words {
+                            Text(verbatim: words).foregroundStyle(f < 0.4 ? quotaTint(f) : Theme.textSecondary)
+                        }
                     } else {
                         RingGauge(fraction: nil, size: 12, lineWidth: 1.8)
-                        Text("Quota").foregroundStyle(Theme.textSecondary)
+                        if !macBarIsCompact { Text("Quota").foregroundStyle(Theme.textSecondary) }
                     }
                 }
                 .font(.system(size: 11.5).monospacedDigit())
@@ -238,6 +247,9 @@ extension ChatView {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .fixedSize()
+            .help(words.map { Text(verbatim: $0) } ?? Text("Quota"))
+            .accessibilityValue(Text(verbatim: words ?? ""))
             .accessibilityLabel(pool.map { p in Text("\(p.label) quota") } ?? Text("Quota"))
         }
     }
@@ -251,7 +263,7 @@ extension ChatView {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "text.alignleft").font(.system(size: 11))
-                    Text(verbatim: "\(Int((f * 100).rounded()))%").font(.system(size: 11.5).monospacedDigit())
+                    if !macBarIsCompact { Text(verbatim: "\(Int((f * 100).rounded()))%").font(.system(size: 11.5).monospacedDigit()) }
                 }
                 .foregroundStyle(f > 0.8 ? Theme.attention : Theme.textSecondary)
                 .padding(.horizontal, 6).frame(height: 28)

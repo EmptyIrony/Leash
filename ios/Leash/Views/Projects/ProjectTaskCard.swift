@@ -6,12 +6,11 @@ struct ProjectTaskCard: View {
     // tap / click → projectRouter.openTask
     let project: Project
     let task: ProjectTask
-    var selected = false
     var showsFooter = true
 
     var body: some View {
         ProjectTaskCardContent(project: project, task: task, request: ProjectsModel.shared.request(for: task),
-                               showsProject: false, selected: selected, showsFooter: showsFooter)
+                               showsProject: false, showsFooter: showsFooter)
     }
 }
 
@@ -21,7 +20,6 @@ struct ProjectTaskCardContent: View {
     let task: ProjectTask
     let request: PendingRequest?
     let showsProject: Bool
-    var selected = false
     var showsFooter = true
 
     @Environment(\.projectRouter) private var router
@@ -38,25 +36,12 @@ struct ProjectTaskCardContent: View {
             if showsFooter { ProjectTaskFooter(task: task) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { selection }
         .projectCard(attention: task.needsYou)
         .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .onTapGesture(perform: open)
         .projectTaskActions(project: project, task: task)
         .animation(Motion.layout, value: task.status)
         .onChange(of: task.status) { _, _ in replying = false }
-    }
-
-    /// Over the card's own fill and under its content, out to the card's edge.
-    @ViewBuilder private var selection: some View {
-        if selected {
-            let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-            #if os(macOS)
-            shape.fill(Theme.macSelectedBg).padding(-ProjectTaskMetrics.cardInset)
-            #else
-            shape.fill(Theme.accent.opacity(0.10)).padding(-ProjectTaskMetrics.cardInset)
-            #endif
-        }
     }
 
     // MARK: who, what, where it stands
@@ -69,7 +54,7 @@ struct ProjectTaskCardContent: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(.isButton)
     }
 
     @ViewBuilder private var news: some View {

@@ -51,6 +51,19 @@ impl Projects {
         ProjectTask { running: self.is_busy(&t.task.agent, t.task.session_id.as_deref()), ..t.task.clone() }
     }
 
+    /// News is queued for the coordinator, but the wake limit has been reached.
+    pub(super) fn wakes_held(p: &ProjRec) -> bool {
+        p.wakes && p.wakes_used >= WAKE_LIMIT && !p.news.is_empty()
+    }
+
+    /// Whether task news cannot reach a working coordinator, so direct waiting/through notices fall back on.
+    pub(super) fn coordinator_unavailable(&self, p: &ProjRec) -> bool {
+        !p.wakes
+            || Self::wakes_held(p)
+            || p.coordinator.session_id.is_none()
+            || self.hubs.get(&p.agent).is_none_or(|h| h.agent_state() != "ready")
+    }
+
     pub(super) fn view(&self, p: &ProjRec) -> Project {
         let c = &p.coordinator;
         let pending = c.session_id.as_deref().and_then(|s| Some(self.hubs.get(&p.agent)?.pending_of(s).len())).unwrap_or(0) as u64;
@@ -63,7 +76,7 @@ impl Projects {
                 earlier: c.earlier.clone(), error: c.error.clone(),
             },
             tasks: p.tasks.iter().map(|t| self.task_view(t)).collect(), counts: counts(p), stats: stats(p), context: p.context.clone(), reports: p.reports.clone(),
-            wakes: ProjectWakes { enabled: p.wakes, used: p.wakes_used, limit: WAKE_LIMIT, held: p.wakes && p.wakes_used >= WAKE_LIMIT && !p.news.is_empty() },
+            wakes: ProjectWakes { enabled: p.wakes, used: p.wakes_used, limit: WAKE_LIMIT, held: Self::wakes_held(p) },
             created_at: p.created_at, updated_at: p.updated_at,
         }
     }
@@ -131,8 +144,13 @@ impl Projects {
         let st = self.lock();
         let (pid, tid) = st.by_session.get(&key(agent, sid))?;
         let p = st.project(pid)?;
+        let by_user = match tid.as_deref() {
+            None => p.coordinator.by_user,
+            // An earlier task session is never prompted by the bridge, so any turn on it was started by the user.
+            Some(t) => p.task(t).filter(|t| t.task.session_id.as_deref() == Some(sid)).map_or(true, |t| t.by_user),
+        };
         Some(Place {
-            project_id: p.id.clone(), project: p.name.clone(), by_user: tid.is_none() && p.coordinator.by_user,
+            project_id: p.id.clone(), project: p.name.clone(), by_user,
             task: tid.as_deref().and_then(|t| p.task(t)).map(|t| (t.task.id.clone(), t.task.title.clone())),
         })
     }

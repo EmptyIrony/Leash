@@ -135,6 +135,10 @@ final class FixtureParityTests: XCTestCase {
                 ("failed", int(g.failedCount)), ("hasStats", bool(g.stats != nil)), ("turnModel", str(g.turnModel)),
                 ("planEntries", arr(g.planEntries.map { obj([("title", str($0.content)), ("status", str($0.status))]) })),
                 ("checklist", checklist(g.visibleChecklist)), ("steps", arr(g.steps.map(entry))),
+                ("working", g.working ? bool(true) : nil),
+                ("carried", g.carried.map {
+                    obj([("step", entry($0.step)), ("messageNext", bool($0.messageNext)), ("listed", bool(g.carriedGroup != nil))])
+                }),
             ])
         case .segment(let s):
             return obj([("kind", str("segment")), ("live", bool(s.liveLine != nil)), ("steps", arr(s.steps.map(entry)))])

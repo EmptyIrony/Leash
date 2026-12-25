@@ -100,6 +100,8 @@ struct LiveTelemetrySnapshot: Equatable {
     let ttftSeconds: Double?
     let costUsd: Double?
     let costIsSessionTotal: Bool
+    /// What the agent is still at while a message sent into its turn waits (ChatStore+Carried.swift); the phase is `.tools` then.
+    let carried: String?
 }
 
 /// Aggregated telemetry across all completed turns in the current conversation.
@@ -196,17 +198,16 @@ extension ChatStore {
 
     /// True if any tool call or subagent in the current running turn is actively executing.
     var hasActiveToolsOrSubagents: Bool {
+        if endsWithUserMessage { return carriedStep != nil }
         if !runningSubagents.isEmpty { return true }
         for e in entries.reversed() {
             switch e {
             case .message(let m) where m.role == .user:
-                return false
+                return !openSteps().isEmpty
             case .stats:
                 return false
             case .tool(let t):
-                if !t.isStepsTool && (t.status == "in_progress" || t.status == "pending" || t.status.isEmpty) {
-                    return true
-                }
+                if !t.isStepsTool && t.isUnfinished { return true }
             default:
                 continue
             }
@@ -247,8 +248,11 @@ extension ChatStore {
     /// Computes a complete live telemetry snapshot for the running turn and advances the rhythm sparkline history.
     func liveTelemetrySnapshot(at now: Date = Date()) -> LiveTelemetrySnapshot {
         let instant = liveTokensPerSecond(at: now)
+        let carried = carriedStep?.action
         let phase: LiveTelemetryPhase
-        if instant != nil || (liveTelemetry.lastChunkAt.map { now.timeIntervalSince($0) <= Self.activeStreamTimeoutSeconds } ?? false) {
+        if carried != nil {
+            phase = .tools
+        } else if instant != nil || (liveTelemetry.lastChunkAt.map { now.timeIntervalSince($0) <= Self.activeStreamTimeoutSeconds } ?? false) {
             phase = .streaming
         } else if hasActiveToolsOrSubagents {
             phase = .tools
@@ -336,7 +340,8 @@ extension ChatStore {
             elapsedSeconds: elapsed,
             ttftSeconds: ttft,
             costUsd: costUsd,
-            costIsSessionTotal: costIsSessionTotal
+            costIsSessionTotal: costIsSessionTotal,
+            carried: carried
         )
     }
 

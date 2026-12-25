@@ -29,6 +29,25 @@ internal object ChatScreens {
         delay(300)
     }
 
+    /** The connection goes, then the user writes. */
+    suspend fun waiting(shell: DesktopShell) {
+        val id = "demo-refactor"
+        open(shell, id)
+        shell.model.link.disconnect()
+        shell.model.send(shell.model.store(id), "Please also cover the empty input")
+        delay(300)
+    }
+
+    /** A message the demo bridge does not run (its words pick why): "moved on" or "not sure". */
+    suspend fun unsent(shell: DesktopShell, text: String) {
+        val id = "demo-refactor"
+        open(shell, id)
+        val store = shell.model.store(id)
+        shell.model.send(store, text)
+        withTimeoutOrNull(8_000) { while (store.outgoing.none { it.state.isNotSent }) delay(50) }
+        delay(300)
+    }
+
     /** demo-changes with the panel on its Changes tab. */
     suspend fun changes(shell: DesktopShell) {
         open(shell, "demo-changes")

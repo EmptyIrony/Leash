@@ -16,7 +16,7 @@ fn join_text(v: &Value) -> String { if v.is_null() { String::new() } else { v.to
 
 fn synthetic() -> Value { LeashMeta::synthetic().meta() }
 
-fn steered() -> Value { protocol::to_value(&PromptHandling { outcome: PromptOutcome::Steered, id: None }) }
+fn steered() -> Value { protocol::to_value(&PromptHandling::new(PromptOutcome::Steered)) }
 
 pub const CONTINUE_PROMPT: &str = "<leash-continue>Continue from where you left off.</leash-continue>";
 
@@ -73,13 +73,17 @@ impl Hub {
 
     /// A message from a phone. Idle: starts a turn (after anything still queued). Mid-turn: plain messages wait in the
     /// queue for the turn's end; `steer: true` injects after the current step without cancelling in-flight tools (via
-    /// `_session/steering` or agy's overlapping `session/prompt`).
+    /// `_session/steering` or agy's overlapping `session/prompt`). An app's comes through `prompt_once` (sent.rs), the
+    /// bridge's own (the Team, projects) here, and gets an id here.
     pub fn prompt(&self, client: Option<&ClientRef>, params: Value) -> RpcResult {
         self.prompt_cancellable(client, params, None)
     }
 
     /// Like `prompt`, aborted before starting if `cancel` fires first, or cancelling the turn if it fires after.
     pub fn prompt_cancellable(&self, client: Option<&ClientRef>, params: Value, cancel: Option<&rt::Cancel>) -> RpcResult {
+        let mut params = params;
+        let own = params.get("id").is_null();
+        if own { params.set("id", crate::crypto::uuid()); }
         let p: PromptParams = params_of(&params)?;
         if cancel.is_some_and(rt::Cancel::is_cancelled) { return Ok(Value::Null); }
         { let st = self.lock(); self.require_agent(&st)?; }
@@ -87,7 +91,7 @@ impl Hub {
         self.check_lock(&sid, true, self.locks_max_age_ms)?;
         let steer = p.steer == Some(true);
         let mut rest = params.clone();
-        rest.remove("steer");
+        for k in ["steer", "id", "after"] { rest.remove(k); }
         let blocks: Vec<Value> = rest.get("prompt").as_array().cloned().unwrap_or_default();
         let mut st = self.lock();
         if cancel.is_some_and(rt::Cancel::is_cancelled) { return Ok(Value::Null); }
@@ -97,21 +101,24 @@ impl Hub {
             Some(s) if s.loaded => {}
             _ => return Err(RpcError::of(-32004, CallFailure::NotAttached, "attach to the session before prompting")),
         }
-        let item = if blocks.is_empty() { None } else { Some(self.queue_item(&mut st, blocks, client)) };
+        if self.moved_on(&st, &sid, p.after.as_ref(), client) { return Ok(protocol::to_value(&PromptHandling::new(PromptOutcome::MovedOn))); }
+        let mut item = if blocks.is_empty() { None } else { Some(self.queue_item(&mut st, blocks, client)) };
+        if let Some(it) = item.as_mut().filter(|_| !own) { it.prompt_id = Some(p.id); }
+        // one that may be called off goes by itself: what the user queued goes out after it, and stays when it is called off
+        let alone = cancel.is_some();
         let s = st.sessions.get_mut(&sid).unwrap();
         if !s.running {
-            let mut items = std::mem::take(&mut s.queue);
-            let had_queue = !items.is_empty();
             s.steer_after_pending = false;
-            if had_queue { self.broadcast_queue(&st, &sid); }
-            items.extend(item);
+            let first = s.queue_rewound;
+            let mut items = if alone { vec![] } else { self.take_queue(&mut st, &sid) };
+            items.splice(if first { 0..0 } else { items.len()..items.len() }, item);
             if items.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
             drop(st);
             return self.run_turn_cancellable(&sid, items, rest, false, cancel);
         }
         if steer {
             if Core::protocol_steers(&st) {
-                let mut items = self.take_queue(&mut st, &sid);
+                let mut items = if alone { vec![] } else { self.take_queue(&mut st, &sid) };
                 items.extend(item);
                 if items.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
                 return self.steer_via_protocol(st, &sid, items, rest, cancel);
@@ -121,14 +128,16 @@ impl Hub {
                 if has_pending {
                     let id = item.as_ref().map(|i| i.id.clone());
                     let s = st.sessions.get_mut(&sid).unwrap();
+                    let news: Vec<QueueItem> = item.iter().cloned().collect();
                     if let Some(it) = item { s.queue.push(it); }
                     if s.queue.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
                     s.steer_after_pending = true;
                     s.hold_queue = false;
+                    self.sent_queued(&mut st, &news);
                     self.broadcast_queue(&st, &sid);
-                    return Ok(protocol::to_value(&PromptHandling { outcome: PromptOutcome::QueuedToSteer, id }));
+                    return Ok(protocol::to_value(&PromptHandling::queued(PromptOutcome::QueuedToSteer, id)));
                 }
-                let mut items = self.take_queue(&mut st, &sid);
+                let mut items = if alone { vec![] } else { self.take_queue(&mut st, &sid) };
                 items.extend(item);
                 if items.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
                 return self.steer_via_prompt_cancellable(&mut st, &sid, items, rest, 0, cancel.cloned());
@@ -137,9 +146,10 @@ impl Hub {
         }
         let Some(item) = item else { return Err(RpcError::new(-32602, "prompt required")) };
         let id = item.id.clone();
+        self.sent_queued(&mut st, std::slice::from_ref(&item));
         st.sessions.get_mut(&sid).unwrap().queue.push(item);
         self.broadcast_queue(&st, &sid);
-        Ok(protocol::to_value(&PromptHandling { outcome: PromptOutcome::Queued, id: Some(id) }))
+        Ok(protocol::to_value(&PromptHandling::queued(PromptOutcome::Queued, Some(id))))
     }
 
     /// Resume an interrupted turn (e.g. after bridge/agent restart or max_tokens) with a tagged prompt that renders
@@ -157,17 +167,14 @@ impl Hub {
             _ => return Err(RpcError::of(-32004, CallFailure::NotAttached, "attach to the session before prompting")),
         }
         if st.sessions.get(&sid).is_some_and(|s| s.running) {
-            return Ok(protocol::to_value(&PromptHandling { outcome: PromptOutcome::AlreadyRunning, id: None }));
+            return Ok(protocol::to_value(&PromptHandling::new(PromptOutcome::AlreadyRunning)));
         }
         let item = self.queue_item(&mut st, vec![obj! { "type" => "text", "text" => CONTINUE_PROMPT }], client);
         let s = st.sessions.get_mut(&sid).unwrap();
-        let held = std::mem::take(&mut s.queue);
-        let had_queue = !held.is_empty();
         s.steer_after_pending = false;
         s.last_stop_reason = None;
-        if had_queue { self.broadcast_queue(&st, &sid); }
         let mut items = vec![item];
-        items.extend(held);
+        items.extend(self.take_queue(&mut st, &sid));
         drop(st);
         self.run_turn(&sid, items, obj! { "sessionId" => sid.as_str() }, false)
     }
@@ -177,7 +184,9 @@ impl Hub {
         self.echo(&mut st, sid, &mut items);
         let mut blocks: Vec<Value> = items.iter().flat_map(|it| it.blocks.iter().cloned()).collect();
         let agent = st.agent.clone();
+        self.sent_steering(&mut st, &items, true);
         drop(st);
+        self.save_sent();
         if cancel.is_some_and(rt::Cancel::is_cancelled) { return Ok(Value::Null); }
         let notes = self.take_project_prompt(sid);
         if cancel.is_some_and(rt::Cancel::is_cancelled) {
@@ -189,8 +198,18 @@ impl Hub {
             if let Some(s) = self.lock().sessions.get_mut(sid) { append_synth_notes(s, &n.text); }
         }
         let r = agent.map(|a| a.call_cancellable("_session/steering", obj! { "sessionId" => sid, "prompt" => blocks, "_meta" => obj! { "steering" => obj! { "idleBehavior" => "promptRequired" } } }, 0, cancel));
+        {
+            let mut st = self.lock();
+            self.sent_steering(&mut st, &items, false);
+        }
         match r {
             Some(Ok(r)) if r.get("outcome").as_str() == Some("injected") => {
+                {
+                    // the turn it went into may be over by now
+                    let mut st = self.lock();
+                    if st.sessions.get(sid).is_some_and(|s| !s.running) { self.sent_done(&mut st, sid); }
+                }
+                self.save_sent();
                 if let Some(n) = notes { n.finish(!cancel.is_some_and(rt::Cancel::is_cancelled)); }
                 return Ok(steered());
             }
@@ -220,6 +239,7 @@ impl Hub {
 
     fn steer_via_prompt_cancellable(&self, st: &mut Locked<'_>, sid: &str, items: Vec<QueueItem>, params: Value, delay_ms: u64, cancel: Option<rt::Cancel>) -> RpcResult {
         if cancel.as_ref().is_some_and(rt::Cancel::is_cancelled) { return Ok(Value::Null); }
+        if let Err(e) = self.require_agent(st) { self.back_to_queue(st, sid, &items); return Err(e); }
         let (agent, mut prompt) = self.prepare_turn_locked(st, sid, items, false, None)?;
         let h = self.clone();
         let sid = sid.to_string();
@@ -244,22 +264,32 @@ impl Hub {
             blocks.iter().filter(|b| b.get("type").as_str() == Some("text")).map(|b| join_text(super::projectnotes::words_block(&st.project_key, b).get("text"))).collect::<Vec<_>>().join("\n")
         };
         let echo_text = if note.is_none() { sent_text.clone() } else { with_links(&text) };
-        let n = st.next_key;
-        st.next_key += 1;
         QueueItem {
-            id: format!("{}:q{}", self.id, n),
+            id: self.next_key(st, 'q'),
             image_count: blocks.iter().filter(|b| b.get("type").as_str() == Some("image")).count(),
             file_count: links.len(),
             echo_text, sent_text, note, text, blocks, client_id: client.map(|c| c.wire_id()), at: rt::now_ms(), echoed: false,
+            waited: false, prompt_id: None, device: super::sent::device_of(client),
         }
     }
 
     pub(crate) fn take_queue(&self, st: &mut State, sid: &str) -> Vec<QueueItem> {
         let Some(s) = st.sessions.get_mut(sid) else { return vec![] };
+        s.queue_rewound = false;
         if s.queue.is_empty() { return vec![]; }
-        let items = std::mem::take(&mut s.queue);
+        let mut items = std::mem::take(&mut s.queue);
+        for it in &mut items { it.waited = true; }
         self.broadcast_queue(st, sid);
         items
+    }
+
+    /// The agent cannot take `items`: those that waited in the queue wait there again (the others are told no).
+    fn back_to_queue(&self, st: &mut State, sid: &str, items: &[QueueItem]) {
+        let waited: Vec<QueueItem> = items.iter().filter(|it| it.waited && !it.echoed).cloned().collect();
+        if waited.is_empty() { return; }
+        let Some(s) = st.sessions.get_mut(sid) else { return };
+        s.queue.splice(0..0, waited);
+        self.broadcast_queue(st, sid);
     }
 
     pub(crate) fn broadcast_queue(&self, st: &State, sid: &str) {
@@ -274,6 +304,7 @@ impl Hub {
 
     /// Echo user messages into the log so every device (and reconnects) see them.
     fn echo(&self, st: &mut Locked<'_>, sid: &str, items: &mut [QueueItem]) {
+        self.sent_running(st, sid, items);
         for it in items.iter_mut() {
             let Some(s) = st.sessions.get_mut(sid) else { return };
             // the text also dedupes the agent's own echo of it (a steering fallback re-sends an echoed item)
@@ -285,9 +316,11 @@ impl Hub {
             it.echoed = true;
             for block in &it.blocks {
                 let content = if it.note.is_some() { super::projectnotes::words_block(&st.project_key, block) } else { block.clone() };
-                let u = obj! { "sessionUpdate" => "user_message_chunk", "content" => content, "_meta" => LeashMeta { synthetic: Some(true), client_id: it.client_id.clone(), project: it.note.clone(), ..Default::default() }.meta() };
+                let u = obj! { "sessionUpdate" => "user_message_chunk", "content" => content, "_meta" => LeashMeta { synthetic: Some(true), client_id: it.client_id.clone(), prompt_id: it.prompt_id.clone(), project: it.note.clone(), ..Default::default() }.meta() };
                 self.record(st, sid, u);
             }
+            // a project's own notes are no one's words: a message written before them still fits
+            if it.note.is_none() { if let Some(s) = st.sessions.get_mut(sid) { s.wrote(it.device.clone()); } }
         }
     }
 
@@ -353,6 +386,7 @@ impl Hub {
         let mut call = super::util::spread(&Value::object(), &params);
         call.set("sessionId", sid);
         call.set("prompt", prompt);
+        self.save_sent();
         let (hub, cancel_sid) = (self.clone(), sid.to_string());
         let r = agent.call_on_cancel("session/prompt", call, 0, cancel, move |_| {
             let _ = hub.cancel(&cancel_sid);
@@ -398,6 +432,8 @@ impl Hub {
         s.inflight -= 1;
         if s.inflight > 0 { return r; }
         s.inflight = 0;
+        if s.agent_gone { self.sent_left_open(&mut st, sid) } else { self.sent_done(&mut st, sid) }
+        let s = st.sessions.get_mut(sid).unwrap();
         s.accum_usage = None;
         s.accum_models.clear();
         s.turn_usage_fallback = None;
@@ -434,7 +470,9 @@ impl Hub {
             s.running = false;
             s.synth_user_text.clear();
             self.broadcast_turn(&mut st, sid);
+            drop(st);
         }
+        self.save_sent();
         r
     }
 
@@ -459,6 +497,7 @@ impl Hub {
         let prompt_text = if captured_cp.is_some() { super::undo::queue_items_prompt_text(&items) } else { String::new() };
         if cancel.is_some_and(rt::Cancel::is_cancelled) { return Ok(Value::Null); }
         let notes = self.take_project_prompt(sid);
+        let sent_ids: Vec<String> = items.iter().filter_map(|i| i.prompt_id.clone()).collect();
         let prepared = {
             let mut st = self.lock();
             if cancel.is_some_and(rt::Cancel::is_cancelled) {
@@ -470,11 +509,20 @@ impl Hub {
             // (one that failed to steer is on screen already and joins)
             if !continued && !items.iter().any(|i| i.echoed) && let Some(s) = st.sessions.get_mut(sid).filter(|s| s.running) {
                 let id = items.last().map(|i| i.id.clone());
-                s.queue.extend(items);
+                s.queue.extend(items.iter().cloned());
+                self.sent_queued(&mut st, &items);
                 self.broadcast_queue(&st, sid);
                 drop(st);
                 if let Some(n) = notes { n.finish(false); }
-                return Ok(protocol::to_value(&PromptHandling { outcome: PromptOutcome::Queued, id }));
+                return Ok(protocol::to_value(&PromptHandling::queued(PromptOutcome::Queued, id)));
+            }
+            if let Err(e) = self.require_agent(&st) {
+                self.back_to_queue(&mut st, sid, &items);
+                let refused: Vec<String> = items.iter().filter(|i| !i.waited).filter_map(|i| i.prompt_id.clone()).collect();
+                self.sent_lost(&mut st, &refused);
+                drop(st);
+                if let Some(n) = notes { n.finish(false); }
+                return Err(e);
             }
             let prior_turns = captured_cp.as_ref().and_then(|_| st.sessions.get(sid).map(super::undo::count_turns));
             let res = self.prepare_turn_locked(&mut st, sid, items, continued, notes.as_ref().map(|n| n.text.as_str()));
@@ -488,6 +536,7 @@ impl Hub {
         let (agent, prompt) = match prepared {
             Ok(res) => res,
             Err(e) => {
+                self.sent_lost(&mut self.lock(), &sent_ids);
                 if let Some(n) = notes { n.finish(false); }
                 return Err(e);
             }
@@ -505,12 +554,15 @@ impl Hub {
         let (Some(s), Some(i)) = (s, i) else { return Err(RpcError::of(-32024, CallFailure::AlreadySent, "message already sent")) };
         let it = s.queue.remove(i);
         if s.queue.is_empty() { s.steer_after_pending = false; }
+        if let Some(id) = &it.prompt_id { self.sent_set(&mut st, id, protocol::PromptState::Dropped); }
         self.broadcast_queue(&st, &sid);
         // the blocks are ACP content: beside the typed result as they are
         let mut out = protocol::to_value(&UnqueueResult { id: it.id });
         // taken back, a project's prompt is the user's to edit: its words, not what the agent alone needs
         let key = st.project_key.clone();
         out.set("prompt", if it.note.is_some() { it.blocks.iter().map(|b| super::projectnotes::words_block(&key, b)).collect() } else { it.blocks });
+        drop(st);
+        self.save_sent();
         Ok(out)
     }
 
@@ -524,14 +576,19 @@ impl Hub {
         let blocks: Vec<Value> = params.get("prompt").as_array().cloned().unwrap_or_default();
         if blocks.is_empty() { return Err(RpcError::new(-32602, "prompt required")); }
         let mut item = self.queue_item(&mut st, blocks, client);
+        item.prompt_id = p.id.as_deref().and_then(|id| self.sent_requeued(&st, id));
         let s = st.sessions.get_mut(&sid).unwrap();
         if let Some(id) = p.id.filter(|id| !id.is_empty()) {
             if !s.queue.iter().any(|q| q.id == id) { item.id = id; }
         }
         let at = match p.index { Some(n) => (n.min(usize::MAX as u64) as usize).min(s.queue.len()), None => s.queue.len() };
         let id = item.id.clone();
+        let news = item.clone();
         s.queue.insert(at, item);
+        self.sent_queued(&mut st, &[news]);
         self.broadcast_queue(&st, &sid);
+        drop(st);
+        self.save_sent();   // on disk it is dropped, and must not be after a restart
         Ok(protocol::to_value(&RequeueResult { id, index: at as u64 }))
     }
 

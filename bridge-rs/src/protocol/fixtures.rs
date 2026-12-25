@@ -386,7 +386,7 @@ fn project_samples() -> Vec<(&'static str, Value)> {
 }
 
 fn queued_prompt() -> QueuedPrompt {
-    QueuedPrompt { id: "claude:q7".into(), text: "Then update the changelog".into(), image_count: 1, file_count: 0, at: 1797299300000 }
+    QueuedPrompt { id: "claude:q7".into(), text: "Then update the changelog".into(), image_count: 1, file_count: 0, at: 1797299300000, prompt_id: Some("6f1c0c1e-3b1b-4a55-9b0e-0c7a2f6f7d10".into()) }
 }
 
 fn update_push() -> UpdatePush {
@@ -429,7 +429,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
         sample("BridgeInfo", BridgeInfo {
             bridge: BridgeHost {
                 version: "0.9.3".into(), protocol_version: 1, hostname: "studio.local".into(), home: "/Users/me".into(), platform: "darwin".into(),
-                multi_agent: true, team: true, usage: true,
+                multi_agent: true, team: true, usage: true, boot: "5f0c2a91b7d4".into(),
             },
             agents: vec![claude_agent(), agy_agent()],
             running: vec!["s-claude-1".into()],
@@ -484,14 +484,20 @@ pub fn samples() -> Vec<(&'static str, Value)> {
         sample("NoticedParams", NoticedParams { key: None, agent: Some("claude".into()), session_id: Some("s-claude-1".into()), turn_end: Some(true) }),
         sample("AttachParams", AttachParams {
             session_id: "s-claude-1".into(), since_seq: Some(41), epoch: Some("e-7f3a".into()), cwd: Some("/Users/me/game".into()),
-            paged: Some(true), page_bytes: None, agent: Some("claude".into()),
+            paged: Some(true), page_bytes: None, outbox: Some(vec!["p-1".into(), "p-2".into()]), agent: Some("claude".into()),
         }),
         sample("AttachResult", AttachResult {
             session_id: "s-claude-1".into(), cwd: Some("/Users/me/game".into()), epoch: "e-7f3a".into(), last_seq: 57, reset: true,
             running: true, subagents: 1, last_stop_reason: None, turn_started_at: Some(1797299100000), bytes_per_token: 3.6,
             title: Some("Fix the save migration".into()), auto_approve: false, phone_use: true, extensions: vec!["team".into()],
             queue: vec![queued_prompt()], has_more: Some(true), oldest_cursor: Some(12), cache: None,
+            outbox: Some(vec![PromptStatus { id: "p-1".into(), state: PromptState::Unsure }, PromptStatus { id: "p-2".into(), state: PromptState::Unknown }]),
         }),
+        sample("PromptStatus", PromptStatus { id: "p-1".into(), state: PromptState::Dropped }),
+        sample("PromptBasis", PromptBasis { epoch: "e-7f3a".into(), seq: 57 }),
+        sample("UnsendParams", UnsendParams { session_id: "s-claude-1".into(), id: "p-1".into(), agent: Some("claude".into()) }),
+        sample("UnsendResult", UnsendResult { state: PromptState::Running }),
+        sample("BulkPush", BulkPush { bytes: 3145728 }),
         sample("PromptCache", prompt_cache()),
         sample("PromptCachePush", PromptCachePush { agent_id: "claude".into(), session_id: "s-claude-1".into(), cache: Some(prompt_cache()) }),
         sample("HistoryParams", HistoryParams { session_id: "s-claude-1".into(), before: 12, max_bytes: Some(262144), epoch: Some("e-7f3a".into()), agent: Some("claude".into()) }),
@@ -502,10 +508,10 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             started_at: None, turn_ended_at: Some(1797299400000), bytes_per_token: 3.6,
         }),
         sample("QueuePush", QueuePush { agent_id: "claude".into(), session_id: "s-claude-1".into(), items: vec![queued_prompt()] }),
-        sample("PromptParams", PromptParams { session_id: "s-claude-1".into(), steer: Some(true), agent: Some("claude".into()) }),
-        sample("PromptHandling", PromptHandling { outcome: PromptOutcome::QueuedToSteer, id: Some("claude:q7".into()) }),
+        sample("PromptParams", PromptParams { session_id: "s-claude-1".into(), id: "p-1".into(), after: Some(PromptBasis { epoch: "e-7f3a".into(), seq: 57 }), steer: Some(true), agent: Some("claude".into()) }),
+        sample("PromptHandling", PromptHandling { outcome: PromptOutcome::QueuedToSteer, id: Some("claude:q7".into()), state: None }),
         sample("ContinueParams", ContinueParams { session_id: "s-claude-1".into(), agent: Some("claude".into()) }),
-        sample("CancelParams", CancelParams { session_id: "s-claude-1".into(), agent: None }),
+        sample("CancelParams", CancelParams { session_id: "s-claude-1".into(), turn_started_at: Some(1797299100000), agent: None }),
         sample("UnqueueParams", UnqueueParams { session_id: "s-claude-1".into(), id: "claude:q7".into(), agent: Some("claude".into()) }),
         sample("UnqueueResult", UnqueueResult { id: "claude:q7".into() }),
         sample("RequeueParams", RequeueParams { session_id: "s-claude-1".into(), id: Some("claude:q7".into()), index: Some(0), agent: Some("claude".into()) }),
@@ -540,7 +546,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             path: "/Users/me/.leash/uploads/s-claude-1/notes.txt".into(), uri: "file:///Users/me/.leash/uploads/s-claude-1/notes.txt".into(),
             name: "notes.txt".into(), size: 2, mime_type: "text/plain".into(),
         }),
-        sample("ShellParams", ShellParams { session_id: "s-claude-1".into(), command: "git status".into(), agent: Some("claude".into()) }),
+        sample("ShellParams", ShellParams { session_id: "s-claude-1".into(), id: "p-3".into(), command: "git status".into(), agent: Some("claude".into()) }),
         sample("ShellResult", ShellResult { exit_code: Some(1), timed_out: false, truncated: true, prompted: true }),
         sample("ShellPush", ShellPush { agent_id: "claude".into(), session_id: "s-claude-1".into(), running: true }),
         sample("BtwParams", BtwParams { session_id: "s-claude-1".into(), question: "Which file holds the save format?".into(), agent: Some("claude".into()) }),
@@ -579,6 +585,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
         }),
         sample("PhoneRelayFrame", PhoneRelayFrame { available: true }),
         sample("PresenceFrame", PresenceFrame { visible: true, desk: Some(false), why: Some("locked".into()) }),
+        sample("LinkPathPush", LinkPathPush { kind: LinkPathKind::Relayed, relay: Some("tok".into()) }),
         sample("LeashMeta", leash_meta()),
         sample("CallProblem", CallProblem {
             kind: CallFailure::AgentNotReady, agent: Some("codex".into()),
@@ -595,7 +602,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
 /// Every field set, so the apps' hand-written reader is held to the generated decoder on each.
 fn leash_meta() -> LeashMeta {
     LeashMeta {
-        synthetic: Some(true), shell: Some(true), history_truncated: Some(true), subagent: Some("s-claude-sub-1".into()), client_id: Some("3".into()),
+        synthetic: Some(true), shell: Some(true), history_truncated: Some(true), subagent: Some("s-claude-sub-1".into()), client_id: Some("3".into()), prompt_id: Some("p-1".into()),
         tool: Some(ToolNote { edited_path: Some("/Users/me/game/src/save.rs".into()), adds: 12, dels: 3, created: false, commit: true }),
         project: Some(ProjectNote {
             kind: ProjectNoteKind::Events,
@@ -699,8 +706,9 @@ fn conversation_params_are_read_strictly() {
     assert!(from_value::<HistoryParams>(&json::parse(r#"{"sessionId":"s"}"#).unwrap()).is_err(), "before is required");
     assert!(from_value::<UnqueueParams>(&json::parse(r#"{"sessionId":"s","id":7}"#).unwrap()).is_err(), "a queue id is text");
     assert!(from_value::<PromptParams>(&json::parse(r#"{"sessionId":"s","steer":"yes"}"#).unwrap()).is_err(), "steer is a flag");
-    let p: PromptParams = from_value(&json::parse(r#"{"sessionId":"s","prompt":[{"type":"text","text":"hi"}]}"#).unwrap()).unwrap();
+    let p: PromptParams = from_value(&json::parse(r#"{"sessionId":"s","id":"p-1","prompt":[{"type":"text","text":"hi"}]}"#).unwrap()).unwrap();
     assert_eq!(p.steer, None, "the prompt blocks are not a field");
+    assert!(from_value::<PromptParams>(&json::parse(r#"{"sessionId":"s","prompt":[]}"#).unwrap()).is_err(), "id is required");
 }
 
 #[test]
@@ -708,7 +716,8 @@ fn file_and_undo_params_are_read_strictly() {
     assert!(from_value::<MediaParams>(&json::parse(r#"{"sessionId":"s","ref":"m","offset":-1}"#).unwrap()).is_err(), "a non-negative offset");
     assert!(from_value::<ReadFileParams>(&json::parse(r#"{"path":"a","mode":"hex"}"#).unwrap()).is_err(), "unknown mode");
     assert!(from_value::<UndoParams>(&json::parse(r#"{"sessionId":"s","userIndex":1}"#).unwrap()).is_err(), "revertFiles is required");
-    assert!(from_value::<ShellParams>(&json::parse(r#"{"sessionId":"s"}"#).unwrap()).is_err(), "command is required");
+    assert!(from_value::<ShellParams>(&json::parse(r#"{"sessionId":"s","id":"p-1"}"#).unwrap()).is_err(), "command is required");
+    assert!(from_value::<ShellParams>(&json::parse(r#"{"sessionId":"s","command":"ls"}"#).unwrap()).is_err(), "id is required");
     let p: PresenceFrame = from_value(&json::parse(r#"{"op":"presence","visible":false}"#).unwrap()).unwrap();
     assert_eq!((p.visible, p.desk), (false, None));
 }

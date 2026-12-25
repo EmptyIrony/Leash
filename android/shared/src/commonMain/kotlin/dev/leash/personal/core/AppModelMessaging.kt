@@ -1,18 +1,14 @@
 package dev.leash.personal.core
 
-import dev.leash.personal.core.platform.Base64Codec
-import dev.leash.personal.core.platform.PlatformUuid
-import dev.leash.personal.core.protocol.ShellParams
-import dev.leash.personal.core.protocol.ShellResult
+import dev.leash.personal.core.platform.randomUuid
 import dev.leash.personal.core.protocol.BtwParams
 import dev.leash.personal.core.protocol.BtwAnswer
 import dev.leash.personal.core.protocol.decodeResult
 import dev.leash.personal.core.protocol.AutoApproveParams
+import dev.leash.personal.core.protocol.CancelParams
 import dev.leash.personal.core.protocol.ContinueParams
 import dev.leash.personal.core.protocol.OrchestratorParams
 import dev.leash.personal.core.protocol.OrchestratorResult
-import dev.leash.personal.core.protocol.PromptHandling
-import dev.leash.personal.core.protocol.PromptOutcome
 import dev.leash.personal.core.protocol.PromptParams
 import dev.leash.personal.core.protocol.ProtocolError
 import dev.leash.personal.core.protocol.RequeueParams
@@ -28,118 +24,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-
-internal fun AppModel.sendImpl(
-    st: ChatStore,
-    text: String,
-    images: List<ByteArray>,
-    attachments: List<JsonElement>,
-    steer: Boolean,
-    retried: Boolean,
-) {
-    val blocks = mutableListOf<JsonElement>()
-    if (text.isNotEmpty()) blocks += jsonObj("type" to "text", "text" to text)
-    for (img in images) blocks += jsonObj("type" to "image", "mimeType" to "image/jpeg", "data" to Base64Codec.encode(img))
-    blocks += attachments
-    val restore = (listOf(text) + attachments.mapNotNull(FileRef::linkText)).filter { it.isNotEmpty() }.joinToString("\n")
-    if (blocks.isEmpty()) return
-    val wasIdle = !st.running
-    val echo = if (wasIdle) PendingEcho(echoItem(text, images, attachments)) else null
-    val echoId = echo?.id
-    if (echo != null) {
-        st.pendingEcho = echo
-        st.turnStartedAtMs = Clock.now()
-    }
-    st.running = true
-    set { copy(running = running + st.sessionId) }
-    if (wasIdle) turnStartedHere(st.sessionId)
-    scope.launch {
-        try {
-            val params = PromptParams(sessionId = st.sessionId, steer = if (steer) true else null, agent = st.agent)
-            val r = link.call("session/prompt", params.toProtocolJson().withField("prompt", JsonArray(blocks)), null)
-            // the bridge was mid-turn after all and queued it (a turn that ran answers with the agent's result: no outcome)
-            if (r["outcome"] != null) {
-                val handled = decodeProtocol<PromptHandling>(r, "session/prompt result")
-                if (handled?.outcome == PromptOutcome.Queued || handled?.outcome == PromptOutcome.QueuedToSteer) dropEcho(st, echoId)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val code = (e as? BridgeError)?.code
-            when {
-                code == BridgeError.CLOSED -> {}
-                code == BridgeError.LOCKED_ELSEWHERE -> {
-                    dropEcho(st, echoId)
-                    st.running = false; set { copy(running = running - st.sessionId) }; hooks.turnAborted(st.sessionId)
-                    st.lockedBy = e.holder ?: "other"
-                    st.attached = false
-                    st.unsentDraft = restore
-                    if (images.isNotEmpty()) st.unsentImages = images
-                    hooks.haptic(Haptic.Error)
-                }
-                code == BridgeError.CHANGED_ELSEWHERE && !retried -> {
-                    dropEcho(st, echoId)
-                    st.running = false; set { copy(running = running - st.sessionId) }
-                    attach(st)
-                    if (st.attached && st.lockedBy == null) {
-                        send(st, text, images, attachments, steer, retried = true)
-                    } else {
-                        hooks.turnAborted(st.sessionId)
-                        if (st.lockedBy != null) {
-                            st.unsentDraft = restore
-                            if (images.isNotEmpty()) st.unsentImages = images
-                        }
-                    }
-                }
-                else -> {
-                    val refused = echoId == null || st.pendingEcho?.id == echoId
-                    if (echoId != null && st.pendingEcho?.id == echoId) {
-                        dropEcho(st, echoId)
-                        if (wasIdle) { st.running = false; set { copy(running = running - st.sessionId) }; hooks.turnAborted(st.sessionId) }
-                    }
-                    if (refused) {
-                        if (restore.isNotEmpty()) st.unsentDraft = restore
-                        if (images.isNotEmpty()) st.unsentImages = images
-                        st.composerError = e.toProblem()
-                    }
-                    hooks.haptic(Haptic.Error)
-                }
-            }
-        }
-    }
-}
-
-private fun echoItem(text: String, images: List<ByteArray>, attachments: List<JsonElement>): MessageItem {
-    val item = MessageItem(MessageItem.Role.User, text, null)
-    item.synthetic = true
-    item.images += images.map { ChatImage.Local(it) }
-    item.files += attachments.mapNotNull { FileRef.fromBlock(it) }
-    return item
-}
-
-private fun dropEcho(st: ChatStore, id: PlatformUuid?) {
-    if (id != null && st.pendingEcho?.id == id) st.pendingEcho = null
-}
-
-internal fun AppModel.runShellImpl(st: ChatStore, command: String) {
-    val cmd = command.trim().replace('“', '"').replace('”', '"').replace('‘', '\'').replace('’', '\'').replace("—", "--")
-    if (cmd.isEmpty() || st.shellRunning) return
-    st.shellRunning = true
-    scope.launch {
-        try {
-            val r = decodeResult<ShellResult>(link.call("bridge/shell", ShellParams(st.sessionId, cmd, st.agent).toProtocolJson(), 160_000), "bridge/shell result")
-            if (r.exitCode != 0L) hooks.haptic(Haptic.Warning)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if ((e as? BridgeError)?.code != BridgeError.CLOSED) {
-                st.composerError = e.toProblem()
-                hooks.haptic(Haptic.Error)
-            }
-        }
-        st.shellRunning = false
-    }
-}
 
 internal fun AppModel.askSideQuestionImpl(st: ChatStore, question: String) {
     val q = question.trim()
@@ -168,6 +52,7 @@ internal fun AppModel.continueTurnImpl(st: ChatStore, retried: Boolean) {
     st.turnStartedAtMs = Clock.now()
     st.running = true
     set { copy(running = running + st.sessionId) }
+    userPromptedSessions += st.sessionId
     turnStartedHere(st.sessionId)
     scope.launch {
         try {
@@ -209,10 +94,12 @@ internal fun AppModel.sendQueuedImpl(st: ChatStore) {
     if (wasIdle) st.turnStartedAtMs = Clock.now()
     st.running = true
     set { copy(running = running + st.sessionId) }
+    userPromptedSessions += st.sessionId
     if (wasIdle) turnStartedHere(st.sessionId)
     scope.launch {
         try {
-            val params = PromptParams(sessionId = st.sessionId, steer = true, agent = st.agent)
+            // no message of its own, so nothing the bridge has to keep from running twice
+            val params = PromptParams(sessionId = st.sessionId, id = randomUuid().toString(), steer = true, agent = st.agent)
             link.call("session/prompt", params.toProtocolJson().withField("prompt", JsonArray(emptyList())), null)
         } catch (e: CancellationException) {
             throw e
@@ -238,23 +125,34 @@ internal fun AppModel.sendQueuedImpl(st: ChatStore) {
 
 internal fun AppModel.unqueueImpl(st: ChatStore, q: QueuedMessage) {
     st.queued = st.queued.filter { it.id != q.id }
+    // when the answer gets lost, the copy here comes back once the bridge says that it let go of the message
+    q.promptId?.let { outbox.wantBack(it) }
     scope.launch {
         try {
             val blocks = unqueuePrompt(st, q)
-            val links = blocks.mapNotNull(FileRef::linkText)
-            val text = (blocks.filter { it["type"].string == "text" }.mapNotNull { it["text"].string } + links).joinToString("\n")
-            val imgs = blocks.filter { it["type"].string == "image" }.mapNotNull { it["data"].string }.mapNotNull(::decodeBase64)
-            if (text.isNotEmpty()) {
-                val prev = st.unsentDraft
-                st.unsentDraft = if (prev.isNullOrEmpty()) text else "$prev\n$text"
-            }
-            if (imgs.isNotEmpty()) st.unsentImages = (st.unsentImages ?: emptyList()) + imgs
+            q.promptId?.let(outbox::remove)
+            putBack(st, blocks)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if ((e as? BridgeError)?.code != BridgeError.ALREADY_SENT) st.composerError = e.toProblem()
+            val code = (e as? BridgeError)?.code
+            if (!answerLost(e)) q.promptId?.let { outbox.wantBack(it, false) }
+            // otherwise it went out with the turn that just ended
+            if (code != BridgeError.ALREADY_SENT) st.composerError = e.toProblem()
         }
     }
+}
+
+/** What was asked for may have been done all the same. */
+private fun answerLost(e: Exception) = (e as? BridgeError)?.code.let { it == BridgeError.CLOSED || it == BridgeError.TIMEOUT }
+
+/**
+ * The content of a message taken out of the bridge's queue is the user's again. Attached files are already on the host: they come
+ * back as "[@name](file://…)" links (what Claude Code itself sends).
+ */
+private fun AppModel.putBack(st: ChatStore, blocks: List<JsonElement>) {
+    val text = (blocks.filter { it["type"].string == "text" }.mapNotNull { it["text"].string } + blocks.mapNotNull(FileRef::linkText)).joinToString("\n")
+    putBack(st, text, blocks.filter { it["type"].string == "image" }.mapNotNull { it["data"].string }.mapNotNull(::decodeBase64))
 }
 
 /** `bridge/unqueue`: the queued message's prompt blocks, loose ACP JSON beside the typed [UnqueueResult]. */
@@ -282,6 +180,9 @@ internal fun AppModel.removeQueuedImpl(st: ChatStore, q: QueuedMessage) {
     }
     scope.launch {
         delay(queueUndoWindowMs)
+        if (st.removedQueued?.token != removed.token) return@launch
+        // for good now (one removed earlier is dropped by the bridge's answer at the next attach)
+        if (st.removedPrompt?.await() != null) q.promptId?.let(outbox::remove)
         if (st.removedQueued?.token == removed.token) st.forgetRemovedQueued()
     }
 }
@@ -295,7 +196,9 @@ internal fun AppModel.undoRemoveQueuedImpl(st: ChatStore) {
     scope.launch {
         val blocks = taken.await()
         if (blocks.isNullOrEmpty()) {
+            // it had already gone out, or the answer got lost: then the next attach says whether it is out
             st.queued = st.queued.filter { it.id != q.id }
+            q.promptId?.let { outbox.wantBack(it) }
             return@launch
         }
         try {
@@ -308,6 +211,24 @@ internal fun AppModel.undoRemoveQueuedImpl(st: ChatStore) {
             st.queued = st.queued.filter { it.id != q.id }
             st.composerError = e.toProblem()
             hooks.haptic(Haptic.Error)
+            // the bridge does not have it any more, unless only its answer got lost
+            val id = q.promptId
+            if (answerLost(e) && id != null && outbox.item(id) != null) outbox.wantBack(id)
+            else { id?.let(outbox::remove); putBack(st, blocks) }
+        }
+    }
+}
+
+/** Stops the turn on screen, not one that started since. A stop lost with the connection waits for the next attach. */
+internal fun AppModel.cancelImpl(st: ChatStore) {
+    val turn = st.turnStamp
+    scope.launch {
+        try {
+            link.call("session/cancel", CancelParams(sessionId = st.sessionId, turnStartedAt = turn, agent = st.agent).toProtocolJson())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if ((e as? BridgeError)?.code == BridgeError.CLOSED) st.stopWanted = turn
         }
     }
 }

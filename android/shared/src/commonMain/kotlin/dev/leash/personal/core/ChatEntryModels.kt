@@ -116,11 +116,16 @@ sealed interface ChatImage {
 class MessageItem(val role: Role, var text: String, var messageId: String?) {
     enum class Role { User, Agent, Thought }
 
+    /** A user's message: the id its app sent it with (`_meta.leash.promptId`); null for one written elsewhere. */
+    var promptId: String? = null
+
     val id: PlatformUuid = randomUuid()
     val images = mutableListOf<ChatImage>()
     val files = mutableListOf<FileRef>()
     var firstSeq: Int? = null
     var synthetic = false
+    /** A user's message a project wrote for its agent (`_meta.leash.project`), except the user's own answer to it. */
+    var fromProject = false
     /** On-device ML Kit translated text for Gemini thoughts. */
     var translatedText: String? = null
     /** Exact trimmed source text (or completed-paragraph prefix) corresponding to [translatedText]. */
@@ -168,6 +173,8 @@ data class ChecklistStep(val index: Int, val title: String, /** pending | in_pro
 
 class ToolItem(val toolCallId: String) {
     val id: PlatformUuid = randomUuid()
+    /** When it began, measured only while watching live (a replay has no timestamps). */
+    var startedAtMs: Long? = null
     var title = "Tool"
     var asked = false
     var kind = "other"
@@ -185,6 +192,8 @@ class ToolItem(val toolCallId: String) {
     var editedPath: String? = null
     var created = false
     var commit = false
+
+    val isUnfinished: Boolean get() = status == "in_progress" || status == "pending" || status.isEmpty()
 
     val isStepsTool: Boolean
         get() {

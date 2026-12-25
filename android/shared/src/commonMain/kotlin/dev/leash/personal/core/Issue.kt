@@ -10,7 +10,7 @@ import dev.leash.personal.core.protocol.ProtocolError
  */
 enum class Issue {
     SetAddressAndToken, InvalidAddress, InvalidToken, TokenRejected, NoReply, Closed, ClosedByBridge, NotConnected, TimedOut,
-    EmptyResponse, UnsupportedImage, ImageTooLarge, FileTooLarge, UploadFailed, NoFileData, NoSessionId, NoAnswer,
+    EmptyResponse, UnsupportedImage, ImageTooLarge, FileTooLarge, UploadFailed, NoFileData, Unreadable, NoSessionId, NoAnswer, Unanswered,
     TailnetUnreadable, TailnetUnexpected, TailnetNoRoute, TailnetLogoutFailed, TailnetNotStarted, TailnetNotConnected,
     TailnetStatusFailed, TailnetNeedsKey, TailnetStopped,
     /** The bridge sent one of its own messages in a shape this build cannot read (core/protocol's ProtocolError). */

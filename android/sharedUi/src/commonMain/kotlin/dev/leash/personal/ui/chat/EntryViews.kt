@@ -189,7 +189,7 @@ fun FileChip(ref: FileRef, modifier: Modifier = Modifier) {
                     clipboard.setClipEntry(plainTextClipEntry("path", ref.path))
                     dev.leash.personal.ui.design.ToastCenter.show(copiedPathLabel)
                 }
-            }) { open(ref.path) }
+            }) { if (ref.path.isNotEmpty()) open(ref.path) }   // no path yet: still to be uploaded
             .semantics { contentDescription = desc }.padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {

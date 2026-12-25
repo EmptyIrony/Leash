@@ -136,7 +136,7 @@ fn home() -> String {
 /// Prompt the mock to call js with the code and return what its "phone" server told it.
 fn phone_turn(h: &Hub, p: &Phone, sid: &str, code: &str, extra: &str) -> Value {
     let text = format!("{}phone: {}", extra, code);
-    h.handle_call(Some(&p.client), "session/prompt", obj! { "sessionId" => sid, "prompt" => vec![obj! { "type" => "text", "text" => text.as_str() }] }).unwrap();
+    h.handle_call(Some(&p.client), "session/prompt", obj! { "id" => crate::crypto::uuid(), "sessionId" => sid, "prompt" => vec![obj! { "type" => "text", "text" => text.as_str() }] }).unwrap();
     p.wait_op("update", |m| m.get("sessionId").as_str() == Some(sid) && m.at(&["update", "_meta", "mockPrompt"]).as_str() == Some(text.as_str()))
         .at(&["update", "_meta", "mockMcp"]).clone()
 }
@@ -224,7 +224,7 @@ fn a_phone_that_cannot_be_used_is_a_tool_result_and_phone_use_is_remembered() {
     assert_eq!(text_of(phone_turn(&h, &phone, &sid, "three", "").get("call")), "ran three in swipt-session-2");
     // Leash goes away in the middle of a call (iOS suspended it)
     let (h2, c2, s2) = (h.clone(), phone.client.clone(), sid.clone());
-    rt::spawn("hang", move || { let _ = h2.handle_call(Some(&c2), "session/prompt", obj! { "sessionId" => s2.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "phone: hang" }] }); });
+    rt::spawn("hang", move || { let _ = h2.handle_call(Some(&c2), "session/prompt", obj! { "id" => crate::crypto::uuid(), "sessionId" => s2.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "phone: hang" }] }); });
     for _ in 0..300 { if sw.lock().unwrap().calls.iter().any(|c| c == "hang") { break; } rt::sleep_ms(10); }
     relay_closed(&phone.client);
     let gone = phone.wait_op("update", |m| m.at(&["update", "_meta", "mockPrompt"]).as_str() == Some("phone: hang"));

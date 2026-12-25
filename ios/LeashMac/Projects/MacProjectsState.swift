@@ -55,13 +55,17 @@ final class MacProjectsState {
     private(set) var taskId: String?
     /// The task opened for its reply (Reply in a menu): the keyboard is the field's.
     private(set) var opensReply = false
-    /// The task beside the list when the user opened none, so that column is never empty. It stays until it is gone.
-    private(set) var restingTaskId: String?
     /// The task last left, where the list opens again.
     private(set) var leftTaskId: String?
+    /// The overview's finished tasks are unfolded.
+    var showsDoneTasks = false
+    /// The overview's row the arrow keys are on.
+    var cursorTaskId: String?
+    /// What each kind of content takes in the pane over the coordinator, dragged or not.
+    private(set) var paneNeeds: [MacProjectLayout.Content: CGFloat] = [:]
     var paneMode: PaneMode = .split
-    /// The layout on screen (MacProjectWorkspace says), for the menu bar.
-    var layoutKind: MacProjectLayout.Kind = .stacked
+    /// The layout on screen (MacProjectWorkspace says): for the menu bar, and where the next one starts from.
+    var layoutKind: MacProjectLayout.Kind?
     /// What waited when the strip was closed: it comes back for anything new.
     private var dismissedWaits: Set<String> = []
 
@@ -85,8 +89,9 @@ final class MacProjectsState {
         guard id != projectId else { return }
         projectId = id
         taskId = nil
-        restingTaskId = nil
         leftTaskId = nil
+        cursorTaskId = nil
+        showsDoneTasks = false
         showsCoordinator = true
         path = NavigationPath()
         tab = Tab(rawValue: UserDefaults.standard.string(forKey: Self.tabKey(id)) ?? "") ?? .tasks
@@ -110,6 +115,7 @@ final class MacProjectsState {
 
     func closeTask() {
         leftTaskId = taskId
+        if cursorTaskId != nil { cursorTaskId = taskId }
         taskId = nil
     }
 
@@ -172,13 +178,11 @@ final class MacProjectsState {
 
     // MARK: the board moves on
 
-    /// Lets go of a task that is no longer there, and keeps one in the column beside the list.
+    /// Lets go of a task that is no longer there.
     func settle(in p: Project) {
         let ids = Set(p.tasks.map(\.id))
         if let t = taskId, !ids.contains(t) { taskId = nil }
-        if let t = restingTaskId, ids.contains(t) { return }
-        restingTaskId = projects.waiting(in: p).lazy.compactMap { $0.task?.id }.first
-            ?? ProjectTaskStatus.allCases.lazy.compactMap { p.tasks($0).first?.id }.first
+        if let t = cursorTaskId, !ids.contains(t) { cursorTaskId = nil }
     }
 
     // MARK: the waiting strip
@@ -190,10 +194,28 @@ final class MacProjectsState {
 
     // MARK: the pane
 
-    /// ⌥⌘L: the pane goes from under the coordinator to beside it, or back.
+    var paneContent: MacProjectLayout.Content { tab == .tasks && taskId == nil ? .overview : .page }
+
+    /// The overview is on screen, over the coordinator: it shows what waits.
+    var showsOverview: Bool { layoutKind == .stacked && paneMode != .collapsed && paneContent == .overview }
+
+    /// What the pane's content takes, measured; the first time it just stands there.
+    func paneNeeds(_ height: CGFloat, for content: MacProjectLayout.Content) {
+        let height = height.rounded(.up)
+        guard paneNeeds[content] != height else { return }
+        withAnimation(paneNeeds[content] == nil && content == .overview ? nil : Motion.layout) { paneNeeds[content] = height }
+    }
+
+    /// Notes and reports take what they get. A task that has not been measured yet starts from the height on screen.
+    var paneNeed: CGFloat? {
+        if paneContent == .page, tab != .tasks { return nil }
+        return paneNeeds[paneContent] ?? paneNeeds[.overview]
+    }
+
+    /// ⌥⌘L: the pane goes from over the coordinator to beside it, or back.
     func flipPlacement() {
         withAnimation(Motion.layout) {
-            MacProjectPanePrefs.shared.placement = layoutKind == .side ? .bottom : .trailing
+            MacProjectPanePrefs.shared.placement = layoutKind == .side ? .top : .trailing
             paneMode = .split
         }
     }

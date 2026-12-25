@@ -1,5 +1,10 @@
 package dev.leash.personal.ui.chat
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,8 +35,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.ActivityGroup
+import dev.leash.personal.core.CarriedStep
 import dev.leash.personal.core.ChatImage
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.ToolContent
@@ -59,6 +66,7 @@ import dev.leash.personal.ui.design.rememberHaptics
 import dev.leash.personal.ui.design.rememberLivePhase
 import dev.leash.personal.ui.design.shimmer
 import dev.leash.personal.ui.design.medium
+import dev.leash.personal.ui.design.tabular
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.components.ActivityHeader
 import dev.leash.personal.ui.design.components.ActivityState
@@ -73,6 +81,7 @@ import org.jetbrains.compose.resources.pluralStringResource
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.failed
 import dev.leash.personal.ui.res.failed_count_suffix
+import dev.leash.personal.ui.res.live_message_next
 import dev.leash.personal.ui.res.needs_approval
 import dev.leash.personal.ui.res.read_files
 import dev.leash.personal.ui.res.show_all_diff
@@ -117,8 +126,22 @@ fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpen
     val showChecklist = if (group.live) store.isLiveHeaderChecklistExpanded(group.id) else store.isDoneChecklistExpanded(group.id)
 
     if (isPureThinking) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            RoseWaitView(label = stringResource(Res.string.thinking_plain), startedAtMs = store.turnStartedAtMs)
+        val fade = Motion.quick<Float>()
+        val size = Motion.quick<IntSize>()
+        AnimatedContent(
+            group.carried, Modifier.fillMaxWidth(),
+            transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) using SizeTransform(clip = false) { _, _ -> size } },
+            contentAlignment = Alignment.CenterStart,
+            contentKey = { it != null },
+            label = "carried",
+        ) { carried ->
+            if (carried != null) {
+                CarriedRow(carried, group.carriedGroup?.let { id -> { store.toggleGroup(id) } })
+            } else {
+                Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    RoseWaitView(label = stringResource(Res.string.thinking_plain), startedAtMs = store.turnStartedAtMs)
+                }
+            }
         }
         return
     }
@@ -128,8 +151,9 @@ fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpen
         val now by produceState(Clock.now(), startedAt) { while (true) { value = Clock.now(); kotlinx.coroutines.delay(1000) } }
         durationText((now - startedAt) / 1000.0)
     } else null
-    val doneTitleIsSummary = !group.live && group.stats?.durationMs == null && !group.summary.isEmpty
-    val header = if (group.live) {
+    val active = group.live || group.working
+    val doneTitleIsSummary = !active && group.stats?.durationMs == null && !group.summary.isEmpty
+    val header = if (active) {
         when {
             blocked -> stringResource(Res.string.waiting_approval)
             else -> stringResource(Res.string.working)
@@ -148,13 +172,15 @@ fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpen
     }
     val state = when {
         blocked -> ActivityState.Blocked
-        group.live -> ActivityState.Live
+        active -> ActivityState.Live
         group.failedCount > 0 -> ActivityState.Failed
         group.stats?.stopReason == "cancelled" -> ActivityState.Stopped
         else -> ActivityState.Done
     }
-    val subLine = if (group.live || doneTitleIsSummary || group.summary.isEmpty) null else summaryText(group.summary) + " ›"
-    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val subLine = if (active || doneTitleIsSummary || group.summary.isEmpty) null else summaryText(group.summary) + " ›"
+    // the live header is 4 dp taller than the summary: above a message it takes the summary's height, so that nothing moves when
+    // the step ends
+    Column(Modifier.fillMaxWidth().padding(vertical = if (group.working) 0.dp else 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ActivityHeader(
             header, state,
             subLine = subLine,
@@ -183,6 +209,50 @@ fun ActivityRow(group: ActivityGroup, store: ChatStore, blocked: Boolean, onOpen
             exit = Motion.revealExit(reduced),
         ) {
             StepList(StepRowModel.build(group.steps), store, onOpenSubagent, Modifier.padding(start = 8.dp), translateThoughts = store.isGeminiTurn(group))
+        }
+    }
+}
+
+/**
+ * The step the agent is still at above the user's latest message (ChatStoreCarried.kt), where the wait for its answer would
+ * stand; [onOpen] unfolds the group that step is listed in.
+ */
+@Composable
+private fun CarriedRow(carried: CarriedStep, onOpen: (() -> Unit)?) {
+    val c = Leash.colors
+    val phase = rememberLivePhase(true)
+    val startedAt = carried.startedAtMs
+    val timer = if (startedAt != null) {
+        val now by produceState(Clock.now(), startedAt) { while (true) { value = Clock.now(); kotlinx.coroutines.delay(1000) } }
+        durationText(((now - startedAt) / 1000.0).coerceAtLeast(0.0))
+    } else null
+    Column(
+        Modifier.fillMaxWidth().then(if (onOpen != null) Modifier.pressable(scale = PressScale.Text, onClick = onOpen) else Modifier)
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            Modifier.heightIn(min = 24.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(Modifier.width(18.dp), contentAlignment = Alignment.Center) { OrbitLiveBeacon(phase, size = 4.5.dp) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    liveText(carried.action), style = Leash.type.footnote, color = c.textSecondary,
+                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.weight(1f, fill = false).shimmer(true, phase, leadingInset = 26.dp),
+                )
+                if (timer != null) {
+                    Text("·", style = Leash.type.footnote, color = c.textTertiary.copy(alpha = 0.75f))
+                    Text(timer, style = Leash.type.footnote.tabular(), color = c.textTertiary, maxLines = 1)
+                }
+            }
+        }
+        if (carried.messageNext) {
+            Text(
+                stringResource(Res.string.live_message_next), Modifier.padding(start = 26.dp),
+                style = Leash.type.caption, color = c.textTertiary,
+            )
         }
     }
 }

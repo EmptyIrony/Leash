@@ -399,13 +399,21 @@ fun Chip(
 /** Connection status pill: dot + caption. */
 @Composable
 fun StatusPill(text: String, dot: Color, modifier: Modifier = Modifier) {
+    StatusPill(dot = dot, modifier = modifier) {
+        Text(text, style = Leash.type.caption.medium(), color = Leash.colors.textPrimary, maxLines = 1)
+    }
+}
+
+/** Connection status pill with custom single-line content beside the dot. */
+@Composable
+fun StatusPill(dot: Color, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Row(
         modifier.clip(LeashShapes.capsule).background(Leash.colors.hairline).padding(horizontal = 10.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
-        Text(text, style = Leash.type.caption.medium(), color = Leash.colors.textPrimary, maxLines = 1)
+        content()
     }
 }
 

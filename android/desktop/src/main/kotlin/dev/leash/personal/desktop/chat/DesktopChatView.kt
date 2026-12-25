@@ -3,7 +3,6 @@ package dev.leash.personal.desktop.chat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,8 +34,6 @@ import dev.leash.personal.core.FileLimits
 import dev.leash.personal.core.j
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.protocol.UndoKind
-import dev.leash.personal.core.toProblem
-import dev.leash.personal.core.upload
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.chatd_btw_command_hint
 import dev.leash.personal.desktop.res.chatd_btw_full
@@ -149,6 +146,7 @@ internal fun DesktopChatView(
     val sideQuestions = store.sideQuestions
     val agentReady = state.isReady(agent)
     val composerEnabled = ComposerLogic.enabled(agentReady, attached)
+    val canWrite = ComposerLogic.canWrite(agentReady, state.isConnected, attached, lockedBy != null, store.loadError != null)
     val ctx = remember(state.bridgeHome, state.bridgeHostname, state.bridgePlatform, agent, state.agents) { hostContext(state, agent) }
 
     // the composer, kept per conversation; its draft is saved when the pane moves on
@@ -156,16 +154,15 @@ internal fun DesktopChatView(
     val draftText by rememberUpdatedState(cs.draft.text)
     DisposableEffect(sessionId) { onDispose { model.setDraft(draftText, sessionId) } }
     LaunchedEffect(cs.draft.text.isEmpty()) { if (cs.draft.text.isEmpty()) model.setDraft("", sessionId) }
-    val unsent = store.unsentDraft
-    LaunchedEffect(unsent) {
-        if (!unsent.isNullOrEmpty()) {
-            cs.setText(ComposerLogic.withUnsent(cs.draft.text, unsent))
-            store.unsentDraft = null
+    val givenBack = store.givenBack
+    LaunchedEffect(givenBack) {
+        val back = model.takeBack(store) ?: return@LaunchedEffect
+        if (back.text.isNotEmpty()) {
+            cs.setText(ComposerLogic.withUnsent(cs.draft.text, back.text))
+            model.setDraft(cs.draft.text, sessionId)   // its only copy now
         }
-    }
-    val unsentImages = store.unsentImages
-    LaunchedEffect(unsentImages) {
-        if (!unsentImages.isNullOrEmpty()) { cs.images = unsentImages + cs.images; store.unsentImages = null }
+        cs.images = back.images + cs.images
+        cs.files = back.files.map { DeskAttachment.Upload(it) } + cs.files
     }
     // the primary pane takes the keyboard when the conversation opens
     LaunchedEffect(sessionId) { if (primary) cs.requestFocus() }
@@ -174,7 +171,7 @@ internal fun DesktopChatView(
     val kind = ComposerLogic.kind(cs.draft.text, asksSideQuestions)
     val sideQuestionsFull = sideQuestions.size >= model.maxSideQuestions
     val shellRunning = store.shellRunning
-    val canSend = ComposerLogic.canSend(composerEnabled, cs.draft.text, kind, cs.hasAttachments, cs.uploading, running, shellRunning, sideQuestionsFull)
+    val canSend = ComposerLogic.canSend(if (kind == DraftKind.Message) canWrite else composerEnabled, cs.draft.text, kind, cs.hasAttachments, running, shellRunning, sideQuestionsFull)
     val imageInput = state.agent(agent)?.imageInput ?: state.imageInput
     val modeStatus = when (kind) {
         DraftKind.Shell -> when {
@@ -200,7 +197,7 @@ internal fun DesktopChatView(
         PlaceholderKind.AskAgent -> stringResource(Res.string.chatd_placeholder_agent)
     }
     val composerError = store.composerError?.let(::problemText)
-    fun clearComposerError() { store.composerError = null; cs.uploadError = null }
+    fun clearComposerError() { store.composerError = null }
 
     // files from a drop, Ctrl+V or the file dialog
     fun takeFiles(paths: List<File>) {
@@ -240,39 +237,18 @@ internal fun DesktopChatView(
     fun sendDraft(steer: Boolean) {
         if (!canSend || kind != DraftKind.Message) return
         clearComposerError()
-        val text = cs.draft.text.trim()
-        val imgs = cs.images
-        val picked = cs.files
-        if (picked.isEmpty()) {
-            model.send(store, text, imgs, steer = steer && running)
-            cs.setText("")
-            cs.images = emptyList()
-            sent()
-            return
-        }
-        cs.uploading = true
-        scope.launch {
-            try {
-                val links = picked.map { a ->
-                    when (a) {
-                        is DeskAttachment.Upload -> model.upload(a.file, store)
-                        is DeskAttachment.Linked -> j(AttachmentMapper.resourceLink(a.mapped, a.size, a.mime, ctx.bridgePlatform.orEmpty()))
-                    }
-                }
-                model.send(store, text, imgs, links, steer = steer && store.running)
-                if (cs.draft.text.trim() == text) cs.setText("")
-                if (cs.images == imgs) cs.images = emptyList()
-                cs.files = cs.files.filter { f -> picked.none { it.id == f.id } }
-                sent()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                store.composerError = e.toProblem()
-                cs.uploadError = store.composerError
-            } finally {
-                cs.uploading = false
-            }
-        }
+        model.send(
+            store, cs.draft.text.trim(), cs.images,
+            files = cs.files.mapNotNull { (it as? DeskAttachment.Upload)?.file },
+            attachments = cs.files.mapNotNull { a ->
+                (a as? DeskAttachment.Linked)?.let { j(AttachmentMapper.resourceLink(it.mapped, it.size, it.mime, ctx.bridgePlatform.orEmpty())) }
+            },
+            steer = steer && running,
+        )
+        cs.setText("")
+        cs.images = emptyList()
+        cs.files = emptyList()
+        sent()
     }
     fun send() {
         if (!canSend) return
@@ -416,14 +392,14 @@ internal fun DesktopChatView(
                 LiveTelemetryPill(store = store, composerFocused = cs.focused, trayVisible = trayVisible, settleTick = cs.settleTick, onTap = { telemetryOpen = true })
                 val promptSuggestion = store.promptSuggestions.firstOrNull()?.takeIf { composerEnabled && !running && !trayVisible && queued.isEmpty() }
                 DesktopComposer(
-                    store = store, cs = cs, placeholder = placeholder, kind = kind, enabled = composerEnabled, canSend = canSend,
+                    store = store, cs = cs, placeholder = placeholder, kind = kind, enabled = canWrite, canSend = canSend,
                     canSteer = state.steers(agent), trayVisible = trayVisible, error = composerError, modeStatus = modeStatus,
                     pickedCommand = pickedCommand, promptSuggestion = promptSuggestion, hostContext = ctx,
                     onSend = ::send, onStop = { model.cancel(store) }, onSendNext = { sendDraft(true) },
                     onDismissError = ::clearComposerError, onDropFiles = ::takeFiles, onPaste = ::paste,
                 ) {
                     DesktopComposerBar(
-                        model = model, state = state, store = store, cs = cs, kind = kind, enabled = composerEnabled,
+                        model = model, state = state, store = store, cs = cs, kind = kind, enabled = composerEnabled, canWrite = canWrite,
                         onPickPhotos = if (imageInput && cs.images.size < AttachmentPolicy.MAX_PHOTOS) ({ pickFiles() }) else null,
                         onPickFiles = ::pickFiles,
                         onSecondOpinion = ::review,

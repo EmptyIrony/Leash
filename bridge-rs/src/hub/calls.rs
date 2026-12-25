@@ -42,7 +42,7 @@ impl Hub {
             "bridge/upload" => self.upload(&params),
             "bridge/restartAgent" => self.restart_agent(),
             "bridge/updateAgent" => self.update_agent_rpc(),
-            "bridge/shell" => self.shell(client, &params),
+            "bridge/shell" => self.shell_once(client, &params),
             "bridge/btw" => self.btw(&params),
             "bridge/continue" => self.continue_turn(client, params),
             "bridge/undoPreview" => self.undo_preview(&params),
@@ -81,8 +81,15 @@ impl Hub {
             "session/load" => { let mut p = spread(&Value::object(), &params); p.set("sinceSeq", 0); self.attach(client, &p) }
             "session/new" => self.new_session(client, params),
             "session/list" => self.list_sessions(params),
-            "session/prompt" => self.prompt(client, params),
-            "session/cancel" => { let p: CancelParams = params_of(&params)?; self.cancel(&p.session_id) }
+            "session/prompt" => self.prompt_once(client, params),
+            "bridge/unsend" => self.unsend(&params),
+            "session/cancel" => {
+                let p: CancelParams = params_of(&params)?;
+                // one that comes late, for a turn that is over, must not stop the next
+                let late = p.turn_started_at.is_some_and(|t| self.lock().sessions.get(&p.session_id).is_some_and(|s| s.turn_start != t));
+                if late { return Ok(protocol::to_value(&OkResult { ok: true })); }
+                self.cancel(&p.session_id)
+            }
             "bridge/unqueue" => self.unqueue(&params),
             "bridge/requeue" => self.requeue(client, &params),
             "session/set_config_option" => self.set_config_option(method, params),

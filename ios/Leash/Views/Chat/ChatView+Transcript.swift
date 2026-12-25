@@ -19,7 +19,7 @@ extension ChatView {
         if let stop = store.lastStopReason, stop != "end_turn", !store.running {
             rows.append(.stop(stop))
         }
-        if let e = store.loadError, !store.entries.isEmpty {
+        if let e = store.loadError, !store.entries.isEmpty || !store.outgoing.isEmpty {
             rows.append(.reloadError(e))
         }
         if let by = store.lockedBy {
@@ -45,7 +45,7 @@ extension ChatView {
         if store.loading {
             HStack(spacing: 10) { Spacer(); ActivitySpinner(size: 18); Text("Loading conversation…").foregroundStyle(Theme.textSecondary); Spacer() }
                 .padding(.top, 60)
-        } else if let e = store.loadError, store.entries.isEmpty {
+        } else if let e = store.loadError, store.entries.isEmpty, store.outgoing.isEmpty {
             ContentUnavailableView {
                 Label("Couldn't load the conversation", systemImage: "exclamationmark.triangle")
             } description: {
@@ -57,7 +57,7 @@ extension ChatView {
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 40)
-        } else if store.attached && store.entries.isEmpty && !store.running {
+        } else if store.attached && store.entries.isEmpty && store.outgoing.isEmpty && !store.running {
             #if os(macOS)
             macEmptyStarter
             #else
@@ -155,23 +155,20 @@ extension ChatView {
         }
     }
 
-    /// Under the optimistic bubble (ChatStore.pendingEcho, drawn as the last user row) once it is taking a while
-    /// or the Mac is unreachable.
-    var sendingCaption: some View {
-        Text("Sending…")
-            #if os(macOS)
-            .font(Theme.MacFont.meta)
-            #else
-            .font(.caption)
-            #endif
-            .foregroundStyle(Theme.textTertiary)
-            .transition(.opacity.animation(Motion.quick))
+    /// Under a message the bridge has not confirmed (ChatStore.outgoing): nothing for the first moment, then where it
+    /// stands, and what can be done about it.
+    @ViewBuilder func outgoingCaption(_ m: MessageItem) -> some View {
+        if let o = store.outgoing.first(where: { $0.item === m }), o.note != .sending || sendingSlow {
+            OutgoingCaption(note: o.note, canSend: model.canSendUnsent(store, o.id),
+                            send: { model.sendUnsent(store, o.id) }, discard: { model.discardUnsent(store, o.id) })
+                .transition(.opacity.animation(Motion.quick))
+        }
     }
 
     func watchSending() async {
         sendingSlow = false
-        guard let p = store.pendingEcho else { return }
-        let wait = 2 - Date().timeIntervalSince(p.sentAt)
+        guard let p = store.outgoing.first(where: { $0.note == .sending }) else { return }
+        let wait = 2 - Date().timeIntervalSince(p.writtenAt)
         if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
         if !Task.isCancelled { withAnimation(Motion.quick) { sendingSlow = true } }
     }
@@ -191,14 +188,14 @@ extension ChatView {
                 // a prompt opens a turn: 20 pt above it (30 with the stack's spacing) sets turns apart
                 VStack(alignment: .leading, spacing: 4) {
                     UserBubble(item: m, onUndo: undoAction)
-                    if sendingSlow || !model.isConnected, store.pendingEcho?.item === m { sendingCaption }
+                    outgoingCaption(m)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, isFirst || UserSegment.isContinuation(m.text) ? 0 : 20)
                 #else
                 VStack(alignment: .trailing, spacing: 4) {
                     UserBubble(item: m, onUndo: undoAction)
-                    if sendingSlow || !model.isConnected, store.pendingEcho?.item === m { sendingCaption }
+                    outgoingCaption(m)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.top, isFirst || UserSegment.isContinuation(m.text) ? 0 : 12)
@@ -216,14 +213,14 @@ extension ChatView {
             LiveChecklistRow(item: c, store: store)
         case .thought(let m):
             let streaming: Bool = {
-                guard store.running, !store.loading, store.pendingEcho == nil, case .message(let last)? = store.entries.last else { return false }
+                guard store.running, !store.loading, !store.awaitsEcho, case .message(let last)? = store.entries.last else { return false }
                 return last === m
             }()
             ThoughtRow(item: m, live: streaming, translateToChinese: store.isGemini, openFile: { openMacOrSheetFile($0) })
         case .answer(let m):
             // the answer streaming at the end of a running turn reveals its new text as it arrives
             let streaming: Bool = {
-                guard store.running, !store.loading, store.pendingEcho == nil, case .message(let last)? = store.entries.last else { return false }
+                guard store.running, !store.loading, !store.awaitsEcho, case .message(let last)? = store.entries.last else { return false }
                 return last === m
             }()
             let forkAction: (() -> Void)? = (!streaming && canForkConversation) ? {

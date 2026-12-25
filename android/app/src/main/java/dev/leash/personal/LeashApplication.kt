@@ -11,6 +11,7 @@ import dev.leash.personal.core.DataStoreSettings
 import dev.leash.personal.core.DataStoreTailnetPrefs
 import dev.leash.personal.core.DemoTailnet
 import dev.leash.personal.core.DemoTransport
+import dev.leash.personal.core.FileOutboxStore
 import dev.leash.personal.core.KeystoreSecretBox
 import dev.leash.personal.core.MlKitTranslationBackend
 import dev.leash.personal.core.NativeTailnet
@@ -54,10 +55,13 @@ class LeashApplication : Application() {
         model = AppModel(
             scope = appScope,
             settings = DataStoreSettings(this),
-            realLink = BridgeConnection(appScope, OkHttpTransport(clientName = OkHttpTransport.CLIENT_ANDROID)),
+            realLink = BridgeConnection(
+                appScope, OkHttpTransport(clientName = OkHttpTransport.CLIENT_ANDROID, device = OkHttpTransport.deviceId(File(noBackupFilesDir, "device-id"))),
+            ),
             demoLink = DemoTransport.factory(appScope),
             tailnet = tailnet,
             thoughtTranslator = ThoughtTranslator(appScope, MlKitTranslationBackend()),
+            outboxStore = FileOutboxStore(File(filesDir, "outbox")),
         )
         model.hooks = hooks
         model.start()
@@ -71,14 +75,14 @@ class LeashApplication : Application() {
         notifier.createChannels()
     }
 
-    /** The bridge is reached over Wi-Fi, mobile data or Tailscale: when the default network changes the old socket is dead. */
+    /** The bridge is reached over Wi-Fi, mobile data or Tailscale: when the default network changes the old socket is probably dead. */
     private fun watchNetwork() {
         val change = NetworkChange()
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 appScope.launch {
                     if (change.available(network)) {
-                        Log.i("LeashNetwork", "the default network changed: reconnecting to the bridge")
+                        Log.i("LeashNetwork", "the default network changed: checking the connection to the bridge")
                         model.networkChanged()
                     }
                 }

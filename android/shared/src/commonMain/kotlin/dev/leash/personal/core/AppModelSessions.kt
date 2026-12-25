@@ -19,7 +19,6 @@ import dev.leash.personal.core.protocol.decodeProtocol
 import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -97,7 +96,7 @@ internal suspend fun AppModel.performUndoImpl(
         scope.launch { refreshSessions() }
     } else {
         attach(st)
-        if (result.promptText.isNotEmpty()) st.unsentDraft = result.promptText
+        putBack(st, result.promptText)
     }
     hooks.haptic(Haptic.Success)
     return result
@@ -126,11 +125,15 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
     st.bufferedUpdates.clear()
     st.loading = st.entries.isEmpty()
     st.loadError = null
-    val echoAtStart = st.pendingEcho?.id
     val wasRunning = st.running
     val prevEpoch = st.epoch
+    val askedAt = Clock.now()
+    var done = false
     try {
-        val params = AttachParams(sessionId = st.sessionId, sinceSeq = st.lastSeq.toLong(), epoch = st.epoch, cwd = st.cwd, paged = true, agent = st.agent)
+        val params = AttachParams(
+            sessionId = st.sessionId, sinceSeq = st.lastSeq.toLong(), epoch = st.epoch, cwd = st.cwd, paged = true, pageBytes = pageSize.bytes, agent = st.agent,
+            outbox = outbox.toAskAbout(st.sessionId).ifEmpty { null },
+        )
         val r = link.call("bridge/attach", params.toProtocolJson(), 120_000)
         // the typed rest; the events and the agent's config stay the JSON they came as (never visited by the decoder)
         val a = decodeProtocol<AttachResult>(r, "bridge/attach result") ?: throw ProtocolError("bridge/attach result", IllegalArgumentException("no result"))
@@ -162,6 +165,8 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
             else if (wasRunning && prevEpoch != null && prevEpoch != st.epoch) st.lastStopReason = "agent_exited"
         }
         a.turnStartedAt?.let { st.turnStartedAtMs = it }
+        st.openingTurn = null
+        st.turnStamp = if (a.running) a.turnStartedAt else null
         st.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(JsonPrimitive(a.bytesPerToken))
         val busy = st.running || a.subagents > 0
         set { copy(running = if (busy) running + st.sessionId else running - st.sessionId) }
@@ -174,7 +179,13 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
         for (p in r["pending"].array ?: emptyList()) addPending(p, notify = false)
         st.attached = true
         st.lockedBy = null
-        if (!st.running && echoAtStart != null && st.pendingEcho?.id == echoAtStart) st.pendingEcho = null
+        a.outbox?.forEach(outbox::apply)
+        for (q in a.queue) q.promptId?.let(::handedOver)
+        // a stop that did not get through is for that turn only
+        val stop = st.stopWanted
+        st.stopWanted = null
+        if (stop != null && stop == st.turnStamp) cancel(st)
+        done = true
         bumpAttachGeneration()
     } catch (e: CancellationException) {
         throw e
@@ -183,9 +194,11 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
             st.lockedBy = e.holder ?: "other"
             st.attached = false
             st.pendingAttach = false
-            if (echoAtStart != null && st.pendingEcho?.id == echoAtStart) st.pendingEcho = null
         } else {
             st.loadError = e.toProblem()
+            pageMissed(e, askedAt)
+            // the connection went, not the conversation: `ready` attaches again
+            if (e is BridgeError && e.code == BridgeError.CLOSED && (isWatched(st.sessionId) || st.sessionId in outboxVisits)) st.pendingAttach = true
         }
     } finally {
         st.bufferedUpdates.clear()
@@ -194,7 +207,13 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
         val sid = st.sessionId
         val lock = st.lockedBy
         set { copy(sessions = sessions.map { if (it.id == sid && it.lockedBy != lock) it.copy(lockedBy = lock) else it }) }
+        // what could not be loaded cannot be sent either: from here on it waits like anything written offline
+        if (!done) outbox.conversationLeft(sid)
         if (st.reattachNeeded) { st.reattachNeeded = false; scope.launch { attach(st) } }
+        else {
+            if (done) tellDiscarded(st)
+            pump(st)
+        }
     }
 }
 
@@ -202,9 +221,10 @@ internal suspend fun AppModel.loadMoreHistoryImpl(st: ChatStore): Boolean {
     val cursor = st.oldestHistoryCursor ?: return false
     if (!st.attached || !st.hasMoreHistory || st.loadingMoreHistory) return false
     val epochAtStart = st.epoch
+    val askedAt = Clock.now()
     st.loadingMoreHistory = true
     return try {
-        val params = HistoryParams(sessionId = st.sessionId, before = cursor, epoch = epochAtStart, agent = st.agent)
+        val params = HistoryParams(sessionId = st.sessionId, before = cursor, maxBytes = pageSize.bytes, epoch = epochAtStart, agent = st.agent)
         val r = link.call("bridge/history", params.toProtocolJson(), 60_000)
         if (st.epoch != epochAtStart) return false
         val page = decodeProtocol<HistoryResult>(r, "bridge/history result") ?: throw ProtocolError("bridge/history result", IllegalArgumentException("no result"))
@@ -217,6 +237,7 @@ internal suspend fun AppModel.loadMoreHistoryImpl(st: ChatStore): Boolean {
         throw e
     } catch (e: BridgeError) {
         if (e.code == -32024 && st.epoch == epochAtStart) attach(st)
+        pageMissed(e, askedAt)
         false
     } catch (e: ProtocolError) {
         // the bridge and the app are out of step: asking again would fail the same way
@@ -228,6 +249,12 @@ internal suspend fun AppModel.loadMoreHistoryImpl(st: ChatStore): Boolean {
     } finally {
         st.loadingMoreHistory = false
     }
+}
+
+/** A page of transcript did not come: the next one is smaller, if this one was too much for the link. */
+private fun AppModel.pageMissed(e: Exception, askedAt: Long) {
+    val code = (e as? BridgeError)?.code
+    if (code == BridgeError.CLOSED || code == BridgeError.TIMEOUT) pageSize.missed(Clock.now() - askedAt, timedOut = code == BridgeError.TIMEOUT)
 }
 
 internal suspend fun AppModel.newSessionImpl(cwd: String, agent: String): String {

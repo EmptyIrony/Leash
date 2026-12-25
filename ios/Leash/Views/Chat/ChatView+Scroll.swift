@@ -29,7 +29,7 @@ extension ChatView {
         hasher.combine(store.lastStopReason)
         hasher.combine(store.loadError)
         hasher.combine(store.lockedBy)
-        hasher.combine(store.pendingEcho?.id)
+        hasher.combine(store.outgoing)
         hasher.combine(store.expandedGroups)
         hasher.combine(sendingSlow)
         hasher.combine(!permissionRequests.isEmpty)
@@ -109,7 +109,7 @@ extension ChatView {
         hasher.combine(store.lastStopReason)
         hasher.combine(store.loadError)
         hasher.combine(store.lockedBy)
-        hasher.combine(store.pendingEcho?.id)
+        hasher.combine(store.outgoing)
         hasher.combine(store.expandedGroups)
         hasher.combine(sendingSlow)
         hasher.combine(!permissionRequests.isEmpty)
@@ -398,13 +398,18 @@ extension ChatView {
     static func liveActiveRowIDs(in rows: [TranscriptRow], running: Bool) -> Set<AnyHashable> {
         guard running else { return [] }
         var active: Set<AnyHashable> = []
+        var foundLive = false
         for row in rows.reversed() {
             if case .item(let item, _) = row {
                 switch item {
                 case .activity(let g) where g.live:
                     active.insert(AnyHashable(row.id))
+                    foundLive = true
+                case .activity(let g) where foundLive:
+                    // the same turn, above a message sent into it: what comes below decides whether its last step still runs
+                    if g.stats == nil { active.insert(AnyHashable(row.id)) }
                     return active
-                case .checklist:
+                case .checklist where !foundLive:
                     active.insert(AnyHashable(row.id))
                 default:
                     break

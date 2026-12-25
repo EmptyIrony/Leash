@@ -15,6 +15,8 @@ extension AppModel {
                 agentState = "unknown"
                 return
             }
+            link.boot = info.bridge.boot
+            tailnet.reachedBridge()
             applyAgent(info.agents.first(where: { $0.id == "agy" }) ?? info.agents.first)
             bridgeHome = info.bridge.home
             bridgeHostname = info.bridge.hostname
@@ -48,6 +50,7 @@ extension AppModel {
             Task { await refreshSessions() }
             Task { await refreshQuota() }
             for s in stores.values where s.attached || s.pendingAttach { Task { await attach(s) } }
+            attachForOutbox()
         case "agent":
             guard let a = decodeOrReport(m, as: AgentPush.self, what: "agent push")?.agent else { return }
             if let i = agents.firstIndex(where: { $0.id == a.id }) { agents[i] = AgentInfo(a) } else { agents.append(AgentInfo(a)) }
@@ -105,20 +108,26 @@ extension AppModel {
             let wasBusy = running.contains(sid)
             let began = turnStarts[sid] ?? stores[sid]?.turnStartedAt
             if isBusy { running.insert(sid) } else { running.remove(sid) }
-            if wasBusy && !isBusy && !sceneActive {
-                turnEndedOffScreen(sid, agent: turn.agentId, stopReason: turn.stopReason, began: began)
+            if wasBusy && !isBusy {
+                let userPrompted = userPromptedSessions.contains(sid)
+                if stores[sid]?.queued.isEmpty ?? true { userPromptedSessions.remove(sid) }
+                if !sceneActive {
+                    turnEndedOffScreen(sid, agent: turn.agentId, stopReason: turn.stopReason, began: began, userPrompted: userPrompted)
+                }
             }
             syncKeepRunning()
             let startedAt = turn.startedAt.map { Date(timeIntervalSince1970: $0 / 1000) }
             if isBusy { turnStarts[sid] = startedAt ?? turnStarts[sid] ?? Date() } else { turnStarts[sid] = nil }
             if let s = stores[sid] {
                 s.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(from: .number(turn.bytesPerToken))
+                s.turnStamp = turn.startedAt
                 if let startedAt { s.turnStartedAt = startedAt }
                 else if isRunning && !s.running { s.turnStartedAt = Date() }
                 if isRunning && !s.running { s.lastStopReason = nil }
                 s.running = isRunning
                 if !isRunning { s.lastStopReason = turn.stopReason }
             }
+            if !isRunning { turnEnded(sid, stopReason: turn.stopReason) }
             if let i = sessions.firstIndex(where: { $0.id == sid }) {
                 var row = sessions[i]
                 row.running = isBusy
@@ -142,6 +151,8 @@ extension AppModel {
             if let r = decodeOrReport(m, as: SessionRead.self, what: "read push") { applyRead(r) }
         case "desk":
             if let push = decodeOrReport(m, as: DeskPush.self, what: "desk push") { deskAttended = push.attended }
+        case "link_path":
+            if let push = decodeOrReport(m, as: LinkPathPush.self, what: "link_path push") { linkPath = push }
         case "team":
             let before = AppModel.threadSessions(teamBoard)
             applyTeamBoard(m["board"])
@@ -156,13 +167,18 @@ extension AppModel {
             if AppModel.projectSessions(projectsBoard) != before { Task { await refreshSessions() } }
         case "queue":
             guard let push = decodeOrReport(m, as: QueuePush.self, what: "queue push") else { return }
-            if let s = stores[push.sessionId] { s.queued = push.items.map { QueuedMessage($0) } }
+            if let s = stores[push.sessionId] {
+                s.queued = push.items.map { QueuedMessage($0) }
+                for q in s.queued { if let id = q.promptId { handedOver(id) } }
+                pump(s)
+            }
         case "prompt_cache":
             guard let push = decodeOrReport(m, as: PromptCachePush.self, what: "prompt_cache push") else { return }
             stores[push.sessionId]?.promptCache = push.cache
         case "shell":
             guard let push = decodeOrReport(m, as: ShellPush.self, what: "shell push") else { return }
             stores[push.sessionId]?.shellRunning = push.running
+            if !push.running { turnEnded(push.sessionId, stopReason: nil, kind: .shell) }
         case "session_flags":
             guard let push = decodeOrReport(m, as: SessionFlagsPush.self, what: "session_flags push") else { return }
             if let s = stores[push.sessionId] { s.autoApprove = push.autoApprove }
@@ -177,7 +193,9 @@ extension AppModel {
             guard let push = decodeOrReport(m, as: SessionLockedPush.self, what: "session_locked push") else { return }
             let sid = push.sessionId
             let by = push.lockedBy
+            outbox.conversationLeft(sid)
             if let s = stores[sid], !s.running { s.lockedBy = by; s.attached = false; s.pendingAttach = false }
+            if let s = stores[sid] { refreshOutgoing(s) }
             if let i = sessions.firstIndex(where: { $0.id == sid }), sessions[i].lockedBy != by {
                 withAnimation(Motion.layout) { sessions[i].lockedBy = by }
             }
@@ -246,7 +264,7 @@ extension AppModel {
         refreshPendingCounts()
         if notify {
             lastAttention = req
-            if !isOnScreen(req.sessionId) { Haptics.warning() }
+            if sceneActive && !isOnScreen(req.sessionId) { Haptics.warning() }
             // off screen Leash alerts itself (and Bark stays quiet), on the one device that should: alertsHere
             let alerted = !sceneActive && alertsHere && notifier.request(req, label: agentLabel(req.agentId), conversation: conversationTitle(req.sessionId))
             if alerted { noticed(key: key) }

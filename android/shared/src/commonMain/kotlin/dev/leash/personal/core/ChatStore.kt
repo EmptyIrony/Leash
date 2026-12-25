@@ -73,13 +73,22 @@ class ChatStore(
     var composerError: Problem? by tracked(null)
     var loadError: Problem? by tracked(null)
     var lockedBy: String? by tracked(null)
-    var unsentDraft: String? by tracked(null)
-    var unsentImages: List<ByteArray>? by tracked(null)
+    /** Outbox messages the user gets back: the composer on screen takes them at once ([AppModel.takeBack]). */
+    var givenBack: List<String> by tracked(emptyList())
     var queued: List<QueuedMessage> by tracked(emptyList())
     var removedQueued: RemovedQueued? by tracked(null)
     var removedPrompt: Deferred<List<JsonElement>?>? = null
     var sideQuestions: List<SideQuestion> by tracked(emptyList())
-    var pendingEcho: PendingEcho? by tracked(null)
+    /** The outbox's messages drawn after the transcript ([AppModel.syncOutgoing]). */
+    var outgoing: List<OutgoingMessage> by tracked(emptyList())
+    /** A user's message with this `promptId` is in the transcript now. */
+    internal var onEcho: ((promptId: String) -> Unit)? = null
+    /** The message that made this store `running`, until the bridge says a turn runs. */
+    internal var openingTurn: String? = null
+    /** The running turn by the bridge's own `startedAt`, which a stop names. */
+    internal var turnStamp: Long? = null
+    /** A stop for the turn with this stamp did not get through ([AppModel.cancel]). */
+    internal var stopWanted: Long? = null
     var expandedGroups: Set<PlatformUuid> by tracked(emptySet())
     var expandedSteps: Set<PlatformUuid> by tracked(emptySet())
     var collapsedLiveChecklists: Set<PlatformUuid> by tracked(emptySet())
@@ -131,7 +140,7 @@ class ChatStore(
     private data class DisplayCacheKey(
         val structureVersion: Long,
         val running: Boolean,
-        val pendingEchoId: PlatformUuid?,
+        val outgoing: List<OutgoingMessage>,
         val expandedGroups: Set<PlatformUuid>,
     )
     private var cachedDisplayKey: DisplayCacheKey? = null
@@ -220,9 +229,13 @@ class ChatStore(
     fun ingestBatch(batch: List<Pair<Int, JsonElement>>, live: Boolean = true) = ingestUpdateBatch(batch, live)
     fun apply(u: JsonElement, live: Boolean = false, seq: Int? = null): Boolean = applyUpdate(u, live, seq)
 
+    /** The bridge's count: messages it sent as one prompt (from its queue, each with its own `promptId`) are one turn. */
     fun userTurnIndex(target: MessageItem): Int? {
         var idx = 0
+        var last: MessageItem? = null
         for (entry in entries) {
+            val before = last
+            last = null
             val m = (entry as? ChatEntry.Message)?.item ?: continue
             if (m.role != MessageItem.Role.User) continue
             val t = m.text.trimStart()
@@ -230,6 +243,8 @@ class ChatStore(
                 t.startsWith("<bash-stderr>") || t.startsWith("<local-command-stderr>") ||
                 t.startsWith("<bash-input>") || t.startsWith("<leash-continue>")
             ) continue
+            last = m
+            if (before != null && before.messageId == m.messageId) idx--
             if (m === target) return idx
             idx++
         }
@@ -237,7 +252,7 @@ class ChatStore(
     }
 
     fun displayItems(): List<DisplayItem> {
-        val key = DisplayCacheKey(structureVersion, running, pendingEcho?.id, expandedGroups)
+        val key = DisplayCacheKey(structureVersion, running, outgoing, expandedGroups)
         val cached = cachedDisplayItems
         if (cached != null && cachedDisplayKey == key) return cached
         val built = buildDisplayItems()

@@ -119,10 +119,21 @@ class ComposerLogicTest {
         assertEquals("x", ComposerLogic.leaveMode("x", DraftKind.Message))
     }
 
-    @Test fun attachmentsAloneCanBeSentButNotWhileTheyUpload() {
+    @Test fun aMessageCanBeWrittenWithoutAConnectionButNotWhereItCannotGo() {
+        fun can(agentReady: Boolean = true, connected: Boolean = true, attached: Boolean = true, locked: Boolean = false, loadFailed: Boolean = false) =
+            ComposerLogic.canWrite(agentReady, connected, attached, locked, loadFailed)
+        assertTrue(can())
+        assertTrue(can(connected = false, agentReady = false, attached = false))
+        assertTrue(can(attached = false))   // still loading
+        assertFalse(can(attached = false, loadFailed = true))
+        assertFalse(can(agentReady = false))
+        assertFalse(can(locked = true))
+        assertFalse(can(connected = false, locked = true))
+    }
+
+    @Test fun attachmentsAloneCanBeSent() {
         assertTrue(ComposerLogic.canSend(true, "", hasAttachments = true))
         assertFalse(ComposerLogic.canSend(true, "", hasAttachments = false))
-        assertFalse(ComposerLogic.canSend(true, "hi", hasAttachments = true, uploading = true))
         assertFalse(ComposerLogic.canSend(false, "hi", hasAttachments = true))
         assertEquals(ActionGlyph.Send, ComposerLogic.glyph(false, "", true, hasAttachments = true))
         assertEquals(ActionGlyph.Stop, ComposerLogic.glyph(true, "", true, hasAttachments = false))
@@ -155,5 +166,32 @@ class ComposerLogicTest {
         // a command the agent also lists as btw is not shown twice
         assertEquals(1, ComposerLogic.paletteMatches("/btw", true, false, cmds + AgentCommand("btw", "dup", null), btw).size)
         assertNull(ComposerLogic.pickedCommand("/btw why", cmds + btw.copy(hint = "question")))
+    }
+
+    @Test fun voiceButtonStaysVisibleWithAttachmentsOnlyAndWhileRecording() {
+        // idle: visible with no text, text, picture only, or both
+        assertTrue(ComposerLogic.showsVoiceButton(running = false, draft = ""))
+        assertTrue(ComposerLogic.showsVoiceButton(running = false, draft = "  \n "))
+        assertTrue(ComposerLogic.showsVoiceButton(running = false, draft = "hello"))
+        assertTrue(ComposerLogic.showsVoiceButton(running = false, draft = "", recording = true))
+
+        // running with picture only (blank text): voice, stop and send all stay available
+        assertTrue(ComposerLogic.hasDraft("", hasAttachments = true))
+        assertTrue(ComposerLogic.showsSecondaryStop(running = true, draft = "", hasAttachments = true))
+        assertEquals(ActionGlyph.Send, ComposerLogic.glyph(running = true, draft = "", canSend = true, hasAttachments = true))
+        assertTrue(ComposerLogic.showsVoiceButton(running = true, draft = ""))
+        assertTrue(ComposerLogic.showsVoiceButton(running = true, draft = " \t "))
+
+        // running with typed text (alone or with attachments): hidden unless actively recording
+        assertFalse(ComposerLogic.showsVoiceButton(running = true, draft = "caption"))
+        assertTrue(ComposerLogic.hasDraft("caption", hasAttachments = true))
+        assertTrue(ComposerLogic.showsVoiceButton(running = true, draft = "caption", recording = true))
+        assertTrue(ComposerLogic.showsVoiceButton(running = true, draft = "", recording = true))
+
+        // non-message modes never show the voice button
+        assertFalse(ComposerLogic.showsVoiceButton(running = false, draft = "!ls", kind = DraftKind.Shell))
+        assertFalse(ComposerLogic.showsVoiceButton(running = true, draft = "!ls", kind = DraftKind.Shell, recording = true))
+        assertFalse(ComposerLogic.showsVoiceButton(running = false, draft = "/btw why", kind = DraftKind.SideQuestion))
+        assertFalse(ComposerLogic.showsVoiceButton(running = true, draft = "/btw why", kind = DraftKind.SideQuestion, recording = true))
     }
 }

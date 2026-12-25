@@ -7,6 +7,15 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use typeshare_annotation::typeshare;
 
+/// The `bulk` push: a large frame (`bytes`) comes next on this connection. On a slow one nothing else is heard until it is
+/// through, which is not a dead connection: the app waits longer for its `pong`.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkPush {
+    pub bytes: Count,
+}
+
 /// The `phone_request` push, to one app: POST `body` with `headers` to Swipt and answer with a [`PhoneResponse`] of
 /// the same `id` within `timeoutMs`.
 #[typeshare]
@@ -55,4 +64,26 @@ pub struct PresenceFrame {
     pub desk: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+}
+
+/// How this client's socket reaches the bridge (Tailscale direct vs DERP relay, or local).
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LinkPathKind {
+    Direct,
+    Relayed,
+    Local,
+    Unknown,
+}
+
+/// The `link_path` push, to one client: whether its connection to the bridge runs direct, over a Tailscale DERP
+/// relay (`relay`: region code such as `"tok"`), on the local network/loopback, or unknown.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPathPush {
+    pub kind: LinkPathKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
 }

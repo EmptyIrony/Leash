@@ -1,33 +1,7 @@
 import Foundation
+import Network
 
-struct BridgeError: LocalizedError {
-    let code: Int
-    /// With `problem`: the bridge's English, for logs only; the app words the problem itself.
-    let message: String
-    /// A call the bridge failed itself, as a kind (bridge-rs protocol/errors.rs); nil for an agent's own error.
-    var problem: CallProblem? = nil
-    /// The name this app shows for `problem`'s agent.
-    var agentName: String? = nil
-    /// -32020 (conversation open elsewhere): who holds it ("cli", "claude-desktop", …)
-    var holder: String? { problem?.holder?.entrypoint }
-    var errorDescription: String? { problem.map { $0.text(agentName: agentName) } ?? message }
-    static let lockedElsewhere = -32020
-    static let changedElsewhere = -32021
-    /// bridge/unqueue: the queued message already went out
-    static let alreadySent = -32024
-    static let notConnected = BridgeError(code: -1, message: "Not connected to the bridge")
-    static let timeout = BridgeError(code: -2, message: "Request timed out")
-}
-
-/// Why built-in Tailscale could not provide a route to the bridge. `retry` false: only the user can fix it (a new
-/// auth key), so the connection stops with `.failed` instead of backing off and trying again.
-struct TunnelError: LocalizedError {
-    let message: String
-    let retry: Bool
-    var errorDescription: String? { message }
-}
-
-/// WebSocket link to the bridge. Reconnects with backoff.
+/// WebSocket link to the bridge. Reconnects with backoff, and replaces a link that no longer answers (LinkTiming).
 @MainActor
 final class BridgeConnection: NSObject {
     enum State: Equatable {
@@ -42,6 +16,8 @@ final class BridgeConnection: NSObject {
     /// The app's name for an agent id, for the bridge's errors about one.
     var agentLabel: @MainActor (String) -> String = { $0 }
     var onState: (@MainActor (State) -> Void)?
+    /// Smoothed WebSocket ping-to-pong latency in ms (nil when disconnected or before the first pong).
+    var onLatency: (@MainActor (Int?) -> Void)?
 
     private(set) var state: State = .idle { didSet { if state != oldValue { onState?(state) } } }
     /// Leash is on screen. The bridge holds Bark pushes back only for a client on screen, so it has to hear when a
@@ -51,26 +27,61 @@ final class BridgeConnection: NSObject {
     var desk: Bool? { didSet { if desk != oldValue { sendPresence() } } }
     /// Mac only: why it doesn't count as attended (locked, display asleep, no notification permission…), for the bridge's log.
     var deskWhy: String? { didSet { if deskWhy != oldValue { sendPresence() } } }
-    private var task: URLSessionWebSocketTask?
-    private lazy var urlSession = URLSession(configuration: {
+    var task: URLSessionWebSocketTask?
+    private lazy var urlSession: URLSession = {
         let c = URLSessionConfiguration.default
         c.waitsForConnectivity = false
         // For WebSocket tasks this acts as an idle timeout; keep it far above the ping interval.
         c.timeoutIntervalForRequest = 300
         c.timeoutIntervalForResource = 7 * 24 * 3600
-        return c
-    }())
+        let events = SocketEvents { [weak self] task in
+            Task { @MainActor in
+                guard let self, self.task === task else { return }
+                self.openedAt = Date()
+            }
+        }
+        return URLSession(configuration: c, delegate: events, delegateQueue: nil)
+    }()
+    /// This app process to the bridge: a new connection of it ends the one it replaces, which the bridge may not have
+    /// noticed is gone. The part before the slash is this installation.
+    private let device: String
     private var pending: [Int: CheckedContinuation<JSON, Error>] = [:]
-    private var nextId = 1
-    private var generation = 0
+    var nextId = 1
+    var generation = 0
     private var retryDelay: Double = 1
     private var retryTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
     private var lastInboundAt = Date.distantPast
+    private var timing = LinkTiming()
+    private var latency = LinkLatency()
+    /// When the WebSocket opened (the bridge's `ready` is still to come).
+    private var openedAt: Date?
+    /// Waits for the answer to a ping…
+    private var pongTask: Task<Void, Never>?
+    /// …the one whose answer is due first: later pings do not move that.
+    private var pongDue: (pinged: Date, patience: TimeInterval, mostExtra: TimeInterval)?
+    private var pingNumber = 0
+    private var networkMonitor: NWPathMonitor?
+    private var network = NetworkChanges()
+    private var networkOnline = true
+    private var networkTask: Task<Void, Never>?
+    /// The network changed (after the changes have settled), for built-in Tailscale.
+    var onNetworkChange: (@MainActor () -> Void)?
+    /// The bridge process this link leads to (`ready.bridge.boot`): its memory of `once` keys ends with it.
+    var boot: String?
+    /// Calls whose answer got lost, by what was asked: asking the same again uses the same key.
+    var unanswered: [OnceCall: (key: String, at: Date, boot: String?)] = [:]
+    struct OnceCall: Hashable { let method: String; let params: JSON }
     private var endpoint: (url: URL, token: String, host: String, port: Int)?
     /// Built-in Tailscale: the loopback port that reaches `host:port` through the tailnet, or nil to connect to the
     /// bridge directly. Asked on every attempt, because the port changes whenever the node restarts.
     var route: (@MainActor (String, Int) async throws -> Int?)?
+
+    /// `installId`: stable for this installation.
+    init(installId: String = UUID().uuidString) {
+        device = installId + "/" + UUID().uuidString
+        super.init()
+    }
 
     func configure(host: String, port: Int, token: String) {
         var comps = URLComponents()
@@ -94,8 +105,9 @@ final class BridgeConnection: NSObject {
         teardown(reason: nil)
         generation += 1
         let gen = generation
+        watchNetwork()
         guard let route else { openSocket(endpoint.url, token: endpoint.token, gen: gen); return }
-        // With built-in Tailscale the node may have to start first; the watchdog runs only once the socket is open.
+        // With built-in Tailscale the node may have to start first; the watchdog runs only once the socket is being opened.
         state = .connecting
         Task { [weak self] in
             do {
@@ -130,24 +142,37 @@ final class BridgeConnection: NSObject {
         #else
         req.setValue("mac", forHTTPHeaderField: "X-Leash-Client")
         #endif
+        req.setValue(device, forHTTPHeaderField: "X-Leash-Device")
         req.timeoutInterval = 300
         let t = urlSession.webSocketTask(with: req)
         t.maximumMessageSize = 64 * 1024 * 1024
         task = t
+        timing = LinkTiming()
+        openedAt = nil
         state = .connecting
         t.resume()
         receive(t, gen: gen)
-        // Watchdog: the bridge sends "ready" right after the upgrade.
+        watchOpening(t, gen: gen)
+    }
+
+    /// Gives up on a link that does not open, or that opens and brings no `ready`. A slow one that gets on has more time
+    /// than an address where nothing answers.
+    private func watchOpening(_ t: URLSessionWebSocketTask, gen: Int) {
+        let started = Date()
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
-            await MainActor.run {
+            while true {
                 guard let self, gen == self.generation, self.state == .connecting, self.task === t else { return }
-                self.handleFailure(t, error: BridgeError(code: -4, message: "The bridge did not answer (is it running and reachable?)"), gen: gen)
+                let left = self.timing.openingDeadline(started: started, opened: self.openedAt).timeIntervalSinceNow
+                if left <= 0 {
+                    self.handleFailure(t, error: BridgeError(code: -4, message: "The bridge did not answer (is it running and reachable?)"), gen: gen)
+                    return
+                }
+                try? await Task.sleep(for: .seconds(left + 0.05))
             }
         }
     }
 
-    /// Reconnect right away if we are not connected (e.g. app came to foreground).
+    /// Reconnect right away if we are not connected.
     func ensureConnected() {
         switch state {
         case .connected, .connecting: return
@@ -156,8 +181,74 @@ final class BridgeConnection: NSObject {
         }
     }
 
+    /// There is a reason to doubt the link (the app came to the front, the network changed): connect if it is down, and
+    /// if it looks up, have it prove that soon. One that answers stays.
+    func check() {
+        guard state == .connected else { ensureConnected(); return }
+        guard let task else { return }
+        ping(task, gen: generation, patience: route == nil ? LinkTiming.check : LinkTiming.checkThroughTailnet, mostExtra: LinkTiming.mostExtraForCheck)
+    }
+
+    // MARK: network
+
+    var isWatchingNetwork: Bool { networkMonitor != nil }
+    var hasReportedNetworkPath: Bool { network.hasPath }
+
+    private func watchNetwork() {
+        guard networkMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        networkMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self] path in
+            let online = path.status == .satisfied
+            // the interfaces in use and where they lead: another Wi-Fi keeps the interface's name
+            let name = "\(online) " + path.availableInterfaces.map(\.name).joined(separator: ",")
+                + " " + path.gateways.map { "\($0)" }.joined(separator: ",")
+            Task { @MainActor in self?.networkReported(name, online: online) }
+        }
+        monitor.start(queue: DispatchQueue(label: "dev.leash.network", qos: .utility))
+    }
+
+    func networkReported(_ path: String, online: Bool) {
+        networkOnline = online
+        guard network.note(path) else { return }
+        networkTask?.cancel()
+        networkTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(NetworkChanges.settle))
+            guard !Task.isCancelled else { return }
+            self?.networkSettled()
+        }
+    }
+
+    private func networkSettled() {
+        guard endpoint != nil, state != .idle else { return }
+        if case .failed = state { return }
+        onNetworkChange?()
+        // open, and only `ready` is missing: it gets its time
+        if state == .connecting, openedAt != nil { return }
+        switch network.act(online: networkOnline, connected: state == .connected, now: Date()) {
+        case .none: break
+        case .check: check()
+        case .connect(let wait):
+            networkTask = Task { [weak self] in
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard !Task.isCancelled, let self else { return }
+                // what was being opened started on the network that is gone
+                switch self.state {
+                case .waiting: break
+                case .connecting where self.openedAt == nil: break
+                default: return
+                }
+                self.retryDelay = 1
+                self.connect()
+            }
+        }
+    }
+
     func disconnect() {
         retryTask?.cancel(); retryTask = nil
+        networkTask?.cancel(); networkTask = nil
+        networkMonitor?.cancel(); networkMonitor = nil
+        network = NetworkChanges()
         generation += 1
         teardown(reason: nil)
         state = .idle
@@ -165,6 +256,9 @@ final class BridgeConnection: NSObject {
 
     private func teardown(reason: String?) {
         pingTask?.cancel(); pingTask = nil
+        pongAnswered()
+        latency.reset()
+        onLatency?(nil)
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
         let err = BridgeError(code: -1, message: reason ?? "Connection closed")
@@ -184,8 +278,10 @@ final class BridgeConnection: NSObject {
                 @unknown default: data = nil
                 }
                 let decoded = data.flatMap { try? JSON.decode($0) }
+                let size = data?.count ?? 0
                 Task { @MainActor [weak self] in
                     guard let self, gen == self.generation else { return }
+                    self.timing.arrived(size)
                     if let decoded { self.handle(decoded) }
                     self.receive(t, gen: gen)
                 }
@@ -223,6 +319,11 @@ final class BridgeConnection: NSObject {
     private func handle(_ m: JSON) {
         lastInboundAt = Date()
         let op = m["op"]?.string
+        if op == "bulk" {
+            // a large frame follows
+            if let push = try? m.decoded(as: BulkPush.self, what: "bulk push") { timing.bulk(push.bytes) }
+            return
+        }
         if op == "ready" {
             state = .connected
             retryDelay = 1
@@ -247,6 +348,7 @@ final class BridgeConnection: NSObject {
         pingTask?.cancel()
         let gen = generation
         pingTask = Task { [weak self] in
+            await self?.runInitialLatencyPing(gen: gen)
             while !Task.isCancelled {
                 #if os(iOS)
                 let interval = await MainActor.run { () -> TimeInterval in
@@ -265,17 +367,61 @@ final class BridgeConnection: NSObject {
                     // Skip redundant ping if inbound traffic already proved the socket alive recently.
                     if Date().timeIntervalSince(self.lastInboundAt) < interval * 0.6 { return }
                     #endif
-                    t.sendPing { err in
-                        if let err {
-                            Task { @MainActor in
-                                guard gen == self.generation else { return }
-                                self.handleFailure(t, error: err, gen: gen)
-                            }
-                        }
-                    }
+                    self.ping(t, gen: gen, patience: LinkTiming.pong)
                 }
             }
         }
+    }
+
+    /// Pings, and replaces the link when nothing comes back in time.
+    func ping(_ t: URLSessionWebSocketTask, gen: Int, patience: TimeInterval, mostExtra: TimeInterval = LinkTiming.mostExtra) {
+        pingNumber += 1
+        let number = pingNumber
+        let mark = timing.sent
+        let sentAt = ProcessInfo.processInfo.systemUptime
+        t.sendPing { [weak self] err in
+            let rttMs = (ProcessInfo.processInfo.systemUptime - sentAt) * 1000
+            Task { @MainActor in
+                guard let self, gen == self.generation, self.task === t else { return }
+                if let err { self.replace(t, error: err, gen: gen); return }
+                self.lastInboundAt = Date()
+                self.timing.confirmedUp(to: mark)
+                if let smoothed = self.latency.record(rttMs) { self.onLatency?(smoothed) }
+                if number == self.pingNumber { self.pongAnswered() }
+            }
+        }
+        let now = Date()
+        if let due = pongDue, due.mostExtra <= mostExtra, due.pinged.addingTimeInterval(due.patience) <= now.addingTimeInterval(patience) { return }
+        pongAnswered()
+        pongDue = (now, patience, mostExtra)
+        pongTask = Task { [weak self] in
+            while true {
+                guard !Task.isCancelled, let self, gen == self.generation, self.task === t else { return }
+                let deadline = self.timing.deadline(pinged: now, heard: self.lastInboundAt, patience: patience, mostExtra: mostExtra)
+                let late = -deadline.timeIntervalSinceNow
+                if late >= 0 {
+                    // The app (or the computer) slept through the deadline: the answer may just not have been read yet.
+                    if late > 3 { self.pongDue = nil; self.ping(t, gen: gen, patience: LinkTiming.check, mostExtra: LinkTiming.mostExtraForCheck); return }
+                    self.replace(t, error: BridgeError(code: -4, message: "The bridge stopped answering"), gen: gen)
+                    return
+                }
+                try? await Task.sleep(for: .seconds(0.05 - late))
+            }
+        }
+    }
+
+    private func pongAnswered() {
+        pongTask?.cancel(); pongTask = nil
+        pongDue = nil
+    }
+
+    /// The link was up and is dead: a new one at once; the back-off starts if that fails too.
+    private func replace(_ t: URLSessionWebSocketTask, error: Error, gen: Int) {
+        guard t === task, gen == generation else { return }
+        guard state == .connected else { handleFailure(t, error: error, gen: gen); return }
+        retryDelay = 1
+        teardown(reason: error.localizedDescription)
+        connect()
     }
 
     private func sendPresence() {
@@ -288,6 +434,7 @@ final class BridgeConnection: NSObject {
         guard let task, state == .connected else { throw BridgeError.notConnected }
         let data = try obj.encoded()
         guard let s = String(data: data, encoding: .utf8) else { return }
+        timing.sending(data.count)
         task.send(.string(s)) { _ in }
     }
 
@@ -305,7 +452,7 @@ final class BridgeConnection: NSObject {
     }
 
     /// Send `msg` and resume with the bridge's `result` frame for `id`.
-    private func exchange(_ msg: JSON, id: Int, timeout: Double?) async throws -> JSON {
+    func exchange(_ msg: JSON, id: Int, timeout: Double?) async throws -> JSON {
         return try await withCheckedThrowingContinuation { (c: CheckedContinuation<JSON, Error>) in
             pending[id] = c
             do { try sendRaw(msg) } catch {
@@ -316,9 +463,13 @@ final class BridgeConnection: NSObject {
             if let timeout {
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                    await MainActor.run {
-                        if let c = self?.pending.removeValue(forKey: id) { c.resume(throwing: BridgeError.timeout) }
+                    // the question or its answer may still be on its way over a slow link
+                    var extra = 0.0
+                    while let self, self.pending[id] != nil, self.timing.extra > 1, extra < LinkTiming.mostExtra {
+                        extra += 5
+                        try? await Task.sleep(for: .seconds(5))
                     }
+                    if let c = self?.pending.removeValue(forKey: id) { c.resume(throwing: BridgeError.timeout) }
                 }
             }
         }
@@ -331,5 +482,15 @@ final class BridgeConnection: NSObject {
     /// Answer an agent -> client request (permission, elicitation).
     func reply(key: String, result: JSON) throws {
         try sendRaw(["op": "reply", "key": .string(key), "result": result])
+    }
+}
+
+/// Tells when a WebSocket is open: only a session's delegate hears that.
+private final class SocketEvents: NSObject, URLSessionWebSocketDelegate {
+    private let opened: @Sendable (URLSessionWebSocketTask) -> Void
+    init(opened: @escaping @Sendable (URLSessionWebSocketTask) -> Void) { self.opened = opened }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        opened(webSocketTask)
     }
 }

@@ -100,6 +100,8 @@ internal fun RowScope.DesktopComposerBar(
     cs: DeskComposerState,
     kind: DraftKind,
     enabled: Boolean,
+    /** A message, and what goes with it, can be written: also without a connection. */
+    canWrite: Boolean,
     onPickPhotos: (() -> Unit)?,
     onPickFiles: () -> Unit,
     onSecondOpinion: (peer: String) -> Unit,
@@ -123,7 +125,7 @@ internal fun RowScope.DesktopComposerBar(
                 DraftKind.Shell -> BarIcon(LeashIcons.terminal, c.shell, stringResource(Res.string.chatd_leave_shell)) {
                     cs.setText(text.drop(1)); cs.requestFocus()
                 }
-                DraftKind.Message -> AddMenu(state, store, cs, enabled, onPickPhotos, onPickFiles, onSecondOpinion, onCustomSecondOpinion)
+                DraftKind.Message -> AddMenu(state, store, cs, canWrite, onPickPhotos, onPickFiles, onSecondOpinion, onCustomSecondOpinion)
             }
             // the explicit shell and slash toggles, so nobody has to guess the "!" and "/" syntax
             val shellOn = kind == DraftKind.Shell

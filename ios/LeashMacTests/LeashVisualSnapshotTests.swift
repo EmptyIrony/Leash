@@ -9,15 +9,6 @@ import XCTest
 /// for visual inspection; normal test runs validate offscreen rendering, non-blank pixels, and layout invariants.
 @MainActor
 final class LeashVisualSnapshotTests: XCTestCase {
-    private var snapshotDir: URL? {
-        let raw = ProcessInfo.processInfo.environment["LEASH_SNAPSHOT_DIR"]
-            ?? (try? String(contentsOfFile: "/tmp/leash_snapshot_target.txt", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))
-        guard let raw, !raw.isEmpty else { return nil }
-        let url = URL(fileURLWithPath: raw, isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }
-
     private func makeRichModel() -> AppModel {
         let model = AppModel()
         model.connection = .connected
@@ -144,109 +135,6 @@ final class LeashVisualSnapshotTests: XCTestCase {
         return try! json.decoded(as: UsageReport.self, what: "sample usage report")
     }
 
-    private func makePendingApproval(sessionId: String) -> PendingRequest {
-        PendingRequest(
-            key: "claude:req-1",
-            agentId: "claude",
-            method: "session/request_permission",
-            sessionId: sessionId,
-            params: [
-                "toolCall": [
-                    "title": .string("Run shell command"),
-                    "kind": .string("execute"),
-                    "rawInput": ["command": .string("swift test --filter LeashKineticCraftTests")],
-                ],
-                "options": .array([
-                    ["optionId": .string("allow_once"), "name": .string("Allow Once"), "kind": .string("allow_once")],
-                    ["optionId": .string("reject_once"), "name": .string("Reject"), "kind": .string("reject_once")],
-                ]),
-            ]
-        )
-    }
-
-    /// Renders a SwiftUI view inside an offscreen AppKit `NSHostingView` with exact `NSAppearance`
-    /// and validates pixel output (non-blank, non-uniform) while optionally exporting a 2x Retina PNG.
-    @discardableResult
-    private func renderSnapshot<V: View>(
-        _ name: String,
-        size: CGSize,
-        dark: Bool,
-        view: V
-    ) -> NSBitmapImageRep {
-        let appearanceName: NSAppearance.Name = dark ? .darkAqua : .aqua
-        let appearance = NSAppearance(named: appearanceName)!
-        let wrapped = view
-            .frame(width: size.width, height: size.height)
-            .environment(\.colorScheme, dark ? .dark : .light)
-
-        var rep: NSBitmapImageRep!
-        appearance.performAsCurrentDrawingAppearance {
-            let hosting = NSHostingView(rootView: wrapped)
-            hosting.appearance = appearance
-            hosting.frame = CGRect(origin: .zero, size: size)
-            hosting.layoutSubtreeIfNeeded()
-
-            let window = NSWindow(
-                contentRect: CGRect(origin: .zero, size: size),
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            window.appearance = appearance
-            window.backgroundColor = dark ? NSColor(srgbRed: 0.03, green: 0.035, blue: 0.055, alpha: 1) : NSColor.windowBackgroundColor
-            window.contentView = hosting
-            hosting.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
-            hosting.layoutSubtreeIfNeeded()
-
-            let pixelW = Int(size.width * 2)
-            let pixelH = Int(size.height * 2)
-            let bitmap = NSBitmapImageRep(
-                bitmapDataPlanes: nil,
-                pixelsWide: pixelW,
-                pixelsHigh: pixelH,
-                bitsPerSample: 8,
-                samplesPerPixel: 4,
-                hasAlpha: true,
-                isPlanar: false,
-                colorSpaceName: .deviceRGB,
-                bytesPerRow: 0,
-                bitsPerPixel: 0
-            )!
-            bitmap.size = size
-            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
-            rep = bitmap
-            window.orderOut(nil)
-        }
-
-        XCTAssertEqual(rep.pixelsWide, Int(size.width * 2), "\(name): expected 2x width")
-        XCTAssertEqual(rep.pixelsHigh, Int(size.height * 2), "\(name): expected 2x height")
-        assertNotBlank(rep, name: name)
-
-        if let dir = snapshotDir, let png = rep.representation(using: .png, properties: [:]) {
-            let out = dir.appendingPathComponent("\(name).png")
-            try? png.write(to: out)
-        }
-        return rep
-    }
-
-    private func assertNotBlank(_ rep: NSBitmapImageRep, name: String) {
-        guard let data = rep.bitmapData else {
-            XCTFail("\(name): missing bitmap data")
-            return
-        }
-        let step = max(1, (rep.pixelsWide * rep.pixelsHigh) / 4000)
-        var minLum = 255
-        var maxLum = 0
-        for px in stride(from: 0, to: rep.pixelsWide * rep.pixelsHigh, by: step) {
-            let off = px * 4
-            let lum = (Int(data[off]) * 299 + Int(data[off + 1]) * 587 + Int(data[off + 2]) * 114) / 1000
-            if lum < minLum { minLum = lum }
-            if lum > maxLum { maxLum = lum }
-        }
-        XCTAssertGreaterThan(maxLum - minLum, 12, "\(name): rendered image appears blank or flat (lum range \(minLum)...\(maxLum))")
-    }
-
     // MARK: - Snapshot Suites
 
     func testIgnitionOverlayDarkAndLight() {
@@ -304,61 +192,6 @@ final class LeashVisualSnapshotTests: XCTestCase {
                     .frame(width: 440)
             }
         )
-    }
-
-    func testAmbientPillCompactAndExpandedStates() {
-        let model = makeRichModel()
-        let controller = MacAmbientPillController.shared
-
-        // Compact working on light desktop wallpaper
-        controller.configureForSnapshot(visible: true, expanded: false)
-        renderSnapshot(
-            "07_pill_compact_working_lightbg",
-            size: CGSize(width: 300, height: 84),
-            dark: false,
-            view: ZStack {
-                LinearGradient(colors: [Color(red: 0.89, green: 0.92, blue: 0.97), Color(red: 0.82, green: 0.86, blue: 0.93)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                MacAmbientPillView(controller: controller, model: model)
-            }
-        )
-
-        // Expanded working on dark desktop
-        controller.configureForSnapshot(visible: true, expanded: true)
-        renderSnapshot(
-            "08_pill_expanded_working_darkbg",
-            size: CGSize(width: 400, height: 196),
-            dark: true,
-            view: ZStack {
-                Color(red: 0.07, green: 0.08, blue: 0.12)
-                MacAmbientPillView(controller: controller, model: model)
-            }
-        )
-
-        // Pending approval compact + expanded on light wallpaper
-        let approval = makePendingApproval(sessionId: "ses-claude")
-        model.pending[approval.key] = approval
-        controller.configureForSnapshot(visible: true, expanded: false)
-        renderSnapshot(
-            "09_pill_compact_approval_lightbg",
-            size: CGSize(width: 300, height: 84),
-            dark: false,
-            view: ZStack {
-                Color(red: 0.92, green: 0.93, blue: 0.96)
-                MacAmbientPillView(controller: controller, model: model)
-            }
-        )
-        controller.configureForSnapshot(visible: true, expanded: true)
-        renderSnapshot(
-            "10_pill_expanded_approval_lightbg",
-            size: CGSize(width: 400, height: 210),
-            dark: false,
-            view: ZStack {
-                Color(red: 0.92, green: 0.93, blue: 0.96)
-                MacAmbientPillView(controller: controller, model: model)
-            }
-        )
-
-        controller.configureForSnapshot(visible: false, expanded: false)
     }
 
     func testLivingHorizonInsideRoundedComposerDarkAndLight() {
@@ -475,5 +308,174 @@ final class LeashVisualSnapshotTests: XCTestCase {
                 snapshotLanes: lanes
             ).environment(model)
         )
+    }
+
+    /// A message the bridge does not have yet, in each state its caption has.
+    func testOutgoingMessagesDarkAndLight() {
+        let rows: [(String, OutgoingMessage.Note)] = [
+            ("Run the tests again and fix what is red.", .sending),
+            ("Then update the changelog.", .waiting),
+            ("And ship it tonight.", .notSent),
+            ("Tag the release.", .unsure),
+        ]
+        for dark in [true, false] {
+            renderSnapshot(
+                dark ? "18_outgoing_dark" : "19_outgoing_light",
+                size: CGSize(width: 620, height: 380),
+                dark: dark,
+                view: ZStack {
+                    Theme.bgBase
+                    VStack(alignment: .leading, spacing: 24) {
+                        ForEach(rows, id: \.0) { text, note in
+                            VStack(alignment: .leading, spacing: 4) {
+                                UserBubble(item: MessageItem(role: .user, text: text, messageId: nil))
+                                OutgoingCaption(note: note, canSend: true, send: {}, discard: {})
+                            }
+                        }
+                    }
+                    .padding(24)
+                }
+            )
+        }
+    }
+
+    /// iOS 393 pt user bubbles + OutgoingCaption in zh-Hans (light & dark), plus 44 pt tap-target floor check.
+    func testIOSOutgoingMessagesZhHansDarkAndLight() throws {
+        XCTAssertGreaterThanOrEqual(OutgoingCaption.iosMinTapHeight, 44)
+        XCTAssertGreaterThanOrEqual(OutgoingCaption.iosTapPadV * 2 + 14.3, 44)
+        let bubbleShape = UnevenRoundedRectangle(
+            topLeadingRadius: 20, bottomLeadingRadius: 20,
+            bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous
+        )
+        let rows: [(String, OutgoingMessage.Note)] = [
+            ("帮我重新跑一下测试，顺便看下有没有漏掉的用例。", .waiting),
+            ("把刚才那个连接超时的改动也一并合进去吧。", .notSent),
+            ("确认没问题的话就准备发今晚的版本。", .unsure),
+        ]
+        let outDir = (ProcessInfo.processInfo.environment["LEASH_IOS_OUTBOX_SNAPSHOT_DIR"]
+            ?? (try? String(contentsOfFile: "/tmp/leash_ios_outbox_dir.txt", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+        if let outDir { try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true) }
+
+        for dark in [false, true] {
+            let name = dark ? "ios-states-dark" : "ios-states-light"
+            let rep = renderSnapshot(
+                name,
+                size: CGSize(width: 393, height: 332),
+                dark: dark,
+                view: ZStack(alignment: .topLeading) {
+                    SpaceBackground(stars: true)
+                    VStack(alignment: .trailing, spacing: 20) {
+                        ForEach(rows, id: \.0) { text, note in
+                            VStack(alignment: .trailing, spacing: 4) {
+                                HStack {
+                                    Spacer(minLength: 48)
+                                    Text(verbatim: text)
+                                        .font(.system(size: 16))
+                                        .lineSpacing(3)
+                                        .foregroundStyle(Theme.textPrimary)
+                                        .padding(.horizontal, 14).padding(.vertical, 10)
+                                        .background(Theme.accent.opacity(0.16), in: bubbleShape)
+                                }
+                                OutgoingCaption(note: note, canSend: true, send: {}, discard: {})
+                            }
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 24)
+                }
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+            )
+            if let outDir, let png = rep.representation(using: .png, properties: [:]) {
+                try png.write(to: outDir.appendingPathComponent("\(name).png"))
+            }
+        }
+    }
+
+    private func makeCarriedStore(agent: String) -> ChatStore {
+        let store = ChatStore(sessionId: "steer-\(agent)")
+        store.agent = agent
+        store.running = true
+        let cmd = "git clone --depth 1 --branch 5.8 https://example.com/engine/engine.git"
+        func user(_ text: String) -> JSON {
+            ["sessionUpdate": "user_message_chunk", "content": ["type": "text", "text": .string(text)],
+             "_meta": ["leash": ["synthetic": true]]]
+        }
+        let updates: [JSON] = [
+            user("把引擎源码拉下来，然后编译"),
+            ["sessionUpdate": "tool_call", "toolCallId": "r", "title": "Read BUILD.md", "kind": "read", "status": "completed"],
+            ["sessionUpdate": "tool_call", "toolCallId": "c", "title": .string(cmd), "kind": "execute", "status": "in_progress",
+             "rawInput": ["command": .string(cmd)]],
+            user("顺便把 samples 去掉"),
+        ]
+        for (i, u) in updates.enumerated() { store.ingest(seq: i + 1, update: u, live: true) }
+        for case .tool(let t) in store.entries where t.toolCallId == "c" { t.startedAt = Date().addingTimeInterval(-134) }
+        store.turnStartedAt = Date().addingTimeInterval(-171)
+        return store
+    }
+
+    /// Carried step row in zh-Hans dark: Mac width (with & without the "next" line) and iPhone 393 pt width.
+    func testCarriedStepDarkZhHans() throws {
+        let outDir = (ProcessInfo.processInfo.environment["LEASH_STEER_SNAPSHOT_DIR"]
+            ?? (try? String(contentsOfFile: "/tmp/leash_steer_dir.txt", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+        if let outDir { try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true) }
+
+        @ViewBuilder func macTranscript(_ store: ChatStore) -> some View {
+            ZStack(alignment: .topLeading) {
+                Theme.macCanvas
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(store.displayItems()) { item in
+                        switch item {
+                        case .user(let m): UserBubble(item: m)
+                        case .activity(let g): ActivityRow(group: g, store: store, turnStartedAt: store.turnStartedAt, openFile: { _ in })
+                        default: EmptyView()
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+        }
+
+        let withNext = makeCarriedStore(agent: "claude")
+        let noNext = makeCarriedStore(agent: "codex")
+        XCTAssertEqual(withNext.carriedStep?.messageNext, true)
+        XCTAssertEqual(noNext.carriedStep?.messageNext, false)
+
+        let shots: [(String, CGSize, AnyView)] = [
+            ("mac-carried-with-next", CGSize(width: 520, height: 270), AnyView(macTranscript(withNext))),
+            ("mac-carried-no-next", CGSize(width: 520, height: 250), AnyView(macTranscript(noNext))),
+            ("mac-carried-ios-width", CGSize(width: 393, height: 340), AnyView(ZStack(alignment: .topLeading) {
+                SpaceBackground(stars: true)
+                VStack(alignment: .leading, spacing: 10) {
+                    let bubble = UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous)
+                    ForEach(withNext.displayItems()) { item in
+                        switch item {
+                        case .user(let m):
+                            HStack {
+                                Spacer(minLength: 48)
+                                Text(verbatim: m.text).font(.system(size: 16)).lineSpacing(3).foregroundStyle(Theme.textPrimary)
+                                    .padding(.horizontal, 14).padding(.vertical, 10).background(Theme.accent.opacity(0.16), in: bubble)
+                            }
+                        case .activity(let g): ActivityRow(group: g, store: withNext, turnStartedAt: withNext.turnStartedAt, openFile: { _ in })
+                        default: EmptyView()
+                        }
+                    }
+                    Divider().overlay(Theme.hairline).padding(.vertical, 4)
+                    if let c = noNext.carriedStep {
+                        CarriedStepRow(carried: c, listedIn: nil, store: noNext)
+                    }
+                }
+                .padding(16)
+            }.environment(\.locale, Locale(identifier: "zh-Hans")))),
+        ]
+        for (name, size, view) in shots {
+            let rep = renderSnapshot(name, size: size, dark: true, view: view)
+            if let outDir, let png = rep.representation(using: .png, properties: [:]) {
+                try png.write(to: outDir.appendingPathComponent("\(name).png"))
+            }
+        }
     }
 }

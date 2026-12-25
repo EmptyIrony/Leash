@@ -35,6 +35,10 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("parallel-race", prepare = { it.navigation.parallelRacePrompt = "Why does the chat list jump when a new turn starts?"; it.navigation.showParallelRace = true }, content = { WelcomeRoot(it) }),
     // a conversation selected in the sidebar (the chat area is a stub)
     ScreenSpec("sidebar", prepare = { shell -> shell.model.state.value.sessions.firstOrNull()?.let { shell.navigation.openConversation(it.id) } }),
+    // the sidebar with several folders: at its widest, at its narrowest, and with a request, an agent offline and a relay
+    ScreenSpec("sidebar-wide", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MAX; it.navigation.select("l3") }, content = { SidebarScreens.Sidebar(it) }),
+    ScreenSpec("sidebar-min", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MIN; it.navigation.select(null) }, content = { SidebarScreens.Sidebar(it) }),
+    ScreenSpec("sidebar-attention", prepare = { it.navigation.select("ask") }, content = { SidebarScreens.Sidebar(it, attention = true) }),
     // Ctrl+K over the welcome screen
     ScreenSpec("quick-switcher", prepare = { it.navigation.showQuickSwitcher = true }),
     // the cold-boot ignition held at its peak
@@ -49,6 +53,10 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("chat-demo", prepare = { ChatScreens.open(it, "demo-refactor") }),
     // the agent asks several questions: the compact question tray
     ScreenSpec("chat-question", prepare = { ChatScreens.question(it) }),
+    // the last message written without a connection, not sent, and one the bridge cannot account for
+    ScreenSpec("chat-waiting", prepare = { ChatScreens.waiting(it) }),
+    ScreenSpec("chat-not-sent", prepare = { ChatScreens.unsent(it, "Then the chat moved on: please run the tests again") }),
+    ScreenSpec("chat-unsure", prepare = { ChatScreens.unsent(it, "I am not sure this one arrived") }),
     // the workspace panel's Changes tab
     ScreenSpec("inspector-changes", prepare = { ChatScreens.changes(it) }),
     // two conversations in Split View

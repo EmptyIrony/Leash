@@ -1,13 +1,12 @@
 import SwiftUI
 
-/// A project's tasks in the pane: the dispatch graph, what waits on the user, then the rest by status. One flat list by
-/// task, so a card whose status changes travels to its new group.
+/// A project's tasks in the pane: the dispatch graph, what waits on the user (a card with the answer in place), then the
+/// rest by status as plain rows. One flat list by task, so a row whose status changes travels to its new group.
 struct MacProjectTaskList: View {
     let project: Project
     let state: MacProjectsState
-    /// The pane's: a short one folds the graph and drops the cards' footers.
+    /// The pane's: a short one folds the graph.
     let height: CGFloat
-    let selected: String?
 
     /// nil until the user folds or unfolds it: it is open once everything is done.
     @State private var doneOpen: Bool?
@@ -24,14 +23,16 @@ struct MacProjectTaskList: View {
     private enum Row: Identifiable {
         case header(ProjectTaskStatus, count: Int)
         case coordinator(ProjectWaitingItem)
-        case task(ProjectTask, ProjectWaitingItem?)
+        case waiting(ProjectTask, ProjectWaitingItem)
+        /// `first`: under its group's header.
+        case task(ProjectTask, first: Bool)
         case more
 
         var id: String {
             switch self {
             case .header(let s, _): "header." + s.rawValue
             case .coordinator: "coordinator"
-            case .task(let t, _): "task." + t.id
+            case .waiting(let t, _), .task(let t, _): "task." + t.id
             case .more: "more"
             }
         }
@@ -42,31 +43,35 @@ struct MacProjectTaskList: View {
         let waiting = projects.waiting(in: project)
         if !waiting.isEmpty {
             out.append(.header(.waitingOnYou, count: waiting.count))
-            for item in waiting { out.append(item.task.map { .task($0, item) } ?? .coordinator(item)) }
+            for item in waiting { out.append(item.task.map { .waiting($0, item) } ?? .coordinator(item)) }
         }
         for status in [ProjectTaskStatus.working, .readyForReview] {
             let tasks = project.tasks(status)
             guard !tasks.isEmpty else { continue }
             out.append(.header(status, count: tasks.count))
-            out += tasks.map { .task($0, nil) }
+            out += plain(tasks)
         }
         let done = project.tasks(.done)
         if !done.isEmpty {
             out.append(.header(.done, count: done.count))
             if showsDone {
-                out += (showsAllDone ? done : Array(done.prefix(Self.doneShown))).map { .task($0, nil) }
+                out += plain(showsAllDone ? done : Array(done.prefix(Self.doneShown)))
                 if !showsAllDone, done.count > Self.doneShown { out.append(.more) }
             }
         }
         return out
     }
 
+    private func plain(_ tasks: [ProjectTask]) -> [Row] {
+        tasks.enumerated().map { .task($1, first: $0 == 0) }
+    }
+
     var body: some View {
         let rows = rows
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    top
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 8) { top }
                     ForEach(rows) { row in
                         view(row)
                             .transition(Motion.reveal)
@@ -78,6 +83,8 @@ struct MacProjectTaskList: View {
                 .animation(Motion.layout, value: rows.map(\.id))
                 .animation(Motion.layout, value: project.wakes.held)
             }
+            // its Undo stands at the list's end, not over the coordinator's composer
+            .projectTaskHost()
             .onAppear {
                 // back from a task: where it was in the list
                 if let left = state.leftTaskId { proxy.scrollTo("task." + left, anchor: .center) }
@@ -115,28 +122,18 @@ struct MacProjectTaskList: View {
             }
         case .coordinator(let item):
             ProjectWaitCard(item: item, showsProject: false)
-        case .task(let task, let item):
-            if let item {
-                ProjectWaitCard(item: item, showsProject: false)
-                    .overlay { ring(task) }
-            } else {
-                ProjectTaskCard(project: project, task: task, selected: task.id == selected, showsFooter: !short)
-            }
+                .padding(.bottom, 8)
+        case .waiting(_, let item):
+            ProjectWaitCard(item: item, showsProject: false)
+                .padding(.bottom, 8)
+        case .task(let task, let first):
+            MacProjectTaskRow(project: project, task: task, divided: !first)
         case .more:
             Button("Show All") { withAnimation(Motion.layout) { showsAllDone = true } }
                 .buttonStyle(.borderless)
                 .font(Theme.MacFont.trayDetail)
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
-        }
-    }
-
-    /// A waiting card has no selected look of its own.
-    @ViewBuilder private func ring(_ task: ProjectTask) -> some View {
-        if task.id == selected {
-            RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                .strokeBorder(Theme.accent.opacity(0.7), lineWidth: 1.5)
-                .allowsHitTesting(false)
         }
     }
 }
@@ -158,17 +155,17 @@ private struct MacTaskGroupHeader: View {
                 label(nil)
             }
         }
-        .padding(.top, 6)
+        .padding(.top, 10)
         .accessibilityAddTraits(.isHeader)
     }
 
     private func label(_ open: Bool?) -> some View {
         let style = ProjectStatusStyle(status)
-        return HStack(spacing: 6) {
+        return HStack(spacing: MacProjectTaskRow.gap) {
             Image(systemName: status == .waitingOnYou ? "hand.raised.fill" : style.symbol)
                 .font(.system(size: 11.5))
                 .foregroundStyle(style.color)
-                .frame(width: 14)
+                .frame(width: MacProjectTaskRow.icon)
             Text(verbatim: style.label).sectionLabelStyle()
             Text(count, format: .number)
                 .font(Theme.MacFont.meta.monospacedDigit())
@@ -182,8 +179,8 @@ private struct MacTaskGroupHeader: View {
                     .rotationEffect(.degrees(open ? 0 : -90))
             }
         }
-        .padding(.horizontal, 4)
-        .frame(height: 24)
+        .padding(.horizontal, MacProjectTaskRow.inset)
+        .frame(height: 26)
         .contentShape(Rectangle())
     }
 }

@@ -6,6 +6,8 @@ import dev.leash.personal.core.protocol.AgentSummary
 import dev.leash.personal.core.protocol.AgentUpdate
 import dev.leash.personal.core.protocol.AgentUpdateStage
 import dev.leash.personal.core.protocol.BoardSnapshot
+import dev.leash.personal.core.protocol.LinkPathPush
+import dev.leash.personal.core.protocol.ProjectsBoard
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPool
 import dev.leash.personal.core.protocol.SessionEntry
@@ -175,6 +177,10 @@ data class AppState(
     val bridgeName: String = "",
     val useDemo: Boolean = false,
     val connection: LinkState = LinkState.Idle,
+    /** How this device currently reaches the bridge (direct vs Tailscale DERP relay, or local/unknown). */
+    val linkPath: LinkPathPush? = null,
+    /** Smoothed WebSocket ping-to-pong round-trip latency in ms. */
+    val linkLatencyMs: Int? = null,
     val agentState: String = "unknown",
     val agentError: AgentProblem? = null,
     val agentName: String? = null,
@@ -220,6 +226,8 @@ data class AppState(
     val teamBoard: BoardSnapshot? = null,
     /** Why the last board could not be read (a bridge and app that do not match). */
     val teamBoardError: Problem? = null,
+    /** The bridge's latest Projects board (`ready`, `{op: "projects"}`), used for alert routing. */
+    val projectsBoard: ProjectsBoard? = null,
     val teamTabs: Boolean = false,
     val showThreadSessions: Boolean = false,
     val teamSampleBoard: Boolean = false,
@@ -274,5 +282,8 @@ data class AppState(
         }
         return out
     }
-    fun conversationTitle(sid: String?): String? = if (sid == null) null else sessions.firstOrNull { it.id == sid }?.displayTitle
+    fun conversationTitle(sid: String?): String? = if (sid == null) null else {
+        sessions.firstOrNull { it.id == sid }?.displayTitle
+            ?: projectsBoard?.projects?.firstOrNull { it.coordinator.sessionId == sid }?.name
+    }
 }

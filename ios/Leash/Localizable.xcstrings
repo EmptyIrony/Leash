@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "8787": {},
     "%@ active": {
       "localizations": {
         "zh-Hans": {
@@ -377,7 +378,6 @@
         }
       }
     },
-    "8787": {},
     " +%lld more": {
       "localizations": {
         "zh-Hans": {
@@ -1135,16 +1135,6 @@
         }
       }
     },
-    "%lld need you": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 项需要你处理"
-          }
-        }
-      }
-    },
     "%lld of %lld": {
       "localizations": {
         "zh-Hans": {
@@ -1610,12 +1600,12 @@
         }
       }
     },
-    "A brief Orbit launch sequence and a non-activating floating pill with 1-click approvals while working in other apps.": {
+    "A brief Orbit launch sequence when Leash opens.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "轻盈的轨道启动仪式，以及切去其他应用时可一键审批的非抢焦悬浮胶囊。"
+            "value": "打开 Leash 时播放一段轻盈的轨道启动仪式。"
           }
         }
       }
@@ -2064,16 +2054,6 @@
         }
       }
     },
-    "Always Keep Pill Visible (⌘⇧P)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "常驻显示灵动胶囊 (⌘⇧P)"
-          }
-        }
-      }
-    },
     "Always allow": {
       "localizations": {
         "zh-Hans": {
@@ -2090,36 +2070,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "始终拒绝"
-          }
-        }
-      }
-    },
-    "Ambient Floating Pill": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "悬浮灵动胶囊"
-          }
-        }
-      }
-    },
-    "Ambient pill pinned": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已固定显示灵动胶囊"
-          }
-        }
-      }
-    },
-    "Ambient pill set to auto": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "灵动胶囊已设为自动显隐"
           }
         }
       }
@@ -2212,16 +2162,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "只对之后新开的任务生效"
-          }
-        }
-      }
-    },
-    "Approval needed": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要审批"
           }
         }
       }
@@ -2699,16 +2639,6 @@
         }
       }
     },
-    "Bottom": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "底部"
-          }
-        }
-      }
-    },
     "Branch into a new conversation": {
       "localizations": {
         "zh-Hans": {
@@ -3035,6 +2965,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "缓存"
+          }
+        }
+      }
+    },
+    "Can be merged into %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以合并到 %@"
           }
         }
       }
@@ -3422,16 +3362,6 @@
         }
       }
     },
-    "Connection: %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接：%@"
-          }
-        }
-      }
-    },
     "Context": {
       "localizations": {
         "zh-Hans": {
@@ -3608,6 +3538,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "对话 %@"
+          }
+        }
+      }
+    },
+    "Conversations": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话"
+          }
+        }
+      }
+    },
+    "Conversations in %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 里的对话"
           }
         }
       }
@@ -3802,6 +3752,16 @@
         }
       }
     },
+    "Couldn't load image": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图片加载失败"
+          }
+        }
+      }
+    },
     "Couldn't load the conversation": {
       "localizations": {
         "zh-Hans": {
@@ -3828,6 +3788,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法从剪贴板读取（请拖入、用 + 选择，或放入 ~/Downloads）：%@"
+          }
+        }
+      }
+    },
+    "Couldn't read the selected file.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取所选文件。"
           }
         }
       }
@@ -4173,6 +4143,16 @@
         }
       }
     },
+    "Dock Panel to Top": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把面板停靠到顶部"
+          }
+        }
+      }
+    },
     "Docs": {
       "localizations": {
         "zh-Hans": {
@@ -4270,6 +4250,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "双击文件夹或按 Return 立即开始"
+          }
+        }
+      }
+    },
+    "Draft": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿"
           }
         }
       }
@@ -4695,6 +4685,16 @@
         }
       }
     },
+    "Expand": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开"
+          }
+        }
+      }
+    },
     "Expand All": {
       "localizations": {
         "zh-Hans": {
@@ -4833,6 +4833,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "超过 25 MB 的文件无法附加：%@"
+          }
+        }
+      }
+    },
+    "Filter by Agent": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 Agent 筛选"
           }
         }
       }
@@ -6222,12 +6232,54 @@
         }
       }
     },
+    "image.failure.notConnected": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没连上 bridge"
+          }
+        }
+      }
+    },
+    "image.failure.timedOut": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timed out"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载超时"
+          }
+        }
+      }
+    },
     "Loading image": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "正在载入图片"
+          }
+        }
+      }
+    },
+    "Loading image %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在载入图片 %@"
           }
         }
       }
@@ -6329,6 +6381,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "最大化"
+          }
+        }
+      }
+    },
+    "May not have been sent": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不确定是否已发送"
           }
         }
       }
@@ -7376,6 +7438,16 @@
         }
       }
     },
+    "Not sent": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未发送"
+          }
+        }
+      }
+    },
     "Not Turned On": {
       "localizations": {
         "zh-Hans": {
@@ -8305,16 +8377,6 @@
         }
       }
     },
-    "Pin Ambient Floating Pill": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "固定悬浮灵动胶囊"
-          }
-        }
-      }
-    },
     "Plan": {
       "localizations": {
         "zh-Hans": {
@@ -8658,6 +8720,16 @@
         }
       }
     },
+    "Ready to be marked as done": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以标记完成"
+          }
+        }
+      }
+    },
     "Receipt card copied": {
       "localizations": {
         "zh-Hans": {
@@ -8985,6 +9057,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "回复"
+          }
+        }
+      }
+    },
+    "Reply (R)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回复 (R)"
           }
         }
       }
@@ -9937,16 +10019,6 @@
         }
       }
     },
-    "Set Ambient Pill to Auto": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "灵动胶囊恢复自动显隐"
-          }
-        }
-      }
-    },
     "Settings": {
       "localizations": {
         "zh-Hans": {
@@ -10033,16 +10105,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在对话列表中显示线程会话"
-          }
-        }
-      }
-    },
-    "Show Active Thread Sessions": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示活跃协作的底层会话"
           }
         }
       }
@@ -10426,16 +10488,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在这里开始对话"
-          }
-        }
-      }
-    },
-    "Start the bridge, then paste its pairing link in Settings.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "先启动 Bridge，再到设置里粘贴它的配对链接。"
           }
         }
       }
@@ -10925,6 +10977,16 @@
         }
       }
     },
+    "The connection dropped before the answer came. Check whether it went through.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接中断，没有收到结果，请先确认是否已生效。"
+          }
+        }
+      }
+    },
     "The conversation sat idle, so what came before is now a summary and your next message costs less. Details may be missing.": {
       "localizations": {
         "zh-Hans": {
@@ -11141,6 +11203,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "工具调用"
+          }
+        }
+      }
+    },
+    "Top": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顶部"
           }
         }
       }
@@ -11633,16 +11705,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "用时 %@"
-          }
-        }
-      }
-    },
-    "Top-center floating status pill with 1-click approvals": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "屏幕顶部居中悬浮状态胶囊，支持不切窗口一键审批"
           }
         }
       }
@@ -12149,6 +12211,16 @@
         }
       }
     },
+    "Waiting to send": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待发送"
+          }
+        }
+      }
+    },
     "Watch %@’s live conversation here": {
       "localizations": {
         "zh-Hans": {
@@ -12435,6 +12507,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "worktree"
+          }
+        }
+      }
+    },
+    "Worktree": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktree"
           }
         }
       }
@@ -12985,6 +13067,16 @@
         }
       }
     },
+    "Your message is next, after this step": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这一步完成后会处理你的消息"
+          }
+        }
+      }
+    },
     "Yours": {
       "localizations": {
         "zh-Hans": {
@@ -13011,16 +13103,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "· %1$@ tok · %2$lld 轮"
-          }
-        }
-      }
-    },
-    "· %lld agents": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "· %lld 个 Agent"
           }
         }
       }
@@ -13957,32 +14039,12 @@
         }
       }
     },
-    "%lld active": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 个运行中"
-          }
-        }
-      }
-    },
     "%lld agents ready": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "%lld 个 Agent 就绪"
-          }
-        }
-      }
-    },
-    "%lld agents ready · Click to open": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 个 Agent 就绪 · 点击打开"
           }
         }
       }
@@ -14017,16 +14079,6 @@
         }
       }
     },
-    "1 agent ready · Click to open": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 个 Agent 就绪 · 点击打开"
-          }
-        }
-      }
-    },
     "1 tool call": {
       "localizations": {
         "zh-Hans": {
@@ -14047,32 +14099,12 @@
         }
       }
     },
-    "Active Session": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活跃会话"
-          }
-        }
-      }
-    },
     "Adjust Reading Text Size": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "调整阅读字号"
-          }
-        }
-      }
-    },
-    "Agent working…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent 工作中…"
           }
         }
       }
@@ -14103,36 +14135,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已全部处理，暂无待审批请求"
-          }
-        }
-      }
-    },
-    "Answer in Leash": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Leash 中回复"
-          }
-        }
-      }
-    },
-    "Approval · %lld": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待审批 · %lld"
-          }
-        }
-      }
-    },
-    "Approval Requested": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待审批"
           }
         }
       }
@@ -14257,16 +14259,6 @@
         }
       }
     },
-    "Connected · Click to open": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已连接 · 点击打开"
-          }
-        }
-      }
-    },
     "Connected Agents": {
       "localizations": {
         "zh-Hans": {
@@ -14353,16 +14345,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "直接在当前输入框中语音输入（中/英）"
-          }
-        }
-      }
-    },
-    "Disconnected": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未连接"
           }
         }
       }
@@ -14597,16 +14579,6 @@
         }
       }
     },
-    "Input needed": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要你的回复"
-          }
-        }
-      }
-    },
     "Insert New Line": {
       "localizations": {
         "zh-Hans": {
@@ -14683,26 +14655,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "发起多 Agent 协作线程"
-          }
-        }
-      }
-    },
-    "Leash · Offline": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leash · 已离线"
-          }
-        }
-      }
-    },
-    "Leash · Ready": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leash · 已就绪"
           }
         }
       }
@@ -15027,16 +14979,6 @@
         }
       }
     },
-    "Pin Ambient Pill (⌘⇧P)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "固定悬浮状态胶囊 (⌘⇧P)"
-          }
-        }
-      }
-    },
     "Quick Jump": {
       "localizations": {
         "zh-Hans": {
@@ -15213,16 +15155,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "执行 Shell 命令 (!)"
-          }
-        }
-      }
-    },
-    "Running tool…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在运行工具…"
           }
         }
       }
@@ -15467,46 +15399,6 @@
         }
       }
     },
-    "Streaming · %@ tok": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "输出中 · %@ tok"
-          }
-        }
-      }
-    },
-    "Streaming response…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在生成回复…"
-          }
-        }
-      }
-    },
-    "Subagent": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子 Agent"
-          }
-        }
-      }
-    },
-    "Subagent · %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子 Agent · %@"
-          }
-        }
-      }
-    },
     "Suggest improvements": {
       "localizations": {
         "zh-Hans": {
@@ -15667,16 +15559,6 @@
         }
       }
     },
-    "Unpin Ambient Pill (⌘⇧P)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消固定悬浮状态胶囊 (⌘⇧P)"
-          }
-        }
-      }
-    },
     "View Quota & Capacity": {
       "localizations": {
         "zh-Hans": {
@@ -15703,16 +15585,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "语音输入"
-          }
-        }
-      }
-    },
-    "Waiting for bridge connection": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待 Bridge 连接"
           }
         }
       }
@@ -15773,16 +15645,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "将发送给 %@"
-          }
-        }
-      }
-    },
-    "Working · %lld": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作中 · %lld"
           }
         }
       }
@@ -16289,22 +16151,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "发送并创建新对话 (↩)"
-          }
-        }
-      }
-    },
-    "团队": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Team"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "团队"
           }
         }
       }
@@ -17957,22 +17803,6 @@
         }
       }
     },
-    "首页": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Home"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "首页"
-          }
-        }
-      }
-    },
     "麦克风未授权，请在系统设置开启": {
       "localizations": {
         "en": {
@@ -18692,6 +18522,366 @@
           "stringUnit": {
             "state": "translated",
             "value": "思考中"
+          }
+        }
+      }
+    },
+    "%lld/%lld agents ready": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld/%2$lld 个 agent 就绪"
+          }
+        }
+      }
+    },
+    "agy down": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "agy 未运行"
+          }
+        }
+      }
+    },
+    "agy ready": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "agy 就绪"
+          }
+        }
+      }
+    },
+    "Amsterdam": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿姆斯特丹"
+          }
+        }
+      }
+    },
+    "Ashburn": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿什本"
+          }
+        }
+      }
+    },
+    "Bangalore": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "班加罗尔"
+          }
+        }
+      }
+    },
+    "Chicago": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "芝加哥"
+          }
+        }
+      }
+    },
+    "Dallas": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "达拉斯"
+          }
+        }
+      }
+    },
+    "Denver": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "丹佛"
+          }
+        }
+      }
+    },
+    "Direct": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直连"
+          }
+        }
+      }
+    },
+    "Dubai": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "迪拜"
+          }
+        }
+      }
+    },
+    "Frankfurt": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "法兰克福"
+          }
+        }
+      }
+    },
+    "Helsinki": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "赫尔辛基"
+          }
+        }
+      }
+    },
+    "Hong Kong": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "香港"
+          }
+        }
+      }
+    },
+    "Honolulu": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檀香山"
+          }
+        }
+      }
+    },
+    "Johannesburg": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "约翰内斯堡"
+          }
+        }
+      }
+    },
+    "London": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "伦敦"
+          }
+        }
+      }
+    },
+    "Los Angeles": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "洛杉矶"
+          }
+        }
+      }
+    },
+    "Madrid": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "马德里"
+          }
+        }
+      }
+    },
+    "Miami": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "迈阿密"
+          }
+        }
+      }
+    },
+    "Mumbai": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "孟买"
+          }
+        }
+      }
+    },
+    "Nairobi": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内罗毕"
+          }
+        }
+      }
+    },
+    "New York": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纽约"
+          }
+        }
+      }
+    },
+    "Nuremberg": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纽伦堡"
+          }
+        }
+      }
+    },
+    "Paris": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "巴黎"
+          }
+        }
+      }
+    },
+    "Relayed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中转"
+          }
+        }
+      }
+    },
+    "San Francisco": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旧金山"
+          }
+        }
+      }
+    },
+    "São Paulo": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圣保罗"
+          }
+        }
+      }
+    },
+    "Seattle": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "西雅图"
+          }
+        }
+      }
+    },
+    "Singapore": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新加坡"
+          }
+        }
+      }
+    },
+    "starting agy…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在启动 agy…"
+          }
+        }
+      }
+    },
+    "Sydney": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "悉尼"
+          }
+        }
+      }
+    },
+    "Tokyo": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "东京"
+          }
+        }
+      }
+    },
+    "Toronto": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多伦多"
+          }
+        }
+      }
+    },
+    "Warsaw": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "华沙"
+          }
+        }
+      }
+    },
+    "Zurich": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "苏黎世"
           }
         }
       }

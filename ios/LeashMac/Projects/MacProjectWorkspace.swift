@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// One project: the coordinator's conversation and the pane (Tasks, Notes, Reports), side by side, stacked with a
-/// draggable divider, or one page at a time, by the room there is and the user's choice (MacProjectLayout). The chat
+/// One project: the coordinator's conversation and the pane (Tasks, Notes, Reports) beside it, or over it with a
+/// draggable divider, or one page at a time, by the window's shape and the user's choice (MacProjectLayout). The chat
 /// keeps its place in the view tree through every layout and project, so it is handed its next conversation instead of
 /// being rebuilt.
 struct MacProjectWorkspace: View {
@@ -10,11 +10,15 @@ struct MacProjectWorkspace: View {
     let state: MacProjectsState
 
     @AppStorage("projectsListCollapsed") private var listCollapsed = false
+    @Environment(MacNavigation.self) private var navigation
     private var prefs: MacProjectPanePrefs { .shared }
 
     var body: some View {
         GeometryReader { geo in
-            let layout = MacProjectLayout.resolve(size: geo.size, placement: prefs.placement, ownList: !state.isMain, listCollapsed: listCollapsed)
+            // the Projects window is nothing but this area
+            let layout = MacProjectLayout.resolve(size: geo.size, window: state.isMain ? navigation.windowSize : geo.size,
+                                                  placement: prefs.placement, current: state.layoutKind,
+                                                  ownList: !state.isMain, listCollapsed: listCollapsed)
             HStack(spacing: 0) {
                 if layout.list != .none {
                     MacProjectListColumn(state: state, rail: layout.list == .rail)
@@ -68,64 +72,73 @@ private struct MacProjectColumns: View {
     }
 
     private func columns(height: CGFloat) -> some View {
-        let stack: AnyLayout = side ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
-        return stack {
+        MacProjectSplit(side: side) {
             if showsChat {
                 MacProjectCoordinatorColumn(project: project, state: state)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.opacity)
+                    .splitPart(.coordinator)
             } else if stacked {
                 MacProjectCoordinatorBar(project: project) {
                     withAnimation(Motion.layout) { state.paneMode = .split }
                 }
                 .transition(.opacity)
+                .splitPart(.coordinator, length: MacProjectCoordinatorBar.height)
             }
             divider(height: height)
             if showsPane {
                 MacProjectPane(project: project, state: state, layout: layout)
-                    .frame(width: side ? layout.paneWidth : nil)
-                    .frame(height: paneHeight(height))
                     .transition(.opacity)
+                    .splitPart(.pane, length: paneLength(height))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
     }
 
-    /// nil: whatever is left.
-    private func paneHeight(_ total: CGFloat) -> CGFloat? {
-        guard stacked else { return nil }
+    /// Along the axis; nil: whatever is left.
+    private func paneLength(_ total: CGFloat) -> CGFloat? {
+        guard stacked else { return side ? layout.paneWidth : nil }
         switch state.paneMode {
-        case .split: return MacProjectLayout.paneHeight(total: total, ratio: prefs.ratio)
+        case .split: return splitHeight(total)
         case .collapsed: return MacProjectLayout.tabBarHeight
         case .maximized: return nil
         }
     }
 
+    /// As tall as what it shows, or as the user left it.
+    private func splitHeight(_ total: CGFloat) -> CGFloat {
+        MacProjectLayout.paneHeight(total: total, content: state.paneContent, needs: state.paneNeed, dragged: prefs.dragged[state.paneContent])
+    }
+
     @ViewBuilder private func divider(height: CGFloat) -> some View {
         if side {
-            Rectangle().fill(Theme.macHairline).frame(width: 1)
+            Rectangle().fill(Theme.macHairline)
+                .splitPart(.divider, length: 1)
         } else if stacked, state.paneMode == .split {
             MacVerticalSplitHandle(
                 onDragChanged: { dy in drag(dy, height: height) },
                 onDragEnded: { dragStart = nil },
-                onReset: { withAnimation(Motion.layout) { prefs.ratio = MacProjectPanePrefs.defaultRatio } }
+                onReset: { withAnimation(Motion.layout) { prefs.dragged[state.paneContent] = nil } },
+                isQuiet: true
             )
+            .splitPart(.divider, length: MacVerticalSplitHandle.height)
         } else if stacked {
-            Rectangle().fill(Theme.macHairline).frame(height: 1)
+            Rectangle().fill(Theme.macHairline)
+                .splitPart(.divider, length: 1)
         }
     }
 
     /// From the height on screen, so the divider follows the pointer also where the pane stands at its minimum.
     private func drag(_ dy: CGFloat, height: CGFloat) {
         guard height > 0 else { return }
-        let base = dragStart ?? MacProjectLayout.paneHeight(total: height, ratio: prefs.ratio) / height
+        let base = dragStart ?? splitHeight(height) / height
         if dragStart == nil { dragStart = base }
-        let next = min(max(base - dy / height, MacProjectLayout.ratios.lowerBound), MacProjectLayout.ratios.upperBound)
-        if abs(next - prefs.ratio) > 0.0005 { prefs.ratio = next }
+        let next = min(max(base + dy / height, MacProjectLayout.ratios.lowerBound), MacProjectLayout.ratios.upperBound)
+        if abs(next - (prefs.dragged[state.paneContent] ?? 0)) > 0.0005 { prefs.dragged[state.paneContent] = next }
     }
 
-    /// Beside the pane what waits is on screen already; stacked, the list may be scrolled away or on another tab.
+    /// Beside the pane, and in the overview, what waits is on screen already.
     @ViewBuilder private var strip: some View {
         let items = ProjectsModel.shared.waiting(in: project)
         if showsStrip(items) {
@@ -141,7 +154,7 @@ private struct MacProjectColumns: View {
     private func showsStrip(_ items: [ProjectWaitingItem]) -> Bool {
         switch layout.kind {
         case .side: return false
-        case .stacked: return state.showsStrip(for: items)
+        case .stacked: return !state.showsOverview && state.showsStrip(for: items)
         case .paging: return state.page != .tasks && state.showsStrip(for: items)
         }
     }
@@ -180,8 +193,9 @@ private struct MacProjectCoordinatorColumn: View {
     }
 }
 
-/// The coordinator while the pane has the whole window: what it is doing, in one line. A click brings it back.
+/// The coordinator while the pane has the whole window: what it is doing, in one line under it. A click brings it back.
 private struct MacProjectCoordinatorBar: View {
+    static let height: CGFloat = 44
     let project: Project
     let restore: () -> Void
 
@@ -209,13 +223,13 @@ private struct MacProjectCoordinatorBar: View {
                     .shimmer(project.coordinator.running)
                 Spacer(minLength: 8)
                 if project.coordinator.pending > 0 { MacProjectWaitingCount(count: project.coordinator.pending) }
-                Image(systemName: "chevron.down")
+                Image(systemName: "chevron.up")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Theme.textTertiary)
             }
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .frame(height: Self.height)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -185,8 +185,8 @@ fn a_task_works_reports_and_its_news_reaches_the_coordinator() {
     let p = t.project(&pid);
     assert_eq!((p.wakes.used, p.counts.review), (1, 1));
     assert!(!t.p.place("claude", p.coordinator.session_id.as_deref().unwrap()).unwrap().by_user, "the bridge woke it");
-    let ns = t.wait("through notice", || Some(t.notices_now()).filter(|n| !n.is_empty()));
-    assert!(matches!(&ns[..], [Notice::Through { ready: 1, total: 1, .. }]), "{:?}", ns);
+    // Working coordinator gets the news and answers, so no separate Notice::Through fires.
+    assert!(t.notices().is_empty(), "{:?}", t.notices());
     // nothing changed: nothing is sent
     let n = t.boards.lock().unwrap().len();
     t.p.show(&mut t.p.lock());
@@ -249,7 +249,7 @@ fn a_task_the_user_stops_waits_quietly_and_a_reply_puts_it_back_to_work() {
 }
 
 #[test]
-fn a_failed_turn_and_an_agent_that_goes_away_are_told_to_both() {
+fn a_failed_turn_and_an_agent_that_goes_away_are_told_to_the_coordinator_without_double_notice() {
     let t = setup();
     let pid = t.create(Value::object());
     let tid = t.spawn(&pid, "Fails", "mock: fail-with-usage", Value::object());
@@ -257,8 +257,7 @@ fn a_failed_turn_and_an_agent_that_goes_away_are_told_to_both() {
     assert!(x.wait.unwrap().detail.unwrap().contains("simulated mid-turn failure"));
     t.quiet(&pid);
     assert_eq!(t.news(&pid), vec![vec![tid.clone()]]);
-    let ns = t.wait("failed notice", || Some(t.notices_now()).filter(|n| !n.is_empty()));
-    assert!(matches!(&ns[..], [Notice::Waiting { reason: ProjectWaitReason::Failed, .. }]), "{:?}", ns);
+    assert!(t.notices().is_empty(), "working coordinator handles the failure news: {:?}", t.notices());
     let gone = t.spawn(&pid, "Dies", "mock: die", obj! { "agent" => "codex" });
     let x = t.waits(&pid, &gone, ProjectWaitReason::AgentDown);
     assert_eq!(x.agent, "codex");
@@ -303,8 +302,7 @@ fn a_mark_holds_until_the_next_turn_starts() {
     t.tool(&pid, "set_task_status", obj! { "task_id" => tid.as_str(), "status" => "waiting_on_you", "summary" => "Red or blue?" }).unwrap();
     let x = t.waits(&pid, &tid, ProjectWaitReason::Decision);
     assert_eq!(x.wait.unwrap().detail.as_deref(), Some("Red or blue?"));
-    let n = t.wait("decision notice", || t.notices_now().into_iter().last());
-    assert!(matches!(n, Notice::Waiting { reason: ProjectWaitReason::Decision, .. }), "{:?}", n);
+    assert!(t.notices().is_empty(), "coordinator answers in the same turn, no separate Waiting notice: {:?}", t.notices());
     t.tool(&pid, "send_to_task", obj! { "task_id" => tid.as_str(), "message" => "Blue. mock: say blue it is" }).unwrap();
     let x = t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
     assert_eq!(x.summary.as_deref(), Some("blue it is"));
@@ -636,6 +634,19 @@ fn the_coordinator_has_its_tools_and_its_tasks_do_not() {
 }
 
 #[test]
+fn briefs_are_for_specialists_in_english_and_the_user_hears_their_own_language() {
+    let mut p = stub_project("p", "claude", "/p", vec![]);
+    p.notes = "Notes.".into();
+    let s = words::instructions(&p, "Claude Code", &p.notes, Some(1));
+    for rule in ["The user often dictates", "the established term", "conditions one can check", "mark what you assumed", "always in the user's language", "do not force a translation", "Between agents the language is English", "never forced into English"] {
+        assert!(s.contains(rule), "{}: {}", rule, s);
+    }
+    assert!(s.ends_with("Notes.\n---"), "{}", s);
+    let s = words::preamble(&p, &stub_task("t", "claude", "/p"));
+    assert!(s.contains("Write it in English") && s.contains("use the user's language") && s.ends_with("The task, \"t\", follows."), "{}", s);
+}
+
+#[test]
 fn a_reloaded_conversation_shows_the_words_alone_again() {
     let t = setup();
     let pid = t.create(Value::object());
@@ -654,13 +665,15 @@ fn a_reloaded_conversation_shows_the_words_alone_again() {
 fn a_notice_holds_until_the_user_acts_or_a_device_alerted() {
     let t = setup();
     let pid = t.create(Value::object());
+    // Fallback mode (wakes off): waiting and round-through notices fire directly.
+    t.call("update", obj! { "projectId" => pid.as_str(), "wakes" => false }).unwrap();
     let tid = t.spawn(&pid, "Fails", "mock: fail-with-usage", Value::object());
     let x = t.waits(&pid, &tid, ProjectWaitReason::Failed);
     let n = t.wait("notice", || t.notices_now().first().cloned());
     assert!(t.p.still(&n));
     t.claude.handle_call(Some(&t.phone), "bridge/noticed", obj! { "sessionId" => x.session_id.as_deref().unwrap(), "turnEnd" => true }).unwrap();
     assert!(!t.p.still(&n));
-    t.call("taskReply", obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "text" => "again" }).unwrap();
+    t.tool(&pid, "send_to_task", obj! { "task_id" => tid.as_str(), "message" => "again" }).unwrap();
     t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
     assert!(!t.p.still(&n));
     let n = t.wait("round", || t.notices_now().get(1).cloned());
@@ -938,7 +951,7 @@ fn stub_task(id: &str, agent: &str, cwd: &str) -> TaskRec {
             outputs: vec![], spans: vec![], stats: ProjectStats::default(), created_at: 0, updated_at: 0,
         },
         entries: vec![], brief: String::new(), cwd: cwd.into(), briefed: true, since: 0, tree: None, paths: vec![], summed_up: false, marked: false,
-        live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false,
+        live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false, by_user: false, user_sent: false,
     }
 }
 
@@ -1706,9 +1719,63 @@ fn idle_compaction_updates_last_active_at_start_and_end_without_sticking() {
         }
     });
     let raw_active = last_active(&coord);
+    assert_eq!(raw_active, last_active(&coord));
     assert!(raw_active >= before_raw, "raw SDK assistant message must update last_active");
     assert!(t.claude.close_idle_sessions(raw_active + 59 * MIN).is_empty());
     assert!(is_loaded(&coord));
+
+    t.done();
+}
+
+#[test]
+fn fallback_notices_fire_for_each_unavailable_coordinator_case_and_user_task_replies_mark_by_user() {
+    let t = setup();
+
+    // 1. Wakes switched off: failed task -> Waiting, finished round -> Through.
+    let pid = t.create(Value::object());
+    t.call("update", obj! { "projectId" => pid.as_str(), "wakes" => false }).unwrap();
+    let tid = t.spawn(&pid, "Off", "mock: say done", Value::object());
+    t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview);
+    let n = t.wait("through when wakes off", || t.notices_now().into_iter().last());
+    assert!(matches!(n, Notice::Through { ready: 1, total: 1, .. }), "{:?}", n);
+
+    // 2. Wake limit reached with news held: emits fallback notice once.
+    let pid2 = t.create(Value::object());
+    { t.p.lock().project_mut(&pid2).unwrap().wakes_used = WAKE_LIMIT; }
+    let before = t.notices().len();
+    let tid2 = t.spawn(&pid2, "Held", "mock: say done", Value::object());
+    t.until(&pid2, &tid2, ProjectTaskStatus::ReadyForReview);
+    let n = t.wait("through when held", || t.notices_now().into_iter().nth(before));
+    assert!(matches!(n, Notice::Through { ready: 1, total: 1, .. }), "{:?}", n);
+    assert!(t.project(&pid2).wakes.held);
+
+    // 3. Coordinator conversation gone: emits fallback notice once.
+    let pid3 = t.create(Value::object());
+    let before = t.notices().len();
+    let tid3 = t.spawn(&pid3, "NoCoord", "mock: slow", Value::object());
+    t.wait("running", || Some(()).filter(|_| t.task(&pid3, &tid3).running));
+    { t.p.lock().project_mut(&pid3).unwrap().coordinator.session_id = None; }
+    t.until(&pid3, &tid3, ProjectTaskStatus::ReadyForReview);
+    let n = t.wait("through when coordinator session gone", || t.notices_now().into_iter().nth(before));
+    assert!(matches!(n, Notice::Through { ready: 1, total: 1, .. }), "{:?}", n);
+
+    // 4. Coordinator agent down while task runs on another ready agent (codex): emits fallback notice once.
+    let pid4 = t.create(Value::object());
+    let before = t.notices().len();
+    let tid4 = t.spawn(&pid4, "CodexTask", "mock: slow", obj! { "agent" => "codex" });
+    t.wait("codex running", || Some(()).filter(|_| t.task(&pid4, &tid4).running));
+    t.claude.stop();
+    t.until(&pid4, &tid4, ProjectTaskStatus::ReadyForReview);
+    let n = t.wait("through when coordinator agent down", || t.notices_now().into_iter().nth(before));
+    assert!(matches!(n, Notice::Through { ready: 1, total: 1, .. }), "{:?}", n);
+
+    // 5. Task the user replies to directly marks place.by_user = true and does not emit a duplicate Through notice.
+    let before = t.notices().len();
+    t.call("taskReply", obj! { "projectId" => pid4.as_str(), "taskId" => tid4.as_str(), "text" => "follow up" }).unwrap();
+    let x = t.until(&pid4, &tid4, ProjectTaskStatus::ReadyForReview);
+    assert!(t.p.place("codex", x.session_id.as_deref().unwrap()).unwrap().by_user);
+    rt::sleep_ms(60);
+    assert_eq!(t.notices().len(), before, "direct user task turn uses TurnEnd, not Notice::Through");
 
     t.done();
 }

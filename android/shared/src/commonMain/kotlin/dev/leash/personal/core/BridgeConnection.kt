@@ -2,7 +2,9 @@ package dev.leash.personal.core
 
 import dev.leash.personal.core.platform.PlatformAtomicInt
 import dev.leash.personal.core.platform.PlatformLock
+import dev.leash.personal.core.platform.randomUuid
 import dev.leash.personal.core.platform.withPlatformLock
+import dev.leash.personal.core.protocol.BulkPush
 import dev.leash.personal.core.protocol.CallProblem
 import dev.leash.personal.core.protocol.PresenceFrame
 import dev.leash.personal.core.protocol.ProtocolError
@@ -16,26 +18,31 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * Link to the bridge running on the bridge host: auth header, `/ws`, reconnect with backoff, call/result correlation with
- * timeouts, presence. Port of ios Core/BridgeConnection.swift. `scope` should run on one thread (Main): socket
+ * Link to the bridge running on the bridge host: auth header, `/ws`, reconnect with backoff, a link that no longer answers
+ * replaced ([LinkTiming]), call/result correlation with timeouts, presence. Port of ios Core/BridgeConnection.swift. `scope` should run on one thread (Main): socket
  * callbacks hop onto it, so state is only touched there.
  */
 class BridgeConnection(
     private val scope: CoroutineScope,
     private val transport: FrameTransport,
+    private val now: () -> Long = { Clock.now() },
 ) : BridgeLink {
     override var onMessage: ((JsonElement) -> Unit)? = null
     override var onState: ((LinkState) -> Unit)? = null
+    override var onLatency: ((Int?) -> Unit)? = null
 
     @Volatile override var state: LinkState = LinkState.Idle
         private set(value) {
-            if (field != value) { field = value; onState?.invoke(value) }
+            if (field != value) { field = value; onState?.invoke(value); linkMoved.value++ }
         }
 
     override var visible: Boolean = false
@@ -53,6 +60,36 @@ class BridgeConnection(
     private var retryDelayMs = INITIAL_RETRY_MS
     private var retryJob: Job? = null
     private var watchdogJob: Job? = null
+
+    private var timing = LinkTiming()
+    /** When the WebSocket opened (the bridge's `ready` is still to come), and when the last frame came in. */
+    private var openedAt: Long? = null
+    private var heardAt = 0L
+    private var pingJob: Job? = null
+    private var pongJob: Job? = null
+    private var pingNumber = 0
+    /** What [LinkTiming.sent] was at each ping still unanswered. */
+    private val pingMarks = LinkedHashMap<Int, Long>()
+    /** When each unanswered ping was sent (for smoothed round-trip latency). */
+    private val pingSentAt = LinkedHashMap<Int, Long>()
+    private val latency = LinkLatency()
+    /** The ping whose answer is due first: later ones do not move that. */
+    private var pongDue: PongDue? = null
+    private class PongDue(val pingedAt: Long, val patienceMs: Long, val mostExtraMs: Long)
+
+    private var networkJob: Job? = null
+    private var networkConnectAt: Long? = null
+    /** This connection goes through built-in Tailscale. */
+    private var tunnelled = false
+
+    override var boot: String? = null
+    /** Moves with every state and every `ready` handled, for the calls waiting for the link to come back. */
+    private val linkMoved = MutableStateFlow(0)
+    private var readies = 0
+    /** Calls whose answer got lost, by what was asked: asking the same again uses the same key. */
+    private val unanswered = LinkedHashMap<Pair<String, JsonElement>, Unanswered>()
+    private class Unanswered(val key: String, val at: Long, val boot: String?)
+
     private var endpoint: Endpoint? = null
     private var targetHost = ""
     private var targetPort = 0
@@ -94,12 +131,14 @@ class BridgeConnection(
         val gen = ++generation
         state = LinkState.Connecting
         val route = route
+        tunnelled = false
         if (route == null) { openSocket(ep, gen); return }
-        // With built-in Tailscale the node may have to start first (seconds); the watchdog runs only once the socket is open.
+        // With built-in Tailscale the node may have to start first (seconds); the watchdog runs only once the socket is being opened.
         routeJob = scope.launch {
             try {
                 val tunnel = route(targetHost, targetPort)
                 if (gen != generation) return@launch
+                tunnelled = tunnel != null
                 openSocket(if (tunnel == null) ep else ep.copy(url = "ws://127.0.0.1:$tunnel/ws"), gen)
             } catch (e: CancellationException) {
                 throw e
@@ -114,6 +153,8 @@ class BridgeConnection(
 
     /** Opens the WebSocket to `ep` (the bridge, or its loopback port through the tailnet). The token is the bridge's own either way. */
     private fun openSocket(ep: Endpoint, gen: Int) {
+        timing = LinkTiming()
+        openedAt = null
         val s = try {
             transport.open(ep, Listener(gen))
         } catch (e: Exception) {
@@ -121,11 +162,13 @@ class BridgeConnection(
             return
         }
         socket = s
-        // Watchdog: the bridge sends "ready" right after the upgrade.
+        // Watchdog: a slow link that gets on has more time than an address where nothing answers.
+        val startedAt = now()
         watchdogJob = scope.launch {
-            delay(READY_TIMEOUT_MS)
-            if (gen == generation && state == LinkState.Connecting && socket === s) {
-                handleFailure(gen, s, BridgeError(BridgeError.NO_REPLY, "The bridge did not answer (is it running and reachable?)", issue = Issue.NoReply), null)
+            while (gen == generation && state == LinkState.Connecting && socket === s) {
+                val left = timing.openingDeadline(startedAt, openedAt) - now()
+                if (left > 0) delay(left)
+                else handleFailure(gen, s, BridgeError(BridgeError.NO_REPLY, "The bridge did not answer (is it running and reachable?)", issue = Issue.NoReply), null)
             }
         }
     }
@@ -140,13 +183,29 @@ class BridgeConnection(
         connect()
     }
 
-    override fun reconnect() {
-        if (endpoint == null) return
-        retryDelayMs = INITIAL_RETRY_MS
-        connect()
+    override fun check() {
+        if (state != LinkState.Connected) ensureConnected()
+        else ping(if (tunnelled) LinkTiming.CHECK_THROUGH_TAILNET_MS else LinkTiming.CHECK_MS, LinkTiming.MOST_EXTRA_FOR_CHECK_MS)
+    }
+
+    /** A path that flaps reports many changes: they are taken together, and the back-off goes on as always. */
+    override fun networkChanged() {
+        if (endpoint == null || state == LinkState.Idle || state is LinkState.Failed) return
+        networkJob?.cancel()
+        networkJob = scope.launch {
+            delay(LinkTiming.NETWORK_SETTLE_MS)
+            if (state == LinkState.Connected) { check(); return@launch }
+            networkConnectAt?.let { delay(it + LinkTiming.NETWORK_SPACING_MS - now()) }
+            // what was being opened started on the network that is gone; one that is open only waits for `ready` and gets its time
+            if (state !is LinkState.Waiting && !(state == LinkState.Connecting && openedAt == null)) return@launch
+            networkConnectAt = now()
+            retryDelayMs = INITIAL_RETRY_MS
+            connect()
+        }
     }
 
     override fun disconnect() {
+        networkJob?.cancel(); networkJob = null
         retryJob?.cancel(); retryJob = null
         generation++
         teardown(null)
@@ -156,6 +215,12 @@ class BridgeConnection(
     private fun teardown(reason: String?) {
         routeJob?.cancel(); routeJob = null
         watchdogJob?.cancel(); watchdogJob = null
+        pingJob?.cancel(); pingJob = null
+        pongAnswered()
+        pingMarks.clear()
+        pingSentAt.clear()
+        latency.reset()
+        onLatency?.invoke(null)
         socket?.close()
         socket = null
         val err = BridgeError(BridgeError.CLOSED, reason ?: "Connection closed", issue = if (reason == null) Issue.Closed else null)
@@ -169,11 +234,18 @@ class BridgeConnection(
 
     private inner class Listener(val gen: Int) : FrameTransport.Listener {
         // the socket this listener belongs to is only known after open() returns; compare by generation
-        override fun onOpen() {}
+        override fun onOpen() { scope.launch { if (gen == generation) openedAt = now() } }
         override fun onText(text: String) {
             // Decode on OkHttp's reader thread so multi-MB attach replays don't stall the main thread.
-            val m = runCatching { parseJson(text) }.getOrNull() ?: return
-            scope.launch { if (gen == generation) handle(m) }
+            val m = runCatching { parseJson(text) }.getOrNull()
+            val size = utf8Size(text)
+            scope.launch {
+                if (gen != generation) return@launch
+                heardAt = now()
+                timing.arrived(size)
+                if (m != null) handle(m)
+                if (size >= LinkTiming.BULK_FRAME && gen == generation) watchPong()
+            }
         }
         override fun onFailure(error: Throwable, httpStatus: Int?) { scope.launch { handleFailure(gen, null, error, httpStatus) } }
         override fun onClosed(reason: String) {
@@ -198,6 +270,62 @@ class BridgeConnection(
         scheduleRetry(error.message ?: error.toString(), be?.issue, be?.detail)
     }
 
+    /** Pings, and replaces the link when nothing comes back in time. */
+    private fun ping(patienceMs: Long, mostExtraMs: Long = LinkTiming.MOST_EXTRA_MS) {
+        val number = ++pingNumber
+        pingMarks[number] = timing.sent
+        val at = now()
+        pingSentAt[number] = at
+        try { sendRaw(jsonObj("op" to "ping", "t" to number)) } catch (e: BridgeError) { replace(); return }
+        pongDue?.let { if (it.mostExtraMs <= mostExtraMs && it.pingedAt + it.patienceMs <= at + patienceMs) return }
+        pongDue = PongDue(at, patienceMs, mostExtraMs)
+        watchPong()
+    }
+
+    /** Waits for the pong that is due (anew when the time it has got shorter). */
+    private fun watchPong() {
+        pongJob?.cancel(); pongJob = null
+        val due = pongDue ?: return
+        val gen = generation
+        pongJob = scope.launch {
+            while (gen == generation) {
+                val late = now() - timing.deadline(due.pingedAt, heardAt, due.patienceMs, due.mostExtraMs)
+                when {
+                    late < 0 -> delay(-late)
+                    // the device slept through the deadline: the answer may just not have been read yet
+                    late > SLEPT_MS -> { pongDue = null; pongJob = null; ping(LinkTiming.CHECK_MS, LinkTiming.MOST_EXTRA_FOR_CHECK_MS); return@launch }
+                    else -> { replace(); return@launch }
+                }
+            }
+        }
+    }
+
+    private fun pongAnswered() {
+        pongJob?.cancel(); pongJob = null
+        pongDue = null
+    }
+
+    /** The link was up and is dead: a new one at once; the back-off starts if that fails too. */
+    private fun replace() {
+        retryDelayMs = INITIAL_RETRY_MS
+        connect()
+    }
+
+    private fun startPinging() {
+        val gen = generation
+        pingJob?.cancel()
+        pingJob = scope.launch {
+            if (visible) {
+                delay(INITIAL_PING_MS)
+                if (gen == generation && visible) ping(LinkTiming.PONG_MS)
+            }
+            while (gen == generation) {
+                delay(LinkTiming.PING_EVERY_MS)
+                ping(LinkTiming.PONG_MS)
+            }
+        }
+    }
+
     private fun scheduleRetry(message: String, issue: Issue? = null, detail: String? = null) {
         val delayMs = retryDelayMs
         retryDelayMs = minOf(retryDelayMs * 2, MAX_RETRY_MS)
@@ -210,11 +338,30 @@ class BridgeConnection(
 
     private fun handle(m: JsonElement) {
         val op = m["op"].string
+        if (op == "bulk") {
+            // a large frame follows
+            try { decodeProtocol<BulkPush>(m, "bulk push")?.let { timing.bulk(it.bytes) } } catch (_: ProtocolError) { /* it only buys the frame time */ }
+            return
+        }
+        if (op == "pong") {
+            val number = m["t"].int ?: return
+            pingMarks.remove(number)?.let(timing::confirmedUpTo)
+            pingMarks.keys.removeAll { it < number }
+            pingSentAt.remove(number)?.let { sent -> latency.record((now() - sent).toDouble())?.let { onLatency?.invoke(it) } }
+            pingSentAt.keys.removeAll { it < number }
+            if (number == pingNumber) pongAnswered()
+            return
+        }
         if (op == "ready") {
             state = LinkState.Connected
             watchdogJob?.cancel(); watchdogJob = null
             retryDelayMs = INITIAL_RETRY_MS
+            startPinging()
             sendPresence()
+            onMessage?.invoke(m)
+            readies++
+            linkMoved.value++
+            return
         }
         if (op == "result") {
             val id = m["id"].int
@@ -247,12 +394,41 @@ class BridgeConnection(
     private fun sendRaw(obj: JsonElement) {
         val s = socket
         if (s == null || state != LinkState.Connected) throw BridgeError.notConnected()
-        if (!s.send(obj.encoded())) throw BridgeError(BridgeError.CLOSED, "Connection closed", issue = Issue.Closed)
+        val text = obj.encoded()
+        timing.sending(utf8Size(text))
+        if (!s.send(text)) throw BridgeError(BridgeError.CLOSED, "Connection closed", issue = Issue.Closed)
     }
 
     override suspend fun call(method: String, params: JsonElement, timeoutMs: Long?): JsonElement {
         val id = nextId.getAndIncrement()
         return exchange(jsonObj("op" to "call", "id" to id, "method" to method, "params" to params), id, timeoutMs)
+    }
+
+    override suspend fun callOnce(method: String, params: JsonElement, timeoutMs: Long?): JsonElement {
+        if (state != LinkState.Connected) throw BridgeError.notConnected()
+        val asked = method to params
+        val at = now()
+        unanswered.entries.removeAll { at - it.value.at >= ONCE_MEMORY_MS }
+        val firstBoot = boot
+        val earlier = unanswered[asked]?.takeIf { it.boot != null && it.boot == firstBoot }
+        val key = earlier?.key ?: randomUuid().toString()
+        val lost = Unanswered(key, earlier?.at ?: at, firstBoot)
+        while (true) {
+            val seen = readies
+            val id = nextId.getAndIncrement()
+            try {
+                val r = exchange(jsonObj("op" to "call", "id" to id, "method" to method, "params" to params, "once" to key), id, timeoutMs)
+                unanswered.remove(asked)
+                return r
+            } catch (e: BridgeError) {
+                // a timeout says nothing about what the bridge did; any other error is its answer
+                if (e.code != BridgeError.CLOSED && e.code != BridgeError.TIMEOUT) { unanswered.remove(asked); throw e }
+                unanswered[asked] = lost
+                if (e.code == BridgeError.TIMEOUT) throw e
+                withTimeoutOrNull(ONCE_WAIT_MS) { linkMoved.first { readies > seen || state is LinkState.Failed } }
+                if (readies == seen || state != LinkState.Connected || firstBoot == null || boot != firstBoot) throw BridgeError.unanswered()
+            }
+        }
     }
 
     override suspend fun replyConfirmed(key: String, result: JsonElement, timeoutMs: Long): JsonElement {
@@ -278,8 +454,13 @@ class BridgeConnection(
 
     private companion object {
         const val INITIAL_RETRY_MS = 1_000L
+        const val INITIAL_PING_MS = 500L
         const val MAX_RETRY_MS = 15_000L
-        const val READY_TIMEOUT_MS = 10_000L
+        /** Later than this past a deadline, the device was asleep. */
+        const val SLEPT_MS = 3_000L
+        /** How long [callOnce] waits for the connection to come back, and how long the bridge remembers a key (bridge-rs server.rs). */
+        const val ONCE_WAIT_MS = 2 * 60_000L
+        const val ONCE_MEMORY_MS = 15 * 60_000L
         val HOST = Regex("""[A-Za-z0-9._:\[\]-]+""")
         val TOKEN = Regex("""[\x21-\x7E]+""")
     }

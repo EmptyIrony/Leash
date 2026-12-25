@@ -131,6 +131,7 @@ extension LeashMeta {
         return LeashMeta(synthetic: try o.ifPresent("synthetic") { $0.bool }, shell: try o.ifPresent("shell") { $0.bool },
                          historyTruncated: try o.ifPresent("historyTruncated") { $0.bool },
                          subagent: try o.ifPresent("subagent") { $0.string }, clientId: try o.ifPresent("clientId") { $0.string },
+                         promptId: try o.ifPresent("promptId") { $0.string },
                          tool: tool,
                          // at most one per prompt a project sent, so the generated decoder reads it
                          project: try o.ifPresent("project") { $0 }.map { try $0.decoded(as: ProjectNote.self, what: "_meta.leash.project") })

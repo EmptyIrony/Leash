@@ -3,17 +3,23 @@ package dev.leash.personal.ui.list
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.SessionSummary
 
-/** What the desktop sidebar lists, in order: every shown row, then the three kinds of section (ios MacSidebarView.computeSnapshot). */
+/** What the desktop sidebar lists: every listed row, then the three kinds of section (ios MacSidebarOutline). */
 data class SidebarSnapshot(
     val all: List<SessionSummary>,
+    /** Conversations that wait for an approval, then those at work: of every agent, whatever the filter says. */
     val needsYou: List<SessionSummary>,
     val working: List<SessionSummary>,
+    /** Everything else by folder, narrowed to the filter's agent. */
     val folders: List<FolderGroup>,
+    /** The filter left no conversation, though there are some of other agents. */
+    val filterIsEmpty: Boolean = false,
 )
 
-/** A row the sidebar's arrow keys step through, in the order they are drawn (ios MacSidebarView.moveSelection). */
+/** A row the sidebar's arrow keys step through, in the order they are drawn (ios MacSidebarOutline.Row). */
 sealed interface SidebarItem {
+    data object Home : SidebarItem
     data object Team : SidebarItem
+    data object Usage : SidebarItem
     data class Thread(val id: String) : SidebarItem
     data class NeedsYou(val sessionId: String) : SidebarItem
     data class Working(val sessionId: String) : SidebarItem
@@ -22,7 +28,7 @@ sealed interface SidebarItem {
 
 /**
  * The Mac-layout sidebar's sections (ios Sidebar/MacSidebarView): conversations waiting on you, then working ones, then
- * project folders. Unlike the phone list ([SessionGrouping.groups]) a folder is keyed by its short path, every agent's home
+ * folders. Unlike the phone list ([SessionGrouping.groups]) a folder is keyed by its short path, every agent's home
  * shares one General folder, and a Team thread's conversations stay hidden unless asked for.
  */
 object SidebarSections {
@@ -42,7 +48,8 @@ object SidebarSections {
 
     /**
      * The sections for [search]. A Team thread's conversations ([threadSessionIds]) and task worktrees are left out
-     * unless searching, the setting shows them, the row is the [selection] or it waits on you.
+     * unless searching, the setting shows them, the row is the [selection] or it waits on you. The agent filter narrows the
+     * folders only: it never hides a request or a running conversation.
      */
     fun snapshot(state: AppState, threadSessionIds: Set<String>, selection: String?, search: String): SidebarSnapshot {
         val searching = search.isNotBlank()
@@ -51,19 +58,23 @@ object SidebarSections {
         val shown = state.sessions.filter { s ->
             s.pendingCount > 0 || s.id == selection || (s.id !in hidden && (!hideBackground || !s.isTaskWorktree))
         }
-        val all = SessionGrouping.filter(shown, filterAgent(state) ?: "all", multiAgent = true, search = search)
+        val agent = filterAgent(state)
+        var filtered = false
+        val all = mutableListOf<SessionSummary>()
         val needs = mutableListOf<SessionSummary>()
         val working = mutableListOf<SessionSummary>()
         val folders = LinkedHashMap<String, MutableList<SessionSummary>>()
-        for (s in all) {
+        for (s in SessionGrouping.filter(shown, "all", multiAgent = true, search = search)) {
             when {
                 s.pendingCount > 0 -> needs += s
                 s.running || s.id in state.running -> working += s
+                agent != null && s.agent != agent -> { filtered = true; continue }
                 else -> folders.getOrPut(folderKey(s, state)) { mutableListOf() } += s
             }
+            all += s
         }
         val groups = folders.map { (k, items) -> FolderGroup(k, items.first().agent, items.first().cwd, items) }
-        return SidebarSnapshot(all, needs, working, groups)
+        return SidebarSnapshot(all, needs, working, groups, filterIsEmpty = groups.isEmpty() && filtered)
     }
 
     /** Searching opens every folder. */
@@ -82,7 +93,7 @@ object SidebarSections {
 
     fun saveExpansion(ids: Set<String>): String = ids.sorted().joinToString("\n")
 
-    /** The rows the arrow keys visit: Team, the open threads (when their section is open), then the sections as drawn. */
+    /** The rows the arrow keys visit, as drawn: the pages, what waits, the open threads (when their section is open), what works, the open folders. */
     fun keyboardOrder(
         snap: SidebarSnapshot,
         openThreadIds: List<String>,
@@ -91,9 +102,11 @@ object SidebarSections {
         searching: Boolean,
         uncapped: Set<String>,
     ): List<SidebarItem> = buildList {
+        add(SidebarItem.Home)
         add(SidebarItem.Team)
-        if (threadsExpanded) openThreadIds.forEach { add(SidebarItem.Thread(it)) }
+        add(SidebarItem.Usage)
         snap.needsYou.forEach { add(SidebarItem.NeedsYou(it.id)) }
+        if (threadsExpanded) openThreadIds.forEach { add(SidebarItem.Thread(it)) }
         snap.working.forEach { add(SidebarItem.Working(it.id)) }
         for (g in snap.folders) {
             if (!isExpanded(g.id, expanded, searching)) continue
@@ -101,11 +114,10 @@ object SidebarSections {
         }
     }
 
-    /** Where an arrow key goes from [current] (an index into the rows, or null): clamped at the ends; from nothing, the first or last row. */
+    /** Where an arrow key goes from [current] (an index into the rows, or null): clamped at the ends; from a row that is not listed, the first one. */
     fun step(count: Int, current: Int?, step: Int): Int? = when {
         count == 0 -> null
         current != null && current in 0 until count -> (current + step).coerceIn(0, count - 1)
-        step > 0 -> 0
-        else -> count - 1
+        else -> 0
     }
 }

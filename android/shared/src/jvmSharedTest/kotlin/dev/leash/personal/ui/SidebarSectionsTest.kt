@@ -78,6 +78,22 @@ class SidebarSectionsTest {
         assertEquals(2, SidebarSections.snapshot(st.copy(agentFilter = "codex"), emptySet(), null, "").all.size)
     }
 
+    @Test fun theFilterHidesNeitherRequestsNorRunningConversations() {
+        val rows = listOf(s("ask", "/p", pending = 1), s("run", "/p", running = true), s("live", "/p"), s("a", "/p"), s("b", "/q", agent = "agy"))
+        val st = AppState(agents = two, sessions = rows, running = setOf("live"))
+        for (filter in listOf("all", "agy", "claude")) {
+            val snap = SidebarSections.snapshot(st.copy(agentFilter = filter), emptySet(), null, "")
+            assertEquals(filter, listOf("ask"), snap.needsYou.map { it.id })
+            assertEquals(filter, listOf("run", "live"), snap.working.map { it.id })
+        }
+        val agy = SidebarSections.snapshot(st.copy(agentFilter = "agy"), emptySet(), null, "")
+        assertEquals(listOf("/q"), agy.folders.map { it.id })
+        assertEquals(false, agy.filterIsEmpty)
+        val none = SidebarSections.snapshot(st.copy(agentFilter = "agy", sessions = rows.dropLast(1)), emptySet(), null, "")
+        assertEquals(true, none.filterIsEmpty)
+        assertEquals(listOf("ask", "run", "live"), none.all.map { it.id })
+    }
+
     @Test fun showMoreUncapsAFolder() {
         val g = FolderGroup("f", "claude", "/p", (1..9).map { s("r$it", "/p") })
         assertEquals(4, SidebarSections.visibleItems(g, false, emptySet()).second)
@@ -98,12 +114,16 @@ class SidebarSectionsTest {
         val snap = SidebarSections.snapshot(st, emptySet(), null, "")
         val order = SidebarSections.keyboardOrder(snap, listOf("t"), threadsExpanded = true, expanded = setOf("/p"), searching = false, uncapped = emptySet())
         assertEquals(
-            listOf(SidebarItem.Team, SidebarItem.Thread("t"), SidebarItem.NeedsYou("n"), SidebarItem.Working("w"), SidebarItem.InFolder("/p", "a")),
+            listOf(
+                SidebarItem.Home, SidebarItem.Team, SidebarItem.Usage, SidebarItem.NeedsYou("n"), SidebarItem.Thread("t"),
+                SidebarItem.Working("w"), SidebarItem.InFolder("/p", "a"),
+            ),
             order,
         )
-        assertEquals(1, SidebarSections.keyboardOrder(snap, listOf("t"), false, emptySet(), false, emptySet()).size - 2)
+        assertEquals(5, SidebarSections.keyboardOrder(snap, listOf("t"), false, emptySet(), false, emptySet()).size)
+        // a selection that is not listed: from the top, whichever way
         assertEquals(0, SidebarSections.step(5, null, 1))
-        assertEquals(4, SidebarSections.step(5, null, -1))
+        assertEquals(0, SidebarSections.step(5, null, -1))
         assertEquals(4, SidebarSections.step(5, 4, 1))
         assertEquals(0, SidebarSections.step(5, 0, -1))
         assertEquals(3, SidebarSections.step(5, 2, 1))

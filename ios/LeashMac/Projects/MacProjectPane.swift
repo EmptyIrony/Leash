@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The workspace's pane: Tasks, Notes and Reports behind a slim tab bar. Under the coordinator it can take the whole
+/// The workspace's pane: Tasks, Notes and Reports behind a slim tab bar. Over the coordinator it can take the whole
 /// window or fold to its bar.
 struct MacProjectPane: View {
     let project: Project
@@ -14,7 +14,8 @@ struct MacProjectPane: View {
         VStack(spacing: 0) {
             if layout.kind != .paging {
                 MacProjectTabBar(project: project, state: state, foldable: stacked)
-                Rectangle().fill(Theme.macHairline).frame(height: 1)
+                // over the coordinator the divider is the only line
+                Rectangle().fill(stacked ? Color.clear : Theme.macHairline).frame(height: 1)
             }
             if !collapsed {
                 GeometryReader { geo in content(geo.size) }
@@ -29,7 +30,7 @@ struct MacProjectPane: View {
     @ViewBuilder private func content(_ size: CGSize) -> some View {
         switch state.tab {
         case .tasks:
-            MacProjectTasksPane(project: project, state: state, size: size, beside: layout.kind != .side && size.width >= MacProjectLayout.splitPaneFrom)
+            MacProjectTasksPane(project: project, state: state, size: size, stacked: stacked)
         case .notes:
             ProjectNotesView(projectId: project.id)
                 .id(project.id)
@@ -112,7 +113,7 @@ private struct MacProjectTabBar: View {
         icon(maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", maximized ? Text("Restore Size") : Text("Maximize")) {
             state.paneMode = maximized ? .split : .maximized
         }
-        icon(folded ? "chevron.up" : "chevron.down", folded ? Text("Restore Size") : Text("Collapse")) {
+        icon(folded ? "chevron.down" : "chevron.up", folded ? Text("Restore Size") : Text("Collapse")) {
             state.paneMode = folded ? .split : .collapsed
         }
     }
@@ -133,37 +134,33 @@ private struct MacProjectTabBar: View {
     }
 }
 
-/// The Tasks tab: the list, and a task beside it where there is room, else over it with a way back.
+/// The Tasks tab: over the coordinator the tasks at a glance, else their list; an opened task takes the place of either,
+/// with a way back.
 private struct MacProjectTasksPane: View {
     let project: Project
     let state: MacProjectsState
     let size: CGSize
-    let beside: Bool
+    /// Over the coordinator.
+    let stacked: Bool
 
+    @Environment(\.projectRouter) private var router
     @FocusState private var focused: Bool
 
-    private var shown: ProjectTask? {
-        let id = state.taskId ?? (beside ? state.restingTaskId : nil)
-        return project.tasks.first { $0.id == id }
-    }
+    private var shown: ProjectTask? { project.tasks.first { $0.id == state.taskId } }
 
     var body: some View {
         Group {
-            if beside {
-                HStack(spacing: 0) {
-                    MacProjectTaskList(project: project, state: state, height: size.height, selected: shown?.id)
-                        .frame(width: MacProjectLayout.taskListWidth)
-                    Rectangle().fill(Theme.macHairline).frame(width: 1)
-                    besideDetail
-                }
-            } else if let task = shown {
+            if let task = shown {
                 VStack(spacing: 0) {
-                    MacProjectTaskBar(project: project, task: task, close: close)
+                    MacProjectTaskBar(task: task, isRuled: !stacked, close: close)
                     detail(task)
                 }
                 .transition(Platform.reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+            } else if stacked {
+                MacProjectOverview(project: project, state: state, size: size)
+                    .transition(.opacity)
             } else {
-                MacProjectTaskList(project: project, state: state, height: size.height, selected: nil)
+                MacProjectTaskList(project: project, state: state, height: size.height)
                     .transition(.opacity)
             }
         }
@@ -175,33 +172,56 @@ private struct MacProjectTasksPane: View {
             close()
             return .handled
         }
+        .onKeyPress(keys: [.upArrow, .downArrow]) { step($0.key == .downArrow ? 1 : -1) }
+        .onKeyPress(.return) {
+            guard shown == nil, let id = state.cursorTaskId else { return .ignored }
+            router.openTask(project.id, id)
+            return .handled
+        }
+        .onKeyPress(keys: ["r"]) { $0.modifiers.isEmpty ? reply() : .ignored }
         .onChange(of: state.taskId) { _, id in if id != nil, !state.opensReply { focused = true } }
+        .onChange(of: focused) { _, now in if !now, shown == nil { state.cursorTaskId = nil } }
     }
 
     private func detail(_ task: ProjectTask) -> some View {
-        ProjectTaskDetailView(projectId: project.id, taskId: task.id)
+        let style = MacProjectTaskPageStyle(
+            isShort: size.height < 340, isRuled: !stacked,
+            onHeight: { state.paneNeeds($0 + MacProjectTaskBar.height + MacProjectLayout.tabBarHeight, for: .page) },
+            onReplyClosed: { focused = true }
+        )
+        return ProjectTaskDetailView(projectId: project.id, taskId: task.id, style: style)
             .id(task.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder private var besideDetail: some View {
-        if let shown {
-            detail(shown)
-        } else {
-            // no tasks: the list says so
-            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+    private func close() { withAnimation(Motion.layout) { state.closeTask() } }
+
+    // MARK: keys
+
+    private func step(_ by: Int) -> KeyPress.Result {
+        guard shown == nil, stacked else { return .ignored }
+        let ids = MacProjectOverview.rows(of: project, doneOpen: state.showsDoneTasks).compactMap(\.taskId)
+        guard let next = MacProjectLayout.neighbour(of: state.cursorTaskId, step: by, in: ids) else { return .ignored }
+        withAnimation(Motion.quick) { state.cursorTaskId = next }
+        return .handled
     }
 
-    private func close() { withAnimation(Motion.layout) { state.closeTask() } }
+    /// R: the open task's field, or the row's under the arrow keys.
+    private func reply() -> KeyPress.Result {
+        guard let task = shown ?? project.tasks.first(where: { $0.id == state.cursorTaskId }) else { return .ignored }
+        let commands = ProjectTaskCommands(project: project, task: task)
+        guard commands.canReply else { return .ignored }
+        if shown == nil { commands.reply(router) } else { withAnimation(Motion.layout) { MacProjectReplies.shared[task.id].write() } }
+        return .handled
+    }
 }
 
-/// Over a task that took the list's place: back to the list, and the task's commands.
+/// Over a task that took the list's place: back to the list, and the task's full conversation.
 private struct MacProjectTaskBar: View {
-    let project: Project
+    static let height: CGFloat = 34
     let task: ProjectTask
+    let isRuled: Bool
     let close: () -> Void
-    @Environment(\.projectRouter) private var router
 
     var body: some View {
         HStack(spacing: 4) {
@@ -219,34 +239,12 @@ private struct MacProjectTaskBar: View {
             .buttonStyle(.plain)
             .help(Text("Back (Esc)"))
             Spacer(minLength: 8)
-            if let sid = task.sessionId {
-                Button { router.openSession(sid) } label: {
-                    Image(systemName: "bubble.left.and.text.bubble.right")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .macHover()
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(Text("Open Full Conversation"))
-                .accessibilityLabel(Text("Open Full Conversation"))
-            }
-            Menu {
-                ProjectTaskMenu(project: project, task: task, router: router)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .customLabelMenu()
-            .fixedSize()
-            .accessibilityLabel(Text("More"))
+            MacProjectConversationButton(task: task)
         }
         .padding(.horizontal, 8)
-        .frame(height: 34)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.macHairline).frame(height: 1) }
+        .frame(height: Self.height)
+        .overlay(alignment: .bottom) {
+            if isRuled { Rectangle().fill(Theme.macHairline).frame(height: 1) }
+        }
     }
 }

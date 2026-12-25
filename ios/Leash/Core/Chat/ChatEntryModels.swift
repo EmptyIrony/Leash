@@ -17,6 +17,8 @@ final class MessageItem: Identifiable {
     /// Earliest bridge event seq of this message (used to target "Undo to this point" unambiguously).
     var firstSeq: Int?
     var synthetic = false
+    /// A user message's own id, made by the app that sent it.
+    var promptId: String?
     /// A project sent it (a brief, task news for the coordinator, …), not the user from here: how it is shown differs.
     var project: ProjectNote?
     /// On-device Chinese translation for Gemini `.thought` messages (Apple Translation framework).
@@ -68,6 +70,8 @@ enum ToolContent: Identifiable {
 final class ToolItem: Identifiable {
     let id = UUID()
     let toolCallId: String
+    /// When it began, measured only while watching live (a replay has no timestamps).
+    var startedAt: Date?
     var title: String = "Tool"
     var kind: String = "other"
     var status: String = ""
@@ -85,6 +89,8 @@ final class ToolItem: Identifiable {
     var created = false
     var commit = false
     init(toolCallId: String) { self.toolCallId = toolCallId }
+
+    var isUnfinished: Bool { status == "in_progress" || status == "pending" || status.isEmpty }
 
     var isStepsTool: Bool { (name ?? "").lowercased().contains("update_steps") || (name ?? "").lowercased().contains("update_plan") || (name ?? "").lowercased().contains("todo") }
 
