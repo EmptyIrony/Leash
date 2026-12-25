@@ -17,7 +17,7 @@ sealed interface Block {
     /** &lt;agent-embed src="..."&gt; (Antigravity's generative-UI widget) */
     data class Embed(val src: String) : Block
     data class Image(val src: String, val alt: String) : Block
-    /** image paths the text above lists: shown only when they load */
+    /** image paths the text above lists: skeleton while loading, hides quietly if missing */
     data class MentionedImages(val srcs: List<String>) : Block
 }
 
@@ -49,7 +49,10 @@ object MarkdownParser {
         }
     }
 
-    fun parse(text: String, streaming: Boolean = false): List<Block> {
+    fun parse(text: String, streaming: Boolean = false): List<Block> =
+        MarkdownImages.addMentions(parseBlocksWithoutMentions(text, streaming), streamingTail = streaming)
+
+    internal fun parseBlocksWithoutMentions(text: String, streaming: Boolean = false): List<Block> {
         val blocks = mutableListOf<Block>()
         val para = mutableListOf<String>()
         var code: MutableList<String>? = null
@@ -142,7 +145,7 @@ object MarkdownParser {
             }
         }
         flush()
-        return MarkdownImages.addMentions(blocks)
+        return blocks
     }
 
     /**
@@ -185,6 +188,8 @@ class StreamingMarkdownCache {
     private var prefixLen = 0
     private var prefixText = ""
     private var prefixBlocks: List<Block> = emptyList()
+    private var seenImages: MutableSet<String> = mutableSetOf()
+    private var shownMentions = 0
     private var lastText = ""
     private var lastLive = false
     private var lastBlocks: List<Block> = emptyList()
@@ -194,22 +199,30 @@ class StreamingMarkdownCache {
         if (!live) {
             val full = MarkdownParser.parse(text, streaming = false)
             prefixLen = 0; prefixText = ""; prefixBlocks = emptyList()
+            seenImages = mutableSetOf(); shownMentions = 0
             lastText = text; lastLive = false; lastBlocks = full
             return full
         }
         if (prefixLen > 0 && (text.length < prefixLen || !text.startsWith(prefixText))) {
             prefixLen = 0; prefixText = ""; prefixBlocks = emptyList()
+            seenImages = mutableSetOf(); shownMentions = 0
         }
         val split = MarkdownParser.lastSafeSplitIndex(text)
         if (split > prefixLen) {
             val newPrefix = text.substring(0, split)
             val delta = newPrefix.substring(prefixLen)
-            prefixBlocks = prefixBlocks + MarkdownParser.parse(delta, streaming = false)
+            val deltaRaw = MarkdownParser.parseBlocksWithoutMentions(delta, streaming = false)
+            val added = MarkdownImages.addMentions(deltaRaw, seenImages, shownMentions, streamingTail = false)
+            prefixBlocks = prefixBlocks + added.first
+            shownMentions = added.second
             prefixText = newPrefix
             prefixLen = split
         }
         val tail = text.substring(prefixLen)
-        val tailBlocks = if (tail.isEmpty()) emptyList() else MarkdownParser.parse(tail, streaming = true)
+        val tailBlocks = if (tail.isEmpty()) emptyList() else {
+            val tailRaw = MarkdownParser.parseBlocksWithoutMentions(tail, streaming = true)
+            MarkdownImages.addMentions(tailRaw, seenImages.toMutableSet(), shownMentions, streamingTail = true).first
+        }
         val combined = if (prefixBlocks.isEmpty()) tailBlocks else prefixBlocks + tailBlocks
         lastText = text; lastLive = true; lastBlocks = combined
         return combined
@@ -267,10 +280,18 @@ object MarkdownImages {
         Regex(listOf(code, link, uri, bare).joinToString("|"), RegexOption.IGNORE_CASE)
     }
 
-    fun mentions(text: String): List<String> {
+    fun mentions(text: String, streamingTail: Boolean = false): List<String> {
         if (!text.contains(".")) return emptyList()
         val out = mutableListOf<String>()
         for (m in mention.findAll(text)) {
+            val matchEnd = m.range.last + 1
+            if (streamingTail) {
+                val isClosedLink = m.groups[2] != null
+                if (!isClosedLink) {
+                    if (matchEnd >= text.length) continue
+                    if (matchEnd == text.length - 1 && text[matchEnd] == '.') continue
+                }
+            }
             for (g in 1..4) {
                 val s = m.groups[g]?.value?.trim() ?: continue
                 if ('*' in s || '{' in s || '$' in s || ' ' in s || s.lowercase().startsWith("http")) continue
@@ -281,13 +302,21 @@ object MarkdownImages {
     }
 
     /** After each text block, the images its text mentions (each image once per message, at most 8). */
-    fun addMentions(blocks: List<Block>): List<Block> {
-        val seen = mutableSetOf<String>()
+    fun addMentions(blocks: List<Block>, streamingTail: Boolean = false): List<Block> =
+        addMentions(blocks, mutableSetOf(), 0, streamingTail).first
+
+    internal fun addMentions(
+        blocks: List<Block>,
+        seen: MutableSet<String>,
+        initialShown: Int,
+        streamingTail: Boolean = false,
+    ): Pair<List<Block>, Int> {
         for (b in blocks) if (b is Block.Image) seen += b.src
         val out = mutableListOf<Block>()
-        var shown = 0
-        for (b in blocks) {
+        var shown = initialShown
+        blocks.forEachIndexed { idx, b ->
             out += b
+            if (shown >= 8) return@forEachIndexed
             val text = when (b) {
                 is Block.Paragraph -> b.text
                 is Block.Quote -> b.text
@@ -295,13 +324,14 @@ object MarkdownImages {
                 is Block.Bullet -> b.text
                 is Block.Numbered -> b.text
                 is Block.Table -> (b.header + b.rows.flatten()).joinToString("\n")
-                else -> continue
+                else -> return@forEachIndexed
             }
+            val isTail = streamingTail && idx == blocks.lastIndex
             val found = mutableListOf<String>()
-            for (s in mentions(text)) if (s !in seen && shown + found.size < 8) { seen += s; found += s }
+            for (s in mentions(text, streamingTail = isTail)) if (s !in seen && shown + found.size < 8) { seen += s; found += s }
             if (found.isNotEmpty()) { shown += found.size; out += Block.MentionedImages(found) }
         }
-        return out
+        return out to shown
     }
 
     // not a Windows path (%TEMP%\out.log) nor one that starts with a shell variable ($HOME/x.log)

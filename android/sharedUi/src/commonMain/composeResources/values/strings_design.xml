@@ -10,6 +10,10 @@
     <string name="status_not_connected">Not connected</string>
     <string name="status_offline">Offline</string>
     <string name="image_loading">Loading image</string>
+    <string name="image_loading_named">Loading image %1$s</string>
+    <string name="image_load_failed">Couldn't load image</string>
+    <string name="image_failure_not_connected">Not connected</string>
+    <string name="image_failure_timed_out">Timed out</string>
     <string name="image_failed_format">This image format can't be shown inline</string>
     <string name="image">Image</string>
     <string name="open">Open</string>

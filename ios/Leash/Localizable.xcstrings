@@ -3802,6 +3802,16 @@
         }
       }
     },
+    "Couldn't load image": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图片加载失败"
+          }
+        }
+      }
+    },
     "Couldn't load the conversation": {
       "localizations": {
         "zh-Hans": {
@@ -6222,12 +6232,54 @@
         }
       }
     },
+    "image.failure.notConnected": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没连上 bridge"
+          }
+        }
+      }
+    },
+    "image.failure.timedOut": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timed out"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载超时"
+          }
+        }
+      }
+    },
     "Loading image": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "正在载入图片"
+          }
+        }
+      }
+    },
+    "Loading image %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在载入图片 %@"
           }
         }
       }
