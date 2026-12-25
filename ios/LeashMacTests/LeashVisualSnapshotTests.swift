@@ -9,15 +9,6 @@ import XCTest
 /// for visual inspection; normal test runs validate offscreen rendering, non-blank pixels, and layout invariants.
 @MainActor
 final class LeashVisualSnapshotTests: XCTestCase {
-    private var snapshotDir: URL? {
-        let raw = ProcessInfo.processInfo.environment["LEASH_SNAPSHOT_DIR"]
-            ?? (try? String(contentsOfFile: "/tmp/leash_snapshot_target.txt", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))
-        guard let raw, !raw.isEmpty else { return nil }
-        let url = URL(fileURLWithPath: raw, isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }
-
     private func makeRichModel() -> AppModel {
         let model = AppModel()
         model.connection = .connected
@@ -142,89 +133,6 @@ final class LeashVisualSnapshotTests: XCTestCase {
             "pricing": ["cachedModels": 0],
         ]
         return try! json.decoded(as: UsageReport.self, what: "sample usage report")
-    }
-
-    /// Renders a SwiftUI view inside an offscreen AppKit `NSHostingView` with exact `NSAppearance`
-    /// and validates pixel output (non-blank, non-uniform) while optionally exporting a 2x Retina PNG.
-    @discardableResult
-    private func renderSnapshot<V: View>(
-        _ name: String,
-        size: CGSize,
-        dark: Bool,
-        view: V
-    ) -> NSBitmapImageRep {
-        let appearanceName: NSAppearance.Name = dark ? .darkAqua : .aqua
-        let appearance = NSAppearance(named: appearanceName)!
-        let wrapped = view
-            .frame(width: size.width, height: size.height)
-            .environment(\.colorScheme, dark ? .dark : .light)
-
-        var rep: NSBitmapImageRep!
-        appearance.performAsCurrentDrawingAppearance {
-            let hosting = NSHostingView(rootView: wrapped)
-            hosting.appearance = appearance
-            hosting.frame = CGRect(origin: .zero, size: size)
-            hosting.layoutSubtreeIfNeeded()
-
-            let window = NSWindow(
-                contentRect: CGRect(origin: .zero, size: size),
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            window.appearance = appearance
-            window.backgroundColor = dark ? NSColor(srgbRed: 0.03, green: 0.035, blue: 0.055, alpha: 1) : NSColor.windowBackgroundColor
-            window.contentView = hosting
-            hosting.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
-            hosting.layoutSubtreeIfNeeded()
-
-            let pixelW = Int(size.width * 2)
-            let pixelH = Int(size.height * 2)
-            let bitmap = NSBitmapImageRep(
-                bitmapDataPlanes: nil,
-                pixelsWide: pixelW,
-                pixelsHigh: pixelH,
-                bitsPerSample: 8,
-                samplesPerPixel: 4,
-                hasAlpha: true,
-                isPlanar: false,
-                colorSpaceName: .deviceRGB,
-                bytesPerRow: 0,
-                bitsPerPixel: 0
-            )!
-            bitmap.size = size
-            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
-            rep = bitmap
-            window.orderOut(nil)
-        }
-
-        XCTAssertEqual(rep.pixelsWide, Int(size.width * 2), "\(name): expected 2x width")
-        XCTAssertEqual(rep.pixelsHigh, Int(size.height * 2), "\(name): expected 2x height")
-        assertNotBlank(rep, name: name)
-
-        if let dir = snapshotDir, let png = rep.representation(using: .png, properties: [:]) {
-            let out = dir.appendingPathComponent("\(name).png")
-            try? png.write(to: out)
-        }
-        return rep
-    }
-
-    private func assertNotBlank(_ rep: NSBitmapImageRep, name: String) {
-        guard let data = rep.bitmapData else {
-            XCTFail("\(name): missing bitmap data")
-            return
-        }
-        let step = max(1, (rep.pixelsWide * rep.pixelsHigh) / 4000)
-        var minLum = 255
-        var maxLum = 0
-        for px in stride(from: 0, to: rep.pixelsWide * rep.pixelsHigh, by: step) {
-            let off = px * 4
-            let lum = (Int(data[off]) * 299 + Int(data[off + 1]) * 587 + Int(data[off + 2]) * 114) / 1000
-            if lum < minLum { minLum = lum }
-            if lum > maxLum { maxLum = lum }
-        }
-        XCTAssertGreaterThan(maxLum - minLum, 12, "\(name): rendered image appears blank or flat (lum range \(minLum)...\(maxLum))")
     }
 
     // MARK: - Snapshot Suites
