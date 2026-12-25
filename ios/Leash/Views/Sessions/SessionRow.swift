@@ -76,10 +76,9 @@ struct FolderSessionsView: View {
         .searchable(text: $search, prompt: "Search conversations")
     }
 }
-#endif
 
 struct FolderGroup: Identifiable {
-    let id: String          // agent + "|" + cwd (iPhone); the folder alone, or "General" (Mac)
+    let id: String          // agent + "|" + cwd
     let agent: String
     let folder: String
     let items: [SessionSummary]
@@ -92,82 +91,19 @@ struct SessionRow: View, Equatable {
     var draft: String?
     /// A turn ended here since it was last opened (AppModel.isUnread).
     var unread = false
-    #if os(macOS)
-    /// The Mac's sidebar row is selected: the title takes a heavier weight on the calm selection tint.
-    var selected = false
-    #endif
     /// Project folder name shown when the row is promoted above its folder ("Needs you", "Working").
     var folderLabel: String? = nil
     /// The row sits on the accent fill of a selected sidebar row (the Mac): ink turns white, as the system's rows do.
     @Environment(\.backgroundProminence) private var prominence
 
     static func == (lhs: SessionRow, rhs: SessionRow) -> Bool {
-        #if os(macOS)
-        return lhs.session == rhs.session && lhs.showAgent == rhs.showAgent && lhs.draft == rhs.draft
-            && lhs.unread == rhs.unread && lhs.selected == rhs.selected && lhs.folderLabel == rhs.folderLabel
-        #else
         return lhs.session == rhs.session && lhs.showAgent == rhs.showAgent && lhs.draft == rhs.draft
             && lhs.unread == rhs.unread && lhs.folderLabel == rhs.folderLabel
-        #endif
     }
     private var onAccent: Bool { prominence == .increased }
-    #if os(macOS)
-    // the Mac's own sidebar draws a calm selection tint, so the inks stay as they are
-    private var ink: Color { Theme.textPrimary }
-    private var quietInk: Color { Theme.textTertiary }
-    #else
     private var ink: Color { onAccent ? .white : Theme.textPrimary }
     private var quietInk: Color { onAccent ? Color.white.opacity(0.75) : Theme.textSecondary }
-    #endif
 
-    #if os(macOS)
-    /// Title over "agent · time"; no gutter is kept for the unread dot, it leads the title only when unread.
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if unread {
-                        Circle().fill(Theme.accent)
-                            .frame(width: 6, height: 6)
-                            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
-                            .accessibilityLabel(Text("Unread"))
-                            .transition(Motion.pop)
-                    }
-                    Text(session.displayTitle)
-                        .font(selected ? Theme.MacFont.sidebarTitle.weight(.semibold) : Theme.MacFont.sidebarTitle)
-                        .foregroundStyle(ink)
-                        .lineLimit(1)
-                }
-                HStack(spacing: 5) {
-                    if showAgent { AgentIcon(agent: session.agent, size: 12) }
-                    if let folderLabel {
-                        Text(verbatim: folderLabel)
-                            .foregroundStyle(quietInk)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        if session.thread != nil || draft != nil || session.updatedAt != nil {
-                            Text(verbatim: "·").foregroundStyle(quietInk)
-                        }
-                    }
-                    if let thread = session.thread { threadLine(thread) }
-                    if let draft { draftLine(draft) }
-                    if let d = session.updatedAt {
-                        Text(d, format: .relative(presentation: .named))
-                            .foregroundStyle(quietInk)
-                            .fixedSize()
-                            .layoutPriority(1)
-                    }
-                }
-                .font(Theme.MacFont.sidebarMeta)
-                .lineLimit(1)
-            }
-            .animation(Motion.quick, value: unread)
-            Spacer(minLength: 4)
-            ZStack { statusGlyph }
-                .animation(Motion.quick, value: status)
-        }
-    }
-    #else
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             // Mail's unread dot, in a gutter every row keeps so titles never shift; it sits on the title's first line
@@ -212,7 +148,6 @@ struct SessionRow: View, Equatable {
         }
         .padding(.vertical, 3)
     }
-    #endif
 
     /// The Team thread this conversation is one agent's part of: its title after a team glyph.
     @ViewBuilder private func threadLine(_ title: String, hasMore: Bool? = nil) -> some View {
@@ -251,25 +186,6 @@ struct SessionRow: View, Equatable {
 
     /// The trailing glyph cross-fades in place (ZStack, so old and new overlap) instead of popping.
     @ViewBuilder private var statusGlyph: some View {
-        #if os(macOS)
-        switch status {
-        case .needsYou:
-            Image(systemName: "hand.raised.fill").font(.system(size: 10.5)).foregroundStyle(Theme.attention)
-                .frame(width: 22, height: 22)
-                .background(Theme.attention.opacity(0.15), in: Circle())
-                .transition(Motion.pop)
-        case .running:
-            ActivitySpinner(size: 14, color: Theme.textSecondary)
-                .transition(.opacity)
-        case .locked:
-            Image(systemName: "lock.fill").font(.system(size: 12)).foregroundStyle(Theme.textTertiary)
-                .frame(width: 22, height: 22)
-                .accessibilityLabel(Text("Running on your computer"))
-                .transition(Motion.pop)
-        case .none:
-            EmptyView()
-        }
-        #else
         switch status {
         case .needsYou:
             Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(onAccent ? .white : Theme.attention)
@@ -292,67 +208,6 @@ struct SessionRow: View, Equatable {
         case .none:
             EmptyView()
         }
-        #endif
-    }
-}
-
-#if os(macOS)
-/// A row of the Mac's sidebar: a hover fill, and when selected a calm accent tint with a 3 × 16 pt accent bar on its
-/// leading edge that glides between rows via `matchedGeometryEffect` (no white-on-accent inversion).
-struct MacSidebarRow<Content: View>: View {
-    let selected: Bool
-    let selectionNS: Namespace.ID
-    let action: () -> Void
-    let content: Content
-    @State private var hovering = false
-
-    init(selected: Bool, selectionNS: Namespace.ID, action: @escaping () -> Void, @ViewBuilder content: () -> Content) {
-        self.selected = selected
-        self.selectionNS = selectionNS
-        self.action = action
-        self.content = content()
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-        Button(action: action) {
-            content
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background {
-                    if selected {
-                        shape.fill(Theme.macSelectedBg)
-                            .matchedGeometryEffect(id: "sidebar.selection.bg", in: selectionNS)
-                    } else if hovering {
-                        shape.fill(Theme.macHoverBg)
-                    }
-                }
-                .overlay(alignment: .leading) {
-                    if selected {
-                        Capsule().fill(Theme.accent)
-                            .frame(width: 3, height: 16)
-                            .padding(.leading, 1)
-                            .matchedGeometryEffect(id: "sidebar.selection.bar", in: selectionNS)
-                    }
-                }
-                .contentShape(shape)
-        }
-        .buttonStyle(.pressable(scale: 0.985))
-        .onHover { hovering = $0 }
-        .animation(Motion.quick, value: hovering)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-extension View {
-    /// A quiet card at the top of the Mac's sidebar (pairing, connection and agent problems).
-    func macSidebarCard() -> some View {
-        self
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
-            .padding(.top, 8)
     }
 }
 #endif

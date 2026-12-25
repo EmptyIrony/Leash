@@ -14,8 +14,7 @@ struct MacRootView: View {
         @Bindable var projects = navigation.projects
         NavigationSplitView(columnVisibility: $columnVisibility) {
             MacSidebarView(
-                onOpenSwitcher: { withAnimation(Motion.quick) { navigation.showQuickSwitcher = true } },
-                onOpenQuota: { navigation.showQuota = true }
+                onOpenSwitcher: { withAnimation(Motion.quick) { navigation.showQuickSwitcher = true } }
             )
             .navigationSplitViewColumnWidth(min: 204, ideal: 226, max: 300)
         } detail: {
