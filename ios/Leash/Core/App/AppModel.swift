@@ -96,6 +96,8 @@ final class AppModel {
     }
     /// when each running turn began
     @ObservationIgnored var turnStarts: [String: Date] = [:]
+    /// Sessions the user wrote into directly on this device (so a task conversation behaves like an ordinary one).
+    @ObservationIgnored var userPromptedSessions: Set<String> = []
     @ObservationIgnored var backgroundJobs = 0
     /// Conversations started with Phone Use (the bridge says so on create and attach), kept across launches.
     @ObservationIgnored private(set) var phoneUseSessions: Set<String> = [] { didSet { if persistSettings { UserDefaults.standard.set(Array(phoneUseSessions), forKey: "phoneUseSessions") } } }

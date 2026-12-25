@@ -70,6 +70,9 @@ class AppModel(
     var sceneActive = false
         private set
     internal val turnStarts = mutableMapOf<String, Long>()
+    /** Sessions the user wrote into directly on this device (so a task conversation behaves like an ordinary one). */
+    internal val userPromptedSessions = mutableSetOf<String>()
+    internal var projectAlertState = ProjectAlertPolicy.AlertState()
     fun turnStartedAtMs(sessionId: String): Long? = turnStarts[sessionId]
     internal var listVersion = 0
     var queueUndoWindowMs = 4_000L

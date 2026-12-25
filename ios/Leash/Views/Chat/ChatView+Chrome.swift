@@ -197,8 +197,8 @@ extension ChatView {
         return base
             .haptic(.impact(weight: .light), trigger: sendTick)                                   // message leaves
             .haptic(.impact(flexibility: .rigid, intensity: 0.9), trigger: stopTick)              // hard stop
-            .haptic(.warning, trigger: pendingHere.count) { old, new in new > old }               // agent needs you
-            .haptic(.success, trigger: store.running) { was, now in was && !now && turnWasLong }  // long task done
+            .haptic(.warning, trigger: pendingHere.count) { old, new in new > old && scenePhase == .active && model.isOnScreen(store.sessionId) }
+            .haptic(.success, trigger: store.running) { was, now in was && !now && turnWasLong && scenePhase == .active && model.isOnScreen(store.sessionId) }
             #if os(macOS)
             .haptic(.selection, trigger: images.count + files.count) { old, new in new > old }     // photo / file attached
             #endif

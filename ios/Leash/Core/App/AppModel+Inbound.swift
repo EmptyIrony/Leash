@@ -108,8 +108,12 @@ extension AppModel {
             let wasBusy = running.contains(sid)
             let began = turnStarts[sid] ?? stores[sid]?.turnStartedAt
             if isBusy { running.insert(sid) } else { running.remove(sid) }
-            if wasBusy && !isBusy && !sceneActive {
-                turnEndedOffScreen(sid, agent: turn.agentId, stopReason: turn.stopReason, began: began)
+            if wasBusy && !isBusy {
+                let userPrompted = userPromptedSessions.contains(sid)
+                if stores[sid]?.queued.isEmpty ?? true { userPromptedSessions.remove(sid) }
+                if !sceneActive {
+                    turnEndedOffScreen(sid, agent: turn.agentId, stopReason: turn.stopReason, began: began, userPrompted: userPrompted)
+                }
             }
             syncKeepRunning()
             let startedAt = turn.startedAt.map { Date(timeIntervalSince1970: $0 / 1000) }
@@ -256,7 +260,7 @@ extension AppModel {
         refreshPendingCounts()
         if notify {
             lastAttention = req
-            if !isOnScreen(req.sessionId) { Haptics.warning() }
+            if sceneActive && !isOnScreen(req.sessionId) { Haptics.warning() }
             // off screen Leash alerts itself (and Bark stays quiet), on the one device that should: alertsHere
             let alerted = !sceneActive && alertsHere && notifier.request(req, label: agentLabel(req.agentId), conversation: conversationTitle(req.sessionId))
             if alerted { noticed(key: key) }

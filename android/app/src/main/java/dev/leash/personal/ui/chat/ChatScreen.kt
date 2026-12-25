@@ -279,13 +279,18 @@ fun ChatScreen(
 
     LaunchedEffect(running, store.turnStartedAtMs) { store.forgetRemovedQueued() }
     var lastPending by remember { mutableIntStateOf(pending.size) }
-    LaunchedEffect(pending.size) { if (pending.size > lastPending) buzz(Haptic.Warning); lastPending = pending.size }
+    LaunchedEffect(pending.size) {
+        if (pending.size > lastPending && model.sceneActive && model.visibleSessionId == sessionId) buzz(Haptic.Warning)
+        lastPending = pending.size
+    }
     var wasRunning by remember { mutableStateOf(running) }
     LaunchedEffect(running) {
         val started = store.turnStartedAtMs
         if (wasRunning && !running && (stopReason == null || stopReason == "end_turn")) {
             settleTick++
-            if (started != null && Clock.now() - started >= 8_000) buzz(Haptic.Success)
+            if (started != null && Clock.now() - started >= 8_000 && model.sceneActive && model.visibleSessionId == sessionId) {
+                buzz(Haptic.Success)
+            }
         }
         wasRunning = running
     }

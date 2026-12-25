@@ -27,6 +27,7 @@ extension AppModel {
     /// queued) right after the current step finishes without stopping running tools.
     func send(_ s: ChatStore, text: String, images: [Data], files: [PendingFile] = [], steer: Bool = false) {
         guard !text.isEmpty || !images.isEmpty || !files.isEmpty else { return }
+        userPromptedSessions.insert(s.sessionId)
         let now = canGoOut(s)
         let item = outbox.write(text, images: images, files: files, steer: steer, in: s.sessionId, agent: s.agent, after: basis(s), sendingNow: now)
         if now, s.running {

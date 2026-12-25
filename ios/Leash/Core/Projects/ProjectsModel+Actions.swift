@@ -112,6 +112,7 @@ extension ProjectsModel {
     func reply(_ text: String, images: [Data] = [], attachments: [JSON] = [], to taskId: String, in id: String) async throws {
         guard !text.trimmed.isEmpty || !images.isEmpty || !attachments.isEmpty else { return }
         guard !isSample else { withAnimation(Motion.layout) { sample.reply(text.trimmed, to: taskId, in: id) }; return }
+        if let sid = task(taskId, in: id)?.sessionId { app.userPromptedSessions.insert(sid) }
         let pictures = images.map { TeamImage(mimeType: "image/jpeg", data: $0.base64EncodedString()) }
         let files = try attachments.map { try $0.decoded(as: TeamAttachment.self, what: "attachment") }
         let p = ProjectTaskReplyParams(projectId: id, taskId: taskId, text: text.nonBlank, images: pictures.isEmpty ? nil : pictures,

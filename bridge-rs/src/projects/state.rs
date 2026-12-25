@@ -64,6 +64,12 @@ pub struct TaskRec {
     /// its worktree is being merged or removed
     #[serde(skip)]
     pub tidying: bool,
+    /// the turn under way (or just ended) had a message directly from the user
+    #[serde(skip)]
+    pub by_user: bool,
+    /// the user sent a reply/prompt queued for this task's next turn
+    #[serde(skip)]
+    pub user_sent: bool,
 }
 
 impl TaskRec {

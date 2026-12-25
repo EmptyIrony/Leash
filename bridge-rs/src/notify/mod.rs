@@ -226,11 +226,13 @@ impl BarkNotifier {
     fn turn_end(self: &Arc<Self>, hub: &Arc<dyn Watched>, s: &SessionView) {
         let reason = s.last_stop_reason.clone().unwrap_or_default();
         if reason == "cancelled" { return; }   // you pressed Stop yourself
-        // a project's conversations: its notices speak for the tasks, and what the bridge woke the coordinator for is theirs
-        if self.place_of(hub, &s.session_id).is_some_and(|p| !p.by_user) { return; }
-        // the turn end comes before a queued follow-up is flushed; decide once that has happened
+        // the turn end comes before a queued follow-up is flushed (and before projects reads the turn's last events);
+        // decide once both have happened
         let (me, hub, s) = (self.clone(), hub.clone(), s.clone());
         rt::set_timeout(0, move || {
+            // a project's task conversations only alert here when the user wrote into them directly;
+            // the coordinator's own turns always speak for the project (including turns woken by task news)
+            if me.place_of(&hub, &s.session_id).is_some_and(|p| p.task.is_some() && !p.by_user) { return; }
             let live = hub.session(&s.session_id).unwrap_or_else(|| s.clone());
             if live.running { return; }   // a queued message continued the turn
             let t = &me.s.text;

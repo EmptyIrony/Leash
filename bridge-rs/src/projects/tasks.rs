@@ -49,7 +49,7 @@ impl Projects {
                 worktree, handoff: None, outputs: vec![], spans: vec![], stats: ProjectStats::default(), created_at: now, updated_at: now,
             },
             entries: vec![], brief: n.brief.clone(), cwd: n.cwd, briefed: false, since: now, tree, paths: vec![], summed_up: false, marked: false,
-            live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false,
+            live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false, by_user: false, user_sent: false,
         };
         t.entry(ProjectEntryKind::Brief, |e| { e.agent = Some(n.agent); e.text = Some(clip_str(&n.brief, MAX_TEXT)); });
         p.tasks.push(t);
@@ -175,13 +175,17 @@ impl Projects {
         let now = p.updated_at;
         let Some(t) = p.task_mut(tid) else { return };
         t.task.updated_at = now;
-        let waiting = t.task.wait.clone().filter(|w| w.request_key.is_none() && t.task.status == ProjectTaskStatus::WaitingOnYou).map(|w| (w, t.task.clone()));
+        let waiting = t.task.wait.clone()
+            .filter(|w| w.request_key.is_none() && t.task.status == ProjectTaskStatus::WaitingOnYou && !matches!(w.reason, ProjectWaitReason::Decision | ProjectWaitReason::Stopped))
+            .map(|w| (w, t.task.clone()));
         let through = p.batch && !p.tasks.iter().any(TaskRec::under_way);
         if through { p.batch = false; }
         if tell && !p.archived() {
             if p.wakes && !p.news.iter().any(|x| x == tid) { p.news.push(tid.to_string()); }
         } else { p.news.retain(|x| x != tid); }
-        if heard && !p.archived() {
+        // Only fall back to direct task/round notices when the coordinator will not be told or cannot answer.
+        let will_wake = tell && !self.coordinator_unavailable(p);
+        if heard && !p.archived() && !will_wake {
             // one or the other: a round that ends with a task waiting has been heard of
             if let Some((w, t)) = waiting {
                 self.notice(Notice::Waiting { agent_label: self.label(&t.agent), project_id: p.id.clone(), project: p.name.clone(), task_id: t.id, title: t.title, reason: w.reason, detail: w.detail, at: w.at });
@@ -217,6 +221,10 @@ impl Projects {
         if !say.text.is_empty() { t.entry(kind, |e| e.text = Some(clip_str(&say.text, MAX_TEXT))); }
         t.task.updated_at = rt::now_ms();
         let by = say.by;
+        if by == ProjectAuthor::You {
+            t.user_sent = true;
+            if t.live.is_some() { t.by_user = true; }
+        }
         if t.homeless() || t.task.session_id.is_none() {
             // its worktree is gone, or it never got to start: it goes on in a new conversation
             let home = st.project(pid).map(|p| p.cwd.clone()).unwrap_or_default();
@@ -294,7 +302,9 @@ impl Projects {
         let same = t.task.status == status && status != ProjectTaskStatus::WaitingOnYou;
         t.marked = true;
         if !same { t.stand_noted(status, decision.and_then(|d| wait(ProjectWaitReason::Decision, Some(d)))); }
-        self.settled(&mut st, pid, tid, false, by == ProjectAuthor::Coordinator && status == ProjectTaskStatus::WaitingOnYou);
+        let _ = by;
+        // Coordinator calls set_task_status during its own turn and answers; only that answer signals.
+        self.settled(&mut st, pid, tid, false, false);
         Ok(())
     }
 

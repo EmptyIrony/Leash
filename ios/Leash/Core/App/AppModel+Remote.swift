@@ -212,13 +212,15 @@ extension AppModel {
 
     func conversationTitle(_ sid: String?) -> String? {
         guard let sid else { return nil }
-        return sessions.first(where: { $0.id == sid })?.displayTitle ?? existingStore(sid)?.title
+        return sessions.first(where: { $0.id == sid })?.displayTitle
+            ?? existingStore(sid)?.title
+            ?? projectsBoard?.projects.first(where: { $0.coordinator.sessionId == sid })?.name
     }
 
     /// A turn ended while Leash runs off screen: say so ourselves and tell the bridge, so Bark doesn't too.
-    func turnEndedOffScreen(_ sid: String, agent: String?, stopReason: String?, began: Date?) {
-        // a project's tasks end turns all day: ProjectAlerts says what matters
-        guard !ProjectAlerts.shared.coversTurnEnd(of: sid) else { return }
+    func turnEndedOffScreen(_ sid: String, agent: String?, stopReason: String?, began: Date?, userPrompted: Bool = false) {
+        // a project's sub-tasks end turns silently while the coordinator speaks for them (unless the user wrote into the task)
+        guard !ProjectAlerts.shared.coversTurnEnd(of: sid, userPrompted: userPrompted) else { return }
         let agent = agent ?? existingStore(sid)?.agent ?? sessions.first(where: { $0.id == sid })?.agent ?? "agy"
         guard alertsHere, notifier.turnEnded(sessionId: sid, agent: agent, label: agentLabel(agent), conversation: conversationTitle(sid),
                                  stopReason: stopReason, began: began) else { return }
