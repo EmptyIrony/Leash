@@ -95,14 +95,6 @@ struct LeashCommands: Commands {
                 navigation.showDailyReceipt = true
             }
             .keyboardShortcut("d", modifiers: [.command, .shift])
-            Button("Pin Ambient Floating Pill") {
-                let pinned = MacAmbientPillController.shared.togglePinned()
-                MacToastCenter.shared.show(
-                    pinned ? String(localized: "Ambient pill pinned") : String(localized: "Ambient pill set to auto"),
-                    systemImage: pinned ? "pin.fill" : "sparkles"
-                )
-            }
-            .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Refresh") {
                 Task {
                     await model.refreshSessions()

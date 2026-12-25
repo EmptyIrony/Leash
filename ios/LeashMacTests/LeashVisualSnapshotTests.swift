@@ -144,26 +144,6 @@ final class LeashVisualSnapshotTests: XCTestCase {
         return try! json.decoded(as: UsageReport.self, what: "sample usage report")
     }
 
-    private func makePendingApproval(sessionId: String) -> PendingRequest {
-        PendingRequest(
-            key: "claude:req-1",
-            agentId: "claude",
-            method: "session/request_permission",
-            sessionId: sessionId,
-            params: [
-                "toolCall": [
-                    "title": .string("Run shell command"),
-                    "kind": .string("execute"),
-                    "rawInput": ["command": .string("swift test --filter LeashKineticCraftTests")],
-                ],
-                "options": .array([
-                    ["optionId": .string("allow_once"), "name": .string("Allow Once"), "kind": .string("allow_once")],
-                    ["optionId": .string("reject_once"), "name": .string("Reject"), "kind": .string("reject_once")],
-                ]),
-            ]
-        )
-    }
-
     /// Renders a SwiftUI view inside an offscreen AppKit `NSHostingView` with exact `NSAppearance`
     /// and validates pixel output (non-blank, non-uniform) while optionally exporting a 2x Retina PNG.
     @discardableResult
@@ -304,61 +284,6 @@ final class LeashVisualSnapshotTests: XCTestCase {
                     .frame(width: 440)
             }
         )
-    }
-
-    func testAmbientPillCompactAndExpandedStates() {
-        let model = makeRichModel()
-        let controller = MacAmbientPillController.shared
-
-        // Compact working on light desktop wallpaper
-        controller.configureForSnapshot(visible: true, expanded: false)
-        renderSnapshot(
-            "07_pill_compact_working_lightbg",
-            size: CGSize(width: 300, height: 84),
-            dark: false,
-            view: ZStack {
-                LinearGradient(colors: [Color(red: 0.89, green: 0.92, blue: 0.97), Color(red: 0.82, green: 0.86, blue: 0.93)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                MacAmbientPillView(controller: controller, model: model)
-            }
-        )
-
-        // Expanded working on dark desktop
-        controller.configureForSnapshot(visible: true, expanded: true)
-        renderSnapshot(
-            "08_pill_expanded_working_darkbg",
-            size: CGSize(width: 400, height: 196),
-            dark: true,
-            view: ZStack {
-                Color(red: 0.07, green: 0.08, blue: 0.12)
-                MacAmbientPillView(controller: controller, model: model)
-            }
-        )
-
-        // Pending approval compact + expanded on light wallpaper
-        let approval = makePendingApproval(sessionId: "ses-claude")
-        model.pending[approval.key] = approval
-        controller.configureForSnapshot(visible: true, expanded: false)
-        renderSnapshot(
-            "09_pill_compact_approval_lightbg",
-            size: CGSize(width: 300, height: 84),
-            dark: false,
-            view: ZStack {
-                Color(red: 0.92, green: 0.93, blue: 0.96)
-                MacAmbientPillView(controller: controller, model: model)
-            }
-        )
-        controller.configureForSnapshot(visible: true, expanded: true)
-        renderSnapshot(
-            "10_pill_expanded_approval_lightbg",
-            size: CGSize(width: 400, height: 210),
-            dark: false,
-            view: ZStack {
-                Color(red: 0.92, green: 0.93, blue: 0.96)
-                MacAmbientPillView(controller: controller, model: model)
-            }
-        )
-
-        controller.configureForSnapshot(visible: false, expanded: false)
     }
 
     func testLivingHorizonInsideRoundedComposerDarkAndLight() {

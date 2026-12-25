@@ -8,8 +8,6 @@ import XCTest
 final class LeashKineticCraftTests: XCTestCase {
     override func tearDown() {
         UserDefaults.standard.removeObject(forKey: MacIgnitionOverlay.enabledDefaultsKey)
-        UserDefaults.standard.removeObject(forKey: MacAmbientPillController.enabledDefaultsKey)
-        UserDefaults.standard.removeObject(forKey: MacAmbientPillController.alwaysShowDefaultsKey)
         super.tearDown()
     }
 
@@ -62,21 +60,6 @@ final class LeashKineticCraftTests: XCTestCase {
         XCTAssertTrue(exchange?.responseTruncated ?? false)
         XCTAssertTrue(exchange?.assistantResponse.contains("OPENING_CONTEXT_MARKER") ?? false)
         XCTAssertTrue(exchange?.assistantResponse.contains("FINAL_CONCLUSION_MARKER") ?? false)
-    }
-
-    func testAmbientPillTogglePinnedEnablesAndFlips() {
-        let controller = MacAmbientPillController.shared
-        controller.isEnabled = false
-        controller.alwaysShow = false
-
-        let pinned = controller.togglePinned()
-        XCTAssertTrue(pinned)
-        XCTAssertTrue(controller.isEnabled)
-        XCTAssertTrue(controller.alwaysShow)
-
-        let unpinned = controller.togglePinned()
-        XCTAssertFalse(unpinned)
-        XCTAssertFalse(controller.alwaysShow)
     }
 
     func testSplitPaneFocusedRoutingAndSwap() {
