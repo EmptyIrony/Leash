@@ -37,18 +37,25 @@ object ComposerLogic {
     fun enabled(agentReady: Boolean, attached: Boolean): Boolean = agentReady && attached
 
     /**
+     * A message can be written and sent: also without a connection, or while the conversation still loads. It goes out as soon
+     * as it can; a shell command or a side question needs [enabled].
+     */
+    fun canWrite(agentReady: Boolean, connected: Boolean, attached: Boolean, locked: Boolean, loadFailed: Boolean): Boolean =
+        !locked && (!connected || (agentReady && (attached || !loadFailed)))
+
+    /**
      * Whether the primary circle can act. A side question is not held back by a running turn (that is what it is for) but
-     * needs room among the open ones; a shell command needs the agent idle; files being uploaded hold the message back.
+     * needs room among the open ones; a shell command needs the agent idle.
      */
     fun canSend(
-        enabled: Boolean, draft: String, kind: DraftKind = DraftKind.Message, hasAttachments: Boolean = false, uploading: Boolean = false,
+        enabled: Boolean, draft: String, kind: DraftKind = DraftKind.Message, hasAttachments: Boolean = false,
         running: Boolean = false, shellRunning: Boolean = false, sideQuestionsFull: Boolean = false,
     ): Boolean {
         if (!enabled) return false
         return when (kind) {
             DraftKind.SideQuestion -> sideQuestion(draft).isNotEmpty() && !sideQuestionsFull
             DraftKind.Shell -> shellCommand(draft).isNotEmpty() && !running && !shellRunning
-            DraftKind.Message -> !uploading && hasDraft(draft, hasAttachments)
+            DraftKind.Message -> hasDraft(draft, hasAttachments)
         }
     }
 

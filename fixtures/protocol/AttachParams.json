@@ -4,5 +4,9 @@
   "epoch": "e-7f3a",
   "cwd": "/Users/me/game",
   "paged": true,
+  "outbox": [
+    "p-1",
+    "p-2"
+  ],
   "agent": "claude"
 }

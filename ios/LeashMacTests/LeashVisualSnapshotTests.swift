@@ -476,4 +476,33 @@ final class LeashVisualSnapshotTests: XCTestCase {
             ).environment(model)
         )
     }
+
+    /// A message the bridge does not have yet, in each state its caption has.
+    func testOutgoingMessagesDarkAndLight() {
+        let rows: [(String, OutgoingMessage.Note)] = [
+            ("Run the tests again and fix what is red.", .sending),
+            ("Then update the changelog.", .waiting),
+            ("And ship it tonight.", .notSent),
+            ("Tag the release.", .unsure),
+        ]
+        for dark in [true, false] {
+            renderSnapshot(
+                dark ? "18_outgoing_dark" : "19_outgoing_light",
+                size: CGSize(width: 620, height: 380),
+                dark: dark,
+                view: ZStack {
+                    Theme.bgBase
+                    VStack(alignment: .leading, spacing: 24) {
+                        ForEach(rows, id: \.0) { text, note in
+                            VStack(alignment: .leading, spacing: 4) {
+                                UserBubble(item: MessageItem(role: .user, text: text, messageId: nil))
+                                OutgoingCaption(note: note, canSend: true, send: {}, discard: {})
+                            }
+                        }
+                    }
+                    .padding(24)
+                }
+            )
+        }
+    }
 }

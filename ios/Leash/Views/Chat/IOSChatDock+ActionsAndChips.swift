@@ -7,7 +7,6 @@ extension IOSChatDock {
 
     func clearComposerError() {
         store.composerError = nil
-        composer.uploadError = nil
     }
 
     func stopTurn() {
@@ -48,9 +47,8 @@ extension IOSChatDock {
         }
         guard canSend, !isShell, !isBtw else { return }
         clearComposerError()
-        let hadFiles = !composer.files.isEmpty
         sendDraft(steer: store.running)
-        if !hadFiles { onSent() }
+        onSent()
         sendTick += 1
     }
 
@@ -65,7 +63,6 @@ extension IOSChatDock {
             sendTick += 1
             return
         }
-        let hadFiles = !composer.files.isEmpty
         let wasShell = isShell
         var t = Transaction()
         t.disablesAnimations = true
@@ -77,40 +74,16 @@ extension IOSChatDock {
                 sendDraft(steer: false)
             }
         }
-        if wasShell || !hadFiles { onSent() }
+        onSent()
         sendTick += 1
     }
 
     func sendDraft(steer: Bool) {
-        let text = composer.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let imgs = composer.images.map(\.data)
-        let imgIDs = Set(composer.images.map(\.id))
-        guard !composer.files.isEmpty else {
-            model.send(store, text: text, images: imgs, steer: steer)
-            composer.draft = ""
-            composer.images = []
-            return
-        }
-        let picked = composer.files
-        composer.uploading = true
-        Task {
-            defer { composer.uploading = false }
-            do {
-                var links: [JSON] = []
-                for f in picked { links.append(try await model.upload(f, to: store)) }
-                withAnimation(Motion.layout) {
-                    model.send(store, text: text, images: imgs, attachments: links, steer: steer && store.running)
-                    if composer.draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { composer.draft = "" }
-                    composer.images.removeAll { imgIDs.contains($0.id) }
-                    composer.files.removeAll { f in picked.contains { $0.id == f.id } }
-                }
-                onSent()
-            } catch {
-                store.composerError = error.localizedDescription
-                composer.uploadError = store.composerError
-                Haptics.error()
-            }
-        }
+        model.send(store, text: composer.draft.trimmingCharacters(in: .whitespacesAndNewlines), images: composer.images.map(\.data),
+                   files: composer.files, steer: steer)
+        composer.draft = ""
+        composer.images = []
+        composer.files = []
     }
 
     func loadPicked(_ items: [PhotosPickerItem]) {

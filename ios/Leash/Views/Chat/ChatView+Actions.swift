@@ -154,7 +154,7 @@ extension ChatView {
             sendDraft(steer: store.running)
             pinned = true
         }
-        if files.isEmpty { followSend(wasAtEnd: wasAtEnd) }
+        followSend(wasAtEnd: wasAtEnd)
         sendTick += 1
     }
 
@@ -225,45 +225,19 @@ extension ChatView {
             pinned = true
         }
         #endif
-        if isShell || files.isEmpty { followSend(wasAtEnd: wasAtEnd) }
+        followSend(wasAtEnd: wasAtEnd)
         sendTick += 1
     }
 
     func clearComposerError() {
         store.composerError = nil
-        uploadError = nil
     }
 
-    /// Text, photos and files go out as one message; picked files are stored on the agent's host first and the
-    /// prompt points at them. The composer keeps them (and shows why) if an upload fails.
+    /// Text, photos and files go out as one message. It is in the transcript at once; if the bridge refuses it, all of it
+    /// comes back here with the reason.
     func sendDraft(steer: Bool) {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let imgs = images
-        guard !files.isEmpty else {
-            model.send(store, text: text, images: imgs, steer: steer)
-            draft = ""; images = []
-            return
-        }
-        let picked = files
-        uploading = true
-        Task {
-            defer { uploading = false }
-            do {
-                var links: [JSON] = []
-                for f in picked { links.append(try await model.upload(f, to: store)) }
-                withAnimation(Motion.layout) {
-                    model.send(store, text: text, images: imgs, attachments: links, steer: steer && store.running)
-                    if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
-                    if images == imgs { images = [] }
-                    files.removeAll { f in picked.contains { $0.id == f.id } }
-                }
-                if pinned { followSend(wasAtEnd: lastExactAtEnd) }
-            } catch {
-                store.composerError = error.localizedDescription
-                uploadError = store.composerError
-                Haptics.error()
-            }
-        }
+        model.send(store, text: draft.trimmingCharacters(in: .whitespacesAndNewlines), images: images, files: files, steer: steer)
+        draft = ""; images = []; files = []
     }
 }
 

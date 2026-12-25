@@ -150,7 +150,8 @@ final class FakeBridgeReplayTests: XCTestCase {
         XCTAssertEqual(store.entries.count, 3)
 
         model.send(store, text: "hello-mac-replay", images: [])
-        XCTAssertNotNil(store.pendingEcho)
+        XCTAssertEqual(store.outgoing.count, 1)
+        XCTAssertTrue(store.awaitsEcho)
 
         let replied = await waitUntil(timeout: 5.0, "smoke reply") {
             !store.running && store.entries.contains {
@@ -161,7 +162,7 @@ final class FakeBridgeReplayTests: XCTestCase {
             }
         }
         XCTAssertTrue(replied, "Did not receive expected recorded smoke reply")
-        XCTAssertNil(store.pendingEcho, "Optimistic bubble must be adopted by bridge echo")
+        XCTAssertTrue(store.outgoing.isEmpty, "The bubble must be adopted by the bridge's echo")
     }
 
     /// End-to-end WebSocket regression for BUG #1:

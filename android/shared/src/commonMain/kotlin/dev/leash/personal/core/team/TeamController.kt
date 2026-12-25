@@ -135,7 +135,7 @@ class TeamController(
             threadId = id, to = to, question = q, cwd = folder?.ifEmpty { null }, fresh = if (fresh) true else null,
             images = images(images), attachments = attachments(attachments),
         )
-        model.teamCall("team/handOver", params.toProtocolJson())
+        model.teamChange("team/handOver", params.toProtocolJson())
     }
 
     suspend fun send(
@@ -153,7 +153,7 @@ class TeamController(
             return
         }
         val params = TeamSendParams(threadId = threadId, text = t, images = images(images), attachments = attachments(attachments))
-        model.teamCall("team/send", params.toProtocolJson())
+        model.teamChange("team/send", params.toProtocolJson())
     }
 
     private fun images(images: List<ByteArray>): List<TeamImage>? =
@@ -176,7 +176,7 @@ class TeamController(
             return sampleStart(agent, text, name.ifEmpty { conv })
         }
         val params = TeamStartParams(agent = agent, text = text, title = name.ifEmpty { null }, cwd = folder?.ifEmpty { null }, sessionId = sessionId)
-        val res = model.teamCall("team/start", params.toProtocolJson())
+        val res = model.teamChange("team/start", params.toProtocolJson())
         return decodeProtocol<TeamThreadResult>(res, "team/start result")?.thread?.id
     }
 
@@ -204,7 +204,7 @@ class TeamController(
             time = "${padTwoDigits(draft.hour)}:${padTwoDigits(draft.minute)}",
             days = (draft.days ?: (0..6).toList()).map { it.toLong() }, cwd = draft.folder, title = draft.title, enabled = draft.enabled,
         )
-        model.teamCall("team/schedule", params.toProtocolJson())
+        model.teamChange("team/schedule", params.toProtocolJson())
     }
 
     suspend fun setScheduleEnabled(id: String, enabled: Boolean) {
@@ -216,12 +216,12 @@ class TeamController(
             }
             return
         }
-        model.teamCall("team/schedule", TeamScheduleParams(id = id, enabled = enabled).toProtocolJson())
+        model.teamChange("team/schedule", TeamScheduleParams(id = id, enabled = enabled).toProtocolJson())
     }
 
     suspend fun deleteSchedule(id: String) {
         if (isSample()) { _sample.update { b -> b.copy(schedules = b.schedules.filterNot { it.id == id }) }; return }
-        model.teamCall("team/unschedule", TeamScheduleIdParams(id).toProtocolJson())
+        model.teamChange("team/unschedule", TeamScheduleIdParams(id).toProtocolJson())
     }
 
     suspend fun runSchedule(id: String) {
@@ -231,7 +231,7 @@ class TeamController(
             sampleStart(s.agent, s.text, "${s.title} · $day", scheduled = true)
             return
         }
-        model.teamCall("team/runSchedule", TeamScheduleIdParams(id).toProtocolJson())
+        model.teamChange("team/runSchedule", TeamScheduleIdParams(id).toProtocolJson())
     }
 
     suspend fun approve(id: String, to: String? = null, folder: String? = null) {
@@ -246,17 +246,17 @@ class TeamController(
 
     suspend fun setAutoLimit(limit: Int) {
         if (isSample()) { _sample.update { it.copy(autoLimit = limit) }; return }
-        model.teamCall("team/settings", TeamSettingsParams(autoLimit = limit.toLong()).toProtocolJson())
+        model.teamChange("team/settings", TeamSettingsParams(autoLimit = limit.toLong()).toProtocolJson())
     }
 
     suspend fun setStanding(changes: Map<String, String>) {
         if (isSample() || changes.isEmpty()) return
-        model.teamCall("team/settings", TeamSettingsParams(standing = HashMap(changes)).toProtocolJson())
+        model.teamChange("team/settings", TeamSettingsParams(standing = HashMap(changes)).toProtocolJson())
     }
 
     suspend fun cancelHandOver(id: String) {
         if (isSample()) { sampleCancel(id); return }
-        model.teamCall("team/cancelHandOver", TeamThreadParams(id).toProtocolJson())
+        model.teamChange("team/cancelHandOver", TeamThreadParams(id).toProtocolJson())
     }
 
     suspend fun markDone(id: String) {
@@ -264,7 +264,7 @@ class TeamController(
             _sample.update { b -> b.editThread(id) { it.copy(merged = true) }.copy(doneToday = b.doneToday + 1, updatedAtMs = Clock.now()) }
             return
         }
-        model.teamCall("team/done", TeamThreadParams(id).toProtocolJson())
+        model.teamChange("team/done", TeamThreadParams(id).toProtocolJson())
     }
 
     suspend fun reopen(id: String) {
@@ -272,7 +272,7 @@ class TeamController(
             _sample.update { b -> b.editThread(id) { it.copy(merged = false) }.copy(doneToday = (b.doneToday - 1).coerceAtLeast(0), updatedAtMs = Clock.now()) }
             return
         }
-        model.teamCall("team/reopen", TeamThreadParams(id).toProtocolJson())
+        model.teamChange("team/reopen", TeamThreadParams(id).toProtocolJson())
     }
 
     fun answerPrompt(promptId: String, allow: Boolean) {

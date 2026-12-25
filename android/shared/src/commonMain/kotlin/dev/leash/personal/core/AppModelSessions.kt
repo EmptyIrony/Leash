@@ -19,7 +19,6 @@ import dev.leash.personal.core.protocol.decodeProtocol
 import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -126,11 +125,14 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
     st.bufferedUpdates.clear()
     st.loading = st.entries.isEmpty()
     st.loadError = null
-    val echoAtStart = st.pendingEcho?.id
     val wasRunning = st.running
     val prevEpoch = st.epoch
+    var done = false
     try {
-        val params = AttachParams(sessionId = st.sessionId, sinceSeq = st.lastSeq.toLong(), epoch = st.epoch, cwd = st.cwd, paged = true, agent = st.agent)
+        val params = AttachParams(
+            sessionId = st.sessionId, sinceSeq = st.lastSeq.toLong(), epoch = st.epoch, cwd = st.cwd, paged = true, agent = st.agent,
+            outbox = outbox.toAskAbout(st.sessionId).ifEmpty { null },
+        )
         val r = link.call("bridge/attach", params.toProtocolJson(), 120_000)
         // the typed rest; the events and the agent's config stay the JSON they came as (never visited by the decoder)
         val a = decodeProtocol<AttachResult>(r, "bridge/attach result") ?: throw ProtocolError("bridge/attach result", IllegalArgumentException("no result"))
@@ -162,6 +164,8 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
             else if (wasRunning && prevEpoch != null && prevEpoch != st.epoch) st.lastStopReason = "agent_exited"
         }
         a.turnStartedAt?.let { st.turnStartedAtMs = it }
+        st.openingTurn = null
+        st.turnStamp = if (a.running) a.turnStartedAt else null
         st.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(JsonPrimitive(a.bytesPerToken))
         val busy = st.running || a.subagents > 0
         set { copy(running = if (busy) running + st.sessionId else running - st.sessionId) }
@@ -174,7 +178,13 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
         for (p in r["pending"].array ?: emptyList()) addPending(p, notify = false)
         st.attached = true
         st.lockedBy = null
-        if (!st.running && echoAtStart != null && st.pendingEcho?.id == echoAtStart) st.pendingEcho = null
+        a.outbox?.forEach(outbox::apply)
+        for (q in a.queue) q.promptId?.let(outbox::handOver)
+        // a stop that did not get through is for that turn only
+        val stop = st.stopWanted
+        st.stopWanted = null
+        if (stop != null && stop == st.turnStamp) cancel(st)
+        done = true
         bumpAttachGeneration()
     } catch (e: CancellationException) {
         throw e
@@ -183,9 +193,10 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
             st.lockedBy = e.holder ?: "other"
             st.attached = false
             st.pendingAttach = false
-            if (echoAtStart != null && st.pendingEcho?.id == echoAtStart) st.pendingEcho = null
         } else {
             st.loadError = e.toProblem()
+            // the connection went, not the conversation: `ready` attaches again
+            if (e is BridgeError && e.code == BridgeError.CLOSED && (isWatched(st.sessionId) || st.sessionId in outboxVisits)) st.pendingAttach = true
         }
     } finally {
         st.bufferedUpdates.clear()
@@ -194,7 +205,13 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
         val sid = st.sessionId
         val lock = st.lockedBy
         set { copy(sessions = sessions.map { if (it.id == sid && it.lockedBy != lock) it.copy(lockedBy = lock) else it }) }
+        // what could not be loaded cannot be sent either: from here on it waits like anything written offline
+        if (!done) for (i in outbox.inSession(sid)) if (!outbox.isUnderWay(i.id)) outbox.leaveWaiting(i.id)
         if (st.reattachNeeded) { st.reattachNeeded = false; scope.launch { attach(st) } }
+        else {
+            if (done) tellDiscarded(st)
+            pump(st)
+        }
     }
 }
 

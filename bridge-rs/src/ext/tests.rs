@@ -88,7 +88,7 @@ impl T {
     /// Have the mock call a tool of one of its MCP servers; what it saw (setup, call, prompts it was given).
     fn ext_turn(&self, sid: &str, line: &str) -> Value {
         let from = self.p.got.lock().unwrap().len();
-        self.call("session/prompt", obj! { "sessionId" => sid, "prompt" => arr![obj! { "type" => "text", "text" => line }] });
+        self.call("session/prompt", obj! { "id" => crate::crypto::uuid(), "sessionId" => sid, "prompt" => arr![obj! { "type" => "text", "text" => line }] });
         for _ in 0..800 {
             let got = self.p.got.lock().unwrap();
             if let Some(m) = got[from..].iter().find(|m| m.get("op").as_str() == Some("update") && m.get("sessionId").as_str() == Some(sid) && m.at(&["update", "_meta", "mockPrompt"]).as_str() == Some(line)) {

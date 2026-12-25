@@ -16,11 +16,13 @@ object DemoScript {
     const val PROJECT = "/Users/demo/workspace/leash"
 
     private fun text(t: String) = jsonObj("type" to "text", "text" to t)
-    private val synthetic = jsonObj("leash" to LeashMeta(synthetic = true).toProtocolJson())
+    private fun synthetic(promptId: String?) = jsonObj("leash" to LeashMeta(synthetic = true, promptId = promptId).toProtocolJson())
 
-    fun user(t: String, id: String) = jsonObj("sessionUpdate" to "user_message_chunk", "content" to text(t), "messageId" to id, "_meta" to synthetic)
+    /** [promptId]: the id its app sent it with; the conversations made up here have none. */
+    fun user(t: String, id: String, promptId: String? = null) = userBlock(text(t), id, promptId)
     /** A non-text block of a user message (an image or an attached file), echoed like the real bridge does. */
-    fun userBlock(block: JsonElement, id: String) = jsonObj("sessionUpdate" to "user_message_chunk", "content" to block, "messageId" to id, "_meta" to synthetic)
+    fun userBlock(block: JsonElement, id: String, promptId: String? = null) =
+        jsonObj("sessionUpdate" to "user_message_chunk", "content" to block, "messageId" to id, "_meta" to synthetic(promptId))
     fun thought(t: String) = jsonObj("sessionUpdate" to "agent_thought_chunk", "content" to text(t))
     fun agent(t: String, id: String) = jsonObj("sessionUpdate" to "agent_message_chunk", "content" to text(t), "messageId" to id)
     fun tool(id: String, title: String, kind: String, status: String, vararg extra: Pair<String, Any?>) =

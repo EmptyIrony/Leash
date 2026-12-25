@@ -116,6 +116,9 @@ sealed interface ChatImage {
 class MessageItem(val role: Role, var text: String, var messageId: String?) {
     enum class Role { User, Agent, Thought }
 
+    /** A user's message: the id its app sent it with (`_meta.leash.promptId`); null for one written elsewhere. */
+    var promptId: String? = null
+
     val id: PlatformUuid = randomUuid()
     val images = mutableListOf<ChatImage>()
     val files = mutableListOf<FileRef>()

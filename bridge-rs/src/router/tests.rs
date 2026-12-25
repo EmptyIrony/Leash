@@ -84,7 +84,7 @@ fn ready_lists_agents_the_merged_list_is_tagged_and_calls_follow_their_session()
     let (r2, c2) = (r.clone(), p.client.clone());
     let sid2 = sid.clone();
     let turn = rt::background("prompt", move || r2.handle_call(&c2, "session/prompt",
-        obj! { "sessionId" => sid2.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "edit it" }] }));
+        obj! { "id" => crate::crypto::uuid(), "sessionId" => sid2.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "edit it" }] }));
     let req = p.wait_op("request", |_| true);
     assert_eq!(req.get("agentId").as_str(), Some("claude"));
     let key = req.get("key").to_js_string();
@@ -230,7 +230,7 @@ fn new_conversation_gets_list_title_automatically_after_first_prompt() {
 
     let sid = r.handle_call(&p.client, "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
     r.handle_call(&p.client, "session/prompt", obj! {
-        "sessionId" => sid.as_str(),
+        "id" => crate::crypto::uuid(), "sessionId" => sid.as_str(),
         "prompt" => vec![obj! { "type" => "text", "text" => "broken-utf8" }],
     }).unwrap();
 

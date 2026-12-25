@@ -9,7 +9,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -82,7 +80,6 @@ import androidx.compose.ui.unit.sp
 import dev.leash.personal.core.AgentCommand
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.LiveTelemetryPhase
-import dev.leash.personal.core.Problem
 import dev.leash.personal.core.liveTelemetrySnapshot
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.Res
@@ -130,8 +127,6 @@ class DeskComposerState(initialDraft: String) {
     var draft by mutableStateOf(TextFieldValue(initialDraft, TextRange(initialDraft.length)))
     var images by mutableStateOf<List<ByteArray>>(emptyList())
     var files by mutableStateOf<List<DeskAttachment>>(emptyList())
-    var uploading by mutableStateOf(false)
-    var uploadError by mutableStateOf<Problem?>(null)
     var focused by mutableStateOf(false)
     var launchTick by mutableIntStateOf(0)
     var settleTick by mutableIntStateOf(0)
@@ -350,8 +345,7 @@ private fun AttachmentFlow(cs: DeskComposerState, hostContext: AttachmentMapper.
                         Modifier.height(44.dp).widthIn(max = 240.dp).background(Desk.colors.sunkenBg, rowShape).border(1.dp, Desk.colors.sunkenBorder, rowShape).padding(start = 10.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (cs.uploading && f is DeskAttachment.Upload) Spinner(size = 12.dp)
-                        else Icon(if (linked?.mapped?.isDirectoryHint == true) LeashIcons.folder else LeashIcons.file, null, Modifier.size(15.dp), tint = c.textSecondary)
+                        Icon(if (linked?.mapped?.isDirectoryHint == true) LeashIcons.folder else LeashIcons.file, null, Modifier.size(15.dp), tint = c.textSecondary)
                         Column(Modifier.weight(1f, fill = false)) {
                             Text(f.name, style = DeskType.of(12f, androidx.compose.ui.text.font.FontWeight.Medium), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                             val sub = when (f) {
@@ -363,7 +357,6 @@ private fun AttachmentFlow(cs: DeskComposerState, hostContext: AttachmentMapper.
                         val label = stringResource(Res.string.chatd_remove_attachment)
                         Icon(LeashIcons.close, label, Modifier.size(22.dp).pressable(onClickLabel = label) {
                             cs.files = cs.files.filter { it.id != f.id }
-                            cs.uploadError = null
                         }.padding(5.dp), tint = c.textTertiary)
                     }
                 }

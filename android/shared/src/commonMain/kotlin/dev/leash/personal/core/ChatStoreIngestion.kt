@@ -13,7 +13,6 @@ internal fun ChatStore.resetEntries(events: List<JsonElement>) {
     subIndex.clear()
     promptSuggestions = emptyList()
     for (e in events) applyUpdate(e["update"] ?: JsonNull, seq = e["seq"].int)
-    pendingEcho = null
     adoptedEcho = null
     echoImagesToSkip = 0
     structureVersion++
@@ -121,16 +120,18 @@ private fun ChatStore.appendText(
     messageId: String?,
     seq: Int?,
     synthetic: Boolean,
-    echo: Boolean = false,
+    promptId: String? = null,
 ): Boolean {
     val type = block["type"].string
-    val pe = pendingEcho
-    if (echo && pe != null) {
-        adopt(pe.item, block, type, messageId, seq, synthetic)
+    val sent = if (promptId != null) outgoing.firstOrNull { it.id == promptId } else null
+    if (sent != null) {
+        adopt(sent, block, type, messageId, seq, synthetic)
         return true
     }
+    if (promptId != null) onEcho?.invoke(promptId)
     val last = (entries.lastOrNull() as? ChatEntry.Message)?.item
-    if (last != null && last.role == role && last.messageId == messageId) {
+    val another = promptId != null && last?.promptId != null && last.promptId != promptId
+    if (last != null && last.role == role && last.messageId == messageId && !another) {
         if (type == "image" && last === adoptedEcho && echoImagesToSkip > 0) { echoImagesToSkip -= 1; return false }
         val wasVisible = last.hasVisibleContent
         if (ChatStore.merge(block, type, last, synthetic)) {
@@ -141,11 +142,15 @@ private fun ChatStore.appendText(
     val item = ChatStore.newMessage(role, block, messageId) ?: return false
     item.firstSeq = seq
     item.synthetic = synthetic
+    item.promptId = promptId
     entries += ChatEntry.Message(item)
     return true
 }
 
-private fun ChatStore.adopt(item: MessageItem, block: JsonElement, type: String?, messageId: String?, seq: Int?, synthetic: Boolean) {
+/** The echo of a message this app sent: its bubble becomes the transcript's row in place. */
+private fun ChatStore.adopt(sent: OutgoingMessage, block: JsonElement, type: String?, messageId: String?, seq: Int?, synthetic: Boolean) {
+    val item = sent.item
+    item.promptId = sent.id
     item.messageId = messageId
     item.firstSeq = seq
     item.synthetic = synthetic
@@ -156,8 +161,9 @@ private fun ChatStore.adopt(item: MessageItem, block: JsonElement, type: String?
     else if (type == "resource" && FileRef.fromBlock(block) == null) item.text = block["resource"]["text"].string ?: item.text
     else ChatStore.merge(block, type, item, synthetic)
     adoptedEcho = item
-    pendingEcho = null
     entries += ChatEntry.Message(item)
+    outgoing = outgoing.filter { it !== sent }
+    onEcho?.invoke(sent.id)
 }
 
 internal fun ChatStore.applyUpdate(u: JsonElement, live: Boolean = false, seq: Int? = null): Boolean {
@@ -171,7 +177,7 @@ internal fun ChatStore.applyUpdate(u: JsonElement, live: Boolean = false, seq: I
         "user_message_chunk" -> {
             val shell = leash?.shell == true
             if (!shell) resetTurnPlans()
-            appendText(MessageItem.Role.User, u["content"] ?: JsonNull, u["messageId"].string, seq, synthetic, echo = !shell)
+            appendText(MessageItem.Role.User, u["content"] ?: JsonNull, u["messageId"].string, seq, synthetic, promptId = leash?.promptId)
         }
         "agent_message_chunk" -> {
             if (live) recordLiveChunk(u["content"])

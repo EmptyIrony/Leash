@@ -35,6 +35,8 @@ struct FileRef: Hashable, Identifiable {
     let name: String
     let path: String
     var size: Int? = nil
+    /// Not on the agent's host yet (`path` is this device's): there is nothing to open.
+    var isHere = false
     var id: String { path }
 
     init(name: String? = nil, path: String, size: Int? = nil) {

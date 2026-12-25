@@ -58,7 +58,9 @@ extension AppModel {
     /// A Team call (team/board, team/handOver, …) with its params (BridgeProtocol.swift's Team*Params); the board that
     /// follows comes as {op: "team"}.
     func teamCall(_ method: String, _ params: JSON) async throws -> JSON {
-        try await link.call(method, params)
+        // an approval is never made late: when the connection takes it, the user decides again
+        if ["team/board", "team/approve", "team/decline"].contains(method) { return try await link.call(method, params) }
+        return try await link.callOnce(method, params)
     }
 
     /// A board from the bridge (`ready`'s team, {op: "team"}, team/board), read strictly: one that does not match
@@ -158,7 +160,9 @@ extension AppModel {
         if let sum = sessions.first(where: { $0.id == id }) { s.cwd = sum.cwd; s.title = sum.title }
         if let agent = knownAgent(of: id) { s.agent = agent }
         s.running = running.contains(id)
+        s.onPromptSeen = { [weak self, weak s] id in if let s { self?.promptSeen(id, s) } }
         stores[id] = s
+        refreshOutgoing(s)
         return s
     }
 
@@ -195,22 +199,25 @@ extension AppModel {
         s.attaching = true
         s.loading = s.entries.isEmpty
         s.loadError = nil   // Try Again shows progress, not the old failure
+        var statuses: [PromptStatus] = []
         defer {
             s.loading = false
             s.attaching = false
             if s.attached { flushBufferedChunks(for: s.sessionId) }
             if s.reattachNeeded { s.reattachNeeded = false; Task { await attach(s) } }
+            else { attached(s, outbox: statuses) }
         }
-        // only a bubble that existed before this request can be judged by its result (a send during a re-attach can't)
-        let echoAtStart = s.pendingEcho?.id
         let wasRunning = s.running
         let prevEpoch = s.epoch
         do {
             flushBufferedChunks(for: s.sessionId)
-            let params = AttachParams(sessionId: s.sessionId, sinceSeq: s.lastSeq, epoch: s.epoch, cwd: s.cwd, paged: true, pageBytes: nil, agent: s.agent)
+            let asked = outbox.toAskAbout(in: s.sessionId)
+            let params = AttachParams(sessionId: s.sessionId, sinceSeq: s.lastSeq, epoch: s.epoch, cwd: s.cwd, paged: true, pageBytes: nil,
+                                      outbox: asked.isEmpty ? nil : asked, agent: s.agent)
             let r = try await link.call("bridge/attach", JSON(encoding: params), timeout: 120)
             // the typed rest without the transcript: a multi-megabyte snapshot is not re-encoded to decode it
             let a = try r.without(AppModel.attachContentKeys).decoded(as: AttachResult.self, what: "bridge/attach result")
+            statuses = a.outbox ?? []
             applyAttachPayload(a, events: r["events"]?.array ?? [], to: s)
             s.cwd = a.cwd ?? s.cwd
             if let t = a.title { s.title = t }
@@ -224,6 +231,7 @@ extension AppModel {
                 }
             }
             if let ms = a.turnStartedAt { s.turnStartedAt = Date(timeIntervalSince1970: ms / 1000) }
+            s.turnStamp = a.turnStartedAt
             s.liveTelemetry.bytesPerToken = LiveTurnTelemetry.bytesPerToken(from: .number(a.bytesPerToken))
             // only a real change touches the shared set: the sidebar reads it and redraws on any write
             let busy = s.running || a.subagents > 0
@@ -239,18 +247,18 @@ extension AppModel {
             s.promptCache = a.cache
             for p in r["pending"]?.array ?? [] { addPending(p, notify: false) }
             s.attached = true
+            s.inSync = true
             s.pendingAttach = false
             s.lockedBy = nil
             attachCount += 1
-            // idle and the catch-up held no echo of it: the prompt never reached the bridge (connection dropped)
-            if !s.running, let echoAtStart, s.pendingEcho?.id == echoAtStart { withAnimation(Motion.layout) { s.pendingEcho = nil } }
         } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {
             s.lockedBy = e.holder ?? "other"
             s.attached = false
             s.pendingAttach = false
-            if let echoAtStart, s.pendingEcho?.id == echoAtStart { withAnimation(Motion.layout) { s.pendingEcho = nil } }
         } catch {
             s.loadError = error.localizedDescription
+            // with the next connection (one that was attached before is attached again anyway)
+            if (error as? BridgeError)?.isConnectionLost == true, !s.attached { s.pendingAttach = true }
         }
         if let i = sessions.firstIndex(where: { $0.id == s.sessionId }), sessions[i].lockedBy != s.lockedBy {
             withAnimation(Motion.layout) { sessions[i].lockedBy = s.lockedBy }
@@ -315,7 +323,7 @@ extension AppModel {
         if chatInView { markSeen(s.sessionId) }   // a turn that ended while it was open was seen
         Task {
             try? await Task.sleep(for: .milliseconds(600))
-            guard (watchers[s.sessionId] ?? 0) == 0 else { return }
+            guard (watchers[s.sessionId] ?? 0) == 0, !keepsLink(s) else { return }
             detach(s)
         }
     }
@@ -323,6 +331,7 @@ extension AppModel {
     func detach(_ s: ChatStore) {
         // keep the store cached (cheap) but stop live updates for sessions we left
         s.attached = false
+        s.inSync = false
         s.pendingAttach = false
         let p = DetachParams(sessionId: s.sessionId, agent: s.agent)
         Task { _ = try? await link.call("bridge/detach", JSON(encoding: p)) }
@@ -343,6 +352,7 @@ extension AppModel {
         s.setConfigOptions(r["configOptions"])
         s.setModes(r["modes"])
         s.attached = true
+        s.inSync = isConnected
         // a list that arrived meanwhile may have it already
         if !sessions.contains(where: { $0.id == id }) {
             withAnimation(Motion.layout) {

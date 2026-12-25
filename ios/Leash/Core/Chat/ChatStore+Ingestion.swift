@@ -10,7 +10,6 @@ extension ChatStore {
         subIndex = [:]
         promptSuggestions = []
         for e in events { apply(e["update"] ?? .null, seq: e["seq"]?.int) }
-        if pendingEcho != nil { withoutAnimation { pendingEcho = nil } }
         adoptedEcho = nil; echoImagesToSkip = 0
         cachedDisplayItems = nil
         structureVersion += 1
@@ -154,43 +153,6 @@ extension ChatStore {
         return combined.contains("gemini")
     }
 
-    /// Optimistically reflect a choice before the agent confirms it.
-    func setLocalConfigValue(_ id: String, _ value: JSON) {
-        configOptions = configOptions.map { o in o.id == id ? o.with(current: value) : o }
-    }
-
-    func setConfigOptions(_ j: JSON?) {
-        guard let arr = j?.array else { return }
-        configOptions = arr.compactMap(ConfigOption.init)
-        #if os(macOS)
-        MacModelCatalog.shared.learn(from: self)
-        #endif
-    }
-
-    /// available_commands_update's list (also in bridge/attach's result, which outlives the event log's trim).
-    func setCommands(_ j: JSON?) {
-        guard let arr = j?.array else { return }
-        var seen = Set<String>()   // a name listed twice (project and user command) keeps its first
-        commands = arr.compactMap { c in
-            guard let raw = c["name"]?.string else { return nil }
-            let n = raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
-            guard !n.isEmpty, seen.insert(n).inserted else { return nil }
-            return AgentCommand(name: n, description: c["description"]?.string ?? "", hint: c["input"]?["hint"]?.string)
-        }
-    }
-
-    func setModes(_ j: JSON?) {
-        guard let j, !j.isNull else { return }
-        modes = (j["availableModes"]?.array ?? []).compactMap { m in
-            guard let id = m["id"]?.string else { return nil }
-            return SessionMode(id: id, name: m["name"]?.string ?? id)
-        }
-        currentMode = j["currentModeId"]?.string
-        #if os(macOS)
-        MacModelCatalog.shared.learn(from: self)
-        #endif
-    }
-
     /// Adds one more block of the same message to `last`; false when the block starts a row of its own.
     nonisolated static func merge(_ block: JSON, type: String?, into last: MessageItem, synthetic: Bool) -> Bool {
         if type == "text", let t = block["text"]?.string {
@@ -208,19 +170,22 @@ extension ChatStore {
         return false
     }
 
-    /// `echo`: a user message the bridge recorded (not a "!" shell entry) — it replaces `pendingEcho`;
-    /// `live`: a new row created by it animates in (Motion.sent on the row).
+    /// `promptId`: a user message the bridge recorded, by the id its app gave it — it replaces the `outgoing` bubble with
+    /// that id; `echo`: a user message at all (not a "!" shell entry); `live`: a new row created by it animates in (Motion.sent on the row).
     /// Returns true when the transcript's visible structure changed (a new row or a blank thought gaining content).
     @discardableResult
-    private func appendText(role: MessageItem.Role, block: JSON, messageId: String?, seq: Int?, synthetic: Bool, echo: Bool = false, live: Bool = false) -> Bool {
+    private func appendText(role: MessageItem.Role, block: JSON, messageId: String?, seq: Int?, synthetic: Bool, promptId: String? = nil, echo: Bool = false, live: Bool = false) -> Bool {
         let type = block["type"]?.string
-        // The echo's first block adopts the optimistic bubble (same MessageItem, so the same row identity: a rise
+        // The echo's first block adopts the bubble (same MessageItem, so the same row identity: a rise
         // still in flight just finishes). The echo usually lands within that rise, since the bridge records it on receipt.
-        if echo, let pending = pendingEcho {
-            adopt(pending.item, block: block, type: type, messageId: messageId, seq: seq, synthetic: synthetic)
+        if echo, let promptId, let i = outgoing.firstIndex(where: { $0.id == promptId }) {
+            adopt(i, block: block, type: type, messageId: messageId, seq: seq, synthetic: synthetic)
+            onPromptSeen?(promptId)
             return true
         }
-        if case .message(let last)? = entries.last, last.role == role, last.messageId == messageId {
+        // two messages sent one right after the other stay two bubbles
+        if case .message(let last)? = entries.last, last.role == role, last.messageId == messageId,
+           promptId == nil || last.promptId == nil || last.promptId == promptId {
             // later image blocks of an adopted echo are already on screen
             if type == "image", last === adoptedEcho, echoImagesToSkip > 0 { echoImagesToSkip -= 1; return false }
             let tracksVisibility = role == .thought || role == .agent
@@ -233,6 +198,8 @@ extension ChatStore {
         guard let item = Self.newMessage(role: role, block: block, messageId: messageId) else { return false }
         item.firstSeq = seq
         item.synthetic = synthetic
+        item.promptId = promptId
+        if let promptId { onPromptSeen?(promptId) }
         if echo && live {
             #if os(macOS)
             entries.append(.message(item))
@@ -258,10 +225,11 @@ extension ChatStore {
         return item
     }
 
-    /// The optimistic bubble's item becomes the transcript row; the echo's text replaces its text (identical unless
+    /// The bubble's item becomes the transcript row; the echo's text replaces its text (identical unless
     /// messages held on the bridge went out ahead of it), images it already shows are skipped (the bubble keeps its own
     /// bytes, so the echo's references to them are never fetched), files dedupe.
-    private func adopt(_ item: MessageItem, block: JSON, type: String?, messageId: String?, seq: Int?, synthetic: Bool) {
+    private func adopt(_ index: Int, block: JSON, type: String?, messageId: String?, seq: Int?, synthetic: Bool) {
+        let item = outgoing[index].item
         item.messageId = messageId
         item.firstSeq = seq
         item.synthetic = synthetic
@@ -274,13 +242,13 @@ extension ChatStore {
         #if os(macOS)
         // AppKit's MacTranscriptList glides smoothly to the new live row on display link; avoid a fighting SwiftUI spring.
         withoutAnimation {
-            pendingEcho = nil
+            outgoing.remove(at: index)
             entries.append(.message(item))
         }
         #else
         // the bubble itself doesn't change; only the turn's live row, now below it, fades in
         withAnimation(Motion.layout) {
-            pendingEcho = nil
+            outgoing.remove(at: index)
             entries.append(.message(item))
         }
         #endif
@@ -302,7 +270,8 @@ extension ChatStore {
             // (synthetic + shell) are not the user's message.
             let shell = leash?.shell == true
             if !shell { resetTurnPlans() }
-            appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, seq: seq, synthetic: synthetic, echo: !shell, live: live)
+            appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, seq: seq, synthetic: synthetic,
+                       promptId: leash?.promptId, echo: !shell, live: live)
             if let note = leash?.project, case .message(let sent)? = entries.last, sent.role == .user { sent.project = note }
             return false
         case "agent_message_chunk":

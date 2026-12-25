@@ -76,7 +76,6 @@
     <string name="chatd_quota">额度</string>
     <string name="chatd_remove_attachment">移除</string>
     <string name="chatd_send_hint">Enter 发送 · Shift+Enter 换行</string>
-    <string name="chatd_sending">正在发送…</string>
     <string name="chatd_shell_in">Shell · %1$s</string>
     <string name="chatd_shell_running">运行中…</string>
     <string name="chatd_shell_toggle">运行 Shell 命令 (!)</string>

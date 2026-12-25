@@ -1,5 +1,7 @@
 package dev.leash.personal.core
 
+import java.io.File
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -9,16 +11,21 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 
 /**
- * OkHttp WebSocket. The 15 s ping doubles as the dead-link detector (no pong: onFailure). Incoming frames have no size
+ * OkHttp WebSocket. No ping interval here: OkHttp fails a link whose pong waits behind a long transfer, so [BridgeConnection]
+ * pings and decides ([LinkTiming]). Incoming frames have no size
  * limit (iOS allows 64 MB; attach snapshots are the big ones). NOTE: OkHttp refuses to queue more than 16 MiB of outgoing
  * frames at once, so uploads are capped at [FileLimits.MAX_UPLOAD_BYTES] (11 MB of file); more needs a chunked upload in the bridge.
  */
 class OkHttpTransport(
     /** Explicit client platform identifier sent in `X-Leash-Client` (e.g. [CLIENT_ANDROID] or [CLIENT_WINDOWS]). */
     private val clientName: String,
+    /**
+     * `X-Leash-Device`: "installation/process" ([deviceId]). A new connection with the same value ends the older one, which the
+     * bridge may not have noticed is gone; by the first part it knows this installation's own messages.
+     */
+    private val device: String,
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .pingInterval(15, TimeUnit.SECONDS)
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(LinkTiming.OPEN_MS, TimeUnit.MILLISECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build(),
 ) : FrameTransport {
@@ -27,6 +34,7 @@ class OkHttpTransport(
             .url(endpoint.url)
             .header("Authorization", "Bearer " + endpoint.token)
             .header("X-Leash-Client", clientName)
+            .header("X-Leash-Device", device)
             .build()
         val opened = java.util.concurrent.atomic.AtomicBoolean(false)
         val ws = client.newWebSocket(request, object : WebSocketListener() {
@@ -55,5 +63,14 @@ class OkHttpTransport(
     companion object {
         const val CLIENT_ANDROID = "android"
         const val CLIENT_WINDOWS = "windows"
+
+        /** This app process of the installation whose id is kept in [file] (made on first use). */
+        fun deviceId(file: File): String {
+            val saved = runCatching { file.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+            val install = saved ?: UUID.randomUUID().toString().also { id ->
+                runCatching { file.absoluteFile.parentFile?.mkdirs(); file.writeText(id) }
+            }
+            return install + "/" + UUID.randomUUID()
+        }
     }
 }

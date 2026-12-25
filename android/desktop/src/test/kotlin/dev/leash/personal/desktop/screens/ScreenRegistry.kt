@@ -49,6 +49,10 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("chat-demo", prepare = { ChatScreens.open(it, "demo-refactor") }),
     // the agent asks several questions: the compact question tray
     ScreenSpec("chat-question", prepare = { ChatScreens.question(it) }),
+    // the last message written without a connection, not sent, and one the bridge cannot account for
+    ScreenSpec("chat-waiting", prepare = { ChatScreens.waiting(it) }),
+    ScreenSpec("chat-not-sent", prepare = { ChatScreens.unsent(it, "Then the chat moved on: please run the tests again") }),
+    ScreenSpec("chat-unsure", prepare = { ChatScreens.unsent(it, "I am not sure this one arrived") }),
     // the workspace panel's Changes tab
     ScreenSpec("inspector-changes", prepare = { ChatScreens.changes(it) }),
     // two conversations in Split View

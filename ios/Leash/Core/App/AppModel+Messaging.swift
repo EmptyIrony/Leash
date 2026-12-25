@@ -2,124 +2,6 @@ import Foundation
 import SwiftUI
 
 extension AppModel {
-    /// Mid-turn plain messages wait in the queue for the turn's end; `steer` injects the message (plus anything
-    /// queued) right after the current step finishes without stopping running tools.
-    /// `attachments`: resource_link blocks of files already stored on the agent's host (see `upload`).
-    func send(_ s: ChatStore, text: String, images: [Data], attachments: [JSON] = [], steer: Bool = false, retried: Bool = false) {
-        var blocks: [JSON] = []
-        if !text.isEmpty { blocks.append(["type": "text", "text": .string(text)]) }
-        for img in images { blocks.append(["type": "image", "mimeType": "image/jpeg", "data": .string(img.base64EncodedString())]) }
-        blocks += attachments
-        // what goes back into the composer if nothing was sent (attached files return as their links)
-        let restore = ([text] + attachments.compactMap(AppModel.linkText)).filter { !$0.isEmpty }.joined(separator: "\n")
-        guard !blocks.isEmpty else { return }
-        let wasIdle = !s.running
-        // drawn in the transcript right away; the bridge's echo of it takes its place (ChatStore.appendText)
-        let echo: PendingEcho? = wasIdle ? PendingEcho(item: AppModel.echoItem(text: text, images: images, attachments: attachments)) : nil
-        let echoID = echo?.id
-        if let echo {
-            s.pendingEcho = echo
-            s.turnStartedAt = Date()
-        }
-        s.running = true
-        running.insert(s.sessionId)
-        syncKeepRunning(trigger: .userInitiated)
-        if wasIdle { notifier.askPermission() }
-        Task {
-            do {
-                let params = try JSON(encoding: PromptParams(sessionId: s.sessionId, steer: steer ? true : nil, agent: s.agent))
-                let r = try await link.call("session/prompt", params.with("prompt", .array(blocks)), timeout: nil)
-                // the bridge was mid-turn after all and queued it: the queue row shows it, not a bubble (a turn that ran
-                // answers with the agent's own result instead, which has no outcome)
-                if r["outcome"] != nil {
-                    let handled = try r.decoded(as: PromptHandling.self, what: "session/prompt result")
-                    if handled.outcome == .queued || handled.outcome == .queuedToSteer { withAnimation(Motion.layout) { dropEcho(s, echoID) } }
-                }
-            } catch let e as BridgeError where e.code == -1 {
-                // connection dropped; the turn keeps running on the Mac and we resync on reconnect
-                // (the pending echo stays until the resync's echo replaces it, or attach finds the session idle)
-            } catch let e as BridgeError where e.code == BridgeError.lockedElsewhere {
-                // opened on the computer meanwhile: nothing was sent; the bubble goes back toward the composer
-                withAnimation(Motion.layout) { dropEcho(s, echoID) }
-                s.running = false; running.remove(s.sessionId)
-                syncKeepRunning()
-                s.lockedBy = e.holder ?? "other"
-                s.attached = false
-                s.unsentDraft = restore
-                if !images.isEmpty { s.unsentImages = images }
-                Haptics.error()
-            } catch let e as BridgeError where e.code == BridgeError.changedElsewhere && !retried {
-                // the conversation moved on elsewhere since we loaded it: reload the transcript, then send on top of it
-                withAnimation(Motion.layout) { dropEcho(s, echoID) }
-                s.running = false; running.remove(s.sessionId)
-                await attach(s)
-                if s.attached && s.lockedBy == nil {
-                    withAnimation(Motion.layout) { send(s, text: text, images: images, attachments: attachments, steer: steer, retried: true) }
-                } else {
-                    syncKeepRunning()
-                    if s.lockedBy != nil {
-                        s.unsentDraft = restore
-                        if !images.isEmpty { s.unsentImages = images }
-                    }
-                }
-            } catch {
-                // still waiting on its echo (or sent mid-turn without an echo): the bridge refused it before
-                // accepting it, so nothing was sent or queued (after an echo, the error is the turn failing,
-                // which the bridge logs as a notice)
-                let refused = echoID == nil || s.pendingEcho?.id == echoID
-                if let echoID, s.pendingEcho?.id == echoID {
-                    withAnimation(Motion.layout) { dropEcho(s, echoID) }
-                    if wasIdle { s.running = false; running.remove(s.sessionId); syncKeepRunning() }
-                }
-                if refused {
-                    if !restore.isEmpty { s.unsentDraft = restore }
-                    if !images.isEmpty { s.unsentImages = images }
-                    s.composerError = error.localizedDescription
-                }
-                Haptics.error()
-            }
-        }
-    }
-
-    /// What the bridge will echo for this prompt (text, then images, then files), drawn before it arrives.
-    private static func echoItem(text: String, images: [Data], attachments: [JSON]) -> MessageItem {
-        let item = MessageItem(role: .user, text: text, messageId: nil)
-        item.synthetic = true
-        item.images = images.map { .local($0) }
-        item.files = attachments.compactMap { FileRef(block: $0) }
-        return item
-    }
-
-    /// Removes the optimistic bubble `send` put up, unless the echo already replaced it.
-    private func dropEcho(_ s: ChatStore, _ id: UUID?) {
-        if let id, s.pendingEcho?.id == id { s.pendingEcho = nil }
-    }
-
-    /// "!" shell mode: run `command` in the conversation's folder on the agent's host. The bridge logs it in Claude
-    /// Code's transcript format and hands it to the model with the next prompt.
-    func runShell(_ s: ChatStore, command: String) {
-        // the iOS keyboard's smart punctuation can't be turned off per field from SwiftUI: undo it for the shell
-        let cmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "\u{201C}", with: "\"").replacingOccurrences(of: "\u{201D}", with: "\"")
-            .replacingOccurrences(of: "\u{2018}", with: "'").replacingOccurrences(of: "\u{2019}", with: "'")
-            .replacingOccurrences(of: "\u{2014}", with: "--")
-        guard !cmd.isEmpty, !s.shellRunning else { return }
-        s.shellRunning = true
-        Task {
-            do {
-                let r = try await link.call("bridge/shell", JSON(encoding: ShellParams(sessionId: s.sessionId, command: cmd, agent: s.agent)), timeout: 160)
-                    .decoded(as: ShellResult.self, what: "bridge/shell result")
-                if r.exitCode != 0 { Haptics.warning() }
-            } catch let e as BridgeError where e.code == -1 {
-                // connection dropped; the command still finishes on the host and shows up after the resync
-            } catch {
-                s.composerError = error.localizedDescription
-                Haptics.error()
-            }
-            s.shellRunning = false
-        }
-    }
-
     /// At most this many side questions are open at once; closing one makes room.
     static let maxSideQuestions = 3
 
@@ -155,6 +37,7 @@ extension AppModel {
         let prevStop = s.lastStopReason
         s.lastStopReason = nil
         s.turnStartedAt = Date()
+        s.turnStamp = nil
         s.running = true
         running.insert(s.sessionId)
         syncKeepRunning(trigger: .userInitiated)
@@ -194,14 +77,14 @@ extension AppModel {
         guard !s.queued.isEmpty, isReady(s.agent), s.attached else { return }
         s.forgetRemovedQueued()   // what goes out now is the queue as it stands
         let wasIdle = !s.running
-        if wasIdle { s.turnStartedAt = Date() }
+        if wasIdle { s.turnStartedAt = Date(); s.turnStamp = nil }
         s.running = true
         running.insert(s.sessionId)
         syncKeepRunning(trigger: .userInitiated)
         if wasIdle { notifier.askPermission() }
         Task {
             do {
-                let params = try JSON(encoding: PromptParams(sessionId: s.sessionId, steer: true, agent: s.agent))
+                let params = try JSON(encoding: PromptParams(sessionId: s.sessionId, id: UUID().uuidString, after: nil, steer: true, agent: s.agent))
                 _ = try await link.call("session/prompt", params.with("prompt", .array([])), timeout: nil)
             } catch let e as BridgeError where e.code == -1 {
                 // connection dropped; the bridge still sends it and we resync on reconnect
@@ -228,6 +111,7 @@ extension AppModel {
         Task {
             do {
                 let blocks = try await unqueuePrompt(s, q)
+                if let id = q.promptId { outbox.remove(id) }
                 // attached files are already on the host: they come back as "[@name](file://…)" links (what Claude Code itself sends)
                 let links = blocks.compactMap(AppModel.linkText)
                 let text = (blocks.filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string } + links).joined(separator: "\n")
@@ -267,6 +151,9 @@ extension AppModel {
         }
         Task {
             try? await Task.sleep(for: Self.queueUndoWindow)
+            guard s.removedQueued == removed else { return }
+            // for good now (one removed earlier is dropped by the bridge's answer at the next attach)
+            if let id = q.promptId, let taken = s.removedPrompt, await taken.value != nil { outbox.remove(id) }
             if s.removedQueued == removed { s.forgetRemovedQueued() }
         }
     }
@@ -294,10 +181,6 @@ extension AppModel {
                 Haptics.error()
             }
         }
-    }
-
-    func cancel(_ s: ChatStore) {
-        Task { _ = try? await link.call("session/cancel", JSON(encoding: CancelParams(sessionId: s.sessionId, agent: s.agent))) }
     }
 
     /// `bridge/unqueue`: the queued message's prompt blocks, loose ACP JSON beside the typed `UnqueueResult`.

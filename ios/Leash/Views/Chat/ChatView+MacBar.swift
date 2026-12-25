@@ -118,7 +118,7 @@ extension ChatView {
             }
             .menuOrder(.fixed)
             .customLabelMenu()
-            .disabled(!composerEnabled)
+            .disabled(!canWrite)
             .accessibilityLabel("Add")
             .popover(isPresented: $showSecondOpinion, arrowEdge: .top) {
                 MacSecondOpinionPopover(store: store, onDismiss: { showSecondOpinion = false })

@@ -25,6 +25,8 @@ pub struct BridgeHost {
     pub team: bool,
     /// Usage reports (`bridge/usage`).
     pub usage: bool,
+    /// This run of the bridge: a call sent again with its `once` key is only recognized by the run that had it first.
+    pub boot: String,
 }
 
 /// The `ready` push (sent on connect, plus `pending`: the `request` pushes still waiting) and the `bridge/info` result.

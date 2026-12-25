@@ -29,6 +29,7 @@
     <string name="issue_no_file_data">The bridge sent no file data</string>
     <string name="issue_no_session_id">The agent returned no session id</string>
     <string name="issue_no_answer">No answer came back.</string>
+    <string name="issue_unanswered">The connection dropped before the answer came. Check whether it went through.</string>
     <string name="issue_tailnet_unreadable">Unreadable status from Tailscale</string>
     <string name="issue_tailnet_unexpected">Tailscale is in an unexpected state</string>
     <string name="issue_tailnet_no_route">Tailscale has no route to the bridge</string>

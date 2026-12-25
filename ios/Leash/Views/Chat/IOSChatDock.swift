@@ -34,8 +34,6 @@ final class IOSComposerState {
     var draft: String = ""
     var images: [IOSDraftImage] = []
     var files: [PendingFile] = []
-    var uploading = false
-    var uploadError: String?
     /// Bumped by external menu actions (e.g. "Run Shell Command") to focus the composer field.
     var focusTick = 0
 
@@ -43,8 +41,6 @@ final class IOSComposerState {
         draft = initialDraft
         images = []
         files = []
-        uploading = false
-        uploadError = nil
     }
 }
 
@@ -109,12 +105,12 @@ struct IOSChatDock: View {
     }
 
     var canSend: Bool {
-        guard model.isReady(store.agent) && store.attached else { return false }
-        if isBtw { return !btwQuestion.isEmpty && !sideQuestionsFull }
-        if isShell { return !shellCommand.isEmpty && !store.running && !store.shellRunning }
-        if composer.uploading { return false }
-        return hasDraft
+        if isBtw { return composerEnabled && !btwQuestion.isEmpty && !sideQuestionsFull }
+        if isShell { return composerEnabled && !shellCommand.isEmpty && !store.running && !store.shellRunning }
+        return canWrite && hasDraft
     }
+    /// Messages can be written and sent without a connection too; they go out later.
+    var canWrite: Bool { model.canWrite(store) }
 
     var activePromptSuggestion: String? {
         guard composerEnabled, !store.running, !trayVisible,
@@ -287,6 +283,12 @@ struct IOSChatDock: View {
                     }
                     composer.images.insert(contentsOf: built, at: 0)
                 }
+            }
+        }
+        .onChange(of: store.unsentFiles) { _, back in
+            if let back, !back.isEmpty {
+                composer.files.insert(contentsOf: back, at: 0)
+                store.unsentFiles = nil
             }
         }
         .alert("需要 Google AI Studio API Key", isPresented: $showVoiceKeyAlert) {

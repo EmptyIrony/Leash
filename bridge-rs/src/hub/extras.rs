@@ -69,14 +69,18 @@ impl Hub {
                 _ => return Err(RpcError::of(-32004, CallFailure::NotAttached, "attach to the session before running commands")),
             }
             let cwd = st.sessions.get(&sid).unwrap().cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone());
-            let n = st.next_key;
-            st.next_key += 1;
-            let meta = LeashMeta { synthetic: Some(true), shell: Some(true), client_id: client.map(|c| c.wire_id()), ..Default::default() }.meta();
+            // its messages' ids are this run's own: the log may hold ones from before a restart
+            let n = self.next_key(&mut st, 's');
+            let meta = LeashMeta { synthetic: Some(true), shell: Some(true), client_id: client.map(|c| c.wire_id()), prompt_id: Some(p.id.clone()), ..Default::default() }.meta();
             let input = format!("<bash-input>{}</bash-input>", escape_tag(&cmd));
             self.record(&mut st, &sid, obj! { "sessionUpdate" => "user_message_chunk", "messageId" => format!("leash-sh{}-in", n), "content" => obj! { "type" => "text", "text" => input }, "_meta" => meta.clone() });
-            st.sessions.get_mut(&sid).unwrap().shell_running = true;
+            let s = st.sessions.get_mut(&sid).unwrap();
+            s.shell_running = true;
+            s.wrote(super::sent::device_of(client));
+            self.sent_set(&mut st, &p.id, protocol::PromptState::Running);
             (n, meta, cwd)
         };
+        self.save_sent();
         self.broadcast(protocol::push("shell", &ShellPush { agent_id: self.id.clone(), session_id: sid.clone(), running: true }));
         let r = self.run_helper(&["exec".into(), cwd, cmd.clone()], 140000, Some(&self.helper_or_local()), None)
             .unwrap_or_else(|e| obj! { "stdout" => "", "stderr" => e.message, "exitCode" => 1 });
@@ -84,6 +88,7 @@ impl Hub {
         let turn = {
             let mut st = self.lock();
             if let Some(s) = st.sessions.get_mut(&sid) { s.shell_running = false; }
+            self.sent_set(&mut st, &p.id, protocol::PromptState::Done);
             self.record(&mut st, &sid, obj! { "sessionUpdate" => "user_message_chunk", "messageId" => format!("leash-sh{}-out", n), "content" => obj! { "type" => "text", "text" => output.as_str() }, "_meta" => meta });
             if let Some(s) = st.sessions.get_mut(&sid) { s.shell_context.push(input); s.shell_context.push(output); }
             self.broadcast(protocol::push("shell", &ShellPush { agent_id: self.id.clone(), session_id: sid.clone(), running: false }));
@@ -106,6 +111,7 @@ impl Hub {
                 None
             }
         };
+        self.save_sent();
         let prompted = turn.is_some();
         if let Some((agent, mut prompt)) = turn {
             let h = self.clone();

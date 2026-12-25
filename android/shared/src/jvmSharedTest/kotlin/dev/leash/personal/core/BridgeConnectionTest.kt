@@ -21,17 +21,25 @@ import org.junit.Test
 class BridgeConnectionTest {
     private class Rig(scope: TestScope) {
         val transport = FakeTransport()
-        val link = BridgeConnection(scope.backgroundScope, transport)
+        /** How long the device slept so far: the clock went on, the timers did not. */
+        var slept = 0L
+        val link = BridgeConnection(scope.backgroundScope, transport, now = { scope.testScheduler.currentTime + slept })
         val messages = mutableListOf<JsonElement>()
         val states = mutableListOf<LinkState>()
         init {
-            link.onMessage = { messages += it }
+            link.onMessage = { messages += it; if (it["op"].string == "ready") link.boot = it["boot"].string }
             link.onState = { states += it }
             link.configure("bridge.example.ts.net", 8787, "tok-123")
         }
     }
 
     private fun TestScope.rig() = Rig(this)
+
+    /** A rig on a working link. */
+    private fun TestScope.connected(boot: String? = null) = Rig(this).also { it.link.connect(); it.ready(boot); runCurrent() }
+    private fun Rig.ready(boot: String? = null) = transport.last.ready(if (boot == null) emptyMap() else mapOf("boot" to boot))
+    private fun Rig.drop() = transport.last.listener.onFailure(java.io.IOException("reset"), null)
+    private fun TestScope.after(ms: Long) { advanceTimeBy(ms); runCurrent() }
 
     @Test fun connectsWithTheAuthHeaderEndpointAndReachesConnectedOnReady() = runTest {
         val r = rig()
@@ -215,16 +223,238 @@ class BridgeConnectionTest {
         assertTrue(s.closed)
     }
 
-    @Test fun noReadyWithin10sIsAFailureAndRetries() = runTest {
+    @Test fun anUnreachableHostIsReportedAfter20sAndTriedAgain() = runTest {
         val r = rig()
         r.link.connect()
-        advanceTimeBy(9_999)
+        advanceTimeBy(19_999)
         assertEquals(LinkState.Connecting, r.link.state)
         advanceTimeBy(2)
         assertTrue((r.link.state as LinkState.Waiting).reason.contains("did not answer"))
         assertEquals(Issue.NoReply, (r.link.state as LinkState.Waiting).issue)
         advanceTimeBy(1_001)
         assertEquals(2, r.transport.sockets.size)
+    }
+
+    @Test fun aSlowConnectionGetsThereOnTheFirstTry() = runTest {
+        val r = rig()
+        r.link.connect()
+        after(15_000)
+        r.transport.last.listener.onOpen(); runCurrent()
+        after(25_000)
+        assertEquals(LinkState.Connecting, r.link.state)
+        r.ready(); runCurrent()
+        assertEquals(LinkState.Connected, r.link.state)
+        assertEquals(1, r.transport.sockets.size)
+    }
+
+    @Test fun anOpenSocketWithoutReadyGets30sAndMoreForAnAnnouncedFrame() = runTest {
+        val r = rig()
+        r.link.connect()
+        after(1_000)
+        r.transport.last.listener.onOpen(); runCurrent()
+        after(29_900)
+        assertEquals(LinkState.Connecting, r.link.state)
+        after(200)
+        assertEquals(Issue.NoReply, (r.link.state as LinkState.Waiting).issue)
+        after(1_000)
+        r.transport.last.listener.onOpen()
+        r.transport.last.receive(jsonObj("op" to "bulk", "bytes" to 60 * 16 * 1024)); runCurrent()   // a minute's worth
+        after(89_900)
+        assertEquals(LinkState.Connecting, r.link.state)
+        after(200)
+        assertTrue(r.link.state is LinkState.Waiting)
+    }
+
+    // MARK: liveness
+
+    @Test fun aLinkThatAnswersItsPingsStays() = runTest {
+        val r = connected()
+        after(10 * 60_000)
+        assertEquals(1, r.transport.sockets.size)
+        assertEquals(40, r.transport.last.pings)
+        // neither the pongs nor an announcement reach the app
+        r.transport.last.receive(jsonObj("op" to "bulk", "bytes" to 70_000)); runCurrent()
+        assertEquals(listOf("ready"), r.messages.map { it["op"].string })
+    }
+
+    @Test fun aSilentLinkIsReplacedWhenThePongIsOverdue() = runTest {
+        val r = connected()
+        val d = async { runCatching { r.link.call("session/prompt", timeoutMs = null) } }
+        r.transport.last.answersPings = false
+        after(24_900)
+        assertEquals(1, r.transport.sockets.size)
+        after(200)
+        assertEquals(2, r.transport.sockets.size)   // at once, without the back-off
+        assertTrue(r.transport.sockets[0].closed)
+        assertEquals(BridgeError.CLOSED, (d.await().exceptionOrNull() as BridgeError).code)
+    }
+
+    @Test fun anyFrameIsASignOfLife() = runTest {
+        val r = connected()
+        r.transport.last.answersPings = false
+        after(24_000)
+        r.transport.last.receive(jsonObj("op" to "update")); runCurrent()
+        after(9_900)
+        assertEquals(1, r.transport.sockets.size)
+        after(300)
+        assertEquals(2, r.transport.sockets.size)
+    }
+
+    @Test fun aLongUploadGetsTheTimeItsBytesNeed() = runTest {
+        val r = connected()
+        r.transport.last.answersPings = false
+        val d = async { runCatching { r.link.call("bridge/upload", jsonObj("data" to "x".repeat(100 * 16 * 1024)), timeoutMs = null) } }
+        after(124_900)
+        assertEquals(1, r.transport.sockets.size)
+        after(400)
+        assertEquals(2, r.transport.sockets.size)
+        assertTrue(d.isCompleted)
+    }
+
+    @Test fun anAnnouncedFrameGetsItsTimeUntilItIsHere() = runTest {
+        val r = connected()
+        r.transport.last.answersPings = false
+        r.transport.last.receive(jsonObj("op" to "bulk", "bytes" to 100 * 16 * 1024)); runCurrent()
+        after(60_000)
+        assertEquals(1, r.transport.sockets.size)
+        r.transport.last.receive(jsonObj("op" to "update", "data" to "x".repeat(100 * 16 * 1024))); runCurrent()
+        after(9_900)
+        assertEquals(1, r.transport.sockets.size)
+        after(300)
+        assertEquals(2, r.transport.sockets.size)
+    }
+
+    @Test fun checkReplacesADeadLinkWithin5sAndLeavesALiveOneAlone() = runTest {
+        val r = connected()
+        r.link.check(); after(6_000)
+        assertEquals(1, r.transport.sockets.size)
+        assertEquals(1, r.transport.last.pings)
+        r.transport.last.answersPings = false
+        r.link.check()
+        after(4_900)
+        assertEquals(1, r.transport.sockets.size)
+        after(200)
+        assertEquals(2, r.transport.sockets.size)
+    }
+
+    @Test fun checkConnectsWhenThereIsNoLink() = runTest {
+        val r = connected()
+        r.drop(); runCurrent()
+        assertTrue(r.link.state is LinkState.Waiting)
+        r.link.check()
+        assertEquals(2, r.transport.sockets.size)
+    }
+
+    @Test fun aDeviceThatSleptThroughTheDeadlineAsksAgainFirst() = runTest {
+        val r = connected()
+        r.transport.last.answersPings = false
+        after(16_000)
+        r.slept = 10 * 60_000
+        r.transport.last.answersPings = true
+        after(20_000)
+        assertEquals(1, r.transport.sockets.size)
+        assertEquals(LinkState.Connected, r.link.state)
+    }
+
+    @Test fun aFlappingNetworkIsCheckedOnceAndKeepsAWorkingLink() = runTest {
+        val r = connected()
+        repeat(10) { r.link.networkChanged(); after(100) }
+        after(1_000)
+        assertEquals(1, r.transport.last.pings)
+        assertEquals(1, r.transport.sockets.size)
+        assertEquals(LinkState.Connected, r.link.state)
+    }
+
+    @Test fun aFlappingNetworkStartsNoReconnectStorm() = runTest {
+        val r = connected()
+        r.drop(); runCurrent()
+        val opened = mutableListOf<Long>()
+        var seen = r.transport.sockets.size
+        repeat(120) { n ->
+            if (n % 6 == 0) r.link.networkChanged()
+            after(100)
+            if (r.transport.sockets.size > seen) { seen = r.transport.sockets.size; opened += testScheduler.currentTime }
+        }
+        assertTrue("$opened", opened.size in 2..4)
+        assertTrue("$opened", opened.zipWithNext().all { (a, b) -> b - a >= 3_000 })
+    }
+
+    @Test fun aNetworkChangeDoesNotStartWhatWasNeverConnected() = runTest {
+        val r = rig()
+        r.link.networkChanged(); after(5_000)
+        assertTrue(r.transport.sockets.isEmpty())
+    }
+
+    // MARK: calls that change something
+
+    private fun onces(s: FakeTransport.Sock) = s.sent.filter { it["op"].string == "call" }.map { it["once"].string }
+
+    @Test fun callOnceAsksAgainWithTheSameKeyWhenTheLinkIsBack() = runTest {
+        val r = connected("b1")
+        val d = async { r.link.callOnce("team/start", jsonObj("goal" to "x"), 30_000) }
+        runCurrent()
+        val key = onces(r.transport.last).single()!!
+        r.drop(); after(1_001)
+        r.ready("b1"); runCurrent()
+        val again = r.transport.last.sent.last { it["op"].string == "call" }
+        assertEquals(key, again["once"].string)
+        r.transport.last.receive(jsonObj("op" to "result", "id" to again["id"].int, "result" to jsonObj("ok" to true)))
+        assertEquals(true, d.await()["ok"].bool)
+    }
+
+    @Test fun callOnceDoesNotAskABridgeThatStartedAnew() = runTest {
+        val r = connected("b1")
+        val d = async { runCatching { r.link.callOnce("team/start", jsonObj(), 30_000) } }
+        runCurrent()
+        r.drop(); after(1_001)
+        r.ready("b2"); runCurrent()
+        val e = d.await().exceptionOrNull() as BridgeError
+        assertEquals(BridgeError.UNANSWERED, e.code)
+        assertEquals(Issue.Unanswered, e.issue)
+        assertTrue(onces(r.transport.last).isEmpty())
+    }
+
+    @Test fun callOnceGivesUpAfterTwoMinutesAndTheSamePressLaterIsTheSameCall() = runTest {
+        val r = connected("b1")
+        val p = jsonObj("goal" to "x")
+        val d = async { runCatching { r.link.callOnce("team/start", p, 30_000) } }
+        runCurrent()
+        val key = onces(r.transport.last).single()
+        r.drop()
+        after(2 * 60_000L + 100)
+        assertEquals(BridgeError.UNANSWERED, (d.await().exceptionOrNull() as BridgeError).code)
+        r.ready("b1"); runCurrent()
+        val again = async { runCatching { r.link.callOnce("team/start", p, 30_000) } }
+        val other = async { runCatching { r.link.callOnce("team/start", jsonObj("goal" to "y"), 30_000) } }
+        runCurrent()
+        val keys = onces(r.transport.last)
+        assertEquals(key, keys[0])
+        assertTrue(keys[1] != key)
+        again.cancel(); other.cancel()
+    }
+
+    @Test fun aKeyTheBridgeForgotIsNotUsedAgain() = runTest {
+        val r = connected("b1")
+        val d = async { runCatching { r.link.callOnce("team/start", jsonObj(), 30_000) } }
+        runCurrent()
+        val key = onces(r.transport.last).single()
+        after(30_001)   // no answer: a timeout says nothing about what the bridge did
+        assertEquals(BridgeError.TIMEOUT, (d.await().exceptionOrNull() as BridgeError).code)
+        after(15 * 60_000L)
+        val again = async { runCatching { r.link.callOnce("team/start", jsonObj(), 30_000) } }
+        runCurrent()
+        assertTrue(onces(r.transport.last).last() != key)
+        again.cancel()
+    }
+
+    @Test fun callOnceTakesTheBridgesErrorForAnAnswer() = runTest {
+        val r = connected("b1")
+        val d = async { runCatching { r.link.callOnce("team/start", jsonObj(), 30_000) } }
+        runCurrent()
+        val call = r.transport.last.sent.last()
+        r.transport.last.receive(jsonObj("op" to "result", "id" to call["id"].int, "error" to jsonObj("code" to -32000, "message" to "no")))
+        assertEquals("no", (d.await().exceptionOrNull() as BridgeError).message)
+        assertEquals(1, onces(r.transport.last).size)
     }
 
     @Test fun eventsFromAnOlderSocketAreIgnored() = runTest {

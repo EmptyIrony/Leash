@@ -8,12 +8,15 @@ use crate::json::Value;
 use serde::{Deserialize, Serialize};
 use typeshare_annotation::typeshare;
 
-/// `bridge/shell` params: run `command` in the conversation's folder on the agent's host, between turns.
+/// `bridge/shell` params: run `command` in the conversation's folder on the agent's host, between turns. An `id` runs once:
+/// a repeated one fails with `alreadySent` (-32024).
 #[typeshare]
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellParams {
     pub session_id: String,
+    /// The command's own id, made by the app (a UUID); `AttachParams.outbox` asks after it like after a prompt's.
+    pub id: String,
     pub command: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,

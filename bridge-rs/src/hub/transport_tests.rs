@@ -319,7 +319,7 @@ fn contract_after_a_reload_an_old_cursor_gets_a_reset_in_a_new_epoch() {
     let h = hub();
     let p = Phone::new(1);
     let sid = new_session(&h, &p);
-    assert_eq!(h.handle_call(None, "session/prompt", obj! { "sessionId" => sid.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "hi" }] }).unwrap().get("stopReason").as_str(), Some("end_turn"));
+    assert_eq!(h.handle_call(None, "session/prompt", obj! { "id" => crate::crypto::uuid(), "sessionId" => sid.as_str(), "prompt" => vec![obj! { "type" => "text", "text" => "hi" }] }).unwrap().get("stopReason").as_str(), Some("end_turn"));
     let before = attach(&h, None, &sid, None);
     let (epoch, last) = (before.get("epoch").clone(), before.get("lastSeq").as_f64().unwrap());
     assert!(last > 3.0);
@@ -441,7 +441,7 @@ fn contract_multi_megabyte_payloads_cross_the_agent_pipe_whole() {
     let filler: String = "xyz ".repeat(n / 4);
     let prompt = format!("bigreply {} {}", n, filler);
     let pic = png_b64(8, 8, 2 * 1024 * 1024);
-    let params = obj! { "sessionId" => sid.as_str(), "prompt" => vec![
+    let params = obj! { "sessionId" => sid.as_str(), "id" => crate::crypto::uuid(), "prompt" => vec![
         obj! { "type" => "text", "text" => prompt.as_str() },
         obj! { "type" => "image", "mimeType" => "image/png", "data" => pic.as_str() },
     ] };

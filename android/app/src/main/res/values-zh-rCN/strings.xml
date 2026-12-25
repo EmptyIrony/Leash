@@ -98,7 +98,6 @@
     <string name="placeholder_queue">排队发送…</string>
     <string name="placeholder_agent_down">%1$s 没有运行</string>
     <string name="placeholder_offline">Bridge 离线…</string>
-    <string name="sending">正在发送…</string>
     <string name="queued_file">文件</string>
     <string name="allow">允许</string>
     <string name="deny">拒绝</string>

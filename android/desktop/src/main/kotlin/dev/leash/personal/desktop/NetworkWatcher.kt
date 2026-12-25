@@ -16,8 +16,8 @@ import kotlinx.coroutines.withContext
 /**
  * The JVM has no network-change callback, so this polls the machine's IPv4 addresses (cheap, off the main thread) and feeds the
  * set to the shared [NetworkChange]: a different set (another Wi-Fi, a VPN or Tailscale coming up) means the bridge socket may
- * be dead, and [onChange] reconnects. No addresses at all counts as the network being lost. IPv6 is left out on purpose:
- * Windows rotates its temporary IPv6 addresses, which would reconnect for nothing.
+ * be dead, and [onChange] has it checked. No addresses at all counts as the network being lost. IPv6 is left out on purpose:
+ * Windows rotates its temporary IPv6 addresses, which would check for nothing.
  */
 class NetworkWatcher(
     private val scope: CoroutineScope,

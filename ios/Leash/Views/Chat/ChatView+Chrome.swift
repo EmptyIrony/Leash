@@ -138,7 +138,7 @@ extension ChatView {
               !store.running,
               !store.shellRunning,
               store.lockedBy == nil,
-              store.pendingEcho?.item !== m,
+              !store.outgoing.contains(where: { $0.item === m }),
               model.isReady(store.agent),
               model.agent(store.agent)?.canUndo == true else { return false }
         let trimmed = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -179,7 +179,7 @@ extension ChatView {
                 await model.attach(store)
             }
             .task(id: store.sessionId) { await model.refreshQuotaIfStale() }
-            .task(id: store.pendingEcho?.id) { await watchSending() }
+            .task(id: store.outgoing.first(where: { $0.note == .sending })?.id) { await watchSending() }
             .onChange(of: store.sessionId) { old, _ in switchConversation(from: old) }
             #if os(macOS)
             .onChange(of: pickerItems) { _, items in loadPicked(items) }
@@ -189,6 +189,9 @@ extension ChatView {
             }
             .onChange(of: store.unsentImages) { _, imgs in
                 if let imgs, !imgs.isEmpty { images.insert(contentsOf: imgs, at: 0); store.unsentImages = nil }
+            }
+            .onChange(of: store.unsentFiles) { _, back in
+                if let back, !back.isEmpty { files.insert(contentsOf: back, at: 0); store.unsentFiles = nil }
             }
             #endif
         return base
@@ -283,8 +286,6 @@ extension ChatView {
         pickerItems = []
         showFileImporter = false
         showPhotoPicker = false
-        uploading = false
-        uploadError = nil
         #else
         iosComposer.reset(draft: model.drafts[store.sessionId] ?? "")
         #endif
