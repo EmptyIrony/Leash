@@ -165,7 +165,8 @@ final class MacVoiceInput {
             self.geminiMode = .smart
         }
 
-        self.geminiApiKey = Keychain.get("geminiVoiceApiKey") ?? ""
+        let inUnitTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        self.geminiApiKey = inUnitTests ? "" : (Keychain.get("geminiVoiceApiKey") ?? "")
 
         if let savedVocab = UserDefaults.standard.string(forKey: "leash.voiceGeminiCustomVocabulary") {
             self.geminiCustomVocabularyRaw = savedVocab
