@@ -12,12 +12,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = path.resolve(__dirname, '../../../fixtures/chat');
 
 function parseArgs(argv) {
-  const out = { host: '127.0.0.1', port: 0, token: 'leash-test-token' };
+  const out = { host: '127.0.0.1', port: 0, token: 'leash-test-token', projects: null };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--host' && argv[i + 1]) out.host = argv[++i];
     else if (a === '--port' && argv[i + 1]) out.port = Number(argv[++i]);
     else if (a === '--token' && argv[i + 1]) out.token = argv[++i];
+    else if (a === '--projects' && argv[i + 1]) out.projects = argv[++i];
   }
   return out;
 }
@@ -369,20 +370,74 @@ function agentSummary(id, label, name, { turbo }) {
   };
 }
 
+let projectsMode = null;
+
+function makeProjectsBoard(mode) {
+  const now = Date.now();
+  const ago = m => now - m * 60_000;
+  const stats = { turns: 3, tools: 41, activeMs: 1260000, files: 4, adds: 182, dels: 37, commits: 2, checksPassed: 1, checksFailed: 0 };
+  const active = mode === 'running';
+  const task = (id, title, agent, status, created, since, spans, extra = {}) => ({
+    id, title, agent, earlier: [], status, statusAt: ago(since), running: status === 'working' && active,
+    step: extra.step ?? '', isolation: 'shared', outputs: [], spans: spans.map(([a, b]) => (b == null ? { start: ago(a) } : { start: ago(a), end: ago(b) })),
+    stats, createdAt: ago(created), updatedAt: ago(since), ...(extra.wait ? { wait: extra.wait } : {}),
+  });
+  const tasks = [
+    task('t1', '修复 Mac 聊天列表 NSTableView 第 312 行跳动', 'claude', active ? 'working' : 'readyForReview', 96, 9, [[96, 71], [60, 34], [9, active ? null : 2]], { step: active ? '测量重用行高缓存' : '已修复' }),
+    task('t2', '整理 1.4 中英文更新日志与截图', 'agy', active ? 'working' : 'readyForReview', 28, 4, [[28, active ? null : 1]], { step: active ? '归类 23 条提交' : '已完成' }),
+    task('t3', '商店内购弹窗弱网回调假死排查', 'claude', 'waitingOnYou', 78, 12, [[78, 48], [26, 12]], { wait: { reason: 'permission', at: ago(12), detail: 'xcodebuild test' } }),
+    task('t4', 'Live Activity 紧凑态两版对比', 'agy', 'waitingOnYou', 62, 14, [[62, 38], [30, 14]], { wait: { reason: 'decision', at: ago(14), detail: '选 A 还是 B？' } }),
+    task('t5', '协议层边界回归测试', 'claude', 'readyForReview', 105, 22, [[105, 65], [50, 22]]),
+    task('t6', '清理 bridge-rs 重连残留订阅', 'claude', 'done', 420, 360, [[420, 360]]),
+    task('t7', '升级 Rust 依赖检查', 'agy', 'done', 280, 220, [[280, 220]]),
+    task('t8', 'Bark 重复推送去重', 'claude', 'done', 170, 125, [[170, 125]]),
+  ];
+  const count = s => tasks.filter(t => t.status === s).length;
+  return {
+    projects: [{
+      id: 'p-bench', name: 'Leash', tint: 'indigo', agent: 'claude', cwd: '/tmp/leash-demo',
+      coordinator: { sessionId: 'smoke-1', since: ago(120), running: false, pending: 0, step: '等待任务完成', contextUsed: 42000, contextSize: 200000, crowded: false, earlier: [] },
+      tasks, counts: { working: count('working'), waiting: count('waitingOnYou'), review: count('readyForReview'), done: count('done') },
+      stats, context: { revision: 1, chars: 64, preview: '# Leash Bench Notes', updatedAt: ago(5), by: 'coordinator' },
+      reports: [], wakes: { enabled: true, used: 2, limit: 12, held: false }, createdAt: ago(500), updatedAt: ago(1),
+    }],
+    archived: [], waiting: count('waitingOnYou'), updatedAt: now,
+  };
+}
+
+function projectsControl(mode) {
+  if (mode === 'running' || mode === 'idle') {
+    projectsMode = mode;
+    const board = makeProjectsBoard(mode);
+    for (const c of clients) c.sendJson({ op: 'projects', board });
+    return { mode, clients: clients.size };
+  }
+  return { mode: projectsMode };
+}
+
 // The hello (protocol::BridgeInfo, plus the requests still waiting).
 function readyPayload() {
+  const mode = projectsMode ?? cfg.projects;
+  const emptyTeam = {
+    members: [
+      { id: 'agy', label: 'Antigravity', ready: true, remote: false, home: '/tmp/leash-smoke', working: false },
+      { id: 'claude', label: 'Claude Code', ready: true, remote: false, home: '/tmp/leash-smoke', working: false },
+    ],
+    threads: [], done: [], doneToday: 0, schedules: [], autoLimit: 6, standing: {}, updatedAt: Date.now(),
+  };
   return {
     op: 'ready',
     bridge: {
       version: '0.1.0', protocolVersion: 1, hostname: 'leash-smoke', home: '/tmp/leash-smoke', platform: 'darwin',
-      multiAgent: true, team: false, usage: false, boot,
+      multiAgent: true, team: Boolean(mode), usage: false, boot,
     },
     agents: [
       agentSummary('agy', 'Antigravity', 'Antigravity', { turbo: true }),
       agentSummary('claude', 'Claude Code', 'Claude Code', { turbo: false }),
     ],
     pending: [],
-    running: ['live-thought-crash', 'midturn-error'],
+    running: mode ? [] : ['live-thought-crash', 'midturn-error'],
+    ...(mode ? { team: emptyTeam, projects: makeProjectsBoard(mode) } : {}),
     desk: false,
   };
 }
@@ -402,6 +457,7 @@ function sessionEntry(s) {
 
 // protocol::SessionList
 function sessionListPayload() {
+  const quietSessions = Boolean(projectsMode ?? cfg.projects);
   return {
     sessions: [
       fixtures.smoke.session,
@@ -416,7 +472,11 @@ function sessionListPayload() {
         updatedAt: '2026-12-13T11:10:00.000Z',
         _leash: { agent: 'agy', running: true, subagents: 0, loaded: true, pending: 0 },
       },
-    ].map(sessionEntry),
+    ].map(s => {
+      const e = sessionEntry(s);
+      if (quietSessions) e.running = false;
+      return e;
+    }),
     failed: [],
   };
 }
@@ -433,6 +493,9 @@ async function handleCall(client, state, id, method, params) {
 
     case 'bridge/quota':
       return ok({ quota: null });
+
+    case 'projects/context':
+      return ok({ markdown: '# Leash Bench Notes\n\nStatic notes tab for CPU measurement.', info: { revision: 1, chars: 64, preview: '# Leash Bench Notes', updatedAt: Date.now(), by: 'coordinator' } });
 
     case 'bridge/detach':
     case 'bridge/noticed':
@@ -668,7 +731,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   const [, area, sid, what] = url.pathname.split('/');
-  const control = area === 'outbox' && sid ? outboxControl(sid, what) : area === 'link' ? linkControl(sid, what) : null;
+  const control = area === 'outbox' && sid ? outboxControl(sid, what) : area === 'link' ? linkControl(sid, what) : area === 'projects' ? projectsControl(sid) : null;
   if (control) {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(control));

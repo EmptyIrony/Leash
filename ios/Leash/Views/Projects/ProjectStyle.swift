@@ -45,6 +45,14 @@ struct ProjectStatusStyle {
 
 extension ProjectTask {
     var statusStyle: ProjectStatusStyle { ProjectStatusStyle(status, reason: wait?.reason) }
+
+    /// Status tint without constructing localized labels (hot path for graph drawing).
+    var statusColor: Color {
+        if status == .waitingOnYou, let reason = wait?.reason {
+            return reason == .failed || reason == .agentDown ? Theme.danger : Theme.attention
+        }
+        return status.color
+    }
 }
 
 extension ProjectTaskStatus {

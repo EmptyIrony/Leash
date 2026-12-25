@@ -31,6 +31,8 @@ struct ProjectGraphPainter {
     let events: ProjectGraphEvents
     let live, reduceMotion, dark, highContrast, differentiateWithoutColor: Bool
     let focused: String?
+    /// When true, running heads' breathing ring/disc is painted by the GPU overlay layer instead of the static canvas.
+    var omitBreathingHeads = false
 
     private var m: DispatchGraphLayout.Metrics { layout.metrics }
     private var isHero: Bool { m.hasTicks }
@@ -135,7 +137,7 @@ struct ProjectGraphPainter {
 
     private func paintStatusTail(_ ctx: GraphicsContext, _ b: DispatchGraphLayout.Branch, task t: ProjectTask, y: CGFloat) {
         if t.status == .waitingOnYou {
-            let col = t.statusStyle.color
+            let col = t.statusColor
             let start = b.head + m.headRadius + (isHero ? 2.5 : 1.6)
             let end = isHero ? (layout.axis.x1 - 7.5) : (layout.axis.x1 - 2.6)
             if end - start >= (isHero ? 2.5 : 1.2) {
@@ -157,7 +159,7 @@ struct ProjectGraphPainter {
     }
 
     private func paintHead(_ ctx: GraphicsContext, _ b: DispatchGraphLayout.Branch, task t: ProjectTask, y: CGFloat, selected: Bool) {
-        let at = CGPoint(x: b.head, y: y), r = m.headRadius, col = t.statusStyle.color
+        let at = CGPoint(x: b.head, y: y), r = m.headRadius, col = t.statusColor
         let waits = t.status == .waitingOnYou, working = t.status == .working && t.running
         let breath = (live && working && !reduceMotion)
             ? 0.86 + 0.14 * (0.5 + 0.5 * sin(now.timeIntervalSinceReferenceDate * 2.4 + Double(b.lane) * 0.9)) : 1.0
@@ -166,8 +168,10 @@ struct ProjectGraphPainter {
         if isHero {
             ctx.fill(disc(at, r), with: .color(cardSurface))
             if waits { ctx.fill(disc(at, r), with: .color(col.opacity(dark ? 0.20 : 0.14))) }
-            let rw: CGFloat = (waits || selected || differentiateWithoutColor) ? 1.85 : 1.4
-            ctx.stroke(disc(at, r - rw / 2), with: .color(col.opacity(strength)), style: StrokeStyle(lineWidth: rw, dash: t.handoff == nil ? [] : [2.5, 2]))
+            if !(omitBreathingHeads && working) {
+                let rw: CGFloat = (waits || selected || differentiateWithoutColor) ? 1.85 : 1.4
+                ctx.stroke(disc(at, r - rw / 2), with: .color(col.opacity(strength)), style: StrokeStyle(lineWidth: rw, dash: t.handoff == nil ? [] : [2.5, 2]))
+            }
             if let icon = ctx.resolveSymbol(id: "agent:" + t.agent) { ctx.draw(icon, at: at) }
         } else if waits {
             ctx.fill(disc(at, r + 0.9), with: .color(cardSurface))
@@ -175,7 +179,7 @@ struct ProjectGraphPainter {
             ctx.stroke(disc(at, r - 0.7), with: .color(col.opacity(strength)), lineWidth: 1.4)
         } else if working {
             ctx.fill(disc(at, r + 0.9), with: .color(cardSurface))
-            ctx.fill(disc(at, r), with: .color(col.opacity(strength)))
+            if !omitBreathingHeads { ctx.fill(disc(at, r), with: .color(col.opacity(strength))) }
         } else {
             ctx.fill(disc(at, r + 0.9), with: .color(cardSurface))
             ctx.stroke(disc(at, r - 0.65), with: .color(col.opacity(strength)), lineWidth: 1.3)

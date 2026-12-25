@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// Leash's Orbit telemetry micro-matrix: 21 micro-squircle LED cells (a concentric 5×5 circular aperture with a center
 /// nucleus, 8-cell inner ring, and 12-cell outer rim). A clockwise orbital comet with phosphor trail, a counter-rotating
@@ -15,6 +18,7 @@ struct LiveDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isWindowVisible) private var windowVisible
 
     var body: some View {
         Group {
@@ -39,7 +43,7 @@ struct LiveDots: View {
                 Canvas { ctx, sz in draw(&ctx, size: sz, phase: Shimmer.phase(at: tl.date)) }
             }
             #else
-            TimelineView(.animation) { tl in
+            TimelineView(.animation(paused: !windowVisible)) { tl in
                 Canvas { ctx, sz in draw(&ctx, size: sz, phase: Shimmer.phase(at: tl.date)) }
             }
             #endif
@@ -221,6 +225,7 @@ struct OrbitLiveBeacon: View {
     var fixedPhase: Double? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isWindowVisible) private var windowVisible
     @State private var pulsing = false
 
     var body: some View {
@@ -231,6 +236,10 @@ struct OrbitLiveBeacon: View {
         } else if let fixedPhase {
             beacon(wave: 0.5 + 0.5 * sin(2 * .pi * fixedPhase - .pi / 2))
         } else {
+            #if os(macOS)
+            MacOrbitLiveBeaconLayer(size: size, dark: scheme == .dark, animate: windowVisible)
+                .frame(width: size * 2.1, height: size * 2.1)
+            #else
             let isDark = scheme == .dark
             ZStack {
                 Circle()
@@ -249,6 +258,7 @@ struct OrbitLiveBeacon: View {
                     pulsing = true
                 }
             }
+            #endif
         }
     }
 
@@ -285,3 +295,104 @@ struct RingGauge: View {
         .frame(width: size, height: size)
     }
 }
+
+#if os(macOS)
+private struct MacOrbitLiveBeaconLayer: NSViewRepresentable {
+    let size: CGFloat
+    let dark: Bool
+    let animate: Bool
+
+    final class BeaconView: NSView {
+        private let halo = CALayer()
+        private let core = CALayer()
+        private var lastKey: Key?
+
+        private struct Key: Equatable { let size: CGFloat; let dark: Bool; let animate: Bool }
+        var dotSize: CGFloat = 4.5
+        var dark = true
+        var animate = true
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.addSublayer(halo)
+            layer?.addSublayer(core)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func layout() {
+            super.layout()
+            sync()
+        }
+
+        func sync() {
+            let key = Key(size: dotSize, dark: dark, animate: animate)
+            let center = CGPoint(x: bounds.midX, y: bounds.midY)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+
+            halo.position = center
+            core.position = center
+            guard key != lastKey else { return }
+            lastKey = key
+
+            let hex = dark ? LeashPalette.running.dark : LeashPalette.running.light
+            let r = CGFloat((hex >> 16) & 0xFF) / 255
+            let g = CGFloat((hex >> 8) & 0xFF) / 255
+            let b = CGFloat(hex & 0xFF) / 255
+
+            let haloD = dotSize * 2.0
+            halo.bounds = CGRect(x: 0, y: 0, width: haloD, height: haloD)
+            halo.cornerRadius = haloD / 2
+            halo.backgroundColor = CGColor(srgbRed: r, green: g, blue: b, alpha: dark ? 0.28 : 0.16)
+
+            core.bounds = CGRect(x: 0, y: 0, width: dotSize, height: dotSize)
+            core.cornerRadius = dotSize / 2
+            core.backgroundColor = CGColor(srgbRed: r, green: g, blue: b, alpha: 1)
+
+            halo.removeAllAnimations()
+            core.removeAllAnimations()
+            if animate {
+                let dur = Shimmer.period / 2
+                let timing = CAMediaTimingFunction(name: .easeInEaseOut)
+                let hScale = CABasicAnimation(keyPath: "transform.scale")
+                hScale.fromValue = 0.72; hScale.toValue = 1.0; hScale.duration = dur
+                hScale.autoreverses = true; hScale.repeatCount = .infinity; hScale.timingFunction = timing
+                hScale.isRemovedOnCompletion = false
+                halo.add(hScale, forKey: "scale")
+
+                let hOp = CABasicAnimation(keyPath: "opacity")
+                hOp.fromValue = 0.15; hOp.toValue = 1.0; hOp.duration = dur
+                hOp.autoreverses = true; hOp.repeatCount = .infinity; hOp.timingFunction = timing
+                hOp.isRemovedOnCompletion = false
+                halo.add(hOp, forKey: "opacity")
+
+                let cScale = CABasicAnimation(keyPath: "transform.scale")
+                cScale.fromValue = 0.92; cScale.toValue = 1.06; cScale.duration = dur
+                cScale.autoreverses = true; cScale.repeatCount = .infinity; cScale.timingFunction = timing
+                cScale.isRemovedOnCompletion = false
+                core.add(cScale, forKey: "scale")
+            } else {
+                halo.opacity = 1.0
+                halo.transform = CATransform3DIdentity
+                core.transform = CATransform3DIdentity
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> BeaconView {
+        let v = BeaconView(frame: .zero)
+        v.dotSize = size; v.dark = dark; v.animate = animate
+        return v
+    }
+
+    func updateNSView(_ nsView: BeaconView, context: Context) {
+        nsView.dotSize = size; nsView.dark = dark; nsView.animate = animate
+        nsView.sync()
+    }
+}
+#endif
