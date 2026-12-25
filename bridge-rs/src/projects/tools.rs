@@ -28,20 +28,20 @@ impl Projects {
         let id = || text("The task's id, as spawn_task and list_tasks give it");
         vec![
             tool("spawn_task", "Start Task", "Hand out one piece of work to a task: a new agent conversation that works in parallel. Returns at once with the task's id; you are told when it is through. The task sees only the project's notes and your prompt.", obj! {
-                "title" => text("A few words that name the work, for the user's list"),
-                "prompt" => text("The brief: the goal, what to look at, the limits, and what to report back"),
+                "title" => text("A few words that name the work, for the user's list, in the user's language"),
+                "prompt" => text("The brief, in English: the goal, what to look at, the limits, and what to report back"),
                 "agent" => obj! { "type" => "string", "enum" => self.order.clone(), "description" => format!("Leave this out: the task then goes to your own kind of agent. Name another one only when the user asked for that agent. {}", agents.join(", ")) },
                 "isolation" => obj! { "type" => "string", "enum" => arr!["shared", "worktree"], "description" => "shared (default): in the project's folder. worktree: in a git worktree and on a branch of its own, for tasks that write to the same repository at the same time" },
                 "folder" => text("Only for an agent on another computer: the project's folder there, when you are told it is not known"),
             }, arr!["title", "prompt"]),
             tool("list_tasks", "List Tasks", "Every task of the project with its status and latest line.", Value::object(), arr![]),
             tool("read_task", "Read Task", "One task in full: its brief, status, last answer, what it produced, and its recent record.", obj! { "task_id" => id() }, arr!["task_id"]),
-            tool("send_to_task", "Send to Task", "Say something to a task: more work, a correction, an answer. It goes on in the same conversation; a busy one gets it when it can.", obj! { "task_id" => id(), "message" => text("What it should know or do") }, arr!["task_id", "message"]),
+            tool("send_to_task", "Send to Task", "Say something to a task: more work, a correction, an answer. It goes on in the same conversation; a busy one gets it when it can.", obj! { "task_id" => id(), "message" => text("What it should know or do, in English") }, arr!["task_id", "message"]),
             tool("stop_task", "Stop Task", "Stop what a task is doing. It can go on later with send_to_task.", obj! { "task_id" => id() }, arr!["task_id"]),
             tool("set_task_status", "Mark Task", "Put a task where it stands: done when its work is checked and nothing is left, ready_for_review to take that back, waiting_on_you when the user has to decide something. It holds until the task's next turn.", obj! {
                 "task_id" => id(),
                 "status" => obj! { "type" => "string", "enum" => arr!["ready_for_review", "done", "waiting_on_you"] },
-                "summary" => text("What came of it, in a line or two. For waiting_on_you: the question to the user (required)"),
+                "summary" => text("What came of it, in a line or two, in the user's language. For waiting_on_you: the question to the user (required)"),
             }, arr!["task_id", "status"]),
             tool("read_context", "Read Notes", "The project's shared notes and their revision.", Value::object(), arr![]),
             tool("update_context", "Update Notes", "Replace the project's shared notes. Every new task gets them. Durable facts only: goals, decisions and why, conventions, where things are.", obj! {
@@ -55,7 +55,7 @@ impl Projects {
                 "target" => text("check: the command; link: the address; doc, file: the path; commit: the hash; branch: its name"),
                 "passed" => obj! { "type" => "boolean", "description" => "check: whether it passed (required for a check)" },
             }, arr!["task_id", "kind", "label", "target"]),
-            tool("publish_report", "Publish Report", "Publish a report for the user: at a milestone, when a round of tasks is through, or when they ask for one. The bridge adds the counts, the timeline and the outputs.", obj! {
+            tool("publish_report", "Publish Report", "Publish a report for the user, in the user's language: at a milestone, when a round of tasks is through, or when they ask for one. The bridge adds the counts, the timeline and the outputs.", obj! {
                 "title" => text("What it is about, in a few words"),
                 "headline" => text("What it comes to, in one sentence"),
                 "body" => text("The report in Markdown, for someone who saw none of the work"),

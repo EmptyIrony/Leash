@@ -636,6 +636,19 @@ fn the_coordinator_has_its_tools_and_its_tasks_do_not() {
 }
 
 #[test]
+fn briefs_are_for_specialists_in_english_and_the_user_hears_their_own_language() {
+    let mut p = stub_project("p", "claude", "/p", vec![]);
+    p.notes = "Notes.".into();
+    let s = words::instructions(&p, "Claude Code", &p.notes, Some(1));
+    for rule in ["The user often dictates", "the established term", "conditions one can check", "mark what you assumed", "always in the user's language", "do not force a translation", "Between agents the language is English", "never forced into English"] {
+        assert!(s.contains(rule), "{}: {}", rule, s);
+    }
+    assert!(s.ends_with("Notes.\n---"), "{}", s);
+    let s = words::preamble(&p, &stub_task("t", "claude", "/p"));
+    assert!(s.contains("Write it in English") && s.contains("use the user's language") && s.ends_with("The task, \"t\", follows."), "{}", s);
+}
+
+#[test]
 fn a_reloaded_conversation_shows_the_words_alone_again() {
     let t = setup();
     let pid = t.create(Value::object());
