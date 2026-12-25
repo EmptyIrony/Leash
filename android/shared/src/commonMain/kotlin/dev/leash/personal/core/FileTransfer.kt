@@ -5,6 +5,8 @@ import dev.leash.personal.core.platform.ByteSink
 import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.platform.formatFixed
 import dev.leash.personal.core.platform.randomUuid
+import dev.leash.personal.core.protocol.CallFailure
+import dev.leash.personal.core.protocol.CallProblem
 import dev.leash.personal.core.protocol.FileChunk
 import dev.leash.personal.core.protocol.FileData
 import dev.leash.personal.core.protocol.FileText
@@ -16,6 +18,9 @@ import dev.leash.personal.core.protocol.UploadResult
 import dev.leash.personal.core.protocol.decodeBase64
 import dev.leash.personal.core.protocol.decodeResult
 import dev.leash.personal.core.protocol.toProtocolJson
+import dev.leash.personal.ui.markdown.ImageDimensions
+import dev.leash.personal.ui.markdown.ImageHeaderSize
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -106,6 +111,72 @@ suspend fun AppModel.fetchFile(path: String, agent: String, sessionId: String?, 
     val r = decodeResult<FileData>(link.call("bridge/readFile", p.toProtocolJson(), 180_000), "bridge/readFile result")
     val data = withContext(Dispatchers.Default) { decodeBase64(r.data, "bridge/readFile result") }
     return FetchedFile(r.path, data, r.mimeType, r.binary)
+}
+
+/**
+ * Fetches an inline host image via `bridge/readFileChunk`, reading a small 64 KB first piece so [onDimensions] can
+ * size the loading skeleton before larger images finish downloading. Files <= 64 KB complete in a single call.
+ */
+suspend fun AppModel.fetchImageFile(
+    path: String,
+    agent: String,
+    sessionId: String?,
+    maxBytes: Int = FileLimits.MAX_INLINE_IMAGE_BYTES,
+    firstChunkBytes: Int = 64 * 1024,
+    chunkBytes: Int = 2 * 1024 * 1024,
+    onDimensions: (ImageDimensions) -> Unit = {},
+): FetchedFile {
+    var offset = 0L
+    var resolvedPath = path
+    var totalSize = 0L
+    var mimeType: String? = null
+    var binary = true
+    var reported = false
+    val out = ByteArrayOutputStream()
+
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val reqLen = if (offset == 0L) minOf(firstChunkBytes, maxBytes).toLong() else minOf(chunkBytes.toLong(), (maxBytes.toLong() - offset).coerceAtLeast(1L))
+        val p = ReadFileChunkParams(path, sessionId, offset, reqLen, agent)
+        val r = decodeResult<FileChunk>(link.call("bridge/readFileChunk", p.toProtocolJson(), 120_000), "bridge/readFileChunk result")
+        if (offset == 0L) {
+            resolvedPath = r.path
+            totalSize = r.size
+            mimeType = r.mimeType
+            binary = r.binary
+            if (totalSize > maxBytes.toLong()) {
+                val mb = (maxBytes / 1_048_576).coerceAtLeast(1)
+                throw BridgeError(
+                    FileLimits.FILE_TOO_LARGE,
+                    "file too large (limit $mb MB)",
+                    issue = Issue.ImageTooLarge,
+                    problem = CallProblem(CallFailure.FileTooLarge, size = totalSize, limit = maxBytes.toLong(), path = resolvedPath),
+                )
+            }
+        }
+        val chunk = withContext(Dispatchers.Default) { decodeBase64(r.data, "bridge/readFileChunk result") }
+        if (chunk.isNotEmpty()) {
+            out.write(chunk)
+            offset += chunk.size.toLong()
+            if (out.size() > maxBytes) {
+                val mb = (maxBytes / 1_048_576).coerceAtLeast(1)
+                throw BridgeError(
+                    FileLimits.FILE_TOO_LARGE,
+                    "file too large (limit $mb MB)",
+                    issue = Issue.ImageTooLarge,
+                    problem = CallProblem(CallFailure.FileTooLarge, size = out.size().toLong(), limit = maxBytes.toLong(), path = resolvedPath),
+                )
+            }
+        }
+        if (!reported && !r.eof) {
+            ImageHeaderSize.parse(out.toByteArray())?.let { dims ->
+                reported = true
+                onDimensions(dims)
+            }
+        }
+        if (r.eof || chunk.isEmpty() || (totalSize > 0L && offset >= totalSize)) break
+    }
+    return FetchedFile(resolvedPath, out.toByteArray(), mimeType, binary)
 }
 
 /**

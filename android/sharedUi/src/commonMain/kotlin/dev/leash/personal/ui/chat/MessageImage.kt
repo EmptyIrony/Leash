@@ -1,9 +1,12 @@
 package dev.leash.personal.ui.chat
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
@@ -14,15 +17,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import dev.leash.personal.ui.components.LocalErrorText
-import dev.leash.personal.ui.markdown.decodeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -32,28 +30,32 @@ import dev.leash.personal.core.Clock
 import dev.leash.personal.core.Issue
 import dev.leash.personal.ui.components.LocalAppModel
 import dev.leash.personal.ui.components.LocalContentGrew
+import dev.leash.personal.ui.components.LocalErrorText
 import dev.leash.personal.ui.components.LocalTranscript
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashShapes
+import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.design.PressScale
-import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.files.LocalOpenImage
 import dev.leash.personal.ui.markdown.ImageFailureRow
+import dev.leash.personal.ui.markdown.ImageFailureTile
 import dev.leash.personal.ui.markdown.ImageLoadingBox
+import dev.leash.personal.ui.markdown.ImagePlaceholderHeight
+import dev.leash.personal.ui.markdown.ImagePlaceholderMaxWidth
 import dev.leash.personal.ui.markdown.InlineImages
+import dev.leash.personal.ui.markdown.decodeImageBitmap
+import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.image_failed_format
+import dev.leash.personal.ui.res.image_numbered
+import dev.leash.personal.ui.res.image_unavailable
+import dev.leash.personal.ui.res.open
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
-import dev.leash.personal.ui.res.Res
-import dev.leash.personal.ui.res.image_failed_format
-import dev.leash.personal.ui.res.image_loading
-import dev.leash.personal.ui.res.open
 import org.jetbrains.compose.resources.stringResource
-import dev.leash.personal.ui.res.image_numbered
-import dev.leash.personal.ui.res.image_unavailable
 
 /** A row that is only flung past asks the bridge for nothing. */
 private const val SETTLE_MS = 100L
@@ -61,7 +63,7 @@ private const val SETTLE_MS = 100L
 /** The bridge has no image for the ref (restarted and not attached again, or trimmed from its log). */
 private const val IMAGE_NOT_AVAILABLE = -32004
 
-private class ImageFailure(val reason: String, /** the attach count when the fetch began */ val generation: Int, val at: Long)
+private class ImageFailure(val reason: String, val retryable: Boolean, /** the attach count when the fetch began */ val generation: Int, val at: Long)
 
 /** Images the bridge could not give, remembered briefly so a row scrolled back in keeps its height and doesn't ask again. */
 private object ImageFailures {
@@ -78,6 +80,8 @@ private fun isLinkFailure(e: Exception) =
 
 private val noAttaches = MutableStateFlow(0)
 
+private enum class RemotePhase { Loaded, FailureTile, FailureRow, Loading }
+
 /**
  * One image of a message or a tool result, within [maxWidth] x [maxHeight]: the bytes the phone holds, or a referenced one,
  * fetched only while this is composed. Tap opens it in the viewer.
@@ -90,13 +94,13 @@ fun MessageImage(image: ChatImage, number: Int, maxWidth: Dp, maxHeight: Dp = Dp
         is ChatImage.Local -> ImageTile(image.data, bounds, description, "image-$number.png")
         is ChatImage.Remote -> {
             val ext = when (image.mimeType) { "image/jpeg" -> "jpg"; "image/gif" -> "gif"; "image/webp" -> "webp"; else -> "png" }
-            RemoteImage(image, bounds, maxWidth, description, "image-$number.$ext")
+            RemoteImage(image, bounds, maxWidth, maxHeight, description, "image-$number.$ext")
         }
     }
 }
 
 @Composable
-private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp, description: String, name: String) {
+private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp, maxHeight: Dp, description: String, name: String) {
     val model = LocalAppModel.current
     val transcript = LocalTranscript.current
     val grew = LocalContentGrew.current
@@ -130,9 +134,10 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
             if (pixels == null) grew()
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
+            val link = isLinkFailure(e)
             val reason = if (e is BridgeError && e.code == IMAGE_NOT_AVAILABLE) unavailable else errorText(e)
-            val f = ImageFailure(reason, started, Clock.now())
-            if (!isLinkFailure(e)) ImageFailures.put(image.ref, f)
+            val f = ImageFailure(reason, link, started, Clock.now())
+            if (!link) ImageFailures.put(image.ref, f)
             failure = f
             grew()
         }
@@ -146,23 +151,54 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
     val entry = shown
     val failed = failure
     val c = Leash.colors
-    when {
-        entry != null -> {
-            val open = LocalOpenImage.current
-            val label = stringResource(Res.string.open)
-            Image(
-                entry.bitmap, description,
-                bounds.pixelSize(pixels ?: (entry.bitmap.width to entry.bitmap.height)).clip(LeashShapes.card).border(1.dp, c.hairline, LeashShapes.card)
-                    .pressable(scale = PressScale.Row, onClickLabel = label) { entry.data?.let { open(name, it) } },
-                contentScale = ContentScale.Fit,
-            )
+    val phase = when {
+        entry != null -> RemotePhase.Loaded
+        failed != null && failed.retryable -> RemotePhase.FailureTile
+        failed != null -> RemotePhase.FailureRow
+        else -> RemotePhase.Loading
+    }
+    val placeholderModifier = if (pixels != null) {
+        bounds.pixelSize(pixels)
+    } else {
+        val h = if (maxHeight != Dp.Unspecified) minOf(maxHeight, ImagePlaceholderHeight) else ImagePlaceholderHeight
+        Modifier.widthIn(max = minOf(maxWidth, ImagePlaceholderMaxWidth)).fillMaxWidth().height(h)
+    }
+    val retryAction: () -> Unit = { ImageFailures.forget(image.ref); failure = null; attempt++ }
+
+    Box(Modifier.animateContentSize(animationSpec = Motion.layout())) {
+        Crossfade(targetState = phase, animationSpec = Motion.quick(), label = "remoteImage") { current ->
+            when (current) {
+                RemotePhase.Loaded -> entry?.let { loaded ->
+                    val open = LocalOpenImage.current
+                    val label = stringResource(Res.string.open)
+                    Image(
+                        loaded.bitmap, description,
+                        bounds.pixelSize(pixels ?: (loaded.bitmap.width to loaded.bitmap.height)).clip(LeashShapes.card).border(1.dp, c.hairline, LeashShapes.card)
+                            .pressable(scale = PressScale.Row, onClickLabel = label) { loaded.data?.let { open(name, it) } },
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+                RemotePhase.FailureTile -> ImageFailureTile(
+                    fileName = name,
+                    reason = failed?.reason.orEmpty(),
+                    retry = retryAction,
+                    modifier = placeholderModifier,
+                    shape = LeashShapes.card,
+                )
+                RemotePhase.FailureRow -> ImageFailureRow(
+                    failed?.reason.orEmpty(),
+                    description,
+                    null,
+                    retryAction,
+                    Modifier.widthIn(max = maxWidth),
+                )
+                RemotePhase.Loading -> ImageLoadingBox(
+                    modifier = placeholderModifier,
+                    fileName = name,
+                    shape = LeashShapes.card,
+                )
+            }
         }
-        failed != null -> ImageFailureRow(failed.reason, description, null, { ImageFailures.forget(image.ref); failure = null; attempt++ }, Modifier.widthIn(max = maxWidth))
-        pixels != null -> Box(
-            bounds.pixelSize(pixels).clip(LeashShapes.card).background(c.bgSunken).semantics { contentDescription = description },
-            contentAlignment = Alignment.Center,
-        ) { Spinner(size = 20.dp, label = stringResource(Res.string.image_loading)) }
-        else -> ImageLoadingBox(Modifier.widthIn(max = maxWidth))
     }
 }
 
