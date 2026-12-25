@@ -225,10 +225,26 @@ extension MacSidebarView {
                             .fill(model.statusColor)
                             .frame(width: 7, height: 7)
                             .shadow(color: model.statusColor.opacity(0.55), radius: 3)
-                        Text(verbatim: footerStatusLabel)
-                            .font(Theme.MacFont.sidebarFooter)
-                            .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(1)
+                        if model.isConnected, model.linkPathBadgeText != nil {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 0) {
+                                    LinkPathBadgeText(path: model.linkPath, latencyMs: model.linkLatencyMs)
+                                    Text(verbatim: " · ").foregroundStyle(Theme.textSecondary)
+                                    Text(verbatim: footerStatusLabel).foregroundStyle(Theme.textSecondary)
+                                }
+                                .font(Theme.MacFont.sidebarFooter)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+
+                                LinkPathBadgeText(path: model.linkPath, latencyMs: model.linkLatencyMs)
+                                    .font(Theme.MacFont.sidebarFooter)
+                            }
+                        } else {
+                            Text(verbatim: footerStatusLabel)
+                                .font(Theme.MacFont.sidebarFooter)
+                                .foregroundStyle(Theme.textSecondary)
+                                .lineLimit(1)
+                        }
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 11)

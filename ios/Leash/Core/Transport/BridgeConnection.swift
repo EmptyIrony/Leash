@@ -16,6 +16,8 @@ final class BridgeConnection: NSObject {
     /// The app's name for an agent id, for the bridge's errors about one.
     var agentLabel: @MainActor (String) -> String = { $0 }
     var onState: (@MainActor (State) -> Void)?
+    /// Smoothed WebSocket ping-to-pong latency in ms (nil when disconnected or before the first pong).
+    var onLatency: (@MainActor (Int?) -> Void)?
 
     private(set) var state: State = .idle { didSet { if state != oldValue { onState?(state) } } }
     /// Leash is on screen. The bridge holds Bark pushes back only for a client on screen, so it has to hear when a
@@ -25,7 +27,7 @@ final class BridgeConnection: NSObject {
     var desk: Bool? { didSet { if desk != oldValue { sendPresence() } } }
     /// Mac only: why it doesn't count as attended (locked, display asleep, no notification permission…), for the bridge's log.
     var deskWhy: String? { didSet { if deskWhy != oldValue { sendPresence() } } }
-    private var task: URLSessionWebSocketTask?
+    var task: URLSessionWebSocketTask?
     private lazy var urlSession: URLSession = {
         let c = URLSessionConfiguration.default
         c.waitsForConnectivity = false
@@ -45,12 +47,13 @@ final class BridgeConnection: NSObject {
     private let device: String
     private var pending: [Int: CheckedContinuation<JSON, Error>] = [:]
     var nextId = 1
-    private var generation = 0
+    var generation = 0
     private var retryDelay: Double = 1
     private var retryTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
     private var lastInboundAt = Date.distantPast
     private var timing = LinkTiming()
+    private var latency = LinkLatency()
     /// When the WebSocket opened (the bridge's `ready` is still to come).
     private var openedAt: Date?
     /// Waits for the answer to a ping…
@@ -254,6 +257,8 @@ final class BridgeConnection: NSObject {
     private func teardown(reason: String?) {
         pingTask?.cancel(); pingTask = nil
         pongAnswered()
+        latency.reset()
+        onLatency?(nil)
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
         let err = BridgeError(code: -1, message: reason ?? "Connection closed")
@@ -343,6 +348,7 @@ final class BridgeConnection: NSObject {
         pingTask?.cancel()
         let gen = generation
         pingTask = Task { [weak self] in
+            await self?.runInitialLatencyPing(gen: gen)
             while !Task.isCancelled {
                 #if os(iOS)
                 let interval = await MainActor.run { () -> TimeInterval in
@@ -368,16 +374,19 @@ final class BridgeConnection: NSObject {
     }
 
     /// Pings, and replaces the link when nothing comes back in time.
-    private func ping(_ t: URLSessionWebSocketTask, gen: Int, patience: TimeInterval) {
+    func ping(_ t: URLSessionWebSocketTask, gen: Int, patience: TimeInterval) {
         pingNumber += 1
         let number = pingNumber
         let mark = timing.sent
+        let sentAt = ProcessInfo.processInfo.systemUptime
         t.sendPing { [weak self] err in
+            let rttMs = (ProcessInfo.processInfo.systemUptime - sentAt) * 1000
             Task { @MainActor in
                 guard let self, gen == self.generation, self.task === t else { return }
                 if let err { self.replace(t, error: err, gen: gen); return }
                 self.lastInboundAt = Date()
                 self.timing.confirmedUp(to: mark)
+                if let smoothed = self.latency.record(rttMs) { self.onLatency?(smoothed) }
                 if number == self.pingNumber { self.pongAnswered() }
             }
         }

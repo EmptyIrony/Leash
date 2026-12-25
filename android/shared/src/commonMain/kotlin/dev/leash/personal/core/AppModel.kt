@@ -133,6 +133,7 @@ class AppModel(
         hooks.reset()
         set {
             copy(
+                linkPath = null, linkLatencyMs = null,
                 agentState = "unknown", agentError = null, agentName = null, bridgeHome = null, bridgeHostname = null, bridgePlatform = null,
                 deskAttended = false, imageInput = false, sessions = emptyList(), sessionsLoading = false, sessionsError = null,
                 pending = emptyMap(), running = emptySet(), lastAttention = null, agents = emptyList(), quotas = emptyMap(), quotaErrors = emptyMap(),
@@ -169,7 +170,7 @@ class AppModel(
     private fun select(demo: Boolean) {
         val next = if (demo) demoLink?.invoke() ?: realLink else realLink
         if (next !== link) {
-            link.onMessage = null; link.onState = null
+            link.onMessage = null; link.onState = null; link.onLatency = null
             link.disconnect()
             link = next
         }
@@ -177,8 +178,14 @@ class AppModel(
         link.onState = { st ->
             if (st is LinkState.Failed && s.connection != st) hooks.haptic(Haptic.Error)
             val wentDown = s.isConnected && st != LinkState.Connected
-            set { copy(connection = st) }
+            set {
+                if (st == LinkState.Connected) copy(connection = st)
+                else copy(connection = st, linkPath = null, linkLatencyMs = null)
+            }
             if (wentDown) outboxLinkDown()
+        }
+        link.onLatency = { ms ->
+            if (s.linkLatencyMs != ms) set { copy(linkLatencyMs = ms) }
         }
         link.onMessage = { m -> handleMessage(m) }
         link.agentLabel = { id -> s.agentLabel(id) }

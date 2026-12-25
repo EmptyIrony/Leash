@@ -1595,6 +1595,27 @@ data class LeashMeta (
     val project: ProjectNote? = null
 )
 
+/// How this client's socket reaches the bridge (Tailscale direct vs DERP relay, or local).
+@Serializable
+enum class LinkPathKind(val string: String) {
+    @SerialName("direct")
+    Direct("direct"),
+    @SerialName("relayed")
+    Relayed("relayed"),
+    @SerialName("local")
+    Local("local"),
+    @SerialName("unknown")
+    Unknown("unknown"),
+}
+
+/// The `link_path` push, to one client: whether its connection to the bridge runs direct, over a Tailscale DERP
+/// relay (`relay`: region code such as `"tok"`), on the local network/loopback, or unknown.
+@Serializable
+data class LinkPathPush (
+    val kind: LinkPathKind,
+    val relay: String? = null
+)
+
 /// The `bridge/media` result: at most 128 K characters of the picture's base64 from `offset`; the app asks on until it
 /// has `total` characters.
 @Serializable

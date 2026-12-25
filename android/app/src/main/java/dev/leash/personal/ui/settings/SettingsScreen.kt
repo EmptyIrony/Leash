@@ -44,9 +44,11 @@ import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.components.ScrollScreen
 import dev.leash.personal.ui.components.SectionGap
 import dev.leash.personal.ui.components.color
+import dev.leash.personal.ui.components.LinkStatusLine
 import dev.leash.personal.ui.components.connectionStatus
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
+import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.components.FieldRow
 import dev.leash.personal.ui.design.components.GroupCard
@@ -159,7 +161,14 @@ fun SettingsScreen(
             SectionHeader(stringResource(R.string.status_section))
             GroupCard {
                 val st = connectionStatus(state)
-                ValueRow(stringResource(R.string.connection), trailing = { StatusPill(st.text, st.kind.color(), Modifier.padding(start = 8.dp)) })
+                ValueRow(
+                    stringResource(R.string.connection),
+                    trailing = {
+                        StatusPill(st.kind.color(), Modifier.padding(start = 8.dp)) {
+                            LinkStatusLine(st, Leash.type.caption.medium(), baseColor = c.textPrimary)
+                        }
+                    },
+                )
                 model.tailnet?.let { tn ->
                     val ts by tn.state.collectAsStateWithLifecycle()
                     if (ts.enabled) ValueRow(

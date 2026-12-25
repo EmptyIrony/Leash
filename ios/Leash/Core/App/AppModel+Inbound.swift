@@ -146,6 +146,8 @@ extension AppModel {
             if let r = decodeOrReport(m, as: SessionRead.self, what: "read push") { applyRead(r) }
         case "desk":
             if let push = decodeOrReport(m, as: DeskPush.self, what: "desk push") { deskAttended = push.attended }
+        case "link_path":
+            if let push = decodeOrReport(m, as: LinkPathPush.self, what: "link_path push") { linkPath = push }
         case "team":
             let before = AppModel.threadSessions(teamBoard)
             applyTeamBoard(m["board"])

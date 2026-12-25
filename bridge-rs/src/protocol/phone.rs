@@ -65,3 +65,25 @@ pub struct PresenceFrame {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
 }
+
+/// How this client's socket reaches the bridge (Tailscale direct vs DERP relay, or local).
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LinkPathKind {
+    Direct,
+    Relayed,
+    Local,
+    Unknown,
+}
+
+/// The `link_path` push, to one client: whether its connection to the bridge runs direct, over a Tailscale DERP
+/// relay (`relay`: region code such as `"tok"`), on the local network/loopback, or unknown.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPathPush {
+    pub kind: LinkPathKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+}
