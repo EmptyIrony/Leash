@@ -1,0 +1,381 @@
+{
+  "name": "steer-mid-step",
+  "description": "Two messages sent into a running turn while a command runs: until the command ends the agent is still at it, though it stands above the messages.",
+  "session": {
+    "sessionId": "steer-mid-step",
+    "cwd": "/w",
+    "title": "Build the engine",
+    "_leash": {
+      "agent": "claude",
+      "running": false,
+      "subagents": 0,
+      "loaded": true,
+      "pending": 0
+    }
+  },
+  "attach": {
+    "sessionId": "steer-mid-step",
+    "cwd": "/w",
+    "epoch": "epoch-steer-1",
+    "lastSeq": 0,
+    "reset": true,
+    "bytesPerToken": 4,
+    "extensions": [],
+    "autoApprove": false,
+    "phoneUse": false,
+    "queue": [],
+    "running": false,
+    "subagents": 0,
+    "pending": [],
+    "events": []
+  },
+  "frames": [
+    {
+      "op": "turn",
+      "agentId": "claude",
+      "bytesPerToken": 4,
+      "sessionId": "steer-mid-step",
+      "running": true,
+      "subagents": 0,
+      "stopReason": null,
+      "startedAt": 1797162500000
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 1,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "Fetch the engine and build it"
+        },
+        "_meta": {
+          "leash": {
+            "synthetic": true,
+            "promptId": "p1"
+          }
+        }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 2,
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "messageId": "m1",
+        "content": {
+          "type": "text",
+          "text": "I will read the build notes, then clone the engine."
+        }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 3,
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "t-read",
+        "title": "Read BUILD.md",
+        "kind": "read",
+        "status": "completed",
+        "locations": [
+          {
+            "path": "/w/BUILD.md"
+          }
+        ],
+        "content": []
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 4,
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "t-clone",
+        "title": "git clone https://example.com/engine.git",
+        "kind": "execute",
+        "status": "in_progress",
+        "rawInput": {
+          "command": "git clone https://example.com/engine.git"
+        },
+        "content": []
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 5,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "Use the release branch"
+        },
+        "_meta": {
+          "leash": {
+            "synthetic": true,
+            "promptId": "p2"
+          }
+        }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 6,
+      "update": {
+        "sessionUpdate": "user_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "And skip the samples"
+        },
+        "_meta": {
+          "leash": {
+            "synthetic": true,
+            "promptId": "p3"
+          }
+        }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 7,
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "t-clone",
+        "status": "completed",
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "Cloning into 'engine'..."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 8,
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "messageId": "m2",
+        "content": {
+          "type": "text",
+          "text": "The release branch, without the samples."
+        }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 9,
+      "update": {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "t-build",
+        "title": "make engine SAMPLES=0",
+        "kind": "execute",
+        "status": "in_progress",
+        "rawInput": {
+          "command": "make engine SAMPLES=0"
+        },
+        "content": []
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 10,
+      "update": {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "t-build",
+        "status": "completed",
+        "content": [
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "ok"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 11,
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "messageId": "m3",
+        "content": {
+          "type": "text",
+          "text": "Built the release branch without the samples."
+        }
+      }
+    },
+    {
+      "op": "update",
+      "agentId": "claude",
+      "sessionId": "steer-mid-step",
+      "epoch": "epoch-steer-1",
+      "seq": 12,
+      "update": {
+        "sessionUpdate": "leash_turn_stats",
+        "usage": {
+          "inputTokens": 3000,
+          "outputTokens": 120
+        },
+        "durationMs": 95000,
+        "stopReason": "end_turn",
+        "model": "claude-opus-5-5"
+      }
+    },
+    {
+      "op": "turn",
+      "agentId": "claude",
+      "bytesPerToken": 4,
+      "sessionId": "steer-mid-step",
+      "running": false,
+      "subagents": 0,
+      "stopReason": "end_turn",
+      "startedAt": null
+    }
+  ],
+  "midStepSnapshot": {
+    "sessionId": "steer-mid-step",
+    "cwd": "/w",
+    "epoch": "epoch-steer-1",
+    "lastSeq": 6,
+    "reset": true,
+    "bytesPerToken": 4,
+    "extensions": [],
+    "autoApprove": false,
+    "phoneUse": false,
+    "queue": [],
+    "running": true,
+    "subagents": 0,
+    "pending": [],
+    "events": [
+      {
+        "seq": 1,
+        "update": {
+          "sessionUpdate": "user_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "Fetch the engine and build it"
+          },
+          "_meta": {
+            "leash": {
+              "synthetic": true,
+              "promptId": "p1"
+            }
+          }
+        }
+      },
+      {
+        "seq": 2,
+        "update": {
+          "sessionUpdate": "agent_thought_chunk",
+          "messageId": "m1",
+          "content": {
+            "type": "text",
+            "text": "I will read the build notes, then clone the engine."
+          }
+        }
+      },
+      {
+        "seq": 3,
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "t-read",
+          "title": "Read BUILD.md",
+          "kind": "read",
+          "status": "completed",
+          "locations": [
+            {
+              "path": "/w/BUILD.md"
+            }
+          ],
+          "content": []
+        }
+      },
+      {
+        "seq": 4,
+        "update": {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "t-clone",
+          "title": "git clone https://example.com/engine.git",
+          "kind": "execute",
+          "status": "in_progress",
+          "rawInput": {
+            "command": "git clone https://example.com/engine.git"
+          },
+          "content": []
+        }
+      },
+      {
+        "seq": 5,
+        "update": {
+          "sessionUpdate": "user_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "Use the release branch"
+          },
+          "_meta": {
+            "leash": {
+              "synthetic": true,
+              "promptId": "p2"
+            }
+          }
+        }
+      },
+      {
+        "seq": 6,
+        "update": {
+          "sessionUpdate": "user_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "And skip the samples"
+          },
+          "_meta": {
+            "leash": {
+              "synthetic": true,
+              "promptId": "p3"
+            }
+          }
+        }
+      }
+    ],
+    "turnStartedAt": 1797162500000
+  }
+}

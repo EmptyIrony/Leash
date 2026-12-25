@@ -1,0 +1,463 @@
+{
+  "fixture": "steer-mid-step",
+  "cases": [
+    {
+      "name": "the command still runs above two messages",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "frames",
+          "from": "frames",
+          "count": 7
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Fetch the engine and build it",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "I will read the build notes, then clone the engine."
+            },
+            {
+              "type": "tool",
+              "id": "t-read",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-clone",
+              "kind": "execute",
+              "status": "in_progress",
+              "adds": 0,
+              "dels": 0
+            }
+          ],
+          "working": true
+        },
+        {
+          "kind": "user",
+          "text": "Use the release branch",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "user",
+          "text": "And skip the samples",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": true,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [],
+          "carried": {
+            "step": {
+              "type": "tool",
+              "id": "t-clone",
+              "kind": "execute",
+              "status": "in_progress",
+              "adds": 0,
+              "dels": 0
+            },
+            "messageNext": true,
+            "listed": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "opened while the command still runs",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "midStepSnapshot"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Fetch the engine and build it",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "I will read the build notes, then clone the engine."
+            },
+            {
+              "type": "tool",
+              "id": "t-read",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-clone",
+              "kind": "execute",
+              "status": "in_progress",
+              "adds": 0,
+              "dels": 0
+            }
+          ],
+          "working": true
+        },
+        {
+          "kind": "user",
+          "text": "Use the release branch",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "user",
+          "text": "And skip the samples",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": true,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [],
+          "carried": {
+            "step": {
+              "type": "tool",
+              "id": "t-clone",
+              "kind": "execute",
+              "status": "in_progress",
+              "adds": 0,
+              "dels": 0
+            },
+            "messageNext": true,
+            "listed": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "the command ended, nothing new yet",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "frames",
+          "from": "frames",
+          "count": 8
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Fetch the engine and build it",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "I will read the build notes, then clone the engine."
+            },
+            {
+              "type": "tool",
+              "id": "t-read",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-clone",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "user",
+          "text": "Use the release branch",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "user",
+          "text": "And skip the samples",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": true,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": []
+        }
+      ]
+    },
+    {
+      "name": "the agent has gone on",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "frames",
+          "from": "frames",
+          "count": 10
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Fetch the engine and build it",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "I will read the build notes, then clone the engine."
+            },
+            {
+              "type": "tool",
+              "id": "t-read",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-clone",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "user",
+          "text": "Use the release branch",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "user",
+          "text": "And skip the samples",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": true,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "The release branch, without the samples."
+            },
+            {
+              "type": "tool",
+              "id": "t-build",
+              "kind": "execute",
+              "status": "in_progress",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "thought",
+          "text": "The release branch, without the samples."
+        },
+        {
+          "kind": "segment",
+          "live": true,
+          "steps": [
+            {
+              "type": "tool",
+              "id": "t-build",
+              "kind": "execute",
+              "status": "in_progress",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "finished",
+      "steps": [
+        {
+          "op": "attach",
+          "from": "attach"
+        },
+        {
+          "op": "frames",
+          "from": "frames"
+        }
+      ],
+      "expect": [
+        {
+          "kind": "user",
+          "text": "Fetch the engine and build it",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": false,
+          "failed": 0,
+          "hasStats": false,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "I will read the build notes, then clone the engine."
+            },
+            {
+              "type": "tool",
+              "id": "t-read",
+              "kind": "read",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            },
+            {
+              "type": "tool",
+              "id": "t-clone",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "user",
+          "text": "Use the release branch",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "user",
+          "text": "And skip the samples",
+          "images": 0,
+          "files": []
+        },
+        {
+          "kind": "activity",
+          "live": false,
+          "answerFollows": true,
+          "failed": 0,
+          "hasStats": true,
+          "planEntries": [],
+          "checklist": [],
+          "steps": [
+            {
+              "type": "message",
+              "role": "thought",
+              "text": "The release branch, without the samples."
+            },
+            {
+              "type": "tool",
+              "id": "t-build",
+              "kind": "execute",
+              "status": "completed",
+              "adds": 0,
+              "dels": 0
+            }
+          ]
+        },
+        {
+          "kind": "answer",
+          "text": "Built the release branch without the samples."
+        },
+        {
+          "kind": "stats",
+          "inputTokens": 3000,
+          "outputTokens": 120,
+          "durationMs": 95000,
+          "model": "claude-opus-5-5",
+          "stopReason": "end_turn"
+        }
+      ]
+    }
+  ]
+}

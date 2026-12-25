@@ -10,6 +10,12 @@ struct ActivityGroup: Identifiable {
     var live = false
     var answerFollows = false            // a message streams right after this (live) group
     var planEntries: [PlanEntry] = []
+    /// A live group with nothing in it yet: the step above the user's message the agent is still at (ChatStore+Carried.swift)...
+    var carried: CarriedStep?
+    /// ...and the group that step is listed in.
+    var carriedGroup: UUID?
+    /// Above a message sent into the running turn: one of its steps still runs, so it is not done.
+    var working = false
 
     var tools: [ToolItem] { steps.compactMap { if case .tool(let t) = $0 { return t }; return nil } }
     var subagents: [SubagentItem] { steps.compactMap { if case .subagent(let s) = $0 { return s }; return nil } }
@@ -83,6 +89,7 @@ struct ActivityGroup: Identifiable {
 
     /// What the agent is doing right now (for the live sub-line).
     var liveAction: String {
+        if let carried { return carried.action }
         if let last = steps.last {
             switch last {
             case .tool(let t) where t.status == "in_progress" || t.status == "pending" || t.status.isEmpty:

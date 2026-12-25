@@ -99,6 +99,7 @@ import dev.leash.personal.ui.ambient.AmbientSubtitle
 import dev.leash.personal.ui.ambient.AmbientTitle
 import dev.leash.personal.ui.chat.compactNumber
 import dev.leash.personal.ui.chat.durationText
+import dev.leash.personal.ui.chat.liveText
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.ContinuousShape
 import dev.leash.personal.ui.design.Leash
@@ -343,6 +344,7 @@ private fun StatusStrip(content: AmbientPillContent, aura: Color, live: Boolean)
 
 @Composable
 private fun activityText(a: AmbientActivity): String = when (a) {
+    is AmbientActivity.Carried -> liveText(a.action)
     is AmbientActivity.Tool -> a.title
     is AmbientActivity.Subagent -> stringResource(Res.string.pill_subagent, a.title ?: stringResource(Res.string.pill_subagent_plain))
     is AmbientActivity.Streaming -> stringResource(Res.string.pill_streaming_tokens, compactNumber(a.outputTokens))

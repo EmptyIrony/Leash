@@ -14,6 +14,12 @@ class ActivityGroup(val id: PlatformUuid, val steps: MutableList<ChatEntry> = mu
     var live = false
     var answerFollows = false
     var planEntries: List<PlanEntry> = emptyList()
+    /** A live group with nothing in it yet: the step above the user's message the agent is still at (ChatStoreCarried.kt)... */
+    var carried: CarriedStep? = null
+    /** ...and the group that step is listed in. */
+    var carriedGroup: PlatformUuid? = null
+    /** Above a message sent into the running turn: one of its steps still runs, so it is not done. */
+    var working = false
 
     val tools: List<ToolItem> get() = steps.mapNotNull { (it as? ChatEntry.Tool)?.item }
     val subagents: List<SubagentItem> get() = steps.mapNotNull { (it as? ChatEntry.Subagent)?.item }
@@ -79,6 +85,7 @@ class ActivityGroup(val id: PlatformUuid, val steps: MutableList<ChatEntry> = mu
 
     val liveAction: LiveAction
         get() {
+            carried?.let { return it.action }
             val last = steps.lastOrNull()
             if (last != null) {
                 when {

@@ -52,7 +52,9 @@ the clients flattened, as `SessionEntry` (bridge-rs `router/list.rs`; the fake b
   copy.
 - `<name>.expected.json`: parity cases for that stream. Each case has `steps` that drive a fresh `ChatStore` and an
   `expect`: a platform-neutral projection of `displayItems()` (item kinds, texts, tool ids/kinds/statuses, checklists,
-  changed files with their line counts, `canCommit`, turn stats). No row ids, no localized strings.
+  changed files with their line counts, `canCommit`, turn stats). No row ids, no localized strings. An activity has
+  `working` only when it is true and `carried` only when it has one: a step above the user's latest message that the agent is
+  still at (`steer-mid-step`; ChatStoreCarried.kt, ChatStore+Carried.swift).
 
 Steps (each case starts from a store with the fixture's `session.sessionId`, `session._leash.agent` and `session.cwd`):
 

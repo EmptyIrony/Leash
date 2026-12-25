@@ -13007,6 +13007,16 @@
         }
       }
     },
+    "Your message is next, after this step": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这一步完成后会处理你的消息"
+          }
+        }
+      }
+    },
     "Yours": {
       "localizations": {
         "zh-Hans": {
