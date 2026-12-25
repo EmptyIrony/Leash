@@ -1,139 +1,35 @@
 import SwiftUI
 
-// MARK: - Spatial Conversation Row (Comfortable 13pt Size + Clean Level-2 Nesting)
-
+/// A conversation: one line, with its agent's icon and when it was last used. The same row under a folder (`level` 1)
+/// and in the lists over the folders (`folder` says where it belongs).
 struct MacConversationRow: View {
     let session: SessionSummary
-    let showAgent: Bool
-    let nested: Bool
-    let draft: String?
+    var level = 0
+    /// Named in the lists that are not the folder's own.
+    var folder: String?
+    let draft: Bool
     let unread: Bool
     let selected: Bool
-    var inOtherPane: Bool = false
-    let folderLabel: String?
+    var inOtherPane = false
+    /// There is room for the time and the folder.
+    let showsDetails: Bool
     let selectionNS: Namespace.ID
     let onSelect: () -> Void
     let onOpenInSplit: () -> Void
     let onToggleUnread: () -> Void
 
-    @State private var hovered = false
-
-    private var aura: Color { AgentAura.color(for: session.agent) }
     private var needsYou: Bool { session.pendingCount > 0 }
 
     var body: some View {
-        Button(action: onSelect) {
-            HStack(spacing: 8) {
-                // Clean, proportional leading glyph (bare icon when nested so child never visually outweighs its folder)
-                Group {
-                    if needsYou {
-                        Image(systemName: "hand.raised.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.attention)
-                    } else if session.running {
-                        MacLiveEqualizer(tint: aura, height: 11)
-                    } else {
-                        AgentIcon(agent: session.agent, size: nested ? 14.5 : 15)
-                    }
-                }
-                .frame(width: nested ? 18 : 24, height: nested ? 18 : 24)
-                .background {
-                    if !nested {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(needsYou ? Theme.attention.opacity(0.16) : (session.running ? aura.opacity(0.14) : Theme.macHoverBg))
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        if unread && !needsYou {
-                            Circle()
-                                .fill(Theme.accent)
-                                .frame(width: 6, height: 6)
-                                .transition(Motion.pop)
-                        }
-                        Text(session.displayTitle)
-                            .font(.system(size: 13, weight: selected || unread ? .semibold : (nested ? .regular : .medium)))
-                            .foregroundStyle(selected || unread ? Theme.textPrimary : Theme.textPrimary.opacity(nested ? 0.88 : 0.96))
-                            .lineLimit(1)
-                    }
-
-                    HStack(spacing: 5) {
-                        if let folderLabel {
-                            Text(verbatim: folderLabel)
-                                .foregroundStyle(Theme.textSecondary)
-                                .lineLimit(1)
-                        }
-                        if let draft, !draft.isEmpty {
-                            Text("Draft: \(draft)")
-                                .foregroundStyle(Theme.attention)
-                                .lineLimit(1)
-                        } else if let thread = session.thread {
-                            Label(thread, systemImage: "arrow.triangle.branch")
-                                .foregroundStyle(Theme.accent)
-                                .lineLimit(1)
-                        } else if let d = session.updatedAt {
-                            if folderLabel != nil { Text(verbatim: "·").foregroundStyle(Theme.textTertiary) }
-                            Text(d, format: .relative(presentation: .named))
-                                .foregroundStyle(Theme.textTertiary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .font(.system(size: 11))
-                }
-
-                Spacer(minLength: 4)
-
-                if needsYou {
-                    Text("\(session.pendingCount)")
-                        .font(.system(size: 10.5, weight: .bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 1.5)
-                        .background(Theme.attention, in: .capsule)
-                } else if inOtherPane {
-                    Image(systemName: "rectangle.split.2x1")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Theme.textTertiary)
-                        .help(Text("已在另一分屏中打开"))
-                } else if session.lockedBy != nil {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Theme.textTertiary)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Theme.macSelectedBg)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(aura.opacity(0.3), lineWidth: 0.85)
-                        }
-                        .matchedGeometryEffect(id: "macSidebarSelection", in: selectionNS)
-                } else if needsYou {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Theme.attention.opacity(hovered ? 0.13 : 0.07))
-                } else if hovered {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Theme.macHoverBg)
-                }
-            }
-            .overlay(alignment: .leading) {
-                if selected {
-                    Capsule()
-                        .fill(aura)
-                        .frame(width: 2.5, height: 16)
-                        .padding(.leading, 2)
-                        .matchedGeometryEffect(id: "macSidebarAccentBar", in: selectionNS)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        MacSidebarRow(title: Text(verbatim: session.displayTitle), level: level, unread: unread && !needsYou, selected: selected,
+                      selectionNS: selectionNS, action: onSelect) {
+            icon
+        } trailing: {
+            trailing
         }
-        .buttonStyle(.plain)
-        .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
+        .help(Text(verbatim: session.displayTitle))
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(unread ? Text("Unread") : Text(verbatim: ""))
         .contextMenu {
             Button(action: onOpenInSplit) {
                 Label("在分屏中打开", systemImage: "rectangle.split.1x2")
@@ -145,121 +41,255 @@ struct MacConversationRow: View {
             }
         }
     }
+
+    @ViewBuilder private var icon: some View {
+        if needsYou {
+            MacSidebarSymbol(name: "hand.raised.fill", tint: Theme.attention)
+        } else if session.running {
+            MacLiveEqualizer(tint: AgentAura.color(for: session.agent), height: 11)
+                .accessibilityLabel(Text("Working"))
+        } else {
+            AgentIcon(agent: session.agent, size: 14.5)
+        }
+    }
+
+    private var trailing: some View {
+        HStack(spacing: 5) {
+            if inOtherPane {
+                mark("rectangle.split.2x1", help: Text("已在另一分屏中打开"))
+            } else if session.lockedBy != nil {
+                mark("lock.fill", help: Text("Running on your computer"))
+            } else if let thread = session.thread {
+                mark("arrow.triangle.branch", help: Text(verbatim: thread))
+            }
+            if needsYou || session.running {
+                if showsDetails, let folder { words(Text(verbatim: folder)) }
+                if needsYou { MacProjectWaitingCount(count: session.pendingCount) }
+            } else if draft {
+                if showsDetails {
+                    words(Text("Draft"), tint: Theme.attention)
+                } else {
+                    mark("pencil", help: Text("Draft"), tint: Theme.attention)
+                }
+            } else if showsDetails, let date = session.updatedAt {
+                words(Text(date, format: .relative(presentation: .named)))
+            }
+        }
+        .fixedSize(horizontal: folder == nil, vertical: false)
+    }
+
+    private func words(_ text: Text, tint: Color = Theme.textSecondary) -> some View {
+        text
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(tint)
+            .lineLimit(1)
+    }
+
+    private func mark(_ symbol: String, help: Text, tint: Color = Theme.textTertiary) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(tint)
+            .help(help)
+            .accessibilityLabel(help)
+    }
 }
 
-/// Level-3 quiet tertiary disclosure aligned cleanly under nested conversation rows.
-struct MacSidebarShowMoreButton: View {
+/// A folder: the parent of its conversations. Semibold and in the primary colour, one step left of them.
+struct MacSidebarFolderRow: View {
+    let folder: MacSidebarOutline.Folder
+    let unread: Bool
+    let creating: Bool
+    let canCreate: Bool
+    let selectionNS: Namespace.ID
+    let onToggle: () -> Void
+    let onNew: () -> Void
+
+    @State private var hovered = false
+
+    private var offersNew: Bool { hovered && canCreate && !creating }
+
+    var body: some View {
+        MacSidebarRow(title: Text(verbatim: folder.title), weight: .semibold, selected: false, selectionNS: selectionNS, action: onToggle) {
+            MacSidebarSymbol(name: folder.isGeneral ? "tray.fill" : "folder.fill",
+                             tint: folder.isGeneral ? Theme.textSecondary : Theme.accent.opacity(0.88))
+        } trailing: {
+            HStack(spacing: 8) {
+                if unread, !folder.isOpen {
+                    Circle().fill(Theme.accent).frame(width: 6, height: 6)
+                        .accessibilityLabel(Text("Unread"))
+                        .transition(Motion.pop)
+                }
+                if creating {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Text(folder.items.count, format: .number)
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(Theme.textSecondary)
+                        .contentTransition(.numericText())
+                        .opacity(offersNew ? 0 : 1)
+                }
+                MacSidebarChevron(open: folder.isOpen)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityHeading(.h3)
+        .accessibilityValue(folder.isOpen ? Text("Expanded") : Text("Collapsed"))
+        .overlay(alignment: .trailing) {
+            if offersNew {
+                MacSidebarAddButton(help: Text("New conversation in \(folder.title)"), action: onNew)
+                    .padding(.trailing, MacSidebarMetrics.rowInset + MacSidebarMetrics.chevron + 3)
+                    .transition(Motion.pop)
+            }
+        }
+        .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
+    }
+}
+
+/// "Show all 134" on the children's text edge.
+struct MacSidebarShowMoreRow: View {
     let total: Int
     let action: () -> Void
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Text("展开全部 \(total) 条")
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9.5, weight: .semibold))
-            }
-            .font(.system(size: 12, weight: .regular))
-            .foregroundStyle(hovered ? Theme.accent : Theme.textTertiary)
-            .padding(.horizontal, 8)
-            .frame(height: 28, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .macHover(cornerRadius: 7)
-            .contentShape(Rectangle())
+            Text("展开全部 \(total) 条")
+                .font(.system(size: 12))
+                .foregroundStyle(hovered ? Theme.accent : Theme.textSecondary)
+                .lineLimit(1)
+                .padding(.leading, MacSidebarMetrics.rowInset + 2 * MacSidebarMetrics.indent)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: MacSidebarMetrics.childHeight)
+                .macHover(cornerRadius: Theme.Radius.row)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
+        .onHover { hovered = $0 }
+        .animation(Motion.quick, value: hovered)
     }
 }
 
-/// Level-1 Project Folder Header: clearly larger & stronger (14pt Semibold) than nested Level-2 rows (13pt Regular).
-struct MacFolderSectionHeader: View {
-    let title: String
-    let isGeneral: Bool
-    let count: Int
+/// "Projects": opens the page of all projects; its chevron folds the projects under it.
+struct MacSidebarProjectsRow: View {
     let open: Bool
-    let runningCount: Int
-    let unreadCount: Int
-    let creating: Bool
+    /// nil: there is nothing under it to fold.
+    let onToggle: (() -> Void)?
+    let waiting: Int
     let canCreate: Bool
-    let searching: Bool
-    let canCollapseAll: Bool
-    let canExpandAll: Bool
-    let onToggle: () -> Void
-    let onQuickNew: () -> Void
-    let onCollapseAll: () -> Void
-    let onExpandAll: () -> Void
+    let selected: Bool
+    let selectionNS: Namespace.ID
+    let onSelect: () -> Void
+    let onNew: () -> Void
 
     @State private var hovered = false
 
     var body: some View {
-        HStack(spacing: 4) {
-            Button(action: onToggle) {
-                HStack(spacing: 7) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(Theme.textTertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .frame(width: 10)
-                    Image(systemName: isGeneral ? "tray.fill" : "folder.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(isGeneral ? Theme.textSecondary : Theme.accent.opacity(0.88))
-                    Text(verbatim: title)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if !open {
-                        if runningCount > 0 { MacLiveEqualizer(tint: Theme.running, height: 10) }
-                        if unreadCount > 0 {
-                            Circle().fill(Theme.accent).frame(width: 6, height: 6)
-                                .transition(Motion.pop)
-                        }
-                    }
-                    if !hovered && !creating {
-                        Text(count, format: .number)
-                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(Theme.textTertiary)
-                            .contentTransition(.numericText())
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if creating {
-                ProgressView().controlSize(.mini).frame(width: 22, height: 22)
-            } else if hovered && canCreate {
-                Button(action: onQuickNew) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 22, height: 22)
-                        .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.pressable)
-                .help(Text("New conversation in \(title)"))
-                .transition(Motion.pop)
+        MacSidebarRow(title: Text("Projects"), weight: .semibold, selected: selected, selectionNS: selectionNS, action: onSelect) {
+            MacSidebarSymbol(name: "point.3.filled.connected.trianglepath.dotted")
+        } trailing: {
+            HStack(spacing: 8) {
+                // the projects say it themselves while they are listed
+                if waiting > 0, !open { MacProjectWaitingCount(count: waiting).transition(Motion.pop) }
+                Color.clear.frame(width: MacSidebarMetrics.chevron, height: 1)
             }
         }
-        .padding(.horizontal, 8)
-        .frame(height: 34)
-        .macHover(cornerRadius: 8)
-        .padding(.top, open ? 8 : 2)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityHeading(.h2)
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 0) {
+                if hovered, canCreate, open || waiting == 0 {
+                    MacSidebarAddButton(help: Text("New Project…"), action: onNew).transition(Motion.pop)
+                }
+                if let onToggle {
+                    Button(action: onToggle) {
+                        MacSidebarChevron(open: open)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(open ? Text("Collapse") : Text("Expand"))
+                    .padding(.trailing, 2)
+                }
+            }
+        }
         .onHover { inside in withAnimation(Motion.quick) { hovered = inside } }
-        .animation(Motion.quick, value: open)
+        .animation(Motion.quick, value: waiting)
         .contextMenu {
-            if canCreate {
-                Button("New Conversation in \(title)", systemImage: "square.and.pencil", action: onQuickNew)
-                Divider()
-            }
-            if !searching {
-                Button("Collapse All", systemImage: "rectangle.compress.vertical", action: onCollapseAll)
-                    .disabled(!canCollapseAll)
-                Button("Expand All", systemImage: "rectangle.expand.vertical", action: onExpandAll)
-                    .disabled(!canExpandAll)
+            Button("New Project…", systemImage: "plus", action: onNew).disabled(!canCreate)
+        }
+    }
+}
+
+/// A project under "Projects": its letter on its colour, and what waits on the user or that it is at work.
+struct MacSidebarProjectRow: View {
+    let project: Project
+    let waiting: Int
+    let selected: Bool
+    let selectionNS: Namespace.ID
+    let onSelect: () -> Void
+
+    var body: some View {
+        MacSidebarRow(title: Text(verbatim: project.name), level: 1, selected: selected, selectionNS: selectionNS, action: onSelect) {
+            ProjectTintTile(tint: project.tint, name: project.name, size: MacSidebarMetrics.iconColumn)
+        } trailing: {
+            if waiting > 0 {
+                MacProjectWaitingCount(count: waiting).transition(Motion.pop)
+            } else if project.counts.working > 0 || project.coordinator.running {
+                MacLiveEqualizer(tint: Theme.running, height: 10)
+                    .accessibilityLabel(Text("Working"))
             }
         }
+        .animation(Motion.quick, value: waiting)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// An open Team thread: who holds it and whether it waits on the user.
+struct MacSidebarThreadRow: View {
+    let thread: TeamThread
+    let board: TeamBoard
+    let selected: Bool
+    let showsDetails: Bool
+    let selectionNS: Namespace.ID
+    let onSelect: () -> Void
+
+    private var waits: Bool {
+        thread.approval != nil || thread.waiting || board.prompts.contains { $0.thread == thread.id }
+    }
+
+    var body: some View {
+        MacSidebarRow(title: Text(verbatim: thread.label), selected: selected, selectionNS: selectionNS, action: onSelect) {
+            if thread.running || thread.handoff != nil {
+                MacLiveEqualizer(tint: thread.holder.map { AgentAura.color(for: $0) } ?? Theme.running, height: 11)
+                    .accessibilityLabel(Text("Working"))
+            } else if let holder = thread.holder {
+                AgentIcon(agent: holder, size: 14.5)
+            } else {
+                MacSidebarSymbol(name: "tray")
+            }
+        } trailing: {
+            HStack(spacing: 6) {
+                if showsDetails {
+                    detail
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                }
+                if waits {
+                    Circle().fill(Theme.attention).frame(width: 7, height: 7)
+                        .accessibilityLabel(Text("Needs Approval"))
+                }
+            }
+        }
+        .help(Text(verbatim: thread.label))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var detail: Text {
+        if case .writing(let from, _)? = thread.handoff { return Text("Handing off from \(board.name(from))…") }
+        if let approval = thread.approval { return Text("Approve → \(board.name(approval.to))") }
+        if let holder = thread.holder { return Text(verbatim: board.name(holder)) }
+        return Text("Unassigned")
     }
 }

@@ -131,6 +131,18 @@ struct ProjectTaskSection<Content: View>: View {
     }
 }
 
+extension View {
+    /// One block of a task's page: a card on the iPhone; on the Mac the text stands on the page, and rows that light up
+    /// under the pointer reach `outset` past its edge.
+    func projectPageBlock(padding: CGFloat? = nil, outset: CGFloat = 0) -> some View {
+        #if os(iOS)
+        projectCard(padding: padding)
+        #else
+        frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, -outset)
+        #endif
+    }
+}
+
 /// The task (or its project) left the board while something about it was open.
 struct ProjectTaskGoneView: View {
     var body: some View {

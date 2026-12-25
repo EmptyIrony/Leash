@@ -1135,16 +1135,6 @@
         }
       }
     },
-    "%lld need you": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 项需要你处理"
-          }
-        }
-      }
-    },
     "%lld of %lld": {
       "localizations": {
         "zh-Hans": {
@@ -2649,16 +2639,6 @@
         }
       }
     },
-    "Bottom": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "底部"
-          }
-        }
-      }
-    },
     "Branch into a new conversation": {
       "localizations": {
         "zh-Hans": {
@@ -2985,6 +2965,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "缓存"
+          }
+        }
+      }
+    },
+    "Can be merged into %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以合并到 %@"
           }
         }
       }
@@ -3372,16 +3362,6 @@
         }
       }
     },
-    "Connection: %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接：%@"
-          }
-        }
-      }
-    },
     "Context": {
       "localizations": {
         "zh-Hans": {
@@ -3558,6 +3538,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "对话 %@"
+          }
+        }
+      }
+    },
+    "Conversations": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话"
+          }
+        }
+      }
+    },
+    "Conversations in %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 里的对话"
           }
         }
       }
@@ -4143,6 +4143,16 @@
         }
       }
     },
+    "Dock Panel to Top": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把面板停靠到顶部"
+          }
+        }
+      }
+    },
     "Docs": {
       "localizations": {
         "zh-Hans": {
@@ -4240,6 +4250,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "双击文件夹或按 Return 立即开始"
+          }
+        }
+      }
+    },
+    "Draft": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿"
           }
         }
       }
@@ -4665,6 +4685,16 @@
         }
       }
     },
+    "Expand": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开"
+          }
+        }
+      }
+    },
     "Expand All": {
       "localizations": {
         "zh-Hans": {
@@ -4803,6 +4833,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "超过 25 MB 的文件无法附加：%@"
+          }
+        }
+      }
+    },
+    "Filter by Agent": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 Agent 筛选"
           }
         }
       }
@@ -8680,6 +8720,16 @@
         }
       }
     },
+    "Ready to be marked as done": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以标记完成"
+          }
+        }
+      }
+    },
     "Receipt card copied": {
       "localizations": {
         "zh-Hans": {
@@ -10049,16 +10099,6 @@
         }
       }
     },
-    "Show Active Thread Sessions": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示活跃协作的底层会话"
-          }
-        }
-      }
-    },
     "Show All": {
       "localizations": {
         "zh-Hans": {
@@ -10438,16 +10478,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在这里开始对话"
-          }
-        }
-      }
-    },
-    "Start the bridge, then paste its pairing link in Settings.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "先启动 Bridge，再到设置里粘贴它的配对链接。"
           }
         }
       }
@@ -11163,6 +11193,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "工具调用"
+          }
+        }
+      }
+    },
+    "Top": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顶部"
           }
         }
       }
@@ -12461,6 +12501,16 @@
         }
       }
     },
+    "Worktree": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktree"
+          }
+        }
+      }
+    },
     "Wrap lines": {
       "localizations": {
         "zh-Hans": {
@@ -13043,16 +13093,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "· %1$@ tok · %2$lld 轮"
-          }
-        }
-      }
-    },
-    "· %lld agents": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "· %lld 个 Agent"
           }
         }
       }
@@ -16105,22 +16145,6 @@
         }
       }
     },
-    "团队": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Team"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "团队"
-          }
-        }
-      }
-    },
     "在 Finder 中显示": {
       "localizations": {
         "en": {
@@ -17765,22 +17789,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "音频设备已切换，语音输入已停止"
-          }
-        }
-      }
-    },
-    "首页": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Home"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "首页"
           }
         }
       }

@@ -31,9 +31,12 @@
     <string name="sidebar_quick_jump_help">快速跳转与命令 (Ctrl+K)</string>
     <string name="sidebar_new_help">新对话 (Ctrl+N)</string>
     <string name="filter_all">全部</string>
+    <string name="filter_all_agents">全部 Agent</string>
+    <string name="filter_help">按 Agent 筛选</string>
     <string name="section_active_threads">活跃协作</string>
     <string name="section_needs_approval">待审批</string>
     <string name="section_working_now">正在工作</string>
+    <string name="section_conversations">对话</string>
     <string name="empty_filter">这个筛选下没有对话</string>
     <string name="show_all_agents">显示所有 Agent</string>
     <string name="no_results">没有找到“%1$s”</string>
@@ -48,7 +51,7 @@
     <string name="agent_restart">重启</string>
     <string name="toast_new_chat_in">已在 %1$s 中新建对话</string>
     <string name="folder_general">通用</string>
-    <string name="row_draft">草稿：%1$s</string>
+    <string name="row_draft">草稿</string>
     <string name="row_in_other_pane">已在另一分屏中打开</string>
     <string name="row_open_in_split">在分屏中打开</string>
     <string name="row_mark_read">标为已读</string>
@@ -124,9 +127,6 @@
 
     <plurals name="footer_agents_ready">
         <item quantity="other">%1$d 个 Agent 就绪</item>
-    </plurals>
-    <plurals name="thread_agents">
-        <item quantity="other">· %1$d 个 Agent</item>
     </plurals>
     <plurals name="age_minutes">
         <item quantity="other">%1$d 分钟前</item>

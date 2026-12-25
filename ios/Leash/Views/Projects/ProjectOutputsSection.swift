@@ -21,7 +21,7 @@ struct ProjectOutputsSection: View {
                         }
                     }
                 }
-                .projectCard(padding: ProjectTaskMetrics.cardInset - 4)
+                .projectPageBlock(padding: ProjectTaskMetrics.cardInset - 4, outset: 6)
             }
         }
     }

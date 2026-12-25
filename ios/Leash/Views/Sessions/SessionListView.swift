@@ -1,29 +1,13 @@
+#if os(iOS)
 import SwiftUI
 
 struct SessionListView: View {
     @Environment(AppModel.self) var model
     @Binding var showSettings: Bool
     @Binding var showNew: Bool
-    #if os(macOS)
-    /// The conversation shown in the window's detail column (the Mac's sidebar selects; the iPhone's list pushes).
-    @Binding var selection: String?
-    /// Folders whose "Show All" was clicked: the sidebar opens them in place instead of pushing a list.
-    @State var uncapped: Set<String> = []
-    /// Active thread sessions are shown under Active Threads above; hide duplicates in folder groups by default.
-    @AppStorage("showThreadSessionsInSidebar") var showThreadSessions = false
-    /// Disclosure state for the Active Threads sidebar section.
-    @State var activeThreadsExpanded = true
-    /// The sidebar takes ↑ / ↓ once a row was clicked.
-    @FocusState var sidebarFocused: Bool
-    /// Glides the calm selection pill and leading accent bar smoothly from the previous row to the new one.
-    @Namespace var selectionNS
-    @Environment(\.accessibilityReduceMotion) var reduceMotion
-    #endif
-    #if os(iOS)
     @Binding var showRace: Bool
     /// Conversations of open Team threads and of projects live in those tabs unless Settings › Team says otherwise.
     @AppStorage("showThreadSessionsInChats") var showThreadSessions = false
-    #endif
     @State var search = ""
     @State var showQuota = false
     /// The quota sheet zooms out of (and back into) the toolbar rings.
@@ -32,12 +16,7 @@ struct SessionListView: View {
     /// Open folder sections (group ids). @State drives the disclosure animation; mirrored to defaults below.
     @State var expanded: Set<String> = []
     @State var expansionLoaded = false
-    #if os(macOS)
-    // folders are project directories on the Mac (merged across agents), so their ids differ from the phone's
-    @AppStorage("expandedProjectFolders") var expandedRaw: String?
-    #else
     @AppStorage("expandedFolders") var expandedRaw: String?
-    #endif
 
     var multiAgent: Bool { model.agents.count > 1 }
     /// The agent the list is narrowed to; nil shows every agent (also when the saved one is no longer connected).
@@ -48,11 +27,7 @@ struct SessionListView: View {
     var filtered: [SessionSummary] {
         let hiddenThreadSids: Set<String> = (!searching && !showThreadSessions) ? TeamModel.shared.board.activeSessionIds : []
         return model.sessions.filter { s in
-            #if os(macOS)
-            if s.hiddenInConversationList(hiddenThreadSids: hiddenThreadSids, searching: searching, showThreadSessions: showThreadSessions, selection: selection) { return false }
-            #else
             if s.hiddenInConversationList(hiddenThreadSids: hiddenThreadSids, searching: searching, showThreadSessions: showThreadSessions) { return false }
-            #endif
             return (filterAgent == nil || s.agent == filterAgent?.id) &&
             (search.isEmpty || s.displayTitle.localizedCaseInsensitiveContains(search) || s.cwd.localizedCaseInsensitiveContains(search))
         }
@@ -62,40 +37,17 @@ struct SessionListView: View {
     /// Sessions currently running a turn (not blocked on an approval), promoted above the project folders.
     var activeSessions: [SessionSummary] { filtered.filter { $0.pendingCount == 0 && $0.running } }
 
-    #if os(macOS)
-    /// The one "General" folder: every agent's home directory.
-    static let generalFolder = "leash.general"
-
-    /// A project directory as a folder id, whichever agent works in it; agents' home directories share "General".
-    /// Normalizes via `shortPath` so the same home-relative project (e.g. `~/workspace/Leash`) merges across local
-    /// macOS and remote Linux agents whose absolute home prefixes differ.
-    func folderKey(_ s: SessionSummary) -> String {
-        if model.folderTitle(s.cwd, agent: s.agent).isGeneral { return Self.generalFolder }
-        let p = model.shortPath(s.cwd, agent: s.agent)
-        return p.count > 1 && p.hasSuffix("/") ? String(p.dropLast()) : p
-    }
-    #endif
-
-    /// Sections keyed by agent + folder ("General" = the agent's home directory); on the Mac by folder alone, its
-    /// rows newest first across agents (each row shows its agent's mark).
+    /// Sections keyed by agent + folder ("General" = the agent's home directory).
     var grouped: [FolderGroup] { groups(of: filtered) }
 
     func groups(of list: [SessionSummary]) -> [FolderGroup] {
         var order: [String] = []
         var map: [String: [SessionSummary]] = [:]
-        #if os(macOS)
-        for s in list where s.pendingCount == 0 && !s.running {
-            let k = folderKey(s)
-            if map[k] == nil { order.append(k) }
-            map[k, default: []].append(s)
-        }
-        #else
         for s in list where s.pendingCount == 0 && !s.running {
             let k = s.agent + "|" + s.cwd
             if map[k] == nil { order.append(k) }
             map[k, default: []].append(s)
         }
-        #endif
         return order.compactMap { k in
             guard let items = map[k], let first = items.first else { return nil }
             return FolderGroup(id: k, agent: first.agent, folder: first.cwd, items: items)
@@ -108,7 +60,6 @@ struct SessionListView: View {
     var searching: Bool { !search.isEmpty }
     func isExpanded(_ id: String) -> Bool { searching || model.bypassTailnetForTesting || expanded.contains(id) }
 
-    #if os(iOS)
     func expansion(_ id: String) -> Binding<Bool> {
         Binding(get: { isExpanded(id) }, set: { open in
             guard !searching else { return }
@@ -116,7 +67,6 @@ struct SessionListView: View {
             withAnimation(Motion.disclose) { if open { expanded.insert(id) } else { expanded.remove(id) } }
         })
     }
-    #endif
 
     func setExpanded(_ ids: Set<String>) {
         withAnimation(Motion.disclose) { expanded = ids }
@@ -137,23 +87,10 @@ struct SessionListView: View {
     func visibleItems(_ g: FolderGroup) -> (shown: [SessionSummary], hidden: Int) {
         let cap = 5
         if searching || g.items.count <= cap + 2 { return (g.items, 0) }
-        #if os(macOS)
-        if uncapped.contains(g.id) { return (g.items, 0) }
-        #endif
         let shown = Array(g.items.prefix(cap)) + g.items.dropFirst(cap).filter(\.running)
         return (shown, g.items.count - shown.count)
     }
 
-    /// The Mac's sidebar selects a conversation for the detail column; the iPhone's list pushes it.
-    @ViewBuilder var list: some View {
-        #if os(macOS)
-        macSidebar
-        #else
-        List { sections }
-        #endif
-    }
-
-    #if os(iOS)
     @ViewBuilder var sections: some View {
             // Single pass over sessions per render (previously filtered & grouped once per folder header: O(F × S)).
             let all = filtered
@@ -162,7 +99,6 @@ struct SessionListView: View {
             let folders = groups(of: all)
             let folderIDs = Set(folders.map(\.id))
 
-            // the Mac filters from the sidebar's toolbar (agentFilterMenu): agent names don't fit as segments there
             if multiAgent {
                 Section {
                     if model.agents.count >= 3 {
@@ -231,20 +167,7 @@ struct SessionListView: View {
                     .listRowBackground(Color.clear)
             }
     }
-    #endif
 
-
-    #if os(macOS)
-    init(
-        showSettings: Binding<Bool>,
-        showNew: Binding<Bool>,
-        selection: Binding<String?>
-    ) {
-        self._showSettings = showSettings
-        self._showNew = showNew
-        self._selection = selection
-    }
-    #else
     init(
         showSettings: Binding<Bool>,
         showNew: Binding<Bool>,
@@ -254,10 +177,9 @@ struct SessionListView: View {
         self._showNew = showNew
         self._showRace = showRace
     }
-    #endif
 
     var body: some View {
-        list
+        List { sections }
         .listStyle(.sidebar)
         .onAppear {
             loadExpansion()
@@ -265,11 +187,8 @@ struct SessionListView: View {
         }
         .onChange(of: grouped.first?.id) { loadExpansion() }
         .onChange(of: expanded) { _, ids in if expansionLoaded && !model.bypassTailnetForTesting { expandedRaw = ids.sorted().joined(separator: "\n") } }
-        #if os(iOS)
-        // the Mac's sidebar keeps the system's own glass: the space background is the detail column's
         .scrollContentBackground(.hidden)
         .background { SpaceBackground() }
-        #endif
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
         .refreshable { await model.refreshSessions() }
         .overlay {
@@ -282,28 +201,10 @@ struct SessionListView: View {
         .sheet(isPresented: $showQuota) {
             QuotaSheet()
                 .zoomTransition(sourceID: "quota", in: quotaZoom)
-                #if os(iOS)
-                .sheetDetents([.medium, .large])   // a Mac sheet sizes itself to the agents (MacQuotaSheet)
-                #endif
+                .sheetDetents([.medium, .large])
         }
         .navigationTitle("Leash")
         .navigationSubtitle(model.statusText)
-        #if os(macOS)
-        // the field filters this list, so it sits on top of it (HIG: search in the sidebar when it filters the sidebar)
-        .searchable(text: $search, placement: .sidebar, prompt: "Search conversations")
-        // ambient status only; a bar, so the list fades out under it instead of showing through
-        .safeAreaBar(edge: .bottom, spacing: 0) { connectionRow }
-        .toolbar {
-            if multiAgent {
-                ToolbarItem(placement: .primaryAction) { agentFilterMenu }
-            }
-            // quota is status, not navigation: the chip under the composer shows it
-            ToolbarItem(placement: .primaryAction) {
-                Button { showNew = true } label: { Label("New Conversation", systemImage: "square.and.pencil") }
-                    .disabled(!model.agentReady)
-            }
-        }
-        #else
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search conversations")
         .toolbar {
             ToolbarItem(placement: .largeSubtitle) {
@@ -324,9 +225,7 @@ struct SessionListView: View {
                 iosComposeControl
             }
         }
-        #endif
     }
-
 
     var firstUseEmpty: some View {
         ContentUnavailableView {
@@ -338,7 +237,6 @@ struct SessionListView: View {
         }
     }
 
-    #if os(iOS)
     /// The sidebar list draws the disclosure chevron and makes the header toggle. Collapsed, the header shows how
     /// many conversations it holds and whether one is working. Long-press for Collapse All / Expand All.
     func folderHeader(_ group: FolderGroup, allIDs ids: Set<String>) -> some View {
@@ -390,7 +288,6 @@ struct SessionListView: View {
         .listRowBackground(Theme.bgRaised)
         .readStateActions(s.id, unread: unread)
     }
-    #endif
 
     var downAgents: [AgentInfo] {
         if model.agents.isEmpty {
@@ -399,7 +296,6 @@ struct SessionListView: View {
         return model.agents.filter { !$0.isReady }
     }
 
-    #if os(iOS)
     @ViewBuilder var statusCard: some View {
         if !model.isConfigured {
             Section {
@@ -431,5 +327,5 @@ struct SessionListView: View {
                 .listRowBackground(Theme.bgRaised)
         }
     }
-    #endif
 }
+#endif

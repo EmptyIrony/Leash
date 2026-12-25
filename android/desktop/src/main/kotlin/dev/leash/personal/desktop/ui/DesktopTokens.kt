@@ -93,7 +93,7 @@ object DeskType {
     val meta = s(11.5f)
     val stats = s(11.5f, family = FontFamily.Monospace)
     val sidebarSection = s(12f, FontWeight.SemiBold)
-    val sidebarTitle = s(13.5f, FontWeight.Medium)
+    val sidebarTitle = s(13f)
     val sidebarMeta = s(11.5f)
     val sidebarFooter = s(11.5f).tabular()
     val trayTitle = s(13.5f, FontWeight.SemiBold)

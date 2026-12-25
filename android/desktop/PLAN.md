@@ -208,6 +208,9 @@ the markdown image loading; now 0).
 - 2026-12-20 (S-voice-ambient): `voice/` (javax.sound capture, the shared dictation state machine and Gemini backend, the
   mic in both composers, Ctrl+Shift+M) and `ambient/` (the always-on-top pill window, its content derived in `:shared`
   `ui/ambient`, `DeskPresence` through JNA). Screens: `voice-recording`, `ambient-pill`.
+- 2026-12-25 (sidebar): `sidebar/` follows the redesigned Mac sidebar: one row grid (`SidebarMetrics`), conversations indented
+  under semibold folders, Home and Usage in the keyboard order, and a footer that gives up the agent count, then the latency,
+  before "Direct"/"Relayed". Screens: `sidebar-wide`, `sidebar-min`, `sidebar-attention`.
 - **Screenshots:** `:desktop:renderScreens` (add a screen with one line in `src/test/.../screens/ScreenRegistry.kt`; `-Pscreens=a,b`
   for a subset) writes `android/desktop/build/screens/<name>-<en|zh>-<light|dark>.png`. CJK renders fine on the worker.
 - **Real window on the worker: yes, but it is someone's live desktop.** The worker runs in an interactive session (session 1),

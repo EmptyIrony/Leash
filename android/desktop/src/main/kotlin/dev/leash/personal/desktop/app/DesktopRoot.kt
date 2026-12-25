@@ -117,10 +117,7 @@ fun DesktopRoot(shell: DesktopShell) {
             Row(Modifier.fillMaxSize()) {
                 if (!shell.sidebarHidden) {
                     Box(Modifier.width(shell.sidebarWidth.dp).fillMaxHeight().background(Desk.colors.sunkenBg)) {
-                        DesktopSidebar(
-                            onOpenSwitcher = { nav.showQuickSwitcher = true },
-                            onOpenQuota = { nav.showQuota = true },
-                        )
+                        DesktopSidebar(onOpenSwitcher = { nav.showQuickSwitcher = true })
                     }
                     SidebarResizeHandle(shell)
                 }

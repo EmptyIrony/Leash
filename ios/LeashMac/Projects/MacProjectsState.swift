@@ -60,8 +60,8 @@ final class MacProjectsState {
     /// The task last left, where the list opens again.
     private(set) var leftTaskId: String?
     var paneMode: PaneMode = .split
-    /// The layout on screen (MacProjectWorkspace says), for the menu bar.
-    var layoutKind: MacProjectLayout.Kind = .stacked
+    /// The layout on screen (MacProjectWorkspace says): for the menu bar, and where the next one starts from.
+    var layoutKind: MacProjectLayout.Kind?
     /// What waited when the strip was closed: it comes back for anything new.
     private var dismissedWaits: Set<String> = []
 
@@ -190,10 +190,10 @@ final class MacProjectsState {
 
     // MARK: the pane
 
-    /// ⌥⌘L: the pane goes from under the coordinator to beside it, or back.
+    /// ⌥⌘L: the pane goes from over the coordinator to beside it, or back.
     func flipPlacement() {
         withAnimation(Motion.layout) {
-            MacProjectPanePrefs.shared.placement = layoutKind == .side ? .bottom : .trailing
+            MacProjectPanePrefs.shared.placement = layoutKind == .side ? .top : .trailing
             paneMode = .split
         }
     }

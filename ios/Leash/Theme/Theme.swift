@@ -107,6 +107,10 @@ enum Theme {
     static let macHoverBg = Color(palette: PaletteColor(light: 0x0F172A, dark: 0xFFFFFF, lightAlpha: 0.05, darkAlpha: 0.07))
     /// A selected sidebar row: a calm tint instead of the solid accent.
     static let macSelectedBg = Color(palette: PaletteColor(light: 0x4B50E6, dark: 0x8088FF, lightAlpha: 0.11, darkAlpha: 0.16))
+    /// A sidebar row's title under its parent: one step quieter than the parent's, still far over 4.5:1.
+    static let macSidebarChild = textPrimary.opacity(0.86)
+    /// What stands on the attention colour: white on its amber in the dark is hard to read.
+    static let macOnAttention = Color(palette: PaletteColor(light: 0xFFFFFF, dark: 0x1A1204))
     /// Title bar separator, composer and table rules.
     static let macHairline = Color(palette: PaletteColor(light: 0xE6E8EF, dark: 0xFFFFFF, darkAlpha: 0.09))
     #endif
@@ -167,7 +171,7 @@ enum Theme {
         /// Timestamps, notices, captions in the transcript and trays.
         static let meta = Font.system(size: 11.5)
         static let sidebarSection = Font.system(size: 12, weight: .semibold)
-        static let sidebarTitle = Font.system(size: 13.5, weight: .medium)
+        static let sidebarTitle = Font.system(size: 13)
         static let sidebarMeta = Font.system(size: 11.5)
         static let sidebarFooter = Font.system(size: 11.5).monospacedDigit()
         static let trayTitle = Font.system(size: 13.5, weight: .semibold)

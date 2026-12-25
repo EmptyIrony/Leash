@@ -287,14 +287,14 @@ private struct MacProjectsWaitingSection: View {
     }
 }
 
-/// How many things wait: white on the attention colour, as on the sidebar's pills.
+/// How many things wait, in the sidebar as on the projects' pages.
 struct MacProjectWaitingCount: View {
     let count: Int
 
     var body: some View {
         Text(count, format: .number)
             .font(.system(size: 10.5, weight: .bold).monospacedDigit())
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.macOnAttention)
             .contentTransition(.numericText())
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
