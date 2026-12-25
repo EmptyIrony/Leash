@@ -43,20 +43,39 @@ final class InlineImagePlaceholderTests: XCTestCase {
             XCTAssertEqual(InlineImageFailureDisposition.classify(err), .hideQuietly, "Expected hideQuietly for \(err.message)")
         }
 
-        let noConn = BridgeError.notConnected
-        let timeout = BridgeError.timeout
-        let noReply = BridgeError(code: -4, message: "no reply")
-        let bridgeTimeout = BridgeError(code: -32001, message: "timed out", problem: CallProblem(.timedOut))
-        let stopping = BridgeError(code: -32001, message: "stopping", problem: CallProblem(.bridgeStopping))
-        let notReady = BridgeError(code: -32001, message: "not ready", problem: CallProblem(.agentNotReady))
-        let notAttached = BridgeError(code: -32004, message: "not attached", problem: CallProblem(.notAttached))
-        let http503 = BridgeError(code: 503, message: "Service Unavailable")
-        let urlErr = URLError(.notConnectedToInternet)
+        XCTAssertEqual(InlineImageFailureDisposition.classify(BridgeError.notConnected), .retryable(.notConnected))
+        XCTAssertEqual(InlineImageFailureDisposition.classify(URLError(.notConnectedToInternet)), .retryable(.notConnected))
+        XCTAssertEqual(InlineImageFailureDisposition.classify(BridgeError.timeout), .retryable(.timedOut))
+        XCTAssertEqual(InlineImageFailureDisposition.classify(BridgeError(code: -32001, message: "timed out", problem: CallProblem(.timedOut))), .retryable(.timedOut))
+        XCTAssertEqual(InlineImageFailureDisposition.classify(URLError(.timedOut)), .retryable(.timedOut))
 
-        for err in [noConn, timeout, noReply, bridgeTimeout, stopping, notReady, notAttached, http503] as [Error] {
-            XCTAssertEqual(InlineImageFailureDisposition.classify(err), .retryable, "Expected retryable for \(err)")
+        let otherRetryable: [Error] = [
+            BridgeError(code: -4, message: "no reply"),
+            BridgeError(code: -32001, message: "stopping", problem: CallProblem(.bridgeStopping)),
+            BridgeError(code: -32001, message: "not ready", problem: CallProblem(.agentNotReady)),
+            BridgeError(code: -32004, message: "not attached", problem: CallProblem(.notAttached)),
+            BridgeError(code: 503, message: "Service Unavailable"),
+        ]
+        for err in otherRetryable {
+            XCTAssertEqual(InlineImageFailureDisposition.classify(err), .retryable(.failed), "Expected retryable(.failed) for \(err)")
         }
-        XCTAssertEqual(InlineImageFailureDisposition.classify(urlErr), .retryable)
+
+        // Verify chunk cap stays <= 256 KB so slow phone links stay responsive.
+        XCTAssertEqual(AppModel.maxInlineImageChunkBytes, 256 * 1024)
+
+        // Verify en and zh-Hans string catalog entries for retryable failure reasons.
+        let bundle = Bundle(for: AppModel.self)
+        func localized(_ key: String, lang: String) -> String {
+            guard let path = bundle.path(forResource: lang, ofType: "lproj"), let lproj = Bundle(path: path) else {
+                return bundle.localizedString(forKey: key, value: nil, table: nil)
+            }
+            return lproj.localizedString(forKey: key, value: nil, table: nil)
+        }
+        XCTAssertEqual(localized("image.failure.notConnected", lang: "en"), "Not connected")
+        XCTAssertEqual(localized("image.failure.notConnected", lang: "zh-Hans"), "没连上 bridge")
+        XCTAssertEqual(localized("image.failure.timedOut", lang: "en"), "Timed out")
+        XCTAssertEqual(localized("image.failure.timedOut", lang: "zh-Hans"), "加载超时")
+        XCTAssertEqual(localized("Couldn't load image", lang: "zh-Hans"), "图片加载失败")
     }
 
     // MARK: - Streaming guard
@@ -147,7 +166,7 @@ final class InlineImagePlaceholderTests: XCTestCase {
 
         // 5. Connection failed (quiet mention) -> keeps retryable tile footprint (non-zero)
         let failedSrc = "/tmp/offline.png"
-        cache.failed["\(agent)|\(session)|\(failedSrc)"] = (reason: "Not connected to the bridge", disposition: .retryable, at: Date())
+        cache.failed["\(agent)|\(session)|\(failedSrc)"] = (reason: "Not connected to the bridge", disposition: .retryable(.notConnected), at: Date())
         let failedSize = measure(MarkdownImage(src: failedSrc, quiet: true))
         XCTAssertEqual(failedSize.height, ImageLoadingBox.defaultHeight, accuracy: 2)
 
@@ -311,6 +330,7 @@ final class InlineImagePlaceholderTests: XCTestCase {
         let framed = view
             .frame(width: width, height: height)
             .environment(\.colorScheme, dark ? .dark : .light)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
         let hosting = NSHostingView(rootView: framed)
         hosting.appearance = appearance
         hosting.frame = CGRect(x: 0, y: 0, width: width, height: height)
@@ -412,7 +432,7 @@ private struct PhoneQRChatSheet: View {
             }
             PhoneChatFrame(title: "4. Connection Failed (tap to retry)", dark: dark) {
                 UserCaseProse(dark: dark)
-                ImageFailureTile(fileName: "qr.png", reason: "Not connected to the bridge", cornerRadius: 12, retry: {})
+                ImageFailureTile(fileName: "qr.png", reason: .notConnected, cornerRadius: 12, retry: {})
                     .frame(maxWidth: ImageLoadingBox.defaultMaxWidth)
                     .frame(height: ImageLoadingBox.defaultHeight)
             }
@@ -456,15 +476,15 @@ private struct PhoneShapesMatrixSheet: View {
             PhoneChatFrame(title: "Connection Failed", dark: dark) {
                 shapeLabel("Wide 1200×675 · screenshot.png")
                 ImageFit(pixelSize: wide.2, maxWidth: 480, maxHeight: 320) {
-                    ImageFailureTile(fileName: "screenshot.png", reason: "Request timed out", cornerRadius: 12, retry: {})
+                    ImageFailureTile(fileName: "screenshot.png", reason: .timedOut, cornerRadius: 12, retry: {})
                 }
                 shapeLabel("Tall 600×1200 · mobile-flow.png")
                 ImageFit(pixelSize: tall.2, maxWidth: 480, maxHeight: 320) {
-                    ImageFailureTile(fileName: "mobile-flow.png", reason: "Not connected to the bridge", cornerRadius: 12, retry: {})
+                    ImageFailureTile(fileName: "mobile-flow.png", reason: .notConnected, cornerRadius: 12, retry: {})
                 }
                 shapeLabel("Square 600×600 · qr.png")
                 ImageFit(pixelSize: qr.2, maxWidth: 480, maxHeight: 320) {
-                    ImageFailureTile(fileName: "qr.png", reason: "Request timed out", cornerRadius: 12, retry: {})
+                    ImageFailureTile(fileName: "qr.png", reason: .failed, cornerRadius: 12, retry: {})
                 }
             }
         }

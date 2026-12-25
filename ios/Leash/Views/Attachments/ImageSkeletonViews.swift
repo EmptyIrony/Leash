@@ -152,7 +152,7 @@ struct ImageLoadingBox: View {
 /// A connection-failed image tile keeping the skeleton's silhouette and footprint; tapping anywhere retries.
 struct ImageFailureTile: View {
     let fileName: String?
-    let reason: String
+    let reason: InlineImageRetryReason
     var cornerRadius: CGFloat = Theme.Radius.row
     let retry: () -> Void
 
@@ -192,7 +192,7 @@ struct ImageFailureTile: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    Text(reason.isEmpty ? String(localized: "Couldn't load image") : reason)
+                    Text(reason.localizedKey)
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                         .multilineTextAlignment(.center)

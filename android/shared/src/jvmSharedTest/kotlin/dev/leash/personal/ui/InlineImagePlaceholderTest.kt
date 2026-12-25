@@ -17,11 +17,16 @@ import dev.leash.personal.core.protocol.toProtocolJson
 import dev.leash.personal.ui.markdown.ImageDimensions
 import dev.leash.personal.ui.markdown.ImageHeaderSize
 import dev.leash.personal.ui.markdown.InlineImageFailureKind
+import dev.leash.personal.ui.markdown.InlineImageRetryReason
 import dev.leash.personal.ui.markdown.classifyInlineImageFailure
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -108,19 +113,22 @@ class InlineImagePlaceholderTest {
             assertEquals("Expected HideQuietly for ${e.message}", InlineImageFailureKind.HideQuietly, classifyInlineImageFailure(e))
         }
 
-        val retryCases = listOf(
-            BridgeError.notConnected(),
-            BridgeError.timeout(),
+        assertEquals(InlineImageFailureKind.Retryable(InlineImageRetryReason.NotConnected), classifyInlineImageFailure(BridgeError.notConnected()))
+        assertEquals(InlineImageFailureKind.Retryable(InlineImageRetryReason.NotConnected), classifyInlineImageFailure(ConnectException("refused")))
+        assertEquals(InlineImageFailureKind.Retryable(InlineImageRetryReason.TimedOut), classifyInlineImageFailure(BridgeError.timeout()))
+        assertEquals(InlineImageFailureKind.Retryable(InlineImageRetryReason.TimedOut), classifyInlineImageFailure(BridgeError(-32001, "timed out", problem = CallProblem(CallFailure.TimedOut))))
+        assertEquals(InlineImageFailureKind.Retryable(InlineImageRetryReason.TimedOut), classifyInlineImageFailure(SocketTimeoutException("timeout")))
+
+        val failedCases = listOf(
             BridgeError(BridgeError.NO_REPLY, "no reply"),
-            BridgeError(-32001, "timed out", problem = CallProblem(CallFailure.TimedOut)),
             BridgeError(-32001, "stopping", problem = CallProblem(CallFailure.BridgeStopping)),
             BridgeError(-32001, "not ready", problem = CallProblem(CallFailure.AgentNotReady)),
             BridgeError(-32004, "not attached", problem = CallProblem(CallFailure.NotAttached)),
             BridgeError(503, "Service Unavailable"),
             IOException("socket reset"),
         )
-        for (e in retryCases) {
-            assertEquals("Expected Retryable for ${e.message}", InlineImageFailureKind.Retryable, classifyInlineImageFailure(e))
+        for (e in failedCases) {
+            assertEquals("Expected Retryable(Failed) for ${e.message}", InlineImageFailureKind.Retryable(InlineImageRetryReason.Failed), classifyInlineImageFailure(e))
         }
     }
 
@@ -206,5 +214,68 @@ class InlineImagePlaceholderTest {
             assertEquals(InlineImageFailureKind.HideQuietly, classifyInlineImageFailure(e))
         }
         assertEquals(1, link.callsOf("bridge/readFileChunk").size)
+    }
+
+    @Test fun fetchImageFileCapsChunksAt256KBAndStopsBetweenChunksOnCancel() = runTest {
+        val (model, link) = rig(backgroundScope)
+        val total = 600 * 1024
+        val full = fakePng(1200, 675, payloadBytes = total)
+        val requestedLengths = mutableListOf<Int>()
+        link.on("bridge/readFileChunk") { p ->
+            val off = p["offset"].int ?: 0
+            val len = p["length"].int ?: 0
+            requestedLengths += len
+            val end = minOf(full.size, off + len)
+            val slice = full.copyOfRange(off, end)
+            FileChunk(
+                path = "/config/workspace/large.png",
+                size = full.size.toLong(),
+                offset = off.toLong(),
+                bytes = slice.size.toLong(),
+                eof = end >= full.size,
+                mimeType = "image/png",
+                binary = off == 0,
+                data = Base64.getEncoder().encodeToString(slice),
+            ).toProtocolJson()
+        }
+
+        val fetched = model.fetchImageFile("/config/workspace/large.png", "claude", "s1", chunkBytes = 2 * 1024 * 1024)
+        assertArrayEquals(full, fetched.data)
+        assertEquals(64 * 1024, requestedLengths.first())
+        assertTrue("All chunk lengths must be <= 256 KB, got $requestedLengths", requestedLengths.all { it <= 256 * 1024 })
+        assertTrue(requestedLengths.size >= 3)
+
+        // Cancellation between chunks stops further bridge/readFileChunk calls.
+        var cancelCalls = 0
+        var caughtCancel = false
+        var job: kotlinx.coroutines.Job? = null
+        link.on("bridge/readFileChunk") { p ->
+            cancelCalls++
+            val off = p["offset"].int ?: 0
+            val len = p["length"].int ?: 64 * 1024
+            val end = minOf(full.size, off + len)
+            val slice = full.copyOfRange(off, end)
+            if (cancelCalls == 1) job?.cancel()
+            FileChunk(
+                path = "/config/workspace/large.png",
+                size = full.size.toLong(),
+                offset = off.toLong(),
+                bytes = slice.size.toLong(),
+                eof = false,
+                mimeType = "image/png",
+                binary = off == 0,
+                data = Base64.getEncoder().encodeToString(slice),
+            ).toProtocolJson()
+        }
+        job = launch {
+            try {
+                model.fetchImageFile("/config/workspace/large.png", "claude", "s1")
+            } catch (_: CancellationException) {
+                caughtCancel = true
+            }
+        }
+        job.join()
+        assertTrue(caughtCancel)
+        assertEquals(1, cancelCalls)
     }
 }

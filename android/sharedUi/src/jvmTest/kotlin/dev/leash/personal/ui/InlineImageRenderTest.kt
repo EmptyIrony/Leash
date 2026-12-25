@@ -18,9 +18,10 @@ import dev.leash.personal.ui.markdown.ImageFailureTile
 import dev.leash.personal.ui.markdown.ImageLoadingBox
 import dev.leash.personal.ui.markdown.ImagePlaceholderHeight
 import dev.leash.personal.ui.markdown.ImagePlaceholderMaxWidth
+import dev.leash.personal.ui.markdown.InlineImageRetryReason
 import dev.leash.personal.ui.markdown.imageFitDp
+import dev.leash.personal.ui.markdown.localizedText
 import dev.leash.personal.ui.res.Res
-import dev.leash.personal.ui.res.image_load_failed
 import dev.leash.personal.ui.res.image_loading_named
 import java.util.Locale
 import org.jetbrains.compose.resources.stringResource
@@ -44,7 +45,7 @@ class InlineImageRenderTest {
                         )
                         ImageFailureTile(
                             fileName = "qr.png",
-                            reason = "Not connected to the bridge",
+                            reason = InlineImageRetryReason.NotConnected,
                             retry = {},
                             modifier = Modifier.imageFitDp(600, 600),
                         )
@@ -73,16 +74,19 @@ class InlineImageRenderTest {
     }
 
     @Test fun newStringsResolveInEnglishAndSimplifiedChinese() {
-        fun readStrings(locale: Locale): Pair<String, String> {
+        fun readStrings(locale: Locale): List<String> {
             val saved = Locale.getDefault()
             Locale.setDefault(locale)
             try {
-                var loadingNamed = ""
-                var failed = ""
+                var out = emptyList<String>()
                 val scene = ImageComposeScene(width = 100, height = 40, density = Density(1f)) {
                     LeashDesignTheme(dark = false) {
-                        loadingNamed = stringResource(Res.string.image_loading_named, "qr.png")
-                        failed = stringResource(Res.string.image_load_failed)
+                        out = listOf(
+                            stringResource(Res.string.image_loading_named, "qr.png"),
+                            InlineImageRetryReason.NotConnected.localizedText(),
+                            InlineImageRetryReason.TimedOut.localizedText(),
+                            InlineImageRetryReason.Failed.localizedText(),
+                        )
                     }
                 }
                 try {
@@ -90,13 +94,19 @@ class InlineImageRenderTest {
                 } finally {
                     scene.close()
                 }
-                return loadingNamed to failed
+                return out
             } finally {
                 Locale.setDefault(saved)
             }
         }
 
-        assertEquals("Loading image qr.png" to "Couldn't load image", readStrings(Locale.US))
-        assertEquals("正在载入图片 qr.png" to "图片加载失败", readStrings(Locale.SIMPLIFIED_CHINESE))
+        assertEquals(
+            listOf("Loading image qr.png", "Not connected", "Timed out", "Couldn't load image"),
+            readStrings(Locale.US),
+        )
+        assertEquals(
+            listOf("正在载入图片 qr.png", "没连上 bridge", "加载超时", "图片加载失败"),
+            readStrings(Locale.SIMPLIFIED_CHINESE),
+        )
     }
 }

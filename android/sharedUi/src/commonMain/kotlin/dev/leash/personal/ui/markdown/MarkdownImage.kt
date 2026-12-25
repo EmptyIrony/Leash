@@ -76,6 +76,8 @@ import dev.leash.personal.ui.files.LocalOpenImage
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.image
 import dev.leash.personal.ui.res.image_failed_format
+import dev.leash.personal.ui.res.image_failure_not_connected
+import dev.leash.personal.ui.res.image_failure_timed_out
 import dev.leash.personal.ui.res.image_load_failed
 import dev.leash.personal.ui.res.image_loading
 import dev.leash.personal.ui.res.image_loading_named
@@ -242,7 +244,7 @@ fun MarkdownImage(src: String, alt: String = "", quiet: Boolean = false, modifie
         val reconnected = !prevConnected && appState.isConnected
         prevConnected = appState.isConnected
         val f = failure
-        if (f != null && f.kind == InlineImageFailureKind.Retryable && (reconnected || f.generation != generation)) {
+        if (f != null && f.kind is InlineImageFailureKind.Retryable && (reconnected || f.generation != generation)) {
             InlineImages.forgetFailure(key)
             failure = null
             attempt++
@@ -251,9 +253,10 @@ fun MarkdownImage(src: String, alt: String = "", quiet: Boolean = false, modifie
 
     val shown = entry
     val failed = failure
+    val retryReason = (failed?.kind as? InlineImageFailureKind.Retryable)?.reason
     val phase = when {
         shown != null -> TilePhase.Loaded
-        failed != null && failed.kind == InlineImageFailureKind.Retryable -> TilePhase.FailureTile
+        retryReason != null -> TilePhase.FailureTile
         failed != null && quiet -> TilePhase.Hidden
         failed != null -> TilePhase.FailureRow
         else -> TilePhase.Loading
@@ -271,7 +274,7 @@ fun MarkdownImage(src: String, alt: String = "", quiet: Boolean = false, modifie
                 TilePhase.Loaded -> shown?.let { ImageTile(it, alt, source, Modifier) }
                 TilePhase.FailureTile -> ImageFailureTile(
                     fileName = displayName,
-                    reason = failed?.reason.orEmpty(),
+                    reason = retryReason ?: InlineImageRetryReason.Failed,
                     retry = retryAction,
                     modifier = sizedTileModifier(knownSize),
                 )
@@ -377,7 +380,7 @@ fun ImageLoadingBox(
                 )
             }
         }
-        val showName = cleanName != null && maxHeight >= 76.dp
+        val shownName = if (maxHeight >= 76.dp) cleanName else null
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -386,12 +389,12 @@ fun ImageLoadingBox(
             Icon(
                 LeashIcons.photo,
                 contentDescription = null,
-                modifier = Modifier.size(if (showName) 26.dp else 20.dp),
+                modifier = Modifier.size(if (shownName != null) 26.dp else 20.dp),
                 tint = c.textTertiary,
             )
-            if (showName) {
+            if (shownName != null) {
                 Text(
-                    cleanName!!,
+                    shownName,
                     style = Leash.type.caption,
                     color = c.textTertiary,
                     maxLines = 1,
@@ -402,11 +405,18 @@ fun ImageLoadingBox(
     }
 }
 
+@Composable
+fun InlineImageRetryReason.localizedText(): String = when (this) {
+    InlineImageRetryReason.NotConnected -> stringResource(Res.string.image_failure_not_connected)
+    InlineImageRetryReason.TimedOut -> stringResource(Res.string.image_failure_timed_out)
+    InlineImageRetryReason.Failed -> stringResource(Res.string.image_load_failed)
+}
+
 /** A connection-failed image tile keeping the skeleton's silhouette and footprint; tapping anywhere retries. */
 @Composable
 fun ImageFailureTile(
     fileName: String?,
-    reason: String,
+    reason: InlineImageRetryReason,
     retry: () -> Unit,
     modifier: Modifier = Modifier,
     shape: Shape = LeashShapes.row,
@@ -415,8 +425,7 @@ fun ImageFailureTile(
     val fill = c.textPrimary.copy(alpha = if (c.dark) 0.065f else 0.048f)
     val cleanName = fileName?.trim()?.takeIf { it.isNotEmpty() }
     val retryLabel = stringResource(Res.string.retry)
-    val fallbackReason = stringResource(Res.string.image_load_failed)
-    val shownReason = reason.ifBlank { fallbackReason }
+    val shownReason = reason.localizedText()
 
     Box(
         modifier

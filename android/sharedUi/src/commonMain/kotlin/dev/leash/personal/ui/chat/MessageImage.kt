@@ -43,7 +43,10 @@ import dev.leash.personal.ui.markdown.ImageFailureTile
 import dev.leash.personal.ui.markdown.ImageLoadingBox
 import dev.leash.personal.ui.markdown.ImagePlaceholderHeight
 import dev.leash.personal.ui.markdown.ImagePlaceholderMaxWidth
+import dev.leash.personal.ui.markdown.InlineImageFailureKind
+import dev.leash.personal.ui.markdown.InlineImageRetryReason
 import dev.leash.personal.ui.markdown.InlineImages
+import dev.leash.personal.ui.markdown.classifyInlineImageFailure
 import dev.leash.personal.ui.markdown.decodeImageBitmap
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.image_failed_format
@@ -63,7 +66,7 @@ private const val SETTLE_MS = 100L
 /** The bridge has no image for the ref (restarted and not attached again, or trimmed from its log). */
 private const val IMAGE_NOT_AVAILABLE = -32004
 
-private class ImageFailure(val reason: String, val retryable: Boolean, /** the attach count when the fetch began */ val generation: Int, val at: Long)
+private class ImageFailure(val reason: String, val retryReason: InlineImageRetryReason?, /** the attach count when the fetch began */ val generation: Int, val at: Long)
 
 /** Images the bridge could not give, remembered briefly so a row scrolled back in keeps its height and doesn't ask again. */
 private object ImageFailures {
@@ -73,10 +76,6 @@ private object ImageFailures {
     fun put(ref: String, f: ImageFailure) { map[ref] = f }
     fun forget(ref: String) { map.remove(ref) }
 }
-
-/** The link was down or too slow: the next time the view appears, it asks again. */
-private fun isLinkFailure(e: Exception) =
-    e is BridgeError && (e.code == BridgeError.CLOSED || e.code == BridgeError.TIMEOUT || e.code == BridgeError.NO_REPLY)
 
 private val noAttaches = MutableStateFlow(0)
 
@@ -134,10 +133,10 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
             if (pixels == null) grew()
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            val link = isLinkFailure(e)
+            val retryReason = (classifyInlineImageFailure(e) as? InlineImageFailureKind.Retryable)?.reason
             val reason = if (e is BridgeError && e.code == IMAGE_NOT_AVAILABLE) unavailable else errorText(e)
-            val f = ImageFailure(reason, link, started, Clock.now())
-            if (!link) ImageFailures.put(image.ref, f)
+            val f = ImageFailure(reason, retryReason, started, Clock.now())
+            if (retryReason == null) ImageFailures.put(image.ref, f)
             failure = f
             grew()
         }
@@ -153,7 +152,7 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
     val c = Leash.colors
     val phase = when {
         entry != null -> RemotePhase.Loaded
-        failed != null && failed.retryable -> RemotePhase.FailureTile
+        failed?.retryReason != null -> RemotePhase.FailureTile
         failed != null -> RemotePhase.FailureRow
         else -> RemotePhase.Loading
     }
@@ -180,7 +179,7 @@ private fun RemoteImage(image: ChatImage.Remote, bounds: Modifier, maxWidth: Dp,
                 }
                 RemotePhase.FailureTile -> ImageFailureTile(
                     fileName = name,
-                    reason = failed?.reason.orEmpty(),
+                    reason = failed?.retryReason ?: InlineImageRetryReason.Failed,
                     retry = retryAction,
                     modifier = placeholderModifier,
                     shape = LeashShapes.card,

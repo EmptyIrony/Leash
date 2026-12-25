@@ -5,6 +5,10 @@ import dev.leash.personal.core.FileLimits
 import dev.leash.personal.core.Issue
 import dev.leash.personal.core.protocol.CallFailure
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import kotlin.math.abs
 
 /** Pixel dimensions parsed from an image file header before the whole image finishes downloading. */
@@ -174,12 +178,19 @@ object ImageHeaderSize {
     private fun s32le(b: ByteArray, i: Int): Int = u32le(b, i)
 }
 
+/** Localized reason shown on a retryable image failure tile (never raw English `BridgeError.message`). */
+enum class InlineImageRetryReason {
+    NotConnected,
+    TimedOut,
+    Failed,
+}
+
 /** How a markdown or mentioned image responds to a fetch/decode failure. */
-enum class InlineImageFailureKind {
+sealed interface InlineImageFailureKind {
     /** Missing file, directory, outside home, too large, or not an image: collapse quietly for mentions. */
-    HideQuietly,
+    data object HideQuietly : InlineImageFailureKind
     /** Bridge link, host, or network failed: keep the tile and retry on tap or reconnect. */
-    Retryable,
+    data class Retryable(val reason: InlineImageRetryReason) : InlineImageFailureKind
 }
 
 /** Classifies an image loading error identically to iOS `InlineImageFailureDisposition.classify`. */
@@ -194,30 +205,37 @@ fun classifyInlineImageFailure(error: Throwable): InlineImageFailureKind {
                 CallFailure.FileTooLarge,
                 CallFailure.Unsupported,
                 CallFailure.UnknownAgent -> InlineImageFailureKind.HideQuietly
-                CallFailure.TimedOut,
+                CallFailure.TimedOut -> InlineImageFailureKind.Retryable(InlineImageRetryReason.TimedOut)
                 CallFailure.BridgeStopping,
                 CallFailure.AgentNotReady,
                 CallFailure.AgentRestarted,
                 CallFailure.AgentExited,
                 CallFailure.NotAttached,
                 CallFailure.Reattach,
-                CallFailure.UnknownSession -> InlineImageFailureKind.Retryable
+                CallFailure.UnknownSession -> InlineImageFailureKind.Retryable(InlineImageRetryReason.Failed)
                 else -> InlineImageFailureKind.HideQuietly
             }
         }
         when (error.issue) {
-            Issue.NotConnected, Issue.TimedOut -> return InlineImageFailureKind.Retryable
+            Issue.NotConnected -> return InlineImageFailureKind.Retryable(InlineImageRetryReason.NotConnected)
+            Issue.TimedOut -> return InlineImageFailureKind.Retryable(InlineImageRetryReason.TimedOut)
             Issue.UnsupportedImage, Issue.FileTooLarge, Issue.ImageTooLarge -> return InlineImageFailureKind.HideQuietly
             else -> {}
         }
         return when (error.code) {
-            BridgeError.CLOSED, BridgeError.TIMEOUT, BridgeError.NO_REPLY -> InlineImageFailureKind.Retryable
+            BridgeError.CLOSED -> InlineImageFailureKind.Retryable(InlineImageRetryReason.NotConnected)
+            BridgeError.TIMEOUT -> InlineImageFailureKind.Retryable(InlineImageRetryReason.TimedOut)
+            BridgeError.NO_REPLY -> InlineImageFailureKind.Retryable(InlineImageRetryReason.Failed)
             -32005, -32006, FileLimits.FILE_TOO_LARGE -> InlineImageFailureKind.HideQuietly
             in 400..499 -> InlineImageFailureKind.HideQuietly
-            in 500..599 -> InlineImageFailureKind.Retryable
+            in 500..599 -> InlineImageFailureKind.Retryable(InlineImageRetryReason.Failed)
             else -> InlineImageFailureKind.HideQuietly
         }
     }
-    if (error is IOException) return InlineImageFailureKind.Retryable
-    return InlineImageFailureKind.HideQuietly
+    return when (error) {
+        is SocketTimeoutException -> InlineImageFailureKind.Retryable(InlineImageRetryReason.TimedOut)
+        is ConnectException, is UnknownHostException, is NoRouteToHostException -> InlineImageFailureKind.Retryable(InlineImageRetryReason.NotConnected)
+        is IOException -> InlineImageFailureKind.Retryable(InlineImageRetryReason.Failed)
+        else -> InlineImageFailureKind.HideQuietly
+    }
 }

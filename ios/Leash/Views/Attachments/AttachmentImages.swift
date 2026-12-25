@@ -37,7 +37,7 @@ private struct RemoteImageTile: View {
     @Environment(\.embedAgent) private var agent
     @Environment(\.transcriptSession) private var session
     @State private var loaded: LoadedImage?
-    @State private var failure: (reason: String, retryable: Bool)?
+    @State private var failure: (reason: String, retryReason: InlineImageRetryReason?)?
     @State private var attempt = 0
 
     var body: some View {
@@ -51,9 +51,9 @@ private struct RemoteImageTile: View {
                           maxWidth: maxWidth, maxHeight: maxHeight, cornerRadius: cornerRadius)
                     .transition(.opacity)
             } else if let failure {
-                if failure.retryable {
+                if let retryReason = failure.retryReason {
                     sizedBox(size) {
-                        ImageFailureTile(fileName: name, reason: failure.reason, cornerRadius: cornerRadius, retry: { attempt += 1 })
+                        ImageFailureTile(fileName: name, reason: retryReason, cornerRadius: cornerRadius, retry: { attempt += 1 })
                     }
                     .transition(.opacity)
                 } else {
@@ -99,8 +99,8 @@ private struct RemoteImageTile: View {
             withAnimation(Motion.quick) { loaded = result }
         } catch {
             if !Task.isCancelled && !(error is CancellationError) {
-                let retryable = InlineImageFailureDisposition.classify(error) == .retryable
-                withAnimation(Motion.quick) { failure = (error.localizedDescription, retryable) }
+                let retryReason = InlineImageFailureDisposition.classify(error).retryReason
+                withAnimation(Motion.quick) { failure = (error.localizedDescription, retryReason) }
             }
         }
     }
@@ -169,9 +169,9 @@ struct MarkdownImage: View {
                 ImageTile(image: shown.image, data: shown.data, name: shown.name, alt: alt, path: localPath)
                     .transition(.opacity)
             } else if let currentFailure {
-                if currentFailure.disposition == .retryable {
+                if let retryReason = currentFailure.disposition.retryReason {
                     sizedBox(size) {
-                        ImageFailureTile(fileName: displayName, reason: currentFailure.reason, retry: retry)
+                        ImageFailureTile(fileName: displayName, reason: retryReason, retry: retry)
                     }
                     .transition(.opacity)
                 } else if quiet {
@@ -191,10 +191,10 @@ struct MarkdownImage: View {
         }
         .task(id: "\(key)#\(attempt)") { await load(force: attempt > 0) }
         .onChange(of: model.isConnected) { _, connected in
-            if connected, (failure?.disposition ?? cachedFailure?.disposition) == .retryable { retry() }
+            if connected, (failure?.disposition ?? cachedFailure?.disposition)?.retryReason != nil { retry() }
         }
         .onChange(of: model.attachCount) { _, _ in
-            if (failure?.disposition ?? cachedFailure?.disposition) == .retryable { retry() }
+            if (failure?.disposition ?? cachedFailure?.disposition)?.retryReason != nil { retry() }
         }
         .sheet(isPresented: $openFile) { if let p = localPath { FileViewer(path: p, agent: agent, sessionId: session) } }
     }

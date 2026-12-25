@@ -12,6 +12,8 @@
     <string name="image_loading">正在载入图片</string>
     <string name="image_loading_named">正在载入图片 %1$s</string>
     <string name="image_load_failed">图片加载失败</string>
+    <string name="image_failure_not_connected">没连上 bridge</string>
+    <string name="image_failure_timed_out">加载超时</string>
     <string name="image_failed_format">无法在对话中显示这种图片格式</string>
     <string name="image">图片</string>
     <string name="open">打开</string>

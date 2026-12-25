@@ -6232,6 +6232,38 @@
         }
       }
     },
+    "image.failure.notConnected": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没连上 bridge"
+          }
+        }
+      }
+    },
+    "image.failure.timedOut": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timed out"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载超时"
+          }
+        }
+      }
+    },
     "Loading image": {
       "localizations": {
         "zh-Hans": {

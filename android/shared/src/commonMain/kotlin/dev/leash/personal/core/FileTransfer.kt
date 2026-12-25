@@ -45,6 +45,9 @@ object FileLimits {
     /** Inline images are fetched up to this size. */
     const val MAX_INLINE_IMAGE_BYTES = 16 * 1024 * 1024
 
+    /** Maximum bytes per chunk when streaming an inline image over the bridge socket. */
+    const val MAX_INLINE_IMAGE_CHUNK_BYTES = 256 * 1024
+
     /** A text file is shown with line numbers up to this size; anything bigger goes to an external viewer. */
     const val MAX_TEXT_VIEW_BYTES = 2 * 1024 * 1024
 
@@ -115,7 +118,8 @@ suspend fun AppModel.fetchFile(path: String, agent: String, sessionId: String?, 
 
 /**
  * Fetches an inline host image via `bridge/readFileChunk`, reading a small 64 KB first piece so [onDimensions] can
- * size the loading skeleton before larger images finish downloading. Files <= 64 KB complete in a single call.
+ * size the loading skeleton before larger images finish downloading, and at most 256 KB per subsequent chunk so
+ * slow phone links stay responsive. Stops cleanly between chunks when cancelled.
  */
 suspend fun AppModel.fetchImageFile(
     path: String,
@@ -123,9 +127,11 @@ suspend fun AppModel.fetchImageFile(
     sessionId: String?,
     maxBytes: Int = FileLimits.MAX_INLINE_IMAGE_BYTES,
     firstChunkBytes: Int = 64 * 1024,
-    chunkBytes: Int = 2 * 1024 * 1024,
+    chunkBytes: Int = FileLimits.MAX_INLINE_IMAGE_CHUNK_BYTES,
     onDimensions: (ImageDimensions) -> Unit = {},
 ): FetchedFile {
+    val cappedFirst = firstChunkBytes.coerceIn(1, FileLimits.MAX_INLINE_IMAGE_CHUNK_BYTES)
+    val cappedChunk = chunkBytes.coerceIn(1, FileLimits.MAX_INLINE_IMAGE_CHUNK_BYTES)
     var offset = 0L
     var resolvedPath = path
     var totalSize = 0L
@@ -136,9 +142,10 @@ suspend fun AppModel.fetchImageFile(
 
     while (true) {
         currentCoroutineContext().ensureActive()
-        val reqLen = if (offset == 0L) minOf(firstChunkBytes, maxBytes).toLong() else minOf(chunkBytes.toLong(), (maxBytes.toLong() - offset).coerceAtLeast(1L))
+        val reqLen = if (offset == 0L) minOf(cappedFirst, maxBytes).toLong() else minOf(cappedChunk.toLong(), (maxBytes.toLong() - offset).coerceAtLeast(1L))
         val p = ReadFileChunkParams(path, sessionId, offset, reqLen, agent)
         val r = decodeResult<FileChunk>(link.call("bridge/readFileChunk", p.toProtocolJson(), 120_000), "bridge/readFileChunk result")
+        currentCoroutineContext().ensureActive()
         if (offset == 0L) {
             resolvedPath = r.path
             totalSize = r.size
@@ -155,6 +162,7 @@ suspend fun AppModel.fetchImageFile(
             }
         }
         val chunk = withContext(Dispatchers.Default) { decodeBase64(r.data, "bridge/readFileChunk result") }
+        currentCoroutineContext().ensureActive()
         if (chunk.isNotEmpty()) {
             out.write(chunk)
             offset += chunk.size.toLong()

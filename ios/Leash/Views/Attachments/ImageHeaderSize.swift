@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import SwiftUI
 
 /// Reads image pixel dimensions from partial or complete bytes without decoding pixels.
 /// Uses a fast byte-level header parser for PNG/GIF/WebP/BMP/JPEG (works from the first 24–64 bytes even before
@@ -141,12 +142,40 @@ enum ImageHeaderSize {
     }
 }
 
+/// Localized reason shown on a retryable image failure tile (never raw English `BridgeError.message`).
+enum InlineImageRetryReason: Equatable, Sendable {
+    case notConnected
+    case timedOut
+    case failed
+
+    var localizedText: String {
+        switch self {
+        case .notConnected: String(localized: "image.failure.notConnected", defaultValue: "Not connected")
+        case .timedOut: String(localized: "image.failure.timedOut", defaultValue: "Timed out")
+        case .failed: String(localized: "Couldn't load image")
+        }
+    }
+
+    var localizedKey: LocalizedStringKey {
+        switch self {
+        case .notConnected: "image.failure.notConnected"
+        case .timedOut: "image.failure.timedOut"
+        case .failed: "Couldn't load image"
+        }
+    }
+}
+
 /// How an inline or mentioned image responds to a fetch/decode failure.
 enum InlineImageFailureDisposition: Equatable, Sendable {
     /// The file does not exist, is outside home, is too large, or is not an image: collapse quietly for mentions.
     case hideQuietly
     /// The bridge link, host, or network failed: keep the tile and retry on tap or reconnect.
-    case retryable
+    case retryable(InlineImageRetryReason)
+
+    var retryReason: InlineImageRetryReason? {
+        if case .retryable(let reason) = self { return reason }
+        return nil
+    }
 
     /// Classifies an error from `fetchImageFile`, `URLSession`, or image decoding.
     static func classify(_ error: Error) -> InlineImageFailureDisposition {
@@ -155,48 +184,75 @@ enum InlineImageFailureDisposition: Equatable, Sendable {
                 switch kind {
                 case .fileNotFound, .notAFile, .outsideHome, .fileUnreadable, .fileTooLarge, .unsupported, .unknownAgent:
                     return .hideQuietly
-                case .timedOut, .bridgeStopping, .agentNotReady, .agentRestarted, .agentExited, .notAttached, .reattach, .unknownSession:
-                    return .retryable
+                case .timedOut:
+                    return .retryable(.timedOut)
+                case .bridgeStopping, .agentNotReady, .agentRestarted, .agentExited, .notAttached, .reattach, .unknownSession:
+                    return .retryable(.failed)
                 default:
                     return .hideQuietly
                 }
             }
             switch bridge.code {
-            case -1, -2, -4:
-                return .retryable
+            case -1:
+                return .retryable(.notConnected)
+            case -2:
+                return .retryable(.timedOut)
+            case -4:
+                return .retryable(.failed)
             case -32005, -32006, AppModel.fileTooLarge:
                 return .hideQuietly
             case 400..<500:
                 return .hideQuietly
             case 500..<600:
-                return .retryable
+                return .retryable(.failed)
             default:
                 return .hideQuietly
             }
         }
-        if error is URLError {
-            return .retryable
+        if let urlError = error as? URLError {
+            return .retryable(classifyURLErrorCode(urlError.code.rawValue))
         }
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain {
-            return .retryable
+            return .retryable(classifyURLErrorCode(ns.code))
         }
         return .hideQuietly
+    }
+
+    private static func classifyURLErrorCode(_ code: Int) -> InlineImageRetryReason {
+        switch code {
+        case NSURLErrorTimedOut:
+            return .timedOut
+        case NSURLErrorNotConnectedToInternet,
+             NSURLErrorNetworkConnectionLost,
+             NSURLErrorCannotConnectToHost,
+             NSURLErrorCannotFindHost,
+             NSURLErrorDNSLookupFailed,
+             NSURLErrorDataNotAllowed:
+            return .notConnected
+        default:
+            return .failed
+        }
     }
 }
 
 extension AppModel {
+    static let maxInlineImageChunkBytes = 256 * 1024
+
     /// Fetches a host image via `bridge/readFileChunk`, reading a small first chunk (64 KB) so pixel dimensions can be
-    /// reported before large images finish downloading. Files <= 64 KB finish in a single round-trip.
+    /// reported before large images finish downloading, and at most 256 KB per subsequent chunk so slow phone links
+    /// stay responsive. Stops cleanly between chunks if the view disappears or its task is cancelled.
     func fetchImageFile(
         _ path: String,
         agent: String,
         sessionId: String?,
         maxBytes: Int = MarkdownImage.maxInlineBytes,
         firstChunkBytes: Int = 64 * 1024,
-        chunkBytes: Int = 2 * 1024 * 1024,
+        chunkBytes: Int = AppModel.maxInlineImageChunkBytes,
         onPixelSize: @escaping @MainActor (CGSize) -> Void = { _ in }
     ) async throws -> FetchedFile {
+        let cappedFirst = max(1, min(firstChunkBytes, Self.maxInlineImageChunkBytes))
+        let cappedChunk = max(1, min(chunkBytes, Self.maxInlineImageChunkBytes))
         var offset = 0
         var resolvedPath = path
         var mimeType: String?
@@ -207,9 +263,10 @@ extension AppModel {
 
         while true {
             try Task.checkCancellation()
-            let requestLength = offset == 0 ? min(firstChunkBytes, maxBytes) : min(chunkBytes, max(1, maxBytes - offset))
+            let requestLength = offset == 0 ? min(cappedFirst, maxBytes) : min(cappedChunk, max(1, maxBytes - offset))
             let params = ReadFileChunkParams(path: path, sessionId: sessionId, offset: offset, length: requestLength, agent: agent)
             let chunk = try FileChunk(result: try await link.call("bridge/readFileChunk", JSON(encoding: params), timeout: 120))
+            try Task.checkCancellation()
             if offset == 0 {
                 resolvedPath = chunk.path
                 totalSize = chunk.size
@@ -226,6 +283,7 @@ extension AppModel {
                 if totalSize > 0 { buffer.reserveCapacity(totalSize) }
             }
             let bytes = try decodeBase64(chunk.data, what: "bridge/readFileChunk result")
+            try Task.checkCancellation()
             if !bytes.isEmpty {
                 buffer.append(bytes)
                 offset += bytes.count
