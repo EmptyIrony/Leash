@@ -41,7 +41,7 @@ impl Projects {
             tool("set_task_status", "Mark Task", "Put a task where it stands: done when its work is checked and nothing is left, ready_for_review to take that back, waiting_on_you when the user has to decide something. It holds until the task's next turn.", obj! {
                 "task_id" => id(),
                 "status" => obj! { "type" => "string", "enum" => arr!["ready_for_review", "done", "waiting_on_you"] },
-                "summary" => text("What came of it, in a line or two, in the user's language. For waiting_on_you: the question to the user (required)"),
+                "summary" => text("What came of it, in a line or two. For waiting_on_you: the question to the user, in the user's language (required)"),
             }, arr!["task_id", "status"]),
             tool("read_context", "Read Notes", "The project's shared notes and their revision.", Value::object(), arr![]),
             tool("update_context", "Update Notes", "Replace the project's shared notes. Every new task gets them. Durable facts only: goals, decisions and why, conventions, where things are.", obj! {
