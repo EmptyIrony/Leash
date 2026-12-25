@@ -55,22 +55,20 @@ struct MacProjectTaskDock: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            Group {
-                if takesIn {
-                    HStack(spacing: 8) {
-                        Image(systemName: ProjectStatusStyle(task.status).symbol)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(ProjectStatusStyle(task.status).color)
-                            .accessibilityHidden(true)
-                        state
-                            .font(ProjectTaskFont.meta)
-                            .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(1)
-                    }
-                    .transition(.opacity)
+            if takesIn {
+                HStack(spacing: 8) {
+                    Image(systemName: ProjectStatusStyle(task.status).symbol)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ProjectStatusStyle(task.status).color)
+                        .accessibilityHidden(true)
+                    state
+                        .font(ProjectTaskFont.meta)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
                 }
+                .transition(.opacity)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
             more
             if task.running {
                 Button { commands.stop() } label: { Text("Stop").lineLimit(1).fixedSize() }
