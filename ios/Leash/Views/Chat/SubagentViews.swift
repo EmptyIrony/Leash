@@ -191,6 +191,8 @@ struct SubagentTranscript: View {
     let item: SubagentItem
     let store: ChatStore
     var openFile: (String) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isWindowVisible) private var windowVisible
 
     var body: some View {
         ScrollView {
@@ -225,10 +227,20 @@ struct SubagentTranscript: View {
                         HStack(spacing: 8) {
                             ZStack {
                                 if item.needsAction {
+                                    #if os(macOS)
+                                    MacPulsingSymbolView(
+                                        systemName: "hand.raised.fill",
+                                        pointSize: 11.5,
+                                        weight: .semibold,
+                                        color: Theme.attention,
+                                        pulsing: !reduceMotion && windowVisible
+                                    )
+                                    #else
                                     Image(systemName: "hand.raised.fill")
                                         .font(.system(size: 11.5, weight: .semibold))
                                         .foregroundStyle(Theme.attention)
                                         .symbolEffect(.pulse, options: .repeating)
+                                    #endif
                                 } else {
                                     LiveDots(size: 15)
                                 }

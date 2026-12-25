@@ -4,6 +4,7 @@ import SwiftUI
 struct ActivityRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isWindowVisible) private var windowVisible
     let group: ActivityGroup
     let store: ChatStore
     var blocked = false
@@ -114,11 +115,22 @@ struct ActivityRow: View {
             HStack(alignment: .center, spacing: Self.glyphSpacing) {
                 ZStack {
                     if blocked {
+                        #if os(macOS)
+                        MacPulsingSymbolView(
+                            systemName: "hand.raised.fill",
+                            pointSize: 12.5,
+                            weight: .semibold,
+                            color: Theme.attention,
+                            pulsing: !reduceMotion && windowVisible
+                        )
+                        .transition(Motion.pop)
+                        #else
                         Image(systemName: "hand.raised.fill")
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(Theme.attention)
                             .symbolEffect(.pulse, options: .repeating)
                             .transition(Motion.pop)
+                        #endif
                     } else {
                         LiveDots(size: Self.liveMatrixSize)
                             .transition(Motion.swap)

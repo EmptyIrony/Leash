@@ -149,7 +149,7 @@ final class AppModel {
     }
     func agentLabel(_ id: String) -> String { agent(id)?.label ?? (id == "claude" ? "Claude Code" : "Antigravity") }
 
-    private static func testBridgeArgs() -> (host: String, port: Int, token: String)? {
+    private static func testBridgeArgs() -> (host: String, port: Int, token: String, project: String?)? {
         let args = ProcessInfo.processInfo.arguments
         func value(after flag: String) -> String? {
             guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
@@ -158,7 +158,7 @@ final class AppModel {
         guard let h = value(after: "-leash-test-host"), !h.isEmpty,
               let t = value(after: "-leash-test-token"), !t.isEmpty else { return nil }
         let p = value(after: "-leash-test-port").flatMap(Int.init) ?? 8787
-        return (h, p, t)
+        return (h, p, t, value(after: "-leash-test-project"))
     }
 
     /// `outboxDisk`: where unsent messages are kept (tests; the app's own place otherwise).
@@ -196,6 +196,9 @@ final class AppModel {
             port = testArgs.port
             token = testArgs.token
             macName = "Fake Bridge"
+            if let projectId = testArgs.project, !projectId.isEmpty {
+                openRequest = OpenRequest(sessionId: "", projectId: projectId)
+            }
         } else if persistSettings {
             let d = UserDefaults.standard
             host = d.string(forKey: "host") ?? ""

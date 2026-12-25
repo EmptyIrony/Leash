@@ -25,7 +25,7 @@ struct LeashMacApp: App {
                     .onOpenURL { model.open($0) }
                     .frame(minWidth: 520, minHeight: 560)
                     .background { MainWindowOpener() }
-                    .background { MacWindowReader { MacAppDelegate.mainWindow = $0 } }
+                    .macWindowVisibility { MacAppDelegate.mainWindow = $0 }
             }
         }
         .defaultSize(width: 1100, height: 860)
@@ -44,7 +44,7 @@ struct LeashMacApp: App {
                     .onOpenURL { model.open($0) }
                     .frame(minWidth: 520, minHeight: 560)
                     .background { MainWindowOpener() }
-                    .background { MacWindowReader { MacAppDelegate.projectsWindow = $0 } }
+                    .macWindowVisibility { MacAppDelegate.projectsWindow = $0 }
             }
         }
         // tall: made for a portrait monitor. The system brings its frame and screen back
@@ -66,26 +66,100 @@ private struct MainWindowOpener: View {
     }
 }
 
-/// Tells which window a view landed in.
+private extension View {
+    func macWindowVisibility(_ found: @escaping (NSWindow?) -> Void) -> some View {
+        modifier(MacWindowVisibilityModifier(found: found))
+    }
+}
+
+/// Tracks both which NSWindow a scene landed in and whether any pixel of it can currently be seen (false while hidden,
+/// minimized, or completely covered by other windows), so animations pause with zero CPU/GPU wakeups off screen.
+private struct MacWindowVisibilityModifier: ViewModifier {
+    let found: (NSWindow?) -> Void
+    @State private var visible = true
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.isWindowVisible, visible)
+            .background { MacWindowReader(found: found, onVisibility: { visible = $0 }) }
+    }
+}
+
+/// Tells which window a view landed in and observes its occlusion / miniaturization / app-hide state.
 private struct MacWindowReader: NSViewRepresentable {
     let found: (NSWindow?) -> Void
+    let onVisibility: (Bool) -> Void
 
     final class Reader: NSView {
         var found: ((NSWindow?) -> Void)?
+        var onVisibility: ((Bool) -> Void)?
+        private weak var observedWindow: NSWindow?
+        private var tokens: [NSObjectProtocol] = []
+        private var lastVisible: Bool?
+
+        deinit { clearObservers() }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let window { found?(window) }
+            observe(window)
+        }
+
+        private func clearObservers() {
+            for t in tokens { NotificationCenter.default.removeObserver(t) }
+            tokens.removeAll()
+            observedWindow = nil
+        }
+
+        private func observe(_ window: NSWindow?) {
+            guard window !== observedWindow else { refresh(); return }
+            clearObservers()
+            observedWindow = window
+            guard let window else { report(false); return }
+            let nc = NotificationCenter.default
+            let windowNotes: [NSNotification.Name] = [
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didMiniaturizeNotification,
+                NSWindow.didDeminiaturizeNotification,
+                NSWindow.willCloseNotification,
+            ]
+            for name in windowNotes {
+                tokens.append(nc.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refresh() }
+                })
+            }
+            for name in [NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
+                tokens.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refresh() }
+                })
+            }
+            refresh()
+        }
+
+        private func refresh() {
+            guard let w = observedWindow else { report(false); return }
+            let nowVisible = !NSApp.isHidden && !w.isMiniaturized && w.occlusionState.contains(.visible)
+            report(nowVisible)
+        }
+
+        private func report(_ value: Bool) {
+            guard lastVisible != value else { return }
+            lastVisible = value
+            onVisibility?(value)
         }
     }
 
     func makeNSView(context: Context) -> Reader {
         let v = Reader(frame: .zero)
         v.found = found
+        v.onVisibility = onVisibility
         return v
     }
 
-    func updateNSView(_ nsView: Reader, context: Context) { nsView.found = found }
+    func updateNSView(_ nsView: Reader, context: Context) {
+        nsView.found = found
+        nsView.onVisibility = onVisibility
+    }
 }
 
 @MainActor

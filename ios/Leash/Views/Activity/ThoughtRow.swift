@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ThoughtRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isWindowVisible) private var windowVisible
     let item: MessageItem
     var live = false
     var translateToChinese = false
@@ -31,16 +32,24 @@ struct ThoughtRow: View {
             let lineSpacing: CGFloat = 3
             #endif
             HStack(alignment: .firstTextBaseline, spacing: Self.glyphSpacing) {
+                #if os(macOS)
+                MacPulsingSymbolView(
+                    systemName: "brain",
+                    pointSize: 12.5,
+                    color: (live || translating) ? Theme.accent.opacity(0.85) : Theme.thoughtInk.opacity(0.72),
+                    pulsing: (live || translating) && !reduceMotion && windowVisible
+                )
+                .fixedSize()
+                .frame(width: Self.glyphColumn)
+                .accessibilityHidden(true)
+                #else
                 Image(systemName: "brain")
-                    #if os(macOS)
-                    .font(.system(size: 12.5))
-                    #else
                     .font(.footnote)
-                    #endif
                     .foregroundStyle((live || translating) ? Theme.accent.opacity(0.85) : Theme.thoughtInk.opacity(0.72))
                     .symbolEffect(.pulse, options: .repeating, isActive: (live || translating) && !reduceMotion)
                     .frame(width: Self.glyphColumn)
                     .accessibilityHidden(true)
+                #endif
 
                 VStack(alignment: .leading, spacing: 6) {
                     if !displayed.isEmpty {

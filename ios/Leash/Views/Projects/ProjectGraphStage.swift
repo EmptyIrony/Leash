@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Caches the pure layout and precomputed longitudinal gradient stops while minute/second bucket, size, tasks,
 /// appearance, and selection stay unchanged, keeping scrolling in a List essentially free.
@@ -57,6 +62,7 @@ struct ProjectGraphStage: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isWindowVisible) private var windowVisible
     @State private var visible = true
     @State private var events = ProjectGraphEvents()
     @State private var played = 0
@@ -78,21 +84,24 @@ struct ProjectGraphStage: View {
         project.tasks.contains { $0.status == .working && $0.running }
     }
 
-    private var live: Bool {
-        guard visible, scenePhase == .active, !reduceMotion, staleSince == nil else { return false }
+    private var canAnimate: Bool {
+        guard visible, windowVisible, scenePhase == .active, !reduceMotion, staleSince == nil else { return false }
         #if os(iOS)
         if IOSPowerPolicy.shared.pauseAmbientAnimations { return false }
         #endif
-        return !events.isEmpty || hasRunning
+        return true
     }
 
+    /// Short geometry transitions (0.7s grow / finish / lane shift) drive the full canvas; steady-state running breath
+    /// runs on Core Animation GPU layers over a static canvas updated only on the 15s/30s layout clock.
+    private var isTransitioning: Bool { canAnimate && !events.isEmpty }
+    private var shouldBreathe: Bool { canAnimate && events.isEmpty && hasRunning }
+
     private var frameInterval: Double? {
-        // Short geometry transitions run at the display's own rate; running breath uses the ambient 30 fps rate.
         #if os(iOS)
-        if !events.isEmpty { return IOSPowerPolicy.shared.isEcoMode ? IOSPowerPolicy.shared.ambientFrameInterval : nil }
-        return IOSPowerPolicy.shared.ambientFrameInterval
+        return IOSPowerPolicy.shared.isEcoMode ? IOSPowerPolicy.shared.ambientFrameInterval : nil
         #else
-        return !events.isEmpty ? nil : (1.0 / 30)
+        return nil
         #endif
     }
 
@@ -113,14 +122,30 @@ struct ProjectGraphStage: View {
     }
 
     @ViewBuilder private var clocked: some View {
-        if live {
-            TimelineView(.animation(minimumInterval: frameInterval, paused: false)) { tl in canvas(tl.date, live: true) }
+        if isTransitioning {
+            TimelineView(.animation(minimumInterval: frameInterval, paused: false)) { tl in
+                canvas(tl.date, live: true, omitBreathingHeads: false)
+            }
         } else {
-            TimelineView(.periodic(from: .now, by: 30)) { tl in canvas(staleSince ?? tl.date, live: false) }
+            let breathe = shouldBreathe
+            TimelineView(.periodic(from: .now, by: hasRunning ? 15 : 30)) { tl in
+                let at = staleSince ?? tl.date
+                canvas(at, live: false, omitBreathingHeads: breathe)
+                    .overlay {
+                        if breathe {
+                            ProjectGraphBreathingHeads(
+                                project: project, metrics: metrics, cache: cache, now: at, focused: focused,
+                                dark: colorScheme == .dark, highContrast: colorSchemeContrast == .increased,
+                                differentiateWithoutColor: differentiateWithoutColor
+                            )
+                            .allowsHitTesting(false)
+                        }
+                    }
+            }
         }
     }
 
-    private func canvas(_ now: Date, live: Bool) -> some View {
+    private func canvas(_ now: Date, live: Bool, omitBreathingHeads: Bool) -> some View {
         let dark = colorScheme == .dark
         let highContrast = colorSchemeContrast == .increased
         let icons: [String] = metrics.hasIcons ? Array(Set(project.tasks.map(\.agent))).sorted() : []
@@ -131,7 +156,8 @@ struct ProjectGraphStage: View {
             ProjectGraphPainter(
                 project: project, tasks: cache.tasks, layout: layout, stops: cache.stops, now: now,
                 events: events, live: live, reduceMotion: reduceMotion, dark: dark,
-                highContrast: highContrast, differentiateWithoutColor: differentiateWithoutColor, focused: focused
+                highContrast: highContrast, differentiateWithoutColor: differentiateWithoutColor, focused: focused,
+                omitBreathingHeads: omitBreathingHeads
             ).paint(ctx)
         } symbols: {
             ForEach(icons, id: \.self) { agent in AgentIcon(agent: agent, size: 8.5).tag("agent:" + agent) }
@@ -173,3 +199,179 @@ struct ProjectGraphStage: View {
         played += 1
     }
 }
+
+/// Core Animation GPU overlay for the breathing head ring (hero) or disc (compact) of actively running tasks.
+/// Animates opacity directly on CAShapeLayers with zero per-frame SwiftUI layout, Canvas redraws, or CPU wakeups.
+private struct ProjectGraphBreathingHeads {
+    let project: Project
+    let metrics: DispatchGraphLayout.Metrics
+    let cache: ProjectGraphCache
+    let now: Date
+    let focused: String?
+    let dark: Bool
+    let highContrast: Bool
+    let differentiateWithoutColor: Bool
+
+    final class Coordinator {
+        private struct Spec: Equatable {
+            let lane: Int
+            let lo: Float
+            let hi: Float
+        }
+
+        private var layers: [String: CAShapeLayer] = [:]
+        private var specs: [String: Spec] = [:]
+
+        @MainActor func sync(in host: CALayer, size: CGSize, scale: CGFloat, model: ProjectGraphBreathingHeads) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+
+            guard size.width > 40, size.height > 20 else {
+                for l in layers.values { l.removeFromSuperlayer() }
+                layers.removeAll()
+                specs.removeAll()
+                return
+            }
+
+            let layout = model.cache.resolved(of: model.project.tasks, now: model.now, size: size, metrics: model.metrics,
+                                              dark: model.dark, highContrast: model.highContrast, focused: model.focused)
+            let isHero = model.metrics.hasTicks
+            let r = model.metrics.headRadius
+            let hex = model.dark ? LeashPalette.running.dark : LeashPalette.running.light
+            let cgColor = CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                                  green: CGFloat((hex >> 8) & 0xFF) / 255,
+                                  blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+
+            var activeIds = Set<String>()
+            for b in layout.branches.reversed() {
+                guard let t = model.cache.tasks[b.id], t.status == .working, t.running else { continue }
+                activeIds.insert(b.id)
+                let layer = layers[b.id] ?? {
+                    let s = CAShapeLayer()
+                    s.contentsScale = scale
+                    host.addSublayer(s)
+                    layers[b.id] = s
+                    return s
+                }()
+                if layer.contentsScale != scale { layer.contentsScale = scale }
+
+                let selected = model.focused == b.id
+                let dimmed = model.focused != nil && !selected
+                let baseStrength = (selected ? 1.0 : ProjectGraphPainter.workStrength(t.status, highContrast: model.highContrast))
+                    * (dimmed ? (model.highContrast ? 0.60 : 0.50) : 1.0)
+                let at = CGPoint(x: b.head, y: b.y)
+
+                if isHero {
+                    let rw: CGFloat = (selected || model.differentiateWithoutColor) ? 1.85 : 1.4
+                    let rad = r - rw / 2
+                    layer.path = CGPath(ellipseIn: CGRect(x: at.x - rad, y: at.y - rad, width: rad * 2, height: rad * 2), transform: nil)
+                    layer.fillColor = nil
+                    layer.strokeColor = cgColor
+                    layer.lineWidth = rw
+                    layer.lineDashPattern = t.handoff == nil ? nil : [2.5, 2]
+                } else {
+                    layer.path = CGPath(ellipseIn: CGRect(x: at.x - r, y: at.y - r, width: r * 2, height: r * 2), transform: nil)
+                    layer.fillColor = cgColor
+                    layer.strokeColor = nil
+                    layer.lineWidth = 0
+                    layer.lineDashPattern = nil
+                }
+
+                let hi = Float(baseStrength)
+                let lo = Float(baseStrength * 0.86)
+                layer.opacity = hi
+                let spec = Spec(lane: b.lane, lo: lo, hi: hi)
+                if specs[b.id] != spec || layer.animation(forKey: "leash.breath") == nil {
+                    specs[b.id] = spec
+                    let anim = CABasicAnimation(keyPath: "opacity")
+                    anim.fromValue = lo
+                    anim.toValue = hi
+                    anim.duration = Double.pi / 2.4
+                    anim.autoreverses = true
+                    anim.repeatCount = .infinity
+                    anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    anim.beginTime = CACurrentMediaTime() - Double(b.lane) * 0.9 / 2.4
+                    anim.isRemovedOnCompletion = false
+                    layer.add(anim, forKey: "leash.breath")
+                }
+            }
+
+            for id in Array(layers.keys) where !activeIds.contains(id) {
+                layers.removeValue(forKey: id)?.removeFromSuperlayer()
+                specs.removeValue(forKey: id)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+}
+
+#if os(macOS)
+extension ProjectGraphBreathingHeads: NSViewRepresentable {
+    final class HostView: NSView {
+        var onLayout: (() -> Void)?
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+        }
+        required init?(coder: NSCoder) { nil }
+        override func layout() {
+            super.layout()
+            onLayout?()
+        }
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            onLayout?()
+        }
+    }
+
+    func makeNSView(context: Context) -> HostView { HostView(frame: .zero) }
+
+    func updateNSView(_ nsView: HostView, context: Context) {
+        let coord = context.coordinator
+        let snapshot = self
+        nsView.onLayout = { [weak nsView] in
+            guard let nsView, let host = nsView.layer else { return }
+            let scale = nsView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            coord.sync(in: host, size: nsView.bounds.size, scale: scale, model: snapshot)
+        }
+        if let host = nsView.layer {
+            let scale = nsView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            coord.sync(in: host, size: nsView.bounds.size, scale: scale, model: self)
+        }
+    }
+}
+#else
+extension ProjectGraphBreathingHeads: UIViewRepresentable {
+    final class HostView: UIView {
+        var onLayout: (() -> Void)?
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+        }
+        required init?(coder: NSCoder) { nil }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            onLayout?()
+        }
+    }
+
+    func makeUIView(context: Context) -> HostView { HostView(frame: .zero) }
+
+    func updateUIView(_ uiView: HostView, context: Context) {
+        let coord = context.coordinator
+        let snapshot = self
+        uiView.onLayout = { [weak uiView] in
+            guard let uiView else { return }
+            let scale = uiView.traitCollection.displayScale > 0 ? uiView.traitCollection.displayScale : 2
+            coord.sync(in: uiView.layer, size: uiView.bounds.size, scale: scale, model: snapshot)
+        }
+        let scale = uiView.traitCollection.displayScale > 0 ? uiView.traitCollection.displayScale : 2
+        coord.sync(in: uiView.layer, size: uiView.bounds.size, scale: scale, model: self)
+    }
+}
+#endif

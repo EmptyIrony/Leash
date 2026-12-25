@@ -1,37 +1,121 @@
+import AppKit
 import SwiftUI
 
 // MARK: - GPU-Accelerated Motion & Visual Polish Primitives for Leash Mac
 
-/// Three fluidly pulsing vertical equalizer bars driven by lightweight GPU scale animations.
-/// Zero TimelineView CPU wakeups; silky 120fps on ProMotion displays.
+/// Three fluidly pulsing vertical equalizer bars driven by pure Core Animation GPU layer transforms.
+/// Zero SwiftUI AnimatableAttribute / NSHostingView CPU wakeups; silky 120fps on ProMotion displays.
 struct MacLiveEqualizer: View {
     var tint: Color = Theme.running
     var height: CGFloat = 12
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var active = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isWindowVisible) private var windowVisible
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 2) {
-            bar(minScale: 0.35, maxScale: 0.90, duration: 0.72, delay: 0.0)
-            bar(minScale: 0.45, maxScale: 1.00, duration: 0.64, delay: 0.16)
-            bar(minScale: 0.30, maxScale: 0.82, duration: 0.78, delay: 0.30)
+        MacLiveEqualizerLayerView(tint: tint, height: height, dark: colorScheme == .dark, animate: !reduceMotion && windowVisible)
+            .frame(width: 10.6, height: height)
+    }
+}
+
+private struct MacLiveEqualizerLayerView: NSViewRepresentable {
+    let tint: Color
+    let height: CGFloat
+    let dark: Bool
+    let animate: Bool
+
+    final class BarsView: NSView {
+        private struct Spec { let minScale: CGFloat; let maxScale: CGFloat; let duration: Double; let delay: Double }
+        private static let specs = [
+            Spec(minScale: 0.35, maxScale: 0.90, duration: 0.72, delay: 0.00),
+            Spec(minScale: 0.45, maxScale: 1.00, duration: 0.64, delay: 0.16),
+            Spec(minScale: 0.30, maxScale: 0.82, duration: 0.78, delay: 0.30),
+        ]
+        private struct Key: Equatable { let height: CGFloat; let dark: Bool; let animate: Bool; let tint: Color }
+
+        private let bars: [CALayer] = (0..<3).map { _ in CALayer() }
+        private var lastKey: Key?
+        var tint: Color = Theme.running
+        var barHeight: CGFloat = 12
+        var dark = true
+        var animate = true
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            for bar in bars {
+                bar.cornerRadius = 1.1
+                bar.anchorPoint = CGPoint(x: 0.5, y: 0)
+                layer?.addSublayer(bar)
+            }
         }
-        .frame(height: height)
-        .onAppear {
-            guard !reduceMotion else { return }
-            active = true
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            lastKey = nil
+            sync()
+        }
+
+        override func layout() {
+            super.layout()
+            sync()
+        }
+
+        func sync() {
+            let key = Key(height: barHeight, dark: dark, animate: animate, tint: tint)
+            guard key != lastKey else { return }
+            lastKey = key
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+
+            var resolvedCG = NSColor.controlAccentColor.cgColor
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                resolvedCG = NSColor(tint).cgColor
+            }
+
+            let barW: CGFloat = 2.2
+            let spacing: CGFloat = 2.0
+            let now = CACurrentMediaTime()
+            for (i, bar) in bars.enumerated() {
+                let spec = Self.specs[i]
+                bar.backgroundColor = resolvedCG
+                bar.bounds = CGRect(x: 0, y: 0, width: barW, height: barHeight)
+                bar.position = CGPoint(x: CGFloat(i) * (barW + spacing) + barW / 2, y: 0)
+                bar.removeAnimation(forKey: "leash.eq")
+                if animate {
+                    bar.transform = CATransform3DMakeScale(1, spec.minScale, 1)
+                    let anim = CABasicAnimation(keyPath: "transform.scale.y")
+                    anim.fromValue = spec.minScale
+                    anim.toValue = spec.maxScale
+                    anim.duration = spec.duration
+                    anim.autoreverses = true
+                    anim.repeatCount = .infinity
+                    anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    anim.beginTime = now - spec.delay
+                    anim.isRemovedOnCompletion = false
+                    bar.add(anim, forKey: "leash.eq")
+                } else {
+                    bar.transform = CATransform3DMakeScale(1, 0.65, 1)
+                }
+            }
         }
     }
 
-    private func bar(minScale: CGFloat, maxScale: CGFloat, duration: Double, delay: Double) -> some View {
-        Capsule()
-            .fill(tint)
-            .frame(width: 2.2, height: height)
-            .scaleEffect(y: reduceMotion ? 0.65 : (active ? maxScale : minScale), anchor: .bottom)
-            .animation(
-                reduceMotion ? nil : .easeInOut(duration: duration).repeatForever(autoreverses: true).delay(delay),
-                value: active
-            )
+    func makeNSView(context: Context) -> BarsView {
+        let v = BarsView(frame: .zero)
+        v.tint = tint; v.barHeight = height; v.dark = dark; v.animate = animate
+        return v
+    }
+
+    func updateNSView(_ nsView: BarsView, context: Context) {
+        nsView.tint = tint; nsView.barHeight = height; nsView.dark = dark; nsView.animate = animate
+        nsView.sync()
     }
 }
 

@@ -21,6 +21,7 @@ struct LivingHorizonBar: View {
     @Environment(\.colorScheme) private var colorScheme
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.isWindowVisible) private var windowVisible
     #endif
 
     @State private var clock = LivingHorizonClock()
@@ -122,19 +123,24 @@ struct LivingHorizonBar: View {
                 runningCanvas(frame: clock.step(to: ctx.date, store: store))
             }
             #else
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: controlActiveState == .inactive)) { ctx in
-                runningCanvas(frame: clock.step(to: ctx.date, store: store))
-            }
+            MacLivingHorizonLayerView(
+                store: store,
+                primary: auraPrimary,
+                secondary: auraSecondary,
+                dark: colorScheme == .dark,
+                animate: controlActiveState != .inactive && windowVisible
+            )
             #endif
         }
     }
 
     /// Pure GPU Canvas pass for thinking, tools, and speed-reactive streaming phases.
-    private func runningCanvas(frame: LivingHorizonFrame) -> some View {
-        let primary = auraPrimary
-        let secondary = auraSecondary
+    func runningCanvas(frame: LivingHorizonFrame) -> some View {
+        Self.runningCanvas(frame: frame, primary: auraPrimary, secondary: auraSecondary, dark: colorScheme == .dark)
+    }
+
+    static func runningCanvas(frame: LivingHorizonFrame, primary: Color, secondary: Color, dark: Bool) -> some View {
         let thought = Theme.thoughtInk
-        let dark = colorScheme == .dark
 
         return Canvas { ctx, size in
             guard size.width > 1, size.height > 0 else { return }
@@ -423,7 +429,7 @@ private enum HeartbeatPhase: CaseIterable {
     }
 }
 
-private struct LivingHorizonFrame: Sendable {
+struct LivingHorizonFrame: Sendable {
     let sweepPhase, breathPhase, streamingMix, thinkingMix, toolsMix, intensity: Double
 }
 
