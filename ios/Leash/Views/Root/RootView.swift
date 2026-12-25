@@ -318,7 +318,8 @@ struct ConnectionPill: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(model.statusColor).frame(width: 8, height: 8)
-            Text(model.statusText).font(.caption.weight(.medium)).lineLimit(1)
+            LinkStatusSubtitle(model: model)
+                .font(.caption.weight(.medium))
         }
         .padding(.horizontal, 10).padding(.vertical, 5)
         .background(Theme.hairline, in: Capsule())
@@ -339,19 +340,24 @@ extension AppModel {
         case .idle: return Theme.textTertiary
         }
     }
+    var agentsSummaryText: String {
+        LinkPathDisplay.agentsSummary(
+            readyCount: agents.filter(\.isReady).count,
+            totalCount: agents.count,
+            agentState: agentState
+        )
+    }
+
+    var linkPathBadgeText: String? {
+        guard isConnected else { return nil }
+        return LinkPathDisplay.badgeText(path: linkPath, latencyMs: linkLatencyMs)
+    }
+
     var statusText: String {
         let mac = macName.isEmpty ? "Bridge" : macName
         switch connection {
         case .connected:
-            if agents.count > 1 {
-                let ready = agents.filter(\.isReady).count
-                return ready == agents.count ? String(localized: "\(mac) · \(ready) agents ready") : String(localized: "\(mac) · \(ready)/\(agents.count) agents ready")
-            }
-            switch agentState {
-            case "ready": return String(localized: "\(mac) · agy ready")
-            case "starting": return String(localized: "\(mac) · starting agy…")
-            default: return String(localized: "\(mac) · agy down")
-            }
+            return LinkPathDisplay.statusLine(bridge: mac, pathBadge: linkPathBadgeText, agents: agentsSummaryText)
         case .connecting: return String(localized: "Connecting…")
         case .waiting: return String(localized: "Reconnecting…")
         case .failed: return String(localized: "Not connected")

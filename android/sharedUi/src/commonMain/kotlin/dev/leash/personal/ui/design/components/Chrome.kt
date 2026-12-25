@@ -269,10 +269,16 @@ fun LeashSnackbar(text: String, modifier: Modifier = Modifier) {
 
 /** The large title block that scrolls with a list's content: largeTitle + footnote subtitle, 16 dp from the start. */
 @Composable
-fun LargeTitle(title: String, modifier: Modifier = Modifier, subtitle: String? = null) {
+fun LargeTitle(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    subtitleContent: (@Composable () -> Unit)? = null,
+) {
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Text(title, style = Leash.type.largeTitle, color = Leash.colors.textPrimary)
-        if (subtitle != null) Text(subtitle, style = Leash.type.footnote, color = Leash.colors.textSecondary)
+        if (subtitleContent != null) subtitleContent()
+        else if (subtitle != null) Text(subtitle, style = Leash.type.footnote, color = Leash.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

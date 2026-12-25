@@ -78,6 +78,7 @@ class ProtocolFixturesTest {
         "AutoApproveResult" to serializer<AutoApproveResult>(),
         "BridgeInfo" to serializer<BridgeInfo>(),
         "DeskPush" to serializer<DeskPush>(),
+        "LinkPathPush" to serializer<LinkPathPush>(),
         "DetachParams" to serializer<DetachParams>(),
         "NoticedParams" to serializer<NoticedParams>(),
         "OkResult" to serializer<OkResult>(),

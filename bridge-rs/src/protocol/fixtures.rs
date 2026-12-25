@@ -585,6 +585,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
         }),
         sample("PhoneRelayFrame", PhoneRelayFrame { available: true }),
         sample("PresenceFrame", PresenceFrame { visible: true, desk: Some(false), why: Some("locked".into()) }),
+        sample("LinkPathPush", LinkPathPush { kind: LinkPathKind::Relayed, relay: Some("tok".into()) }),
         sample("LeashMeta", leash_meta()),
         sample("CallProblem", CallProblem {
             kind: CallFailure::AgentNotReady, agent: Some("codex".into()),

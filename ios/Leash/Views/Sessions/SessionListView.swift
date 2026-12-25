@@ -207,6 +207,10 @@ struct SessionListView: View {
         .navigationSubtitle(model.statusText)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search conversations")
         .toolbar {
+            ToolbarItem(placement: .largeSubtitle) {
+                LinkStatusSubtitle(model: model)
+                    .font(.footnote)
+            }
             ToolbarItem(placement: .topBarLeading) {
                 Button { showSettings = true } label: { ConnectionDot() }
             }

@@ -297,7 +297,8 @@ extension MacSidebarView {
     // MARK: footer
 
     var footer: some View {
-        MacSidebarFooter(status: footerStatus, statusColor: model.statusColor, help: model.statusText) { openSettings() }
+        MacSidebarFooter(status: footerStatus, statusColor: model.statusColor, help: model.statusText,
+                         path: model.isConnected ? model.linkPath : nil, latencyMs: model.isConnected ? model.linkLatencyMs : nil) { openSettings() }
     }
 
     private var footerStatus: String {

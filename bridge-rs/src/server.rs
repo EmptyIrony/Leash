@@ -5,6 +5,7 @@ use crate::client::{self, Client, ClientRef};
 use crate::json::{self, Map, Value};
 use crate::protocol::{PhoneRelayFrame, PhoneResponse, PresenceFrame};
 use crate::rt::{self, Deferred};
+use crate::tailscale::LinkPathMonitor;
 use crate::ws;
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::protocol::{CloseFrame, Role, WebSocket, WebSocketConfig};
@@ -113,11 +114,11 @@ static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 /// An app's connection by the run of the app it belongs to: a newer one replaces it.
 struct Held { client: u64, sock: TcpStream, replaced: Arc<AtomicBool> }
 
-pub struct Server { front: Arc<dyn Front>, token: String, log: LogFn, held: Mutex<HashMap<String, Held>>, once: Mutex<HashMap<String, (u64, Deferred<RpcResult>)>>, conns: Mutex<Vec<TcpStream>>, listeners: Mutex<Vec<(String, u16)>>, closed: AtomicBool }
+pub struct Server { front: Arc<dyn Front>, token: String, log: LogFn, held: Mutex<HashMap<String, Held>>, once: Mutex<HashMap<String, (u64, Deferred<RpcResult>)>>, conns: Mutex<Vec<TcpStream>>, listeners: Mutex<Vec<(String, u16)>>, closed: AtomicBool, link_path: Arc<LinkPathMonitor> }
 
 impl Server {
     pub fn new(front: Arc<dyn Front>, token: impl Into<String>, log: LogFn) -> Arc<Server> {
-        Arc::new(Server { front, token: token.into(), log, held: Mutex::new(HashMap::new()), once: Mutex::new(HashMap::new()), conns: Mutex::new(Vec::new()), listeners: Mutex::new(Vec::new()), closed: AtomicBool::new(false) })
+        Arc::new(Server { front, token: token.into(), log, held: Mutex::new(HashMap::new()), once: Mutex::new(HashMap::new()), conns: Mutex::new(Vec::new()), listeners: Mutex::new(Vec::new()), closed: AtomicBool::new(false), link_path: LinkPathMonitor::new() })
     }
 
     /// Listen on host:port (0: any free port); returns the port.
@@ -145,6 +146,7 @@ impl Server {
 
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        self.link_path.close();
         for c in self.conns.lock().unwrap().drain(..) { let _ = c.shutdown(Shutdown::Both); }
         // wake the accept loops
         for (h, p) in self.listeners.lock().unwrap().drain(..) { let _ = TcpStream::connect((h.trim_start_matches('[').trim_end_matches(']'), p)); }
@@ -246,6 +248,7 @@ impl Server {
             }
         }
         self.front.add_client(&client);
+        self.link_path.on_connect(&client, &remote);
         (self.log)(format!("client #{} connected from {} ({})", client.id, remote, name));
         // last time the app itself spoke while on screen (its 15 s pings or a message): notify.rs treats ~25 s of silence
         // as "away". A Leash kept running in the background says so ({op: 'presence', visible: false}) and stops counting.
@@ -309,6 +312,7 @@ impl Server {
             self.conns.lock().unwrap().retain(|c| c.peer_addr().ok() != s.peer_addr().ok() || c.local_addr().ok() != s.local_addr().ok());
         }
         client::relay_closed(&client);
+        self.link_path.on_disconnect(client.id);
         self.front.remove_client(&client);
         (self.log)(format!("client #{} disconnected", client.id));
     }
@@ -351,6 +355,7 @@ impl Server {
                 let bg = !m.visible;
                 client.set_prop("background", bg);
                 client.set_prop("lastSeen", if bg { 0 } else { rt::now_ms() });
+                self.link_path.on_presence(client.id, m.visible);
                 // a Mac says whether someone is at it (unlocked, and it can alert): it takes the alerts, and the phones'
                 // own Leash holds back (router.desk_changed). Bark still waits for bridge/noticed as before.
                 if let Some(d) = m.desk { client.set_prop("desk", d); self.front.desk_changed(); }
@@ -469,6 +474,7 @@ mod tests {
         let ready = recv(&mut s);
         assert_eq!(ready.get("op").as_str(), Some("ready"));
         assert_eq!(ready.get("agents").idx(0).get("state").as_str(), Some("ready"));
+        assert_eq!(recv(&mut s), obj! { "op" => "link_path", "kind" => "local" });
         send(&mut s, obj! { "op" => "ping", "t" => 7 });
         assert_eq!(recv(&mut s), obj! { "op" => "pong", "t" => 7 });
         send(&mut s, obj! { "op" => "call", "id" => 1, "method" => "session/new", "params" => obj! { "cwd" => tmp.as_str() } });

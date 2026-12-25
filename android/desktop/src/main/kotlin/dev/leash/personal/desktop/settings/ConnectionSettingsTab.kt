@@ -54,6 +54,7 @@ import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.ui.ToastTint
 import dev.leash.personal.desktop.ui.linkText
 import dev.leash.personal.desktop.welcome.LocalWelcomeEnvironment
+import dev.leash.personal.ui.components.LinkStatusLine
 import dev.leash.personal.ui.components.StatusKind
 import dev.leash.personal.ui.components.connectionStatus
 import dev.leash.personal.ui.design.Leash
@@ -104,7 +105,7 @@ internal fun ConnectionSettingsTab() {
                     StatusKind.Idle -> c.textTertiary
                 },
             )
-            Text(status.text, style = DeskType.of(12.5f, FontWeight.Medium), color = c.textSecondary, maxLines = 1)
+            LinkStatusLine(status, DeskType.of(12.5f, FontWeight.Medium), Modifier.weight(1f, fill = false), baseColor = c.textSecondary)
         }
         when (val link = state.connection) {
             is LinkState.Waiting -> FormBlock { Text(linkText(link.reason, link.issue, link.detail), style = DeskType.of(11.5f), color = c.textSecondary) }

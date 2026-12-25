@@ -1,20 +1,13 @@
 import SwiftUI
 
-/// How this Mac reaches the computer that runs the agents, worded for the footer.
-struct MacSidebarLink: Equatable {
-    /// "Direct" or "Relay": what stays when there is no room for the rest.
-    var path: String
-    var latency: String?
-    /// Through a relay: slower than it could be, so in the attention colour.
-    var relayed = false
-}
-
 /// The bar under the list (never over it): what the agents are up to, how the Mac is connected, Settings.
 struct MacSidebarFooter: View {
     let status: String
     let statusColor: Color
     let help: String
-    var link: MacSidebarLink?
+    /// How this Mac reaches the bridge, and the round trip (nil while that is not known).
+    var path: LinkPathPush?
+    var latencyMs: Int?
     let onSettings: () -> Void
 
     var body: some View {
@@ -48,17 +41,18 @@ struct MacSidebarFooter: View {
         }
     }
 
-    /// The agents' state goes first, then the latency; the path itself stays the longest.
+    /// The agents' state goes first, then the latency, then the relay's place; "Direct" or "Relayed" stays the longest.
     @ViewBuilder private var words: some View {
-        if let link {
+        if LinkPathDisplay.badgeText(path: path, latencyMs: latencyMs) != nil {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
                     agents
                     Spacer(minLength: 0)
-                    route(link, latency: true)
+                    LinkPathBadgeText(path: path, latencyMs: latencyMs)
                 }
-                route(link, latency: true).frame(maxWidth: .infinity, alignment: .leading)
-                route(link, latency: false).frame(maxWidth: .infinity, alignment: .leading)
+                LinkPathBadgeText(path: path, latencyMs: latencyMs).frame(maxWidth: .infinity, alignment: .leading)
+                LinkPathBadgeText(path: path, latencyMs: nil).frame(maxWidth: .infinity, alignment: .leading)
+                LinkPathBadgeText(path: path.map { LinkPathPush(kind: $0.kind, relay: nil) }, latencyMs: nil).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.trailing, 4)
         } else {
@@ -68,11 +62,5 @@ struct MacSidebarFooter: View {
 
     private var agents: some View {
         Text(verbatim: status).foregroundStyle(Theme.textPrimary)
-    }
-
-    private func route(_ link: MacSidebarLink, latency: Bool) -> some View {
-        Text(verbatim: latency ? [link.path, link.latency].compactMap(\.self).joined(separator: " · ") : link.path)
-            .foregroundStyle(link.relayed ? Theme.attention : Theme.textSecondary)
-            .fixedSize()
     }
 }

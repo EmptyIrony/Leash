@@ -38,6 +38,7 @@ class BridgeConnection(
 ) : BridgeLink {
     override var onMessage: ((JsonElement) -> Unit)? = null
     override var onState: ((LinkState) -> Unit)? = null
+    override var onLatency: ((Int?) -> Unit)? = null
 
     @Volatile override var state: LinkState = LinkState.Idle
         private set(value) {
@@ -69,6 +70,9 @@ class BridgeConnection(
     private var pingNumber = 0
     /** What [LinkTiming.sent] was at each ping still unanswered. */
     private val pingMarks = LinkedHashMap<Int, Long>()
+    /** When each unanswered ping was sent (for smoothed round-trip latency). */
+    private val pingSentAt = LinkedHashMap<Int, Long>()
+    private val latency = LinkLatency()
     /** The ping whose answer is due first: later ones do not move that. */
     private var pongDue: PongDue? = null
     private class PongDue(val pingedAt: Long, val patienceMs: Long)
@@ -214,6 +218,9 @@ class BridgeConnection(
         pingJob?.cancel(); pingJob = null
         pongAnswered()
         pingMarks.clear()
+        pingSentAt.clear()
+        latency.reset()
+        onLatency?.invoke(null)
         socket?.close()
         socket = null
         val err = BridgeError(BridgeError.CLOSED, reason ?: "Connection closed", issue = if (reason == null) Issue.Closed else null)
@@ -267,8 +274,9 @@ class BridgeConnection(
     private fun ping(patienceMs: Long) {
         val number = ++pingNumber
         pingMarks[number] = timing.sent
-        try { sendRaw(jsonObj("op" to "ping", "t" to number)) } catch (e: BridgeError) { replace(); return }
         val at = now()
+        pingSentAt[number] = at
+        try { sendRaw(jsonObj("op" to "ping", "t" to number)) } catch (e: BridgeError) { replace(); return }
         pongDue?.let { if (it.pingedAt + it.patienceMs <= at + patienceMs) return }
         pongDue = PongDue(at, patienceMs)
         watchPong()
@@ -307,6 +315,10 @@ class BridgeConnection(
         val gen = generation
         pingJob?.cancel()
         pingJob = scope.launch {
+            if (visible) {
+                delay(INITIAL_PING_MS)
+                if (gen == generation && visible) ping(LinkTiming.PONG_MS)
+            }
             while (gen == generation) {
                 delay(LinkTiming.PING_EVERY_MS)
                 ping(LinkTiming.PONG_MS)
@@ -335,6 +347,8 @@ class BridgeConnection(
             val number = m["t"].int ?: return
             pingMarks.remove(number)?.let(timing::confirmedUpTo)
             pingMarks.keys.removeAll { it < number }
+            pingSentAt.remove(number)?.let { sent -> latency.record((now() - sent).toDouble())?.let { onLatency?.invoke(it) } }
+            pingSentAt.keys.removeAll { it < number }
             if (number == pingNumber) pongAnswered()
             return
         }
@@ -440,6 +454,7 @@ class BridgeConnection(
 
     private companion object {
         const val INITIAL_RETRY_MS = 1_000L
+        const val INITIAL_PING_MS = 500L
         const val MAX_RETRY_MS = 15_000L
         /** Later than this past a deadline, the device was asleep. */
         const val SLEPT_MS = 3_000L

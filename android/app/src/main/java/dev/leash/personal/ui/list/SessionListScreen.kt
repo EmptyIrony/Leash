@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.leash.personal.R
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.ui.components.color
+import dev.leash.personal.ui.components.LinkStatusLine
 import dev.leash.personal.ui.components.connectionStatus
 import dev.leash.personal.ui.design.GlassScope
 import dev.leash.personal.ui.design.GlassSource
@@ -132,8 +133,11 @@ fun SessionListScreen(
                 SpaceBackground()
                 LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = top + 60.dp, bottom = bottom + 96.dp)) {
                     item("title") {
-                        val sub = if (state.settingsLoaded && state.isConfigured) connectionStatus(state).text else null
-                        LargeTitle(stringResource(R.string.app_name_title), subtitle = sub)
+                        val st = if (state.settingsLoaded && state.isConfigured) connectionStatus(state) else null
+                        LargeTitle(
+                            stringResource(R.string.app_name_title),
+                            subtitleContent = st?.let { { LinkStatusLine(it, Leash.type.footnote) } },
+                        )
                     }
                     if (multiAgent) item("agent-filter") {
                         if (state.agents.size >= 3) {

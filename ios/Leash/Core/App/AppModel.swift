@@ -29,6 +29,10 @@ final class AppModel {
 
     // live state
     var connection: BridgeConnection.State = .idle
+    /// How this device currently reaches the bridge (direct vs Tailscale DERP relay, or local/unknown).
+    var linkPath: LinkPathPush?
+    /// Smoothed WebSocket ping-to-pong round-trip latency in ms.
+    var linkLatencyMs: Int?
     var agentState: String = "unknown"
     var agentError: AgentProblem?
     var agentName: String?
@@ -203,7 +207,15 @@ final class AppModel {
             if case .failed = s, self.connection != s { Haptics.error() }   // e.g. token rejected
             let wasUp = self.connection == .connected
             self.connection = s
+            if s != .connected {
+                self.linkPath = nil
+                self.linkLatencyMs = nil
+            }
             if wasUp { self.linkWentDown() }
+        }
+        link.onLatency = { [weak self] ms in
+            guard let self else { return }
+            if self.linkLatencyMs != ms { self.linkLatencyMs = ms }
         }
         link.onNetworkChange = { [weak self] in self?.tailnet.networkChanged() }
         link.onMessage = { [weak self] m in self?.handle(m) }

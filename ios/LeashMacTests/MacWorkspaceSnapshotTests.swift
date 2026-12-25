@@ -58,6 +58,7 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
             AgentInfo(id: "codex", label: "Codex", state: offline ? "down" : "ready", home: "/Users/me", imageInput: true),
             AgentInfo(id: "agy", label: "Antigravity", state: "ready", home: "/Users/me", imageInput: true),
         ]
+        (model.linkPath, model.linkLatencyMs) = (LinkPathPush(kind: offline ? .relayed : .direct, relay: offline ? "tok" : nil), offline ? 186 : 24)
         model.quotas["claude"] = try TestFixtures.protocolSample(QuotaPush.self).quota
 
         func session(_ id: String, _ agent: String, _ folder: String, _ title: String, minutes: Double, running: Bool = false, pending: Int = 0) -> SessionSummary {
@@ -121,14 +122,11 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
 
     /// The path to the computer stays when the rest has no room.
     func testFooterKeepsThePathLongest() {
-        let links = [
-            MacSidebarLink(path: "直连", latency: "12 ms"),
-            MacSidebarLink(path: "中转", latency: "186 ms", relayed: true),
-        ]
+        let links = [(LinkPathPush(kind: .direct, relay: nil), 12), (LinkPathPush(kind: .relayed, relay: "tok"), 186)]
         let gallery = VStack(alignment: .leading, spacing: 12) {
             ForEach([CGFloat(310), 260, 204, 160, 120], id: \.self) { width in
-                ForEach(links, id: \.path) { link in
-                    MacSidebarFooter(status: "3 agents ready", statusColor: Theme.success, help: "Connected", link: link, onSettings: {})
+                ForEach(links, id: \.1) { path, ms in
+                    MacSidebarFooter(status: "3 agents ready", statusColor: Theme.success, help: "Connected", path: path, latencyMs: ms, onSettings: {})
                         .frame(width: width)
                 }
             }

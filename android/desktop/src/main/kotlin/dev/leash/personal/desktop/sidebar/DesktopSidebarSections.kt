@@ -70,6 +70,7 @@ import dev.leash.personal.desktop.ui.desktopErrorText
 import dev.leash.personal.desktop.ui.linkText
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.components.color
+import dev.leash.personal.ui.components.LinkBadgeWithOptionalTail
 import dev.leash.personal.ui.components.connectionStatus
 import dev.leash.personal.ui.design.ContinuousShape
 import dev.leash.personal.ui.design.Leash
@@ -424,7 +425,12 @@ internal fun SidebarFooter(ctx: SidebarContext, onOpenSettings: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(7.dp).shadow(3.dp, CircleShape, ambientColor = dot.copy(alpha = 0.55f), spotColor = dot.copy(alpha = 0.55f)).background(dot, CircleShape))
-                Text(label, style = DeskType.sidebarFooter, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val badge = if (state.isConfigured && state.isConnected) status.pathBadge else null
+                if (badge != null) {
+                    LinkBadgeWithOptionalTail(badge, label, DeskType.sidebarFooter, Modifier.weight(1f))
+                } else {
+                    Text(label, style = DeskType.sidebarFooter, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         val help = stringResource(Res.string.settings_help)

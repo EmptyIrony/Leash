@@ -67,6 +67,10 @@ interface BridgeLink {
     val state: LinkState
     var onMessage: ((JsonElement) -> Unit)?
     var onState: ((LinkState) -> Unit)?
+    /** Smoothed WebSocket ping-to-pong latency in ms (null when disconnected or before the first pong). */
+    var onLatency: ((Int?) -> Unit)?
+        get() = null
+        set(_) {}
 
     /** Leash is on screen. The bridge holds Bark pushes back only for a client on screen, so it has to hear when it is not. */
     var visible: Boolean

@@ -11,6 +11,7 @@ import dev.leash.personal.core.protocol.AgentUpdatePush
 import dev.leash.personal.core.protocol.BoardSnapshot
 import dev.leash.personal.core.protocol.BridgeInfo
 import dev.leash.personal.core.protocol.DeskPush
+import dev.leash.personal.core.protocol.LinkPathPush
 import dev.leash.personal.core.protocol.NoticedParams
 import dev.leash.personal.core.protocol.ProtocolError
 import dev.leash.personal.core.protocol.QueuePush
@@ -198,6 +199,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
         }
         "usage_changed" -> if (decodeOrReport<UsageChangedPush>(m, "usage_changed push") != null) set { copy(usageSupported = true, usageVersion = usageVersion + 1) }
         "desk" -> decodeOrReport<DeskPush>(m, "desk push")?.let { push -> set { copy(deskAttended = push.attended) } }
+        "link_path" -> decodeOrReport<LinkPathPush>(m, "link_path push")?.let { push -> set { copy(linkPath = push) } }
         "team" -> {
             val before = threadSessionIds(s.teamBoard)
             applyTeamBoard(m["board"])

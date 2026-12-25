@@ -106,6 +106,7 @@ final class ProtocolFixturesTests: XCTestCase {
         "PhoneResponse": roundTrip(PhoneResponse.self),
         "PhoneRelayFrame": roundTrip(PhoneRelayFrame.self),
         "PresenceFrame": roundTrip(PresenceFrame.self),
+        "LinkPathPush": roundTrip(LinkPathPush.self),
         "TurnPush": roundTrip(TurnPush.self),
         "QueuePush": roundTrip(QueuePush.self),
         "PromptCache": roundTrip(PromptCache.self),
