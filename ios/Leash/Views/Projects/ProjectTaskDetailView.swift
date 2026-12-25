@@ -82,6 +82,7 @@ private struct ProjectTaskPage: View {
         .onChange(of: contentHeight + dockHeight) { _, height in
             if contentHeight > 0, dockHeight > 0 { style.onHeight(height) }
         }
+        .onAppear { MacProjectReplies.shared.enter(task.id) }
         .onDisappear { MacProjectReplies.shared.leave(task.id) }
         #else
         page.safeAreaBar(edge: .bottom, spacing: 0) { dock }

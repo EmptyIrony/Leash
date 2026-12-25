@@ -183,6 +183,7 @@ final class ProjectReplyState {
 final class MacProjectReplies {
     static let shared = MacProjectReplies()
     private var byTask: [String: ProjectReplyState] = [:]
+    private var mounted: [String: Int] = [:]
 
     subscript(task: String) -> ProjectReplyState {
         if let r = byTask[task] { return r }
@@ -191,8 +192,17 @@ final class MacProjectReplies {
         return r
     }
 
+    func enter(_ task: String) {
+        mounted[task, default: 0] += 1
+    }
+
     /// The task's page closed: an empty field is closed with it, and nothing is kept for it.
     func leave(_ task: String) {
+        if let n = mounted[task], n > 1 {
+            mounted[task] = n - 1
+            return
+        }
+        mounted[task] = nil
         guard let r = byTask[task] else { return }
         r.isOpen = false
         if !r.hasAttachments, !r.uploading, r.sent.isEmpty, r.error == nil { byTask[task] = nil }
