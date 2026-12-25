@@ -346,12 +346,18 @@ fun ImageLoadingBox(
                 1.00f to Color.Transparent,
             )
         } else {
+            // Keep RGB near-white across every stop (never transparent black or saturated low-alpha hues) so
+            // straight-RGBA gradient interpolation never bleeds tinted stripes, with raised-cosine falloff.
             arrayOf(
-                0.00f to Color.Transparent,
-                0.22f to c.accent.copy(alpha = 0.035f),
-                0.50f to Color.White.copy(alpha = 0.68f),
-                0.78f to c.running.copy(alpha = 0.035f),
-                1.00f to Color.Transparent,
+                0.00f to Color(0xFFF8FAFF).copy(alpha = 0.000f),
+                0.12f to Color(0xFFF7F9FF).copy(alpha = 0.045f),
+                0.25f to Color(0xFFF9FAFF).copy(alpha = 0.160f),
+                0.37f to Color(0xFFFDFEFF).copy(alpha = 0.330f),
+                0.50f to Color.White.copy(alpha = 0.420f),
+                0.63f to Color(0xFFFBFEFF).copy(alpha = 0.330f),
+                0.75f to Color(0xFFF6FCFE).copy(alpha = 0.160f),
+                0.88f to Color(0xFFF6FCFE).copy(alpha = 0.045f),
+                1.00f to Color(0xFFF6FCFE).copy(alpha = 0.000f),
             )
         }
     }
@@ -369,7 +375,12 @@ fun ImageLoadingBox(
                 val t = phase.value
                 val progress = LiveBand.sweepProgress(t)
                 if (progress <= 0f || progress >= 1f || size.width <= 0f || size.height <= 0f) return@Canvas
-                val (lead, w) = LiveBand.band(size.width, t, 76.dp.toPx())
+                val (lead, w) = if (c.dark) {
+                    LiveBand.band(size.width, t, 76.dp.toPx())
+                } else {
+                    val width = maxOf(size.width * 1.15f, 200.dp.toPx())
+                    (-width + (size.width + width) * progress) to width
+                }
                 val left = if (rtl) size.width - lead - w else lead
                 drawRect(
                     brush = Brush.linearGradient(
