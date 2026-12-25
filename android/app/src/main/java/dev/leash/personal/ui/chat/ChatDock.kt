@@ -256,7 +256,7 @@ internal fun ChatDock(
                             onTapToEdit = { focusRequester.requestFocus() },
                         )
                     }) else null,
-                    voiceAction = if (kind == DraftKind.Message && (!(running && hasDraft) || voiceCapturing)) ({
+                    voiceAction = if (ComposerLogic.showsVoiceButton(running, draft.text, kind, recording = voiceCapturing)) ({
                         VoiceButton(
                             model = model,
                             ownerId = voiceOwner,

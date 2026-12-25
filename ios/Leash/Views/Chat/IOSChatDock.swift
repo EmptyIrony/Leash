@@ -105,7 +105,7 @@ struct IOSChatDock: View {
     var shellCommand: String { String(composer.draft.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var hasDraft: Bool {
-        !composer.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !composer.images.isEmpty || !composer.files.isEmpty
+        ComposerLogic.hasDraft(composer.draft, hasAttachments: !composer.images.isEmpty || !composer.files.isEmpty)
     }
 
     var canSend: Bool {
