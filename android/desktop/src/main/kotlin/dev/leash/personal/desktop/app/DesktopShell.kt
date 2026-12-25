@@ -42,7 +42,7 @@ class DesktopShell(
 
     private var _sidebarWidth by mutableFloatStateOf(prefs.double(DesktopPrefs.SIDEBAR_WIDTH)?.toFloat()?.coerceIn(SIDEBAR_MIN, SIDEBAR_MAX) ?: SIDEBAR_IDEAL)
 
-    /** The sidebar column's width in dp (204…300, 226 at first); remembered. */
+    /** The sidebar column's width in dp (204…300, 260 at first: room for the rows' times); remembered. */
     var sidebarWidth: Float
         get() = _sidebarWidth
         set(value) {
@@ -68,7 +68,7 @@ class DesktopShell(
 
     companion object {
         const val SIDEBAR_MIN = 204f
-        const val SIDEBAR_IDEAL = 226f
+        const val SIDEBAR_IDEAL = 260f
         const val SIDEBAR_MAX = 300f
     }
 }

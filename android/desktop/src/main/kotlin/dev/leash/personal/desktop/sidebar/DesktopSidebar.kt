@@ -1,6 +1,7 @@
 package dev.leash.personal.desktop.sidebar
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
@@ -25,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,10 +45,13 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.leash.personal.core.AppState
 import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamThread
 import dev.leash.personal.desktop.app.DesktopAppMenuButton
 import dev.leash.personal.desktop.app.DesktopNavigation
+import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.app.ShellCommand
 import dev.leash.personal.desktop.app.TOOLBAR_HEIGHT
@@ -54,6 +60,8 @@ import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.empty_filter
 import dev.leash.personal.desktop.res.no_results
 import dev.leash.personal.desktop.res.no_results_hint
+import dev.leash.personal.desktop.res.section_needs_approval
+import dev.leash.personal.desktop.res.section_working_now
 import dev.leash.personal.desktop.res.show_all_agents
 import dev.leash.personal.desktop.res.shell_toggle_sidebar_help
 import dev.leash.personal.desktop.res.sidebar_clear_search
@@ -65,6 +73,7 @@ import dev.leash.personal.desktop.ui.ToolbarIconButton
 import dev.leash.personal.desktop.ui.sheetSunken
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
+import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.design.components.ButtonSize
 import dev.leash.personal.ui.design.components.ButtonStyle
 import dev.leash.personal.ui.design.components.LeashButton
@@ -72,7 +81,6 @@ import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.list.FolderGroup
 import dev.leash.personal.ui.list.SidebarItem
 import dev.leash.personal.ui.list.SidebarSections
-import dev.leash.personal.ui.list.SidebarSnapshot
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -80,33 +88,43 @@ import org.jetbrains.compose.resources.stringResource
 internal sealed interface SidebarLine {
     val key: String
 
-    data object Deck : SidebarLine { override val key = "deck" }
-    data object Filter : SidebarLine { override val key = "filter" }
-    data object ThreadsHeader : SidebarLine { override val key = "threads" }
-    data class Thread(val thread: TeamThread) : SidebarLine { override val key = "thread:" + thread.id }
+    data class Page(val item: SidebarItem) : SidebarLine { override val key = "page:" + item }
     data object Status : SidebarLine { override val key = "status" }
-    data object NeedsHeader : SidebarLine { override val key = "needs" }
+    data object NeedsLabel : SidebarLine { override val key = "needs" }
     data class Needs(val session: SessionSummary) : SidebarLine { override val key = "needs:" + session.id }
-    data object WorkingHeader : SidebarLine { override val key = "working" }
+    data object ThreadsLabel : SidebarLine { override val key = "threads" }
+    data class Thread(val thread: TeamThread) : SidebarLine { override val key = "thread:" + thread.id }
+    data object WorkingLabel : SidebarLine { override val key = "working" }
     data class Working(val session: SessionSummary) : SidebarLine { override val key = "working:" + session.id }
-    data class FolderHeader(val group: FolderGroup) : SidebarLine { override val key = "folder:" + group.id }
-    data class FolderRows(val group: FolderGroup) : SidebarLine { override val key = "rows:" + group.id }
+    data object ConversationsLabel : SidebarLine { override val key = "conversations" }
+    data class Folder(val group: FolderGroup) : SidebarLine { override val key = "folder:" + group.id }
+
+    /** A conversation under its folder; [last]: a little space follows before the next folder. */
+    data class Child(val folderId: String, val session: SessionSummary, val last: Boolean) : SidebarLine { override val key = "row:" + folderId + ":" + session.id }
+    data class ShowMore(val folderId: String, val total: Int) : SidebarLine { override val key = "more:" + folderId }
     data object EmptyFilter : SidebarLine { override val key = "empty" }
 }
 
 /**
- * The window's sidebar (ios Sidebar/MacSidebarView): the Home / Team / Usage deck, the agent filter, Active Threads, the
- * connection card, Needs Approval and Working Now, then project folders (capped, with "show all" and a hover "+"), a search
- * field, and the connection pill with Settings at the bottom. Up / Down walk the rows while the list has focus.
+ * The window's sidebar (ios Sidebar/MacSidebarView): Home, Team and Usage, what waits on the user, Active Threads, what is at work,
+ * and every conversation under its folder (capped, with "show all" and a hover "+"). One row ([SidebarRow]) on one grid
+ * ([SidebarMetrics]); a bar under the list says how the agents and the connection are. Up / Down walk the rows while the list has
+ * focus.
  */
 @Composable
-fun DesktopSidebar(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit) {
+fun DesktopSidebar(onOpenSwitcher: () -> Unit) {
     val shell = LocalDesktopShell.current
-    val model = shell.model
-    val nav = shell.navigation
-    val state by model.state.collectAsState()
+    val state by shell.model.state.collectAsState()
     val sample by shell.team.sampleState.collectAsState()
     val board = remember(state, sample) { shell.team.board(state, sample) }
+    DesktopSidebar(shell, state, board, onOpenSwitcher)
+}
+
+/** The sidebar on a given state (the rendered screens bring their own). */
+@Composable
+internal fun DesktopSidebar(shell: DesktopShell, state: AppState, board: TeamBoard, onOpenSwitcher: () -> Unit) {
+    val model = shell.model
+    val nav = shell.navigation
 
     var search by remember { mutableStateOf("") }
     var uncapped by remember { mutableStateOf(emptySet<String>()) }
@@ -130,29 +148,33 @@ fun DesktopSidebar(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit) {
         if (expansionLoaded) model.setExpandedFolders(SidebarSections.saveExpansion(next))
     }
 
-    val lines = remember(snap, openThreads, threadsExpanded, expanded, searching, uncapped, state.agents.size, state.sessions.isEmpty(), state.sessionsLoading) {
+    val lines = remember(snap, openThreads, threadsExpanded, expanded, searching, uncapped) {
         buildList {
-            add(SidebarLine.Deck)
-            if (state.agents.size > 1) add(SidebarLine.Filter)
+            listOf(SidebarItem.Home, SidebarItem.Team, SidebarItem.Usage).forEach { add(SidebarLine.Page(it)) }
+            add(SidebarLine.Status)
+            if (snap.needsYou.isNotEmpty()) { add(SidebarLine.NeedsLabel); snap.needsYou.forEach { add(SidebarLine.Needs(it)) } }
             if (openThreads.isNotEmpty()) {
-                add(SidebarLine.ThreadsHeader)
+                add(SidebarLine.ThreadsLabel)
                 if (threadsExpanded) openThreads.forEach { add(SidebarLine.Thread(it)) }
             }
-            add(SidebarLine.Status)
-            if (snap.needsYou.isNotEmpty()) { add(SidebarLine.NeedsHeader); snap.needsYou.forEach { add(SidebarLine.Needs(it)) } }
-            if (snap.working.isNotEmpty()) { add(SidebarLine.WorkingHeader); snap.working.forEach { add(SidebarLine.Working(it)) } }
+            if (snap.working.isNotEmpty()) { add(SidebarLine.WorkingLabel); snap.working.forEach { add(SidebarLine.Working(it)) } }
+            if (snap.folders.isNotEmpty() || snap.filterIsEmpty) add(SidebarLine.ConversationsLabel)
             for (g in snap.folders) {
-                add(SidebarLine.FolderHeader(g))
-                if (SidebarSections.isExpanded(g.id, expanded, searching)) add(SidebarLine.FolderRows(g))
+                add(SidebarLine.Folder(g))
+                if (!SidebarSections.isExpanded(g.id, expanded, searching)) continue
+                val (shown, hidden) = SidebarSections.visibleItems(g, searching, uncapped)
+                shown.forEachIndexed { i, s -> add(SidebarLine.Child(g.id, s, last = hidden == 0 && i == shown.lastIndex)) }
+                if (hidden > 0) add(SidebarLine.ShowMore(g.id, g.items.size))
             }
-            if (!searching && snap.all.isEmpty() && state.sessions.isNotEmpty() && !state.sessionsLoading) add(SidebarLine.EmptyFilter)
+            if (snap.filterIsEmpty) add(SidebarLine.EmptyFilter)
         }
     }
 
     val listState = rememberLazyListState()
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    val ctx = SidebarContext(shell, state, board, snap, searching, focus)
+    val showsDetails by remember(shell) { derivedStateOf { shell.sidebarWidth >= SidebarMetrics.DETAILS_FROM } }
+    val ctx = SidebarContext(shell, state, board, searching, showsDetails, focus)
 
     fun move(step: Int) {
         val order = SidebarSections.keyboardOrder(snap, openThreads.map { it.id }, threadsExpanded, expanded, searching, uncapped)
@@ -161,7 +183,7 @@ fun DesktopSidebar(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit) {
         val item = order[next]
         nav.select(tagOf(item))
         val index = lines.indexOfFirst { it.key == lineKeyOf(item) }
-        if (index >= 0) scope.launch { listState.animateScrollToItem(index) }
+        if (index >= 0) scope.launch { listState.reveal(index) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -188,21 +210,25 @@ fun DesktopSidebar(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit) {
                     }
                     .focusable(),
                 state = listState,
-                contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                contentPadding = PaddingValues(start = SidebarMetrics.margin, end = SidebarMetrics.margin, top = 6.dp, bottom = 12.dp),
             ) {
-                items(lines, key = { it.key }) { line ->
+                items(lines, key = { it.key }, contentType = { it::class }) { line ->
+                    // a folder's rows come and go together, and what is below glides with them
+                    val glide = Modifier.animateItem(Motion.quick(), Motion.disclose(), Motion.quick())
                     when (line) {
-                        SidebarLine.Deck -> WorkspaceDeck(ctx, Modifier.padding(bottom = 6.dp))
-                        SidebarLine.Filter -> AgentFilterStrip(ctx, Modifier.padding(bottom = 6.dp))
-                        SidebarLine.ThreadsHeader -> ThreadsHeader(openThreads.size, threadsExpanded) { threadsExpanded = !threadsExpanded }
-                        is SidebarLine.Thread -> ThreadLine(ctx, line.thread)
+                        is SidebarLine.Page -> PageRow(ctx, line.item)
                         SidebarLine.Status -> StatusCard(ctx)
-                        SidebarLine.NeedsHeader -> NeedsHeader(snap.needsYou.size)
-                        is SidebarLine.Needs -> ConversationLine(ctx, line.session, showFolder = true)
-                        SidebarLine.WorkingHeader -> WorkingHeader(snap.working.size)
-                        is SidebarLine.Working -> ConversationLine(ctx, line.session, showFolder = true)
-                        is SidebarLine.FolderHeader -> FolderLine(
+                        SidebarLine.NeedsLabel -> Box(glide) { SidebarLabel(stringResource(Res.string.section_needs_approval), snap.needsYou.size) }
+                        is SidebarLine.Needs -> ConversationLine(ctx, line.session, listed = true, glide)
+                        SidebarLine.ThreadsLabel -> Box(glide) { ThreadsLabel(openThreads.size, threadsExpanded) { threadsExpanded = !threadsExpanded } }
+                        is SidebarLine.Thread -> Box(glide) {
+                            val tag = DesktopNavigation.threadTag(line.thread.id)
+                            SidebarThreadRow(line.thread, board, nav.selection == tag, ctx.showsDetails) { ctx.select(tag) }
+                        }
+                        SidebarLine.WorkingLabel -> Box(glide) { SidebarLabel(stringResource(Res.string.section_working_now), snap.working.size) }
+                        is SidebarLine.Working -> ConversationLine(ctx, line.session, listed = true, glide)
+                        SidebarLine.ConversationsLabel -> Box(glide) { ConversationsLabel(ctx) }
+                        is SidebarLine.Folder -> FolderLine(
                             ctx, line.group,
                             open = SidebarSections.isExpanded(line.group.id, expanded, searching),
                             creating = creatingFolder == line.group.id,
@@ -220,11 +246,10 @@ fun DesktopSidebar(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit) {
                             },
                             onCollapseAll = { setExpanded(expanded - snap.folders.map { it.id }.toSet()) },
                             onExpandAll = { setExpanded(expanded + snap.folders.map { it.id }) },
+                            modifier = glide,
                         )
-                        is SidebarLine.FolderRows -> {
-                            val (shown, hidden) = SidebarSections.visibleItems(line.group, searching, uncapped)
-                            FolderRows(ctx, line.group, shown, hidden) { uncapped = uncapped + line.group.id }
-                        }
+                        is SidebarLine.Child -> ConversationLine(ctx, line.session, listed = false, glide.padding(bottom = if (line.last) SidebarMetrics.afterChildren else 0.dp))
+                        is SidebarLine.ShowMore -> ShowMoreRow(line.total, glide.padding(bottom = SidebarMetrics.afterChildren)) { uncapped = uncapped + line.folderId }
                         SidebarLine.EmptyFilter -> EmptyFilter { model.setAgentFilter("all") }
                     }
                 }
@@ -237,17 +262,16 @@ fun DesktopSidebar(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit) {
 
 /** What the sidebar's pieces read. */
 internal class SidebarContext(
-    val shell: dev.leash.personal.desktop.app.DesktopShell,
-    val state: dev.leash.personal.core.AppState,
-    val board: dev.leash.personal.core.team.TeamBoard,
-    val snap: SidebarSnapshot,
+    val shell: DesktopShell,
+    val state: AppState,
+    val board: TeamBoard,
     val searching: Boolean,
+    /** There is room for the times and the folder names. */
+    val showsDetails: Boolean,
     val focus: FocusRequester,
 ) {
     val nav: DesktopNavigation get() = shell.navigation
-    val multiAgent: Boolean get() = state.agents.size > 1
     val filterAgent: String? get() = SidebarSections.filterAgent(state)
-    val showsAllAgents: Boolean get() = multiAgent && filterAgent == null
 
     /** The conversation in the split pane: the pinned one if it is still listed, else a working one, else the next. */
     val resolvedSplitSessionId: String?
@@ -260,7 +284,7 @@ internal class SidebarContext(
             return (others.firstOrNull { it.running } ?: others.firstOrNull())?.id
         }
 
-    fun select(tag: String) {
+    fun select(tag: String?) {
         nav.select(tag)
         runCatching { focus.requestFocus() }
     }
@@ -271,8 +295,11 @@ internal class SidebarContext(
     }
 }
 
-internal fun tagOf(item: SidebarItem): String = when (item) {
+/** The navigation's selection that a row stands for (null: Home). */
+internal fun tagOf(item: SidebarItem): String? = when (item) {
+    SidebarItem.Home -> null
     SidebarItem.Team -> DesktopNavigation.TEAM_TAG
+    SidebarItem.Usage -> DesktopNavigation.USAGE_TAG
     is SidebarItem.Thread -> DesktopNavigation.threadTag(item.id)
     is SidebarItem.NeedsYou -> item.sessionId
     is SidebarItem.Working -> item.sessionId
@@ -280,11 +307,24 @@ internal fun tagOf(item: SidebarItem): String = when (item) {
 }
 
 private fun lineKeyOf(item: SidebarItem): String = when (item) {
-    SidebarItem.Team -> SidebarLine.Deck.key
+    SidebarItem.Home, SidebarItem.Team, SidebarItem.Usage -> SidebarLine.Page(item).key
     is SidebarItem.Thread -> "thread:" + item.id
     is SidebarItem.NeedsYou -> "needs:" + item.sessionId
     is SidebarItem.Working -> "working:" + item.sessionId
-    is SidebarItem.InFolder -> "rows:" + item.folderId
+    is SidebarItem.InFolder -> "row:" + item.folderId + ":" + item.sessionId
+}
+
+/** Scrolls no further than it takes to show the whole row. */
+private suspend fun LazyListState.reveal(index: Int) {
+    val info = layoutInfo
+    val row = info.visibleItemsInfo.firstOrNull { it.index == index }
+    val bottom = info.viewportEndOffset - info.afterContentPadding
+    when {
+        row != null && row.offset < 0 -> animateScrollBy(row.offset.toFloat())
+        row != null && row.offset + row.size > bottom -> animateScrollBy((row.offset + row.size - bottom).toFloat())
+        row == null && index < firstVisibleItemIndex -> animateScrollToItem(index)
+        row == null -> animateScrollToItem(index, -(bottom - info.visibleItemsInfo.lastOrNull()?.size.let { it ?: 0 }).coerceAtLeast(0))
+    }
 }
 
 /** The sidebar's search field (ios `.searchable(placement: .sidebar)`): filters by title and folder. */
@@ -320,7 +360,7 @@ private fun SidebarSearchField(value: String, onChange: (String) -> Unit) {
 
 @Composable
 private fun EmptyFilter(onShowAll: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = SidebarMetrics.rowInset, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(Res.string.empty_filter), style = DeskType.of(12f), color = Leash.colors.textSecondary)
         LeashButton(stringResource(Res.string.show_all_agents), onClick = onShowAll, style = ButtonStyle.Tinted, size = ButtonSize.Small)
     }

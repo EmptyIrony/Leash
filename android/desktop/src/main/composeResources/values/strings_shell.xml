@@ -31,9 +31,12 @@
     <string name="sidebar_quick_jump_help">Quick Jump and Commands (Ctrl+K)</string>
     <string name="sidebar_new_help">New Conversation (Ctrl+N)</string>
     <string name="filter_all">All</string>
+    <string name="filter_all_agents">All Agents</string>
+    <string name="filter_help">Filter by Agent</string>
     <string name="section_active_threads">Active Threads</string>
     <string name="section_needs_approval">Needs Approval</string>
     <string name="section_working_now">Working Now</string>
+    <string name="section_conversations">Conversations</string>
     <string name="empty_filter">No conversations for this filter</string>
     <string name="show_all_agents">Show All Agents</string>
     <string name="no_results">No results for “%1$s”</string>
@@ -48,7 +51,7 @@
     <string name="agent_restart">Restart</string>
     <string name="toast_new_chat_in">New chat in %1$s</string>
     <string name="folder_general">General</string>
-    <string name="row_draft">Draft: %1$s</string>
+    <string name="row_draft">Draft</string>
     <string name="row_in_other_pane">Open in the other split pane</string>
     <string name="row_open_in_split">Open in Split View</string>
     <string name="row_mark_read">Mark as Read</string>
@@ -125,10 +128,6 @@
     <plurals name="footer_agents_ready">
         <item quantity="one">%1$d agent ready</item>
         <item quantity="other">%1$d agents ready</item>
-    </plurals>
-    <plurals name="thread_agents">
-        <item quantity="one">· %1$d agent</item>
-        <item quantity="other">· %1$d agents</item>
     </plurals>
     <plurals name="age_minutes">
         <item quantity="one">%1$d min ago</item>

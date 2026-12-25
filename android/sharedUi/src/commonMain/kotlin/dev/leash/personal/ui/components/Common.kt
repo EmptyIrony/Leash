@@ -253,44 +253,6 @@ fun LinkStatusLine(
     )
 }
 
-/**
- * Compact `<path · ms> · <tail>` line (for narrow desktop sidebar footers): shows `<tail>` only when both fit on one
- * line; otherwise keeps `<path · ms>` intact and drops `<tail>`.
- */
-@Composable
-fun LinkBadgeWithOptionalTail(
-    badge: LinkPathBadge,
-    tail: String,
-    style: TextStyle,
-    modifier: Modifier = Modifier,
-    baseColor: Color = Leash.colors.textSecondary,
-) {
-    val badgeColor = if (badge.isRelayed) Leash.colors.attention else baseColor
-    Layout(
-        contents = listOf(
-            { Text(badge.text, style = style.tabular(), color = badgeColor, maxLines = 1, softWrap = false) },
-            { Text(" · ", style = style, color = baseColor, maxLines = 1, softWrap = false) },
-            { Text(tail, style = style, color = baseColor, maxLines = 1, softWrap = false) },
-        ),
-        modifier = modifier,
-    ) { (badges, seps, tails), constraints ->
-        val loose = Constraints(maxWidth = Constraints.Infinity, maxHeight = constraints.maxHeight)
-        val b = badges.first().measure(loose)
-        val s = seps.first().measure(loose)
-        val t = tails.first().measure(loose)
-        val showTail = b.width + s.width + t.width <= constraints.maxWidth
-        val totalW = (if (showTail) b.width + s.width + t.width else b.width).coerceAtMost(constraints.maxWidth)
-        val h = if (showTail) maxOf(b.height, s.height, t.height) else b.height
-        layout(totalW, h) {
-            b.placeRelative(0, (h - b.height) / 2)
-            if (showTail) {
-                s.placeRelative(b.width, (h - s.height) / 2)
-                t.placeRelative(b.width + s.width, (h - t.height) / 2)
-            }
-        }
-    }
-}
-
 @Composable
 private fun SingleLinePriorityRow(
     leading: @Composable () -> Unit,

@@ -35,6 +35,10 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("parallel-race", prepare = { it.navigation.parallelRacePrompt = "Why does the chat list jump when a new turn starts?"; it.navigation.showParallelRace = true }, content = { WelcomeRoot(it) }),
     // a conversation selected in the sidebar (the chat area is a stub)
     ScreenSpec("sidebar", prepare = { shell -> shell.model.state.value.sessions.firstOrNull()?.let { shell.navigation.openConversation(it.id) } }),
+    // the sidebar with several folders: at its widest, at its narrowest, and with a request, an agent offline and a relay
+    ScreenSpec("sidebar-wide", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MAX; it.navigation.select("l3") }, content = { SidebarScreens.Sidebar(it) }),
+    ScreenSpec("sidebar-min", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MIN; it.navigation.select(null) }, content = { SidebarScreens.Sidebar(it) }),
+    ScreenSpec("sidebar-attention", prepare = { it.navigation.select("ask") }, content = { SidebarScreens.Sidebar(it, attention = true) }),
     // Ctrl+K over the welcome screen
     ScreenSpec("quick-switcher", prepare = { it.navigation.showQuickSwitcher = true }),
     // the cold-boot ignition held at its peak
