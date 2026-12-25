@@ -245,14 +245,54 @@ final class OutboxDeliveryTests: XCTestCase {
         XCTAssertEqual(same, before)
         XCTAssertTrue(s.inSync)
 
+        let attaches = model.attachCount
         _ = try await get("link/mute", as: LinkCount.self)
         model.link.check()
-        let replaced = await waitUntil(timeout: 9) { !s.inSync }
+        let replaced = await waitUntil(timeout: 9) { model.attachCount > attaches && s.inSync }
         XCTAssertTrue(replaced)
-        let up = await waitUntil(timeout: 5) { s.inSync }
-        XCTAssertTrue(up)
+        let after = try await get("link", as: LinkCount.self).opened
+        XCTAssertEqual(after, before + 1)
         model.send(s, text: "over the new one", images: [])
         try await settled(model, s, ["over the new one"])
+    }
+
+    func testTheLinkGoesAfterTheBridgeQueuedTheMessageBeforeAnyAnswer() async throws {
+        let (model, s) = try await open()
+        defer { model.link.disconnect() }
+        model.send(s, text: "wait [queue] [cut]", images: [])
+        let queued = await waitUntil(timeout: 10) { s.inSync && s.queued.count == 1 && model.outbox.items.first?.state == .handedOver }
+        XCTAssertTrue(queued)
+        let ranBefore = try await ask(s).ran
+        XCTAssertEqual(ranBefore, [])
+        try await ask(s, "run")
+        try await settled(model, s, ["wait [queue] [cut]"])
+    }
+
+    func testNetworkMonitorStartsStopsAndChecksOnPathChange() async throws {
+        let (model, s) = try await open()
+        XCTAssertTrue(model.link.isWatchingNetwork)
+        let gotInitialPath = await waitUntil(timeout: 5) { model.link.hasReportedNetworkPath }
+        XCTAssertTrue(gotInitialPath, "NWPathMonitor should deliver an initial path update")
+
+        var networkChanges = 0
+        let prevHandler = model.link.onNetworkChange
+        model.link.onNetworkChange = {
+            networkChanges += 1
+            prevHandler?()
+        }
+
+        let before = try await get("link", as: LinkCount.self).opened
+        let attaches = model.attachCount
+        _ = try await get("link/mute", as: LinkCount.self)
+        model.link.networkReported("true pdp_ip0 10.0.0.1", online: true)
+
+        let replaced = await waitUntil(timeout: 10) { networkChanges >= 1 && model.attachCount > attaches && s.inSync }
+        XCTAssertTrue(replaced, "reported path change should settle, notify, and replace a dead link")
+        let after = try await get("link", as: LinkCount.self).opened
+        XCTAssertEqual(after, before + 1)
+
+        model.link.disconnect()
+        XCTAssertFalse(model.link.isWatchingNetwork)
     }
 
     func testASlowConnectionGetsThere() async throws {
