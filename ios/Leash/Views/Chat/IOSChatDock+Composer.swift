@@ -98,7 +98,13 @@ extension IOSChatDock {
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                if !isShell && !isBtw && (!(store.running && hasDraft) || iosVoiceCapturing) {
+                if ComposerLogic.showsVoiceButton(
+                    running: store.running,
+                    draft: composer.draft,
+                    isShell: isShell,
+                    isBtw: isBtw,
+                    recording: iosVoiceCapturing
+                ) {
                     IOSVoiceButton(
                         ownerID: voiceOwner,
                         draft: draftBinding,

@@ -67,6 +67,17 @@ object ComposerLogic {
     fun offersSteer(running: Boolean, draft: String, hasAttachments: Boolean, kind: DraftKind, canSteer: Boolean = true): Boolean =
         running && canSteer && hasDraft(draft, hasAttachments) && kind == DraftKind.Message
 
+    /**
+     * Mobile composer mic: only plain messages take voice, and mid-turn it hides once typed text is waiting
+     * (attachments alone keep it visible so the user can dictate a caption; active capture keeps it visible to stop).
+     */
+    fun showsVoiceButton(
+        running: Boolean,
+        draft: String,
+        kind: DraftKind = DraftKind.Message,
+        recording: Boolean = false,
+    ): Boolean = kind == DraftKind.Message && (!(running && draft.isNotBlank()) || recording)
+
     fun placeholder(agentReady: Boolean, connected: Boolean, running: Boolean, steers: Boolean, agent: String): PlaceholderKind = when {
         !agentReady -> if (connected) PlaceholderKind.AgentDown else PlaceholderKind.Offline
         running -> PlaceholderKind.Queue
