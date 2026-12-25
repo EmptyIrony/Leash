@@ -115,7 +115,7 @@ impl Projects {
                     "waiting_on_you" => (ProjectTaskStatus::WaitingOnYou, Some(summary.ok_or("Say in summary what the user has to decide.")?), None),
                     x => return Err(format!("No status \"{}\": use ready_for_review, done or waiting_on_you.", x)),
                 };
-                self.put(pid, &id, status, decision, ProjectAuthor::Coordinator, summary).map_err(|e| e.message)?;
+                self.put(pid, &id, status, decision, summary).map_err(|e| e.message)?;
                 Ok("Marked.".into())
             }
             "read_context" => {

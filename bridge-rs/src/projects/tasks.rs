@@ -286,7 +286,7 @@ impl Projects {
     }
 
     /// Puts a task somewhere by hand; that holds until its next turn starts.
-    pub(super) fn put(&self, pid: &str, tid: &str, status: ProjectTaskStatus, decision: Option<String>, by: ProjectAuthor, summary: Option<String>) -> RpcResult<()> {
+    pub(super) fn put(&self, pid: &str, tid: &str, status: ProjectTaskStatus, decision: Option<String>, summary: Option<String>) -> RpcResult<()> {
         let mut st = self.lock();
         let t = self.open_task(&mut st, pid, tid)?;
         if t.moving() { return Err(moving()); }
@@ -302,7 +302,6 @@ impl Projects {
         let same = t.task.status == status && status != ProjectTaskStatus::WaitingOnYou;
         t.marked = true;
         if !same { t.stand_noted(status, decision.and_then(|d| wait(ProjectWaitReason::Decision, Some(d)))); }
-        let _ = by;
         // Coordinator calls set_task_status during its own turn and answers; only that answer signals.
         self.settled(&mut st, pid, tid, false, false);
         Ok(())

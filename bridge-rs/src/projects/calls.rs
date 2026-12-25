@@ -90,7 +90,7 @@ impl Projects {
             "projects/taskStatus" => {
                 let q: ProjectTaskStatusParams = params(p)?;
                 if !matches!(q.status, ProjectTaskStatus::Done | ProjectTaskStatus::ReadyForReview) { return Err(RpcError::new(-32602, "a task is marked done or readyForReview")); }
-                self.put(&q.project_id, &q.task_id, q.status, None, ProjectAuthor::You, None)?;
+                self.put(&q.project_id, &q.task_id, q.status, None, None)?;
                 self.task_result(&self.lock(), &q.project_id, &q.task_id)
             }
             "projects/taskHandoff" => self.hand_off(params(p)?),
