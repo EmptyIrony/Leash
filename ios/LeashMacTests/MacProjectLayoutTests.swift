@@ -87,31 +87,52 @@ final class MacProjectLayoutTests: XCTestCase {
         }
     }
 
-    /// Only a pane over the coordinator can be wide enough for the list and a task: beside it, or in a narrow portrait
-    /// window, a task opens in the list's place.
-    func testTheListAndATaskStandBesideEachOtherOnlyInAWidePane() {
-        XCTAssertLessThan(Layout.paneMax, Layout.listAndTaskFrom)
-        XCTAssertGreaterThanOrEqual(1440 - sidebar, Layout.listAndTaskFrom, "a portrait monitor has room")
-        XCTAssertLessThan(900 - sidebar, Layout.listAndTaskFrom, "a narrow portrait window has not")
-        XCTAssertGreaterThanOrEqual(Layout.listAndTaskFrom - Layout.taskListWidth, 400, "a task beside the list stays readable")
-    }
+    // MARK: the pane over the coordinator
 
-    func testTheConversationHasTheLargerShare() {
+    func testTheOverviewIsAsTallAsItsRowsUpToAThird() {
         let total: CGFloat = 1800
-        let pane = Layout.paneHeight(total: total, ratio: MacProjectPanePrefs.defaultRatio)
-        XCTAssertEqual(pane, 720)
-        XCTAssertLessThan(pane, total - pane)
+        XCTAssertEqual(Layout.paneHeight(total: total, content: .overview, needs: 330, dragged: nil), 330)
+        XCTAssertEqual(Layout.paneHeight(total: total, content: .overview, needs: 90, dragged: nil), 90, "one task leaves no hole")
+        XCTAssertEqual(Layout.paneHeight(total: total, content: .overview, needs: 2000, dragged: nil), 600)
     }
 
-    func testTheDividerLeavesRoomForBoth() {
+    func testAnOpenedTaskTakesUpTo45Percent() {
+        let total: CGFloat = 1800
+        XCTAssertEqual(Layout.paneHeight(total: total, content: .page, needs: 730, dragged: nil), 730)
+        XCTAssertEqual(Layout.paneHeight(total: total, content: .page, needs: 3000, dragged: nil), 810)
+        XCTAssertEqual(Layout.paneHeight(total: total, content: .page, needs: nil, dragged: nil), 810, "notes and reports take what they get")
+    }
+
+    func testADraggedDividerWinsAndLeavesRoomForBoth() {
+        XCTAssertEqual(Layout.paneHeight(total: 1800, content: .overview, needs: 330, dragged: 0.5), 900)
+        XCTAssertEqual(Layout.paneHeight(total: 1800, content: .page, needs: 730, dragged: 0.2), 360)
         for total in stride(from: CGFloat(560), through: 2400, by: 40) {
-            for ratio in [CGFloat(0), 0.24, 0.4, 0.64, 1] {
-                let pane = Layout.paneHeight(total: total, ratio: ratio)
-                XCTAssertGreaterThanOrEqual(pane, Layout.paneMinHeight, "\(total) at \(ratio)")
-                XCTAssertGreaterThanOrEqual(total - pane, Layout.coordinatorMinHeight, "\(total) at \(ratio)")
+            for content in [Layout.Content.overview, .page] {
+                for dragged in [nil, 0, 0.24, 0.64, 1] as [CGFloat?] {
+                    let pane = Layout.paneHeight(total: total, content: content, needs: nil, dragged: dragged)
+                    XCTAssertGreaterThanOrEqual(pane, content.minHeight, "\(total)")
+                    XCTAssertGreaterThanOrEqual(total - pane, Layout.coordinatorMinHeight, "\(total)")
+                }
             }
         }
-        XCTAssertEqual(Layout.paneHeight(total: 400, ratio: 0.64), 180, "too low for both minimums: a fixed share")
-        XCTAssertEqual(Layout.paneHeight(total: 0, ratio: 0.4), 0)
+        XCTAssertEqual(Layout.paneHeight(total: 400, content: .page, needs: nil, dragged: 0.64), 180, "too low for both minimums: a fixed share")
+        XCTAssertEqual(Layout.paneHeight(total: 0, content: .overview, needs: nil, dragged: nil), 0)
+    }
+
+    func testTheTimelineLeavesMoreThanHalfToTheRows() {
+        for w in stride(from: Layout.pagingBelow, through: 2000, by: 20) {
+            XCTAssertLessThan(Layout.timelineWidth(in: w), w / 2, "at \(w)")
+        }
+        XCTAssertEqual(Layout.timelineWidth(in: 862), 344)
+    }
+
+    func testTheArrowKeysStopAtTheEnds() {
+        let ids = ["a", "b", "c"]
+        XCTAssertEqual(Layout.neighbour(of: nil, step: 1, in: ids), "a")
+        XCTAssertEqual(Layout.neighbour(of: "a", step: 1, in: ids), "b")
+        XCTAssertEqual(Layout.neighbour(of: "c", step: 1, in: ids), "c")
+        XCTAssertEqual(Layout.neighbour(of: "a", step: -1, in: ids), "a")
+        XCTAssertEqual(Layout.neighbour(of: "gone", step: 1, in: ids), "a")
+        XCTAssertNil(Layout.neighbour(of: "a", step: 1, in: []))
     }
 }

@@ -77,10 +77,10 @@ struct MacProjectOverview: View {
         }
     }
 
-    /// 0: no tasks, no timeline.
+    /// 0: nothing open and nothing finished lately, so no timeline.
     private var graphHeight: CGFloat {
-        guard !project.tasks.isEmpty else { return 0 }
-        return DispatchGraphLayout.Metrics.heroHeight(lanes: DispatchGraphLayout.Plan(tasks: project.tasks, now: Date(), metrics: .hero).lanes)
+        let plan = DispatchGraphLayout.Plan(tasks: project.tasks, now: Date(), metrics: .hero)
+        return plan.open.isEmpty && plan.done.isEmpty ? 0 : DispatchGraphLayout.Metrics.heroHeight(lanes: plan.lanes)
     }
 
     private func list(_ rows: [Row]) -> some View {

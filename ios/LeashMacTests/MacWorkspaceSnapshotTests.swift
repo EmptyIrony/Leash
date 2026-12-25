@@ -12,11 +12,11 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
 
     override func setUp() async throws {
         let (projects, team, prefs) = (ProjectsModel.shared, TeamModel.shared, MacProjectPanePrefs.shared)
-        let before = (projects.forcesSample, projects.sample, projects.lastProjectId, team.forcesSample, team.sample, prefs.placement, prefs.ratio)
+        let before = (projects.forcesSample, projects.sample, projects.lastProjectId, team.forcesSample, team.sample, prefs.placement, prefs.dragged)
         restore = [{
             (projects.forcesSample, projects.sample, projects.lastProjectId) = (before.0, before.1, before.2)
             (team.forcesSample, team.sample) = (before.3, before.4)
-            (prefs.placement, prefs.ratio) = (before.5, before.6)
+            (prefs.placement, prefs.dragged) = (before.5, before.6)
         }]
         projects.sample = SampleProjects()
         // the first project's coordinator has a conversation, so that its composer is in the pictures
@@ -24,7 +24,7 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
         projects.forcesSample = true
         team.forcesSample = true
         team.sample.threads = []
-        (prefs.placement, prefs.ratio) = (.auto, MacProjectPanePrefs.defaultRatio)
+        (prefs.placement, prefs.dragged) = (.auto, [:])
 
         // the sidebar's own settings (open folders, the filter), so the tester's are neither used nor changed
         let suite = "leash.snapshots"
@@ -38,12 +38,16 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
         restore = []
     }
 
-    private func board(_ b: ProjectsBoard, coordinator sid: String) throws -> ProjectsBoard {
+    /// The sample with a conversation for the first project's coordinator, and only the tasks that `keep` says.
+    private func board(_ b: ProjectsBoard, coordinator sid: String, keep: (ProjectTask) -> Bool = { _ in true }) throws -> ProjectsBoard {
         var projects = b.projects
         let p = try XCTUnwrap(projects.first), c = p.coordinator
         let talking = ProjectCoordinator(sessionId: sid, since: c.since, running: c.running, pending: c.pending, step: c.step, contextUsed: c.contextUsed,
                                          contextSize: c.contextSize, crowded: c.crowded, earlier: c.earlier, error: c.error)
-        projects[0] = Project(id: p.id, name: p.name, tint: p.tint, agent: p.agent, cwd: p.cwd, coordinator: talking, tasks: p.tasks, counts: p.counts,
+        let tasks = p.tasks.filter(keep)
+        let count = { (s: ProjectTaskStatus) in tasks.filter { $0.status == s }.count }
+        let counts = ProjectCounts(working: count(.working), waiting: count(.waitingOnYou), review: count(.readyForReview), done: count(.done))
+        projects[0] = Project(id: p.id, name: p.name, tint: p.tint, agent: p.agent, cwd: p.cwd, coordinator: talking, tasks: tasks, counts: counts,
                               stats: p.stats, context: p.context, reports: p.reports, wakes: p.wakes, createdAt: p.createdAt, updatedAt: p.updatedAt)
         return ProjectsBoard(projects: projects, archived: b.archived, waiting: b.waiting, updatedAt: b.updatedAt)
     }
@@ -161,17 +165,78 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
         XCTAssertEqual(try workspace("43_window_beside_waiting_light", 1140, 1000, dark: false, task: "t2"), .side)
     }
 
-    func testPortraitWindow() throws {
-        XCTAssertEqual(try workspace("44_window_portrait_dark", 1200, 1700), .stacked)
-        XCTAssertEqual(try workspace("45_window_portrait_light", 1200, 1700, dark: false, task: "t2"), .stacked)
+    /// The tasks at a glance over the conversation; the pane as tall as they are.
+    func testPortraitOverview() throws {
+        XCTAssertEqual(try workspace("44_window_portrait_dark", 1172, 2056), .stacked)
+        XCTAssertEqual(try workspace("45_window_portrait_light", 1200, 1700, dark: false), .stacked)
         XCTAssertEqual(try workspace("46_window_portrait_collapsed_dark", 1200, 1700) { $0.paneMode = .collapsed }, .stacked)
         XCTAssertEqual(try workspace("47_window_portrait_expanded_dark", 1200, 1700) { $0.paneMode = .maximized }, .stacked)
+        // the row under the arrow keys looks like the one under the pointer: Merge beside its state
+        XCTAssertEqual(try workspace("48_window_portrait_merge_dark", 1172, 2056) { $0.cursorTaskId = "t4" }, .stacked)
+        XCTAssertEqual(try workspace("49_window_portrait_narrow_dark", 800, 1300), .stacked)
     }
 
-    func testNarrowPortraitWindow() throws {
-        XCTAssertEqual(try workspace("48_window_narrow_list_dark", 800, 1300), .stacked)
-        XCTAssertEqual(try workspace("49_window_narrow_task_dark", 800, 1300, task: "t4"), .stacked)
-        XCTAssertEqual(try workspace("50_window_narrow_task_light", 800, 1300, dark: false, task: "t3"), .stacked)
+    func testPortraitTaskOpen() throws {
+        XCTAssertEqual(try workspace("50_window_portrait_task_dark", 1172, 2056, task: "t4"), .stacked)
+        XCTAssertEqual(try workspace("53_window_portrait_task_narrow_light", 800, 1300, dark: false, task: "t3"), .stacked)
+    }
+
+    func testReplyFieldOpen() throws {
+        restore.append { MacProjectReplies.shared.leave("t4") }
+        MacProjectReplies.shared["t4"].isOpen = true
+        XCTAssertEqual(try workspace("54_window_portrait_reply_dark", 1172, 2056, task: "t4"), .stacked)
+        MacProjectReplies.shared["t4"].isOpen = true
+        XCTAssertEqual(try workspace("55_window_beside_reply_light", 1440, 900, dark: false, task: "t4"), .side)
+    }
+
+    /// Little to show takes little room.
+    func testPortraitWithFewTasks() throws {
+        let sample = ProjectsModel.shared.sample.board
+        let cases: [(String, (ProjectTask) -> Bool)] = [
+            ("56_window_portrait_empty_dark", { _ in false }),
+            ("57_window_portrait_one_task_dark", { $0.id == "t1" }),
+            ("58_window_portrait_all_done_dark", { $0.status == .done }),
+        ]
+        for (name, keep) in cases {
+            ProjectsModel.shared.sample.board = try board(sample, coordinator: "coord", keep: keep)
+            XCTAssertEqual(try workspace(name, 1200, 1700), .stacked)
+        }
+    }
+
+    // MARK: what the overview and the reply keep
+
+    func testTheOverviewListsWhatWaitsFirstAndFoldsTheFinished() throws {
+        let p = try XCTUnwrap(ProjectsModel.shared.projects.first)
+        let folded = MacProjectOverview.rows(of: p, doneOpen: false)
+        XCTAssertEqual(folded.compactMap(\.taskId), ["t3", "t2", "t5", "t1", "t4"], "needs you, working, to review")
+        XCTAssertEqual(folded.last?.id, "done")
+        XCTAssertEqual(MacProjectOverview.rows(of: p, doneOpen: true).compactMap(\.taskId).suffix(2), ["t6", "t7"])
+    }
+
+    func testNoTaskIsOpenedByItself() {
+        let state = MacProjectsState(isMain: true)
+        state.show("p1")
+        if let p = ProjectsModel.shared.projects.first { state.settle(in: p) }
+        XCTAssertNil(state.taskId)
+        XCTAssertEqual(state.paneContent, .overview)
+        state.openTask("t4")
+        XCTAssertEqual(state.paneContent, .page)
+        state.closeTask()
+        XCTAssertEqual(state.paneContent, .overview)
+    }
+
+    func testAnAttachmentKeepsTheReplyThroughALookAtAnotherTask() {
+        let replies = MacProjectReplies.shared
+        let reply = replies["x1"]
+        reply.isOpen = true
+        reply.images = [ProjectReplyImage(jpeg: Data([1]))]
+        replies.leave("x1")
+        XCTAssertTrue(replies["x1"] === reply)
+        reply.images = []
+        reply.isOpen = true
+        replies.leave("x1")
+        XCTAssertFalse(replies["x1"].isOpen, "an empty field closes with its page")
+        replies.leave("x1")
     }
 
     /// One page at a time, and the composer with the least room it gets.
