@@ -223,23 +223,6 @@ struct MacQuickSwitcher: View {
                 navigation.showParallelRace = true
             },
             ActionItem(
-                id: "ambient-pill",
-                title: MacAmbientPillController.shared.alwaysShow
-                    ? String(localized: "Set Ambient Pill to Auto")
-                    : String(localized: "Pin Ambient Floating Pill"),
-                subtitle: String(localized: "Top-center floating status pill with 1-click approvals"),
-                symbol: "capsule.portrait.tophalf.filled",
-                tint: Theme.running,
-                shortcut: "⌘⇧P",
-                keywords: "pill notch floating ambient capsule hud 胶囊 悬浮"
-            ) {
-                let pinned = MacAmbientPillController.shared.togglePinned()
-                MacToastCenter.shared.show(
-                    pinned ? String(localized: "Ambient pill pinned") : String(localized: "Ambient pill set to auto"),
-                    systemImage: pinned ? "pin.fill" : "sparkles"
-                )
-            },
-            ActionItem(
                 id: "replay-ignition",
                 title: String(localized: "Replay Launch Ignition"),
                 subtitle: String(localized: "Preview the Orbit avionics startup sequence"),

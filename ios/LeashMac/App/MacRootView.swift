@@ -94,9 +94,6 @@ struct MacRootView: View {
             }
         }
         .onAppear {
-            MacAmbientPillController.shared.bind(model: model) { sid in
-                navigation.openOwner(ofSession: sid)
-            }
             let isTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             if !isTest, !Self.didPlayColdIgnition {
                 Self.didPlayColdIgnition = true

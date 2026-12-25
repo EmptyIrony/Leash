@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "8787": {},
     "%@ active": {
       "localizations": {
         "zh-Hans": {
@@ -377,7 +378,6 @@
         }
       }
     },
-    "8787": {},
     " +%lld more": {
       "localizations": {
         "zh-Hans": {
@@ -1610,12 +1610,12 @@
         }
       }
     },
-    "A brief Orbit launch sequence and a non-activating floating pill with 1-click approvals while working in other apps.": {
+    "A brief Orbit launch sequence when Leash opens.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "轻盈的轨道启动仪式，以及切去其他应用时可一键审批的非抢焦悬浮胶囊。"
+            "value": "打开 Leash 时播放一段轻盈的轨道启动仪式。"
           }
         }
       }
@@ -2064,16 +2064,6 @@
         }
       }
     },
-    "Always Keep Pill Visible (⌘⇧P)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "常驻显示灵动胶囊 (⌘⇧P)"
-          }
-        }
-      }
-    },
     "Always allow": {
       "localizations": {
         "zh-Hans": {
@@ -2090,36 +2080,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "始终拒绝"
-          }
-        }
-      }
-    },
-    "Ambient Floating Pill": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "悬浮灵动胶囊"
-          }
-        }
-      }
-    },
-    "Ambient pill pinned": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已固定显示灵动胶囊"
-          }
-        }
-      }
-    },
-    "Ambient pill set to auto": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "灵动胶囊已设为自动显隐"
           }
         }
       }
@@ -2212,16 +2172,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "只对之后新开的任务生效"
-          }
-        }
-      }
-    },
-    "Approval needed": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要审批"
           }
         }
       }
@@ -8377,16 +8327,6 @@
         }
       }
     },
-    "Pin Ambient Floating Pill": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "固定悬浮灵动胶囊"
-          }
-        }
-      }
-    },
     "Plan": {
       "localizations": {
         "zh-Hans": {
@@ -10005,16 +9945,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在线程交给某个 agent 时、以及每次转交给它时，作为你的话发送。用来写一次性授权的事，比如“你可以合并你已批准的 pull request。”有些 agent 只认来自你的授权，不认 system prompt 里的。"
-          }
-        }
-      }
-    },
-    "Set Ambient Pill to Auto": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "灵动胶囊恢复自动显隐"
           }
         }
       }
@@ -11715,16 +11645,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "用时 %@"
-          }
-        }
-      }
-    },
-    "Top-center floating status pill with 1-click approvals": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "屏幕顶部居中悬浮状态胶囊，支持不切窗口一键审批"
           }
         }
       }
@@ -14049,32 +13969,12 @@
         }
       }
     },
-    "%lld active": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 个运行中"
-          }
-        }
-      }
-    },
     "%lld agents ready": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "%lld 个 Agent 就绪"
-          }
-        }
-      }
-    },
-    "%lld agents ready · Click to open": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 个 Agent 就绪 · 点击打开"
           }
         }
       }
@@ -14109,16 +14009,6 @@
         }
       }
     },
-    "1 agent ready · Click to open": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 个 Agent 就绪 · 点击打开"
-          }
-        }
-      }
-    },
     "1 tool call": {
       "localizations": {
         "zh-Hans": {
@@ -14139,32 +14029,12 @@
         }
       }
     },
-    "Active Session": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活跃会话"
-          }
-        }
-      }
-    },
     "Adjust Reading Text Size": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "调整阅读字号"
-          }
-        }
-      }
-    },
-    "Agent working…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent 工作中…"
           }
         }
       }
@@ -14195,36 +14065,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已全部处理，暂无待审批请求"
-          }
-        }
-      }
-    },
-    "Answer in Leash": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Leash 中回复"
-          }
-        }
-      }
-    },
-    "Approval · %lld": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待审批 · %lld"
-          }
-        }
-      }
-    },
-    "Approval Requested": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待审批"
           }
         }
       }
@@ -14349,16 +14189,6 @@
         }
       }
     },
-    "Connected · Click to open": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已连接 · 点击打开"
-          }
-        }
-      }
-    },
     "Connected Agents": {
       "localizations": {
         "zh-Hans": {
@@ -14445,16 +14275,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "直接在当前输入框中语音输入（中/英）"
-          }
-        }
-      }
-    },
-    "Disconnected": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未连接"
           }
         }
       }
@@ -14689,16 +14509,6 @@
         }
       }
     },
-    "Input needed": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要你的回复"
-          }
-        }
-      }
-    },
     "Insert New Line": {
       "localizations": {
         "zh-Hans": {
@@ -14775,26 +14585,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "发起多 Agent 协作线程"
-          }
-        }
-      }
-    },
-    "Leash · Offline": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leash · 已离线"
-          }
-        }
-      }
-    },
-    "Leash · Ready": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leash · 已就绪"
           }
         }
       }
@@ -15119,16 +14909,6 @@
         }
       }
     },
-    "Pin Ambient Pill (⌘⇧P)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "固定悬浮状态胶囊 (⌘⇧P)"
-          }
-        }
-      }
-    },
     "Quick Jump": {
       "localizations": {
         "zh-Hans": {
@@ -15305,16 +15085,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "执行 Shell 命令 (!)"
-          }
-        }
-      }
-    },
-    "Running tool…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在运行工具…"
           }
         }
       }
@@ -15559,46 +15329,6 @@
         }
       }
     },
-    "Streaming · %@ tok": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "输出中 · %@ tok"
-          }
-        }
-      }
-    },
-    "Streaming response…": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在生成回复…"
-          }
-        }
-      }
-    },
-    "Subagent": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子 Agent"
-          }
-        }
-      }
-    },
-    "Subagent · %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "子 Agent · %@"
-          }
-        }
-      }
-    },
     "Suggest improvements": {
       "localizations": {
         "zh-Hans": {
@@ -15759,16 +15489,6 @@
         }
       }
     },
-    "Unpin Ambient Pill (⌘⇧P)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消固定悬浮状态胶囊 (⌘⇧P)"
-          }
-        }
-      }
-    },
     "View Quota & Capacity": {
       "localizations": {
         "zh-Hans": {
@@ -15795,16 +15515,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "语音输入"
-          }
-        }
-      }
-    },
-    "Waiting for bridge connection": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待 Bridge 连接"
           }
         }
       }
@@ -15865,16 +15575,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "将发送给 %@"
-          }
-        }
-      }
-    },
-    "Working · %lld": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作中 · %lld"
           }
         }
       }
