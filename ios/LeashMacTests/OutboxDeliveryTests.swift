@@ -426,6 +426,14 @@ final class OutboxDeliveryTests: XCTestCase {
         try await settled(model, s, ["wait [queue] [cut]"])
     }
 
+    func testASteeredMessageOnADroppedLinkRunsOnce() async throws {
+        let (model, s) = try await open()
+        defer { model.link.disconnect() }
+        model.send(s, text: "steer before [lost]", images: [], steer: true)
+        model.send(s, text: "steer after [cut]", images: [], steer: true)
+        try await settled(model, s, ["steer before [lost]", "steer after [cut]"])
+    }
+
     func testNetworkMonitorStartsStopsAndChecksOnPathChange() async throws {
         let (model, s) = try await open()
         XCTAssertTrue(model.link.isWatchingNetwork)
