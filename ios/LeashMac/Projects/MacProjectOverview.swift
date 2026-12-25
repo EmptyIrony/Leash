@@ -72,8 +72,8 @@ struct MacProjectOverview: View {
         .padding(.bottom, Self.bottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .projectTaskHost()
-        .onChange(of: max(rowsHeight, graph)) { _, height in
-            if rowsHeight > 0 { state.paneNeeds(height + Self.top + Self.bottom + MacProjectLayout.tabBarHeight, for: .overview) }
+        .onChange(of: rowsHeight > 0 ? max(rowsHeight, graph) : 0) { _, height in
+            if height > 0 { state.paneNeeds(height + Self.top + Self.bottom + MacProjectLayout.tabBarHeight, for: .overview) }
         }
     }
 
