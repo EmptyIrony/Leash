@@ -52,6 +52,7 @@ internal fun AppModel.continueTurnImpl(st: ChatStore, retried: Boolean) {
     st.turnStartedAtMs = Clock.now()
     st.running = true
     set { copy(running = running + st.sessionId) }
+    userPromptedSessions += st.sessionId
     turnStartedHere(st.sessionId)
     scope.launch {
         try {
@@ -93,6 +94,7 @@ internal fun AppModel.sendQueuedImpl(st: ChatStore) {
     if (wasIdle) st.turnStartedAtMs = Clock.now()
     st.running = true
     set { copy(running = running + st.sessionId) }
+    userPromptedSessions += st.sessionId
     if (wasIdle) turnStartedHere(st.sessionId)
     scope.launch {
         try {

@@ -120,6 +120,7 @@ impl Projects {
         if t.live.as_ref().is_some_and(|l| (l.start, l.turn_seq) == (v.turn_start, v.turn_seq)) || t.ended == (v.turn_start, v.turn_seq) || v.turn_start < t.ended.0 { return; }
         t.live = Some(Live::new(v));
         t.marked = false;
+        t.by_user = std::mem::take(&mut t.user_sent);
         t.stand(ProjectTaskStatus::Working, None);
         t.task.spans.push(ProjectSpan { start: v.turn_start, end: None });
         if t.task.spans.len() > MAX_SPANS { t.task.spans.remove(0); }
@@ -150,7 +151,10 @@ impl Projects {
                 for m in made { t.produced_in(m, &scope); }
             }
         }
-        if spoke { self.stepped_in(st, pid); }
+        if spoke {
+            if let Some(t) = st.task_mut(pid, tid) { t.by_user = true; }
+            self.stepped_in(st, pid);
+        }
     }
 
     /// While turns run: their latest line, every so often.
@@ -222,7 +226,8 @@ impl Projects {
             "refusal" => t.stand_noted(ProjectTaskStatus::WaitingOnYou, wait(ProjectWaitReason::Failed, None)),
             _ => t.stand(ProjectTaskStatus::ReadyForReview, None),
         }
-        self.settled(&mut st, &pid, &tid, !own && !archived, !own);
+        let by_user = t.by_user;
+        self.settled(&mut st, &pid, &tid, !own && !archived, !own && !by_user);
     }
 
     fn coordinator_ended(&self, st: &mut St, h: &Hub, v: &SessionView, pid: &str) {

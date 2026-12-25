@@ -51,6 +51,7 @@ internal fun AppModel.sendImpl(
     steer: Boolean,
 ) {
     if (text.isEmpty() && images.isEmpty() && files.isEmpty() && attachments.isEmpty()) return
+    userPromptedSessions += st.sessionId
     val now = canSendNow(st)
     val quiet = now && st.running
     val item = outbox.write(st.sessionId, st.agent, text, images, files, attachments, steer, after = basis(st), sendingNow = now, quiet = quiet)

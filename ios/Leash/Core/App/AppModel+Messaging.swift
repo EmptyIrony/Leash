@@ -40,6 +40,7 @@ extension AppModel {
         s.turnStamp = nil
         s.running = true
         running.insert(s.sessionId)
+        userPromptedSessions.insert(s.sessionId)
         syncKeepRunning(trigger: .userInitiated)
         notifier.askPermission()
         Task {
@@ -80,6 +81,7 @@ extension AppModel {
         if wasIdle { s.turnStartedAt = Date(); s.turnStamp = nil }
         s.running = true
         running.insert(s.sessionId)
+        userPromptedSessions.insert(s.sessionId)
         syncKeepRunning(trigger: .userInitiated)
         if wasIdle { notifier.askPermission() }
         Task {

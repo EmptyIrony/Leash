@@ -13,6 +13,7 @@ import dev.leash.personal.core.protocol.BridgeInfo
 import dev.leash.personal.core.protocol.DeskPush
 import dev.leash.personal.core.protocol.LinkPathPush
 import dev.leash.personal.core.protocol.NoticedParams
+import dev.leash.personal.core.protocol.ProjectsPush
 import dev.leash.personal.core.protocol.ProtocolError
 import dev.leash.personal.core.protocol.QueuePush
 import dev.leash.personal.core.protocol.QuotaPush
@@ -64,6 +65,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                     teamSupported = teamCap,
                     teamBoard = info.team,
                     teamBoardError = null,
+                    projectsBoard = info.projects,
                     deskAttended = info.desk,
                     agents = agents,
                     quotas = quotas,
@@ -73,6 +75,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                 )
             }
             settleAgents()
+            updateProjectAlerts()
             if (agents.isNotEmpty() && teamCap != s.teamTabs) setTeamTabs(teamCap)
             for ((sid, st) in stores) {
                 if (!st.attached && sid !in running) st.running = false
@@ -208,6 +211,11 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             applyTeamBoard(m["board"])
             if (threadSessionIds(s.teamBoard) != before) scope.launch { refreshSessions() }
         }
+        "projects" -> {
+            val push = decodeOrReport<ProjectsPush>(m, "projects push") ?: return
+            if (push.board != s.projectsBoard) set { copy(projectsBoard = push.board) }
+            updateProjectAlerts()
+        }
         "session_rewound" -> {
             val sid = decodeOrReport<SessionRewoundPush>(m, "session_rewound push")?.sessionId ?: return
             val st = stores[sid] ?: return
@@ -240,8 +248,12 @@ private fun AppModel.handleTurn(m: JsonElement) {
     val began = turnStarts[sid] ?: stores[sid]?.turnStartedAtMs
     set { copy(running = if (isBusy) running + sid else running - sid) }
     val stopReason = turn.stopReason
-    if (wasBusy && !isBusy && !sceneActive && s.alertsHere) {
-        turnEndedOffScreen(sid, turn.agentId, stopReason, began)
+    if (wasBusy && !isBusy) {
+        val userPrompted = sid in userPromptedSessions
+        if (stores[sid]?.queued.isNullOrEmpty()) userPromptedSessions.remove(sid)
+        if (!sceneActive && s.alertsHere) {
+            turnEndedOffScreen(sid, turn.agentId, stopReason, began, userPrompted)
+        }
     }
     val startedAt = turn.startedAt
     if (isBusy) turnStarts[sid] = startedAt ?: turnStarts[sid] ?: Clock.now() else turnStarts.remove(sid)
@@ -309,9 +321,29 @@ internal fun AppModel.refreshPendingCounts() {
 internal fun AppModel.withPendingCounts(list: List<SessionSummary>): List<SessionSummary> =
     list.map { row -> row.copy(pendingCount = s.pending.values.count { it.sessionId == row.id }) }
 
-private fun AppModel.turnEndedOffScreen(sid: String, a: String, stopReason: String?, began: Long?) {
+private fun AppModel.turnEndedOffScreen(sid: String, a: String, stopReason: String?, began: Long?, userPrompted: Boolean = false) {
+    if (ProjectAlertPolicy.coversTurnEnd(sid, s.projectsBoard, userPrompted)) return
     if (!hooks.alertTurnEnd(sid, a, s.agentLabel(a), s.conversationTitle(sid) ?: stores[sid]?.title, stopReason, began)) return
-    scope.launch { runCatching { link.call("bridge/noticed", NoticedParams(agent = a, sessionId = sid, turnEnd = true).toProtocolJson(), 10_000) } }
+    noticedTurnEnd(sid, a)
+}
+
+private fun AppModel.noticedTurnEnd(sid: String, agent: String) {
+    scope.launch { runCatching { link.call("bridge/noticed", NoticedParams(agent = agent, sessionId = sid, turnEnd = true).toProtocolJson(), 10_000) } }
+}
+
+internal fun AppModel.updateProjectAlerts() {
+    val board = s.projectsBoard ?: return
+    val (nextState, diff) = ProjectAlertPolicy.diff(board, isAgentReady = { s.isReady(it) }, state = projectAlertState)
+    projectAlertState = nextState
+    if (sceneActive || !s.alertsHere) return
+    for ((key, item) in diff.toPost) {
+        val agent = item.aboutAgent ?: "agy"
+        val sid = item.aboutSessionId ?: "project.$key"
+        val stopReason = if (item.isFailure) "error" else "end_turn"
+        if (hooks.alertTurnEnd(sid, agent, s.agentLabel(agent), item.subtitle, stopReason, null)) {
+            item.aboutSessionId?.let { noticedTurnEnd(it, agent) }
+        }
+    }
 }
 
 private const val CHUNK_FLUSH_DELAY_MS = 16L

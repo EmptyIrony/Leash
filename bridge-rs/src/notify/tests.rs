@@ -289,24 +289,40 @@ fn place(task: bool, by_user: bool) -> PlaceFn {
 }
 
 #[test]
-fn a_projects_conversations_push_what_needs_you_not_every_turns_end() {
-    // a task's turn ends: its project's notices speak for it
+fn a_projects_conversations_push_coordinator_turns_requests_and_direct_user_task_turns() {
+    // a coordinator-driven task's turn ends: silent (coordinator answers for it, or fallback Notice fires)
     let r = rig(obj! { "detail" => true, "lang" => "en" }, vec![], 200);
     r.n.set_place(place(true, false));
     r.end_turn("end_turn", 1000);
     r.end_turn("error", 1000);
     assert!(r.sent().is_empty());
+    // a task's permission/question request always alerts directly
     r.ask("claude:r1");
     assert_eq!(r.sent()[0].get("url").as_str(), Some("leash://project?id=p+1&task=t1"));
-    // the coordinator: only a turn the user started
+    // a task conversation the user wrote into directly behaves like an ordinary conversation
+    r.n.set_place(place(true, true));
+    r.end_turn("end_turn", 1000);
+    let sent = r.sent();
+    assert_eq!((sent.len(), sent[1].get("url").as_str()), (2, Some("leash://project?id=p+1&task=t1")));
+    // the coordinator: every turn end notifies when away, including a short turn woken by task news
     let r = rig(obj! { "detail" => true, "lang" => "en" }, vec![], 200);
     r.n.set_place(place(false, false));
-    r.end_turn("end_turn", 1000);
-    assert!(r.sent().is_empty());
+    r.end_turn("end_turn", 500);
+    let sent = r.sent();
+    assert_eq!((sent.len(), sent[0].get("url").as_str()), (1, Some("leash://project?id=p+1")));
     r.n.set_place(place(false, true));
     r.end_turn("end_turn", 1000);
     let sent = r.sent();
-    assert_eq!((sent.len(), sent[0].get("url").as_str()), (1, Some("leash://project?id=p+1")));
+    assert_eq!((sent.len(), sent[1].get("url").as_str()), (2, Some("leash://project?id=p+1")));
+    // a coordinator turn end already alerted by Leash in the background (bridge/noticed) is not pushed again
+    let bg = client(0, true, false);
+    let r = rig(obj! { "detail" => true, "lang" => "en" }, vec![bg], 200);
+    r.n.set_place(place(false, false));
+    let now = rt::now_ms();
+    r.end_turn("end_turn", 500);
+    { let mut m = r.hub.sessions.lock().unwrap(); let s = m.get_mut("s1").unwrap(); s.turn_ended_at = Some(now); s.end_noticed_at = Some(now + 1); }
+    rt::sleep_ms(GRACE + SLACK);
+    assert!(r.sent().is_empty(), "noticed coordinator turn end is not pushed again");
 }
 
 #[test]
