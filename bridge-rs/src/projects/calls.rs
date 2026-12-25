@@ -32,6 +32,12 @@ impl Projects {
                 let mut st = self.lock();
                 let x = st.project_mut(&id).ok_or_else(|| super::no_project(&id))?;
                 if x.archived_at.take().is_some() { x.touch(); }
+                if let Some(sid) = x.coordinator.session_id.clone() {
+                    if let Some(h) = self.hubs.get(&x.agent) {
+                        h.mark_project(&sid, Some(&id));
+                        self.grant_coordinator(h, x, &sid);
+                    }
+                }
                 self.start_coordinator(&mut st, &id);
                 self.changed(&mut st);
                 self.project_result(&st, &id)
@@ -154,6 +160,9 @@ impl Projects {
             p.batch = false;
             if let Some(t) = p.wake_timer.take() { rt::clear_timer(t); }
             cancels.extend(std::mem::take(&mut p.coordinator.sending));
+            if let Some(sid) = p.coordinator.session_id.as_deref() {
+                if let Some(h) = self.hubs.get(&p.agent) { h.mark_project(sid, None); }
+            }
             busy.extend(p.coordinator.session_id.clone().map(|s| (p.agent.clone(), s)));
             for t in p.tasks.iter_mut() {
                 let pending = std::mem::take(&mut t.sending);

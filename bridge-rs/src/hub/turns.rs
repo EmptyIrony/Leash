@@ -402,8 +402,10 @@ impl Hub {
         s.accum_models.clear();
         s.turn_usage_fallback = None;
         s.turn_cost_latest = None;
-        s.turn_ended_at = Some(rt::now_ms());
-        if lock_own_writes { s.ext_baseline = Some((rt::now_ms() + 3000) as f64); }   // our own turn just wrote the shared status DB
+        let now = rt::now_ms();
+        s.turn_ended_at = Some(now);
+        s.last_active = now;
+        if lock_own_writes { s.ext_baseline = Some((now + 3000) as f64); }   // our own turn just wrote the shared status DB
         self.publish_cache(&mut st, sid);
         let s = st.sessions.get_mut(sid).unwrap();
         // Queued messages go out right away (running stays true, no idle blip); a plain Stop or a failure keeps them.

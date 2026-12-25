@@ -10,6 +10,9 @@ use crate::protocol::{self, CallFailure, CallProblem, LockHolder, SessionLockedP
 use crate::rt::{self, Deferred};
 use std::collections::HashMap;
 
+/// Idle close limit for an active project's current coordinator: past claude-agent-acp's 54-minute idle compaction.
+pub const COORDINATOR_IDLE_CLOSE_MS: u64 = 60 * 60 * 1000;
+
 impl Hub {
     /// Sessions another live client has open (cached briefly; None when off or the check failed = fail open).
     pub(crate) fn foreign_locks(&self, max_age_ms: u64) -> Option<Value> {
@@ -133,6 +136,8 @@ impl Hub {
     }
 
     /// Close sessions nobody is watching (each loaded Claude session is a live `claude` process).
+    /// Current coordinators of active projects get at least `COORDINATOR_IDLE_CLOSE_MS` (60 min) so
+    /// claude-agent-acp's 54-minute idle compaction can run; a higher `idle_close_ms` wins.
     pub fn close_idle_sessions(&self, now: u64) -> Vec<String> {
         let (agent, candidates) = {
             let st = self.lock();
@@ -147,7 +152,9 @@ impl Hub {
                 let Some(s) = st.sessions.get(&sid) else { continue };
                 if !s.loaded || s.loading.is_some() || busy_id(&st, &sid) || !s.subscribers.is_empty() { continue; }
                 if st.pending.values().any(|p| p.session_id == sid) { continue; }
-                if now.saturating_sub(s.last_active) < self.idle_close_ms { continue; }
+                let is_coordinator = st.project_sessions.get(&sid).is_some_and(|p| !p.is_empty());
+                let limit_ms = if is_coordinator { self.idle_close_ms.max(COORDINATOR_IDLE_CLOSE_MS) } else { self.idle_close_ms };
+                if now.saturating_sub(s.last_active) < limit_ms { continue; }
             }
             let _ = agent.call("session/close", obj! { "sessionId" => sid.as_str() }, 15000);
             if let Some(s) = self.lock().sessions.get_mut(&sid) { s.loaded = false; }

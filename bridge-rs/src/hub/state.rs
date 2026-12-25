@@ -316,7 +316,7 @@ pub struct State {
     pub hidden_sessions: HashSet<String>,
     /// Sessions that were running when the previous bridge shut down; shown as `agent_exited` on first attach.
     pub interrupted_on_restart: HashSet<String>,
-    /// this bridge's wrapper key and the projects' conversations: "", or for a coordinator's the project's id
+    /// this bridge's wrapper key and the projects' conversations: "", or for an active project's current coordinator its project id
     pub project_key: String,
     pub project_sessions: HashMap<String, String>,
     /// Antigravity Orchestrator toggle (None: agent has no Orchestrator; Some(bool): global preference, default true)

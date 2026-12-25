@@ -1500,3 +1500,215 @@ fn file_scope_and_produced_in_handle_multibyte_utf8_around_prefix_offsets() {
     }
     assert_eq!((t_unc.task.stats.files, t_unc.task.stats.adds), (1, 2));
 }
+
+#[test]
+fn coordinator_idle_close_uses_60_min_limit_and_locks_still_release_it() {
+    use crate::hub::COORDINATOR_IDLE_CLOSE_MS;
+    const MIN: u64 = 60 * 1000;
+    assert_eq!(COORDINATOR_IDLE_CLOSE_MS, 60 * MIN);
+
+    let lock_state: Arc<Mutex<Value>> = Arc::new(Mutex::new(obj! { "now" => 1000, "held" => arr![], "touched" => obj! {} }));
+    let ls = lock_state.clone();
+    let t = setup_with(move |id, o| {
+        o.idle_close_ms = if id == "codex" { 90 * MIN } else { 20 * MIN };
+        o.agent_env.insert("MOCK_FORK".into(), "1".into());
+        o.agent_env.insert("MOCK_AIR_FORK".into(), "1".into());
+        if id == "claude" {
+            let ls = ls.clone();
+            o.locks = Locks::With(Arc::new(move || Ok(ls.lock().unwrap().clone())));
+            o.locks_max_age_ms = 0;
+            o.lock_sweep_ms = 0;
+        }
+    }, false);
+    let is_loaded = |h: &Hub, sid: &str| h.session_view(sid).is_some_and(|v| v.loaded);
+
+    // Active projects on two different agents (20m ordinary vs 90m ordinary > 60m coordinator floor).
+    let pid = t.create(obj! {});
+    let pid_codex = t.call("create", obj! { "name" => "Other", "agent" => "codex", "cwd" => format!("{}/game", t.home) }).unwrap().at(&["project", "id"]).to_js_string();
+    let coord_codex = t.wait("codex coordinator", || t.project(&pid_codex).coordinator.session_id);
+
+    // Ordinary session (no subscriber).
+    let ordinary = t.claude.new_session(None, obj! { "cwd" => format!("{}/game", t.home) }).unwrap().get("sessionId").to_js_string();
+
+    // Task session (wait until it finishes its turn so it is idle).
+    let tid = t.spawn(&pid, "Work", "do it", Value::object());
+    let task_sid = t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview).session_id.unwrap();
+    t.quiet(&pid);
+
+    // Earlier coordinator via coordinatorReset.
+    let old_coord = t.project(&pid).coordinator.session_id.unwrap();
+    t.call("coordinatorReset", obj! { "projectId" => pid.as_str() }).unwrap();
+    let coord = t.project(&pid).coordinator.session_id.unwrap();
+    assert_ne!(coord, old_coord);
+    t.quiet(&pid);
+
+    // Archived project (prompted first so `used == true` survives a restart).
+    let pid_arch = t.create(obj! {});
+    let arch_coord = t.project(&pid_arch).coordinator.session_id.unwrap();
+    t.claude.prompt(None, obj! { "sessionId" => arch_coord.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "hello" }] }).unwrap();
+    t.call("archive", obj! { "projectId" => pid_arch.as_str() }).unwrap();
+
+    // Past the ordinary 20-minute limit: ordinary, task, earlier coordinator, and archived project's coordinator close;
+    // both active current coordinators stay loaded.
+    let base = rt::now_ms();
+    let closed_20 = t.claude.close_idle_sessions(base + 20 * MIN + 1000);
+    for sid in [&ordinary, &task_sid, &old_coord, &arch_coord] {
+        assert!(closed_20.contains(sid), "expected {} closed at ordinary limit, got {:?}", sid, closed_20);
+        assert!(!is_loaded(&t.claude, sid));
+    }
+    assert!(is_loaded(&t.claude, &coord), "current coordinator must stay loaded past ordinary limit");
+    assert!(t.claude.close_idle_sessions(base + 59 * MIN).is_empty(), "current coordinator stays loaded before 60m");
+    assert!(is_loaded(&t.claude, &coord));
+
+    // Past 60 minutes: claude's coordinator closes; codex's (idleCloseMin = 90 > 60) stays loaded until 90m.
+    assert_eq!(t.claude.close_idle_sessions(base + 60 * MIN + 1000), vec![coord.clone()]);
+    assert!(!is_loaded(&t.claude, &coord), "current coordinator must close past 60m");
+    assert!(t.codex.close_idle_sessions(base + 60 * MIN + 1000).is_empty(), "higher idleCloseMin (90m) must win over 60m");
+    assert!(is_loaded(&t.codex, &coord_codex));
+    assert_eq!(t.codex.close_idle_sessions(base + 90 * MIN + 1000), vec![coord_codex.clone()]);
+    assert!(!is_loaded(&t.codex, &coord_codex));
+
+    // Reload coordinator and replace it via undo: old coordinator closes at 20m, replacement uses 60m.
+    t.claude.ensure_loaded(&coord, None).unwrap();
+    t.claude.prompt(Some(&t.phone), obj! { "sessionId" => coord.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "turn 1" }] }).unwrap();
+    let undo = t.claude.undo(Some(&t.phone), &obj! { "sessionId" => coord.as_str(), "userIndex" => 1, "revertFiles" => false }).unwrap();
+    let replaced_coord = undo.get("newSessionId").to_js_string();
+    assert_ne!(replaced_coord, coord);
+    t.wait("coordinator updated after undo", || (t.project(&pid).coordinator.session_id.as_deref() == Some(replaced_coord.as_str())).then_some(()));
+    t.claude.unwatch(&coord, &t.phone);
+    t.claude.unwatch(&replaced_coord, &t.phone);
+    let after_undo = rt::now_ms();
+    assert_eq!(t.claude.close_idle_sessions(after_undo + 20 * MIN + 1000), vec![coord.clone()]);
+    assert!(!is_loaded(&t.claude, &coord));
+    assert!(is_loaded(&t.claude, &replaced_coord), "post-undo coordinator must stay loaded past ordinary limit");
+
+    // After archiving, the ordinary 20-minute limit applies immediately.
+    t.call("archive", obj! { "projectId" => pid.as_str() }).unwrap();
+    assert_eq!(t.claude.close_idle_sessions(after_undo + 20 * MIN + 1000), vec![replaced_coord.clone()]);
+    assert!(!is_loaded(&t.claude, &replaced_coord), "archived coordinator must close at ordinary limit");
+
+    // Restoring (unarchiving) restores the 60-minute limit once loaded.
+    t.call("restore", obj! { "projectId" => pid.as_str() }).unwrap();
+    t.claude.ensure_loaded(&replaced_coord, None).unwrap();
+    let after_restore = rt::now_ms();
+    assert!(t.claude.close_idle_sessions(after_restore + 20 * MIN + 1000).is_empty());
+    assert!(is_loaded(&t.claude, &replaced_coord), "restored coordinator must stay loaded past ordinary limit");
+
+    // After a bridge restart (introduce from projects.json): archived project's coordinator closes at ordinary limit,
+    // while active project's current coordinator stays loaded until 60m.
+    t.p.save_now();
+    t.p.stop();
+    let mut t = t;
+    t.p = Projects::new(ProjectsOptions::new(vec![]));
+    t.p = t.open_projects();
+    t.claude.ensure_loaded(&arch_coord, None).unwrap();
+    let after_restart = rt::now_ms();
+    assert_eq!(t.claude.close_idle_sessions(after_restart + 20 * MIN + 1000), vec![arch_coord.clone()]);
+    assert!(!is_loaded(&t.claude, &arch_coord), "archived coordinator reloaded after restart must close at ordinary limit");
+    assert!(is_loaded(&t.claude, &replaced_coord), "active coordinator stays loaded past ordinary limit after restart");
+    assert_eq!(t.claude.close_idle_sessions(after_restart + 60 * MIN + 1000), vec![replaced_coord.clone()]);
+    assert!(!is_loaded(&t.claude, &replaced_coord));
+
+    // Open elsewhere still takes precedence and releases a current coordinator immediately.
+    t.claude.ensure_loaded(&replaced_coord, None).unwrap();
+    *lock_state.lock().unwrap() = obj! {
+        "now" => 2000,
+        "held" => arr![obj! { "sessionId" => replaced_coord.as_str(), "pid" => 4242, "entrypoint" => "cli", "status" => "busy", "basis" => "busy" }],
+        "touched" => obj! {}
+    };
+    assert_eq!(t.claude.sweep_locks(), vec![replaced_coord.clone()]);
+    assert!(!is_loaded(&t.claude, &replaced_coord), "coordinator open elsewhere must still be released");
+
+    // Changed elsewhere (touched > ext_baseline) also releases a current coordinator.
+    *lock_state.lock().unwrap() = obj! { "now" => 3000, "held" => arr![], "touched" => obj! {} };
+    t.claude.attach(None, &obj! { "sessionId" => replaced_coord.as_str() }).unwrap();
+    assert!(is_loaded(&t.claude, &replaced_coord));
+    *lock_state.lock().unwrap() = obj! { "now" => 4000, "held" => arr![], "touched" => obj! { replaced_coord.as_str() => 3500 } };
+    assert_eq!(t.claude.sweep_locks(), vec![replaced_coord.clone()]);
+    assert!(!is_loaded(&t.claude, &replaced_coord), "coordinator changed elsewhere must still be released");
+
+    t.done();
+}
+
+#[test]
+fn idle_compaction_updates_last_active_at_start_and_end_without_sticking() {
+    use crate::hub::COORDINATOR_IDLE_CLOSE_MS;
+    const MIN: u64 = 60 * 1000;
+
+    let t = setup_with(|id, o| {
+        if id == "claude" {
+            o.idle_close_ms = 20 * MIN;
+            o.prompt_cache = crate::usage::cache::CachePolicy::Reported;
+        }
+    }, false);
+    let is_loaded = |sid: &str| t.claude.session_view(sid).is_some_and(|v| v.loaded);
+    let last_active = |sid: &str| t.claude.lock().sessions.get(sid).unwrap().last_active;
+    let set_last_active = |sid: &str, ts: u64| { t.claude.lock().sessions.get_mut(sid).unwrap().last_active = ts; };
+
+    let pid = t.create(obj! {});
+    let coord = t.project(&pid).coordinator.session_id.unwrap();
+    let meta = || obj! { "claudeCode" => obj! { "toolName" => "compact" } };
+
+    // Simulate 54 idle minutes (just when claude-agent-acp triggers idle /compact).
+    let now = rt::now_ms();
+    set_last_active(&coord, now - 54 * MIN);
+    assert!(t.claude.close_idle_sessions(now).is_empty(), "54m idle is still under 60m limit");
+
+    // 1. Compaction starts: last_active jumps forward, staying loaded 59m later, and if it never ends it still closes at 60m.
+    let before_start = rt::now_ms();
+    t.claude.on_agent_notification("session/update", obj! {
+        "sessionId" => coord.as_str(),
+        "update" => obj! { "sessionUpdate" => "tool_call", "toolCallId" => "c1", "title" => "Compact conversation", "kind" => "think", "status" => "in_progress", "_meta" => meta() }
+    });
+    let start_active = last_active(&coord);
+    assert!(start_active >= before_start, "compaction start must update last_active");
+    assert!(t.claude.close_idle_sessions(start_active + 59 * MIN).is_empty(), "must stay loaded 59m after compaction start");
+    assert!(is_loaded(&coord));
+    assert_eq!(t.claude.close_idle_sessions(start_active + COORDINATOR_IDLE_CLOSE_MS), vec![coord.clone()], "unfinished compaction must still close 60m after start");
+    assert!(!is_loaded(&coord));
+
+    // 2. Compaction start + end: end updates last_active again and starts a fresh 60-minute idle window.
+    t.claude.ensure_loaded(&coord, None).unwrap();
+    let before_start2 = rt::now_ms();
+    t.claude.on_agent_notification("session/update", obj! {
+        "sessionId" => coord.as_str(),
+        "update" => obj! { "sessionUpdate" => "tool_call", "toolCallId" => "c2", "title" => "Compact conversation", "kind" => "think", "status" => "in_progress", "_meta" => meta() }
+    });
+    assert!(last_active(&coord) >= before_start2);
+    set_last_active(&coord, before_start2 - 10_000);
+    let before_end = rt::now_ms();
+    t.claude.on_agent_notification("session/update", obj! {
+        "sessionId" => coord.as_str(),
+        "update" => obj! { "sessionUpdate" => "tool_call_update", "toolCallId" => "c2", "status" => "completed", "_meta" => meta() }
+    });
+    t.claude.on_agent_notification("session/update", obj! {
+        "sessionId" => coord.as_str(),
+        "update" => obj! { "sessionUpdate" => "tool_call_update", "toolCallId" => "c2", "_meta" => meta(),
+            "rawOutput" => obj! { "trigger" => "idle", "preTokens" => 260_000, "postTokens" => 20_000, "durationMs" => 45_000 } }
+    });
+    let end_active = last_active(&coord);
+    assert!(end_active >= before_end, "compaction end must update last_active");
+    assert!(t.claude.close_idle_sessions(end_active + 59 * MIN).is_empty(), "fresh 60m window must start after compaction ends");
+    assert!(is_loaded(&coord));
+    assert_eq!(t.claude.close_idle_sessions(end_active + COORDINATOR_IDLE_CLOSE_MS), vec![coord.clone()]);
+    assert!(!is_loaded(&coord));
+
+    // 3. Raw SDK assistant message (model request outside a Leash prompt) also advances last_active.
+    t.claude.ensure_loaded(&coord, None).unwrap();
+    let before_raw = rt::now_ms();
+    set_last_active(&coord, before_raw - 54 * MIN);
+    t.claude.on_agent_notification("_claude/sdkMessage", obj! {
+        "sessionId" => coord.as_str(),
+        "message" => obj! {
+            "type" => "assistant",
+            "parent_tool_use_id" => Value::Null,
+            "message" => obj! { "id" => "m1", "model" => "claude-opus-5-6", "usage" => obj! { "input_tokens" => 100, "output_tokens" => 10 } }
+        }
+    });
+    let raw_active = last_active(&coord);
+    assert!(raw_active >= before_raw, "raw SDK assistant message must update last_active");
+    assert!(t.claude.close_idle_sessions(raw_active + 59 * MIN).is_empty());
+    assert!(is_loaded(&coord));
+
+    t.done();
+}
