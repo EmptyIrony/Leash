@@ -48,12 +48,19 @@ struct ImageLoadingBox: View {
                 .init(color: .clear, location: 1.0),
             ]
         } else {
+            // Keep RGB near-white across every stop (never transparent black `.clear` or saturated low-alpha hues)
+            // so straight-RGBA gradient interpolation cannot bleed dark/violet/teal stripes, and follow a raised-cosine
+            // bell for zero visible edge.
             [
-                .init(color: .clear, location: 0.0),
-                .init(color: Theme.accent.opacity(0.035), location: 0.22),
-                .init(color: Color.white.opacity(0.68), location: 0.50),
-                .init(color: Theme.running.opacity(0.035), location: 0.78),
-                .init(color: .clear, location: 1.0),
+                .init(color: Color(paletteHex: 0xF8FAFF, opacity: 0.000), location: 0.00),
+                .init(color: Color(paletteHex: 0xF7F9FF, opacity: 0.045), location: 0.12),
+                .init(color: Color(paletteHex: 0xF9FAFF, opacity: 0.160), location: 0.25),
+                .init(color: Color(paletteHex: 0xFDFEFF, opacity: 0.330), location: 0.37),
+                .init(color: Color(paletteHex: 0xFFFFFF, opacity: 0.420), location: 0.50),
+                .init(color: Color(paletteHex: 0xFBFEFF, opacity: 0.330), location: 0.63),
+                .init(color: Color(paletteHex: 0xF6FCFE, opacity: 0.160), location: 0.75),
+                .init(color: Color(paletteHex: 0xF6FCFE, opacity: 0.045), location: 0.88),
+                .init(color: Color(paletteHex: 0xF6FCFE, opacity: 0.000), location: 1.00),
             ]
         }
     }
@@ -103,18 +110,27 @@ struct ImageLoadingBox: View {
 
     private func sweepCanvas(phase: Double) -> some View {
         let stops = sweepStops
+        let isDark = scheme == .dark
         return Canvas { ctx, size in
             let progress = Shimmer.sweepProgress(phase: phase)
             guard progress > 0 && progress < 1, size.width > 0, size.height > 0 else { return }
-            let band = Shimmer.band(span: size.width, phase: phase)
-            let x0 = band.lead
+            let x0: CGFloat
+            let bandWidth: CGFloat
+            if isDark {
+                let band = Shimmer.band(span: size.width, phase: phase)
+                x0 = band.lead
+                bandWidth = band.width
+            } else {
+                bandWidth = max(size.width * 1.15, 200)
+                x0 = -bandWidth + (size.width + bandWidth) * CGFloat(progress)
+            }
             let rect = CGRect(x: 0, y: 0, width: size.width, height: size.height)
             ctx.fill(
                 Path(rect),
                 with: .linearGradient(
                     Gradient(stops: stops),
                     startPoint: CGPoint(x: x0, y: 0),
-                    endPoint: CGPoint(x: x0 + band.width, y: band.width * 0.18)
+                    endPoint: CGPoint(x: x0 + bandWidth, y: bandWidth * 0.18)
                 )
             )
         }

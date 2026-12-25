@@ -414,9 +414,9 @@ private struct PhoneQRChatSheet: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            PhoneChatFrame(title: "1. Skeleton (shimmer t = 0.42)", dark: dark) {
+            PhoneChatFrame(title: "1. Skeleton (shimmer t = 0.46)", dark: dark) {
                 UserCaseProse(dark: dark)
-                ImageLoadingBox(fileName: "qr.png", cornerRadius: 12, fixedPhase: 0.42)
+                ImageLoadingBox(fileName: "qr.png", cornerRadius: 12, fixedPhase: 0.46)
                     .frame(maxWidth: ImageLoadingBox.defaultMaxWidth)
                     .frame(height: ImageLoadingBox.defaultHeight)
             }
@@ -454,7 +454,7 @@ private struct PhoneShapesMatrixSheet: View {
             PhoneChatFrame(title: "Loading (known header sizes)", dark: dark) {
                 shapeLabel("Wide 1200×675 · screenshot.png")
                 ImageFit(pixelSize: wide.2, maxWidth: 480, maxHeight: 320) {
-                    ImageLoadingBox(fileName: "screenshot.png", cornerRadius: 12, fixedPhase: 0.44)
+                    ImageLoadingBox(fileName: "screenshot.png", cornerRadius: 12, fixedPhase: 0.50)
                 }
                 shapeLabel("Tall 600×1200 · mobile-flow.png")
                 ImageFit(pixelSize: tall.2, maxWidth: 480, maxHeight: 320) {
@@ -462,7 +462,7 @@ private struct PhoneShapesMatrixSheet: View {
                 }
                 shapeLabel("Square 600×600 · qr.png")
                 ImageFit(pixelSize: qr.2, maxWidth: 480, maxHeight: 320) {
-                    ImageLoadingBox(fileName: "qr.png", cornerRadius: 12, fixedPhase: 0.38)
+                    ImageLoadingBox(fileName: "qr.png", cornerRadius: 12, fixedPhase: 0.46)
                 }
             }
             PhoneChatFrame(title: "Loaded", dark: dark) {
