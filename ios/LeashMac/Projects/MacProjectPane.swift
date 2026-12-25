@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The workspace's pane: Tasks, Notes and Reports behind a slim tab bar. Under the coordinator it can take the whole
+/// The workspace's pane: Tasks, Notes and Reports behind a slim tab bar. Over the coordinator it can take the whole
 /// window or fold to its bar.
 struct MacProjectPane: View {
     let project: Project
@@ -29,7 +29,7 @@ struct MacProjectPane: View {
     @ViewBuilder private func content(_ size: CGSize) -> some View {
         switch state.tab {
         case .tasks:
-            MacProjectTasksPane(project: project, state: state, size: size, beside: layout.kind != .side && size.width >= MacProjectLayout.splitPaneFrom)
+            MacProjectTasksPane(project: project, state: state, size: size, beside: layout.kind != .side && size.width >= MacProjectLayout.listAndTaskFrom)
         case .notes:
             ProjectNotesView(projectId: project.id)
                 .id(project.id)
@@ -112,7 +112,7 @@ private struct MacProjectTabBar: View {
         icon(maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", maximized ? Text("Restore Size") : Text("Maximize")) {
             state.paneMode = maximized ? .split : .maximized
         }
-        icon(folded ? "chevron.up" : "chevron.down", folded ? Text("Restore Size") : Text("Collapse")) {
+        icon(folded ? "chevron.down" : "chevron.up", folded ? Text("Restore Size") : Text("Collapse")) {
             state.paneMode = folded ? .split : .collapsed
         }
     }
@@ -179,7 +179,7 @@ private struct MacProjectTasksPane: View {
     }
 
     private func detail(_ task: ProjectTask) -> some View {
-        ProjectTaskDetailView(projectId: project.id, taskId: task.id)
+        ProjectTaskDetailView(projectId: project.id, taskId: task.id, showsCommands: beside, isShort: size.height < 340)
             .id(task.id)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -201,7 +201,6 @@ private struct MacProjectTaskBar: View {
     let project: Project
     let task: ProjectTask
     let close: () -> Void
-    @Environment(\.projectRouter) private var router
 
     var body: some View {
         HStack(spacing: 4) {
@@ -219,31 +218,7 @@ private struct MacProjectTaskBar: View {
             .buttonStyle(.plain)
             .help(Text("Back (Esc)"))
             Spacer(minLength: 8)
-            if let sid = task.sessionId {
-                Button { router.openSession(sid) } label: {
-                    Image(systemName: "bubble.left.and.text.bubble.right")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .macHover()
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(Text("Open Full Conversation"))
-                .accessibilityLabel(Text("Open Full Conversation"))
-            }
-            Menu {
-                ProjectTaskMenu(project: project, task: task, router: router)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .customLabelMenu()
-            .fixedSize()
-            .accessibilityLabel(Text("More"))
+            MacProjectTaskCommands(project: project, task: task)
         }
         .padding(.horizontal, 8)
         .frame(height: 34)

@@ -6,21 +6,39 @@ struct ProjectTaskDetailView: View {
     // scroll content and the reply dock; no navigation title or toolbar
     let projectId: String
     let taskId: String
+    #if os(macOS)
+    /// Its conversation and menu beside the title: no bar over the page has them.
+    var showsCommands = false
+    /// Little height to share between the page and its dock.
+    var isShort = false
+    #endif
     private var projects: ProjectsModel { .shared }
 
     var body: some View {
         if let project = projects.project(projectId), let task = projects.task(taskId, in: projectId) {
-            ProjectTaskPage(project: project, task: task)
+            page(project, task)
                 .id(taskId)
         } else {
             ProjectTaskGoneView()
         }
+    }
+
+    private func page(_ project: Project, _ task: ProjectTask) -> some View {
+        #if os(macOS)
+        ProjectTaskPage(project: project, task: task, showsCommands: showsCommands, isShort: isShort)
+        #else
+        ProjectTaskPage(project: project, task: task)
+        #endif
     }
 }
 
 private struct ProjectTaskPage: View {
     let project: Project
     let task: ProjectTask
+    #if os(macOS)
+    let showsCommands: Bool
+    let isShort: Bool
+    #endif
 
     @State private var reply = ProjectReplyState()
     @State private var width: CGFloat = 0
@@ -34,6 +52,31 @@ private struct ProjectTaskPage: View {
     private var entries: [ProjectEntry]? { projects.details[task.id]?.entries }
 
     var body: some View {
+        docked
+            .environment(\.embedAgent, task.agent)
+            .environment(\.transcriptSession, task.sessionId)
+            .task(id: LoadKey(updatedAt: task.updatedAt, live: !projects.isStale, attempt: attempt)) { await load() }
+            .onAppear(perform: takeReplyRequest)
+            .onChange(of: presenter.replyTo) { _, _ in takeReplyRequest() }
+            .onChange(of: entries, initial: true) { _, now in
+                if let now { withAnimation(Motion.layout) { reply.settle(now) } }
+            }
+    }
+
+    private var docked: some View {
+        #if os(macOS)
+        // under the page, not over it: whatever the reply grows to, neither covers the other
+        VStack(spacing: 0) {
+            page.frame(minHeight: 0)
+            MacProjectTaskDock(project: project, task: task, reply: reply, isShort: isShort)
+                .layoutPriority(1)
+        }
+        #else
+        page.safeAreaBar(edge: .bottom, spacing: 0) { dock }
+        #endif
+    }
+
+    private var page: some View {
         ScrollView {
             content
                 .padding(.horizontal, margin)
@@ -48,15 +91,6 @@ private struct ProjectTaskPage: View {
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .projectTaskHost()
-        .safeAreaBar(edge: .bottom, spacing: 0) { dock }
-        .environment(\.embedAgent, task.agent)
-        .environment(\.transcriptSession, task.sessionId)
-        .task(id: LoadKey(updatedAt: task.updatedAt, live: !projects.isStale, attempt: attempt)) { await load() }
-        .onAppear(perform: takeReplyRequest)
-        .onChange(of: presenter.replyTo) { _, _ in takeReplyRequest() }
-        .onChange(of: entries, initial: true) { _, now in
-            if let now { withAnimation(Motion.layout) { reply.settle(now) } }
-        }
     }
 
     // MARK: layout
@@ -86,14 +120,29 @@ private struct ProjectTaskPage: View {
 
     /// Where it stands and what it has made.
     @ViewBuilder private var standing: some View {
-        ProjectTaskHeader(task: task)
+        header
         waiting
         ProjectTaskErrors(keys: [task.id])
         result
         if task.worktree != nil {
+            #if os(macOS)
+            ProjectTaskSection(title: "Worktree") { ProjectWorktreeStrip(project: project, task: task) }
+            #else
             ProjectWorktreeStrip(project: project, task: task, showsMerge: task.status != .readyForReview)
+            #endif
         }
         ProjectOutputsSection(outputs: task.outputs, agent: task.agent, sessionId: task.sessionId)
+    }
+
+    private var header: some View {
+        #if os(macOS)
+        HStack(alignment: .top, spacing: 8) {
+            ProjectTaskHeader(task: task)
+            if showsCommands { MacProjectTaskCommands(project: project, task: task) }
+        }
+        #else
+        ProjectTaskHeader(task: task)
+        #endif
     }
 
     /// How it got there.
@@ -112,6 +161,16 @@ private struct ProjectTaskPage: View {
 
     @ViewBuilder private var result: some View {
         let summary = (task.summary ?? "").trimmed
+        #if os(macOS)
+        // what can be done with it is in the dock
+        if !summary.isEmpty {
+            ProjectTaskSection(title: "Result") {
+                MarkdownView(text: summary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .messageMenu(summary, markdown: true)
+            }
+        }
+        #else
         if !summary.isEmpty || task.status == .readyForReview {
             ProjectTaskSection(title: "Result") {
                 VStack(alignment: .leading, spacing: 14) {
@@ -127,6 +186,7 @@ private struct ProjectTaskPage: View {
                 .projectCard()
             }
         }
+        #endif
     }
 
     @ViewBuilder private var record: some View {
@@ -149,7 +209,7 @@ private struct ProjectTaskPage: View {
                 }
                 if let loadError { loadFailed(loadError) }
             }
-            .projectCard()
+            .projectPageBlock()
         }
     }
 
@@ -168,6 +228,7 @@ private struct ProjectTaskPage: View {
         .transition(Motion.reveal)
     }
 
+    #if os(iOS)
     private var dock: some View {
         ProjectReplyField(project: project, task: task, reply: reply)
             .frame(maxWidth: 760)
@@ -175,6 +236,7 @@ private struct ProjectTaskPage: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
     }
+    #endif
 
     // MARK: loading
 
@@ -223,22 +285,39 @@ private struct ProjectTaskHeader: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .accessibilityAddTraits(.isHeader)
-            ProjectStatusPill(task: task)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                AgentIcon(agent: task.agent, size: ProjectTaskMetrics.icon - 2)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
-                TimelineView(.periodic(from: .now, by: 30)) { tl in
-                    Text(verbatim: facts(tl.date))
-                        .font(ProjectTaskFont.meta)
-                        .foregroundStyle(Theme.textSecondary)
-                        .monospacedDigit()
-                        .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    ProjectStatusPill(task: task)
+                    about.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    ProjectStatusPill(task: task)
+                    about
                 }
             }
-            .accessibilityElement(children: .combine)
+            #else
+            ProjectStatusPill(task: task)
+            about
+            #endif
             if task.status == .working { ProjectTaskStepLine(step: task.step, live: task.running && task.handoff == nil) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var about: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            AgentIcon(agent: task.agent, size: ProjectTaskMetrics.icon - 2)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+            TimelineView(.periodic(from: .now, by: 30)) { tl in
+                Text(verbatim: facts(tl.date))
+                    .font(ProjectTaskFont.meta)
+                    .foregroundStyle(Theme.textSecondary)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func facts(_ now: Date) -> String {
@@ -260,7 +339,9 @@ private struct ProjectTaskConversations: View {
     private var projects: ProjectsModel { .shared }
 
     var body: some View {
+        #if os(iOS)
         let commands = ProjectTaskCommands(project: project, task: task)
+        #endif
         if !task.earlier.isEmpty {
             ProjectTaskSection(title: "Earlier Conversations") {
                 VStack(spacing: 0) {
@@ -272,12 +353,16 @@ private struct ProjectTaskConversations: View {
                         }
                     }
                 }
-                .projectCard(padding: 6)
+                .projectPageBlock(padding: 6, outset: 8)
             }
         }
+        #if os(iOS)
+        // the Mac has both beside the title
         if task.sessionId != nil || task.status != .done { links(commands) }
+        #endif
     }
 
+    #if os(iOS)
     private func links(_ commands: ProjectTaskCommands) -> some View {
         VStack(spacing: 0) {
             if task.sessionId != nil {
@@ -297,6 +382,7 @@ private struct ProjectTaskConversations: View {
         }
         .projectCard(padding: 6)
     }
+    #endif
 
     private func row<Content: View>(action: @escaping () -> Void, leaves: Bool = true, @ViewBuilder content: () -> Content) -> some View {
         Button(action: action) {

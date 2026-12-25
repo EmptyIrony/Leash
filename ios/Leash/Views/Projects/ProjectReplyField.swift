@@ -7,6 +7,8 @@ struct ProjectReplyField: View {
     let project: Project
     let task: ProjectTask
     let reply: ProjectReplyState
+    /// Lines it grows to before it scrolls.
+    var maxLines = 5
 
     @FocusState private var focused: Bool
     @State private var picksPhotos = false
@@ -61,7 +63,7 @@ struct ProjectReplyField: View {
         TextField("Reply", text: draft, prompt: Text(task.replyPrompt), axis: .vertical)
             .labelsHidden()
             .textFieldStyle(.plain)
-            .lineLimit(1...5)
+            .lineLimit(1...maxLines)
             #if os(macOS)
             .font(Theme.MacFont.composer)
             .onSubmit { submit(); focused = true }

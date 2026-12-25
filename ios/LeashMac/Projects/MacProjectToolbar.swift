@@ -129,13 +129,13 @@ private struct MacProjectPlacementMenu: View {
             Picker("Pane Position", selection: Binding(get: { prefs.placement }, set: { next in
                 withAnimation(Motion.layout) { prefs.placement = next }
             })) {
-                Label("Automatic", systemImage: "rectangle.and.arrow.up.right.and.arrow.down.left").tag(MacInspectorPlacement.auto)
-                Label("Bottom", systemImage: "rectangle.split.1x2").tag(MacInspectorPlacement.bottom)
-                Label("Right", systemImage: "rectangle.split.2x1").tag(MacInspectorPlacement.trailing)
+                Label("Automatic", systemImage: "rectangle.and.arrow.up.right.and.arrow.down.left").tag(MacProjectPanePlacement.auto)
+                Label("Right", systemImage: "rectangle.righthalf.inset.filled").tag(MacProjectPanePlacement.trailing)
+                Label("Top", systemImage: "rectangle.tophalf.inset.filled").tag(MacProjectPanePlacement.top)
             }
             .pickerStyle(.inline)
         } label: {
-            Label("Pane Position", systemImage: kind == .side ? "rectangle.split.2x1" : "rectangle.split.1x2")
+            Label("Pane Position", systemImage: kind == .side ? "rectangle.righthalf.inset.filled" : "rectangle.tophalf.inset.filled")
         }
         .menuIndicator(.hidden)
         .help(Text("Pane Position (⌥⌘L)"))
