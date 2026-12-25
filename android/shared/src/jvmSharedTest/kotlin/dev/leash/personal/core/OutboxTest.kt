@@ -228,6 +228,15 @@ class OutboxTest {
         now += 8L * 24 * 3600_000
         o.apply(PromptStatus(id, PromptState.Unknown))
         assertEquals(OutboxItem.State.Unsure, o.state(id))
+
+        // one that the bridge had taken is no question any more
+        for (state in listOf(PromptState.Unknown, PromptState.Unsure)) {
+            val taken = o.write("b")
+            o.take(taken)
+            now += 8L * 24 * 3600_000
+            o.apply(PromptStatus(taken, state))
+            assertNull("$state", o.state(taken))
+        }
     }
 
     /** Taken out of the bridge's queue to be edited, and the answer with its text got lost. */

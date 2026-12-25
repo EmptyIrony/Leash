@@ -372,11 +372,14 @@ final class Outbox {
     /// What the bridge says became of an item it was asked about.
     func apply(_ status: PromptStatus, now: Date = Date()) {
         guard let item = item(status.id), !isUnderWay(status.id) else { return }
+        let old = now.timeIntervalSince(item.writtenAt) >= Self.bridgeRemembers
+        // the bridge had taken it, and nobody can say more by now: no question for the user
+        if old, item.state == .taken, status.state == .unknown || status.state == .unsure { remove(item.id); return }
         switch status.state {
         case .unknown:
             // it never got there, or it waited in the queue of a bridge that restarted
             if item.state == .discarding { remove(item.id); return }
-            guard now.timeIntervalSince(item.writtenAt) < Self.bridgeRemembers else { setNotSent(item.id, .unsure); return }
+            if old { setNotSent(item.id, .unsure); return }
             change(item.id) {
                 $0.attempted = false
                 if $0.wantedBack == true { $0.state = .failed; $0.wantedBack = nil }

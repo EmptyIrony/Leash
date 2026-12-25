@@ -144,6 +144,14 @@ final class OutboxTests: XCTestCase {
         box.linkDown()
         box.apply(PromptStatus(id: id, state: .unknown), now: at(8 * 24 * 3600))
         XCTAssertEqual(box.item(id)?.state, .unsure)
+
+        // one that the bridge had taken is no question any more
+        for state in [PromptState.unknown, .unsure] {
+            let taken = message(box, "b")
+            box.take(taken)
+            box.apply(PromptStatus(id: taken, state: state), now: at(8 * 24 * 3600))
+            XCTAssertNil(box.item(taken), "\(state)")
+        }
     }
 
     /// Taken out of the bridge's queue to be edited, and the answer with its text got lost.

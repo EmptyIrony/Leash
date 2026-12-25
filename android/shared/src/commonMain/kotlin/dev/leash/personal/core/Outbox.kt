@@ -360,12 +360,15 @@ class Outbox(private val scope: CoroutineScope, private val store: OutboxStore? 
         val item = item(status.id) ?: return
         if (isUnderWay(item.id)) return
         val discarding = item.state == OutboxItem.State.Discarding
+        val old = Clock.now() - item.writtenAt >= BRIDGE_REMEMBERS_MS
+        // the bridge had taken it, and nobody can say more by now: no question for the user
+        if (old && item.state == OutboxItem.State.Taken && (status.state == PromptState.Unknown || status.state == PromptState.Unsure)) { remove(item.id); return }
         when (status.state) {
             // it never got there, or it waited in the queue of a bridge that restarted
             PromptState.Unknown -> when {
                 discarding -> {}
                 // the bridge does not remember one that old: it may have run
-                Clock.now() - item.writtenAt >= BRIDGE_REMEMBERS_MS -> setNotSent(item.id, OutboxItem.State.Unsure)
+                old -> setNotSent(item.id, OutboxItem.State.Unsure)
                 else -> change(item.id) {
                     it.copy(
                         attempted = false, wantedBack = false,
