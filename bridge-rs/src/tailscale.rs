@@ -18,8 +18,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub const SETTLE_MS: u64 = 4_000;
 /// Slow steady-state refresh while at least one tailnet client is on screen.
 pub const POLL_MS: u64 = 30_000;
-/// Timeout for a single `tailscale status --json` invocation.
-const CLI_TIMEOUT_MS: u64 = 3_000;
+/// Total time budget across all CLI candidates for a single probe round.
+const TOTAL_TIMEOUT_MS: u64 = 4_000;
+/// Per-candidate cap so one wedged binary cannot exhaust the whole budget before the next candidate runs.
+const CANDIDATE_TIMEOUT_MS: u64 = 2_500;
 
 /// How a client socket's remote IP should be handled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,9 +118,13 @@ pub fn parse_status(text: &str) -> Option<PeerTable> {
     }
     if let Some(peers) = j.get("Peer").as_object() {
         for (_, peer) in peers.iter() {
+            let peer_relay = peer.get("PeerRelay").as_str().map(str::trim).unwrap_or("");
             let cur_addr = peer.get("CurAddr").as_str().map(str::trim).unwrap_or("");
             let relay = peer.get("Relay").as_str().map(str::trim).unwrap_or("");
-            let path = if !cur_addr.is_empty() {
+            let path = if !peer_relay.is_empty() {
+                // Tailscale peer relay (non-DERP): never direct, and do not report a DERP city.
+                LinkPathPush { kind: LinkPathKind::Relayed, relay: None }
+            } else if !cur_addr.is_empty() {
                 LinkPathPush { kind: LinkPathKind::Direct, relay: None }
             } else if !relay.is_empty() {
                 LinkPathPush { kind: LinkPathKind::Relayed, relay: Some(relay.to_ascii_lowercase()) }
@@ -170,6 +176,10 @@ enum CliOutcome {
 fn run_cli(cmd: &str, args: &[&str], timeout_ms: u64) -> CliOutcome {
     let mut c = Command::new(cmd);
     c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // macOS Tailscale.app/Contents/MacOS/Tailscale is a combined GUI/CLI binary: without a tty/terminal
+    // (e.g. under launchd) it attempts to launch the GUI and prints a CLIError unless TAILSCALE_BE_CLI=1 is set.
+    #[cfg(target_os = "macos")]
+    c.env("TAILSCALE_BE_CLI", "1");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -209,30 +219,59 @@ fn run_cli(cmd: &str, args: &[&str], timeout_ms: u64) -> CliOutcome {
     }
 }
 
+fn probe_candidates(
+    candidates: &[&'static str],
+    cache: &Mutex<Option<&'static str>>,
+    total_budget_ms: u64,
+    per_candidate_ms: u64,
+    now_ms: &dyn Fn() -> u64,
+    run: &dyn Fn(&str, u64) -> CliOutcome,
+) -> Option<PeerTable> {
+    let deadline = now_ms().saturating_add(total_budget_ms);
+    let cached = *cache.lock().unwrap();
+
+    let try_one = |cmd: &'static str| -> Option<PeerTable> {
+        let remaining = deadline.saturating_sub(now_ms());
+        if remaining == 0 { return None; }
+        let budget = remaining.min(per_candidate_ms);
+        match run(cmd, budget) {
+            CliOutcome::Ok(out) => parse_status(&out),
+            CliOutcome::NotFound | CliOutcome::Failed => None,
+        }
+    };
+
+    if let Some(cmd) = cached {
+        if let Some(tbl) = try_one(cmd) {
+            return Some(tbl);
+        }
+        // Evict a cached candidate that fails or outputs non-JSON so a working fallback can replace it.
+        let mut g = cache.lock().unwrap();
+        if *g == Some(cmd) { *g = None; }
+    }
+
+    for &cmd in candidates {
+        if Some(cmd) == cached { continue; }
+        if now_ms() >= deadline { break; }
+        if let Some(tbl) = try_one(cmd) {
+            *cache.lock().unwrap() = Some(cmd);
+            return Some(tbl);
+        }
+    }
+    None
+}
+
 /// Probe the local `tailscaled` via its CLI. Returns `None` if missing, failed, timed out, or unparseable.
 pub fn probe_local() -> Option<PeerTable> {
     static CACHED: OnceLock<Mutex<Option<&'static str>>> = OnceLock::new();
     let cache = CACHED.get_or_init(|| Mutex::new(None));
-    let cached = *cache.lock().unwrap();
-    if let Some(cmd) = cached {
-        match run_cli(cmd, &["status", "--json"], CLI_TIMEOUT_MS) {
-            CliOutcome::Ok(out) => return parse_status(&out),
-            CliOutcome::NotFound => { *cache.lock().unwrap() = None; }
-            CliOutcome::Failed => return None,
-        }
-    }
-    for &cmd in cli_candidates() {
-        if Some(cmd) == cached { continue; }
-        match run_cli(cmd, &["status", "--json"], CLI_TIMEOUT_MS) {
-            CliOutcome::Ok(out) => {
-                *cache.lock().unwrap() = Some(cmd);
-                return parse_status(&out);
-            }
-            CliOutcome::NotFound => continue,
-            CliOutcome::Failed => return None,
-        }
-    }
-    None
+    probe_candidates(
+        cli_candidates(),
+        cache,
+        TOTAL_TIMEOUT_MS,
+        CANDIDATE_TIMEOUT_MS,
+        &rt::now_ms,
+        &|cmd, timeout_ms| run_cli(cmd, &["status", "--json"], timeout_ms),
+    )
 }
 
 pub type ProbeFn = Arc<dyn Fn() -> Option<PeerTable> + Send + Sync>;
@@ -475,6 +514,18 @@ mod tests {
                     "TailscaleIPs": ["100.64.1.4"],
                     "CurAddr": "",
                     "Relay": ""
+                },
+                "nodekey:peerrelay": {
+                    "TailscaleIPs": ["100.64.1.5"],
+                    "CurAddr": "",
+                    "Relay": "hkg",
+                    "PeerRelay": "198.51.100.10:40000:vni:1"
+                },
+                "nodekey:peerrelay_with_curaddr": {
+                    "TailscaleIPs": ["100.64.1.6"],
+                    "CurAddr": "203.0.113.8:41641",
+                    "Relay": "tok",
+                    "PeerRelay": "198.51.100.11:40000:vni:2"
                 }
             }
         }"#;
@@ -486,6 +537,8 @@ mod tests {
         assert_eq!(tbl.lookup("100.64.1.3".parse().unwrap()), LinkPathPush { kind: LinkPathKind::Relayed, relay: Some("tok".into()) });
         assert_eq!(tbl.lookup("fd7a:115c:a1e0::1:3".parse().unwrap()), LinkPathPush { kind: LinkPathKind::Relayed, relay: Some("tok".into()) });
         assert_eq!(tbl.lookup("100.64.1.4".parse().unwrap()), LinkPathPush { kind: LinkPathKind::Unknown, relay: None });
+        assert_eq!(tbl.lookup("100.64.1.5".parse().unwrap()), LinkPathPush { kind: LinkPathKind::Relayed, relay: None });
+        assert_eq!(tbl.lookup("100.64.1.6".parse().unwrap()), LinkPathPush { kind: LinkPathKind::Relayed, relay: None });
         assert_eq!(tbl.lookup("100.64.9.9".parse().unwrap()), LinkPathPush { kind: LinkPathKind::Unknown, relay: None });
 
         assert_eq!(parse_status("not json at all"), None);
@@ -498,6 +551,86 @@ mod tests {
         assert!(matches!(run_cli("__nonexistent_tailscale_bin_xyz__", &["status", "--json"], 200), CliOutcome::NotFound));
         #[cfg(unix)]
         assert!(matches!(run_cli("/bin/sleep", &["5"], 60), CliOutcome::Failed));
+        #[cfg(target_os = "macos")]
+        assert!(matches!(run_cli("/usr/bin/printenv", &["TAILSCALE_BE_CLI"], 500), CliOutcome::Ok(ref s) if s.trim() == "1"));
+    }
+
+    #[test]
+    fn probe_candidates_falls_back_on_failure_evicts_stale_cache_and_bounds_total_time() {
+        use std::sync::atomic::AtomicU64;
+
+        let ok_json = r#"{"Peer":{"a":{"TailscaleIPs":["100.64.5.1"],"CurAddr":"203.0.113.5:41641","Relay":"hkg"}}}"#;
+        let candidates: &[&'static str] = &["bad_exit", "gui_text", "good_bin", "backup_bin"];
+        let cache: Mutex<Option<&'static str>> = Mutex::new(None);
+        let clock = AtomicU64::new(1_000);
+        let tried = Mutex::new(Vec::<(String, u64)>::new());
+
+        // First candidate fails, second exits 0 with GUI error text (non-JSON); third succeeds and is cached.
+        let res = probe_candidates(
+            candidates,
+            &cache,
+            4_000,
+            2_500,
+            &|| clock.load(Ordering::SeqCst),
+            &|cmd, budget| {
+                tried.lock().unwrap().push((cmd.to_string(), budget));
+                clock.fetch_add(100, Ordering::SeqCst);
+                match cmd {
+                    "bad_exit" => CliOutcome::Failed,
+                    "gui_text" => CliOutcome::Ok("The Tailscale GUI failed to start".into()),
+                    "good_bin" => CliOutcome::Ok(ok_json.into()),
+                    _ => CliOutcome::NotFound,
+                }
+            },
+        );
+        assert_eq!(res.unwrap().lookup("100.64.5.1".parse().unwrap()), LinkPathPush { kind: LinkPathKind::Direct, relay: None });
+        assert_eq!(*cache.lock().unwrap(), Some("good_bin"));
+        assert_eq!(tried.lock().unwrap().iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(), vec!["bad_exit", "gui_text", "good_bin"]);
+
+        // Now cached `good_bin` starts failing: cache is dropped and `backup_bin` takes over without re-trying `good_bin`.
+        tried.lock().unwrap().clear();
+        let res2 = probe_candidates(
+            candidates,
+            &cache,
+            4_000,
+            2_500,
+            &|| clock.load(Ordering::SeqCst),
+            &|cmd, budget| {
+                tried.lock().unwrap().push((cmd.to_string(), budget));
+                clock.fetch_add(50, Ordering::SeqCst);
+                match cmd {
+                    "good_bin" => CliOutcome::Failed,
+                    "backup_bin" => CliOutcome::Ok(ok_json.into()),
+                    _ => CliOutcome::Failed,
+                }
+            },
+        );
+        assert!(res2.is_some());
+        assert_eq!(*cache.lock().unwrap(), Some("backup_bin"));
+        let order: Vec<String> = tried.lock().unwrap().iter().map(|(c, _)| c.clone()).collect();
+        assert_eq!(order, vec!["good_bin", "bad_exit", "gui_text", "backup_bin"]);
+
+        // Total time budget caps each candidate and stops once exhausted; failing cached entry is cleared.
+        tried.lock().unwrap().clear();
+        let res3 = probe_candidates(
+            candidates,
+            &cache,
+            4_000,
+            2_500,
+            &|| clock.load(Ordering::SeqCst),
+            &|cmd, budget| {
+                tried.lock().unwrap().push((cmd.to_string(), budget));
+                clock.fetch_add(budget, Ordering::SeqCst);
+                CliOutcome::Failed
+            },
+        );
+        assert!(res3.is_none());
+        assert_eq!(*cache.lock().unwrap(), None, "failing cached binary must be evicted");
+        assert_eq!(
+            *tried.lock().unwrap(),
+            vec![("backup_bin".to_string(), 2_500), ("bad_exit".to_string(), 1_500)],
+            "second candidate gets remaining budget and loop stops once 4000 ms budget is spent"
+        );
     }
 
     #[test]
