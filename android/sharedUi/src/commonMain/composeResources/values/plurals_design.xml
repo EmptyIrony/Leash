@@ -8,4 +8,12 @@
         <item quantity="one">%1$s · %2$d/%3$d agent ready</item>
         <item quantity="other">%1$s · %2$d/%3$d agents ready</item>
     </plurals>
+    <plurals name="status_agents_only_ready">
+        <item quantity="one">%1$d agent ready</item>
+        <item quantity="other">%1$d agents ready</item>
+    </plurals>
+    <plurals name="status_agents_only_some_ready">
+        <item quantity="one">%1$d/%2$d agent ready</item>
+        <item quantity="other">%1$d/%2$d agents ready</item>
+    </plurals>
 </resources>

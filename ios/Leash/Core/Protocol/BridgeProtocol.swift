@@ -1993,6 +1993,26 @@ struct LeashMeta: Codable, Hashable, Sendable {
     }
 }
 
+/// How this client's socket reaches the bridge (Tailscale direct vs DERP relay, or local).
+enum LinkPathKind: String, Codable, Hashable, Sendable {
+    case direct
+    case relayed
+    case local
+    case unknown
+}
+
+/// The `link_path` push, to one client: whether its connection to the bridge runs direct, over a Tailscale DERP
+/// relay (`relay`: region code such as `"tok"`), on the local network/loopback, or unknown.
+struct LinkPathPush: Codable, Hashable, Sendable {
+    let kind: LinkPathKind
+    let relay: String?
+
+    init(kind: LinkPathKind, relay: String?) {
+        self.kind = kind
+        self.relay = relay
+    }
+}
+
 /// The `bridge/media` result: at most 128 K characters of the picture's base64 from `offset`; the app asks on until it
 /// has `total` characters.
 struct MediaChunk: Codable, Hashable, Sendable {

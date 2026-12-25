@@ -6,6 +6,7 @@ import dev.leash.personal.core.protocol.AgentSummary
 import dev.leash.personal.core.protocol.AgentUpdate
 import dev.leash.personal.core.protocol.AgentUpdateStage
 import dev.leash.personal.core.protocol.BoardSnapshot
+import dev.leash.personal.core.protocol.LinkPathPush
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPool
 import dev.leash.personal.core.protocol.SessionEntry
@@ -175,6 +176,10 @@ data class AppState(
     val bridgeName: String = "",
     val useDemo: Boolean = false,
     val connection: LinkState = LinkState.Idle,
+    /** How this device currently reaches the bridge (direct vs Tailscale DERP relay, or local/unknown). */
+    val linkPath: LinkPathPush? = null,
+    /** Smoothed WebSocket ping-to-pong round-trip latency in ms. */
+    val linkLatencyMs: Int? = null,
     val agentState: String = "unknown",
     val agentError: AgentProblem? = null,
     val agentName: String? = null,

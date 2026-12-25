@@ -25,8 +25,8 @@ extension SessionListView {
         Button { showSettings = true } label: {
             HStack(spacing: 7) {
                 Circle().fill(model.statusColor).frame(width: 7, height: 7)
-                Text(model.statusText).font(Theme.MacFont.sidebarFooter).foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1).truncationMode(.middle)
+                LinkStatusSubtitle(model: model)
+                    .font(Theme.MacFont.sidebarFooter)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
