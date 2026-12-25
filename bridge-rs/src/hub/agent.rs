@@ -27,6 +27,7 @@ impl Hub {
                 return;
             }
             self.set_agent_state(&mut st, "starting");
+            st.start_failed = false;
             st.agent_gen += 1;
             let generation = st.agent_gen;
             let w = self.weak();
@@ -67,14 +68,20 @@ impl Hub {
                 self.log(format!("agent ready: {}", ai.to_json()));
             }
             Err(e) => {
-                let err = format!("{}{}", e.message, tail_text(&st, " | "));
-                st.agent_error = Some(AgentProblem { kind: AgentProblemKind::StartFailed, code: None, signal: None, detail: Some(err.clone()), install: None });
-                self.finish_update_restart(&mut st, false, Some((AgentUpdateFailure::RestartFailed, Some(err.clone()))));
-                self.log(format!("agent initialize failed: {}", err));
+                self.start_failed(&mut st, &e.message);
                 drop(st);
                 agent.stop();
             }
         }
+    }
+
+    /// The agent did not get as far as `ready`: it answered an error or nothing, or it exited.
+    fn start_failed(&self, st: &mut State, why: &str) {
+        st.start_failed = true;
+        let err = format!("{}{}", why, tail_text(st, " | "));
+        st.agent_error = Some(AgentProblem { kind: AgentProblemKind::StartFailed, code: None, signal: None, detail: Some(err.clone()), install: None });
+        self.finish_update_restart(st, false, Some((AgentUpdateFailure::RestartFailed, Some(err.clone()))));
+        self.log(format!("agent initialize failed: {}", err));
     }
 
     pub(crate) fn set_agent_state(&self, st: &mut State, state: &'static str) {
@@ -83,7 +90,7 @@ impl Hub {
         self.broadcast(protocol::push("agent", &AgentPush { agent_id: self.id.clone(), agent: self.summary_of(st) }));
     }
 
-    fn on_agent_event(&self, generation: u64, e: AcpEvent) {
+    pub(super) fn on_agent_event(&self, generation: u64, e: AcpEvent) {
         match e {
             AcpEvent::Stderr(t) => {
                 let mut st = self.lock();
@@ -105,6 +112,10 @@ impl Hub {
         let code_s = code.map(|c| c.to_string()).unwrap_or_else(|| "null".into());
         let sig = signal.map(acp::signal_name);
         self.log(format!("agent exited code={} signal={}{}", code_s, sig.clone().unwrap_or_else(|| "null".into()), err.as_ref().map(|e| format!(" err={}", e)).unwrap_or_default()));
+        // `start_agent` still waits for the first answer, and finds the agent gone
+        if st.agent_state == "starting" && !st.start_failed {
+            self.start_failed(&mut st, &format!("agent process exited{}", err.as_ref().map(|e| format!(": {}", e)).unwrap_or_default()));
+        }
         if st.agent_error.is_none() {
             let tail = tail_text(&st, "");
             st.agent_error = Some(AgentProblem { kind: AgentProblemKind::Exited, code, signal: sig, detail: (!tail.is_empty()).then_some(tail), install: None });

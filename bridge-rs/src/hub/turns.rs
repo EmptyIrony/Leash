@@ -520,6 +520,8 @@ impl Hub {
                 self.back_to_queue(&mut st, sid, &items);
                 let refused: Vec<String> = items.iter().filter(|i| !i.waited).filter_map(|i| i.prompt_id.clone()).collect();
                 self.sent_lost(&mut st, &refused);
+                // the agent went while it was asked to take these into the turn: nobody knows whether they arrived
+                if items.iter().any(|i| i.echoed) { self.sent_left_open(&mut st, sid); }
                 drop(st);
                 if let Some(n) = notes { n.finish(false); }
                 return Err(e);

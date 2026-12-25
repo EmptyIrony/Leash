@@ -318,8 +318,7 @@ struct ConnectionPill: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(model.statusColor).frame(width: 8, height: 8)
-            LinkStatusSubtitle(model: model)
-                .font(.caption.weight(.medium))
+            Text(model.statusText).font(.caption.weight(.medium)).lineLimit(1)
         }
         .padding(.horizontal, 10).padding(.vertical, 5)
         .background(Theme.hairline, in: Capsule())
