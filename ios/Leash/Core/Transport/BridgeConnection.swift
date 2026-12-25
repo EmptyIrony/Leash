@@ -188,6 +188,9 @@ final class BridgeConnection: NSObject {
 
     // MARK: network
 
+    var isWatchingNetwork: Bool { networkMonitor != nil }
+    var hasReportedNetworkPath: Bool { network.hasPath }
+
     private func watchNetwork() {
         guard networkMonitor == nil else { return }
         let monitor = NWPathMonitor()
@@ -240,6 +243,9 @@ final class BridgeConnection: NSObject {
 
     func disconnect() {
         retryTask?.cancel(); retryTask = nil
+        networkTask?.cancel(); networkTask = nil
+        networkMonitor?.cancel(); networkMonitor = nil
+        network = NetworkChanges()
         generation += 1
         teardown(reason: nil)
         state = .idle

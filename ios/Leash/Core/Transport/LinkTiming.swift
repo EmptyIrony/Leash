@@ -65,6 +65,7 @@ struct NetworkChanges {
 
     private var current: String?
     private var lastConnect = Date.distantPast
+    var hasPath: Bool { current != nil }
 
     /// `path`: what tells one network from another. False for the first report, which is no change.
     mutating func note(_ path: String) -> Bool {
