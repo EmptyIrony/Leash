@@ -78,6 +78,7 @@ struct CarriedStepRow: View {
 /// How long the turn, or a step of it, has been running.
 struct ActivityTimer: View {
     let start: Date
+    @Environment(\.isWindowVisible) private var windowVisible
     init(since start: Date) { self.start = start }
 
     var body: some View {
@@ -97,14 +98,8 @@ struct ActivityTimer: View {
                 .foregroundStyle(Theme.textTertiary)
         }
         #else
-        TimelineView(.periodic(from: .now, by: 1)) { tl in
-            let secs = tl.date.timeIntervalSince(start).rounded()
-            Text(durationText(secs))
-                .font(Theme.MacFont.meta.monospacedDigit())
-                .foregroundStyle(Theme.textTertiary)
-                .contentTransition(.numericText(countsDown: false))
-                .animation(Motion.quick, value: secs)
-        }
+        MacLiveElapsedTextView(startedAt: start, animate: windowVisible, style: .duration)
+            .fixedSize()
         #endif
     }
 }

@@ -99,6 +99,7 @@ struct ActivitySpinner: View {
     var size: CGFloat = 16
     var color: Color = Theme.textSecondary
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isWindowVisible) private var windowVisible
 
     private static let spokeCount = 8
     private static let stepInterval: TimeInterval = 0.1
@@ -108,10 +109,14 @@ struct ActivitySpinner: View {
             if reduceMotion {
                 spinner(step: 0)
             } else {
+                #if os(macOS)
+                MacActivitySpinnerLayerView(size: size, color: color, animate: windowVisible)
+                #else
                 TimelineView(.periodic(from: .now, by: Self.stepInterval)) { ctx in
                     let step = Int(floor(ctx.date.timeIntervalSinceReferenceDate / Self.stepInterval))
                     spinner(step: step)
                 }
+                #endif
             }
         }
         .frame(width: size, height: size)
@@ -353,7 +358,7 @@ private struct MacShimmerSweepView: NSViewRepresentable {
             anim.duration = Shimmer.period
             anim.repeatCount = .infinity
             anim.isRemovedOnCompletion = false
-            anim.timeOffset = Shimmer.phase(at: Date()) * Shimmer.period
+            anim.beginTime = CACurrentMediaTime() - Shimmer.phase(at: Date()) * Shimmer.period
             gradient.add(anim, forKey: "leash.shimmer")
         }
 
@@ -377,6 +382,119 @@ private struct MacShimmerSweepView: NSViewRepresentable {
         nsView.dark = dark
         nsView.animate = animate
         nsView.sync()
+    }
+}
+
+/// Core Animation layer-backed 8-spoke `ActivitySpinner` for macOS: rotates in crisp 45° steps on the GPU
+/// with zero `TimelineView` or SwiftUI `ViewGraph` wakeups, pausing completely when hidden or occluded.
+struct MacActivitySpinnerLayerView: NSViewRepresentable {
+    let size: CGFloat
+    let color: Color
+    let animate: Bool
+
+    final class SpinnerView: NSView {
+        private static let spokeCount = 8
+        private static let animKey = "leash.spinner"
+        private let wheel = CALayer()
+        private var spokes: [CALayer] = []
+        private var currentSize: CGFloat = 16
+        private var currentColor: Color = Theme.textSecondary
+        private var currentAnimate = false
+
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            wheel.actions = ["bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
+            layer?.addSublayer(wheel)
+            for i in 0..<Self.spokeCount {
+                let s = CALayer()
+                s.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "backgroundColor": NSNull(), "transform": NSNull()]
+                let age = (Self.spokeCount - i) % Self.spokeCount
+                s.opacity = Float(1.0 - (Double(age) / Double(Self.spokeCount)) * 0.78)
+                wheel.addSublayer(s)
+                spokes.append(s)
+            }
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        func configure(size: CGFloat, color: Color, animate: Bool) {
+            let geomChanged = abs(currentSize - size) > 0.25
+            let animChanged = currentAnimate != animate
+            currentSize = size
+            currentColor = color
+            currentAnimate = animate
+            if geomChanged { layoutSpokes() }
+            applyColorAndAnimation(forceRestart: animChanged)
+        }
+
+        override func layout() {
+            super.layout()
+            layoutSpokes()
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            applyColorAndAnimation(forceRestart: false)
+        }
+
+        private func layoutSpokes() {
+            let side = min(bounds.width > 0 ? bounds.width : currentSize, bounds.height > 0 ? bounds.height : currentSize)
+            let spokeW = max(1.35, side * 0.145)
+            let spokeH = side * 0.28
+            let innerR = side * 0.22
+            let radius = innerR + spokeH * 0.5
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            wheel.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            wheel.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            for (i, s) in spokes.enumerated() {
+                let angle = Double(i) * (2.0 * .pi / Double(Self.spokeCount))
+                s.bounds = CGRect(x: 0, y: 0, width: spokeW, height: spokeH)
+                s.cornerRadius = spokeW * 0.5
+                s.position = CGPoint(x: side * 0.5 + CGFloat(sin(angle)) * radius,
+                                     y: side * 0.5 - CGFloat(cos(angle)) * radius)
+                s.transform = CATransform3DMakeRotation(CGFloat(angle), 0, 0, 1)
+            }
+            CATransaction.commit()
+        }
+
+        private func applyColorAndAnimation(forceRestart: Bool) {
+            var cg = NSColor.secondaryLabelColor.cgColor
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                cg = NSColor(currentColor).cgColor
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for s in spokes { s.backgroundColor = cg }
+            if !currentAnimate {
+                wheel.removeAnimation(forKey: Self.animKey)
+                wheel.transform = CATransform3DIdentity
+            } else if forceRestart || wheel.animation(forKey: Self.animKey) == nil {
+                let anim = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+                anim.values = (0..<Self.spokeCount).map { Double($0) * (2.0 * .pi / Double(Self.spokeCount)) }
+                anim.keyTimes = (0...Self.spokeCount).map { NSNumber(value: Double($0) / Double(Self.spokeCount)) }
+                anim.calculationMode = .discrete
+                anim.duration = Double(Self.spokeCount) * 0.1
+                anim.repeatCount = .infinity
+                anim.isRemovedOnCompletion = false
+                wheel.add(anim, forKey: Self.animKey)
+            }
+            CATransaction.commit()
+        }
+    }
+
+    func makeNSView(context: Context) -> SpinnerView {
+        let v = SpinnerView(frame: .zero)
+        v.configure(size: size, color: color, animate: animate)
+        return v
+    }
+
+    func updateNSView(_ view: SpinnerView, context: Context) {
+        view.configure(size: size, color: color, animate: animate)
     }
 }
 #endif

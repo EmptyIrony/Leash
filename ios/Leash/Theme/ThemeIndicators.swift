@@ -43,9 +43,12 @@ struct LiveDots: View {
                 Canvas { ctx, sz in draw(&ctx, size: sz, phase: Shimmer.phase(at: tl.date)) }
             }
             #else
-            TimelineView(.animation(paused: !windowVisible)) { tl in
-                Canvas { ctx, sz in draw(&ctx, size: sz, phase: Shimmer.phase(at: tl.date)) }
-            }
+            MacLiveDotsLayerView(
+                dark: scheme == .dark,
+                highContrast: contrast == .increased,
+                reduceMotion: reduceMotion,
+                animate: windowVisible
+            )
             #endif
         }
     }

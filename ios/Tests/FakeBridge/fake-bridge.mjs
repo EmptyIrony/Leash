@@ -376,27 +376,41 @@ function makeProjectsBoard(mode) {
   const now = Date.now();
   const ago = m => now - m * 60_000;
   const stats = { turns: 3, tools: 41, activeMs: 1260000, files: 4, adds: 182, dels: 37, commits: 2, checksPassed: 1, checksFailed: 0 };
-  const active = mode === 'running';
+  const active = mode === 'running' || mode === 'heavy' || mode === 'heavy-stream';
+  const heavy = mode === 'heavy' || mode === 'heavy-stream';
   const task = (id, title, agent, status, created, since, spans, extra = {}) => ({
     id, title, agent, earlier: [], status, statusAt: ago(since), running: status === 'working' && active,
     step: extra.step ?? '', isolation: 'shared', outputs: [], spans: spans.map(([a, b]) => (b == null ? { start: ago(a) } : { start: ago(a), end: ago(b) })),
     stats, createdAt: ago(created), updatedAt: ago(since), ...(extra.wait ? { wait: extra.wait } : {}),
   });
   const tasks = [
-    task('t1', '修复 Mac 聊天列表 NSTableView 第 312 行跳动', 'claude', active ? 'working' : 'readyForReview', 96, 9, [[96, 71], [60, 34], [9, active ? null : 2]], { step: active ? '测量重用行高缓存' : '已修复' }),
-    task('t2', '整理 1.4 中英文更新日志与截图', 'agy', active ? 'working' : 'readyForReview', 28, 4, [[28, active ? null : 1]], { step: active ? '归类 23 条提交' : '已完成' }),
+    task('t1', '修复 Mac 聊天列表 NSTableView 第 312 行跳动', 'claude', active ? 'working' : 'readyForReview', 96, 9, [[96, 71], [60, 34], [9, active ? null : 2]], { step: active ? '测量重用行高缓存与滚动偏移' : '已修复' }),
+    task('t2', '整理 1.4 中英文更新日志与截图', 'agy', active ? 'working' : 'readyForReview', 28, 4, [[28, active ? null : 1]], { step: active ? '归类 23 条提交并校对文案' : '已完成' }),
+    ...(heavy ? [
+      task('t2b', '核对 Windows 桌面端多窗口分栏焦点切换', 'agy', 'working', 54, 6, [[54, 30], [18, null]], { step: '检查 Compose 键盘事件与剪贴板同步' }),
+      task('t2c', '补全协议层断线重连后状态对齐测试', 'claude', 'working', 44, 5, [[44, 22], [11, null]], { step: '运行 bridge-rs 集成场景回归' }),
+      task('t2d', '排查远程代理心跳超时后的会话恢复延迟', 'claude', 'working', 36, 3, [[36, 15], [7, null]], { step: '比对 reconnect 帧序号与队列积压' }),
+    ] : []),
     task('t3', '商店内购弹窗弱网回调假死排查', 'claude', 'waitingOnYou', 78, 12, [[78, 48], [26, 12]], { wait: { reason: 'permission', at: ago(12), detail: 'xcodebuild test' } }),
     task('t4', 'Live Activity 紧凑态两版对比', 'agy', 'waitingOnYou', 62, 14, [[62, 38], [30, 14]], { wait: { reason: 'decision', at: ago(14), detail: '选 A 还是 B？' } }),
     task('t5', '协议层边界回归测试', 'claude', 'readyForReview', 105, 22, [[105, 65], [50, 22]]),
     task('t6', '清理 bridge-rs 重连残留订阅', 'claude', 'done', 420, 360, [[420, 360]]),
     task('t7', '升级 Rust 依赖检查', 'agy', 'done', 280, 220, [[280, 220]]),
     task('t8', 'Bark 重复推送去重', 'claude', 'done', 170, 125, [[170, 125]]),
+    ...(heavy ? [
+      task('t9', '修复 Mac 侧边栏折叠状态持久化', 'agy', 'done', 520, 470, [[520, 470]]),
+      task('t10', '优化项目时间线缩放与坐标对齐', 'claude', 'done', 340, 295, [[340, 295]]),
+      task('t11', '合并 Android 端共享样式资源', 'agy', 'done', 210, 180, [[210, 180]]),
+    ] : []),
   ];
   const count = s => tasks.filter(t => t.status === s).length;
   return {
     projects: [{
       id: 'p-bench', name: 'Leash', tint: 'indigo', agent: 'claude', cwd: '/tmp/leash-demo',
-      coordinator: { sessionId: 'smoke-1', since: ago(120), running: false, pending: 0, step: '等待任务完成', contextUsed: 42000, contextSize: 200000, crowded: false, earlier: [] },
+      coordinator: {
+        sessionId: heavy ? 'live-thought-crash' : 'smoke-1', since: ago(120), running: heavy, pending: 0,
+        step: heavy ? '等待 5 个任务回传并汇总检查结果' : '等待任务完成', contextUsed: 42000, contextSize: 200000, crowded: false, earlier: [],
+      },
       tasks, counts: { working: count('working'), waiting: count('waitingOnYou'), review: count('readyForReview'), done: count('done') },
       stats, context: { revision: 1, chars: 64, preview: '# Leash Bench Notes', updatedAt: ago(5), by: 'coordinator' },
       reports: [], wakes: { enabled: true, used: 2, limit: 12, held: false }, createdAt: ago(500), updatedAt: ago(1),
@@ -406,7 +420,7 @@ function makeProjectsBoard(mode) {
 }
 
 function projectsControl(mode) {
-  if (mode === 'running' || mode === 'idle') {
+  if (mode === 'running' || mode === 'idle' || mode === 'heavy' || mode === 'heavy-stream') {
     projectsMode = mode;
     const board = makeProjectsBoard(mode);
     for (const c of clients) c.sendJson({ op: 'projects', board });
@@ -425,6 +439,9 @@ function readyPayload() {
     ],
     threads: [], done: [], doneToday: 0, schedules: [], autoLimit: 6, standing: {}, updatedAt: Date.now(),
   };
+  const runningIds = mode === 'heavy' || mode === 'heavy-stream'
+    ? ['live-thought-crash', 'midturn-error', 'heavy-run-1', 'heavy-run-2']
+    : mode ? [] : ['live-thought-crash', 'midturn-error'];
   return {
     op: 'ready',
     bridge: {
@@ -436,7 +453,7 @@ function readyPayload() {
       agentSummary('claude', 'Claude Code', 'Claude Code', { turbo: false }),
     ],
     pending: [],
-    running: mode ? [] : ['live-thought-crash', 'midturn-error'],
+    running: runningIds,
     ...(mode ? { team: emptyTeam, projects: makeProjectsBoard(mode) } : {}),
     desk: false,
   };
@@ -457,22 +474,39 @@ function sessionEntry(s) {
 
 // protocol::SessionList
 function sessionListPayload() {
-  const quietSessions = Boolean(projectsMode ?? cfg.projects);
+  const mode = projectsMode ?? cfg.projects;
+  const heavy = mode === 'heavy' || mode === 'heavy-stream';
+  const quietSessions = Boolean(mode) && !heavy;
+  const base = [
+    fixtures.smoke.session,
+    fixtures.liveCrash.session,
+    fixtures.fullTurn.session,
+    fixtures.subagent.session,
+    fixtures.reconnect.session,
+    {
+      sessionId: 'midturn-error',
+      cwd: '/tmp/leash-demo',
+      title: 'Midturn Error Session',
+      updatedAt: '2026-12-13T11:10:00.000Z',
+      _leash: { agent: 'agy', running: true, subagents: 0, loaded: true, pending: 0 },
+    },
+  ];
+  const heavyExtras = heavy ? [
+    { sessionId: 'heavy-run-1', cwd: '/tmp/leash-demo', title: '排查 Mac 项目页 timeline 重绘与文字缓存失效', updatedAt: '2026-12-26T04:12:00.000Z', _leash: { agent: 'claude', running: true, subagents: 1, loaded: true, pending: 0 } },
+    { sessionId: 'heavy-run-2', cwd: '/tmp/leash-bridge', title: '梳理 bridge-rs 心跳保活与远程断线重连策略', updatedAt: '2026-12-26T04:11:00.000Z', _leash: { agent: 'agy', running: true, subagents: 0, loaded: true, pending: 0 } },
+    { sessionId: 'heavy-idle-1', cwd: '/tmp/leash-demo', title: '整理 iOS 与 Mac 共享颜色与暗色模式对比度', updatedAt: '2026-12-26T03:50:00.000Z', _leash: { agent: 'agy', running: false, subagents: 0, loaded: false, pending: 0 } },
+    { sessionId: 'heavy-idle-2', cwd: '/tmp/leash-demo', title: '评估协议层 typeshare 生成脚本与回归夹具', updatedAt: '2026-12-26T03:40:00.000Z', _leash: { agent: 'claude', running: false, subagents: 0, loaded: false, pending: 0 } },
+    { sessionId: 'heavy-idle-3', cwd: '/tmp/leash-demo', title: '验证侧边栏文件夹缩进与项目看板横竖屏布局', updatedAt: '2026-12-26T03:30:00.000Z', _leash: { agent: 'claude', running: false, subagents: 0, loaded: false, pending: 0 } },
+    { sessionId: 'heavy-idle-4', cwd: '/tmp/leash-bridge', title: '检查 Outbox 断网重试与重复消息去重逻辑', updatedAt: '2026-12-26T03:20:00.000Z', _leash: { agent: 'claude', running: false, subagents: 0, loaded: false, pending: 0 } },
+    { sessionId: 'heavy-idle-5', cwd: '/tmp/leash-bridge', title: '补充 Android 桌面端单元测试与构建脚本说明', updatedAt: '2026-12-26T03:10:00.000Z', _leash: { agent: 'agy', running: false, subagents: 0, loaded: false, pending: 0 } },
+    { sessionId: 'heavy-idle-6', cwd: '/tmp/leash-bridge', title: '同步 Live Activity 通知去重与静音规则', updatedAt: '2026-12-26T02:55:00.000Z', _leash: { agent: 'claude', running: false, subagents: 0, loaded: false, pending: 0 } },
+    { sessionId: 'heavy-idle-7', cwd: '/tmp/leash-tools', title: '优化 Apple 静态检查脚本与大文件行数上限', updatedAt: '2026-12-26T02:40:00.000Z', _leash: { agent: 'agy', running: false, subagents: 0, loaded: false, pending: 0 } },
+    { sessionId: 'heavy-idle-8', cwd: '/tmp/leash-tools', title: '核对发版打包签名与本地桥接重启提示', updatedAt: '2026-12-26T02:20:00.000Z', _leash: { agent: 'claude', running: false, subagents: 0, loaded: false, pending: 0 } },
+    { sessionId: 'heavy-idle-9', cwd: '/tmp/leash-tools', title: '分析长时间待机后的内存占用与日志轮转', updatedAt: '2026-12-26T02:05:00.000Z', _leash: { agent: 'agy', running: false, subagents: 0, loaded: false, pending: 0 } },
+    { sessionId: 'heavy-idle-10', cwd: '/tmp/leash-tools', title: '复核中文断词与长消息折行渲染性能', updatedAt: '2026-12-26T01:50:00.000Z', _leash: { agent: 'claude', running: false, subagents: 0, loaded: false, pending: 0 } },
+  ] : [];
   return {
-    sessions: [
-      fixtures.smoke.session,
-      fixtures.liveCrash.session,
-      fixtures.fullTurn.session,
-      fixtures.subagent.session,
-      fixtures.reconnect.session,
-      {
-        sessionId: 'midturn-error',
-        cwd: '/tmp/leash-demo',
-        title: 'Midturn Error Session',
-        updatedAt: '2026-12-13T11:10:00.000Z',
-        _leash: { agent: 'agy', running: true, subagents: 0, loaded: true, pending: 0 },
-      },
-    ].map(s => {
+    sessions: [...base, ...heavyExtras].map(s => {
       const e = sessionEntry(s);
       if (quietSessions) e.running = false;
       return e;
@@ -528,6 +562,25 @@ async function handleCall(client, state, id, method, params) {
       }
 
       if (sid === 'live-thought-crash') {
+        const mode = projectsMode ?? cfg.projects;
+        if (mode === 'heavy-stream' && !state.heavyStreamTimer) {
+          let seq = fixtures.liveCrash.attach.lastSeq;
+          const epoch = fixtures.liveCrash.attach.epoch;
+          const chunks = ['正在核对 ', 'Mac 侧边栏与 ', '项目时间线 ', '重绘开销，', '并记录帧率。'];
+          let i = 0;
+          state.heavyStreamTimer = setInterval(() => {
+            if (!clients.has(client)) {
+              clearInterval(state.heavyStreamTimer);
+              state.heavyStreamTimer = null;
+              return;
+            }
+            seq += 1;
+            client.sendJson({
+              op: 'update', agentId: 'agy', sessionId: sid, epoch, seq,
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunks[i++ % chunks.length] } },
+            });
+          }, 250);
+        }
         return ok(fixtures.liveCrash.attach);
       }
 
@@ -781,7 +834,10 @@ server.on('upgrade', (req, socket) => {
         });
       }
     },
-    () => clients.delete(client)
+    () => {
+      if (state.heavyStreamTimer) { clearInterval(state.heavyStreamTimer); state.heavyStreamTimer = null; }
+      clients.delete(client);
+    }
   );
   clients.add(client);
   linkState.opened += 1;

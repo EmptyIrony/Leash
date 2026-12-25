@@ -291,7 +291,7 @@ private struct ProjectGraphBreathingHeads {
                     anim.autoreverses = true
                     anim.repeatCount = .infinity
                     anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    anim.timeOffset = Double(b.lane) * 0.9 / 2.4
+                    anim.beginTime = CACurrentMediaTime() - Double(b.lane) * 0.9 / 2.4
                     anim.isRemovedOnCompletion = false
                     layer.add(anim, forKey: "leash.breath")
                 }

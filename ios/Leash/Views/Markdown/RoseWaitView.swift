@@ -14,6 +14,7 @@ struct RoseWaitView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isWindowVisible) private var windowVisible
     @State private var shown = false
     @State private var elapsed: Double = 0
     @State private var anchorTime: CFTimeInterval = CACurrentMediaTime()
@@ -46,9 +47,13 @@ struct RoseWaitView: View {
     }
 
     private var roseCanvas: some View {
+        #if os(macOS)
+        MacRoseCanvasLayerView(ink: ink, animate: shown && windowVisible && !reduceMotion, reduceMotion: reduceMotion)
+        #else
         Canvas { ctx, size in
             Self.drawRose(&ctx, size: size, ink: ink, elapsed: elapsed, reducedMotion: reduceMotion)
         }
+        #endif
     }
 
     private var shimmeringLabel: some View {
@@ -58,6 +63,11 @@ struct RoseWaitView: View {
             .foregroundStyle(ink.opacity(baseOpacity))
             .overlay {
                 if !reduceMotion {
+                    #if os(macOS)
+                    MacRoseSheenLayerView(ink: ink, animate: shown && windowVisible)
+                        .blendMode(.sourceAtop)
+                        .allowsHitTesting(false)
+                    #else
                     Canvas { ctx, size in
                         guard size.width > 0, size.height > 0 else { return }
                         let period = StreamTokens.waitSheenPeriod
@@ -80,6 +90,7 @@ struct RoseWaitView: View {
                     }
                     .blendMode(.sourceAtop)
                     .allowsHitTesting(false)
+                    #endif
                 }
             }
             .compositingGroup()
@@ -124,10 +135,14 @@ struct RoseWaitView: View {
     }
 
     private func attachClock() {
+        #if os(macOS)
+        // macOS renders via GPU Core Animation layers (MacRoseCanvasLayerView & MacRoseSheenLayerView).
+        #else
         guard clockToken == nil else { return }
         clockToken = StreamFrameClock.shared.addObserver { now, _ in
             elapsed = max(0, now - anchorTime)
         }
+        #endif
     }
 
     private func detachClock() {

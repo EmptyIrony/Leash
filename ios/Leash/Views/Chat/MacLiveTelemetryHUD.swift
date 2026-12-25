@@ -17,7 +17,15 @@ struct MacLiveTelemetryPill: View {
     @State private var settlePulse = false
     @State private var observedSessionId = ""
     @State private var settlePulseTask: Task<Void, Never>?
+    @State private var liveSnapshot: LiveTelemetrySnapshot?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isWindowVisible) private var windowVisible
+
+    private struct PollKey: Equatable {
+        let running: Bool
+        let visible: Bool
+        let sessionId: String
+    }
 
     private var aura: Color { AgentAura.color(for: store.agent) }
     private var latest: TurnStats? { store.latestTurnStats }
@@ -30,10 +38,8 @@ struct MacLiveTelemetryPill: View {
             } label: {
                 Group {
                     if store.running {
-                        TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
-                            liveLabel(store.liveTelemetrySnapshot(at: ctx.date))
-                        }
-                        .transition(Motion.swap)
+                        liveLabel(liveSnapshot ?? store.liveTelemetrySnapshot(at: .now))
+                            .transition(Motion.swap)
                     } else {
                         PromptCacheTimeline(cache: store.promptCache) { now in
                             settledLabel(latest, hint: store.promptCache?.hint(at: now))
@@ -61,6 +67,22 @@ struct MacLiveTelemetryPill: View {
             .animation(Motion.quick, value: store.running)
             .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.38, bounce: 0.26), value: settlePulse)
             .onAppear { observedSessionId = store.sessionId }
+            .task(id: PollKey(running: store.running, visible: windowVisible, sessionId: store.sessionId)) {
+                guard store.running else { liveSnapshot = nil; return }
+                let initial = store.liveTelemetrySnapshot(at: .now)
+                if Self.visibleFieldsDiffer(liveSnapshot, initial, hasTurnStart: store.turnStartedAt != nil) {
+                    liveSnapshot = initial
+                }
+                guard windowVisible else { return }
+                while !Task.isCancelled && store.running {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard !Task.isCancelled && store.running else { break }
+                    let next = store.liveTelemetrySnapshot(at: .now)
+                    if Self.visibleFieldsDiffer(liveSnapshot, next, hasTurnStart: store.turnStartedAt != nil) {
+                        liveSnapshot = next
+                    }
+                }
+            }
             .onChange(of: store.sessionId) { _, next in
                 observedSessionId = next
                 settlePulseTask?.cancel()
@@ -93,6 +115,20 @@ struct MacLiveTelemetryPill: View {
             }
             .help(Text("Live generation telemetry & session totals"))
         }
+    }
+
+    private static func visibleFieldsDiffer(_ a: LiveTelemetrySnapshot?, _ b: LiveTelemetrySnapshot, hasTurnStart: Bool) -> Bool {
+        guard let a else { return true }
+        if a.phase != b.phase || a.carried != b.carried || a.outputTokens != b.outputTokens || a.outputIsEstimated != b.outputIsEstimated {
+            return true
+        }
+        if a.instantTps.map({ Int(($0 * 10).rounded()) }) != b.instantTps.map({ Int(($0 * 10).rounded()) }) { return true }
+        if a.displayTps.map({ Int(($0 * 10).rounded()) }) != b.displayTps.map({ Int(($0 * 10).rounded()) }) { return true }
+        if a.cacheHitRate.map({ Int(($0 * 100).rounded()) }) != b.cacheHitRate.map({ Int(($0 * 100).rounded()) }) { return true }
+        if a.bars.count != b.bars.count { return true }
+        for (x, y) in zip(a.bars, b.bars) where abs(x - y) > 0.015 { return true }
+        if !hasTurnStart && Int((a.elapsedSeconds * 10).rounded()) != Int((b.elapsedSeconds * 10).rounded()) { return true }
+        return false
     }
 
     private var pillTint: Color {

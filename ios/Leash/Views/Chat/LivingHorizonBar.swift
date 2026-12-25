@@ -21,6 +21,7 @@ struct LivingHorizonBar: View {
     @Environment(\.colorScheme) private var colorScheme
     #if os(macOS)
     @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.isWindowVisible) private var windowVisible
     #endif
 
     @State private var clock = LivingHorizonClock()
@@ -122,9 +123,13 @@ struct LivingHorizonBar: View {
                 runningCanvas(frame: clock.step(to: ctx.date, store: store))
             }
             #else
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: controlActiveState == .inactive)) { ctx in
-                runningCanvas(frame: clock.step(to: ctx.date, store: store))
-            }
+            MacLivingHorizonLayerView(
+                store: store,
+                primary: auraPrimary,
+                secondary: auraSecondary,
+                dark: colorScheme == .dark,
+                animate: controlActiveState != .inactive && windowVisible
+            )
             #endif
         }
     }

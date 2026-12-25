@@ -25,6 +25,7 @@ struct LiveTelemetryDot: View {
     let phase: LiveTelemetryPhase
     let tint: Color
     @State private var pulsing = false
+    @Environment(\.isWindowVisible) private var windowVisible
 
     private var color: Color {
         switch phase {
@@ -35,6 +36,10 @@ struct LiveTelemetryDot: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        MacLiveTelemetryDotLayer(color: color, animate: windowVisible)
+            .frame(width: 10, height: 10)
+        #else
         ZStack {
             Circle()
                 .fill(color.opacity(0.32))
@@ -51,6 +56,7 @@ struct LiveTelemetryDot: View {
                 pulsing = true
             }
         }
+        #endif
     }
 }
 
@@ -59,13 +65,22 @@ struct LiveTelemetryDot: View {
 struct LiveElapsedText: View {
     let startedAt: Date?
     var fallbackSeconds: Double = 0
+    @Environment(\.isWindowVisible) private var windowVisible
     #if os(iOS)
     private var interval: TimeInterval { IOSPowerPolicy.shared.isActive ? 0.1 : 1.0 }
-    #else
-    private var interval: TimeInterval { 0.1 }
     #endif
 
     var body: some View {
+        #if os(macOS)
+        if let start = startedAt {
+            MacLiveElapsedTextView(startedAt: start, animate: windowVisible)
+                .fixedSize()
+        } else {
+            Text(verbatim: LiveTelemetryFormat.elapsed(fallbackSeconds))
+                .foregroundStyle(Theme.textTertiary)
+                .fixedSize()
+        }
+        #else
         if let start = startedAt {
             TimelineView(.periodic(from: start, by: interval)) { ctx in
                 Text(verbatim: LiveTelemetryFormat.elapsed(max(0, ctx.date.timeIntervalSince(start))))
@@ -77,6 +92,7 @@ struct LiveElapsedText: View {
                 .foregroundStyle(Theme.textTertiary)
                 .fixedSize()
         }
+        #endif
     }
 }
 
