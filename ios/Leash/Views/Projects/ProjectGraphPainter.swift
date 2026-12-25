@@ -135,14 +135,20 @@ struct ProjectGraphPainter {
 
     private func paintStatusTail(_ ctx: GraphicsContext, _ b: DispatchGraphLayout.Branch, task t: ProjectTask, y: CGFloat) {
         if t.status == .waitingOnYou {
-            let start = b.head + m.headRadius + (isHero ? 2.5 : 1.5), end = isHero ? (layout.axis.x1 - 7.5) : layout.axis.x1
-            if end - start >= 2.5 {
+            let col = t.statusStyle.color
+            let start = b.head + m.headRadius + (isHero ? 2.5 : 1.6)
+            let end = isHero ? (layout.axis.x1 - 7.5) : (layout.axis.x1 - 2.6)
+            if end - start >= (isHero ? 2.5 : 1.2) {
                 var dash = Path(); dash.move(to: CGPoint(x: start, y: y)); dash.addLine(to: CGPoint(x: end, y: y))
-                let pat: [CGFloat] = !isHero ? [2, 2] : ((end - start < 11) ? [2.0, 2.5] : [3.0, 3.5])
-                ctx.stroke(dash, with: .color(t.statusStyle.color.opacity(0.95)), style: StrokeStyle(lineWidth: isHero ? 1.5 : 1.1, lineCap: .round, dash: pat))
+                let pat: [CGFloat] = !isHero
+                    ? ((end - start < 6) ? [1.6, 1.8] : [2.4, 2.6])
+                    : ((end - start < 11) ? [2.0, 2.5] : [3.0, 3.5])
+                ctx.stroke(dash, with: .color(col.opacity(0.95)), style: StrokeStyle(lineWidth: isHero ? 1.5 : 1.35, lineCap: .round, dash: pat))
             }
             if isHero, let sym = ctx.resolveSymbol(id: "wait:" + (t.wait?.reason.rawValue ?? "default")) {
                 ctx.draw(sym, at: CGPoint(x: layout.axis.x1, y: y))
+            } else if !isHero {
+                ctx.fill(disc(CGPoint(x: layout.axis.x1, y: y), 1.9), with: .color(col))
             }
         } else if isHero, t.status == .readyForReview, layout.axis.x1 - (b.head + m.headRadius) >= 13,
                   let chk = ctx.resolveSymbol(id: "review:check") {
@@ -163,10 +169,15 @@ struct ProjectGraphPainter {
             let rw: CGFloat = (waits || selected || differentiateWithoutColor) ? 1.85 : 1.4
             ctx.stroke(disc(at, r - rw / 2), with: .color(col.opacity(strength)), style: StrokeStyle(lineWidth: rw, dash: t.handoff == nil ? [] : [2.5, 2]))
             if let icon = ctx.resolveSymbol(id: "agent:" + t.agent) { ctx.draw(icon, at: at) }
-        } else if waits || working {
+        } else if waits {
+            ctx.fill(disc(at, r + 0.9), with: .color(cardSurface))
+            ctx.fill(disc(at, r), with: .color(col.opacity(dark ? 0.26 : 0.18)))
+            ctx.stroke(disc(at, r - 0.7), with: .color(col.opacity(strength)), lineWidth: 1.4)
+        } else if working {
+            ctx.fill(disc(at, r + 0.9), with: .color(cardSurface))
             ctx.fill(disc(at, r), with: .color(col.opacity(strength)))
         } else {
-            ctx.fill(disc(at, r), with: .color(cardSurface))
+            ctx.fill(disc(at, r + 0.9), with: .color(cardSurface))
             ctx.stroke(disc(at, r - 0.65), with: .color(col.opacity(strength)), lineWidth: 1.3)
         }
     }
@@ -213,7 +224,8 @@ struct ProjectGraphPainter {
         }
     }
 
-    /// 6 pt fork fade-in -> seamless trunk-grey-to-status climb reaching full strength at `trueStartX` -> gentle breath-like pauses.
+    /// 6 pt fork fade-in -> seamless trunk-grey-to-agent climb reaching full strength at `trueStartX` -> gentle
+    /// breath-like pauses, blending softly across agent hand-overs when `task.earlier` records prior stretches.
     static func makeStops(task: ProjectTask, branch b: DispatchGraphLayout.Branch, axis: DispatchGraphLayout.Axis,
                           dark: Bool, highContrast: Bool, dimmed: Bool, selected: Bool) -> [Gradient.Stop] {
         let xStart = b.entersAtEdge ? axis.x0 : b.fork, xEnd = max(xStart + 1, max(b.land, b.head - 4))
@@ -221,7 +233,8 @@ struct ProjectGraphPainter {
         let trunkOp = ((dark ? 0.34 : 0.42) + (highContrast ? 0.12 : 0)) * dimMult
         let fullOp = (selected ? 1.0 : workStrength(task.status, highContrast: highContrast)) * dimMult
         let pauseFloor = fullOp * (highContrast ? 0.54 : 0.48), fadePx: CGFloat = 22
-        let statusRGB = paletteRGB(statusPalette(task), dark: dark), trunkRGB = paletteRGB(LeashPalette.textTertiary, dark: dark)
+        let trunkRGB = paletteRGB(LeashPalette.textTertiary, dark: dark)
+        let colorAt = makeAgentColorSampler(task: task, axis: axis, xStart: xStart, xEnd: xEnd, dark: dark)
         let gaps: [(x0: CGFloat, x1: CGFloat, w: CGFloat)] = b.spans.count < 2 ? [] : (0..<(b.spans.count - 1)).compactMap { i in
             let w = b.spans[i + 1].x0 - b.spans[i].x1
             return w > 0 ? (b.spans[i].x1, b.spans[i + 1].x0, w) : nil
@@ -240,20 +253,21 @@ struct ProjectGraphPainter {
 
         return (0...48).map { i in
             let frac = CGFloat(i) / 48, x = xStart + (xEnd - xStart) * frac
+            let agentRGB = colorAt(x)
             let color: Color
             if b.entersAtEdge {
                 let edge = x - xStart < 34 ? smoothstep(Double((x - xStart) / 34)) : 1.0
                 let firstX = b.spans.first?.x0 ?? xEnd
                 let op = x < firstX ? pauseFloor + (fullOp - pauseFloor) * smoothstep(Double((x - (firstX - fadePx)) / fadePx)) : breathOp(x)
-                color = statusRGB.color(opacity: op * edge)
+                color = agentRGB.color(opacity: op * edge)
             } else {
                 let forkFade = x - xStart < 6 ? smoothstep(Double((x - xStart) / 6)) : 1.0
                 let climbEnd = max(xStart + 8, b.trueStartX)
                 if x <= climbEnd {
                     let u = smoothstep(Double((x - xStart) / (climbEnd - xStart)))
-                    color = trunkRGB.blended(to: statusRGB, t: u).color(opacity: (trunkOp + (fullOp - trunkOp) * u) * forkFade)
+                    color = trunkRGB.blended(to: agentRGB, t: u).color(opacity: (trunkOp + (fullOp - trunkOp) * u) * forkFade)
                 } else {
-                    color = statusRGB.color(opacity: breathOp(x) * forkFade)
+                    color = agentRGB.color(opacity: breathOp(x) * forkFade)
                 }
             }
             return Gradient.Stop(color: color, location: Double(frac))
@@ -266,18 +280,62 @@ struct ProjectGraphPainter {
         func color(opacity: Double) -> Color { Color(.sRGB, red: r, green: g, blue: b, opacity: opacity) }
     }
 
+    private static func makeAgentColorSampler(task: ProjectTask, axis: DispatchGraphLayout.Axis,
+                                              xStart: CGFloat, xEnd: CGFloat, dark: Bool) -> (CGFloat) -> RGB {
+        var stretches: [(agent: String, endMs: Double?)] = []
+        for past in task.earlier.sorted(by: { $0.until < $1.until }) where past.until > axis.startMs {
+            if stretches.last?.agent == past.agent {
+                stretches[stretches.count - 1].endMs = past.until
+            } else {
+                stretches.append((past.agent, past.until))
+            }
+        }
+        if stretches.last?.agent == task.agent {
+            stretches[stretches.count - 1].endMs = nil
+        } else {
+            stretches.append((task.agent, nil))
+        }
+        let rgbs = stretches.map { paletteRGB(agentPalette($0.agent), dark: dark) }
+        guard rgbs.count > 1 else {
+            let single = rgbs[0]
+            return { _ in single }
+        }
+        let cuts: [CGFloat] = stretches.dropLast().compactMap { $0.endMs.map { min(axis.x(ms: $0), xEnd) } }
+        let baseHalf = min(14, max(4, (xEnd - xStart) * 0.08))
+        let halfWidths: [CGFloat] = cuts.indices.map { i in
+            let left = i > 0 ? (cuts[i] - cuts[i - 1]) * 0.5 : .infinity
+            let right = i + 1 < cuts.count ? (cuts[i + 1] - cuts[i]) * 0.5 : .infinity
+            return min(baseHalf, left, right)
+        }
+        return { x in
+            var cur = rgbs[0]
+            for i in cuts.indices {
+                let cx = cuts[i], hw = halfWidths[i], next = rgbs[i + 1]
+                if hw <= 0.5 {
+                    if x >= cx { cur = next } else { break }
+                } else if x >= cx + hw {
+                    cur = next
+                } else if x > cx - hw {
+                    return cur.blended(to: next, t: smoothstep(Double((x - (cx - hw)) / (2 * hw))))
+                } else {
+                    break
+                }
+            }
+            return cur
+        }
+    }
+
     private static func paletteRGB(_ p: PaletteColor, dark: Bool) -> RGB {
         let h = dark ? p.dark : p.light
         return RGB(r: Double((h >> 16) & 0xFF) / 255, g: Double((h >> 8) & 0xFF) / 255, b: Double(h & 0xFF) / 255)
     }
 
-    private static func statusPalette(_ t: ProjectTask) -> PaletteColor {
-        if t.status == .waitingOnYou, let r = t.wait?.reason, r == .failed || r == .agentDown { return LeashPalette.danger }
-        switch t.status {
-        case .working: return LeashPalette.running
-        case .waitingOnYou: return LeashPalette.attention
-        case .readyForReview: return LeashPalette.success
-        case .done: return LeashPalette.textTertiary
+    static func agentPalette(_ agent: String) -> PaletteColor {
+        switch agent {
+        case "claude": LeashPalette.agentClaude
+        case "codex": LeashPalette.agentCodex
+        case "agy": LeashPalette.agentAgy
+        default: LeashPalette.accent
         }
     }
 

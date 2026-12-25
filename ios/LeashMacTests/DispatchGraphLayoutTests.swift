@@ -25,10 +25,12 @@ final class DispatchGraphLayoutTests: XCTestCase {
     private func at(_ minutesAgo: Double) -> Double { (now.timeIntervalSince1970 - minutesAgo * 60) * 1000 }
 
     private func task(_ id: String, _ status: ProjectTaskStatus, created: Double, since: Double,
-                      spans: [(Double, Double?)] = [], reason: ProjectWaitReason = .permission) -> ProjectTask {
+                      spans: [(Double, Double?)] = [], reason: ProjectWaitReason = .permission,
+                      agent: String = "claude", earlier: [(String, Double, Double)] = []) -> ProjectTask {
         let actualSpans = spans.isEmpty ? [(created, status == .working ? nil : since)] : spans
+        let past = earlier.enumerated().map { ProjectPastSession(agent: $0.element.0, sessionId: "s-\(id)-p\($0.offset)", since: at($0.element.1), until: at($0.element.2)) }
         return ProjectTask(
-            id: id, title: id, agent: "claude", sessionId: "s-" + id, earlier: [], status: status, statusAt: at(since),
+            id: id, title: id, agent: agent, sessionId: "s-" + id, earlier: past, status: status, statusAt: at(since),
             wait: status == .waitingOnYou ? ProjectTaskWait(reason: reason, at: at(since), requestKey: nil, detail: nil) : nil,
             running: status == .working, step: "", summary: nil, isolation: .shared, worktree: nil, handoff: nil, outputs: [],
             spans: actualSpans.map { ProjectSpan(start: at($0.0), end: $0.1.map(at)) },
@@ -198,9 +200,70 @@ final class DispatchGraphLayoutTests: XCTestCase {
         XCTAssertGreaterThan(stops.count, 10)
         // First stop at fork is transparent (6 pt fork fade-in prevents 1px trunk thickening)
         XCTAssertEqual(stops.first?.location ?? -1, 0, accuracy: 1e-6)
-        // Last stop reaches full status colour
+        // Last stop reaches full agent colour
         XCTAssertEqual(stops.last?.location ?? -1, 1, accuracy: 1e-6)
         XCTAssertGreaterThan(b.trueStartX, b.fork, "climb begins before true work start")
+    }
+
+    private func srgb(_ color: Color) -> (r: Double, g: Double, b: Double) {
+        let c = NSColor(color).usingColorSpace(.sRGB)!
+        return (Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent))
+    }
+
+    func testStopsUseAgentColoursAndBlendAcrossHandoffs() throws {
+        let agents: [(String, PaletteColor)] = [
+            ("claude", LeashPalette.agentClaude),
+            ("agy", LeashPalette.agentAgy),
+            ("codex", LeashPalette.agentCodex),
+            ("custom", LeashPalette.accent),
+        ]
+        for dark in [true, false] {
+            for (agent, pal) in agents {
+                let t = task("a-\(agent)", .working, created: 20, since: 20, spans: [(20, nil)], agent: agent)
+                let l = layout([t])
+                let b = try branch(t.id, in: l)
+                let last = try XCTUnwrap(ProjectGraphPainter.makeStops(task: t, branch: b, axis: l.axis, dark: dark, highContrast: false, dimmed: false, selected: false).last)
+                let got = srgb(last.color), hex = dark ? pal.dark : pal.light
+                XCTAssertEqual(got.r, Double((hex >> 16) & 0xFF) / 255, accuracy: 0.02)
+                XCTAssertEqual(got.g, Double((hex >> 8) & 0xFF) / 255, accuracy: 0.02)
+                XCTAssertEqual(got.b, Double(hex & 0xFF) / 255, accuracy: 0.02)
+            }
+        }
+
+        // Handed-over task: Claude for [50m..25m], Antigravity for [25m..0m].
+        let handed = task("ho", .working, created: 50, since: 50, spans: [(50, 26), (24, nil)],
+                          agent: "agy", earlier: [("claude", 50, 25)])
+        let lh = layout([handed])
+        let bh = try branch("ho", in: lh)
+        let hStops = ProjectGraphPainter.makeStops(task: handed, branch: bh, axis: lh.axis, dark: true, highContrast: false, dimmed: false, selected: false)
+        let midEarly = srgb(hStops[hStops.count * 45 / 100].color)
+        let end = srgb(try XCTUnwrap(hStops.last).color)
+        XCTAssertGreaterThan(midEarly.r, midEarly.b, "earlier stretch uses Claude orange")
+        XCTAssertGreaterThan(end.b, end.r, "current stretch uses Antigravity blue")
+
+        // Earlier stretch ending before the visible axis start must not leak onto the strand.
+        let oldHand = task("oldho", .working, created: 420, since: 20, spans: [(420, 400), (20, nil)],
+                           agent: "agy", earlier: [("claude", 420, 400)])
+        let lo = layout([oldHand])
+        let bo = try branch("oldho", in: lo)
+        let oStops = ProjectGraphPainter.makeStops(task: oldHand, branch: bo, axis: lo.axis, dark: true, highContrast: false, dimmed: false, selected: false)
+        let firstVisible = srgb(oStops[oStops.count / 2].color)
+        XCTAssertGreaterThan(firstVisible.b, firstVisible.r, "off-screen earlier agent does not tint visible strand")
+    }
+
+    func testCacheInvalidatesWhenAgentOrEarlierChanges() throws {
+        let cache = ProjectGraphCache()
+        let t1 = task("x", .working, created: 40, since: 40, spans: [(40, nil)], agent: "claude")
+        let t2 = task("x", .working, created: 40, since: 40, spans: [(40, nil)], agent: "agy")
+        let t3 = task("x", .working, created: 40, since: 40, spans: [(40, nil)], agent: "agy", earlier: [("claude", 40, 20)])
+        _ = cache.resolved(of: [t1], now: now, size: phoneSize, metrics: .hero, dark: true, highContrast: false, focused: nil)
+        let s1 = try XCTUnwrap(cache.stops["x"])
+        _ = cache.resolved(of: [t2], now: now, size: phoneSize, metrics: .hero, dark: true, highContrast: false, focused: nil)
+        let s2 = try XCTUnwrap(cache.stops["x"])
+        _ = cache.resolved(of: [t3], now: now, size: phoneSize, metrics: .hero, dark: true, highContrast: false, focused: nil)
+        let s3 = try XCTUnwrap(cache.stops["x"])
+        XCTAssertNotEqual(srgb(try XCTUnwrap(s1.last).color).r, srgb(try XCTUnwrap(s2.last).color).r, accuracy: 0.1)
+        XCTAssertNotEqual(srgb(s2[s2.count * 45 / 100].color).r, srgb(s3[s3.count * 45 / 100].color).r, accuracy: 0.1)
     }
 
     // MARK: - Axis steps & special cases (Point 3)
@@ -284,19 +347,24 @@ final class DispatchGraphLayoutTests: XCTestCase {
         let nowReal = Date()
         func liveAt(_ m: Double) -> Double { (nowReal.timeIntervalSince1970 - m * 60) * 1000 }
         func mk(_ id: String, _ title: String, _ agent: String, _ st: ProjectTaskStatus, created: Double, since: Double,
-                spans: [(Double, Double?)], reason: ProjectWaitReason? = nil, step: String = "") -> ProjectTask {
-            ProjectTask(id: id, title: title, agent: agent, sessionId: "s-" + id, earlier: [], status: st, statusAt: liveAt(since),
-                        wait: st == .waitingOnYou ? ProjectTaskWait(reason: reason ?? .permission, at: liveAt(since), requestKey: nil, detail: nil) : nil,
-                        running: st == .working, step: step, summary: nil, isolation: .shared, worktree: nil, handoff: nil, outputs: [],
-                        spans: spans.map { ProjectSpan(start: liveAt($0.0), end: $0.1.map(liveAt)) },
-                        stats: ProjectStats(turns: spans.count, tools: 12, activeMs: 900_000, files: 2, adds: 48, dels: 12, commits: 1, checksPassed: 1, checksFailed: 0),
-                        createdAt: liveAt(created), updatedAt: liveAt(since))
+                spans: [(Double, Double?)], reason: ProjectWaitReason? = nil, step: String = "",
+                earlier: [(String, Double, Double)] = []) -> ProjectTask {
+            let past = earlier.enumerated().map { idx, e in
+                ProjectPastSession(agent: e.0, sessionId: "s-\(id)-e\(idx)", since: liveAt(e.1), until: liveAt(e.2))
+            }
+            return ProjectTask(id: id, title: title, agent: agent, sessionId: "s-" + id, earlier: past, status: st, statusAt: liveAt(since),
+                               wait: st == .waitingOnYou ? ProjectTaskWait(reason: reason ?? .permission, at: liveAt(since), requestKey: nil, detail: nil) : nil,
+                               running: st == .working, step: step, summary: nil, isolation: .shared, worktree: nil, handoff: nil, outputs: [],
+                               spans: spans.map { ProjectSpan(start: liveAt($0.0), end: $0.1.map(liveAt)) },
+                               stats: ProjectStats(turns: spans.count, tools: 12, activeMs: 900_000, files: 2, adds: 48, dels: 12, commits: 1, checksPassed: 1, checksFailed: 0),
+                               createdAt: liveAt(created), updatedAt: liveAt(since))
         }
-        func proj(_ id: String, _ tasks: [ProjectTask]) -> Project {
+        func proj(_ id: String, _ tasks: [ProjectTask], name: String = "Leash 1.4 发布", tint: ProjectTint = .indigo,
+                  agent: String = "claude", cwd: String = "/Users/me/Leash", step: String = "正在推进 1.4 发布清单") -> Project {
             let c = { (s: ProjectTaskStatus) in tasks.filter { $0.status == s }.count }
-            return Project(id: id, name: "Leash 1.4 发布", tint: .indigo, agent: "claude", cwd: "/Users/me/Leash",
+            return Project(id: id, name: name, tint: tint, agent: agent, cwd: cwd,
                            coordinator: ProjectCoordinator(sessionId: "c1", since: liveAt(120), running: true, pending: 0,
-                                                           step: "正在推进 1.4 发布清单", contextUsed: 42_000, contextSize: 200_000, crowded: false, earlier: [], error: nil),
+                                                           step: step, contextUsed: 42_000, contextSize: 200_000, crowded: false, earlier: [], error: nil),
                            tasks: tasks, counts: ProjectCounts(working: c(.working), waiting: c(.waitingOnYou), review: c(.readyForReview), done: c(.done)),
                            stats: ProjectStats(turns: 8, tools: 45, activeMs: 3_600_000, files: 9, adds: 310, dels: 54, commits: 4, checksPassed: 3, checksFailed: 0),
                            context: ProjectContextInfo(revision: 2, chars: 120, preview: "", updatedAt: liveAt(5), by: .coordinator),
@@ -331,6 +399,14 @@ final class DispatchGraphLayoutTests: XCTestCase {
             mk("d8", "检查 CI 打包 notarization 配置", "claude", .working, created: 8, since: 8, spans: [(8, nil)]),
         ])
 
+        let savedAgents = AppModel.shared.agents
+        AppModel.shared.agents = [
+            AgentInfo(id: "claude", label: "Claude Code", state: "ready", imageInput: true),
+            AgentInfo(id: "agy", label: "Antigravity", state: "ready", imageInput: true),
+            AgentInfo(id: "codex", label: "Codex", state: "ready", imageInput: true),
+        ]
+        defer { AppModel.shared.agents = savedAgents }
+
         let appModel = AppModel()
         @ViewBuilder func tasksPage(_ p: Project) -> some View {
             VStack(alignment: .leading, spacing: 10) {
@@ -360,6 +436,61 @@ final class DispatchGraphLayoutTests: XCTestCase {
         renderRealView("placeholder_dark", width: 260, fixedHeight: 136, dark: true, settle: 1.3, dir: dirURL,
                        view: ProjectDispatchGraph(style: .placeholder).frame(width: 220, height: 96).padding(20)
                            .background(SpaceBackground()))
+
+        let pAll = proj("pall", [
+            mk("d1", "清理旧缓存", "codex", .done, created: 420, since: 360, spans: [(420, 360)]),
+            mk("d2", "更新图标资源", "claude", .done, created: 280, since: 220, spans: [(280, 220)]),
+            mk("d3", "补齐单测", "agy", .done, created: 170, since: 125, spans: [(170, 125)]),
+            mk("a6", "协议层边界回归", "codex", .readyForReview, created: 105, since: 22, spans: [(105, 65), (50, 22)]),
+            mk("a5", "交接渲染管线优化", "agy", .working, created: 92, since: 92, spans: [(92, 58), (48, nil)], earlier: [("claude", 92, 54)]),
+            mk("a4", "构建脚本失败排查", "codex", .waitingOnYou, created: 78, since: 18, spans: [(78, 18)], reason: .failed),
+            mk("a3", "配色方案二选一", "agy", .waitingOnYou, created: 62, since: 14, spans: [(62, 38), (30, 14)], reason: .decision),
+            mk("a2", "执行发布前命令授权", "claude", .waitingOnYou, created: 48, since: 10, spans: [(48, 28), (22, 10)], reason: .permission),
+            mk("a1", "核对 iOS 布局约束", "claude", .working, created: 32, since: 32, spans: [(32, nil)]),
+        ])
+        let pClaude = proj("pcl", [
+            mk("cl4", "Claude 等待决定", "claude", .waitingOnYou, created: 52, since: 16, spans: [(52, 16)], reason: .decision),
+            mk("cl3", "Claude 等待授权", "claude", .waitingOnYou, created: 38, since: 11, spans: [(38, 11)], reason: .permission),
+            mk("cl2", "Claude 刚触发等待", "claude", .waitingOnYou, created: 24, since: 2, spans: [(24, 2)], reason: .permission),
+            mk("cl1", "Claude 正在运行", "claude", .working, created: 14, since: 14, spans: [(14, nil)]),
+        ], name: "Claude 对照", step: "Claude 运行中紧挨着等待中（长等待 + 短等待）")
+        let pHandoff = proj("pho", [
+            mk("ho4", "Codex → Claude 待审", "claude", .readyForReview, created: 95, since: 18, spans: [(95, 62), (50, 18)], earlier: [("codex", 95, 56)]),
+            mk("ho3", "Codex → Claude → Agy", "agy", .working, created: 82, since: 82, spans: [(82, 58), (52, 30), (24, nil)], earlier: [("codex", 82, 55), ("claude", 55, 27)]),
+            mk("ho2", "Agy → Codex 等决定", "codex", .waitingOnYou, created: 64, since: 12, spans: [(64, 40), (34, 12)], reason: .decision, earlier: [("agy", 64, 37)]),
+            mk("ho1", "Claude → Agy 运行中", "agy", .working, created: 46, since: 46, spans: [(46, 26), (22, nil)], earlier: [("claude", 46, 24)]),
+        ], name: "任务交接", step: "按交接节点分段柔和过渡各 Agent 主题色")
+        let pCards = [
+            proj("card-claude", [mk("t1", "整理发布说明", "claude", .working, created: 26, since: 26, spans: [(26, nil)])],
+                 name: "Leash", tint: .indigo, agent: "claude", cwd: "/Users/me/Leash", step: "正在整理发布清单与回归脚本"),
+            proj("card-agy", [mk("t2", "补齐视觉校验", "agy", .working, created: 19, since: 19, spans: [(19, nil)])],
+                 name: "RE_Roguelike", tint: .cyan, agent: "agy", cwd: "/Users/me/RE_Roguelike", step: "正在校验第三章场景材质与光影"),
+            proj("card-codex", [mk("t3", "修复桥接重连", "codex", .working, created: 34, since: 34, spans: [(34, nil)])],
+                 name: "Bridge Core", tint: .mint, agent: "codex", cwd: "/Users/me/Bridge", step: "正在跑协议层重连边界测试"),
+        ]
+
+        @ViewBuilder func heroAndCard(_ p: Project) -> some View {
+            VStack(alignment: .leading, spacing: 12) {
+                ProjectDispatchGraph(project: p, style: .hero)
+                ProjectCard(project: p, style: .row)
+            }
+            .padding(14).background(SpaceBackground()).environment(appModel)
+        }
+        @ViewBuilder func threeCards() -> some View {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(pCards) { ProjectCard(project: $0, style: .row) }
+            }
+            .padding(14).background(SpaceBackground()).environment(appModel)
+        }
+
+        for dark in [true, false] {
+            let mode = dark ? "dark" : "light"
+            renderRealView("hero_all_statuses_\(mode)", width: 393, fixedHeight: nil, dark: dark, dir: dirURL,
+                           view: ProjectDispatchGraph(project: pAll, style: .hero).padding(14).background(SpaceBackground()).environment(appModel))
+            renderRealView("hero_claude_vs_waiting_\(mode)", width: 393, fixedHeight: nil, dark: dark, dir: dirURL, view: heroAndCard(pClaude))
+            renderRealView("hero_handoff_\(mode)", width: 393, fixedHeight: nil, dark: dark, dir: dirURL, view: heroAndCard(pHandoff))
+            renderRealView("cards_three_agents_\(mode)", width: 393, fixedHeight: nil, dark: dark, dir: dirURL, view: threeCards())
+        }
     }
 
     private func renderRealView<V: View>(_ name: String, width: CGFloat, fixedHeight: CGFloat?, dark: Bool, settle: TimeInterval = 0.08, dir: URL?, view: V) {
