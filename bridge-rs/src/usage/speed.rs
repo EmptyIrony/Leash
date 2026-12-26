@@ -71,6 +71,7 @@ pub struct TurnSpeedClock {
     done: Vec<DoneRequest>,
     first_request_ms: Option<u64>,
     due_ms: u64,
+    last_used: Option<u64>,
 
     // what arrives
     text_bytes: u64,
@@ -95,7 +96,7 @@ pub struct TurnSpeedClock {
 }
 
 impl Default for TurnSpeedClock {
-    fn default() -> Self { Self::new(0, super::bytes_per_token::DEFAULT_BYTES_PER_TOKEN) }
+    fn default() -> Self { Self::new(0, super::bytes_per_token::DEFAULT_BYTES_PER_TOKEN, None) }
 }
 
 fn outruns_writing(tokens: f64, ms: u64) -> bool {
@@ -103,10 +104,10 @@ fn outruns_writing(tokens: f64, ms: u64) -> bool {
 }
 
 impl TurnSpeedClock {
-    fn new(now_ms: u64, bytes_per_token: f64) -> Self {
+    fn new(now_ms: u64, bytes_per_token: f64, last_used: Option<u64>) -> Self {
         Self {
             turn_start_ms: now_ms, bytes_per_token,
-            open: None, done: Vec::new(), first_request_ms: None, due_ms: now_ms,
+            open: None, done: Vec::new(), first_request_ms: None, due_ms: now_ms, last_used,
             text_bytes: 0, thought_bytes: 0, text_ms: 0, thought_ms: 0, burst_last_ms: None,
             anchor_ms: 0, anchor_bytes: 0, anchor_chunks: 0, held_bytes: 0,
             thought_unseen: false, thought_first: false, had_tool_call: false,
@@ -114,19 +115,18 @@ impl TurnSpeedClock {
         }
     }
 
-    /// A turn starts; `bytes_per_token` is what its model is known to write.
-    pub fn reset(&mut self, now_ms: u64, bytes_per_token: f64) { *self = Self::new(now_ms, bytes_per_token); }
+    /// A turn starts; `bytes_per_token` is what its model is known to write, `used` the context's size as last reported.
+    pub fn reset(&mut self, now_ms: u64, bytes_per_token: f64, used: Option<u64>) { *self = Self::new(now_ms, bytes_per_token, used); }
 
     /// The context's size as claude-agent-acp reports it: once when a request's answer starts, once when it is complete.
     /// Reports that repeat the last size (a turn's cost, a rate limit) are neither.
     pub fn on_request_usage(&mut self, now_ms: u64, used: u64) {
+        if self.last_used.replace(used) == Some(used) { return; }
         let Some(open) = self.open.take() else {
-            if self.done.last().is_some_and(|d| d.used == used) { return; }
             self.first_request_ms.get_or_insert(now_ms);
             self.open = Some(OpenRequest { start_ms: now_ms, due_ms: self.due_ms, used, ..Default::default() });
             return;
         };
-        if used == open.used { self.open = Some(open); return; }
         // the context shrank: another one took its place (compacted), and this is how it starts
         if used < open.used {
             self.open = Some(OpenRequest { start_ms: now_ms, due_ms: self.due_ms, used, ..Default::default() });
@@ -148,6 +148,7 @@ impl TurnSpeedClock {
             let Some(last) = self.done.last() else { return };
             if last.message.as_deref() == id { return; }
             let last = self.done.pop().unwrap_or_default();
+            if self.done.is_empty() { self.first_request_ms = Some(last.end_ms); }
             self.open = Some(OpenRequest { start_ms: last.end_ms, due_ms: last.end_ms, used: last.used, ..Default::default() });
         }
         if let Some(open) = &mut self.open {
@@ -338,7 +339,7 @@ mod tests {
 
     fn clock() -> TurnSpeedClock {
         let mut c = TurnSpeedClock::default();
-        c.reset(1_000, 4.0);
+        c.reset(1_000, 4.0, Some(9_000));
         c
     }
 
@@ -513,6 +514,26 @@ mod tests {
         // a block that comes after its request's end changes nothing
         c.on_request_block(Some("m2"), false);
         assert_speed(c.finish(9_100, 400, 0), 4_000, 100.0);
+    }
+
+    #[test]
+    fn a_report_before_the_first_answer_is_not_its_start() {
+        // a rate limit comes with the size the last turn ended on
+        let mut c = clock();
+        c.on_request_usage(1_100, 9_000);
+        c.on_request_usage(3_000, 9_100);
+        c.on_request_block(Some("m1"), false);
+        c.on_request_usage(6_000, 9_400);
+        assert_speed(c.finish(6_100, 300, 0), 3_000, 100.0);
+        assert_eq!(c.first_token_ms(5_000, 0), Some(2_000));
+        // or with one not seen before
+        let mut c = clock();
+        c.on_request_usage(1_100, 9_050);
+        c.on_request_usage(3_000, 9_100);
+        c.on_request_block(Some("m1"), false);
+        c.on_request_usage(6_000, 9_400);
+        assert_speed(c.finish(6_100, 300, 0), 3_000, 100.0);
+        assert_eq!(c.first_token_ms(5_000, 0), Some(2_000));
     }
 
     #[test]

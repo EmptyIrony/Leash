@@ -228,7 +228,7 @@ mod tests {
     fn a_turns_speed_is_timed_by_the_requests_claude_reports() {
         let store = UsageStore::memory();
         let (h, _) = hub("claude", CachePolicy::Reported, &store);
-        { let mut st = h.lock(); let s = st.sessions.get_mut("s1").unwrap(); s.running = true; s.speed_clock.reset(rt::now_ms(), 4.0); }
+        { let mut st = h.lock(); let s = st.sessions.get_mut("s1").unwrap(); s.running = true; s.speed_clock.reset(rt::now_ms(), 4.0, None); }
         let context = |used: u64| h.on_agent_notification("session/update", obj! { "sessionId" => "s1", "update" => obj! {
             "sessionUpdate" => "usage_update", "used" => used, "size" => 1_000_000, "_meta" => obj! { "_claude/model" => "claude-opus-5-6" },
         } });

@@ -371,7 +371,7 @@ impl Hub {
             let now = rt::now_ms();
             s.turn_start = now;
             s.turn_first_output = 0;
-            s.speed_clock.reset(now, bytes_per_token);
+            s.speed_clock.reset(now, bytes_per_token, s.context_used);
             s.last_stop_reason = None;
             s.last_error = None;
             s.agent_gone = false;
