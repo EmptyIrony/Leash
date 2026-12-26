@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Observation
 import SwiftUI
 import XCTest
 @testable import Leash
@@ -240,6 +241,50 @@ final class CrashRegressionTests: XCTestCase {
         }
     }
 
+    // MARK: - macOS MacTranscriptList + tall safeAreaBar layout loop regression (Leash-2026-12-26-002417.ips)
+
+    /// Reproduces the 2026-12-26 macOS crash (`NSGenericException` in
+    /// `-[NSWindow(NSDisplayCycle) _postWindowNeedsUpdateConstraints]`):
+    /// when a short conversation (`tableHeight < topSafeArea + bottomSafeArea`) sits inside
+    /// `GeometryReader` + `.ignoresSafeArea(.container, edges: .vertical)` with a tall bottom `.safeAreaBar`
+    /// (such as `MacQuestionTray` above the composer), `MacTranscriptList` previously omitted `sizeThatFits`,
+    /// so `AppKitPlatformViewHost` reported `NSClipView`'s frame-dependent bottom autoresizing margin
+    /// (`clipH - tableH`) back to SwiftUI, oscillating the transcript host between 860 pt and 710 pt forever.
+    func testMacTranscriptListWithTallBottomSafeAreaBarDoesNotOscillate() {
+        let harness = SafeAreaBarHarness()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 860),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        let root = NavigationSplitView {
+            Text("Sidebar")
+                .navigationSplitViewColumnWidth(min: 204, ideal: 226, max: 300)
+        } detail: {
+            SafeAreaBarTranscriptHost(harness: harness)
+        }
+        window.contentView = NSHostingView(rootView: root)
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+
+        let expectedHeight = window.contentView?.bounds.height ?? 860
+        for height in [CGFloat(150), 444, 150, 444] {
+            harness.barHeight = height
+            Self.pumpLayout(window, seconds: 0.2)
+            let scroll = Self.findViews(in: window.contentView) { $0 is TranscriptScrollView }.first
+            XCTAssertNotNil(scroll, "Expected TranscriptScrollView to be mounted")
+            if let scroll {
+                XCTAssertEqual(
+                    scroll.frame.height,
+                    expectedHeight,
+                    accuracy: 2.0,
+                    "TranscriptScrollView must stay at full window height when bottom safeAreaBar is \(height) pt"
+                )
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private static func makeApprovalFixture() -> (TeamBoard, TeamThread) {
@@ -305,5 +350,44 @@ final class CrashRegressionTests: XCTestCase {
             matches.append(contentsOf: findViews(in: child, matching: predicate))
         }
         return matches
+    }
+}
+
+@MainActor
+@Observable
+private final class SafeAreaBarHarness {
+    var barHeight: CGFloat = 150
+    var pinned = true
+}
+
+private struct SafeAreaBarTranscriptHost: View {
+    @Bindable var harness: SafeAreaBarHarness
+
+    var body: some View {
+        GeometryReader { geo in
+            MacTranscriptList(
+                ids: (0..<5).map { AnyHashable("row-\($0)") },
+                content: { i in
+                    AnyView(
+                        Text("Short message \(i)")
+                            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                            .padding(.bottom, 10)
+                    )
+                },
+                pinned: $harness.pinned,
+                scrollToEndTick: 0,
+                conversation: AnyHashable("short-session"),
+                insets: EdgeInsets(
+                    top: geo.safeAreaInsets.top + 16,
+                    leading: 0,
+                    bottom: geo.safeAreaInsets.bottom + 6,
+                    trailing: 0
+                )
+            )
+            .ignoresSafeArea(.container, edges: .vertical)
+        }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            Color.clear.frame(height: harness.barHeight)
+        }
     }
 }
