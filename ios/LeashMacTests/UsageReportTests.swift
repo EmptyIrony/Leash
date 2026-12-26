@@ -244,6 +244,62 @@ final class UsageReportTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(sess.cacheHitRate), 0.8, accuracy: 1e-6)
     }
 
+    /// Text of `bytes` in `n` chunks spread over `seconds` from `from` after `t0`; reads the speed at 4 Hz as the HUD does.
+    private func stream(_ store: ChatStore, t0: Date, from: Double, seconds: Double, n: Int, bytes: Int) -> [Double] {
+        var seen: [Double] = []
+        var read = from
+        for i in 0..<n {
+            let at = from + seconds * Double(i) / Double(n - 1)
+            while read < at {
+                if let v = store.liveTokensPerSecond(at: t0.addingTimeInterval(read)) { seen.append(v) }
+                read += 0.25
+            }
+            store.recordLiveChunk(["type": "text", "text": .string(String(repeating: "a", count: bytes / n))], at: t0.addingTimeInterval(at))
+        }
+        return seen
+    }
+
+    private func runningStore(_ t0: Date) -> ChatStore {
+        let store = ChatStore(sessionId: "s-live-speed")
+        store.turnStartedAt = t0
+        store.running = true
+        return store
+    }
+
+    /// The running turn's speed must come from text that arrives as it is written (Kotlin LiveSpeedTest).
+    func testLiveSpeedOfASmoothStream() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = runningStore(t0)
+        let seen = stream(store, t0: t0, from: 1, seconds: 10, n: 200, bytes: 4_000)
+        XCTAssertEqual(try XCTUnwrap(seen.last), 100, accuracy: 6)
+        let snap = store.liveTelemetrySnapshot(at: t0.addingTimeInterval(11.1))
+        XCTAssertLessThan(try XCTUnwrap(snap.peakTps), 130)
+        XCTAssertEqual(try XCTUnwrap(snap.ttftSeconds), 1, accuracy: 1e-6)
+    }
+
+    func testAReplyDeliveredInOneBurstShowsNoSpeedAndNoPeak() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        for chunks in [60, 3] {
+            let store = runningStore(t0)
+            _ = stream(store, t0: t0, from: 21, seconds: 0.56, n: chunks, bytes: 6_000)
+            for at in [21.6, 21.9, 22.5] { XCTAssertNil(store.liveTokensPerSecond(at: t0.addingTimeInterval(at))) }
+            let snap = store.liveTelemetrySnapshot(at: t0.addingTimeInterval(22.5))
+            XCTAssertNil(snap.displayTps)
+            XCTAssertNil(snap.peakTps)
+            XCTAssertNil(snap.ttftSeconds)
+            XCTAssertEqual(snap.outputTokens, 1_500)
+        }
+    }
+
+    func testTextThatStreamsOnAfterAHeldBackLotIsMeasuredAlone() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = runningStore(t0)
+        _ = stream(store, t0: t0, from: 5, seconds: 0.01, n: 20, bytes: 4_000)
+        let seen = stream(store, t0: t0, from: 5.1, seconds: 5, n: 100, bytes: 2_000)
+        XCTAssertEqual(try XCTUnwrap(seen.last), 100, accuracy: 6)
+        XCTAssertLessThan(try XCTUnwrap(store.liveTelemetrySnapshot(at: t0.addingTimeInterval(10.2)).peakTps), 200)
+    }
+
     func testLiveEstimateUsesBridgeBytesPerToken() throws {
         XCTAssertEqual(LiveTurnTelemetry.bytesPerToken(from: nil), 4.0, accuracy: 1e-9)
         XCTAssertEqual(LiveTurnTelemetry.bytesPerToken(from: .number(0)), 4.0, accuracy: 1e-9)

@@ -95,11 +95,13 @@ impl Hub {
         match msg.get("type").as_str().unwrap_or("") {
             "system" if msg.get("subtype").as_str() == Some("compact_boundary") => {
                 s.last_active = rt::now_ms();
+                s.speed_clock.on_context_replaced();
                 self.forget_cache(st, &sid);
                 st.outbox.push(super::HubEvent::Compacted { session_id: sid });
             }
             "conversation_reset" => {
                 s.last_active = rt::now_ms();
+                s.speed_clock.on_context_replaced();
                 self.forget_cache(st, &sid);
                 st.outbox.push(super::HubEvent::Compacted { session_id: sid });
             }
@@ -108,6 +110,10 @@ impl Hub {
                 let model = m.get("model").as_str().unwrap_or("");
                 if model.is_empty() || model == "<synthetic>" { return; }
                 s.last_active = rt::now_ms();
+                if s.running {
+                    let thinking = m.get("content").items().iter().any(|b| matches!(b.get("type").as_str(), Some("thinking" | "redacted_thinking")));
+                    s.speed_clock.on_request_block(m.get("id").as_str(), thinking);
+                }
                 let usage = TokenBreakdown::from_value(m.get("usage"));
                 let known = s.cache_note.as_ref().map(|n| n.ttl_ms);
                 let cached = usage.cached_read_tokens + usage.cached_write_tokens > 0;
@@ -216,6 +222,37 @@ mod tests {
     fn usage(read: u64, w5m: u64, w1h: u64) -> Value {
         obj! { "input_tokens" => 0, "output_tokens" => 10, "cache_read_input_tokens" => read, "cache_creation_input_tokens" => w5m + w1h,
             "cache_creation" => obj! { "ephemeral_5m_input_tokens" => w5m, "ephemeral_1h_input_tokens" => w1h } }
+    }
+
+    #[test]
+    fn a_turns_speed_is_timed_by_the_requests_claude_reports() {
+        let store = UsageStore::memory();
+        let (h, _) = hub("claude", CachePolicy::Reported, &store);
+        { let mut st = h.lock(); let s = st.sessions.get_mut("s1").unwrap(); s.running = true; s.speed_clock.reset(rt::now_ms(), 4.0); }
+        let context = |used: u64| h.on_agent_notification("session/update", obj! { "sessionId" => "s1", "update" => obj! {
+            "sessionUpdate" => "usage_update", "used" => used, "size" => 1_000_000, "_meta" => obj! { "_claude/model" => "claude-opus-5-6" },
+        } });
+        let block = |kind: &str| h.on_agent_notification(RAW_MESSAGE, obj! { "sessionId" => "s1", "message" => obj! {
+            "type" => "assistant", "parent_tool_use_id" => Value::Null,
+            "message" => obj! { "id" => "m1", "model" => "claude-opus-5-6", "content" => vec![obj! { "type" => kind }] },
+        } });
+        context(10_000);
+        rt::sleep_ms(400);
+        // held back until the thinking is done, then all at once
+        block("thinking");
+        for _ in 0..20 {
+            h.on_agent_notification("session/update", obj! { "sessionId" => "s1", "update" => obj! {
+                "sessionUpdate" => "agent_message_chunk", "content" => obj! { "type" => "text", "text" => "word ".repeat(4) },
+            } });
+        }
+        block("text");
+        context(10_150);
+        let mut st = h.lock();
+        let clock = &mut st.sessions.get_mut("s1").unwrap().speed_clock;
+        let speed = clock.finish(rt::now_ms(), 150, 0).expect("a speed");
+        assert!((400..2_000).contains(&speed.generation_ms), "{speed:?}");
+        assert!(speed.tokens_per_second <= 375.0, "{speed:?}");
+        assert_eq!(clock.text_sample(150, 0), (0, 0));
     }
 
     #[test]
