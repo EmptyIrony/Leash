@@ -143,7 +143,11 @@ impl Hub {
                 if u.at(&["_meta", "antigravity", "turnUsage"]).is_object() {
                     s.turn_usage_fallback = Some(u.at(&["_meta", "antigravity", "turnUsage"]).clone());
                 }
-                if let Some(used) = u.get("used").as_u64() { s.context_used = Some(used); }
+                if let Some(used) = u.get("used").as_u64() {
+                    s.context_used = Some(used);
+                    // claude-agent-acp reports the context when a model request starts to answer and when it is done
+                    if s.running && !u.at(&["_meta", "_claude/model"]).is_null() { s.speed_clock.on_request_usage(rt::now_ms(), used); }
+                }
                 if let Some(cost) = crate::usage::usage_update_cost_usd(&u) {
                     s.turn_cost_latest = Some(cost);
                 }
@@ -163,7 +167,7 @@ impl Hub {
             match kind {
                 "agent_message_chunk" | "agent_thought_chunk" => {
                     if let Some(txt) = u.get("content").get("text").as_str() {
-                        s.speed_clock.on_stream_chunk(now, txt.len() as u64);
+                        s.speed_clock.on_stream_chunk(now, txt.len() as u64, kind == "agent_thought_chunk");
                     }
                 }
                 "tool_call" => {

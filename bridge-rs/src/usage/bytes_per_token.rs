@@ -1,5 +1,5 @@
-//! Per-hub, per-model EMA of UTF-8 bytes per output token, learned at turn end from the exact
-//! output token count against the text/thought bytes the agent streamed (`TurnSpeedClock`).
+//! Per-hub, per-model EMA of UTF-8 bytes per output token, learned at turn end from text whose exact
+//! token count is known apart from thinking and tool arguments (`TurnSpeedClock::text_sample`).
 //!
 //! Clients estimate live `tok/s` from streamed bytes before any exact count exists, so they need
 //! this ratio before a turn streams: the hub sends it in every `op: turn` and in `bridge/attach`.

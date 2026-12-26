@@ -54,6 +54,8 @@ final class LiveTurnTelemetry {
     var turnStartCostUsd: Double?
     /// Timestamp when the most recent live chunk burst began (used to stabilize window denominator on burst start).
     var burstStartedAt: Date?
+    /// The turn's first text came held back: when the model's first token was there is not known.
+    var firstOutputHeld = false
     /// UTF-8 bytes per output token for the session's current model, learned by the bridge and sent with every
     /// `turn` op and on attach. Kept across turns (not reset).
     var bytesPerToken: Double = LiveTurnTelemetry.defaultBytesPerToken
@@ -78,6 +80,7 @@ final class LiveTurnTelemetry {
         turnUsage = nil
         turnStartCostUsd = lastSessionCostUsd
         burstStartedAt = nil
+        firstOutputHeld = false
     }
 }
 
@@ -127,6 +130,10 @@ struct SessionTelemetrySummary: Equatable {
 extension ChatStore {
     private static let slidingWindowSeconds: TimeInterval = 2.2
     private static let activeStreamTimeoutSeconds: TimeInterval = 1.6
+    /// Text that arrives faster than this was written earlier and held back (usage/speed.rs in the bridge has the
+    /// numbers): its arrival says nothing about the speed. It only sorts deliveries, it does not limit the speed shown.
+    private static let heldTokensPerSecond = 500.0
+    private static let heldMinTokens = 100.0
 
     var liveBytesPerToken: Double { liveTelemetry.bytesPerToken }
 
@@ -154,6 +161,14 @@ extension ChatStore {
         liveTelemetry.lastChunkAt = now
         liveTelemetry.totalOutputBytes += bytes
         liveTelemetry.samples.append(.init(date: now, bytes: bytes))
+
+        if let window = liveWindow(at: now), window.tokens >= Self.heldMinTokens,
+           window.tokens > Self.heldTokensPerSecond * now.timeIntervalSince(window.start) {
+            if liveTelemetry.burstStartedAt == liveTelemetry.firstOutputAt { liveTelemetry.firstOutputHeld = true }
+            // measure from here on: what comes next is written as it arrives
+            liveTelemetry.burstStartedAt = now
+            liveTelemetry.samples.removeAll(keepingCapacity: true)
+        }
 
         let cutoff = now.addingTimeInterval(-3.5)
         if liveTelemetry.samples.count > 128 {
@@ -215,11 +230,8 @@ extension ChatStore {
         return false
     }
 
-    /// Real-time sliding-window generation speed (tok/s) while actively receiving chunks.
-    func liveTokensPerSecond(at now: Date = Date()) -> Double? {
-        guard running, let last = liveTelemetry.lastChunkAt else { return nil }
-        guard now.timeIntervalSince(last) <= Self.activeStreamTimeoutSeconds else { return nil }
-
+    /// What arrived within the sliding window, and since when it has been arriving.
+    private func liveWindow(at now: Date) -> (tokens: Double, start: Date)? {
         let cutoff = now.addingTimeInterval(-Self.slidingWindowSeconds)
         var windowBytes = 0
         var earliestInWindow: Date?
@@ -230,11 +242,19 @@ extension ChatStore {
         guard windowBytes > 0, let earliest = earliestInWindow else { return nil }
 
         let burstAnchor = liveTelemetry.burstStartedAt ?? earliest
-        let effectiveStart = max(cutoff, min(earliest, burstAnchor))
-        let span = now.timeIntervalSince(effectiveStart)
+        return (Double(windowBytes) / liveBytesPerToken, max(cutoff, min(earliest, burstAnchor)))
+    }
+
+    /// Real-time sliding-window generation speed (tok/s) while actively receiving chunks.
+    func liveTokensPerSecond(at now: Date = Date()) -> Double? {
+        guard running, let last = liveTelemetry.lastChunkAt else { return nil }
+        guard now.timeIntervalSince(last) <= Self.activeStreamTimeoutSeconds else { return nil }
+
+        guard let window = liveWindow(at: now) else { return nil }
+        let span = now.timeIntervalSince(window.start)
         guard span >= 0.35 else { return nil }
 
-        let tps = (Double(windowBytes) / liveBytesPerToken) / span
+        let tps = window.tokens / span
         let clamped = max(0.1, tps)
         liveTelemetry.lastBurstTps = clamped
         if let peak = liveTelemetry.peakTps {
@@ -306,7 +326,7 @@ extension ChatStore {
 
         let elapsed = turnStartedAt.map { max(0, now.timeIntervalSince($0)) } ?? 0
         let ttft: Double? = {
-            guard let start = turnStartedAt, let first = liveTelemetry.firstOutputAt else { return nil }
+            guard !liveTelemetry.firstOutputHeld, let start = turnStartedAt, let first = liveTelemetry.firstOutputAt else { return nil }
             let d = first.timeIntervalSince(start)
             return d >= 0 ? d : nil
         }()

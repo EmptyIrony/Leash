@@ -50,6 +50,8 @@ class LiveTurnTelemetry {
     var lastSessionCostUsd: Double? = null
     var turnStartCostUsd: Double? = null
     var burstStartedAtMs: Long? = null
+    /** The turn's first text came held back: when the model's first token was there is not known. */
+    var firstOutputHeld: Boolean = false
     /**
      * UTF-8 bytes per output token for the session's current model, learned by the bridge and sent with every
      * `turn` op and on attach. Kept across turns (not reset).
@@ -68,6 +70,7 @@ class LiveTurnTelemetry {
         turnUsage = null
         turnStartCostUsd = lastSessionCostUsd
         burstStartedAtMs = null
+        firstOutputHeld = false
     }
 }
 
@@ -111,6 +114,13 @@ data class SessionTelemetrySummary(
 private const val SLIDING_WINDOW_MS = 2200L
 private const val ACTIVE_STREAM_TIMEOUT_MS = 1600L
 
+/**
+ * Text that arrives faster than this was written earlier and held back (usage/speed.rs in the bridge has the numbers): its
+ * arrival says nothing about the speed. It only sorts deliveries, it does not limit the speed shown.
+ */
+private const val HELD_TOKENS_PER_SECOND = 500.0
+private const val HELD_MIN_TOKENS = 100.0
+
 val ChatStore.liveBytesPerToken: Double
     get() = liveTelemetry.bytesPerToken
 
@@ -137,6 +147,14 @@ fun ChatStore.recordLiveChunk(content: JsonElement?, nowMs: Long = Clock.now()) 
     liveTelemetry.lastChunkAtMs = nowMs
     liveTelemetry.totalOutputBytes += bytes
     liveTelemetry.samples += LiveTurnTelemetry.Sample(nowMs, bytes)
+
+    val window = liveWindow(nowMs)
+    if (window != null && window.tokens >= HELD_MIN_TOKENS && window.tokens * 1000.0 > HELD_TOKENS_PER_SECOND * (nowMs - window.startMs)) {
+        if (liveTelemetry.burstStartedAtMs == liveTelemetry.firstOutputAtMs) liveTelemetry.firstOutputHeld = true
+        // measure from here on: what comes next is written as it arrives
+        liveTelemetry.burstStartedAtMs = nowMs
+        liveTelemetry.samples.clear()
+    }
 
     val cutoff = nowMs - 3500L
     if (liveTelemetry.samples.size > 128) {
@@ -195,11 +213,10 @@ val ChatStore.hasActiveToolsOrSubagents: Boolean
         return false
     }
 
-fun ChatStore.liveTokensPerSecond(nowMs: Long = Clock.now()): Double? {
-    if (!running) return null
-    val last = liveTelemetry.lastChunkAtMs ?: return null
-    if (nowMs - last > ACTIVE_STREAM_TIMEOUT_MS) return null
+private class LiveWindow(val tokens: Double, val startMs: Long)
 
+/** What arrived within the sliding window, and since when it has been arriving. */
+private fun ChatStore.liveWindow(nowMs: Long): LiveWindow? {
     val cutoff = nowMs - SLIDING_WINDOW_MS
     var windowBytes = 0
     var earliestInWindow: Long? = null
@@ -212,11 +229,19 @@ fun ChatStore.liveTokensPerSecond(nowMs: Long = Clock.now()): Double? {
     if (windowBytes <= 0 || earliestInWindow == null) return null
 
     val burstAnchor = liveTelemetry.burstStartedAtMs ?: earliestInWindow
-    val effectiveStart = max(cutoff, min(earliestInWindow, burstAnchor))
-    val spanSeconds = (nowMs - effectiveStart) / 1000.0
+    return LiveWindow(windowBytes.toDouble() / liveBytesPerToken, max(cutoff, min(earliestInWindow, burstAnchor)))
+}
+
+fun ChatStore.liveTokensPerSecond(nowMs: Long = Clock.now()): Double? {
+    if (!running) return null
+    val last = liveTelemetry.lastChunkAtMs ?: return null
+    if (nowMs - last > ACTIVE_STREAM_TIMEOUT_MS) return null
+
+    val window = liveWindow(nowMs) ?: return null
+    val spanSeconds = (nowMs - window.startMs) / 1000.0
     if (spanSeconds < 0.35) return null
 
-    val tps = (windowBytes.toDouble() / liveBytesPerToken) / spanSeconds
+    val tps = window.tokens / spanSeconds
     val clamped = max(0.1, tps)
     liveTelemetry.lastBurstTps = clamped
     val peak = liveTelemetry.peakTps
@@ -282,7 +307,7 @@ fun ChatStore.liveTelemetrySnapshot(nowMs: Long = Clock.now()): LiveTelemetrySna
     val ttft = run {
         val start = turnStartedAtMs
         val first = liveTelemetry.firstOutputAtMs
-        if (start != null && first != null) {
+        if (start != null && first != null && !liveTelemetry.firstOutputHeld) {
             val d = (first - start) / 1000.0
             if (d >= 0.0) d else null
         } else null
