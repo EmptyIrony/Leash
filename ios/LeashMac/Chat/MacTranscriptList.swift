@@ -44,6 +44,17 @@ struct MacTranscriptList: NSViewRepresentable {
         context.coordinator.build()
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: TranscriptScrollView, context: Context) -> CGSize? {
+        // Always fill the space SwiftUI proposes. Without this override, AppKit's NSClipView/NSTableView
+        // autoresizing constraint (`V:[table]-(clipH - tableH)-|`) feeds a frame-dependent fitting height
+        // back to SwiftUI whenever a tall bottom safeAreaBar leaves `tableH < topInset + bottomInset`,
+        // oscillating between full and reduced heights until NSDisplayCycle throws NSGenericException.
+        CGSize(
+            width: proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? max(0, nsView.bounds.width),
+            height: proposal.height.flatMap { $0.isFinite ? max(0, $0) : nil } ?? max(0, nsView.bounds.height)
+        )
+    }
+
     func updateNSView(_ view: TranscriptScrollView, context: Context) {
         let c = context.coordinator
         let binding = $pinned
