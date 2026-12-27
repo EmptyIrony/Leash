@@ -448,7 +448,7 @@ struct StatsLine: View {
                     if let t = stats.thoughtTokens { GridRow { label(verbatim: String(localized: "stats.thinking", defaultValue: "Thinking", comment: "Turn statistics row label for thinking tokens")); value(compactNumber(t) + " tok") } }
                     if let c = stats.cachedTokens, c > 0 { GridRow { label("Cached"); value(compactNumber(c) + " tok") } }
                     if let usd = stats.costUsd, usd > 0 { GridRow { label("Est. Cost"); value(UsageFormat.usd(usd)) } }
-                    if let r = stats.stopReason { GridRow { label("Stop"); value(r) } }
+                    if let r = stats.stopReason { GridRow { label(verbatim: String(localized: "stats.stopReason", defaultValue: "Stop", comment: "Turn statistics row label for stop reason")); value(r) } }
                 }
                 .padding(.leading, 2)
             }
