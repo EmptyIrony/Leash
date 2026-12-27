@@ -88,10 +88,16 @@ struct MacProjectTaskRow: View {
         }
     }
 
-    /// Agent, time, and what it changed; what does not fit is left out from the end.
+    /// Agent, time, and what it changed; wraps the diff onto a second line when a narrow pane cannot fit all on one.
     private var facts: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) { lead; ahead; diff }
+            if task.stats.files > 0 {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) { lead; ahead }
+                    ProjectDiffStat(files: task.stats.files, adds: task.stats.adds, dels: task.stats.dels)
+                }
+            }
             HStack(spacing: 6) { lead; ahead }
             lead
         }

@@ -197,6 +197,7 @@ struct ProjectGraphPainter {
             let w = label.measure(in: CGSize(width: 140, height: 24)).width
             let anchor: UnitPoint = isNow ? .topTrailing : (tick.x <= layout.axis.x0 + 4 ? .topLeading : .top)
             let minX = anchor == .topLeading ? tick.x : (anchor == .topTrailing ? tick.x - w : tick.x - w / 2)
+            guard minX >= 0 else { continue }
             let span = (minX - 3)...(minX + w + 3)
             guard !used.contains(where: { $0.overlaps(span) }) else { continue }
             used.append(span)
