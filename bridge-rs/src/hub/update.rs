@@ -207,6 +207,7 @@ fn run_command_captured(
 ) -> Result<(bool, String), AgentUpdateError> {
     let spec = platform::spawn_spec(command, args, platform, env).map_err(|e| format!("{}: {}", command, e))?;
     let mut cmd = platform::command_for(&spec);
+    platform::detach(&mut cmd);
     cmd.env_clear()
         .envs(env.iter())
         .stdin(Stdio::null())
@@ -217,7 +218,7 @@ fn run_command_captured(
     let out: Deferred<Result<std::process::Output, String>> =
         rt::background("cli-update", move || child.wait_with_output().map_err(|e| e.to_string()));
     let Some(res) = out.wait_timeout(timeout_ms) else {
-        platform::kill_pid_tree(pid, false);
+        platform::force_kill_pid_tree(pid, true);
         return Err(AgentUpdateError::new(AgentUpdateFailure::TimedOut, None));
     };
     let output = res.map_err(|e| format!("{}: {}", command, e))?;

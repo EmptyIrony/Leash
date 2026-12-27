@@ -332,11 +332,13 @@ impl Hub {
         a.push("--b64".into());
         a.push(token);
         let mut cmd = std::process::Command::new(&helper[0]);
+        crate::platform::detach(&mut cmd);
         cmd.args(&a).env_clear().envs(env.iter()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
         #[cfg(windows)]
         { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
         let mut child = cmd.spawn().map_err(|e| RpcError::internal(format!("helper failed: spawn {} {}", helper[0], acp::io_code(&e))))?;
+        let pid = child.id();
         if let (Some(data), Some(mut w)) = (input, child.stdin.take()) {
             // the helper may exit before reading it all (EPIPE): its JSON says why
             rt::spawn("helper-stdin", move || { let _ = w.write_all(data.as_bytes()); });
@@ -347,6 +349,7 @@ impl Hub {
         let done: Deferred<bool> = Deferred::new();
         { let c = child.clone(); let d = done.clone(); rt::spawn("helper-wait", move || { loop { if let Ok(Some(_)) = c.lock().unwrap().try_wait() { break; } rt::sleep_ms(5); } d.resolve(true); }); }
         if done.wait_timeout(timeout_ms).is_none() {
+            crate::platform::force_kill_pid_tree(pid, true);
             let _ = child.lock().unwrap().kill();
             return Err(RpcError::of(-32098, CallFailure::TimedOut, "helper timed out"));
         }

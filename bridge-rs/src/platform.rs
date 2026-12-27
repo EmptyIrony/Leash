@@ -344,6 +344,16 @@ pub fn kill_pid_tree(pid: u32, detached: bool) {
     signal(pid, SIGTERM, false);
 }
 
+/// Force-stop a child and its process group (`SIGKILL` on Unix, `taskkill /T /F` on Windows).
+pub fn force_kill_pid_tree(pid: u32, detached: bool) {
+    if cfg!(windows) {
+        let _ = Command::new("taskkill").args(["/pid", &pid.to_string(), "/T", "/F"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+        return;
+    }
+    if detached { signal(pid, SIGKILL, true); }
+    signal(pid, SIGKILL, false);
+}
+
 /// The user's shell for "!" commands: login shell on Unix, PowerShell on Windows.
 pub fn shell_spec(command: &str, p: Platform, env: &Env, find: &dyn Fn(&str) -> Option<String>) -> (String, Vec<String>, bool) {
     if !p.is_win() {

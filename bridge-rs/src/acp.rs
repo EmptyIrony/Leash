@@ -56,12 +56,16 @@ pub enum AcpEvent {
 
 pub type EventSink = Arc<dyn Fn(AcpEvent) + Send + Sync>;
 
+/// Grace period after `SIGTERM` before `AcpProcess::stop` escalates to `SIGKILL`.
+const STOP_FORCE_KILL_MS: u64 = 2_000;
+
 struct Inner {
     stdin: Mutex<Option<ChildStdin>>,
     pending: Mutex<HashMap<u64, Deferred<RpcResult>>>,
     next_id: AtomicU64,
     alive: AtomicBool,
     pid: Mutex<Option<u32>>,
+    kill_timer: Mutex<Option<rt::TimerId>>,
     log: Arc<dyn Fn(String) + Send + Sync>,
 }
 
@@ -90,6 +94,7 @@ impl AcpProcess {
             next_id: AtomicU64::new(1),
             alive: AtomicBool::new(true),
             pid: Mutex::new(None),
+            kill_timer: Mutex::new(None),
             log: o.log.clone(),
         });
         let me = AcpProcess { inner };
@@ -104,6 +109,7 @@ impl AcpProcess {
             }
         };
         let mut cmd = platform::command_for(&spec);
+        platform::detach(&mut cmd);
         cmd.env_clear().envs(o.env.iter()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(c) = o.cwd { cmd.current_dir(c); }
         let mut child = match cmd.spawn() {
@@ -177,6 +183,7 @@ impl AcpProcess {
     /// never waits for a call, as it also runs on the thread that reads the answers.
     fn on_exit(&self, code: Option<i32>, signal: Option<i32>, err: Option<String>, sink: &EventSink) {
         *self.inner.pid.lock().unwrap() = None;   // gone: `stop` must not kill whoever gets the number next
+        if let Some(t) = self.inner.kill_timer.lock().unwrap().take() { rt::clear_timer(t); }
         let msg = format!("agent process exited{}", err.as_ref().map(|e| format!(": {}", e)).unwrap_or_default());
         sink(AcpEvent::Exit { code, signal, error: err });
         self.inner.alive.store(false, Ordering::SeqCst);
@@ -205,9 +212,21 @@ impl AcpProcess {
         else { d.resolve(Ok(m.get("result").clone())); }
     }
 
-    pub fn stop(&self) {
+    pub fn stop(&self) { self.stop_with_grace(STOP_FORCE_KILL_MS); }
+
+    fn stop_with_grace(&self, grace_ms: u64) {
         if !self.is_alive() { return; }
-        if let Some(pid) = self.pid() { platform::kill_pid_tree(pid, false); }
+        let Some(pid) = self.pid() else { return };
+        platform::kill_pid_tree(pid, true);
+        let mut timer = self.inner.kill_timer.lock().unwrap();
+        if timer.is_none() && self.pid() == Some(pid) {
+            let me = self.clone();
+            *timer = Some(rt::set_timeout(grace_ms, move || {
+                if me.pid() == Some(pid) {
+                    platform::force_kill_pid_tree(pid, true);
+                }
+            }));
+        }
     }
 
     fn write(&self, msg: &Value) -> RpcResult<()> {
@@ -321,5 +340,32 @@ mod tests {
         assert_eq!(saw, vec!["session/update".to_string(), "[non-json stdout] hello\n".into(), "exit Some(3)".into()]);
         let e = p.call("after", obj! {}, 100).unwrap_err();
         assert_eq!(e.message, "agent process not running");
+    }
+
+    #[test]
+    fn stop_force_kills_process_ignoring_sigterm() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let sink: EventSink = Arc::new(move |e| { let _ = tx.lock().unwrap().send(e); });
+        let script = r#"trap '' TERM; echo '{"jsonrpc":"2.0","method":"ready","params":{}}'; sleep 30"#;
+        let args = vec!["-c".to_string(), script.to_string()];
+        let env = platform::process_env();
+        let p = AcpProcess::start(AcpSpawn { command: "sh", args: &args, cwd: None, env: &env, log: Arc::new(|_| {}) }, sink);
+        // Wait until the trap is installed before stopping.
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(2)).expect("ready notification") {
+                AcpEvent::Notification { method, .. } if method == "ready" => break,
+                _ => {}
+            }
+        }
+        p.stop_with_grace(150);
+        let sig = loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(3)).expect("agent exit after SIGKILL") {
+                AcpEvent::Exit { signal, .. } => break signal,
+                _ => {}
+            }
+        };
+        assert_eq!(sig, Some(platform::SIGKILL));
+        assert!(!p.is_alive());
     }
 }
