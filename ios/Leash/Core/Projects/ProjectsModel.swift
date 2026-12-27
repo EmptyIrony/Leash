@@ -59,7 +59,7 @@ final class ProjectsModel {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(notesDrafts), forKey: "projectsNotesDrafts") }
     }
     @ObservationIgnored private var replyDraftTexts: [String: String] = [:]
-    @ObservationIgnored private var replyDraftReaders: [String: (id: UUID, read: () -> String)] = [:]
+    @ObservationIgnored private var replyDraftReaders: [String: [(id: UUID, read: () -> String)]] = [:]
     @ObservationIgnored private var replyDraftLiveDirty: Set<String> = []
     /// O(1) non-empty presence per task so typing in a 100k reply never re-evaluates SwiftUI views or diffs strings.
     private var replyDraftNonEmpty: Set<String> = []
@@ -74,8 +74,10 @@ final class ProjectsModel {
             _ = replyDraftNonEmpty
             _ = replyDraftExternalRev
             var merged = replyDraftTexts
-            for (taskId, entry) in replyDraftReaders where replyDraftLiveDirty.contains(taskId) {
-                merged[taskId] = entry.read()
+            for (taskId, readers) in replyDraftReaders where replyDraftLiveDirty.contains(taskId) {
+                if let reader = readers.last {
+                    merged[taskId] = reader.read()
+                }
             }
             return merged
         }
@@ -94,7 +96,7 @@ final class ProjectsModel {
     }
 
     func replyDraft(for taskId: String) -> String {
-        if replyDraftLiveDirty.contains(taskId), let reader = replyDraftReaders[taskId] {
+        if replyDraftLiveDirty.contains(taskId), let reader = replyDraftReaders[taskId]?.last {
             return reader.read()
         }
         return replyDraftTexts[taskId] ?? ""
@@ -141,14 +143,21 @@ final class ProjectsModel {
     @discardableResult
     func attachReplyDraftReader(for taskId: String, read: @escaping () -> String) -> UUID {
         let id = UUID()
-        replyDraftReaders[taskId] = (id, read)
+        replyDraftReaders[taskId, default: []].append((id, read))
         return id
     }
 
     func detachReplyDraftReader(for taskId: String, id: UUID, finalText: String) {
-        guard replyDraftReaders[taskId]?.id == id else { return }
-        let wasDirty = replyDraftLiveDirty.remove(taskId) != nil
+        guard var list = replyDraftReaders[taskId],
+              let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        list.remove(at: idx)
+        if !list.isEmpty {
+            // Another window/field is still mounted on this task: keep live reading active.
+            replyDraftReaders[taskId] = list
+            return
+        }
         replyDraftReaders.removeValue(forKey: taskId)
+        let wasDirty = replyDraftLiveDirty.remove(taskId) != nil
         guard wasDirty else { return }
         if ComposerLogic.hasText(finalText) {
             replyDraftTexts[taskId] = finalText

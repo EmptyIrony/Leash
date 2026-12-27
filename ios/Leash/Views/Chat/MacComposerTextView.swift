@@ -95,17 +95,14 @@ private struct MacComposerTextHost: NSViewRepresentable {
         scrollView.textView.onFocusChange = { [weak coord] focused in
             coord?.handleFocusChange(focused)
         }
-        scrollView.textView.onMarkedTextChange = { [weak coord] marked, ns in
-            coord?.handleMarkedTextChange(marked: marked, text: ns)
+        scrollView.textView.onMarkedTextChange = { [weak coord] marked, committed, ns in
+            coord?.handleMarkedTextChange(marked: marked, committedText: committed, text: ns)
         }
         scrollView.textView.onMarkedTextOnlyChange = { [weak coord] marked in
             coord?.handleMarkedTextOnlyChange(marked)
         }
         scrollView.textView.onCommandReturn = { [weak coord] in
             coord?.onSubmit()
-        }
-        scrollView.textView.onEscape = { [weak coord] in
-            coord?.onEscape?() ?? false
         }
         scrollView.textView.onPasteAttachment = { [weak coord] pasted in
             coord?.onPasteAttachment?(pasted)
@@ -253,7 +250,11 @@ private struct MacComposerTextHost: NSViewRepresentable {
         func attachReader(to target: ComposerTextBuffer) {
             buffer = target
             guard let tv = scrollView?.textView else { return }
-            readerID = target.attachEditor { [weak tv] in tv?.string ?? "" }
+            readerID = target.attachEditor(
+                read: { [weak tv] in tv?.string ?? "" },
+                syncFromPeer: { [weak self] mirrored in self?.applyPeerSyncText(mirrored) },
+                hasMarkedText: { [weak tv] in tv?.hasMarkedText() ?? false }
+            )
         }
 
         func updateCallbacks(
@@ -275,9 +276,6 @@ private struct MacComposerTextHost: NSViewRepresentable {
                 buffer.detachEditor(id: readerID, finalText: scrollView?.textView.string)
                 self.readerID = nil
             }
-            if buffer.isFocused {
-                buffer.isFocused = false
-            }
         }
 
         func clearUndo() {
@@ -285,21 +283,51 @@ private struct MacComposerTextHost: NSViewRepresentable {
         }
 
         func handleFocusChange(_ focused: Bool) {
-            if buffer.isFocused != focused {
-                buffer.isFocused = focused
-            }
+            guard let readerID else { return }
+            buffer.editorFocusDidChange(id: readerID, focused: focused)
         }
 
         func handleMarkedTextOnlyChange(_ marked: Bool) {
-            guard !isApplyingExternal else { return }
-            buffer.setHasMarkedText(marked)
+            guard !isApplyingExternal, let readerID else { return }
+            buffer.editorMarkedTextOnlyDidChange(id: readerID, marked: marked)
         }
 
-        func handleMarkedTextChange(marked: Bool, text: NSString) {
-            guard !isApplyingExternal else { return }
-            buffer.setHasMarkedText(marked)
-            buffer.editorDidChange(text)
+        func handleMarkedTextChange(marked: Bool, committedText: String?, text: NSString) {
+            guard !isApplyingExternal, let readerID else { return }
+            buffer.editorMarkedTextDidChange(id: readerID, marked: marked, committedText: committedText, nsText: text)
             scrollView?.updateHeightIfNeeded(scrollCaretToVisible: true)
+        }
+
+        func applyPeerSyncText(_ text: String) {
+            guard let scrollView else { return }
+            let tv = scrollView.textView
+            isApplyingExternal = true
+            defer { isApplyingExternal = false }
+
+            let attrs = scrollView.currentTypingAttributes()
+            if let storage = tv.textStorage {
+                let current = storage.string as NSString
+                if !current.isEqual(to: text) {
+                    let oldSel = tv.selectedRange()
+                    storage.beginEditing()
+                    storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
+                    if storage.length > 0 {
+                        storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
+                    }
+                    storage.endEditing()
+                    let newLen = storage.length
+                    let clampedLoc = min(oldSel.location, newLen)
+                    tv.setSelectedRange(NSRange(location: clampedLoc, length: 0))
+                    editorUndoManager.removeAllActions()
+                }
+                tv.typingAttributes = attrs
+            } else if tv.string != text {
+                tv.string = text
+                tv.typingAttributes = attrs
+                editorUndoManager.removeAllActions()
+            }
+            scrollView.invalidateHeightProbe()
+            scrollView.updateHeightIfNeeded(scrollCaretToVisible: false)
         }
 
         func applyExternalText(_ text: String) {
@@ -361,11 +389,12 @@ private struct MacComposerTextHost: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
-            guard !isApplyingExternal, let scrollView else { return }
+            guard !isApplyingExternal, let scrollView, let readerID else { return }
             let tv = scrollView.textView
+            if tv.isInMarkedTextTransition { return }
             let ns = (tv.textStorage?.string as NSString?) ?? (tv.string as NSString)
-            buffer.setHasMarkedText(tv.hasMarkedText())
-            buffer.editorDidChange(ns)
+            buffer.editorMarkedTextOnlyDidChange(id: readerID, marked: tv.hasMarkedText())
+            buffer.editorDidChange(id: readerID, ns)
             scrollView.updateHeightIfNeeded(scrollCaretToVisible: true)
         }
 
@@ -395,8 +424,14 @@ private struct MacComposerTextHost: NSViewRepresentable {
                 return true
             }
 
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if commandSelector == #selector(NSResponder.cancelOperation(_:))
+                || commandSelector == #selector(NSTextView.complete(_:)) {
                 if let onEscape, onEscape() { return true }
+                if let tv = textView as? ComposerNSTextView, let ev = tv.activeKeyDownEvent {
+                    // Forward unhandled Esc past NSTextView's completion handler so ancestor `.onKeyPress(.escape)` fires.
+                    tv.nextResponder?.keyDown(with: ev)
+                    return true
+                }
                 return false
             }
 

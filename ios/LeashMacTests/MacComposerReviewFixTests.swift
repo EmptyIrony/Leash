@@ -346,6 +346,7 @@ final class MacComposerReviewFixTests: XCTestCase {
         let target = DummyTarget()
         var windowUndoRan = false
         windowUndo.registerUndo(withTarget: target) { _ in windowUndoRan = true }
+        windowUndo.setActionName("Remove Queued Message")
         XCTAssertTrue(windowUndo.canUndo)
 
         // Editor must have its own UndoManager, distinct from window.undoManager.
@@ -362,10 +363,16 @@ final class MacComposerReviewFixTests: XCTestCase {
         XCTAssertEqual(textView.string, "")
         XCTAssertFalse(editorUndo.canUndo, "External replacement must clear editor undo stack so ⌘Z after Send cannot hit stale ranges")
 
-        // Window-level undo ("Remove Queued Message") must remain completely untouched.
+        // Window-level undo ("Remove Queued Message") must remain completely untouched,
+        // and when the editor stack is empty, ⌘Z / ⇧⌘Z from the focused editor must fall through to window undo/redo.
         XCTAssertTrue(windowUndo.canUndo)
-        windowUndo.undo()
-        XCTAssertTrue(windowUndoRan)
+        let undoItem = NSMenuItem(title: "Undo", action: #selector(ComposerNSTextView.undo(_:)), keyEquivalent: "z")
+        XCTAssertTrue(textView.validateUserInterfaceItem(undoItem), "Empty editor undo must validate against window undo")
+        XCTAssertEqual(undoItem.title, windowUndo.undoMenuItemTitle)
+        XCTAssertFalse(windowUndo.undoActionName.isEmpty)
+        XCTAssertTrue(undoItem.title.contains(windowUndo.undoActionName))
+        textView.undo(nil)
+        XCTAssertTrue(windowUndoRan, "⌘Z with empty editor undo stack must invoke window undo")
     }
 
     // MARK: - C: Minor fixes (autocorrect, drag types, Esc passthrough, Chinese 10-line height, buffer swap, reader detach)
@@ -478,18 +485,40 @@ final class MacComposerReviewFixTests: XCTestCase {
         var textB = "from B"
 
         let idA = buffer.attachEditor { textA }
-        buffer.editorDidChange(textA as NSString)
+        buffer.editorDidChange(id: idA, textA as NSString)
         let idB = buffer.attachEditor { textB }
-        buffer.editorDidChange(textB as NSString)
+        buffer.editorDidChange(id: idB, textB as NSString)
 
         // Detaching stale editor A must NOT cut off active editor B's reader.
         buffer.detachEditor(id: idA, finalText: textA)
         textB = "updated B"
-        buffer.editorDidChange(textB as NSString)
+        buffer.editorDidChange(id: idB, textB as NSString)
         XCTAssertEqual(buffer.text, "updated B")
 
         // Detaching active editor B snapshots its final text cleanly.
         buffer.detachEditor(id: idB, finalText: textB)
         XCTAssertEqual(buffer.text, "updated B")
+    }
+
+    func testEscapeViaCompleteCommandFiresOnEscape() throws {
+        let buffer = ComposerTextBuffer()
+        var escaped = false
+        let view = MacComposerTextView(
+            buffer: buffer,
+            placeholder: "Reply",
+            font: Theme.MacFont.composerNSFont,
+            onSubmit: {},
+            onEscape: { escaped = true; return true }
+        )
+        .frame(width: 400)
+        let (window, hosting) = hostInWindow(view, size: CGSize(width: 440, height: 140))
+        defer { window.close() }
+        let tv = try XCTUnwrap(findSubview(of: ComposerNSTextView.self, in: hosting))
+        window.makeFirstResponder(tv)
+        flush(window)
+
+        let handled = tv.delegate?.textView?(tv, doCommandBy: #selector(NSTextView.complete(_:))) ?? false
+        XCTAssertTrue(handled)
+        XCTAssertTrue(escaped)
     }
 }

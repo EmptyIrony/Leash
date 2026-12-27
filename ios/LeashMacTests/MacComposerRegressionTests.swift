@@ -171,12 +171,12 @@ final class MacComposerRegressionTests: XCTestCase {
         let readerID = buffer.attachEditor { live }
         let revBefore = buffer.externalRevision
 
-        buffer.editorDidChange(live as NSString)
+        buffer.editorDidChange(id: readerID, live as NSString)
         XCTAssertEqual(buffer.externalRevision, revBefore)
         XCTAssertTrue(buffer.summary.hasText)
 
         live = String(repeating: "长文本1234567890", count: 2_000)
-        buffer.editorDidChange(live as NSString)
+        buffer.editorDidChange(id: readerID, live as NSString)
         XCTAssertEqual(buffer.externalRevision, revBefore)
 
         // Detaching snapshots unsaved live text so closing the window never loses a draft

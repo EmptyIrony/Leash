@@ -17,7 +17,13 @@ struct ProjectReplyField: View {
     #if os(iOS)
     @FocusState private var focused: Bool
     #else
-    @State private var readerID: UUID?
+    private struct AttachedBinding {
+        let taskId: String
+        let buffer: ComposerTextBuffer
+        let projectsReaderID: UUID
+        let bufferObserverID: UUID
+    }
+    @State private var attached: AttachedBinding?
     #endif
     @State private var picksPhotos = false
     @State private var picksFiles = false
@@ -97,10 +103,10 @@ struct ProjectReplyField: View {
             }
         }
         .onDisappear {
-            detachFromProjects(taskId: task.id)
+            detachFromProjects()
         }
-        .onChange(of: task.id) { oldID, newID in
-            detachFromProjects(taskId: oldID)
+        .onChange(of: task.id) { _, newID in
+            detachFromProjects()
             attachToProjects(taskId: newID)
         }
         .onChange(of: projects.replyDraftRevision(for: task.id)) { _, _ in
@@ -121,28 +127,32 @@ struct ProjectReplyField: View {
     private var isEmpty: Bool { !reply.draftBuffer.summary.hasText && !reply.hasAttachments && !reply.uploading && reply.error == nil }
 
     private func attachToProjects(taskId: String) {
+        detachFromProjects()
         let saved = projects.replyDraft(for: taskId)
-        if reply.draftBuffer.text != saved {
-            reply.draftBuffer.setText(saved, clearUndo: true)
-        }
         let buf = reply.draftBuffer
-        buf.onDidEdit = { [weak projects, weak buf] in
+        if buf.text != saved {
+            buf.setText(saved, clearUndo: true)
+        }
+        let observerID = buf.addEditObserver { [weak projects, weak buf] in
             guard let projects, let buf else { return }
             projects.noteLiveReplyDraftEdited(for: taskId, hasText: buf.summary.hasText)
         }
-        readerID = projects.attachReplyDraftReader(for: taskId) { [weak buf] in
+        let readerID = projects.attachReplyDraftReader(for: taskId) { [weak buf] in
             buf?.text ?? ""
         }
+        attached = AttachedBinding(taskId: taskId, buffer: buf, projectsReaderID: readerID, bufferObserverID: observerID)
         projects.noteLiveReplyDraftEdited(for: taskId, hasText: buf.summary.hasText)
     }
 
-    private func detachFromProjects(taskId: String) {
-        reply.draftBuffer.onDidEdit = nil
-        if let id = readerID {
-            readerID = nil
-            // If `take()` already cleared the buffer (after send), `reply.draftBuffer.text` is "" so it will not write sent text back.
-            projects.detachReplyDraftReader(for: taskId, id: id, finalText: reply.draftBuffer.text)
-        }
+    private func detachFromProjects() {
+        guard let current = attached else { return }
+        attached = nil
+        current.buffer.removeEditObserver(id: current.bufferObserverID)
+        projects.detachReplyDraftReader(
+            for: current.taskId,
+            id: current.projectsReaderID,
+            finalText: current.buffer.text
+        )
     }
     #endif
 

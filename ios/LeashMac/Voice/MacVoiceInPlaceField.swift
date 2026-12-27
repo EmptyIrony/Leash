@@ -16,10 +16,60 @@ struct MacVoiceInPlaceField: View {
     var onTapToEdit: () -> Void = {}
 
     private var voice: MacVoiceInput { .shared }
+    @State private var measuredHeight: CGFloat = 0
+    private let maxScrollHeight: CGFloat = 220
 
     private struct TokenItem: Identifiable {
         let id: String
         let text: String
+    }
+
+    private struct StaticChunk: Identifiable {
+        let id: Int
+        let text: String
+    }
+
+    private static let breakAfterChars: Set<Character> = [
+        "/", "-", "_", ".", "?", "&", "=", ":", ",", ";", "\\", "|", "+", "#", "@", "(", ")", "[", "]", "{", "}"
+    ]
+
+    /// Splits a short trailing line into word-level tokens so inline dictation continues on the same line
+    /// without creating per-character SwiftUI views.
+    private static func inlineChunks(_ text: String) -> [StaticChunk] {
+        var out: [StaticChunk] = []
+        var buf = ""
+        var nextID = 0
+        func flush() {
+            if !buf.isEmpty {
+                out.append(StaticChunk(id: nextID, text: buf))
+                nextID += 1
+                buf = ""
+            }
+        }
+        for ch in text {
+            if ch == " " || ch == "\t" || breakAfterChars.contains(ch) {
+                buf.append(ch)
+                flush()
+            } else {
+                buf.append(ch)
+                let isWide = ch.unicodeScalars.first.map { $0.value > 0x2E7F } ?? false
+                if (isWide && buf.count >= 4) || buf.count >= 12 { flush() }
+            }
+        }
+        flush()
+        return out
+    }
+
+    private static func splitStaticBase(_ text: String) -> (priorBlock: String, inlineTail: String) {
+        guard !text.isEmpty else { return ("", "") }
+        if let nl = text.lastIndex(of: "\n") {
+            return (String(text[..<nl]), String(text[text.index(after: nl)...]))
+        }
+        return ("", text)
+    }
+
+    private var scrollToken: String {
+        "\(voice.liveSettledText.count)-\(voice.liveRevealedText.count)-\(voice.polishSweepTick)"
     }
 
     private var emergingTokens: [TokenItem] {
@@ -78,57 +128,98 @@ struct MacVoiceInPlaceField: View {
                 let changedIndices = voice.polishedChangedIndices
                 let cascadeStart = voice.polishCascadeStartIndex
                 let tick = voice.polishSweepTick
-
-                let visiblePrefix = prefix.count > 400 ? "…" + String(prefix.suffix(360)) : prefix
+                // Show the entire unshortened base text cheaply: prior lines render as one Text, and only the
+                // trailing line + newly spoken/revised glyphs enter MacVoiceWrapLayout.
+                let firstAnimatedIdx = min(settledChars.count, min(cascadeStart, changedIndices.min() ?? settledChars.count))
+                let lockedSettledStr = firstAnimatedIdx > 0 ? String(settledChars[0..<firstAnimatedIdx]) : ""
+                let combinedStatic = prefix + lockedSettledStr
+                let (priorBlock, inlineTail) = Self.splitStaticBase(combinedStatic)
+                let tailAsSingleText = inlineTail.count > 200
+                let tailChunks = (inlineTail.isEmpty || tailAsSingleText) ? [] : Self.inlineChunks(inlineTail)
+                let isScrollable = measuredHeight > maxScrollHeight
 
                 VStack(alignment: .leading, spacing: 6) {
-                    MacVoiceWrapLayout(lineSpacing: 4) {
-                        if !visiblePrefix.isEmpty {
-                            ForEach(Array(visiblePrefix.enumerated()), id: \.offset) { _, ch in
-                                Text(verbatim: String(ch))
-                                    .font(font)
-                                    .foregroundStyle(Theme.textPrimary)
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: isScrollable) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                if !priorBlock.isEmpty {
+                                    Text(verbatim: priorBlock)
+                                        .font(font)
+                                        .lineSpacing(4)
+                                        .foregroundStyle(Theme.textPrimary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+
+                                MacVoiceWrapLayout(lineSpacing: 4) {
+                                    if tailAsSingleText {
+                                        Text(verbatim: inlineTail)
+                                            .font(font)
+                                            .lineSpacing(4)
+                                            .foregroundStyle(Theme.textPrimary)
+                                    } else if !tailChunks.isEmpty {
+                                        ForEach(tailChunks) { chunk in
+                                            Text(verbatim: chunk.text)
+                                                .font(font)
+                                                .foregroundStyle(Theme.textPrimary)
+                                        }
+                                    }
+
+                                    if firstAnimatedIdx < settledChars.count {
+                                        ForEach(firstAnimatedIdx..<settledChars.count, id: \.self) { idx in
+                                            let ch = settledChars[idx]
+                                            let isRevised = changedIndices.contains(idx)
+                                            let isNewlySettled = idx >= cascadeStart
+                                            let relativeStep = max(0, idx - cascadeStart)
+                                            MacSettledGlyph(
+                                                text: String(ch),
+                                                font: font,
+                                                tint: tint,
+                                                role: isRevised ? .revised : (isNewlySettled ? .newlySettled : .locked),
+                                                sweepTick: tick,
+                                                staggerStep: isRevised ? min(idx, relativeStep) : relativeStep
+                                            )
+                                        }
+                                    }
+
+                                    if needsJoinSpace {
+                                        Text(verbatim: " ")
+                                            .font(font)
+                                    }
+
+                                    ForEach(Array(emerging.enumerated()), id: \.element.id) { idx, token in
+                                        MacBlurRevealChar(
+                                            text: token.text,
+                                            font: font,
+                                            tint: tint,
+                                            settledOpacity: voice.usingAIStudio ? 0.68 : 1.0,
+                                            isFinalizing: voice.isFinalizing,
+                                            phaseIndex: idx
+                                        )
+                                    }
+
+                                    // Soft sound-reactive live caret (hides while waiting for mic or during post-stop crystallize tail)
+                                    if !voice.isShowingPolishCompletion && !voice.isPreparingMicrophone {
+                                        MacVoiceLiveCaret(color: voice.isFinalizing ? tint : Theme.danger)
+                                            .id("macVoiceCaret")
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                                measuredHeight = newHeight
                             }
                         }
-
-                        if !settledChars.isEmpty {
-                            ForEach(Array(settledChars.enumerated()), id: \.offset) { idx, ch in
-                                let isRevised = changedIndices.contains(idx)
-                                let isNewlySettled = idx >= cascadeStart
-                                let relativeStep = max(0, idx - cascadeStart)
-                                MacSettledGlyph(
-                                    text: String(ch),
-                                    font: font,
-                                    tint: tint,
-                                    role: isRevised ? .revised : (isNewlySettled ? .newlySettled : .locked),
-                                    sweepTick: tick,
-                                    staggerStep: isRevised ? min(idx, relativeStep) : relativeStep
-                                )
+                        .scrollDisabled(!isScrollable)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: measuredHeight > 0 ? min(measuredHeight, maxScrollHeight) : nil)
+                        .onChange(of: scrollToken) { _, _ in
+                            guard measuredHeight > maxScrollHeight else { return }
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                proxy.scrollTo("macVoiceCaret", anchor: .bottom)
                             }
-                        }
-
-                        if needsJoinSpace {
-                            Text(verbatim: " ")
-                                .font(font)
-                        }
-
-                        ForEach(Array(emerging.enumerated()), id: \.element.id) { idx, token in
-                            MacBlurRevealChar(
-                                text: token.text,
-                                font: font,
-                                tint: tint,
-                                settledOpacity: voice.usingAIStudio ? 0.68 : 1.0,
-                                isFinalizing: voice.isFinalizing,
-                                phaseIndex: idx
-                            )
-                        }
-
-                        // Soft sound-reactive live caret (hides while waiting for mic or during post-stop crystallize tail)
-                        if !voice.isShowingPolishCompletion && !voice.isPreparingMicrophone {
-                            MacVoiceLiveCaret(color: voice.isFinalizing ? tint : Theme.danger)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .clipped()
 
                     if voice.isPreparingMicrophone {
@@ -341,8 +432,16 @@ private struct MacVoiceWrapLayout: Layout {
         var usedW: CGFloat = 0
 
         for sub in subviews {
-            let sz = sub.sizeThatFits(.unspecified)
-            if x > 0 && x + sz.width > maxW {
+            var sz = sub.sizeThatFits(.unspecified)
+            if maxW.isFinite && sz.width > maxW {
+                if x > 0 {
+                    y += lineH + lineSpacing
+                    x = 0
+                    lineH = 0
+                }
+                let constrained = sub.sizeThatFits(ProposedViewSize(width: maxW, height: nil))
+                sz = CGSize(width: min(constrained.width, maxW), height: constrained.height)
+            } else if x > 0 && x + sz.width > maxW {
                 y += lineH + lineSpacing
                 x = 0
                 lineH = 0
@@ -351,17 +450,27 @@ private struct MacVoiceWrapLayout: Layout {
             lineH = max(lineH, sz.height)
             usedW = max(usedW, x)
         }
-        return CGSize(width: usedW, height: y + lineH)
+        let finalW = maxW.isFinite ? min(usedW, maxW) : usedW
+        return CGSize(width: finalW, height: y + lineH)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxW = max(bounds.width, 0)
         var x = bounds.minX
         var y = bounds.minY
         var lineH: CGFloat = 0
 
         for sub in subviews {
-            let sz = sub.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + sz.width > bounds.maxX {
+            var sz = sub.sizeThatFits(.unspecified)
+            if maxW > 0 && sz.width > maxW {
+                if x > bounds.minX {
+                    y += lineH + lineSpacing
+                    x = bounds.minX
+                    lineH = 0
+                }
+                let constrained = sub.sizeThatFits(ProposedViewSize(width: maxW, height: nil))
+                sz = CGSize(width: min(constrained.width, maxW), height: constrained.height)
+            } else if x > bounds.minX && x + sz.width > bounds.maxX {
                 y += lineH + lineSpacing
                 x = bounds.minX
                 lineH = 0

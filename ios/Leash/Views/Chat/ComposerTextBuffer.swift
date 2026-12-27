@@ -5,8 +5,10 @@ import SwiftUI
 /// Isolated draft text buffer shared by native Mac (`NSTextView`) composers.
 ///
 /// Keystrokes edit the native `NSTextStorage` in place and update only the tiny `summary` struct (`Bool`s + optional
-/// short slash token). For steady-state typing in a long draft, `summary` does not change, so **zero** SwiftUI views
-/// re-evaluate and the full text never enters SwiftUI's `AttributeGraph`.
+/// short slash token). For steady-state typing in a single mounted editor, `summary` does not change and the full
+/// string never bridges to Swift or enters SwiftUI's `AttributeGraph`. When multiple editors share one buffer (e.g.
+/// the same project task open in two windows), edits mirror across mounted peers while respecting active IME
+/// composition.
 @Observable
 @MainActor
 final class ComposerTextBuffer {
@@ -14,9 +16,9 @@ final class ComposerTextBuffer {
     private(set) var summary = ComposerDraftSummary()
     /// Incremented only when code outside the native editor replaces the text; never incremented while typing.
     private(set) var externalRevision: Int = 0
-    /// Whether the native editor currently owns keyboard focus.
+    /// Whether any attached native editor currently owns keyboard focus.
     var isFocused: Bool = false
-    /// Whether the native editor currently holds active input-method marked text (e.g. Chinese pinyin composition).
+    /// Whether any attached native editor currently holds active input-method marked text (e.g. Chinese pinyin).
     private(set) var hasMarkedText: Bool = false
     /// Incremented to ask the native editor to become first responder.
     private(set) var focusTick: Int = 0
@@ -25,24 +27,32 @@ final class ComposerTextBuffer {
     /// Incremented to clear the native editor's undo stack (e.g. switching conversations).
     private(set) var resetUndoTick: Int = 0
 
+    private struct AttachedEditor {
+        let id: UUID
+        let read: () -> String
+        let syncFromPeer: (String) -> Void
+        let hasMarkedText: () -> Bool
+        var pendingPeerSync: Bool = false
+    }
+
     @ObservationIgnored private var storedText: String
     @ObservationIgnored private var storedDirty = false
+    @ObservationIgnored private var editors: [AttachedEditor] = []
     @ObservationIgnored private var activeReaderID: UUID?
-    @ObservationIgnored private var readLiveText: (() -> String)?
-    /// Optional hook for external observers (e.g. mirroring non-empty presence into `ProjectsModel`).
-    @ObservationIgnored var onDidEdit: (() -> Void)?
+    @ObservationIgnored private var focusedEditorIDs: Set<UUID> = []
+    @ObservationIgnored private var editObservers: [(id: UUID, notify: () -> Void)] = []
 
     init(_ initial: String = "") {
         self.storedText = initial
         self.summary = ComposerLogic.summarize(initial)
     }
 
-    /// Full, unshortened text. Lazily reads from the attached native editor only when requested (send, save, voice,
-    /// prefix toggle), avoiding `NSString -> String` bridging on every keystroke.
+    /// Full, unshortened text. Lazily reads from the active native editor only when requested (send, save, voice,
+    /// prefix toggle), avoiding `NSString -> String` bridging on every keystroke when a single editor is mounted.
     var text: String {
         get {
-            if storedDirty, let readLiveText {
-                storedText = readLiveText()
+            if storedDirty, let id = activeReaderID, let editor = editors.first(where: { $0.id == id }) {
+                storedText = editor.read()
                 storedDirty = false
             }
             return storedText
@@ -63,6 +73,9 @@ final class ComposerTextBuffer {
     func setText(_ newValue: String, clearUndo: Bool = false) {
         storedText = newValue
         storedDirty = false
+        for i in editors.indices {
+            editors[i].pendingPeerSync = false
+        }
         let next = ComposerLogic.summarize(newValue)
         if summary != next { summary = next }
         if hasMarkedText { hasMarkedText = false }
@@ -71,49 +84,169 @@ final class ComposerTextBuffer {
     }
 
     /// Re-synchronizes stored text, marked-text state, and summary immediately after an external replacement has been
-    /// applied to the native editor (without bumping `externalRevision`).
+    /// applied to a native editor (without bumping `externalRevision`).
     func syncAfterExternalApply(_ appliedText: String) {
         storedText = appliedText
         storedDirty = false
-        if hasMarkedText { hasMarkedText = false }
+        refreshMarkedTextState()
         let next = ComposerLogic.summarize(appliedText)
         if summary != next { summary = next }
     }
 
-    /// Updates active input-method composition state from the native editor's real `hasMarkedText()`.
-    func setHasMarkedText(_ marked: Bool) {
+    /// Registers an edit observer (e.g. mirroring non-empty presence into `ProjectsModel`) and returns its token.
+    @discardableResult
+    func addEditObserver(_ notify: @escaping () -> Void) -> UUID {
+        let id = UUID()
+        editObservers.append((id, notify))
+        return id
+    }
+
+    /// Removes only the observer registered with `id`.
+    func removeEditObserver(id: UUID) {
+        editObservers.removeAll { $0.id == id }
+    }
+
+    private func notifyEditObservers() {
+        for entry in editObservers {
+            entry.notify()
+        }
+    }
+
+    private func refreshMarkedTextState() {
+        let marked = editors.contains { $0.hasMarkedText() }
         if hasMarkedText != marked {
             hasMarkedText = marked
         }
     }
 
-    /// Called by the native editor on every user edit (typing, pasting, deleting, undo/redo).
-    func editorDidChange(_ nsText: NSString) {
-        storedDirty = true
-        let next = ComposerLogic.summarize(nsText)
-        if summary != next { summary = next }
-        onDidEdit?()
+    /// Updates active input-method composition state without marking stored text dirty (e.g. focus loss on disable).
+    func editorMarkedTextOnlyDidChange(id: UUID, marked: Bool) {
+        let anyMarked = marked || editors.contains { $0.id != id && $0.hasMarkedText() }
+        if hasMarkedText != anyMarked {
+            hasMarkedText = anyMarked
+        }
     }
 
-    /// Registers a live text reader for the currently mounted native editor and returns its ownership token.
-    @discardableResult
-    func attachEditor(read: @escaping () -> String) -> UUID {
-        let id = UUID()
+    /// Tracks focus across one or more mounted editors.
+    func editorFocusDidChange(id: UUID, focused: Bool) {
+        if focused {
+            focusedEditorIDs.insert(id)
+        } else {
+            focusedEditorIDs.remove(id)
+        }
+        let nowFocused = !focusedEditorIDs.isEmpty
+        if isFocused != nowFocused {
+            isFocused = nowFocused
+        }
+    }
+
+    /// Called by an attached native editor when its IME marked-text state updates (start, change, commit, or cancel).
+    func editorMarkedTextDidChange(id: UUID, marked: Bool, committedText: String?, nsText: NSString) {
+        let anyMarked = marked || editors.contains { $0.id != id && $0.hasMarkedText() }
+        if hasMarkedText != anyMarked {
+            hasMarkedText = anyMarked
+        }
+        if marked {
+            // Update summary so placeholders/suggestions hide immediately, but never mirror uncommitted pinyin to peers.
+            let next = ComposerLogic.summarize(nsText)
+            if summary != next { summary = next }
+            if editors.count <= 1 {
+                activeReaderID = id
+                storedDirty = true
+            }
+            notifyEditObservers()
+            return
+        }
+        if let idx = editors.firstIndex(where: { $0.id == id }), editors[idx].pendingPeerSync {
+            editors[idx].pendingPeerSync = false
+            let base = text
+            let resolved: String
+            if let committed = committedText, !committed.isEmpty {
+                resolved = base + committed
+            } else {
+                resolved = base
+            }
+            storedText = resolved
+            storedDirty = false
+            activeReaderID = id
+            let next = ComposerLogic.summarize(resolved)
+            if summary != next { summary = next }
+            for i in editors.indices {
+                if editors[i].id == id || !editors[i].hasMarkedText() {
+                    editors[i].pendingPeerSync = false
+                    editors[i].syncFromPeer(resolved)
+                } else {
+                    editors[i].pendingPeerSync = true
+                }
+            }
+            notifyEditObservers()
+            return
+        }
+        editorDidChange(id: id, nsText)
+    }
+
+    /// Called by an attached native editor on every user edit (typing, pasting, deleting, undo/redo).
+    func editorDidChange(id: UUID, _ nsText: NSString) {
         activeReaderID = id
-        readLiveText = read
+        let next = ComposerLogic.summarize(nsText)
+        if summary != next { summary = next }
+
+        if editors.count <= 1 {
+            // Fast path: single mounted editor -> zero NSString-to-String bridge per keystroke.
+            storedDirty = true
+            notifyEditObservers()
+            return
+        }
+
+        // Multiple editors share this buffer: mirror the edit to mounted peers that are not currently composing.
+        let fullText = nsText as String
+        storedText = fullText
+        storedDirty = false
+        for i in editors.indices where editors[i].id != id {
+            if editors[i].hasMarkedText() {
+                editors[i].pendingPeerSync = true
+            } else {
+                editors[i].pendingPeerSync = false
+                editors[i].syncFromPeer(fullText)
+            }
+        }
+        notifyEditObservers()
+    }
+
+    /// Registers a mounted native editor and returns its ownership token.
+    @discardableResult
+    func attachEditor(
+        read: @escaping () -> String,
+        syncFromPeer: @escaping (String) -> Void = { _ in },
+        hasMarkedText: @escaping () -> Bool = { false }
+    ) -> UUID {
+        let id = UUID()
+        editors.append(AttachedEditor(id: id, read: read, syncFromPeer: syncFromPeer, hasMarkedText: hasMarkedText))
+        if activeReaderID == nil {
+            activeReaderID = id
+        }
         return id
     }
 
-    /// Snapshots any unsaved live edits and clears the reader only if `id` is still the active reader.
+    /// Detaches only the editor matching `id`, snapshotting live text if it was the active reader and falling back
+    /// to another still-mounted editor so remaining windows keep reading and sending normally.
     func detachEditor(id: UUID, finalText: String?) {
-        guard activeReaderID == id else { return }
-        if let finalText, storedDirty {
+        guard let idx = editors.firstIndex(where: { $0.id == id }) else { return }
+        let wasActive = activeReaderID == id
+        if wasActive, let finalText, storedDirty {
             storedText = finalText
             storedDirty = false
         }
-        if hasMarkedText { hasMarkedText = false }
-        activeReaderID = nil
-        readLiveText = nil
+        editors.remove(at: idx)
+        focusedEditorIDs.remove(id)
+        if wasActive {
+            activeReaderID = editors.last?.id
+        }
+        let nowFocused = !focusedEditorIDs.isEmpty
+        if isFocused != nowFocused {
+            isFocused = nowFocused
+        }
+        refreshMarkedTextState()
     }
 
     func requestFocus() {

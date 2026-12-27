@@ -333,11 +333,16 @@ final class ComposerTextScrollView: NSScrollView {
 final class ComposerNSTextView: NSTextView {
     var acceptsAttachmentPaste = true
     var onFocusChange: ((Bool) -> Void)?
-    var onMarkedTextChange: ((Bool, NSString) -> Void)?
+    /// Reports `(hasMarkedText, committedTextIfJustCommitted, fullText)` synchronously on IME transitions.
+    var onMarkedTextChange: ((Bool, String?, NSString) -> Void)?
     var onMarkedTextOnlyChange: ((Bool) -> Void)?
     var onCommandReturn: (() -> Void)?
-    var onEscape: (() -> Bool)?
     var onPasteAttachment: ((PastedAttachment) -> Void)?
+    /// Active keyDown event being processed by `interpretKeyEvents`, so `doCommandBy` can forward unhandled Esc.
+    private(set) var activeKeyDownEvent: NSEvent?
+    /// True while inside `setMarkedText`/`unmarkText`/`insertText` (from marked state) so `textDidChange` does not
+    /// fire before `onMarkedTextChange` reconciles any pending peer sync.
+    private(set) var isInMarkedTextTransition = false
 
     /// Restrict drag registration to plain text even after `isEditable` toggles off and back on,
     /// so Finder file/image drags always reach SwiftUI's `.onDrop(of: [.fileURL])`.
@@ -345,24 +350,37 @@ final class ComposerNSTextView: NSTextView {
         [.string]
     }
 
-    private func notifyMarkedTextState() {
+    private func notifyMarkedTextState(committedText: String? = nil) {
         let ns = (textStorage?.string as NSString?) ?? (string as NSString)
-        onMarkedTextChange?(hasMarkedText(), ns)
+        onMarkedTextChange?(hasMarkedText(), committedText, ns)
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        isInMarkedTextTransition = true
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        isInMarkedTextTransition = false
         notifyMarkedTextState()
     }
 
     override func unmarkText() {
+        isInMarkedTextTransition = true
         super.unmarkText()
+        isInMarkedTextTransition = false
         notifyMarkedTextState()
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
-        super.insertText(string, replacementRange: replacementRange)
-        notifyMarkedTextState()
+        let wasMarked = hasMarkedText()
+        if wasMarked {
+            let plain: String? = (string as? String) ?? (string as? NSAttributedString)?.string
+            isInMarkedTextTransition = true
+            super.insertText(string, replacementRange: replacementRange)
+            isInMarkedTextTransition = false
+            let committed = !hasMarkedText() ? plain : nil
+            notifyMarkedTextState(committedText: committed)
+        } else {
+            super.insertText(string, replacementRange: replacementRange)
+        }
     }
 
     override func becomeFirstResponder() -> Bool {
@@ -382,16 +400,57 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        // Plain Escape while not composing IME text: let the host handle it or forward up the responder chain
-        // (bypassing NSTextView's default word-completion `complete:` interception so ancestor `.onKeyPress(.escape)` fires).
-        if event.keyCode == 53,
-           event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty,
-           !hasMarkedText() {
-            if onEscape?() == true { return }
-            nextResponder?.keyDown(with: event)
+        // Always let super.keyDown -> interpretKeyEvents run first so input methods (even with candidate popups and
+        // no marked text) receive Esc before our doCommandBy handler runs.
+        activeKeyDownEvent = event
+        defer { activeKeyDownEvent = nil }
+        super.keyDown(with: event)
+    }
+
+    @objc func undo(_ sender: Any?) {
+        if let editorUndo = undoManager, editorUndo.canUndo {
+            editorUndo.undo()
             return
         }
-        super.keyDown(with: event)
+        if let winUndo = window?.undoManager, winUndo !== undoManager, winUndo.canUndo {
+            winUndo.undo()
+        }
+    }
+
+    @objc func redo(_ sender: Any?) {
+        if let editorUndo = undoManager, editorUndo.canRedo {
+            editorUndo.redo()
+            return
+        }
+        if let winUndo = window?.undoManager, winUndo !== undoManager, winUndo.canRedo {
+            winUndo.redo()
+        }
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(ComposerNSTextView.undo(_:)) {
+            if let editorUndo = undoManager, editorUndo.canUndo {
+                (item as? NSMenuItem)?.title = editorUndo.undoMenuItemTitle
+                return true
+            }
+            if let winUndo = window?.undoManager, winUndo !== undoManager, winUndo.canUndo {
+                (item as? NSMenuItem)?.title = winUndo.undoMenuItemTitle
+                return true
+            }
+            return false
+        }
+        if item.action == #selector(ComposerNSTextView.redo(_:)) {
+            if let editorUndo = undoManager, editorUndo.canRedo {
+                (item as? NSMenuItem)?.title = editorUndo.redoMenuItemTitle
+                return true
+            }
+            if let winUndo = window?.undoManager, winUndo !== undoManager, winUndo.canRedo {
+                (item as? NSMenuItem)?.title = winUndo.redoMenuItemTitle
+                return true
+            }
+            return false
+        }
+        return super.validateUserInterfaceItem(item)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
