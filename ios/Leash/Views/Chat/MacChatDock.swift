@@ -69,8 +69,6 @@ struct MacChatDock: View {
     @State var showModelEffort = false
     @State var showSecondOpinion = false
     @State var sendTick = 0
-    @State var settleTick = 0
-    @State var observedSessionId = ""
 
     var pendingHere: [PendingRequest] { model.pendingFor(store.sessionId) }
     var permissionRequests: [PendingRequest] { pendingHere.filter(\.isPermission) }
@@ -183,7 +181,8 @@ struct MacChatDock: View {
                     HStack {
                         Spacer(minLength: 0)
                         MacLiveTelemetryPill(store: store, compact: detailWidth < 480, onOpenUsage: onOpenUsage)
-                            .glassEffectID("telemetry", in: glassNS)
+                            .id(store.sessionId)
+                            .glassEffectID("telemetry.\(store.sessionId)", in: glassNS)
                             .glassEffectTransition(.materialize)
                         Spacer(minLength: 0)
                     }
@@ -191,6 +190,10 @@ struct MacChatDock: View {
                 }
                 macComposer
             }
+        }
+        .transaction(value: store.sessionId) { t in
+            t.animation = nil
+            t.disablesAnimations = true
         }
         .padding(.horizontal, sideMargin)
         .padding(.top, 8)
@@ -211,8 +214,7 @@ struct MacChatDock: View {
         .onChange(of: store.removedQueued) { _, r in
             if r == nil { undoManager?.removeAllActions(withTarget: store) }
         }
-        .onChange(of: store.sessionId) { _, next in
-            observedSessionId = next
+        .onChange(of: store.sessionId) { _, _ in
             pickerItems = []
             showFileImporter = false
             showPhotoPicker = false
@@ -265,22 +267,12 @@ struct MacChatDock: View {
             macComposerBar
         }
         .overlay {
-            LivingHorizonBar(
+            MacComposerHorizonOverlay(
                 store: store,
                 hasPendingAttention: trayVisible,
                 launchTick: sendTick,
-                settleTick: settleTick,
-                height: 2.25
+                shape: macComposerShape
             )
-            .frame(maxHeight: .infinity, alignment: .top)
-            .clipShape(macComposerShape)
-        }
-        .onAppear { observedSessionId = store.sessionId }
-        .onChange(of: store.running) { wasRunning, isRunning in
-            guard observedSessionId == store.sessionId else { return }
-            if wasRunning && !isRunning && store.lastStopReason != "cancelled" {
-                settleTick += 1
-            }
         }
         .glassEffect(.regular.tint(isDropTargeted ? Theme.accent.opacity(0.16) : macComposerTint), in: .rect(cornerRadius: Theme.Radius.composer))
         .glassEffectID("slab", in: glassNS)
@@ -461,4 +453,36 @@ struct MacComposerFieldSurface: View {
         .opacity(canWrite ? 1 : 0.5)
     }
 }
+/// Leaf overlay isolating `settleTick` from `MacChatDock.body` so turn-end settlement never re-evaluates the dock's `glassEffect`s in the same frame.
+private struct MacComposerHorizonOverlay: View {
+    let store: ChatStore
+    let hasPendingAttention: Bool
+    let launchTick: Int
+    let shape: RoundedRectangle
+    @State private var settleTick = 0
+
+    private struct RunState: Equatable {
+        let sessionId: String
+        let running: Bool
+    }
+
+    var body: some View {
+        LivingHorizonBar(
+            store: store,
+            hasPendingAttention: hasPendingAttention,
+            launchTick: launchTick,
+            settleTick: settleTick,
+            height: 2.25
+        )
+        .frame(maxHeight: .infinity, alignment: .top)
+        .clipShape(shape)
+        .onChange(of: RunState(sessionId: store.sessionId, running: store.running)) { old, new in
+            guard old.sessionId == new.sessionId else { return }
+            if old.running && !new.running && store.lastStopReason != "cancelled" {
+                settleTick += 1
+            }
+        }
+    }
+}
+
 #endif

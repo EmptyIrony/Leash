@@ -71,9 +71,7 @@ struct IOSChatDock: View {
     @State var showVoiceSettings = false
     @State var sendTick = 0
     @State var stopTick = 0
-    @State var settleTick = 0
     @State var launchBounce = false
-    @State var observedSessionId = ""
 
     struct ChipOverflow: Equatable {
         var leading = false

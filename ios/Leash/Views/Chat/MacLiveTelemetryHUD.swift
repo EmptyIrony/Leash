@@ -15,7 +15,6 @@ struct MacLiveTelemetryPill: View {
     @State private var showDetails = false
     @State private var hovering = false
     @State private var settlePulse = false
-    @State private var observedSessionId = ""
     @State private var settlePulseTask: Task<Void, Never>?
     @State private var liveSnapshot: LiveTelemetrySnapshot?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -25,6 +24,11 @@ struct MacLiveTelemetryPill: View {
         let running: Bool
         let visible: Bool
         let sessionId: String
+    }
+
+    private struct RunState: Equatable {
+        let sessionId: String
+        let running: Bool
     }
 
     private var aura: Color { AgentAura.color(for: store.agent) }
@@ -56,19 +60,23 @@ struct MacLiveTelemetryPill: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.tint(pillTint).interactive(), in: .capsule)
             .overlay {
-                if settlePulse {
-                    Capsule()
-                        .strokeBorder(Theme.success.opacity(0.62), lineWidth: 1.2)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
+                Capsule()
+                    .fill(Theme.success.opacity(0.10))
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Theme.success.opacity(0.62), lineWidth: 1.2)
+                    }
+                    .opacity(settlePulse ? 1 : 0)
+                    .allowsHitTesting(false)
             }
             .scaleEffect(settlePulse && !reduceMotion ? 1.032 : 1.0)
             .animation(Motion.quick, value: store.running)
             .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.38, bounce: 0.26), value: settlePulse)
-            .onAppear { observedSessionId = store.sessionId }
             .task(id: PollKey(running: store.running, visible: windowVisible, sessionId: store.sessionId)) {
-                guard store.running else { liveSnapshot = nil; return }
+                guard store.running else {
+                    if liveSnapshot != nil { liveSnapshot = nil }
+                    return
+                }
                 let initial = store.liveTelemetrySnapshot(at: .now)
                 if Self.visibleFieldsDiffer(liveSnapshot, initial, hasTurnStart: store.turnStartedAt != nil) {
                     liveSnapshot = initial
@@ -83,16 +91,16 @@ struct MacLiveTelemetryPill: View {
                     }
                 }
             }
-            .onChange(of: store.sessionId) { _, next in
-                observedSessionId = next
-                settlePulseTask?.cancel()
-                settlePulseTask = nil
-                settlePulse = false
-                showDetails = false
-            }
-            .onChange(of: store.running) { wasRunning, isRunning in
-                guard observedSessionId == store.sessionId else { return }
-                guard wasRunning && !isRunning && store.lastStopReason != "cancelled" else { return }
+            .onChange(of: RunState(sessionId: store.sessionId, running: store.running)) { old, new in
+                if old.sessionId != new.sessionId {
+                    settlePulseTask?.cancel()
+                    settlePulseTask = nil
+                    settlePulse = false
+                    showDetails = false
+                    liveSnapshot = nil
+                    return
+                }
+                guard old.running && !new.running && store.lastStopReason != "cancelled" else { return }
                 settlePulseTask?.cancel()
                 settlePulse = true
                 settlePulseTask = Task { @MainActor in
@@ -132,9 +140,6 @@ struct MacLiveTelemetryPill: View {
     }
 
     private var pillTint: Color {
-        if settlePulse {
-            return Theme.success.opacity(0.10)
-        }
         if store.running {
             return aura.opacity(hovering || showDetails ? 0.14 : 0.08)
         }
