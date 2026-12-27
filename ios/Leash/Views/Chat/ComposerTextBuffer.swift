@@ -140,17 +140,53 @@ final class ComposerTextBuffer {
         }
     }
 
+    /// Maps a UTF-16 offset in `oldText` to its corresponding offset in `newText` using common prefix/suffix diffing.
+    /// Keeps an end-of-text offset at the end, leaves offsets before the edit untouched, and shifts offsets after it.
+    static func mapUTF16Offset(_ offset: Int, from oldText: String, to newText: String) -> Int {
+        let oldNS = oldText as NSString
+        let newNS = newText as NSString
+        let oldLen = oldNS.length
+        let newLen = newNS.length
+        if offset >= oldLen { return newLen }
+        if offset <= 0 { return 0 }
+        let minLen = min(oldLen, newLen)
+        var prefix = 0
+        while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < (minLen - prefix)
+            && oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
+            suffix += 1
+        }
+        let oldEditEnd = oldLen - suffix
+        let newEditEnd = newLen - suffix
+        if offset <= prefix { return offset }
+        if offset >= oldEditEnd { return offset + (newLen - oldLen) }
+        return newEditEnd
+    }
+
     /// Called by an attached native editor when its IME marked-text state updates (start, change, commit, or cancel).
-    func editorMarkedTextDidChange(id: UUID, marked: Bool, committedText: String?, nsText: NSString) {
+    func editorMarkedTextDidChange(
+        id: UUID,
+        marked: Bool,
+        committedText: String?,
+        localBaseText: String? = nil,
+        localCommitOffset: Int? = nil,
+        nsText: NSString
+    ) {
         let anyMarked = marked || editors.contains { $0.id != id && $0.hasMarkedText() }
         if hasMarkedText != anyMarked {
             hasMarkedText = anyMarked
         }
         if marked {
-            // Update summary so placeholders/suggestions hide immediately, but never mirror uncommitted pinyin to peers.
+            // Update summary so placeholders/suggestions hide immediately, but never mirror uncommitted pinyin to peers
+            // and never mark a pendingPeerSync editor as the live source even if the other window just closed.
             let next = ComposerLogic.summarize(nsText)
             if summary != next { summary = next }
-            if editors.count <= 1 {
+            if editors.count <= 1,
+               let idx = editors.firstIndex(where: { $0.id == id }),
+               !editors[idx].pendingPeerSync {
                 activeReaderID = id
                 storedDirty = true
             }
@@ -162,7 +198,14 @@ final class ComposerTextBuffer {
             let base = text
             let resolved: String
             if let committed = committedText, !committed.isEmpty {
-                resolved = base + committed
+                let baseNS = base as NSString
+                let insertAt: Int
+                if let localBase = localBaseText, let localOffset = localCommitOffset {
+                    insertAt = min(baseNS.length, max(0, Self.mapUTF16Offset(localOffset, from: localBase, to: base)))
+                } else {
+                    insertAt = baseNS.length
+                }
+                resolved = baseNS.replacingCharacters(in: NSRange(location: insertAt, length: 0), with: committed)
             } else {
                 resolved = base
             }

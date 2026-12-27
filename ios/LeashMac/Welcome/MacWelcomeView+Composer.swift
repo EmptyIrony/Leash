@@ -115,6 +115,7 @@ extension MacWelcomeView {
                         ownerID: Self.voiceOwnerID,
                         font: Theme.MacFont.composer,
                         tint: aura,
+                        initialHeight: 22,
                         onTapToEdit: { draftBuffer.requestFocus() }
                     )
                 }

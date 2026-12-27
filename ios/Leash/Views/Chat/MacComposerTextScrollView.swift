@@ -328,31 +328,74 @@ final class ComposerTextScrollView: NSScrollView {
     }
 }
 
-/// Custom `NSTextView` supporting plain-text paste, clipboard image/file paste, ⌘Return submit, Esc passthrough,
-/// Finder drop passthrough, and synchronous IME marked-text notifications.
+/// Custom `NSTextView` supporting plain-text paste, clipboard image/file paste, ⌘Return submit, IME-first Esc,
+/// Finder drop passthrough, per-window focus tracking, window undo fallback, and synchronous IME notifications.
 final class ComposerNSTextView: NSTextView {
     var acceptsAttachmentPaste = true
     var onFocusChange: ((Bool) -> Void)?
-    /// Reports `(hasMarkedText, committedTextIfJustCommitted, fullText)` synchronously on IME transitions.
-    var onMarkedTextChange: ((Bool, String?, NSString) -> Void)?
+    /// Reports `(hasMarkedText, committedText, localBaseWithoutMarked, localCommitOffset, fullText)` on IME transitions.
+    var onMarkedTextChange: ((Bool, String?, String?, Int?, NSString) -> Void)?
     var onMarkedTextOnlyChange: ((Bool) -> Void)?
     var onCommandReturn: (() -> Void)?
     var onPasteAttachment: ((PastedAttachment) -> Void)?
-    /// Active keyDown event being processed by `interpretKeyEvents`, so `doCommandBy` can forward unhandled Esc.
     private(set) var activeKeyDownEvent: NSEvent?
-    /// True while inside `setMarkedText`/`unmarkText`/`insertText` (from marked state) so `textDidChange` does not
-    /// fire before `onMarkedTextChange` reconciles any pending peer sync.
     private(set) var isInMarkedTextTransition = false
+    private var isFirstResponder = false
+    private var lastReportedFocus = false
+    private var windowKeyObservers: [NSObjectProtocol] = []
 
-    /// Restrict drag registration to plain text even after `isEditable` toggles off and back on,
-    /// so Finder file/image drags always reach SwiftUI's `.onDrop(of: [.fileURL])`.
-    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
-        [.string]
+    deinit {
+        for obs in windowKeyObservers { NotificationCenter.default.removeObserver(obs) }
     }
 
-    private func notifyMarkedTextState(committedText: String? = nil) {
+    /// True only when this editor is first responder inside the active key window (or when no key window exists in headless tests).
+    var isEffectivelyFocused: Bool {
+        guard isFirstResponder, let window else { return false }
+        if let keyWindow = NSApp.keyWindow { return window === keyWindow }
+        return true
+    }
+
+    private func reportEffectiveFocus() {
+        let now = isEffectivelyFocused
+        if now != lastReportedFocus {
+            lastReportedFocus = now
+            onFocusChange?(now)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        for obs in windowKeyObservers { NotificationCenter.default.removeObserver(obs) }
+        windowKeyObservers.removeAll()
+        if let win = window {
+            let nc = NotificationCenter.default
+            windowKeyObservers = [
+                nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: win, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.reportEffectiveFocus() }
+                },
+                nc.addObserver(forName: NSWindow.didResignKeyNotification, object: win, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.reportEffectiveFocus() }
+                },
+            ]
+        } else {
+            isFirstResponder = false
+        }
+        reportEffectiveFocus()
+    }
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [.string] }
+
+    private func notifyMarkedTextState(committedText: String? = nil, localBase: String? = nil, localOffset: Int? = nil) {
         let ns = (textStorage?.string as NSString?) ?? (string as NSString)
-        onMarkedTextChange?(hasMarkedText(), committedText, ns)
+        onMarkedTextChange?(hasMarkedText(), committedText, localBase, localOffset, ns)
+    }
+
+    private func captureMarkedBase() -> (base: String, offset: Int, markedText: String)? {
+        let range = markedRange()
+        guard range.location != NSNotFound, range.length > 0 else { return nil }
+        let ns = (textStorage?.string as NSString?) ?? (string as NSString)
+        guard range.location + range.length <= ns.length else { return nil }
+        return (ns.replacingCharacters(in: range, with: ""), range.location, ns.substring(with: range))
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -363,21 +406,23 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func unmarkText() {
+        let captured = captureMarkedBase()
         isInMarkedTextTransition = true
         super.unmarkText()
         isInMarkedTextTransition = false
-        notifyMarkedTextState()
+        let committed = (!hasMarkedText() && captured != nil) ? captured?.markedText : nil
+        notifyMarkedTextState(committedText: committed, localBase: captured?.base, localOffset: captured?.offset)
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
-        let wasMarked = hasMarkedText()
-        if wasMarked {
+        if hasMarkedText() {
+            let captured = captureMarkedBase()
             let plain: String? = (string as? String) ?? (string as? NSAttributedString)?.string
             isInMarkedTextTransition = true
             super.insertText(string, replacementRange: replacementRange)
             isInMarkedTextTransition = false
             let committed = !hasMarkedText() ? plain : nil
-            notifyMarkedTextState(committedText: committed)
+            notifyMarkedTextState(committedText: committed, localBase: captured?.base, localOffset: captured?.offset)
         } else {
             super.insertText(string, replacementRange: replacementRange)
         }
@@ -385,96 +430,69 @@ final class ComposerNSTextView: NSTextView {
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
-        if ok { onFocusChange?(true) }
+        if ok { isFirstResponder = true; reportEffectiveFocus() }
         return ok
     }
 
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
         if ok {
-            // Report only marked state on focus loss — never mark the buffer dirty with old text during disable/update.
+            isFirstResponder = false
             onMarkedTextOnlyChange?(hasMarkedText())
-            onFocusChange?(false)
+            reportEffectiveFocus()
         }
         return ok
     }
 
     override func keyDown(with event: NSEvent) {
-        // Always let super.keyDown -> interpretKeyEvents run first so input methods (even with candidate popups and
-        // no marked text) receive Esc before our doCommandBy handler runs.
         activeKeyDownEvent = event
         defer { activeKeyDownEvent = nil }
         super.keyDown(with: event)
     }
 
     @objc func undo(_ sender: Any?) {
-        if let editorUndo = undoManager, editorUndo.canUndo {
-            editorUndo.undo()
-            return
-        }
-        if let winUndo = window?.undoManager, winUndo !== undoManager, winUndo.canUndo {
-            winUndo.undo()
-        }
+        if let u = undoManager, u.canUndo { u.undo(); return }
+        if let w = window?.undoManager, w !== undoManager, w.canUndo { w.undo() }
     }
 
     @objc func redo(_ sender: Any?) {
-        if let editorUndo = undoManager, editorUndo.canRedo {
-            editorUndo.redo()
-            return
-        }
-        if let winUndo = window?.undoManager, winUndo !== undoManager, winUndo.canRedo {
-            winUndo.redo()
-        }
+        if let u = undoManager, u.canRedo { u.redo(); return }
+        if let w = window?.undoManager, w !== undoManager, w.canRedo { w.redo() }
     }
 
-    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+    private func validateUndoRedoItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
         if item.action == #selector(ComposerNSTextView.undo(_:)) {
-            if let editorUndo = undoManager, editorUndo.canUndo {
-                (item as? NSMenuItem)?.title = editorUndo.undoMenuItemTitle
-                return true
-            }
-            if let winUndo = window?.undoManager, winUndo !== undoManager, winUndo.canUndo {
-                (item as? NSMenuItem)?.title = winUndo.undoMenuItemTitle
-                return true
-            }
+            if let u = undoManager, u.canUndo { (item as? NSMenuItem)?.title = u.undoMenuItemTitle; return true }
+            if let w = window?.undoManager, w !== undoManager, w.canUndo { (item as? NSMenuItem)?.title = w.undoMenuItemTitle; return true }
             return false
         }
         if item.action == #selector(ComposerNSTextView.redo(_:)) {
-            if let editorUndo = undoManager, editorUndo.canRedo {
-                (item as? NSMenuItem)?.title = editorUndo.redoMenuItemTitle
-                return true
-            }
-            if let winUndo = window?.undoManager, winUndo !== undoManager, winUndo.canRedo {
-                (item as? NSMenuItem)?.title = winUndo.redoMenuItemTitle
-                return true
-            }
+            if let u = undoManager, u.canRedo { (item as? NSMenuItem)?.title = u.redoMenuItemTitle; return true }
+            if let w = window?.undoManager, w !== undoManager, w.canRedo { (item as? NSMenuItem)?.title = w.redoMenuItemTitle; return true }
             return false
         }
-        return super.validateUserInterfaceItem(item)
+        return nil
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        validateUndoRedoItem(item) ?? super.validateUserInterfaceItem(item)
+    }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        validateUndoRedoItem(menuItem) ?? super.validateMenuItem(menuItem)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, !hasMarkedText() else {
-            return super.performKeyEquivalent(with: event)
-        }
+        guard isEffectivelyFocused, !hasMarkedText() else { return super.performKeyEquivalent(with: event) }
         let mods = event.modifierFlags.intersection([.command, .option, .shift, .control])
-        if mods == .command, event.keyCode == 36 || event.keyCode == 76 {
-            onCommandReturn?()
-            return true
-        }
+        if mods == .command, event.keyCode == 36 || event.keyCode == 76 { onCommandReturn?(); return true }
         if acceptsAttachmentPaste, mods == .command, event.charactersIgnoringModifiers?.lowercased() == "v",
-           let pasted = PastedAttachment.read(.general) {
-            onPasteAttachment?(pasted)
-            return true
-        }
+           let pasted = PastedAttachment.read(.general) { onPasteAttachment?(pasted); return true }
         return super.performKeyEquivalent(with: event)
     }
 
     override func paste(_ sender: Any?) {
-        if acceptsAttachmentPaste, let pasted = PastedAttachment.read(.general) {
-            onPasteAttachment?(pasted)
-            return
-        }
+        if acceptsAttachmentPaste, let pasted = PastedAttachment.read(.general) { onPasteAttachment?(pasted); return }
         pasteAsPlainText(sender)
     }
 }

@@ -387,6 +387,7 @@ struct MacComposerFieldSurface: View {
     let onSubmit: () -> Void
     let onAcceptSuggestion: () -> Bool
     let onPasteAttachment: (PastedAttachment) -> Void
+    @State private var fieldHeight: CGFloat = 22
 
     var body: some View {
         let voiceOwner = "chat.\(sessionId)"
@@ -409,6 +410,9 @@ struct MacComposerFieldSurface: View {
             )
             .opacity(voiceActive ? 0 : 1)
             .allowsHitTesting(!voiceActive)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                if h > 0, abs(h - fieldHeight) > 0.5 { fieldHeight = h }
+            }
 
             if let activeSuggestion {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -443,6 +447,7 @@ struct MacComposerFieldSurface: View {
                     ownerID: voiceOwner,
                     font: Theme.MacFont.composer,
                     tint: AgentAura.color(for: agent),
+                    initialHeight: fieldHeight,
                     onTapToEdit: { composer.requestFocus() }
                 )
             }

@@ -22,6 +22,7 @@ struct MacComposerTextView: View {
     var onTab: (() -> Bool)? = nil
     var onEscape: (() -> Bool)? = nil
     var onPasteAttachment: ((PastedAttachment) -> Void)? = nil
+    var onFocusChange: ((Bool) -> Void)? = nil
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -43,7 +44,8 @@ struct MacComposerTextView: View {
                 onSubmit: onSubmit,
                 onTab: onTab,
                 onEscape: onEscape,
-                onPasteAttachment: onPasteAttachment
+                onPasteAttachment: onPasteAttachment,
+                onFocusChange: onFocusChange
             )
 
             if buffer.summary.isEmpty && !buffer.hasMarkedText && !placeholder.isEmpty {
@@ -79,6 +81,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
     let onTab: (() -> Bool)?
     let onEscape: (() -> Bool)?
     let onPasteAttachment: ((PastedAttachment) -> Void)?
+    let onFocusChange: ((Bool) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(buffer: buffer) }
 
@@ -95,8 +98,8 @@ private struct MacComposerTextHost: NSViewRepresentable {
         scrollView.textView.onFocusChange = { [weak coord] focused in
             coord?.handleFocusChange(focused)
         }
-        scrollView.textView.onMarkedTextChange = { [weak coord] marked, committed, ns in
-            coord?.handleMarkedTextChange(marked: marked, committedText: committed, text: ns)
+        scrollView.textView.onMarkedTextChange = { [weak coord] marked, committed, localBase, localOffset, ns in
+            coord?.handleMarkedTextChange(marked: marked, committedText: committed, localBase: localBase, localOffset: localOffset, text: ns)
         }
         scrollView.textView.onMarkedTextOnlyChange = { [weak coord] marked in
             coord?.handleMarkedTextOnlyChange(marked)
@@ -128,7 +131,8 @@ private struct MacComposerTextHost: NSViewRepresentable {
             onSubmit: onSubmit,
             onTab: onTab,
             onEscape: onEscape,
-            onPasteAttachment: onPasteAttachment
+            onPasteAttachment: onPasteAttachment,
+            onFocusChange: onFocusChange
         )
         if !initialText.isEmpty {
             coord.applyExternalText(initialText)
@@ -153,7 +157,8 @@ private struct MacComposerTextHost: NSViewRepresentable {
             onSubmit: onSubmit,
             onTab: onTab,
             onEscape: onEscape,
-            onPasteAttachment: onPasteAttachment
+            onPasteAttachment: onPasteAttachment,
+            onFocusChange: onFocusChange
         )
         scrollView.applyStyle(
             font: font,
@@ -187,6 +192,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
             if isEnabled {
                 DispatchQueue.main.async {
                     guard let window = tv.window, tv.isEditable else { return }
+                    if let key = NSApp.keyWindow, window !== key { return }
                     if window.firstResponder !== tv {
                         window.makeFirstResponder(tv)
                     }
@@ -224,6 +230,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
         var onTab: (() -> Bool)?
         var onEscape: (() -> Bool)?
         var onPasteAttachment: ((PastedAttachment) -> Void)?
+        var onFocusChange: ((Bool) -> Void)?
 
         var lastExternalRevision = 0
         var lastFocusTick = 0
@@ -262,13 +269,15 @@ private struct MacComposerTextHost: NSViewRepresentable {
             onSubmit: @escaping () -> Void,
             onTab: (() -> Bool)?,
             onEscape: (() -> Bool)?,
-            onPasteAttachment: ((PastedAttachment) -> Void)?
+            onPasteAttachment: ((PastedAttachment) -> Void)?,
+            onFocusChange: ((Bool) -> Void)?
         ) {
             self.submitOnReturn = submitOnReturn
             self.onSubmit = onSubmit
             self.onTab = onTab
             self.onEscape = onEscape
             self.onPasteAttachment = onPasteAttachment
+            self.onFocusChange = onFocusChange
         }
 
         func detach() {
@@ -276,6 +285,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
                 buffer.detachEditor(id: readerID, finalText: scrollView?.textView.string)
                 self.readerID = nil
             }
+            onFocusChange?(false)
         }
 
         func clearUndo() {
@@ -283,6 +293,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
         }
 
         func handleFocusChange(_ focused: Bool) {
+            onFocusChange?(focused)
             guard let readerID else { return }
             buffer.editorFocusDidChange(id: readerID, focused: focused)
         }
@@ -292,9 +303,16 @@ private struct MacComposerTextHost: NSViewRepresentable {
             buffer.editorMarkedTextOnlyDidChange(id: readerID, marked: marked)
         }
 
-        func handleMarkedTextChange(marked: Bool, committedText: String?, text: NSString) {
+        func handleMarkedTextChange(marked: Bool, committedText: String?, localBase: String?, localOffset: Int?, text: NSString) {
             guard !isApplyingExternal, let readerID else { return }
-            buffer.editorMarkedTextDidChange(id: readerID, marked: marked, committedText: committedText, nsText: text)
+            buffer.editorMarkedTextDidChange(
+                id: readerID,
+                marked: marked,
+                committedText: committedText,
+                localBaseText: localBase,
+                localCommitOffset: localOffset,
+                nsText: text
+            )
             scrollView?.updateHeightIfNeeded(scrollCaretToVisible: true)
         }
 
@@ -305,29 +323,43 @@ private struct MacComposerTextHost: NSViewRepresentable {
             defer { isApplyingExternal = false }
 
             let attrs = scrollView.currentTypingAttributes()
+            var wasAtEnd = true
+            let savedScrollOrigin = scrollView.contentView.bounds.origin
             if let storage = tv.textStorage {
-                let current = storage.string as NSString
-                if !current.isEqual(to: text) {
+                let oldText = storage.string
+                if oldText != text {
+                    let oldLen = storage.length
                     let oldSel = tv.selectedRange()
+                    wasAtEnd = oldSel.location >= oldLen
+                    let newLoc = ComposerTextBuffer.mapUTF16Offset(oldSel.location, from: oldText, to: text)
                     storage.beginEditing()
-                    storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
+                    storage.replaceCharacters(in: NSRange(location: 0, length: oldLen), with: text)
                     if storage.length > 0 {
                         storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
                     }
                     storage.endEditing()
-                    let newLen = storage.length
-                    let clampedLoc = min(oldSel.location, newLen)
-                    tv.setSelectedRange(NSRange(location: clampedLoc, length: 0))
+                    tv.setSelectedRange(NSRange(location: min(newLoc, storage.length), length: 0))
                     editorUndoManager.removeAllActions()
                 }
                 tv.typingAttributes = attrs
             } else if tv.string != text {
+                let oldText = tv.string
+                let oldSel = tv.selectedRange()
+                wasAtEnd = oldSel.location >= (oldText as NSString).length
+                let newLoc = ComposerTextBuffer.mapUTF16Offset(oldSel.location, from: oldText, to: text)
                 tv.string = text
+                tv.setSelectedRange(NSRange(location: min(newLoc, (text as NSString).length), length: 0))
                 tv.typingAttributes = attrs
                 editorUndoManager.removeAllActions()
             }
             scrollView.invalidateHeightProbe()
-            scrollView.updateHeightIfNeeded(scrollCaretToVisible: false)
+            scrollView.updateHeightIfNeeded(scrollCaretToVisible: wasAtEnd)
+            if !wasAtEnd {
+                let maxY = max(0, (scrollView.documentView?.bounds.height ?? 0) - scrollView.contentView.bounds.height)
+                let clamped = NSPoint(x: 0, y: min(savedScrollOrigin.y, maxY))
+                scrollView.contentView.scroll(to: clamped)
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+            }
         }
 
         func applyExternalText(_ text: String) {

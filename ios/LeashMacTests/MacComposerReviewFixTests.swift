@@ -364,11 +364,18 @@ final class MacComposerReviewFixTests: XCTestCase {
         XCTAssertFalse(editorUndo.canUndo, "External replacement must clear editor undo stack so ⌘Z after Send cannot hit stale ranges")
 
         // Window-level undo ("Remove Queued Message") must remain completely untouched,
-        // and when the editor stack is empty, ⌘Z / ⇧⌘Z from the focused editor must fall through to window undo/redo.
+        // and when the editor stack is empty, ⌘Z / ⇧⌘Z from the focused editor must validate via both
+        // NSMenu.update() (validateMenuItem) and validateUserInterfaceItem, and invoke window undo.
         XCTAssertTrue(windowUndo.canUndo)
+        let menu = NSMenu(title: "Edit")
         let undoItem = NSMenuItem(title: "Undo", action: #selector(ComposerNSTextView.undo(_:)), keyEquivalent: "z")
-        XCTAssertTrue(textView.validateUserInterfaceItem(undoItem), "Empty editor undo must validate against window undo")
+        undoItem.target = textView
+        menu.addItem(undoItem)
+        menu.update()
+        XCTAssertTrue(undoItem.isEnabled, "Real NSMenu.update() must enable Undo via validateMenuItem when window undo exists")
         XCTAssertEqual(undoItem.title, windowUndo.undoMenuItemTitle)
+        XCTAssertTrue(textView.validateMenuItem(undoItem))
+        XCTAssertTrue(textView.validateUserInterfaceItem(undoItem), "validateUserInterfaceItem and validateMenuItem must agree")
         XCTAssertFalse(windowUndo.undoActionName.isEmpty)
         XCTAssertTrue(undoItem.title.contains(windowUndo.undoActionName))
         textView.undo(nil)

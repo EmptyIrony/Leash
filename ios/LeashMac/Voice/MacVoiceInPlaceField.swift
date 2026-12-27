@@ -13,6 +13,8 @@ struct MacVoiceInPlaceField: View {
     let ownerID: String
     var font: Font = Theme.MacFont.composer
     var tint: Color = Theme.accent
+    /// Starting height matching the composer text field before first layout measurement so frame 1 does not jump.
+    var initialHeight: CGFloat = 22
     var onTapToEdit: () -> Void = {}
 
     private var voice: MacVoiceInput { .shared }
@@ -212,7 +214,7 @@ struct MacVoiceInPlaceField: View {
                         }
                         .scrollDisabled(!isScrollable)
                         .frame(maxWidth: .infinity)
-                        .frame(height: measuredHeight > 0 ? min(measuredHeight, maxScrollHeight) : nil)
+                        .frame(height: measuredHeight > 0 ? min(max(measuredHeight, 22), maxScrollHeight) : min(max(initialHeight, 22), maxScrollHeight))
                         .onChange(of: scrollToken) { _, _ in
                             guard measuredHeight > maxScrollHeight else { return }
                             withAnimation(.easeOut(duration: 0.15)) {

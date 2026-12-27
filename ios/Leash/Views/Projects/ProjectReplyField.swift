@@ -24,6 +24,8 @@ struct ProjectReplyField: View {
         let bufferObserverID: UUID
     }
     @State private var attached: AttachedBinding?
+    /// Per-window focus of THIS editor inside its key window (never shared across two windows on one reply).
+    @State private var isLocalFocused = false
     #endif
     @State private var picksPhotos = false
     @State private var picksFiles = false
@@ -40,7 +42,7 @@ struct ProjectReplyField: View {
 
     private var isFieldFocused: Bool {
         #if os(macOS)
-        reply.draftBuffer.isFocused
+        isLocalFocused
         #else
         focused
         #endif
@@ -115,7 +117,7 @@ struct ProjectReplyField: View {
                 reply.draftBuffer.setText(external, clearUndo: false)
             }
         }
-        .onChange(of: reply.draftBuffer.isFocused) { _, now in
+        .onChange(of: isLocalFocused) { _, now in
             // a picker takes the keyboard for a moment
             if !now, isEmpty, !picksPhotos, !picksFiles { onAbandon(false) }
         }
@@ -176,7 +178,8 @@ struct ProjectReplyField: View {
                     onAbandon(true)
                     return true
                 },
-                onPasteAttachment: { paste($0) }
+                onPasteAttachment: { paste($0) },
+                onFocusChange: { isLocalFocused = $0 }
             )
             #else
             TextField("Reply", text: draft, prompt: Text(task.replyPrompt), axis: .vertical)
@@ -240,7 +243,7 @@ struct ProjectReplyField: View {
         ProjectSendButton(enabled: canSend, busy: reply.uploading, action: submit)
             #if os(macOS)
             // only while typing here: ⌘Return in the coordinator's composer beside it must not send this
-            .keyboardShortcut(reply.draftBuffer.isFocused ? KeyboardShortcut(.return, modifiers: .command) : nil)
+            .keyboardShortcut(isLocalFocused ? KeyboardShortcut(.return, modifiers: .command) : nil)
             #endif
     }
 
