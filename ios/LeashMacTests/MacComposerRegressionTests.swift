@@ -168,7 +168,7 @@ final class MacComposerRegressionTests: XCTestCase {
     func testBufferPreservesFullTextAcrossDetachAndDoesNotBumpExternalRevisionOnEdit() {
         let buffer = ComposerTextBuffer()
         var live = "hello"
-        buffer.attachEditor { live }
+        let readerID = buffer.attachEditor { live }
         let revBefore = buffer.externalRevision
 
         buffer.editorDidChange(live as NSString)
@@ -180,7 +180,7 @@ final class MacComposerRegressionTests: XCTestCase {
         XCTAssertEqual(buffer.externalRevision, revBefore)
 
         // Detaching snapshots unsaved live text so closing the window never loses a draft
-        buffer.detachEditor(finalText: live)
+        buffer.detachEditor(id: readerID, finalText: live)
         XCTAssertEqual(buffer.text, live)
         XCTAssertEqual(buffer.text.count, 26_000)
 
@@ -240,6 +240,7 @@ final class MacComposerRegressionTests: XCTestCase {
 
         // Single-line height initially, no vertical scroller
         let h1 = scrollView.measuredHeight(forWidth: 500)
+        let h1Frame = scrollView.frame.height
         XCTAssertFalse(scrollView.hasVerticalScroller)
 
         // Paste 25 lines -> grows up to 10 lines, clamps, enables vertical scroller, caret visible
@@ -247,7 +248,10 @@ final class MacComposerRegressionTests: XCTestCase {
         textView.insertText(twentyFiveLines, replacementRange: NSRange(location: 0, length: 0))
         flush(window)
         let h10 = scrollView.measuredHeight(forWidth: 500)
+        let h10Frame = scrollView.frame.height
         XCTAssertGreaterThan(h10, h1 * 5)
+        XCTAssertGreaterThan(h10Frame, h1Frame * 5, "Real laid-out scrollView frame height must grow from 1 to 10 lines")
+        XCTAssertEqual(h10Frame, h10, accuracy: 2.0)
         XCTAssertTrue(scrollView.hasVerticalScroller)
 
         // Caret at end must be inside visibleRect after paste

@@ -12,7 +12,7 @@ final class ComposerTextScrollView: NSScrollView {
     private var currentFont: NSFont
     private var currentLineSpacing: CGFloat
     private var currentMaxLines: Int
-    private var currentAutocorrectionDisabled = false
+    private var currentAutocorrectionDisabled: Bool?
     private var currentEnabled = true
 
     private var cachedHeight: CGFloat = 0
@@ -68,12 +68,13 @@ final class ComposerTextScrollView: NSScrollView {
         textView.focusRingType = .none
         textView.isAutomaticLinkDetectionEnabled = false
         textView.isAutomaticDataDetectionEnabled = false
+        // Match SwiftUI TextField defaults on macOS (smart quotes/dashes off; text replacement & grammar on).
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
-        textView.isAutomaticTextReplacementEnabled = false
-        textView.isGrammarCheckingEnabled = false
-        textView.isContinuousSpellCheckingEnabled = false
-        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = true
+        textView.isGrammarCheckingEnabled = true
+        applyAutocorrection(disabled: false)
+
         // Let Finder file/image drags fall through to SwiftUI's .onDrop while keeping plain-text drag/drop working.
         textView.unregisterDraggedTypes()
         textView.registerForDraggedTypes([.string])
@@ -90,11 +91,6 @@ final class ComposerTextScrollView: NSScrollView {
         max(16, ceil(layoutManagerRef.defaultLineHeight(for: currentFont)))
     }
 
-    private var maxHeight: CGFloat {
-        let lines = max(1, currentMaxLines)
-        return ceil(CGFloat(lines) * singleLineHeight + CGFloat(lines - 1) * currentLineSpacing)
-    }
-
     func currentTypingAttributes() -> [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = currentLineSpacing
@@ -103,6 +99,13 @@ final class ComposerTextScrollView: NSScrollView {
             .foregroundColor: NSColor(Theme.textPrimary),
             .paragraphStyle: style,
         ]
+    }
+
+    private func applyAutocorrection(disabled: Bool) {
+        guard currentAutocorrectionDisabled != disabled else { return }
+        currentAutocorrectionDisabled = disabled
+        textView.isContinuousSpellCheckingEnabled = !disabled
+        textView.isAutomaticSpellingCorrectionEnabled = !disabled
     }
 
     func applyStyle(
@@ -134,10 +137,7 @@ final class ComposerTextScrollView: NSScrollView {
             }
         }
 
-        if autocorrectionDisabled != currentAutocorrectionDisabled {
-            currentAutocorrectionDisabled = autocorrectionDisabled
-            textView.isAutomaticSpellingCorrectionEnabled = !autocorrectionDisabled
-        }
+        applyAutocorrection(disabled: autocorrectionDisabled)
 
         textView.acceptsAttachmentPaste = acceptsAttachmentPaste
         if textView.accessibilityLabel() != accessibilityLabel {
@@ -176,7 +176,8 @@ final class ComposerTextScrollView: NSScrollView {
         minEditedLocation = 0
     }
 
-    /// Computes height bounded to `1...maxLines` lines in O(maxLines) using non-contiguous layout.
+    /// Computes height bounded to `1...maxLines` real laid-out lines (handling taller CJK/Emoji line fragments)
+    /// in O(maxLines) using non-contiguous layout.
     func measuredHeight(forWidth rawWidth: CGFloat) -> CGFloat {
         let width = max(40, floor(rawWidth))
         let widthChanged = abs(width - lastMeasuredWidth) >= 0.5
@@ -206,8 +207,10 @@ final class ComposerTextScrollView: NSScrollView {
             return cachedHeight
         }
 
-        let cap = maxHeight
-        let probeRect = CGRect(x: 0, y: 0, width: width, height: cap + singleLineHeight)
+        // Probe tall enough for CJK/Emoji scripts (e.g. PingFang SC is ~15% taller than Latin SF Pro).
+        let lineLimit = max(1, currentMaxLines)
+        let probeHeight = ceil(CGFloat(lineLimit + 2) * (singleLineHeight * 1.45 + currentLineSpacing))
+        let probeRect = CGRect(x: 0, y: 0, width: width, height: probeHeight)
         layoutManagerRef.ensureLayout(forBoundingRect: probeRect, in: textContainerRef)
 
         let totalGlyphs = layoutManagerRef.numberOfGlyphs
@@ -222,28 +225,32 @@ final class ComposerTextScrollView: NSScrollView {
             let rect = layoutManagerRef.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &effectiveRange)
             if effectiveRange.length == 0 { break }
             lines += 1
-            maxY = max(maxY, rect.maxY)
             lastProbeGlyphEnd = effectiveRange.location + effectiveRange.length
-            if lines >= currentMaxLines || maxY >= cap {
-                if lastProbeGlyphEnd < totalGlyphs || maxY > cap || layoutManagerRef.extraLineFragmentRect.height > 0 {
+            if lines >= lineLimit {
+                let hasMore = lastProbeGlyphEnd < totalGlyphs || layoutManagerRef.extraLineFragmentRect.height > 0
+                if hasMore {
                     overflows = true
+                    // `lineFragmentRect` on a non-final line includes trailing `lineSpacing`; exclude it on the last visible line.
+                    maxY = max(maxY, rect.maxY - currentLineSpacing)
+                } else {
+                    maxY = max(maxY, rect.maxY)
                 }
                 break
             }
+            maxY = max(maxY, rect.maxY)
             glyphIndex = lastProbeGlyphEnd
         }
 
-        if !overflows && lines < currentMaxLines {
+        if !overflows && lines < lineLimit {
             let extra = layoutManagerRef.extraLineFragmentRect
             if extra.height > 0 {
                 maxY = max(maxY, extra.maxY)
-                if maxY > cap { overflows = true }
             }
         }
 
-        let clamped = min(cap, max(singleLineHeight, ceil(maxY)))
-        cachedHeight = clamped
-        isClampedAtMax = overflows && clamped >= cap - 0.5
+        let measured = max(singleLineHeight, ceil(maxY))
+        cachedHeight = measured
+        isClampedAtMax = overflows
         if isClampedAtMax {
             let charRange = layoutManagerRef.characterRange(forGlyphRange: NSRange(location: 0, length: lastProbeGlyphEnd), actualGlyphRange: nil)
             clampedCutoffCharIndex = charRange.location + charRange.length
@@ -251,12 +258,12 @@ final class ComposerTextScrollView: NSScrollView {
             clampedCutoffCharIndex = 0
         }
         updateScrollerVisibility(overflows: overflows)
-        return clamped
+        return measured
     }
 
     func updateHeightIfNeeded(scrollCaretToVisible: Bool) {
         let width = bounds.width > 40 ? bounds.width : (lastMeasuredWidth > 40 ? lastMeasuredWidth : 400)
-        // Fast path: already clamped at maxHeight and edit occurred past the visible top-10-lines cutoff.
+        // Fast path: already clamped at maxLines and edit occurred past the top-maxLines cutoff.
         if isClampedAtMax && abs(width - lastMeasuredWidth) < 0.5 && minEditedLocation >= clampedCutoffCharIndex {
             minEditedLocation = Int.max
             if scrollCaretToVisible {
@@ -321,13 +328,22 @@ final class ComposerTextScrollView: NSScrollView {
     }
 }
 
-/// Custom `NSTextView` supporting plain-text paste, clipboard image/file paste, ⌘Return submit, and focus notifications.
+/// Custom `NSTextView` supporting plain-text paste, clipboard image/file paste, ⌘Return submit, Esc passthrough,
+/// Finder drop passthrough, and synchronous IME marked-text notifications.
 final class ComposerNSTextView: NSTextView {
     var acceptsAttachmentPaste = true
     var onFocusChange: ((Bool) -> Void)?
     var onMarkedTextChange: ((Bool, NSString) -> Void)?
+    var onMarkedTextOnlyChange: ((Bool) -> Void)?
     var onCommandReturn: (() -> Void)?
+    var onEscape: (() -> Bool)?
     var onPasteAttachment: ((PastedAttachment) -> Void)?
+
+    /// Restrict drag registration to plain text even after `isEditable` toggles off and back on,
+    /// so Finder file/image drags always reach SwiftUI's `.onDrop(of: [.fileURL])`.
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        [.string]
+    }
 
     private func notifyMarkedTextState() {
         let ns = (textStorage?.string as NSString?) ?? (string as NSString)
@@ -358,10 +374,24 @@ final class ComposerNSTextView: NSTextView {
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
         if ok {
-            notifyMarkedTextState()
+            // Report only marked state on focus loss — never mark the buffer dirty with old text during disable/update.
+            onMarkedTextOnlyChange?(hasMarkedText())
             onFocusChange?(false)
         }
         return ok
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // Plain Escape while not composing IME text: let the host handle it or forward up the responder chain
+        // (bypassing NSTextView's default word-completion `complete:` interception so ancestor `.onKeyPress(.escape)` fires).
+        if event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty,
+           !hasMarkedText() {
+            if onEscape?() == true { return }
+            nextResponder?.keyDown(with: event)
+            return
+        }
+        super.keyDown(with: event)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

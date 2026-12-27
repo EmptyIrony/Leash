@@ -7,10 +7,11 @@ import XCTest
 @MainActor
 final class MacComposerIMETests: XCTestCase {
     private let suggestionText = "Explain the architecture of this repository"
+    private let expectedPlaceholder = String(localized: "Ask Claude…")
 
     private func flush(_ window: NSWindow) {
         CATransaction.flush()
-        for _ in 0..<2 {
+        for _ in 0..<3 {
             _ = CFRunLoopRunInMode(.defaultMode, 0, false)
             window.contentView?.layoutSubtreeIfNeeded()
             window.layoutIfNeeded()
@@ -61,14 +62,11 @@ final class MacComposerIMETests: XCTestCase {
         )
     }
 
-    private func suggestionAvailable(model: AppModel, store: ChatStore, composer: MacComposerState) -> String? {
-        // Mirrors MacChatDock.activePromptSuggestion using the real MacComposerState driven by ComposerNSTextView.
-        let enabled = model.isReady(store.agent) && store.attached
-        guard enabled, !store.running,
-              composer.summary.isEmpty, !composer.hasMarkedText,
-              composer.images.isEmpty, composer.files.isEmpty, store.queued.isEmpty,
-              let s = store.promptSuggestions.first, !s.isEmpty else { return nil }
-        return s
+    /// Reads the live placeholder passed by `MacChatDock` -> `MacComposerFieldSurface` into the real `ComposerNSTextView`.
+    /// `MacComposerFieldSurface` sets `placeholder: ""` iff `activeSuggestion != nil` (suggestion overlay visible),
+    /// and restores `"Ask Claude…"` iff the suggestion overlay is hidden.
+    private func isSuggestionShownByLiveView(_ textView: ComposerNSTextView) -> Bool {
+        (textView.accessibilityPlaceholderValue() as? String) == ""
     }
 
     func testMarkedTextHidesSuggestionAndBlocksTabReturnWithoutReevaluatingChatViewBody() throws {
@@ -97,23 +95,25 @@ final class MacComposerIMETests: XCTestCase {
         window.makeFirstResponder(textView)
         flush(window)
 
-        // Initially empty with no marked text: suggestion is active.
+        // Initially empty with no marked text: live MacChatDock shows suggestion overlay (suppresses normal placeholder).
         XCTAssertFalse(textView.hasMarkedText())
         XCTAssertFalse(composer.hasMarkedText)
-        XCTAssertEqual(suggestionAvailable(model: model, store: store, composer: composer), suggestionText)
+        XCTAssertTrue(isSuggestionShownByLiveView(textView), "Live MacChatDock must show suggestion when empty and not composing")
 
         // 1. Start Chinese pinyin composition ("b" -> "bu" -> "bu yong")
         textView.setMarkedText("b", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         XCTAssertTrue(textView.hasMarkedText())
         XCTAssertTrue(composer.hasMarkedText, "hasMarkedText must update synchronously on the first composed letter")
-        XCTAssertNil(suggestionAvailable(model: model, store: store, composer: composer), "Suggestion must hide immediately on marked text")
+        flush(window)
+        XCTAssertFalse(isSuggestionShownByLiveView(textView), "Live MacChatDock must hide suggestion on first composed letter")
+        XCTAssertEqual(textView.accessibilityPlaceholderValue() as? String, expectedPlaceholder)
 
         textView.setMarkedText("bu", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         textView.setMarkedText("bu yong", selectedRange: NSRange(location: 7, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         flush(window)
         XCTAssertTrue(textView.hasMarkedText())
         XCTAssertTrue(composer.hasMarkedText)
-        XCTAssertNil(suggestionAvailable(model: model, store: store, composer: composer))
+        XCTAssertFalse(isSuggestionShownByLiveView(textView))
 
         // 2. While marked text is active, delegate yields Tab, Return, Esc to the input method (does not accept or send).
         let delegate = try XCTUnwrap(textView.delegate)
@@ -125,29 +125,28 @@ final class MacComposerIMETests: XCTestCase {
         XCTAssertEqual(textView.string, "bu yong", "Tab during composition must not accept the prompt suggestion")
         XCTAssertEqual(store.entries.count, entryCountBefore, "Return during composition must not send")
 
-        // 3. Cancel composition (Esc / all composed letters removed): field is empty again -> suggestion returns.
+        // 3. Cancel composition (Esc / all composed letters removed): field is empty again -> suggestion returns in view.
         textView.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         textView.unmarkText()
         flush(window)
         XCTAssertFalse(textView.hasMarkedText())
         XCTAssertFalse(composer.hasMarkedText)
         XCTAssertEqual(textView.string, "")
-        XCTAssertEqual(
-            suggestionAvailable(model: model, store: store, composer: composer),
-            suggestionText,
-            "Suggestion must reappear when composition is cancelled and the field is empty"
+        XCTAssertTrue(
+            isSuggestionShownByLiveView(textView),
+            "Live MacChatDock must restore suggestion when composition is cancelled and the field is empty"
         )
 
-        // 4. Compose again and commit Chinese text ("不用"): suggestion stays hidden.
+        // 4. Compose again and commit Chinese text ("不用"): suggestion stays hidden in view.
         textView.setMarkedText("bu yong", selectedRange: NSRange(location: 7, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         textView.insertText("不用", replacementRange: NSRange(location: NSNotFound, length: 0))
         flush(window)
         XCTAssertFalse(textView.hasMarkedText())
         XCTAssertFalse(composer.hasMarkedText)
         XCTAssertEqual(textView.string, "不用")
-        XCTAssertNil(
-            suggestionAvailable(model: model, store: store, composer: composer),
-            "Suggestion must stay hidden after committing composed text"
+        XCTAssertFalse(
+            isSuggestionShownByLiveView(textView),
+            "Live MacChatDock must keep suggestion hidden after committing composed text"
         )
 
         // 5. Clear committed text -> suggestion comes back -> plain Tab accepts it.
@@ -155,12 +154,12 @@ final class MacComposerIMETests: XCTestCase {
         textView.deleteBackward(nil)
         flush(window)
         XCTAssertEqual(textView.string, "")
-        XCTAssertEqual(suggestionAvailable(model: model, store: store, composer: composer), suggestionText)
+        XCTAssertTrue(isSuggestionShownByLiveView(textView))
 
         XCTAssertEqual(delegate.textView?(textView, doCommandBy: #selector(NSResponder.insertTab(_:))), true)
         flush(window)
         XCTAssertEqual(textView.string, suggestionText, "Tab without marked text should accept the prompt suggestion")
-        XCTAssertNil(suggestionAvailable(model: model, store: store, composer: composer))
+        XCTAssertFalse(isSuggestionShownByLiveView(textView))
     }
 
     func testMarkedTextCompositionDoesNotReevaluateChatViewBody() throws {
@@ -217,7 +216,7 @@ final class MacComposerIMETests: XCTestCase {
                 composer: composer,
                 sessionId: store.sessionId,
                 agent: store.agent,
-                placeholder: "Ask Claude…",
+                placeholder: expectedPlaceholder,
                 isShell: false,
                 isBtw: false,
                 canWrite: true,
@@ -240,6 +239,8 @@ final class MacComposerIMETests: XCTestCase {
 
         var beforeRep: NSBitmapImageRep!
         var markedRep: NSBitmapImageRep!
+        var cancelledRep: NSBitmapImageRep!
+        var committedRep: NSBitmapImageRep!
 
         appearance.performAsCurrentDrawingAppearance {
             let hosting = NSHostingView(rootView: card)
@@ -280,48 +281,81 @@ final class MacComposerIMETests: XCTestCase {
                 return bmp
             }
 
-            beforeRep = capture()
+            func settle() {
+                hosting.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+                hosting.layoutSubtreeIfNeeded()
+            }
 
             guard let textView = findSubview(of: ComposerNSTextView.self, in: hosting) else {
                 XCTFail("Missing ComposerNSTextView")
                 return
             }
+
+            XCTAssertTrue(isSuggestionShownByLiveView(textView))
+            beforeRep = capture()
+
+            // 1. Marked text "bu yong": suggestion & Tab badge disappear visually
             textView.setMarkedText("bu yong", selectedRange: NSRange(location: 7, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
-            hosting.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
-            hosting.layoutSubtreeIfNeeded()
-
+            settle()
             XCTAssertTrue(textView.hasMarkedText())
-            XCTAssertTrue(composer.hasMarkedText)
-            XCTAssertNil(suggestionAvailable(model: model, store: store, composer: composer))
-
+            XCTAssertFalse(isSuggestionShownByLiveView(textView))
             markedRep = capture()
+
+            // 2. Cancel composition: suggestion & Tab badge reappear visually
+            textView.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            textView.unmarkText()
+            settle()
+            XCTAssertFalse(textView.hasMarkedText())
+            XCTAssertTrue(isSuggestionShownByLiveView(textView))
+            cancelledRep = capture()
+
+            // 3. Commit Chinese text: suggestion & Tab badge stay hidden visually
+            textView.setMarkedText("bu yong", selectedRange: NSRange(location: 7, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            textView.insertText("不用", replacementRange: NSRange(location: NSNotFound, length: 0))
+            settle()
+            XCTAssertFalse(textView.hasMarkedText())
+            XCTAssertFalse(isSuggestionShownByLiveView(textView))
+            committedRep = capture()
         }
 
         let before = try XCTUnwrap(beforeRep)
         let marked = try XCTUnwrap(markedRep)
+        let cancelled = try XCTUnwrap(cancelledRep)
+        let committed = try XCTUnwrap(committedRep)
 
-        func lumRange(_ bmp: NSBitmapImageRep) throws -> Int {
+        func lumRange(_ bmp: NSBitmapImageRep, in rect: CGRect) throws -> Int {
             let data = try XCTUnwrap(bmp.bitmapData)
+            let bpr = bmp.bytesPerRow
+            let x0 = max(0, Int(rect.minX * 2)), x1 = min(bmp.pixelsWide, Int(rect.maxX * 2))
+            let y0 = max(0, Int(rect.minY * 2)), y1 = min(bmp.pixelsHigh, Int(rect.maxY * 2))
             var minLum = 255
             var maxLum = 0
-            let total = bmp.pixelsWide * bmp.pixelsHigh
-            for px in stride(from: 0, to: total, by: max(1, total / 4000)) {
-                let off = px * 4
-                let lum = (Int(data[off]) * 299 + Int(data[off + 1]) * 587 + Int(data[off + 2]) * 114) / 1000
-                if lum < minLum { minLum = lum }
-                if lum > maxLum { maxLum = lum }
+            for y in y0..<y1 {
+                for x in x0..<x1 {
+                    let off = y * bpr + x * 4
+                    let lum = (Int(data[off]) * 299 + Int(data[off + 1]) * 587 + Int(data[off + 2]) * 114) / 1000
+                    if lum < minLum { minLum = lum }
+                    if lum > maxLum { maxLum = lum }
+                }
             }
             return maxLum - minLum
         }
 
-        XCTAssertGreaterThan(try lumRange(before), 12, "Before-composition render must not be blank")
-        XCTAssertGreaterThan(try lumRange(marked), 12, "Marked-text render must not be blank")
+        let fullRect = CGRect(origin: .zero, size: size)
+        XCTAssertGreaterThan(try lumRange(before, in: fullRect), 12)
+        XCTAssertGreaterThan(try lumRange(marked, in: fullRect), 12)
 
-        // The two frames must differ visibly (suggestion + Tab badge replaced by marked text "bu yong")
+        // Trailing right-hand region inside the composer card where the "Tab" badge is painted:
+        let tabBadgeRegion = CGRect(x: size.width - 110, y: 74, width: 64, height: 32)
+        XCTAssertGreaterThan(try lumRange(before, in: tabBadgeRegion), 20, "Tab badge must be visibly drawn before composition")
+        XCTAssertLessThan(try lumRange(marked, in: tabBadgeRegion), 4, "Tab badge region must be blank background while marked text is active")
+        XCTAssertGreaterThan(try lumRange(cancelled, in: tabBadgeRegion), 20, "Tab badge must visibly return after cancelling composition")
+        XCTAssertLessThan(try lumRange(committed, in: tabBadgeRegion), 4, "Tab badge must stay hidden after committing composed text")
+
         let beforePNG = try XCTUnwrap(before.representation(using: .png, properties: [:]))
         let markedPNG = try XCTUnwrap(marked.representation(using: .png, properties: [:]))
-        XCTAssertNotEqual(beforePNG, markedPNG, "Marked text frame must differ from suggestion-visible frame")
+        XCTAssertNotEqual(beforePNG, markedPNG)
 
         if let dir = snapshotDir {
             try beforePNG.write(to: dir.appendingPathComponent("ime_before_composition.png"))

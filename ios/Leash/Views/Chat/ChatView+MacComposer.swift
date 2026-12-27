@@ -78,7 +78,8 @@ extension ChatView {
                         var t = Transaction()
                         t.disablesAnimations = true
                         withTransaction(t) {
-                            model.send(store, text: s.prompt, images: [], files: [], steer: false)
+                            model.send(store, text: s.prompt, images: macComposer.images, files: macComposer.files, steer: false)
+                            macComposer.reset()
                             pinned = true
                         }
                         scrollToBottom(animated: true)

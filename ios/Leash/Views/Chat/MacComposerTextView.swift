@@ -6,7 +6,7 @@ import SwiftUI
 ///
 /// Keystrokes edit `NSTextStorage` in place and update only `buffer.summary` (O(1) flags), keeping the full draft
 /// string completely out of SwiftUI's `AttributeGraph`. Height grows from 1 to `maxLines` using a bounded layout
-/// probe (never laying out lines beyond `maxLines + 1`) and then scrolls smoothly inside.
+/// probe (never laying out lines beyond `maxLines + 2`) and then scrolls smoothly inside.
 struct MacComposerTextView: View {
     let buffer: ComposerTextBuffer
     let placeholder: String
@@ -86,14 +86,10 @@ private struct MacComposerTextHost: NSViewRepresentable {
         let scrollView = ComposerTextScrollView(font: font, lineSpacing: lineSpacing, maxLines: maxLines)
         let coord = context.coordinator
         coord.scrollView = scrollView
-        coord.bind(
-            buffer: buffer,
-            submitOnReturn: submitOnReturn,
-            onSubmit: onSubmit,
-            onTab: onTab,
-            onEscape: onEscape,
-            onPasteAttachment: onPasteAttachment
-        )
+
+        // Read any existing text BEFORE attaching the new empty editor's reader.
+        let initialText = buffer.text
+
         scrollView.textView.delegate = coord
         scrollView.textView.textStorage?.delegate = coord
         scrollView.textView.onFocusChange = { [weak coord] focused in
@@ -102,18 +98,24 @@ private struct MacComposerTextHost: NSViewRepresentable {
         scrollView.textView.onMarkedTextChange = { [weak coord] marked, ns in
             coord?.handleMarkedTextChange(marked: marked, text: ns)
         }
+        scrollView.textView.onMarkedTextOnlyChange = { [weak coord] marked in
+            coord?.handleMarkedTextOnlyChange(marked)
+        }
         scrollView.textView.onCommandReturn = { [weak coord] in
             coord?.onSubmit()
+        }
+        scrollView.textView.onEscape = { [weak coord] in
+            coord?.onEscape?() ?? false
         }
         scrollView.textView.onPasteAttachment = { [weak coord] pasted in
             coord?.onPasteAttachment?(pasted)
         }
 
-        // Apply initial text and style
         coord.lastExternalRevision = externalRevision
         coord.lastFocusTick = focusTick
         coord.lastResignFocusTick = resignFocusTick
         coord.lastResetUndoTick = resetUndoTick
+
         scrollView.applyStyle(
             font: font,
             lineSpacing: lineSpacing,
@@ -124,17 +126,32 @@ private struct MacComposerTextHost: NSViewRepresentable {
             accessibilityLabel: accessibilityLabel,
             placeholder: placeholder
         )
-        let initial = buffer.text
-        if !initial.isEmpty {
-            coord.applyExternalText(initial, clearUndo: true)
+        coord.updateCallbacks(
+            submitOnReturn: submitOnReturn,
+            onSubmit: onSubmit,
+            onTab: onTab,
+            onEscape: onEscape,
+            onPasteAttachment: onPasteAttachment
+        )
+        if !initialText.isEmpty {
+            coord.applyExternalText(initialText)
         }
+        coord.attachReader(to: buffer)
         return scrollView
     }
 
     func updateNSView(_ scrollView: ComposerTextScrollView, context: Context) {
         let coord = context.coordinator
-        coord.bind(
-            buffer: buffer,
+        let bufferChanged = coord.isDifferentBuffer(buffer)
+        let shouldApplyExternal = bufferChanged || externalRevision != coord.lastExternalRevision
+
+        // Read target external text BEFORE `applyStyle` (disabling may resign focus) and BEFORE attaching a new reader.
+        let pendingExternalText = shouldApplyExternal ? buffer.text : nil
+
+        if bufferChanged {
+            coord.switchBuffer(to: buffer)
+        }
+        coord.updateCallbacks(
             submitOnReturn: submitOnReturn,
             onSubmit: onSubmit,
             onTab: onTab,
@@ -156,11 +173,15 @@ private struct MacComposerTextHost: NSViewRepresentable {
         if clearUndo {
             coord.lastResetUndoTick = resetUndoTick
         }
-        if externalRevision != coord.lastExternalRevision {
+        if let text = pendingExternalText {
             coord.lastExternalRevision = externalRevision
-            coord.applyExternalText(buffer.text, clearUndo: clearUndo)
+            coord.applyExternalText(text)
         } else if clearUndo {
-            scrollView.textView.undoManager?.removeAllActions()
+            coord.clearUndo()
+        }
+
+        if bufferChanged {
+            coord.attachReader(to: buffer)
         }
 
         if focusTick != coord.lastFocusTick {
@@ -199,6 +220,8 @@ private struct MacComposerTextHost: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         weak var scrollView: ComposerTextScrollView?
         private var buffer: ComposerTextBuffer
+        private var readerID: UUID?
+        private let editorUndoManager = UndoManager()
         var submitOnReturn: Bool = true
         var onSubmit: () -> Void = {}
         var onTab: (() -> Bool)?
@@ -215,39 +238,61 @@ private struct MacComposerTextHost: NSViewRepresentable {
             self.buffer = buffer
         }
 
-        func bind(
-            buffer: ComposerTextBuffer,
+        func isDifferentBuffer(_ next: ComposerTextBuffer) -> Bool {
+            buffer !== next
+        }
+
+        func switchBuffer(to next: ComposerTextBuffer) {
+            if let readerID {
+                buffer.detachEditor(id: readerID, finalText: scrollView?.textView.string)
+                self.readerID = nil
+            }
+            buffer = next
+        }
+
+        func attachReader(to target: ComposerTextBuffer) {
+            buffer = target
+            guard let tv = scrollView?.textView else { return }
+            readerID = target.attachEditor { [weak tv] in tv?.string ?? "" }
+        }
+
+        func updateCallbacks(
             submitOnReturn: Bool,
             onSubmit: @escaping () -> Void,
             onTab: (() -> Bool)?,
             onEscape: (() -> Bool)?,
             onPasteAttachment: ((PastedAttachment) -> Void)?
         ) {
-            if self.buffer !== buffer {
-                self.buffer.detachEditor(finalText: scrollView?.textView.string)
-                self.buffer = buffer
-            }
             self.submitOnReturn = submitOnReturn
             self.onSubmit = onSubmit
             self.onTab = onTab
             self.onEscape = onEscape
             self.onPasteAttachment = onPasteAttachment
-            if let tv = scrollView?.textView {
-                self.buffer.attachEditor { [weak tv] in tv?.string ?? "" }
-            }
         }
 
         func detach() {
-            buffer.detachEditor(finalText: scrollView?.textView.string)
+            if let readerID {
+                buffer.detachEditor(id: readerID, finalText: scrollView?.textView.string)
+                self.readerID = nil
+            }
             if buffer.isFocused {
                 buffer.isFocused = false
             }
+        }
+
+        func clearUndo() {
+            editorUndoManager.removeAllActions()
         }
 
         func handleFocusChange(_ focused: Bool) {
             if buffer.isFocused != focused {
                 buffer.isFocused = focused
             }
+        }
+
+        func handleMarkedTextOnlyChange(_ marked: Bool) {
+            guard !isApplyingExternal else { return }
+            buffer.setHasMarkedText(marked)
         }
 
         func handleMarkedTextChange(marked: Bool, text: NSString) {
@@ -257,35 +302,40 @@ private struct MacComposerTextHost: NSViewRepresentable {
             scrollView?.updateHeightIfNeeded(scrollCaretToVisible: true)
         }
 
-        func applyExternalText(_ text: String, clearUndo: Bool) {
+        func applyExternalText(_ text: String) {
             guard let scrollView else { return }
             let tv = scrollView.textView
-            if tv.hasMarkedText() {
-                tv.unmarkText()
-            }
+            // Set guard FIRST so discarding marked text cannot report the old string back into the buffer.
             isApplyingExternal = true
             defer { isApplyingExternal = false }
 
-            let current = tv.string as NSString
-            if !(current as String == text) {
-                if let storage = tv.textStorage {
-                    let attrs = scrollView.currentTypingAttributes()
+            if tv.hasMarkedText() {
+                tv.inputContext?.discardMarkedText()
+                tv.unmarkText()
+            }
+
+            let attrs = scrollView.currentTypingAttributes()
+            if let storage = tv.textStorage {
+                let current = storage.string as NSString
+                if !current.isEqual(to: text) {
                     storage.beginEditing()
                     storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
                     if storage.length > 0 {
                         storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
                     }
                     storage.endEditing()
-                } else {
-                    tv.string = text
                 }
-                tv.typingAttributes = scrollView.currentTypingAttributes()
+                tv.typingAttributes = attrs
+            } else if tv.string != text {
+                tv.string = text
+                tv.typingAttributes = attrs
             }
-            if clearUndo {
-                tv.undoManager?.removeAllActions()
-            }
-            let end = (tv.string as NSString).length
+
+            // Always reset this editor's own undo stack on external replacement (leaving window undo untouched).
+            editorUndoManager.removeAllActions()
+            let end = tv.textStorage?.length ?? (tv.string as NSString).length
             tv.setSelectedRange(NSRange(location: end, length: 0))
+            buffer.syncAfterExternalApply(text)
             scrollView.invalidateHeightProbe()
             scrollView.updateHeightIfNeeded(scrollCaretToVisible: true)
         }
@@ -305,6 +355,10 @@ private struct MacComposerTextHost: NSViewRepresentable {
         }
 
         // MARK: NSTextViewDelegate
+
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            editorUndoManager
+        }
 
         func textDidChange(_ notification: Notification) {
             guard !isApplyingExternal, let scrollView else { return }

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// Isolated draft text buffer shared by the native Mac (`NSTextView`) and iOS (`UITextView`) composers.
+/// Isolated draft text buffer shared by native Mac (`NSTextView`) composers.
 ///
 /// Keystrokes edit the native `NSTextStorage` in place and update only the tiny `summary` struct (`Bool`s + optional
 /// short slash token). For steady-state typing in a long draft, `summary` does not change, so **zero** SwiftUI views
@@ -20,14 +20,16 @@ final class ComposerTextBuffer {
     private(set) var hasMarkedText: Bool = false
     /// Incremented to ask the native editor to become first responder.
     private(set) var focusTick: Int = 0
-    /// Incremented to ask the native editor to resign first responder (e.g. starting iOS voice capture).
+    /// Incremented to ask the native editor to resign first responder.
     private(set) var resignFocusTick: Int = 0
     /// Incremented to clear the native editor's undo stack (e.g. switching conversations).
     private(set) var resetUndoTick: Int = 0
 
     @ObservationIgnored private var storedText: String
     @ObservationIgnored private var storedDirty = false
+    @ObservationIgnored private var activeReaderID: UUID?
     @ObservationIgnored private var readLiveText: (() -> String)?
+    /// Optional hook for external observers (e.g. mirroring non-empty presence into `ProjectsModel`).
     @ObservationIgnored var onDidEdit: (() -> Void)?
 
     init(_ initial: String = "") {
@@ -68,7 +70,17 @@ final class ComposerTextBuffer {
         externalRevision &+= 1
     }
 
-    /// Updates active input-method composition state from the native editor's real `hasMarkedText()` / `markedTextRange`.
+    /// Re-synchronizes stored text, marked-text state, and summary immediately after an external replacement has been
+    /// applied to the native editor (without bumping `externalRevision`).
+    func syncAfterExternalApply(_ appliedText: String) {
+        storedText = appliedText
+        storedDirty = false
+        if hasMarkedText { hasMarkedText = false }
+        let next = ComposerLogic.summarize(appliedText)
+        if summary != next { summary = next }
+    }
+
+    /// Updates active input-method composition state from the native editor's real `hasMarkedText()`.
     func setHasMarkedText(_ marked: Bool) {
         if hasMarkedText != marked {
             hasMarkedText = marked
@@ -83,18 +95,24 @@ final class ComposerTextBuffer {
         onDidEdit?()
     }
 
-    /// Registers a live text reader for the currently mounted native editor.
-    func attachEditor(read: @escaping () -> String) {
+    /// Registers a live text reader for the currently mounted native editor and returns its ownership token.
+    @discardableResult
+    func attachEditor(read: @escaping () -> String) -> UUID {
+        let id = UUID()
+        activeReaderID = id
         readLiveText = read
+        return id
     }
 
-    /// Snapshots any unsaved live edits before the native editor tears down so no draft is ever lost on window close.
-    func detachEditor(finalText: String?) {
+    /// Snapshots any unsaved live edits and clears the reader only if `id` is still the active reader.
+    func detachEditor(id: UUID, finalText: String?) {
+        guard activeReaderID == id else { return }
         if let finalText, storedDirty {
             storedText = finalText
             storedDirty = false
         }
         if hasMarkedText { hasMarkedText = false }
+        activeReaderID = nil
         readLiveText = nil
     }
 

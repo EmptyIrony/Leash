@@ -20,7 +20,7 @@ struct MacProjectTaskDock: View {
     private var takesIn: Bool { task.status == .readyForReview || (task.status == .done && task.hasOpenWorktree) }
 
     private var replying: Bool {
-        reply.isOpen || reply.hasAttachments || reply.uploading || reply.error != nil || ComposerLogic.hasText(projects.replyDrafts[task.id] ?? "")
+        reply.isOpen || reply.hasAttachments || reply.uploading || reply.error != nil || projects.hasReplyDraft(for: task.id)
     }
 
     var body: some View {

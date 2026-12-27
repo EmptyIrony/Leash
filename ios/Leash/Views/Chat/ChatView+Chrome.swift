@@ -194,7 +194,7 @@ extension ChatView {
                 #if os(macOS)
                 if macComposer.summary.isEmpty, let d = model.drafts[store.sessionId] { macComposer.draft = d }
                 #else
-                if iosComposer.summary.isEmpty, let d = model.drafts[store.sessionId] { iosComposer.draft = d }
+                if iosComposer.draft.isEmpty, let d = model.drafts[store.sessionId] { iosComposer.draft = d }
                 #endif
             }
             .onDisappear {
@@ -366,17 +366,15 @@ extension ChatView {
             Button { showFiles = true } label: { Label("Browse Files", systemImage: "folder") }
                 .disabled(store.cwd == nil || !model.isConnected)
             #if os(macOS)
-            Button {
-                let s = macComposer.summary
-                let isBtw = model.asksSideQuestions(store.agent) && s.isBtwPrefix
-                if !s.isShell && !isBtw { macComposer.draft = "!" + macComposer.draft }
-                macComposer.requestFocus()
-            } label: { Label("Run Shell Command", systemImage: "terminal") }
-                .disabled(!composerEnabled)
+            MacRunShellMenuItem(
+                composer: macComposer,
+                composerEnabled: composerEnabled,
+                asksSideQuestions: model.asksSideQuestions(store.agent)
+            )
             #else
             Button {
                 Haptics.selection()
-                if !iosComposer.summary.isShell { iosComposer.draft = "!" + iosComposer.draft }
+                if !iosComposer.draft.hasPrefix("!") { iosComposer.draft = "!" + iosComposer.draft }
                 iosComposer.focusTick += 1
             } label: { Label("Run Shell Command", systemImage: "terminal") }
                 .disabled(!composerEnabled)
@@ -422,3 +420,24 @@ extension ChatView {
         }
     }
 }
+
+#if os(macOS)
+/// Isolated leaf button so "Run Shell Command" disables in shell and `/btw` mode without `ChatView.body` observing `macComposer`.
+private struct MacRunShellMenuItem: View {
+    let composer: MacComposerState
+    let composerEnabled: Bool
+    let asksSideQuestions: Bool
+
+    var body: some View {
+        let s = composer.summary
+        let isBtw = asksSideQuestions && s.isBtwPrefix
+        Button {
+            if !s.isShell && !isBtw { composer.draft = "!" + composer.draft }
+            composer.requestFocus()
+        } label: {
+            Label("Run Shell Command", systemImage: "terminal")
+        }
+        .disabled(s.isShell || isBtw || !composerEnabled)
+    }
+}
+#endif

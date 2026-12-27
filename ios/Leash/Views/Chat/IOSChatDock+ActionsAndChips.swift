@@ -17,7 +17,7 @@ extension IOSChatDock {
 
     func pickCommand(_ c: AgentCommand) {
         composer.draft = "/" + c.name + " "
-        composer.requestFocus()
+        composerFocused = true
         Haptics.selection()
     }
 
@@ -120,7 +120,7 @@ extension IOSChatDock {
                 quotaChip
                 contextChip
                 ProjectComposerFreshButton(sessionId: store.sessionId)
-                if !store.running && composer.isFocused && store.hasTelemetry {
+                if !store.running && composerFocused && store.hasTelemetry {
                     IOSSettledTelemetryChip(store: store)
                 }
             }

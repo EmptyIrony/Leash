@@ -14,7 +14,11 @@ struct ProjectReplyField: View {
     var onAbandon: (Bool) -> Void = { _ in }
     #endif
 
-    @State private var draftBuffer = ComposerTextBuffer()
+    #if os(iOS)
+    @FocusState private var focused: Bool
+    #else
+    @State private var readerID: UUID?
+    #endif
     @State private var picksPhotos = false
     @State private var picksFiles = false
     @State private var picked: [PhotosPickerItem] = []
@@ -22,15 +26,37 @@ struct ProjectReplyField: View {
 
     private var commands: ProjectTaskCommands { ProjectTaskCommands(project: project, task: task) }
 
+    #if os(iOS)
+    private var draft: Binding<String> {
+        Binding(get: { projects.replyDrafts[task.id] ?? "" }, set: { projects.replyDrafts[task.id] = $0 })
+    }
+    #endif
+
+    private var isFieldFocused: Bool {
+        #if os(macOS)
+        reply.draftBuffer.isFocused
+        #else
+        focused
+        #endif
+    }
+
+    private var hasText: Bool {
+        #if os(macOS)
+        reply.draftBuffer.summary.hasText
+        #else
+        ComposerLogic.hasText(draft.wrappedValue)
+        #endif
+    }
+
     private var canSend: Bool {
-        commands.canReply && !reply.uploading && (draftBuffer.summary.hasText || reply.hasAttachments)
+        commands.canReply && !reply.uploading && (hasText || reply.hasAttachments)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let message = reply.error { errorLine(message).transition(Motion.reveal) }
             if reply.hasAttachments { attachments.transition(Motion.reveal) }
-            if task.running, draftBuffer.isFocused || canSend {
+            if task.running, isFieldFocused || canSend {
                 Text("Delivered when it finishes this step")
                     .font(ProjectTaskFont.meta)
                     .foregroundStyle(Theme.textSecondary)
@@ -51,52 +77,73 @@ struct ProjectReplyField: View {
         .opacity(commands.canReply ? 1 : 0.5)
         .animation(Motion.layout, value: task.running)
         .animation(Motion.layout, value: reply.images.count + reply.files.count)
-        .animation(Motion.quick, value: draftBuffer.isFocused || canSend)
+        .animation(Motion.quick, value: isFieldFocused || canSend)
         .photosPicker(isPresented: $picksPhotos, selection: $picked, maxSelectionCount: 4, matching: .images)
         .attachmentFilePicker(isPresented: $picksFiles) { reply.add(load($0)) }
         .onChange(of: picked) { _, items in loadPictures(items) }
-        .onChange(of: reply.focusTick) { _, _ in draftBuffer.requestFocus() }
-        .onAppear {
-            let saved = projects.replyDrafts[task.id] ?? ""
-            if draftBuffer.text != saved { draftBuffer.setText(saved, clearUndo: true) }
+        .onChange(of: reply.focusTick) { _, _ in
             #if os(macOS)
-            if reply.takesCursor {
-                reply.takesCursor = false
-                draftBuffer.requestFocus()
-            }
+            reply.draftBuffer.requestFocus()
+            #else
+            focused = true
             #endif
         }
-        .onDisappear { persistDraft() }
-        .onChange(of: task.id) { oldID, newID in
-            persistDraft(for: oldID)
-            let saved = projects.replyDrafts[newID] ?? ""
-            draftBuffer.setText(saved, clearUndo: true)
-        }
-        .onChange(of: projects.replyDrafts[task.id]) { _, external in
-            let next = external ?? ""
-            if draftBuffer.text != next { draftBuffer.setText(next, clearUndo: false) }
-        }
         #if os(macOS)
-        .onChange(of: draftBuffer.isFocused) { _, now in
-            if !now { persistDraft() }
+        .onAppear {
+            attachToProjects(taskId: task.id)
+            if reply.takesCursor {
+                reply.takesCursor = false
+                reply.draftBuffer.requestFocus()
+            }
+        }
+        .onDisappear {
+            detachFromProjects(taskId: task.id)
+        }
+        .onChange(of: task.id) { oldID, newID in
+            detachFromProjects(taskId: oldID)
+            attachToProjects(taskId: newID)
+        }
+        .onChange(of: projects.replyDraftRevision(for: task.id)) { _, _ in
+            let external = projects.externalReplyDraft(for: task.id)
+            if reply.draftBuffer.text != external {
+                reply.draftBuffer.setText(external, clearUndo: false)
+            }
+        }
+        .onChange(of: reply.draftBuffer.isFocused) { _, now in
             // a picker takes the keyboard for a moment
             if !now, isEmpty, !picksPhotos, !picksFiles { onAbandon(false) }
         }
         #endif
-        .composerKeys(focused: draftBuffer.isFocused && commands.canReply, pastes: true) { paste($0) }
-    }
-
-    private func persistDraft(for id: String? = nil) {
-        let targetID = id ?? task.id
-        let current = draftBuffer.text
-        let stored: String? = ComposerLogic.hasText(current) ? current : nil
-        if projects.replyDrafts[targetID] != stored {
-            projects.replyDrafts[targetID] = stored
-        }
+        .composerKeys(focused: isFieldFocused && commands.canReply, pastes: true) { paste($0) }
     }
 
     #if os(macOS)
-    private var isEmpty: Bool { !draftBuffer.summary.hasText && !reply.hasAttachments && !reply.uploading && reply.error == nil }
+    private var isEmpty: Bool { !reply.draftBuffer.summary.hasText && !reply.hasAttachments && !reply.uploading && reply.error == nil }
+
+    private func attachToProjects(taskId: String) {
+        let saved = projects.replyDraft(for: taskId)
+        if reply.draftBuffer.text != saved {
+            reply.draftBuffer.setText(saved, clearUndo: true)
+        }
+        let buf = reply.draftBuffer
+        buf.onDidEdit = { [weak projects, weak buf] in
+            guard let projects, let buf else { return }
+            projects.noteLiveReplyDraftEdited(for: taskId, hasText: buf.summary.hasText)
+        }
+        readerID = projects.attachReplyDraftReader(for: taskId) { [weak buf] in
+            buf?.text ?? ""
+        }
+        projects.noteLiveReplyDraftEdited(for: taskId, hasText: buf.summary.hasText)
+    }
+
+    private func detachFromProjects(taskId: String) {
+        reply.draftBuffer.onDidEdit = nil
+        if let id = readerID {
+            readerID = nil
+            // If `take()` already cleared the buffer (after send), `reply.draftBuffer.text` is "" so it will not write sent text back.
+            projects.detachReplyDraftReader(for: taskId, id: id, finalText: reply.draftBuffer.text)
+        }
+    }
     #endif
 
     // MARK: parts
@@ -105,7 +152,7 @@ struct ProjectReplyField: View {
         Group {
             #if os(macOS)
             MacComposerTextView(
-                buffer: draftBuffer,
+                buffer: reply.draftBuffer,
                 placeholder: task.replyPromptText,
                 accessibilityLabel: String(localized: "Reply"),
                 font: Theme.MacFont.composerNSFont,
@@ -113,7 +160,7 @@ struct ProjectReplyField: View {
                 maxLines: maxLines,
                 isEnabled: commands.canReply,
                 acceptsAttachmentPaste: true,
-                onSubmit: { submit(); draftBuffer.requestFocus() },
+                onSubmit: { submit(); reply.draftBuffer.requestFocus() },
                 onEscape: {
                     guard isEmpty else { return false }
                     onAbandon(true)
@@ -122,22 +169,25 @@ struct ProjectReplyField: View {
                 onPasteAttachment: { paste($0) }
             )
             #else
-            IOSComposerTextView(
-                buffer: draftBuffer,
-                placeholder: task.replyPromptText,
-                accessibilityLabel: String(localized: "Reply"),
-                maxLines: maxLines,
-                isEnabled: commands.canReply,
-                acceptsImagePaste: true,
-                onCommandReturn: { submit() },
-                onPasteImage: { data in Task { await reply.add(pictures: [data]) } }
-            )
+            TextField("Reply", text: draft, prompt: Text(task.replyPrompt), axis: .vertical)
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .lineLimit(1...maxLines)
+                .font(.body)
+                .focused($focused)
+                .disabled(!commands.canReply)
             #endif
         }
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, minHeight: ProjectTaskMetrics.target, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture { draftBuffer.requestFocus() }
+        .onTapGesture {
+            #if os(macOS)
+            reply.draftBuffer.requestFocus()
+            #else
+            focused = true
+            #endif
+        }
     }
 
     private var add: some View {
@@ -180,7 +230,7 @@ struct ProjectReplyField: View {
         ProjectSendButton(enabled: canSend, busy: reply.uploading, action: submit)
             #if os(macOS)
             // only while typing here: ⌘Return in the coordinator's composer beside it must not send this
-            .keyboardShortcut(draftBuffer.isFocused ? KeyboardShortcut(.return, modifiers: .command) : nil)
+            .keyboardShortcut(reply.draftBuffer.isFocused ? KeyboardShortcut(.return, modifiers: .command) : nil)
             #endif
     }
 
@@ -245,7 +295,6 @@ struct ProjectReplyField: View {
     // MARK: doing it
 
     private func submit() {
-        persistDraft()
         guard canSend else { return }
         #if os(macOS)
         // it closes as the words leave
