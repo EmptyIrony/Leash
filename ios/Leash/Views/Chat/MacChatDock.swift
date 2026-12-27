@@ -28,6 +28,8 @@ final class MacComposerState {
         set { buffer.isFocused = newValue }
     }
 
+    var hasMarkedText: Bool { buffer.hasMarkedText }
+
     func reset(draft initialDraft: String = "") {
         buffer.setText(initialDraft, clearUndo: true)
         images = []
@@ -91,7 +93,7 @@ struct MacChatDock: View {
     }
 
     var paletteMatches: [AgentCommand] {
-        guard composer.isFocused, let q = summary.slashQuery else { return [] }
+        guard composer.isFocused, !composer.hasMarkedText, let q = summary.slashQuery else { return [] }
         var all: [AgentCommand] = []
         if model.asksSideQuestions(store.agent) {
             all.append(AgentCommand(name: "btw", description: String(localized: "Side question · not added to the conversation"), hint: String(localized: "question")))
@@ -107,7 +109,7 @@ struct MacChatDock: View {
 
     var activePromptSuggestion: String? {
         guard composerEnabled, !store.running, !trayVisible,
-              summary.isEmpty, composer.images.isEmpty, composer.files.isEmpty, store.queued.isEmpty,
+              summary.isEmpty, !composer.hasMarkedText, composer.images.isEmpty, composer.files.isEmpty, store.queued.isEmpty,
               let s = store.promptSuggestions.first, !s.isEmpty else { return nil }
         return s
     }
@@ -356,13 +358,44 @@ struct MacChatDock: View {
     }
 
     var macComposerField: some View {
-        let voiceOwner = "chat.\(store.sessionId)"
+        MacComposerFieldSurface(
+            composer: composer,
+            sessionId: store.sessionId,
+            agent: store.agent,
+            placeholder: placeholder,
+            isShell: isShell,
+            isBtw: isBtw,
+            canWrite: canWrite,
+            suggestion: activePromptSuggestion,
+            onSubmit: { send(); composer.requestFocus() },
+            onAcceptSuggestion: { acceptPromptSuggestion() },
+            onPasteAttachment: { takePasted($0) }
+        )
+    }
+}
+
+/// The Mac composer text area: native `MacComposerTextView`, inline Tab prompt suggestion, and in-place voice overlay.
+struct MacComposerFieldSurface: View {
+    let composer: MacComposerState
+    let sessionId: String
+    let agent: String
+    let placeholder: String
+    let isShell: Bool
+    let isBtw: Bool
+    let canWrite: Bool
+    let suggestion: String?
+    let onSubmit: () -> Void
+    let onAcceptSuggestion: () -> Bool
+    let onPasteAttachment: (PastedAttachment) -> Void
+
+    var body: some View {
+        let voiceOwner = "chat.\(sessionId)"
         let voiceActive = MacVoiceInput.shared.isRecording(for: voiceOwner)
-        let suggestion = voiceActive ? nil : activePromptSuggestion
-        return ZStack(alignment: .topLeading) {
+        let activeSuggestion = (voiceActive || composer.hasMarkedText || !composer.summary.isEmpty) ? nil : suggestion
+        ZStack(alignment: .topLeading) {
             MacComposerTextView(
                 buffer: composer.buffer,
-                placeholder: suggestion == nil ? placeholder : "",
+                placeholder: activeSuggestion == nil ? placeholder : "",
                 accessibilityLabel: placeholder,
                 font: isShell ? Theme.MacFont.composerMonoNSFont : Theme.MacFont.composerNSFont,
                 lineSpacing: 4,
@@ -370,16 +403,16 @@ struct MacChatDock: View {
                 isEnabled: canWrite,
                 autocorrectionDisabled: isShell,
                 acceptsAttachmentPaste: !isShell && !isBtw,
-                onSubmit: { send(); composer.requestFocus() },
-                onTab: { acceptPromptSuggestion() },
-                onPasteAttachment: { takePasted($0) }
+                onSubmit: onSubmit,
+                onTab: onAcceptSuggestion,
+                onPasteAttachment: onPasteAttachment
             )
             .opacity(voiceActive ? 0 : 1)
             .allowsHitTesting(!voiceActive)
 
-            if let suggestion {
+            if let activeSuggestion {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(verbatim: suggestion)
+                    Text(verbatim: activeSuggestion)
                         .font(Theme.MacFont.composer)
                         .lineSpacing(4)
                         .foregroundStyle(Theme.textTertiary)
@@ -388,7 +421,7 @@ struct MacChatDock: View {
                         .allowsHitTesting(false)
                     Spacer(minLength: 4)
                     Button {
-                        _ = acceptPromptSuggestion()
+                        _ = onAcceptSuggestion()
                     } label: {
                         Text(verbatim: "Tab")
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -400,6 +433,7 @@ struct MacChatDock: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Accept suggestion")
+                    .accessibilityIdentifier("composer-prompt-suggestion-tab")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -408,7 +442,7 @@ struct MacChatDock: View {
                 MacVoiceInPlaceField(
                     ownerID: voiceOwner,
                     font: Theme.MacFont.composer,
-                    tint: AgentAura.color(for: store.agent),
+                    tint: AgentAura.color(for: agent),
                     onTapToEdit: { composer.requestFocus() }
                 )
             }

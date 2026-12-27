@@ -49,6 +49,8 @@ final class IOSComposerState {
         set { buffer.isFocused = newValue }
     }
 
+    var hasMarkedText: Bool { buffer.hasMarkedText }
+
     func reset(draft initialDraft: String = "") {
         buffer.setText(initialDraft, clearUndo: true)
         images = []
@@ -129,7 +131,7 @@ struct IOSChatDock: View {
 
     var activePromptSuggestion: String? {
         guard composerEnabled, !store.running, !trayVisible,
-              !hasDraft, store.queued.isEmpty,
+              !hasDraft, !composer.hasMarkedText, store.queued.isEmpty,
               !IOSVoiceInput.shared.isRecording(for: "chat.\(store.sessionId)"),
               let s = store.promptSuggestions.first, !s.isEmpty else { return nil }
         return s
@@ -143,7 +145,7 @@ struct IOSChatDock: View {
     }
 
     var paletteMatches: [AgentCommand] {
-        guard composer.isFocused, let q = summary.slashQuery else { return [] }
+        guard composer.isFocused, !composer.hasMarkedText, let q = summary.slashQuery else { return [] }
         var all: [AgentCommand] = []
         if model.asksSideQuestions(store.agent) {
             all.append(AgentCommand(name: "btw", description: String(localized: "Side question · not added to the conversation"), hint: String(localized: "question")))

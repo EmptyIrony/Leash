@@ -43,7 +43,7 @@ struct IOSComposerTextView: View {
                 onPasteImage: onPasteImage
             )
 
-            if buffer.summary.isEmpty && !placeholder.isEmpty {
+            if buffer.summary.isEmpty && !buffer.hasMarkedText && !placeholder.isEmpty {
                 Text(verbatim: placeholder)
                     .font(isShell ? .body.monospaced() : .body)
                     .foregroundStyle(Color(uiColor: .placeholderText))
@@ -88,6 +88,9 @@ private struct IOSComposerTextHost: UIViewRepresentable {
         )
         tv.delegate = coord
         tv.textStorage.delegate = coord
+        tv.onMarkedTextChange = { [weak coord] marked, ns in
+            coord?.handleMarkedTextChange(marked: marked, text: ns)
+        }
         tv.onCommandReturn = { [weak coord] in coord?.onCommandReturn?() }
         tv.onTab = { [weak coord] in coord?.onTab?() ?? false }
         tv.onPasteImage = { [weak coord] data in coord?.onPasteImage?(data) }
@@ -246,6 +249,13 @@ private struct IOSComposerTextHost: UIViewRepresentable {
             }
         }
 
+        func handleMarkedTextChange(marked: Bool, text: NSString) {
+            guard !isApplyingExternal else { return }
+            buffer.setHasMarkedText(marked)
+            buffer.editorDidChange(text)
+            textView?.updateHeightIfNeeded(scrollCaretToVisible: true)
+        }
+
         // MARK: UITextViewDelegate
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -253,12 +263,14 @@ private struct IOSComposerTextHost: UIViewRepresentable {
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            buffer.setHasMarkedText(false)
             if buffer.isFocused { buffer.isFocused = false }
         }
 
         func textViewDidChange(_ textView: UITextView) {
             guard !isApplyingExternal, let tv = self.textView else { return }
             let ns = (tv.textStorage.string as NSString)
+            buffer.setHasMarkedText(tv.markedTextRange != nil)
             buffer.editorDidChange(ns)
             tv.updateHeightIfNeeded(scrollCaretToVisible: true)
         }

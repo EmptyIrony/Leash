@@ -325,8 +325,29 @@ final class ComposerTextScrollView: NSScrollView {
 final class ComposerNSTextView: NSTextView {
     var acceptsAttachmentPaste = true
     var onFocusChange: ((Bool) -> Void)?
+    var onMarkedTextChange: ((Bool, NSString) -> Void)?
     var onCommandReturn: (() -> Void)?
     var onPasteAttachment: ((PastedAttachment) -> Void)?
+
+    private func notifyMarkedTextState() {
+        let ns = (textStorage?.string as NSString?) ?? (string as NSString)
+        onMarkedTextChange?(hasMarkedText(), ns)
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        notifyMarkedTextState()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        notifyMarkedTextState()
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        notifyMarkedTextState()
+    }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -336,7 +357,10 @@ final class ComposerNSTextView: NSTextView {
 
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { onFocusChange?(false) }
+        if ok {
+            notifyMarkedTextState()
+            onFocusChange?(false)
+        }
         return ok
     }
 

@@ -17,6 +17,7 @@ struct MacComposerTextView: View {
     var isEnabled: Bool = true
     var autocorrectionDisabled: Bool = false
     var acceptsAttachmentPaste: Bool = true
+    var submitOnReturn: Bool = true
     var onSubmit: () -> Void
     var onTab: (() -> Bool)? = nil
     var onEscape: (() -> Bool)? = nil
@@ -34,6 +35,7 @@ struct MacComposerTextView: View {
                 isEnabled: isEnabled,
                 autocorrectionDisabled: autocorrectionDisabled,
                 acceptsAttachmentPaste: acceptsAttachmentPaste,
+                submitOnReturn: submitOnReturn,
                 externalRevision: buffer.externalRevision,
                 focusTick: buffer.focusTick,
                 resignFocusTick: buffer.resignFocusTick,
@@ -44,7 +46,7 @@ struct MacComposerTextView: View {
                 onPasteAttachment: onPasteAttachment
             )
 
-            if buffer.summary.isEmpty && !placeholder.isEmpty {
+            if buffer.summary.isEmpty && !buffer.hasMarkedText && !placeholder.isEmpty {
                 Text(verbatim: placeholder)
                     .font(Font(font))
                     .lineSpacing(lineSpacing)
@@ -68,6 +70,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
     let isEnabled: Bool
     let autocorrectionDisabled: Bool
     let acceptsAttachmentPaste: Bool
+    let submitOnReturn: Bool
     let externalRevision: Int
     let focusTick: Int
     let resignFocusTick: Int
@@ -85,6 +88,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
         coord.scrollView = scrollView
         coord.bind(
             buffer: buffer,
+            submitOnReturn: submitOnReturn,
             onSubmit: onSubmit,
             onTab: onTab,
             onEscape: onEscape,
@@ -94,6 +98,9 @@ private struct MacComposerTextHost: NSViewRepresentable {
         scrollView.textView.textStorage?.delegate = coord
         scrollView.textView.onFocusChange = { [weak coord] focused in
             coord?.handleFocusChange(focused)
+        }
+        scrollView.textView.onMarkedTextChange = { [weak coord] marked, ns in
+            coord?.handleMarkedTextChange(marked: marked, text: ns)
         }
         scrollView.textView.onCommandReturn = { [weak coord] in
             coord?.onSubmit()
@@ -128,6 +135,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
         let coord = context.coordinator
         coord.bind(
             buffer: buffer,
+            submitOnReturn: submitOnReturn,
             onSubmit: onSubmit,
             onTab: onTab,
             onEscape: onEscape,
@@ -191,6 +199,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         weak var scrollView: ComposerTextScrollView?
         private var buffer: ComposerTextBuffer
+        var submitOnReturn: Bool = true
         var onSubmit: () -> Void = {}
         var onTab: (() -> Bool)?
         var onEscape: (() -> Bool)?
@@ -208,6 +217,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
 
         func bind(
             buffer: ComposerTextBuffer,
+            submitOnReturn: Bool,
             onSubmit: @escaping () -> Void,
             onTab: (() -> Bool)?,
             onEscape: (() -> Bool)?,
@@ -217,6 +227,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
                 self.buffer.detachEditor(finalText: scrollView?.textView.string)
                 self.buffer = buffer
             }
+            self.submitOnReturn = submitOnReturn
             self.onSubmit = onSubmit
             self.onTab = onTab
             self.onEscape = onEscape
@@ -237,6 +248,13 @@ private struct MacComposerTextHost: NSViewRepresentable {
             if buffer.isFocused != focused {
                 buffer.isFocused = focused
             }
+        }
+
+        func handleMarkedTextChange(marked: Bool, text: NSString) {
+            guard !isApplyingExternal else { return }
+            buffer.setHasMarkedText(marked)
+            buffer.editorDidChange(text)
+            scrollView?.updateHeightIfNeeded(scrollCaretToVisible: true)
         }
 
         func applyExternalText(_ text: String, clearUndo: Bool) {
@@ -292,6 +310,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
             guard !isApplyingExternal, let scrollView else { return }
             let tv = scrollView.textView
             let ns = (tv.textStorage?.string as NSString?) ?? (tv.string as NSString)
+            buffer.setHasMarkedText(tv.hasMarkedText())
             buffer.editorDidChange(ns)
             scrollView.updateHeightIfNeeded(scrollCaretToVisible: true)
         }
@@ -301,6 +320,7 @@ private struct MacComposerTextHost: NSViewRepresentable {
             if textView.hasMarkedText() { return false }
 
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                guard submitOnReturn else { return false }
                 let mods = NSApp.currentEvent?.modifierFlags.intersection([.shift, .option, .command, .control]) ?? []
                 if mods.contains(.shift) || mods.contains(.option) {
                     textView.insertNewlineIgnoringFieldEditor(nil)

@@ -16,6 +16,8 @@ final class ComposerTextBuffer {
     private(set) var externalRevision: Int = 0
     /// Whether the native editor currently owns keyboard focus.
     var isFocused: Bool = false
+    /// Whether the native editor currently holds active input-method marked text (e.g. Chinese pinyin composition).
+    private(set) var hasMarkedText: Bool = false
     /// Incremented to ask the native editor to become first responder.
     private(set) var focusTick: Int = 0
     /// Incremented to ask the native editor to resign first responder (e.g. starting iOS voice capture).
@@ -61,8 +63,16 @@ final class ComposerTextBuffer {
         storedDirty = false
         let next = ComposerLogic.summarize(newValue)
         if summary != next { summary = next }
+        if hasMarkedText { hasMarkedText = false }
         if clearUndo { resetUndoTick &+= 1 }
         externalRevision &+= 1
+    }
+
+    /// Updates active input-method composition state from the native editor's real `hasMarkedText()` / `markedTextRange`.
+    func setHasMarkedText(_ marked: Bool) {
+        if hasMarkedText != marked {
+            hasMarkedText = marked
+        }
     }
 
     /// Called by the native editor on every user edit (typing, pasting, deleting, undo/redo).
@@ -84,6 +94,7 @@ final class ComposerTextBuffer {
             storedText = finalText
             storedDirty = false
         }
+        if hasMarkedText { hasMarkedText = false }
         readLiveText = nil
     }
 

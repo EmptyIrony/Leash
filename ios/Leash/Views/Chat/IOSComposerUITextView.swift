@@ -6,9 +6,24 @@ import UIKit
 /// and hardware keyboard ⌘Return / Tab support.
 final class ComposerUITextView: UITextView {
     var acceptsImagePaste = true
+    var onMarkedTextChange: ((Bool, NSString) -> Void)?
     var onCommandReturn: (() -> Void)?
     var onTab: (() -> Bool)?
     var onPasteImage: ((Data) -> Void)?
+
+    private func notifyMarkedTextState() {
+        onMarkedTextChange?(markedTextRange != nil, textStorage.string as NSString)
+    }
+
+    override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        super.setMarkedText(markedText, selectedRange: selectedRange)
+        notifyMarkedTextState()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        notifyMarkedTextState()
+    }
 
     private var currentIsShell = false
     private var currentMaxLines: Int
