@@ -316,4 +316,19 @@ final class UsageReportTests: XCTestCase {
         let snap = store.liveTelemetrySnapshot(at: t0.addingTimeInterval(0.6))
         XCTAssertEqual(snap.outputTokens, 100)
     }
+
+    func testCompactNumberFormatsBillionsAtFiveDigitMThreshold() {
+        XCTAssertEqual(compactNumber(0), "0")
+        XCTAssertEqual(compactNumber(999), "999")
+        XCTAssertEqual(compactNumber(12_400), "12k")
+        XCTAssertEqual(compactNumber(226_000), "226k")
+        XCTAssertEqual(compactNumber(1_200_000), "1.2M")
+        XCTAssertEqual(compactNumber(9_999_000_000), "9999M")
+        XCTAssertEqual(compactNumber(9_999_499_999), "9999M")
+        XCTAssertEqual(compactNumber(9_999_500_000), "10.0B")
+        XCTAssertEqual(compactNumber(13_794_000_000), "13.8B")
+        XCTAssertEqual(compactNumber(99_949_999_999), "99.9B")
+        XCTAssertEqual(compactNumber(99_950_000_000), "100B")
+        XCTAssertEqual(compactNumber(124_000_000_000), "124B")
+    }
 }

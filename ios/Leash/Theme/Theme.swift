@@ -293,9 +293,10 @@ extension View {
 }
 #endif
 
-/// "12.4k", "1.2M"
+/// "12k", "1.2M", "13.8B", "124B"
 func compactNumber(_ n: Int) -> String {
     let d = Double(n)
+    if d >= 9_999_500_000 { return String(format: d >= 99_950_000_000 ? "%.0fB" : "%.1fB", d / 1_000_000_000) }
     if d >= 1_000_000 { return String(format: d >= 10_000_000 ? "%.0fM" : "%.1fM", d / 1_000_000) }
     if d >= 1_000 { return String(format: d >= 10_000 ? "%.0fk" : "%.1fk", d / 1_000) }
     return "\(n)"
