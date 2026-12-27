@@ -80,16 +80,19 @@ private struct MacProjectTabBar: View {
                 title
                     .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
                     .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
+                    .lineLimit(1)
                 if count > 0 {
                     Text(count, format: .number)
                         .font(.system(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(Theme.textTertiary)
                         .contentTransition(.numericText())
+                        .lineLimit(1)
                 }
                 if let dot {
                     Circle().fill(dot).frame(width: 6, height: 6).transition(Motion.pop)
                 }
             }
+            .fixedSize()
             .padding(.horizontal, 10)
             .frame(height: 28)
             .background {

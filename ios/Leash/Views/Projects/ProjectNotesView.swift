@@ -98,8 +98,9 @@ private struct ProjectNotesPane: View {
                 .id(info.revision)
                 .transition(Motion.swap)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button { edit() } label: { Label("Edit", systemImage: "pencil") }
+            Button { edit() } label: { Label("Edit", systemImage: "pencil").lineLimit(1) }
                 .buttonStyle(.glass)
+                .fixedSize()
                 #if os(macOS)
                 .controlSize(.small)
                 #endif

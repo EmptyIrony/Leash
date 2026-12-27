@@ -18,7 +18,8 @@ struct MacProjectWorkspace: View {
             // the Projects window is nothing but this area
             let layout = MacProjectLayout.resolve(size: geo.size, window: state.isMain ? navigation.windowSize : geo.size,
                                                   placement: prefs.placement, current: state.layoutKind,
-                                                  ownList: !state.isMain, listCollapsed: listCollapsed)
+                                                  ownList: !state.isMain, listCollapsed: listCollapsed,
+                                                  preferredPaneWidth: prefs.paneWidth)
             HStack(spacing: 0) {
                 if layout.list != .none {
                     MacProjectListColumn(state: state, rail: layout.list == .rail)
@@ -49,6 +50,7 @@ private struct MacProjectColumns: View {
     let layout: MacProjectLayout
 
     @State private var dragStart: CGFloat?
+    @State private var dragPaneWidth: CGFloat?
     private var prefs: MacProjectPanePrefs { .shared }
     private var side: Bool { layout.kind == .side }
     private var stacked: Bool { layout.kind == .stacked }
@@ -66,16 +68,21 @@ private struct MacProjectColumns: View {
         VStack(spacing: 0) {
             MacProjectsStaleBanner()
             strip
-            GeometryReader { geo in columns(height: geo.size.height) }
+            GeometryReader { geo in columns(size: geo.size) }
         }
         .animation(Motion.layout, value: project.counts.waiting)
+        .onChange(of: layout.kind) { _, _ in
+            dragStart = nil
+            dragPaneWidth = nil
+        }
     }
 
-    private func columns(height: CGFloat) -> some View {
+    private func columns(size: CGSize) -> some View {
         MacProjectSplit(side: side) {
             if showsChat {
                 MacProjectCoordinatorColumn(project: project, state: state)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .environment(\.isLiveResizing, dragPaneWidth != nil)
                     .transition(.opacity)
                     .splitPart(.coordinator)
             } else if stacked {
@@ -85,11 +92,11 @@ private struct MacProjectColumns: View {
                 .transition(.opacity)
                 .splitPart(.coordinator, length: MacProjectCoordinatorBar.height)
             }
-            divider(height: height)
+            divider(size: size)
             if showsPane {
                 MacProjectPane(project: project, state: state, layout: layout)
                     .transition(.opacity)
-                    .splitPart(.pane, length: paneLength(height))
+                    .splitPart(.pane, length: paneLength(size))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -97,10 +104,10 @@ private struct MacProjectColumns: View {
     }
 
     /// Along the axis; nil: whatever is left.
-    private func paneLength(_ total: CGFloat) -> CGFloat? {
-        guard stacked else { return side ? layout.paneWidth : nil }
+    private func paneLength(_ size: CGSize) -> CGFloat? {
+        guard stacked else { return side ? (dragPaneWidth ?? layout.paneWidth) : nil }
         switch state.paneMode {
-        case .split: return splitHeight(total)
+        case .split: return splitHeight(size.height)
         case .collapsed: return MacProjectLayout.tabBarHeight
         case .maximized: return nil
         }
@@ -111,13 +118,19 @@ private struct MacProjectColumns: View {
         MacProjectLayout.paneHeight(total: total, content: state.paneContent, needs: state.paneNeed, dragged: prefs.dragged[state.paneContent])
     }
 
-    @ViewBuilder private func divider(height: CGFloat) -> some View {
+    @ViewBuilder private func divider(size: CGSize) -> some View {
         if side {
-            Rectangle().fill(Theme.macHairline)
-                .splitPart(.divider, length: 1)
+            MacHorizontalSplitHandle(
+                onDragChanged: { dx in dragWidth(dx, width: size.width) },
+                onDragEnded: endDragWidth,
+                onReset: resetWidth,
+                onStep: { delta in stepWidth(delta, width: size.width) }
+            )
+            .zIndex(1)
+            .splitPart(.divider, length: 1)
         } else if stacked, state.paneMode == .split {
             MacVerticalSplitHandle(
-                onDragChanged: { dy in drag(dy, height: height) },
+                onDragChanged: { dy in drag(dy, height: size.height) },
                 onDragEnded: { dragStart = nil },
                 onReset: { withAnimation(Motion.layout) { prefs.dragged[state.paneContent] = nil } },
                 isQuiet: true
@@ -127,6 +140,33 @@ private struct MacProjectColumns: View {
             Rectangle().fill(Theme.macHairline)
                 .splitPart(.divider, length: 1)
         }
+    }
+
+    /// From the width on screen, so the divider follows the pointer also when clamped in a narrower window.
+    private func dragWidth(_ dx: CGFloat, width: CGFloat) {
+        guard width > 0 else { return }
+        let base = dragStart ?? layout.paneWidth
+        if dragStart == nil { dragStart = base }
+        let next = MacProjectLayout.clampedPaneWidth(base - dx, available: width)
+        if dragPaneWidth != next { dragPaneWidth = next }
+    }
+
+    private func endDragWidth() {
+        if let width = dragPaneWidth { prefs.paneWidth = width }
+        dragStart = nil
+        dragPaneWidth = nil
+    }
+
+    private func resetWidth() {
+        dragStart = nil
+        dragPaneWidth = nil
+        withAnimation(Motion.layout) { prefs.paneWidth = nil }
+    }
+
+    private func stepWidth(_ delta: CGFloat, width: CGFloat) {
+        guard width > 0 else { return }
+        let next = MacProjectLayout.clampedPaneWidth(layout.paneWidth + delta, available: width)
+        withAnimation(Motion.quick) { prefs.paneWidth = next }
     }
 
     /// From the height on screen, so the divider follows the pointer also where the pane stands at its minimum.

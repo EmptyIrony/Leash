@@ -12,11 +12,11 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
 
     override func setUp() async throws {
         let (projects, team, prefs) = (ProjectsModel.shared, TeamModel.shared, MacProjectPanePrefs.shared)
-        let before = (projects.forcesSample, projects.sample, projects.lastProjectId, team.forcesSample, team.sample, prefs.placement, prefs.dragged)
+        let before = (projects.forcesSample, projects.sample, projects.lastProjectId, team.forcesSample, team.sample, prefs.placement, prefs.dragged, prefs.paneWidth)
         restore = [{
             (projects.forcesSample, projects.sample, projects.lastProjectId) = (before.0, before.1, before.2)
             (team.forcesSample, team.sample) = (before.3, before.4)
-            (prefs.placement, prefs.dragged) = (before.5, before.6)
+            (prefs.placement, prefs.dragged, prefs.paneWidth) = (before.5, before.6, before.7)
         }]
         projects.sample = SampleProjects()
         // the first project's coordinator has a conversation, so that its composer is in the pictures
@@ -24,7 +24,7 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
         projects.forcesSample = true
         team.forcesSample = true
         team.sample.threads = []
-        (prefs.placement, prefs.dragged) = (.auto, [:])
+        (prefs.placement, prefs.dragged, prefs.paneWidth) = (.auto, [:], nil)
 
         // the sidebar's own settings (open folders, the filter), so the tester's are neither used nor changed
         let suite = "leash.snapshots"
@@ -243,5 +243,287 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
     func testVeryNarrowWindow() throws {
         XCTAssertEqual(try workspace("51_window_paging_chat_dark", 640, 900), .paging)
         XCTAssertEqual(try workspace("52_window_paging_tasks_light", 640, 900, dark: false, tasksPage: true), .paging)
+    }
+
+    /// Landscape pane widths (default 360, min 300, max 560, opened task at 360) and composer bar (10% and 100%)
+    /// in Chinese light mode with one running task (long duration + big diff) and several finished tasks.
+    func testLandscapePaneWidthsAndComposerBar() throws {
+        let now = Date()
+        let at = { (minutes: Double) in (now.timeIntervalSince1970 - minutes * 60) * 1000 }
+        let span = { (from: Double, to: Double?) in ProjectSpan(start: at(from), end: to.map(at)) }
+        let p0 = try XCTUnwrap(ProjectsModel.shared.sample.board.projects.first)
+        let running = ProjectTask(
+            id: "r-run", title: "重构桌面端项目面板并支持拖拽调整宽度", agent: "claude", sessionId: "ses-run", earlier: [],
+            status: .working, statusAt: at(12), wait: nil, running: true,
+            step: "正在验证 MacProjectSplit 与 NSTableView 拖拽时不重算行高",
+            summary: nil, isolation: .worktree,
+            worktree: ProjectWorktree(path: "/Users/me/Projects/.leash-worktrees/pane-width", branch: "leash/pane-width", base: "main", state: .active, ahead: 4, dirty: true),
+            handoff: nil,
+            outputs: [ProjectOutput(id: "o1", kind: .file, label: "MacProjectLayout.swift", target: "ios/LeashMac/Projects/MacProjectLayout.swift", at: at(6), adds: 120, dels: 32, passed: nil)],
+            spans: [span(96, 58), span(48, nil)],
+            stats: ProjectStats(turns: 14, tools: 186, activeMs: 78 * 60_000, files: 48, adds: 5454, dels: 1011, commits: 4, checksPassed: 3, checksFailed: 0),
+            createdAt: at(98), updatedAt: at(1)
+        )
+        let doneTasks: [ProjectTask] = [
+            ProjectTask(
+                id: "r-d1", title: "补齐协议层多端 round-trip 测试", agent: "codex", sessionId: "ses-d1", earlier: [],
+                status: .done, statusAt: at(35), wait: nil, running: false, step: "合并完成",
+                summary: "补了 14 个 fixture，三端都能 round-trip。", isolation: .worktree,
+                worktree: ProjectWorktree(path: "/Users/me/Projects/.leash-worktrees/fixtures", branch: "leash/fixtures", base: "main", state: .merged, ahead: 0, dirty: false),
+                handoff: nil, outputs: [], spans: [span(140, 110), span(95, 35)],
+                stats: ProjectStats(turns: 4, tools: 57, activeMs: 56 * 60_000, files: 16, adds: 522, dels: 9, commits: 3, checksPassed: 4, checksFailed: 0),
+                createdAt: at(142), updatedAt: at(35)
+            ),
+            ProjectTask(
+                id: "r-d2", title: "Bark 重复推送去重", agent: "claude", sessionId: "ses-d2", earlier: [],
+                status: .done, statusAt: at(72), wait: nil, running: false, step: "合并完成",
+                summary: "同一个请求在 iPhone 和 Mac 上只提醒一次。", isolation: .worktree,
+                worktree: ProjectWorktree(path: "/Users/me/Projects/.leash-worktrees/bark", branch: "leash/bark", base: "main", state: .merged, ahead: 0, dirty: false),
+                handoff: nil, outputs: [], spans: [span(160, 130), span(115, 72)],
+                stats: ProjectStats(turns: 2, tools: 33, activeMs: 53 * 60_000, files: 3, adds: 77, dels: 40, commits: 1, checksPassed: 2, checksFailed: 0),
+                createdAt: at(162), updatedAt: at(72)
+            ),
+            ProjectTask(
+                id: "r-d3", title: "修复 Mac 聊天滚动跳动与行高缓存", agent: "agy", sessionId: "ses-d3", earlier: [],
+                status: .done, statusAt: at(118), wait: nil, running: false, step: "已完成",
+                summary: "行高改为按阅读列宽缓存，拖拽分屏不再触发全量重测。", isolation: .shared, worktree: nil,
+                handoff: nil, outputs: [], spans: [span(190, 118)],
+                stats: ProjectStats(turns: 3, tools: 44, activeMs: 49 * 60_000, files: 5, adds: 203, dels: 38, commits: 2, checksPassed: 1, checksFailed: 0),
+                createdAt: at(192), updatedAt: at(118)
+            ),
+            ProjectTask(
+                id: "r-d4", title: "依赖升级与构建体积排查", agent: "claude", sessionId: "ses-d4", earlier: [],
+                status: .done, statusAt: at(155), wait: nil, running: false, step: "已完成",
+                summary: "8 个依赖全部通过验证，无破坏性变化。", isolation: .shared, worktree: nil,
+                handoff: nil, outputs: [], spans: [span(185, 155)],
+                stats: ProjectStats(turns: 1, tools: 19, activeMs: 18 * 60_000, files: 1, adds: 8, dels: 8, commits: 1, checksPassed: 1, checksFailed: 0),
+                createdAt: at(186), updatedAt: at(155)
+            ),
+        ]
+        let tasks = [running] + doneTasks
+        let counts = ProjectCounts(working: 1, waiting: 0, review: 0, done: doneTasks.count)
+        let project = Project(
+            id: p0.id, name: p0.name, tint: p0.tint, agent: p0.agent, cwd: p0.cwd, coordinator: p0.coordinator,
+            tasks: tasks, counts: counts, stats: p0.stats, context: p0.context, reports: p0.reports,
+            wakes: p0.wakes, createdAt: p0.createdAt, updatedAt: p0.updatedAt
+        )
+        var projects = ProjectsModel.shared.sample.board.projects
+        projects[0] = project
+        ProjectsModel.shared.sample.board = ProjectsBoard(projects: projects, archived: ProjectsModel.shared.sample.board.archived, waiting: 0, updatedAt: at(0))
+
+        func richModel(contextUsed: Int, contextSize: Int) throws -> AppModel {
+            let model = try makeModel()
+            model.quotas["claude"] = QuotaInfo(
+                planTier: "Max",
+                pools: [QuotaPool(id: "claude", label: "Claude", model: nil, buckets: [
+                    QuotaBucket(id: "weekly_all", window: "weekly", remainingFraction: 0.97, resetMs: at(-3000), baselineCapUsd: 300),
+                ], countsInSummary: true)],
+                fetchedAt: at(0)
+            )
+            let chat = model.store(for: "coord")
+            chat.usage = (contextUsed, contextSize)
+            chat.configOptions = [
+                ConfigOption(id: "model", name: "Model", category: "model", type: "select", current: .string("claude-opus-4-6"), choices: [
+                    ConfigChoice(value: "claude-opus-4-6", name: "Opus 4.6", description: nil, group: nil),
+                ]),
+                ConfigOption(id: "thought_level", name: "Effort", category: "thought_level", type: "select", current: .string("high"), choices: [
+                    ConfigChoice(value: "high", name: "High", description: nil, group: nil),
+                ]),
+                ConfigOption(id: "mode", name: "Mode", category: "mode", type: "select", current: .string("bypassPermissions"), choices: [
+                    ConfigChoice(value: "bypassPermissions", name: "Bypass permissions", description: nil, group: nil),
+                ]),
+            ]
+            return model
+        }
+
+        func capture(_ name: String, width: CGFloat, height: CGFloat, paneWidth: CGFloat?, task: String? = nil, contextUsed: Int = 20_000, contextSize: Int = 200_000) throws {
+            MacProjectPanePrefs.shared.paneWidth = paneWidth
+            let navigation = MacNavigation()
+            navigation.windowSize = CGSize(width: width, height: height)
+            navigation.openProject("p1", task: task)
+            try renderWindow(
+                name, size: CGSize(width: width, height: height), dark: false,
+                view: MacRootView()
+                    .environment(try richModel(contextUsed: contextUsed, contextSize: contextSize))
+                    .environment(navigation)
+                    .environment(\.locale, Locale(identifier: "zh-Hans"))
+                    .defaultAppStorage(defaults)
+            )
+            XCTAssertEqual(navigation.projects.layoutKind, .side, name)
+        }
+
+        try capture("landscape_1920x970_default_360", width: 1920, height: 970, paneWidth: nil)
+        try capture("landscape_1920x970_min_300", width: 1920, height: 970, paneWidth: 300)
+        try capture("landscape_1920x970_max_560", width: 1920, height: 970, paneWidth: 560)
+        try capture("landscape_1920x970_task_360", width: 1920, height: 970, paneWidth: nil, task: "r-run")
+        try capture("landscape_1280x800_default_360", width: 1280, height: 800, paneWidth: nil)
+        try capture("landscape_1280x800_min_300", width: 1280, height: 800, paneWidth: 300)
+        try capture("landscape_1280x800_max_560", width: 1280, height: 800, paneWidth: 560)
+        try capture("landscape_1280x800_task_360", width: 1280, height: 800, paneWidth: nil, task: "r-run")
+    }
+
+    /// Verifies live value growth (9% -> 10% and 99% -> 100%) and mode changes inside the real `MacComposerBarLayout`
+    /// and `MacContextIndicator` without recreating the view hierarchy, asserting the label grows instead of wrapping.
+    func testComposerBarLiveValueTransitions() throws {
+        let state = LiveBarProbeState()
+        let size = CGSize(width: 700, height: 220)
+        let appearance = NSAppearance(named: .aqua)!
+        let dir = snapshotDir
+
+        appearance.performAsCurrentDrawingAppearance {
+            MainActor.assumeIsolated {
+                let hosting = NSHostingView(
+                    rootView: LiveBarProbeView(state: state)
+                        .environment(\.colorScheme, .light)
+                        .environment(\.locale, Locale(identifier: "zh-Hans"))
+                )
+                hosting.appearance = appearance
+                hosting.frame = CGRect(origin: .zero, size: size)
+                let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.appearance = appearance
+                window.backgroundColor = .windowBackgroundColor
+                window.contentView = hosting
+
+                func settleAndSnap(_ name: String?) {
+                    hosting.layoutSubtreeIfNeeded()
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+                    hosting.layoutSubtreeIfNeeded()
+                    guard let name, let dir else { return }
+                    let bitmap = NSBitmapImageRep(
+                        bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
+                        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+                    )!
+                    bitmap.size = size
+                    hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+                    if let png = bitmap.representation(using: .png, properties: [:]) {
+                        try? png.write(to: dir.appendingPathComponent("\(name).png"))
+                    }
+                }
+
+                // 1. Start at 9% beside "5h 97%" and "周 97%"
+                settleAndSnap(nil)
+                let w9 = state.contextSize.width
+                XCTAssertGreaterThan(w9, 40, "9% label must not be squeezed to icon width")
+                XCTAssertEqual(state.contextSize.height, 28, accuracy: 0.5)
+
+                // 2. Live grow 9% -> 10% in the same view
+                state.used = 20_000
+                settleAndSnap("composer_bar_live_9_to_10pct")
+                let w10 = state.contextSize.width
+                XCTAssertGreaterThan(w10, w9, "10% must grow wider than 9% in a live view")
+                XCTAssertEqual(state.contextSize.height, 28, accuracy: 0.5)
+                settleAndSnap("composer_bar_10pct")
+
+                // 3. Live grow mode and jump to 99%
+                state.mode = "Bypass permissions"
+                state.used = 198_000
+                settleAndSnap(nil)
+                let w99 = state.contextSize.width
+                XCTAssertEqual(w99, w10, accuracy: 1.0, "99% stays two-digit width beside long mode label")
+                XCTAssertGreaterThan(state.modeMenuSize.width, 130, "mode label gets its full width before Spacer")
+
+                // 4. Live grow 99% -> 100% in the same view
+                state.used = 200_000
+                settleAndSnap("composer_bar_live_99_to_100pct")
+                let w100 = state.contextSize.width
+                XCTAssertGreaterThan(w100, w99, "100% must grow wider than 99% in a live view")
+                XCTAssertEqual(state.contextSize.height, 28, accuracy: 0.5)
+                settleAndSnap("composer_bar_100pct")
+
+                window.orderOut(nil)
+            }
+        }
+    }
+}
+
+@Observable
+private final class LiveBarProbeState {
+    var used = 18_000
+    let size = 200_000
+    var mode = "自动"
+    var contextSize: CGSize = .zero
+    var modeMenuSize: CGSize = .zero
+}
+
+private struct LiveBarProbeView: View {
+    let state: LiveBarProbeState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            row(title: "宽窗口 652 pt（5h 97%）", barWidth: 652, quota: "5h 97%", compact: false, tight: false, measure: true)
+            row(title: "1280 窄面板 670 pt（周 97%）", barWidth: 622, quota: "周 97%", compact: false, tight: false, measure: false)
+            row(title: "紧凑模式 <620 pt（1280 默认 610 pt）", barWidth: 562, quota: "周 97%", compact: true, tight: false, measure: false)
+        }
+        .padding(16)
+        .frame(width: 700, height: 220, alignment: .topLeading)
+        .background(Theme.macCanvas)
+    }
+
+    private func row(title: String, barWidth: CGFloat, quota: String, compact: Bool, tight: Bool, measure: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: title).font(.caption).foregroundStyle(Theme.textSecondary)
+            MacComposerBarLayout {
+                icon("plus")
+                icon("terminal")
+                icon("command")
+            } model: {
+                HStack(spacing: 5) {
+                    ProviderIcon(provider: .anthropic, size: 14)
+                    Text(verbatim: "Opus 4.6").foregroundStyle(Theme.textPrimary)
+                    Text(verbatim: "·").foregroundStyle(Theme.textTertiary).fixedSize()
+                    Text(verbatim: "高").foregroundStyle(Theme.textSecondary).fixedSize()
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textTertiary)
+                }
+                .font(Theme.MacFont.composerControl)
+                .lineLimit(1)
+                .padding(.horizontal, 8).frame(height: 28)
+            } mode: {
+                Menu { Text(verbatim: state.mode) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "bolt.fill").font(.system(size: 12, weight: .semibold))
+                        if !tight { Text(verbatim: state.mode).lineLimit(1) }
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).opacity(0.6)
+                    }
+                    .lineLimit(1)
+                    .font(Theme.MacFont.composerControl)
+                    .foregroundStyle(Theme.turbo)
+                    .padding(.horizontal, 8).frame(height: 28)
+                    .background(Theme.turbo.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.turbo.opacity(0.35), lineWidth: 0.75) }
+                }
+                .customLabelMenu()
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { if measure { state.modeMenuSize = $0 } }
+            } trailing: {
+                Button {} label: {
+                    HStack(spacing: 5) {
+                        RingGauge(fraction: 0.97, size: 12, lineWidth: 1.8, tint: Theme.accent)
+                        if !compact { Text(verbatim: quota).foregroundStyle(Theme.textSecondary) }
+                    }
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 7).frame(height: 28)
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                MacContextIndicator(used: state.used, size: state.size, compact: compact)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { if measure { state.contextSize = $0 } }
+                icon("arrow.trianglehead.2.counterclockwise")
+                icon("mic")
+                Circle().fill(Theme.accent).frame(width: 28, height: 28)
+                    .overlay { Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold)).foregroundStyle(.white) }
+            }
+            .frame(width: barWidth)
+            .background(Theme.bgRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.macHairline, lineWidth: 1) }
+        }
+    }
+
+    private func icon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Theme.textSecondary)
+            .frame(width: 28, height: 28)
     }
 }
