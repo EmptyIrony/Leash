@@ -122,24 +122,11 @@ extension IOSChatDock {
         .padding(.horizontal, 8).padding(.vertical, 6)
         .frame(minHeight: 48)
         .overlay(alignment: .top) {
-            LivingHorizonBar(
+            IOSComposerHorizonOverlay(
                 store: store,
                 hasPendingAttention: trayVisible,
-                launchTick: sendTick,
-                settleTick: settleTick,
-                height: 2.0
+                launchTick: sendTick
             )
-            .clipShape(Capsule())
-            .padding(.horizontal, Theme.Radius.composer * 0.72)
-            .padding(.top, 0.5)
-        }
-        .onAppear { observedSessionId = store.sessionId }
-        .onChange(of: store.sessionId) { _, next in observedSessionId = next }
-        .onChange(of: store.running) { wasRunning, isRunning in
-            guard observedSessionId == store.sessionId else { return }
-            if wasRunning && !isRunning && store.lastStopReason != "cancelled" {
-                settleTick += 1
-            }
         }
         .glassEffect(.regular.tint(slabTint), in: .rect(cornerRadius: Theme.Radius.composer))
         .glassEffectID("slab", in: glassNS)
@@ -423,4 +410,36 @@ extension IOSChatDock {
             .animation(.spring(response: 0.28, dampingFraction: 0.52), value: launchBounce)
     }
 }
+/// Leaf overlay isolating `settleTick` from `IOSChatDock.body` so turn-end settlement never re-evaluates the dock's `glassEffect`s in the same frame.
+private struct IOSComposerHorizonOverlay: View {
+    let store: ChatStore
+    let hasPendingAttention: Bool
+    let launchTick: Int
+    @State private var settleTick = 0
+
+    private struct RunState: Equatable {
+        let sessionId: String
+        let running: Bool
+    }
+
+    var body: some View {
+        LivingHorizonBar(
+            store: store,
+            hasPendingAttention: hasPendingAttention,
+            launchTick: launchTick,
+            settleTick: settleTick,
+            height: 2.0
+        )
+        .clipShape(Capsule())
+        .padding(.horizontal, Theme.Radius.composer * 0.72)
+        .padding(.top, 0.5)
+        .onChange(of: RunState(sessionId: store.sessionId, running: store.running)) { old, new in
+            guard old.sessionId == new.sessionId else { return }
+            if old.running && !new.running && store.lastStopReason != "cancelled" {
+                settleTick += 1
+            }
+        }
+    }
+}
+
 #endif

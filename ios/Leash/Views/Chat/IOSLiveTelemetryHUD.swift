@@ -12,7 +12,12 @@ struct IOSLiveTelemetryPill: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDetails = false
     @State private var settlePulse = false
-    @State private var observedSessionId = ""
+    @State private var settlePulseTask: Task<Void, Never>?
+
+    private struct RunState: Equatable {
+        let sessionId: String
+        let running: Bool
+    }
 
     private var tint: Color { Theme.agentTint(for: store.agent) }
     private var tickInterval: TimeInterval { IOSPowerPolicy.shared.isActive ? 0.25 : 1.0 }
@@ -42,28 +47,41 @@ struct IOSLiveTelemetryPill: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.tint(store.running ? tint.opacity(0.08) : (settlePulse ? Theme.success.opacity(0.14) : .clear)).interactive(), in: .capsule)
+            .glassEffect(.regular.tint(store.running ? tint.opacity(0.08) : .clear).interactive(), in: .capsule)
             .overlay {
                 Capsule()
-                    .strokeBorder(Theme.success.opacity(settlePulse ? 0.55 : 0), lineWidth: 1.2)
+                    .fill(Theme.success.opacity(0.14))
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Theme.success.opacity(0.55), lineWidth: 1.2)
+                    }
+                    .opacity(settlePulse ? 1 : 0)
                     .allowsHitTesting(false)
             }
             .scaleEffect(settlePulse && !reduceMotion ? 1.04 : 1.0)
             .animation(Motion.quick, value: store.running)
             .animation(.spring(response: 0.34, dampingFraction: 0.54), value: settlePulse)
-            .onAppear { observedSessionId = store.sessionId }
-            .onChange(of: store.sessionId) { _, next in
-                observedSessionId = next
-                settlePulse = false
-            }
-            .onChange(of: store.running) { wasRunning, isRunning in
-                guard observedSessionId == store.sessionId else { return }
-                guard wasRunning && !isRunning && store.lastStopReason != "cancelled" else { return }
+            .onChange(of: RunState(sessionId: store.sessionId, running: store.running)) { old, new in
+                if old.sessionId != new.sessionId {
+                    settlePulseTask?.cancel()
+                    settlePulseTask = nil
+                    settlePulse = false
+                    showDetails = false
+                    return
+                }
+                guard old.running && !new.running && store.lastStopReason != "cancelled" else { return }
+                settlePulseTask?.cancel()
                 settlePulse = true
-                Task { @MainActor in
+                settlePulseTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(620))
+                    guard !Task.isCancelled else { return }
                     settlePulse = false
                 }
+            }
+            .onDisappear {
+                settlePulseTask?.cancel()
+                settlePulseTask = nil
+                settlePulse = false
             }
             .popover(isPresented: $showDetails, arrowEdge: .bottom) {
                 TelemetryPopoverView(store: store, onDismiss: { showDetails = false })
