@@ -20,6 +20,11 @@ struct ChatView: View {
     var onOpenUsage: (() -> Void)? = nil
     /// Bumped by ⌘⇧M on macOS to toggle live voice input in this chat's composer.
     var voiceToggleTick: Int = 0
+    /// When true, omits the opaque canvas background so the Mac project thread layer can sit between canvas and text.
+    var transparentCanvas: Bool = false
+    /// Optional Mac project thread probe for `rect(ofRow:)` endpoints, pinning state, and user-scroll interruption.
+    var threadProbe: MacTranscriptThreadProbe? = nil
+    var onThreadMetrics: ((Bool, CGFloat, Set<AnyHashable>) -> Void)? = nil
     #endif
     #if os(macOS)
     @State var macComposer = MacComposerState()
@@ -89,7 +94,10 @@ struct ChatView: View {
         onInspectFile: ((String) -> Void)? = nil,
         onInspectChanges: ((TurnChanges) -> Void)? = nil,
         onOpenUsage: (() -> Void)? = nil,
-        voiceToggleTick: Int = 0
+        voiceToggleTick: Int = 0,
+        transparentCanvas: Bool = false,
+        threadProbe: MacTranscriptThreadProbe? = nil,
+        onThreadMetrics: ((Bool, CGFloat, Set<AnyHashable>) -> Void)? = nil
     ) {
         self.store = store
         self.openSession = openSession
@@ -99,6 +107,9 @@ struct ChatView: View {
         self.onInspectChanges = onInspectChanges
         self.onOpenUsage = onOpenUsage
         self.voiceToggleTick = voiceToggleTick
+        self.transparentCanvas = transparentCanvas
+        self.threadProbe = threadProbe
+        self.onThreadMetrics = onThreadMetrics
     }
     #else
     init(

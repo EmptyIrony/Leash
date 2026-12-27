@@ -17,7 +17,9 @@ extension ChatView {
     /// The Mac's chat sits on a plain canvas (crisp text, no gradient or glow behind it); the iPhone's on space.
     @ViewBuilder var canvas: some View {
         #if os(macOS)
-        Theme.macCanvas.ignoresSafeArea()
+        if !transparentCanvas {
+            Theme.macCanvas.ignoresSafeArea()
+        }
         #else
         SpaceBackground(stars: false)
         #endif

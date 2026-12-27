@@ -274,7 +274,15 @@ extension ChatStore {
             if !shell { resetTurnPlans() }
             appendText(role: .user, block: u["content"] ?? .null, messageId: u["messageId"]?.string, seq: seq, synthetic: synthetic,
                        promptId: leash?.promptId, echo: !shell, live: live)
-            if let note = leash?.project, case .message(let sent)? = entries.last, sent.role == .user { sent.project = note }
+            if let note = leash?.project, case .message(let sent)? = entries.last, sent.role == .user {
+                let isFirst = sent.project == nil
+                sent.project = note
+                #if os(macOS)
+                if live, isFirst, note.kind == .events, let events = note.events, !events.isEmpty {
+                    MacProjectThreadEvents.shared.emitReturn(sessionId: sessionId, messageId: sent.id, events: events)
+                }
+                #endif
+            }
             return false
         case "agent_message_chunk":
             if live { recordLiveChunk(u["content"]) }

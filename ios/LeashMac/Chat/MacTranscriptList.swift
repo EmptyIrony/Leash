@@ -39,6 +39,8 @@ struct MacTranscriptList: NSViewRepresentable {
     var insets: EdgeInsets
     /// Max width of the centered reading column inside each row; changes above this width do not re-measure rows.
     var maxRowWidth: CGFloat = Theme.readingWidth
+    /// Optional Mac project thread probe for `rect(ofRow:)` endpoints and user-scroll interruption.
+    var threadProbe: MacTranscriptThreadProbe? = nil
 
     func makeCoordinator() -> MacTranscriptCoordinator { MacTranscriptCoordinator() }
 
@@ -71,6 +73,8 @@ struct MacTranscriptList: NSViewRepresentable {
         c.activeRowIDs = activeRowIDs
         c.loaderRowID = loaderRowID
         c.onNearTop = onNearTop
+        c.threadProbe = threadProbe
+        threadProbe?.transcript = c
         c.show(conversation: conversation)
         // the rows before the insets: a changed inset scrolls the table, which builds the cells coming on screen
         c.update(ids: ids, content: content, contentVersion: contentVersion)

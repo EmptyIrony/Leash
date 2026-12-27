@@ -160,8 +160,21 @@ extension AppModel {
             // a conversation joined or left a thread: the list marks it
             if AppModel.threadSessions(teamBoard) != before { Task { await refreshSessions() } }
         case "projects":
+            let prevBoard = projectsBoard
             let before = AppModel.projectSessions(projectsBoard)
             applyProjectsBoard(m["board"])
+            #if os(macOS)
+            if let prev = prevBoard, let next = projectsBoard {
+                for p in next.projects {
+                    guard let old = prev.projects.first(where: { $0.id == p.id }) else { continue }
+                    let oldIds = Set(old.tasks.map(\.id))
+                    let added = p.tasks.map(\.id).filter { !oldIds.contains($0) }
+                    if !added.isEmpty {
+                        MacProjectThreadEvents.shared.emitBoardAdded(projectId: p.id, taskIds: added, project: p)
+                    }
+                }
+            }
+            #endif
             ProjectAlerts.shared.update()
             // a conversation joined a project (or its task moved on to another one): the list marks it
             if AppModel.projectSessions(projectsBoard) != before { Task { await refreshSessions() } }
