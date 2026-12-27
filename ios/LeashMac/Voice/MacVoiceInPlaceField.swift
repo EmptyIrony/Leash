@@ -79,10 +79,12 @@ struct MacVoiceInPlaceField: View {
                 let cascadeStart = voice.polishCascadeStartIndex
                 let tick = voice.polishSweepTick
 
+                let visiblePrefix = prefix.count > 400 ? "…" + String(prefix.suffix(360)) : prefix
+
                 VStack(alignment: .leading, spacing: 6) {
                     MacVoiceWrapLayout(lineSpacing: 4) {
-                        if !prefix.isEmpty {
-                            ForEach(Array(prefix.enumerated()), id: \.offset) { _, ch in
+                        if !visiblePrefix.isEmpty {
+                            ForEach(Array(visiblePrefix.enumerated()), id: \.offset) { _, ch in
                                 Text(verbatim: String(ch))
                                     .font(font)
                                     .foregroundStyle(Theme.textPrimary)

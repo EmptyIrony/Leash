@@ -61,35 +61,40 @@ extension IOSChatDock {
             HStack(alignment: .bottom, spacing: 8) {
                 leadingButton
                 ZStack(alignment: .topLeading) {
-                    TextField(placeholder, text: draftBinding, axis: .vertical)
-                        .lineLimit(1...8)
-                        .font(isShell ? .body.monospaced() : .body)
-                        .autocorrectionDisabled(isShell)
-                        .textInputAutocapitalization(isShell ? .never : .sentences)
-                        .keyboardType(isShell ? .asciiCapable : .default)
-                        .focused($composerFocused)
-                        .padding(.top, 8)
-                        .padding(.bottom, 4)
-                        .opacity(iosVoiceActive ? 0 : 1)
-                        .allowsHitTesting(!iosVoiceActive)
-                        .frame(minHeight: 34)
-                        .disabled(!canWrite)
-                        .accessibilityIdentifier("chat-composer-input")
-                        .onKeyPress(.return, phases: .down) { press in
-                            if press.modifiers.contains(.command) { send(); return .handled }
-                            return .ignored
-                        }
-                        .onKeyPress(.tab, phases: .down) { press in
-                            guard press.modifiers.isEmpty, activePromptSuggestion != nil else { return .ignored }
+                    IOSComposerTextView(
+                        buffer: composer.buffer,
+                        placeholder: placeholder,
+                        accessibilityIdentifier: "chat-composer-input",
+                        accessibilityLabel: placeholder,
+                        isShell: isShell,
+                        maxLines: 8,
+                        isEnabled: canWrite,
+                        acceptsImagePaste: imageInput && !isShell && !isBtw,
+                        onCommandReturn: { send() },
+                        onTab: {
+                            guard activePromptSuggestion != nil else { return false }
                             acceptPromptSuggestion()
-                            return .handled
+                            return true
+                        },
+                        onPasteImage: { data in
+                            Task {
+                                if let built = await IOSEfficiencyExecutor.run({ IOSDraftImage.make(from: data) }) {
+                                    withAnimation(Motion.quick) { composer.images.append(built) }
+                                }
+                            }
                         }
+                    )
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+                    .opacity(iosVoiceActive ? 0 : 1)
+                    .allowsHitTesting(!iosVoiceActive)
+                    .frame(minHeight: 34)
                     if iosVoiceActive {
                         IOSVoiceInPlaceField(
                             ownerID: voiceOwner,
                             font: .body,
                             tint: Theme.agentTint(for: store.agent),
-                            onTapToEdit: { composerFocused = true }
+                            onTapToEdit: { composer.requestFocus() }
                         )
                         .padding(.top, 8)
                         .padding(.bottom, 4)
@@ -99,7 +104,7 @@ extension IOSChatDock {
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 if ComposerLogic.showsVoiceButton(
                     running: store.running,
-                    draft: composer.draft,
+                    hasText: summary.hasText,
                     isShell: isShell,
                     isBtw: isBtw,
                     recording: iosVoiceCapturing
@@ -109,7 +114,7 @@ extension IOSChatDock {
                         draft: draftBinding,
                         enabled: composerEnabled,
                         onStartCapture: {
-                            composerFocused = false
+                            composer.resignFocus()
                             clearComposerError()
                         },
                         onError: { store.composerError = $0 },
@@ -173,7 +178,12 @@ extension IOSChatDock {
             .buttonStyle(.pressable)
             .accessibilityLabel("Leave side question")
         } else if isShell {
-            Button { composer.draft.removeFirst(); Haptics.selection() } label: {
+            Button {
+                var text = composer.draft
+                if !text.isEmpty { text.removeFirst() }
+                composer.draft = text
+                Haptics.selection()
+            } label: {
                 Image(systemName: "terminal.fill").font(.body.weight(.semibold)).foregroundStyle(Theme.shell).frame(width: 34, height: 34)
                     .contentTransition(.symbolEffect(.replace))
             }
@@ -187,7 +197,7 @@ extension IOSChatDock {
                 Button { Haptics.selection(); showFileImporter = true } label: { Label("Choose Files", systemImage: "folder") }
                 if model.asksSideQuestions(store.agent) {
                     Divider()
-                    Button { Haptics.selection(); composer.draft = "/btw " + composer.draft; composerFocused = true } label: { Label("Ask a side question", systemImage: "bubble.left.and.bubble.right") }
+                    Button { Haptics.selection(); composer.draft = "/btw " + composer.draft; composer.requestFocus() } label: { Label("Ask a side question", systemImage: "bubble.left.and.bubble.right") }
                 }
                 if let onSecondOpinion, IOSSecondOpinion.canReview(store: store, model: model) {
                     Divider()

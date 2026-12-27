@@ -86,7 +86,7 @@ extension AppModel {
 
     /// Keeps `text` as the conversation's draft; blank text removes it.
     func setDraft(_ text: String, for sessionId: String) {
-        let next: String? = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        let next: String? = ComposerLogic.hasText(text) ? text : nil
         if drafts[sessionId] != next { drafts[sessionId] = next }
     }
 

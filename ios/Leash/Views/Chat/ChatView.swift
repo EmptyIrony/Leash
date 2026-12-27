@@ -21,6 +21,9 @@ struct ChatView: View {
     /// Bumped by ⌘⇧M on macOS to toggle live voice input in this chat's composer.
     var voiceToggleTick: Int = 0
     #endif
+    #if os(macOS)
+    @State var macComposer = MacComposerState()
+    #endif
     #if os(iOS)
     @State var teamHandOver: IOSTeamHandoverMode?
     @State var iosComposer = IOSComposerState()
@@ -29,12 +32,6 @@ struct ChatView: View {
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
     #endif
 
-    @State var draft = ""
-    @State var images: [Data] = []
-    /// files picked in the composer; stored on the agent's host when the message goes out
-    @State var files: [PendingFile] = []
-    @State var showFileImporter = false
-    @State var pickerItems: [PhotosPickerItem] = []
     /// Following the newest output; cleared when the user scrolls up, set again at the bottom or on send.
     @State var pinned = true
     @State var scrollHelper = ScrollHelper()
@@ -43,7 +40,6 @@ struct ChatView: View {
     @State var lastExactAtEnd = true
     /// Keeps transcript rows hidden for one tick until the initial bottom jump lands, avoiding a flash of row 0.
     @State var initialPositioned = false
-    @State var showPhotoPicker = false
     @State var fileToOpen: String?
     /// A turn's "files changed" row was tapped.
     @State var changesShown: TurnChanges?
@@ -53,12 +49,8 @@ struct ChatView: View {
     @State var confirmMode: String?
     @State var sendTick = 0
     @State var stopTick = 0
-    @State var settleTick = 0
-    @State var observedSessionId = ""
     @State var showSecondOpinion = false
     @State var showQuota = false
-    @State var showModelEffort = false
-    @State var chipOverflow = ChipOverflow()
     @State var showFiles = false
     /// "New Conversation Here" is waiting on the agent (session/new can take a while)
     @State var startingNew = false
@@ -71,8 +63,6 @@ struct ChatView: View {
     @State var macScrollTick = 0
     #endif
     @AppStorage("bypassConfirmed") var bypassConfirmed = false
-    @FocusState var composerFocused: Bool
-    @Namespace var glassNS
     @Namespace var quotaNS
     /// A message on its way has waited ≥ 2 s for its echo: show "Sending…" under it.
     @State var sendingSlow = false
@@ -126,12 +116,10 @@ struct ChatView: View {
 
     // Split into small pieces so the type checker stays fast.
     var body: some View {
-        #if os(macOS)
-        lifecycle(folderActions(chrome(scrollArea)))
-            .composerKeys(focused: composerFocused && canWrite, pastes: !isShell && !isBtw, onTab: { acceptPromptSuggestion() }) { takePasted($0) }
-        #else
-        lifecycle(folderActions(chrome(scrollArea)))
-        #endif
+        if ChatViewInstrumentation.trackBodyEvaluations {
+            ChatViewInstrumentation.bodyEvaluations += 1
+        }
+        return lifecycle(folderActions(chrome(scrollArea)))
     }
 
     /// Unified rows inside the lazy transcript stack so programmatic scrolls always resolve a `ForEach` element ID
@@ -202,4 +190,10 @@ struct ChatView: View {
             return false
         }
     }
+}
+
+/// Lightweight test hook proving composer typing never re-evaluates `ChatView.body`.
+enum ChatViewInstrumentation {
+    @MainActor static var trackBodyEvaluations = false
+    @MainActor static var bodyEvaluations = 0
 }

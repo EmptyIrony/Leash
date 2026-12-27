@@ -1,0 +1,97 @@
+import Foundation
+import Observation
+import SwiftUI
+
+/// Isolated draft text buffer shared by the native Mac (`NSTextView`) and iOS (`UITextView`) composers.
+///
+/// Keystrokes edit the native `NSTextStorage` in place and update only the tiny `summary` struct (`Bool`s + optional
+/// short slash token). For steady-state typing in a long draft, `summary` does not change, so **zero** SwiftUI views
+/// re-evaluate and the full text never enters SwiftUI's `AttributeGraph`.
+@Observable
+@MainActor
+final class ComposerTextBuffer {
+    /// Lightweight derived flags observed by SwiftUI views (send button, shell/btw banners, command palette).
+    private(set) var summary = ComposerDraftSummary()
+    /// Incremented only when code outside the native editor replaces the text; never incremented while typing.
+    private(set) var externalRevision: Int = 0
+    /// Whether the native editor currently owns keyboard focus.
+    var isFocused: Bool = false
+    /// Incremented to ask the native editor to become first responder.
+    private(set) var focusTick: Int = 0
+    /// Incremented to ask the native editor to resign first responder (e.g. starting iOS voice capture).
+    private(set) var resignFocusTick: Int = 0
+    /// Incremented to clear the native editor's undo stack (e.g. switching conversations).
+    private(set) var resetUndoTick: Int = 0
+
+    @ObservationIgnored private var storedText: String
+    @ObservationIgnored private var storedDirty = false
+    @ObservationIgnored private var readLiveText: (() -> String)?
+    @ObservationIgnored var onDidEdit: (() -> Void)?
+
+    init(_ initial: String = "") {
+        self.storedText = initial
+        self.summary = ComposerLogic.summarize(initial)
+    }
+
+    /// Full, unshortened text. Lazily reads from the attached native editor only when requested (send, save, voice,
+    /// prefix toggle), avoiding `NSString -> String` bridging on every keystroke.
+    var text: String {
+        get {
+            if storedDirty, let readLiveText {
+                storedText = readLiveText()
+                storedDirty = false
+            }
+            return storedText
+        }
+        set {
+            setText(newValue, clearUndo: false)
+        }
+    }
+
+    /// Lazy binding for action-only consumers (such as voice buttons) that read/write inside button closures
+    /// rather than during SwiftUI `body` evaluation.
+    var binding: Binding<String> {
+        Binding(get: { self.text }, set: { self.text = $0 })
+    }
+
+    /// Programmatically replaces the draft (switching conversations, send clear, picking a command, voice update,
+    /// refusal give-back).
+    func setText(_ newValue: String, clearUndo: Bool = false) {
+        storedText = newValue
+        storedDirty = false
+        let next = ComposerLogic.summarize(newValue)
+        if summary != next { summary = next }
+        if clearUndo { resetUndoTick &+= 1 }
+        externalRevision &+= 1
+    }
+
+    /// Called by the native editor on every user edit (typing, pasting, deleting, undo/redo).
+    func editorDidChange(_ nsText: NSString) {
+        storedDirty = true
+        let next = ComposerLogic.summarize(nsText)
+        if summary != next { summary = next }
+        onDidEdit?()
+    }
+
+    /// Registers a live text reader for the currently mounted native editor.
+    func attachEditor(read: @escaping () -> String) {
+        readLiveText = read
+    }
+
+    /// Snapshots any unsaved live edits before the native editor tears down so no draft is ever lost on window close.
+    func detachEditor(finalText: String?) {
+        if let finalText, storedDirty {
+            storedText = finalText
+            storedDirty = false
+        }
+        readLiveText = nil
+    }
+
+    func requestFocus() {
+        focusTick &+= 1
+    }
+
+    func resignFocus() {
+        resignFocusTick &+= 1
+    }
+}

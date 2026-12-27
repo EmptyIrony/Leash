@@ -106,11 +106,11 @@ extension TeamThreadView {
         .glassEffect(.regular.tint(isHandOver ? Theme.accent.opacity(0.10) : .clear), in: .rect(cornerRadius: Theme.Radius.composer))
         .glassEffectID("thread-slab", in: glassNS)
         .overlay {
-            if composerFocused {
+            if draftBuffer.isFocused {
                 composerShape.strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1.5).allowsHitTesting(false)
             }
         }
-        .animation(Motion.quick, value: composerFocused)
+        .animation(Motion.quick, value: draftBuffer.isFocused)
         .animation(Motion.quick, value: composerError)
         .animation(Motion.layout, value: images.count + files.count)
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
@@ -173,41 +173,36 @@ extension TeamThreadView {
 
     func composerField(_ t: TeamThread, _ b: TeamBoard, target: String, isHandOver: Bool) -> some View {
         let name = b.name(target)
-        return TextField(
-            "Message",
-            text: $draft,
-            prompt: isHandOver ? Text("Instruction for \(name) (optional)") : Text("Message \(name)"),
-            axis: .vertical
+        let prompt = isHandOver
+            ? String(localized: "Instruction for \(name) (optional)")
+            : String(localized: "Message \(name)")
+        return MacComposerTextView(
+            buffer: draftBuffer,
+            placeholder: prompt,
+            accessibilityLabel: String(localized: "Message"),
+            font: Theme.MacFont.composerNSFont,
+            lineSpacing: 4,
+            maxLines: 10,
+            isEnabled: composerEnabled,
+            acceptsAttachmentPaste: true,
+            onSubmit: { submit(t, target: target, isHandOver: isHandOver); draftBuffer.requestFocus() },
+            onPasteAttachment: { takePasted($0) }
         )
-        .lineLimit(1...10)
-        .font(Theme.MacFont.composer)
-        .lineSpacing(4)
-        .textFieldStyle(.plain)
-        .focused($composerFocused)
-        .disabled(!composerEnabled)
-        // Return sends, Shift- or Option-Return starts a new line (composerKeys on the body). onSubmit, not a key
-        // press: an input method uses Return to confirm what is being composed, and that must not send
-        .onSubmit { submit(t, target: target, isHandOver: isHandOver); composerFocused = true }
-        .onKeyPress(.return, phases: .down) { press in
-            if press.modifiers.contains(.command) { submit(t, target: target, isHandOver: isHandOver); return .handled }
-            return .ignored
-        }
         .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
         .frame(maxWidth: .infinity, minHeight: 42, alignment: .topLeading)
         // a click in the card's margin around the text also puts the cursor in the field
         .background {
             Color.clear.contentShape(Rectangle())
-                .onTapGesture { if composerEnabled { composerFocused = true } }
+                .onTapGesture { if composerEnabled { draftBuffer.requestFocus() } }
         }
         .opacity(composerEnabled ? 1 : 0.5)
     }
 
     func composerBar(_ t: TeamThread, _ b: TeamBoard, target: String, isHandOver: Bool) -> some View {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let folderMissing = isHandOver && handOverNeedsFolder && handOverFolder.trimmingCharacters(in: .whitespaces).isEmpty
+        let folderMissing = isHandOver && handOverNeedsFolder && !ComposerLogic.hasText(handOverFolder)
         let busy = handOverBusy || uploading
         let canSubmit = !target.isEmpty && t.handoff == nil && !busy && !folderMissing
-            && (isHandOver || !trimmed.isEmpty || hasAttachments)
+            && (isHandOver || draftBuffer.summary.hasText || hasAttachments)
 
         return HStack(spacing: 4) {
             Menu {
@@ -343,7 +338,7 @@ extension TeamThreadView {
             handOverNeedsFolder = false
             handOverError = nil
             handOverFolder = b.member(agent)?.home ?? ""
-            if draft.isEmpty, let ask = t.ask { draft = ask }
+            if draftBuffer.summary.isEmpty, let ask = t.ask { draftBuffer.text = ask }
         }
     }
 
@@ -360,7 +355,7 @@ extension TeamThreadView {
     /// if that or the bridge fails.
     func submit(_ t: TeamThread, target: String, isHandOver: Bool) {
         guard !target.isEmpty, t.handoff == nil, !handOverBusy, !uploading else { return }
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = draftBuffer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let imgs = images
         let picked = files
         let handing = isHandOver || target != t.holder
@@ -395,7 +390,7 @@ extension TeamThreadView {
                     timelinePinned = true
                 }
                 withAnimation(Motion.layout) {
-                    if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
+                    if draftBuffer.text.trimmingCharacters(in: .whitespacesAndNewlines) == text { draftBuffer.setText("", clearUndo: true) }
                     if images == imgs { images = [] }
                     files.removeAll { f in picked.contains { $0.id == f.id } }
                 }

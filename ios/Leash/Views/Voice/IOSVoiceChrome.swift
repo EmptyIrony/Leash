@@ -25,12 +25,7 @@ struct IOSVoiceStatusBar: View {
                     Text("正在连接 AI Studio…")
                         .foregroundStyle(Theme.textSecondary)
                 } else {
-                    Circle()
-                        .fill(Theme.danger)
-                        .frame(width: 6, height: 6)
-                        .scaleEffect(0.85 + voice.audioLevel * 0.45)
-                        .shadow(color: Theme.danger.opacity(0.55), radius: 3)
-                        .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: voice.audioLevel)
+                    IOSVoiceStatusDot()
                     Text(verbatim: voice.geminiMode == .smart ? "AI Studio · 智能整理" : "AI Studio · 逐字转写")
                         .foregroundStyle(Theme.danger)
                 }
@@ -101,7 +96,7 @@ struct IOSVoiceButton: View {
                             .controlSize(.mini)
                             .tint(.white)
                     } else {
-                        IOSVoiceMeter(level: voice.audioLevel)
+                        IOSVoiceMeter()
                         Image(systemName: "stop.fill")
                             .font(.system(size: 10, weight: .bold))
                     }
@@ -135,17 +130,33 @@ private struct IOSVoiceButtonChrome: ViewModifier {
     }
 }
 
-/// Real microphone-reactive 4-bar waveform (moves strictly with real voice amplitude).
+/// Leaf dot reading 60Hz `audioLevel` so `IOSVoiceStatusBar` never re-evaluates while recording.
+private struct IOSVoiceStatusDot: View {
+    var body: some View {
+        let level = IOSVoiceInput.shared.audioLevel
+        Circle()
+            .fill(Theme.danger)
+            .frame(width: 6, height: 6)
+            .scaleEffect(0.85 + level * 0.45)
+            .shadow(color: Theme.danger.opacity(0.55), radius: 3)
+            .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: level)
+    }
+}
+
+/// Real microphone-reactive 4-bar waveform (reads 60Hz `audioLevel` inside this leaf view and uses GPU `scaleEffect`
+/// so `IOSVoiceButton`'s Liquid Glass never re-layouts).
 private struct IOSVoiceMeter: View {
-    let level: CGFloat
     private let weights: [CGFloat] = [0.55, 1.0, 0.78, 0.45]
 
     var body: some View {
+        let level = IOSVoiceInput.shared.audioLevel
         HStack(alignment: .center, spacing: 2) {
             ForEach(Array(weights.enumerated()), id: \.offset) { _, w in
+                let targetH = max(3.5, min(14, 3.5 + level * 11.5 * w))
                 Capsule()
                     .fill(.white)
-                    .frame(width: 2.2, height: max(3.5, min(14, 3.5 + level * 11.5 * w)))
+                    .frame(width: 2.2, height: 14)
+                    .scaleEffect(y: targetH / 14.0, anchor: .center)
             }
         }
         .frame(height: 14)

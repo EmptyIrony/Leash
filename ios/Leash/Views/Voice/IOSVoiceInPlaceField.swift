@@ -96,12 +96,7 @@ struct IOSVoiceInPlaceField: View {
         Group {
             if !hasAnyText {
                 HStack(spacing: 8) {
-                    Circle()
-                        .fill(Theme.danger)
-                        .frame(width: 7, height: 7)
-                        .scaleEffect(0.85 + voice.audioLevel * 0.45)
-                        .shadow(color: Theme.danger.opacity(0.55), radius: 4)
-                        .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: voice.audioLevel)
+                    IOSVoiceListeningDot()
                     Text(voice.isFinalizing ? "正在整理标点…" : (voice.isConnecting ? "正在连接 AI Studio…" : "正在聆听，请说话…"))
                         .font(font)
                         .foregroundStyle(Theme.textTertiary)
@@ -115,10 +110,13 @@ struct IOSVoiceInPlaceField: View {
                 let cascadeStart = voice.polishCascadeStartIndex
                 let tick = voice.polishSweepTick
                 let isScrollable = measuredHeight > maxHeight
+                // Keep only a bounded visual tail of an already-long draft in the live dictation overlay (the full
+                // unshortened prefix remains in `voice.activeBasePrefix` for the final draft).
+                let visiblePrefix = prefix.count > 400 ? "…" + String(prefix.suffix(360)) : prefix
                 // Split settled text into a static locked prefix (word-chunked) and an active tail (per-glyph animation)
                 let firstAnimatedIdx = min(settledChars.count, min(cascadeStart, changedIndices.min() ?? settledChars.count))
                 let lockedSettledStr = firstAnimatedIdx > 0 ? String(settledChars[0..<firstAnimatedIdx]) : ""
-                let prefixChunks = prefix.isEmpty ? [] : Self.staticChunks(prefix)
+                let prefixChunks = visiblePrefix.isEmpty ? [] : Self.staticChunks(visiblePrefix)
                 let lockedChunks = lockedSettledStr.isEmpty ? [] : Self.staticChunks(lockedSettledStr)
 
                 ScrollViewReader { proxy in
@@ -198,13 +196,7 @@ struct IOSVoiceInPlaceField: View {
                             }
 
                             if !voice.isShowingPolishCompletion {
-                                Capsule()
-                                    .fill(voice.isFinalizing ? tint : Theme.danger)
-                                    .frame(width: 2, height: 18)
-                                    .opacity(0.55 + voice.audioLevel * 0.45)
-                                    .padding(.leading, 2)
-                                    .padding(.top, 2)
-                                    .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: voice.audioLevel)
+                                IOSVoiceLiveCaret(color: voice.isFinalizing ? tint : Theme.danger)
                                     .id("voiceCaret")
                             }
                         }
@@ -454,6 +446,35 @@ private struct IOSVoiceWrapLayout: Layout {
             lineX += sz.width
             lineH = max(lineH, sz.height)
         }
+    }
+}
+
+/// Leaf audio-reactive dot so 60Hz `voice.audioLevel` ticks never re-evaluate `IOSVoiceInPlaceField`.
+private struct IOSVoiceListeningDot: View {
+    var body: some View {
+        let level = IOSVoiceInput.shared.audioLevel
+        Circle()
+            .fill(Theme.danger)
+            .frame(width: 7, height: 7)
+            .scaleEffect(0.85 + level * 0.45)
+            .shadow(color: Theme.danger.opacity(0.55), radius: 4)
+            .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: level)
+    }
+}
+
+/// Leaf sound-reactive live caret so 60Hz `voice.audioLevel` ticks never re-chunk `activeBasePrefix`.
+private struct IOSVoiceLiveCaret: View {
+    let color: Color
+
+    var body: some View {
+        let level = IOSVoiceInput.shared.audioLevel
+        Capsule()
+            .fill(color)
+            .frame(width: 2, height: 18)
+            .opacity(0.55 + level * 0.45)
+            .padding(.leading, 2)
+            .padding(.top, 2)
+            .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: level)
     }
 }
 #endif

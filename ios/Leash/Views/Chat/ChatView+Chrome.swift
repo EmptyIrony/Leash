@@ -165,7 +165,7 @@ extension ChatView {
             openSession(newSid)
         } else {
             #if os(macOS)
-            composerFocused = true
+            macComposer.requestFocus()
             #else
             iosComposer.focusTick += 1
             #endif
@@ -181,36 +181,20 @@ extension ChatView {
             .task(id: store.sessionId) { await model.refreshQuotaIfStale() }
             .task(id: store.outgoing.first(where: { $0.note == .sending })?.id) { await watchSending() }
             .onChange(of: store.sessionId) { old, _ in switchConversation(from: old) }
-            #if os(macOS)
-            .onChange(of: pickerItems) { _, items in loadPicked(items) }
-            .onChange(of: store.givenBack) { _, _ in
-                // goes in front of whatever is being typed
-                guard let back = model.takeBack(store) else { return }
-                if !back.text.isEmpty {
-                    draft = draft.isEmpty ? back.text : back.text + "\n" + draft
-                    model.setDraft(draft, for: store.sessionId)   // its only copy now
-                }
-                images.insert(contentsOf: back.images, at: 0)
-                files.insert(contentsOf: back.files, at: 0)
-            }
-            #endif
         return base
             .haptic(.impact(weight: .light), trigger: sendTick)                                   // message leaves
             .haptic(.impact(flexibility: .rigid, intensity: 0.9), trigger: stopTick)              // hard stop
             .haptic(.warning, trigger: pendingHere.count) { old, new in new > old && scenePhase == .active && model.isOnScreen(store.sessionId) }
             .haptic(.success, trigger: store.running) { was, now in was && !now && turnWasLong && scenePhase == .active && model.isOnScreen(store.sessionId) }
-            #if os(macOS)
-            .haptic(.selection, trigger: images.count + files.count) { old, new in new > old }     // photo / file attached
-            #endif
             // a pushed subagent transcript keeps the conversation attached and on screen (AppModel.watch)
             // what was typed stays with the conversation: left (Back, a Bark tap, the Live Activity) or the app
             // put away, also across launches
             .onAppear {
                 model.watch(store)
                 #if os(macOS)
-                if draft.isEmpty, let d = model.drafts[store.sessionId] { draft = d }
+                if macComposer.summary.isEmpty, let d = model.drafts[store.sessionId] { macComposer.draft = d }
                 #else
-                if iosComposer.draft.isEmpty, let d = model.drafts[store.sessionId] { iosComposer.draft = d }
+                if iosComposer.summary.isEmpty, let d = model.drafts[store.sessionId] { iosComposer.draft = d }
                 #endif
             }
             .onDisappear {
@@ -230,10 +214,12 @@ extension ChatView {
             }
             #if os(macOS)
             .onChange(of: voiceToggleTick) { _, _ in
-                guard composerEnabled && !isShell && !isBtw else { return }
-                composerFocused = true
-                MacVoiceInput.shared.toggle(ownerID: "chat.\(store.sessionId)", currentDraft: draft) { updated in
-                    draft = updated
+                let s = macComposer.summary
+                let isBtw = model.asksSideQuestions(store.agent) && s.isBtwPrefix
+                guard composerEnabled && !s.isShell && !isBtw else { return }
+                macComposer.requestFocus()
+                MacVoiceInput.shared.toggle(ownerID: "chat.\(store.sessionId)", currentDraft: macComposer.draft) { updated in
+                    macComposer.draft = updated
                 }
             }
             #endif
@@ -247,17 +233,13 @@ extension ChatView {
                     #endif
                 }
             }
-            #if os(macOS)
-            // sent (or cleared): a crash after that mustn't bring it back
-            .onChange(of: draft.isEmpty) { _, empty in if empty { model.setDraft("", for: store.sessionId) } }
-            #endif
     }
 
     #if os(macOS)
     /// An empty composer has nothing to keep (emptying it already cleared the draft), and the same conversation in the
     /// other window may have left its draft there.
     private func keepDraft(for sessionId: String) {
-        if !draft.isEmpty { model.setDraft(draft, for: sessionId) }
+        if !macComposer.summary.isEmpty { model.setDraft(macComposer.draft, for: sessionId) }
     }
     #endif
 
@@ -280,12 +262,7 @@ extension ChatView {
             model.unwatch(prev)
         }
         #if os(macOS)
-        draft = model.drafts[store.sessionId] ?? ""
-        images = []
-        files = []
-        pickerItems = []
-        showFileImporter = false
-        showPhotoPicker = false
+        macComposer.reset(draft: model.drafts[store.sessionId] ?? "")
         #else
         iosComposer.reset(draft: model.drafts[store.sessionId] ?? "")
         #endif
@@ -299,11 +276,8 @@ extension ChatView {
         changesShown = nil
         confirmMode = nil
         showQuota = false
-        showModelEffort = false
         showFiles = false
         showSecondOpinion = false
-        observedSessionId = store.sessionId
-        chipOverflow = ChipOverflow()
         startingNew = false
         newError = nil
         sendingSlow = false
@@ -315,32 +289,6 @@ extension ChatView {
         guard store.lastStopReason == nil || store.lastStopReason == "end_turn" else { return false }
         guard let start = store.turnStartedAt else { return false }
         return Date().timeIntervalSince(start) >= 8
-    }
-
-    /// ⌘V on the Mac with files or a picture on the clipboard: a picture goes in as a photo when the agent takes
-    /// images, otherwise as a PNG file.
-    func takePasted(_ p: PastedAttachment) {
-        switch p {
-        case .files(let urls):
-            #if os(macOS)
-            addFiles(PendingFile.load(.success(urls), agent: store.agent, model: model))
-            #else
-            addFiles(PendingFile.load(.success(urls)))
-            #endif
-        case .image(let data):
-            if imageInput, let jpeg = ImageTools.jpeg(data) { images.append(jpeg) }
-            else if let png = ImageTools.png(data) { files.append(PendingFile(name: "pasted-image.png", data: png)) }
-        }
-    }
-
-    func loadPicked(_ items: [PhotosPickerItem]) {
-        guard !items.isEmpty else { return }
-        Task {
-            for item in items {
-                if let data = try? await item.loadTransferable(type: Data.self), let jpeg = ImageTools.jpeg(data) { images.append(jpeg) }
-            }
-            pickerItems = []
-        }
     }
 
     // MARK: top banner for other sessions waiting on you
@@ -418,12 +366,17 @@ extension ChatView {
             Button { showFiles = true } label: { Label("Browse Files", systemImage: "folder") }
                 .disabled(store.cwd == nil || !model.isConnected)
             #if os(macOS)
-            Button { draft = "!" + draft; composerFocused = true } label: { Label("Run Shell Command", systemImage: "terminal") }
-                .disabled(isShell || isBtw || !composerEnabled)
+            Button {
+                let s = macComposer.summary
+                let isBtw = model.asksSideQuestions(store.agent) && s.isBtwPrefix
+                if !s.isShell && !isBtw { macComposer.draft = "!" + macComposer.draft }
+                macComposer.requestFocus()
+            } label: { Label("Run Shell Command", systemImage: "terminal") }
+                .disabled(!composerEnabled)
             #else
             Button {
                 Haptics.selection()
-                if !iosComposer.draft.hasPrefix("!") { iosComposer.draft = "!" + iosComposer.draft }
+                if !iosComposer.summary.isShell { iosComposer.draft = "!" + iosComposer.draft }
                 iosComposer.focusTick += 1
             } label: { Label("Run Shell Command", systemImage: "terminal") }
                 .disabled(!composerEnabled)

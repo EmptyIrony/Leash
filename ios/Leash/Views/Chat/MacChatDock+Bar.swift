@@ -1,7 +1,8 @@
 #if os(macOS)
+import PhotosUI
 import SwiftUI
 
-extension ChatView {
+extension MacChatDock {
     /// The bar beside a project's pane (about 480 pt): the quota and the context are only their marks, with the numbers
     /// in their tooltips.
     var macBarIsCompact: Bool { detailWidth < 560 }
@@ -23,9 +24,9 @@ extension ChatView {
                 if !isShell && !isBtw {
                     MacVoiceButton(
                         ownerID: "chat.\(store.sessionId)",
-                        draft: $draft,
+                        draft: composer.buffer.binding,
                         enabled: composerEnabled,
-                        onFocus: { composerFocused = true }
+                        onFocus: { composer.requestFocus() }
                     )
                 }
                 actionButton
@@ -40,12 +41,14 @@ extension ChatView {
     var macShellToggleButton: some View {
         Button {
             withAnimation(Motion.quick) {
+                var text = composer.draft
                 if isShell {
-                    draft.removeFirst()
+                    if !text.isEmpty { text.removeFirst() }
                 } else {
-                    draft = "!" + draft
+                    text = "!" + text
                 }
-                composerFocused = true
+                composer.draft = text
+                composer.requestFocus()
             }
         } label: {
             Image(systemName: "terminal")
@@ -65,15 +68,15 @@ extension ChatView {
     var macSlashButton: some View {
         Button {
             withAnimation(Motion.quick) {
-                if !draft.hasPrefix("/") { draft = "/" + draft }
-                composerFocused = true
+                if !summary.startsWithSlash { composer.draft = "/" + composer.draft }
+                composer.requestFocus()
             }
         } label: {
             Image(systemName: "command")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(draft.hasPrefix("/") ? Theme.accent : Theme.textSecondary)
+                .foregroundStyle(summary.startsWithSlash ? Theme.accent : Theme.textSecondary)
                 .frame(width: 28, height: 28)
-                .background(draft.hasPrefix("/") ? Theme.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(summary.startsWithSlash ? Theme.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .macHover(cornerRadius: 7)
                 .contentShape(Rectangle())
         }
@@ -95,13 +98,17 @@ extension ChatView {
     /// "+" menu (photos, files, side question); in shell or side-question mode a button that leaves the mode.
     @ViewBuilder var macLeadingButton: some View {
         if isBtw {
-            Button { draft = String(draft.dropFirst(4)).trimmingCharacters(in: .whitespaces) } label: {
+            Button { composer.draft = String(composer.draft.dropFirst(4)).trimmingCharacters(in: .whitespaces) } label: {
                 macBarIcon("bubble.left.and.bubble.right.fill", tint: Theme.accent)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Leave side question")
         } else if isShell {
-            Button { draft.removeFirst() } label: {
+            Button {
+                var text = composer.draft
+                if !text.isEmpty { text.removeFirst() }
+                composer.draft = text
+            } label: {
                 macBarIcon("terminal.fill", tint: Theme.shell)
             }
             .buttonStyle(.plain)
@@ -114,7 +121,7 @@ extension ChatView {
                 Button { showFileImporter = true } label: { Label("Choose Files", systemImage: "folder") }
                 if model.asksSideQuestions(store.agent) {
                     Divider()
-                    Button { draft = "/btw " + draft; composerFocused = true } label: { Label("Ask a side question", systemImage: "bubble.left.and.bubble.right") }
+                    Button { composer.draft = "/btw " + composer.draft; composer.requestFocus() } label: { Label("Ask a side question", systemImage: "bubble.left.and.bubble.right") }
                 }
                 MacSecondOpinionMenu(store: store, embedded: embedded, onCustomize: { showSecondOpinion = true })
             } label: {
@@ -190,9 +197,8 @@ extension ChatView {
         let text: String = ModeNames.name(current, agent: agent, fallback: modeChoices.first { $0.value == current }?.name ?? String(localized: "Mode"))
         if !modeChoices.isEmpty {
             Menu {
-                Picker("Mode", selection: Binding(get: { current }, set: { pickMode($0) })) {
+                Picker("Mode", selection: Binding(get: { current }, set: { onPickMode($0) })) {
                     ForEach(modeChoices) { c in Label(ModeNames.name(c.value, agent: agent, fallback: c.name), systemImage: modeIcon(c.value)).tag(c.value) }
-                    // Antigravity only: Claude Code's own list already has Bypass permissions
                     if turbo { Label("Turbo · approve all", systemImage: "bolt.fill").tag("turbo") }
                 }
                 .pickerStyle(.inline)
@@ -222,13 +228,12 @@ extension ChatView {
         }
     }
 
-    /// Remaining quota of the pool the selected model draws from (its tightest window).
     @ViewBuilder var macQuotaButton: some View {
         let limit = model.quotas[store.agent]?.limiting(forModel: store.modelOption?.current.string, agent: store.agent)
         let pool = limit?.pool
         let words = (limit?.bucket).flatMap { b in b.fraction.map { "\(b.shortLabel) \(Int(($0 * 100).rounded()))%" } }
         if model.isConnected {
-            Button { showQuota = true } label: {
+            Button { onShowQuota() } label: {
                 HStack(spacing: 5) {
                     if let b = limit?.bucket, let f = b.fraction {
                         RingGauge(fraction: f, size: 12, lineWidth: 1.8, tint: f < 0.4 ? quotaTint(f) : Theme.accent)
@@ -254,7 +259,6 @@ extension ChatView {
         }
     }
 
-    /// Context-window usage, with its own glyph so it isn't mistaken for quota; the numbers in a tooltip and a menu.
     @ViewBuilder var macContextIndicator: some View {
         if let u = store.usage, u.size > 0 {
             let f = Double(u.used) / Double(u.size)
@@ -274,6 +278,68 @@ extension ChatView {
             .help(Text("Context: \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens"))
             .accessibilityLabel("Context \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens")
         }
+    }
+
+    // MARK: Banners
+
+    func composerErrorLine(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger)
+            Text(verbatim: message).foregroundStyle(Theme.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button { store.composerError = nil } label: {
+                Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(Theme.textSecondary)
+                    .frame(width: 20, height: 20)
+                    .padding(12)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.pressable)
+            .padding(-12)
+            .accessibilityLabel("Dismiss")
+        }
+        .font(Theme.MacFont.composerStatus)
+        .padding(.leading, 8).padding(.trailing, 4).padding(.top, 4)
+    }
+
+    var btwStatus: some View {
+        HStack(spacing: 6) {
+            Image(systemName: sideQuestionsFull ? "hourglass" : "bubble.left.and.bubble.right")
+            if sideQuestionsFull { Text("Close a side question to ask another") } else { Text("Side question · not added to the conversation") }
+        }
+        .font(Theme.MacFont.composerStatus)
+        .foregroundStyle(sideQuestionsFull ? Theme.textSecondary : Theme.accent)
+        .lineLimit(1).truncationMode(.tail)
+        .padding(.horizontal, 8).padding(.top, 4)
+    }
+
+    @ViewBuilder var shellStatus: some View {
+        HStack(spacing: 6) {
+            if store.shellRunning {
+                ActivitySpinner(size: 12, color: Theme.shell)
+                Text("Running…")
+            } else if store.running {
+                Image(systemName: "hourglass")
+                Text("Shell commands run when the agent finishes")
+            } else {
+                Image(systemName: "terminal")
+                Text("Shell · \(store.cwd.map { model.shortPath($0, agent: store.agent) } ?? "~")")
+            }
+        }
+        .font(Theme.MacFont.composerStatus)
+        .foregroundStyle(store.running ? Theme.textSecondary : Theme.shell)
+        .lineLimit(1).truncationMode(.middle)
+        .padding(.horizontal, 8).padding(.top, 4)
+    }
+
+    func commandStatus(_ c: AgentCommand) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "slash.circle")
+            Text(verbatim: "/" + c.name + " · " + (c.hint ?? ""))
+        }
+        .font(Theme.MacFont.composerStatus)
+        .foregroundStyle(Theme.textSecondary)
+        .lineLimit(1).truncationMode(.tail)
+        .padding(.horizontal, 8).padding(.top, 4)
     }
 }
 #endif

@@ -31,16 +31,36 @@ struct IOSDraftImage: Identifiable, Equatable {
 @Observable
 @MainActor
 final class IOSComposerState {
-    var draft: String = ""
+    let buffer = ComposerTextBuffer()
     var images: [IOSDraftImage] = []
     var files: [PendingFile] = []
     /// Bumped by external menu actions (e.g. "Run Shell Command") to focus the composer field.
     var focusTick = 0
 
+    var draft: String {
+        get { buffer.text }
+        set { buffer.text = newValue }
+    }
+
+    var summary: ComposerDraftSummary { buffer.summary }
+
+    var isFocused: Bool {
+        get { buffer.isFocused }
+        set { buffer.isFocused = newValue }
+    }
+
     func reset(draft initialDraft: String = "") {
-        draft = initialDraft
+        buffer.setText(initialDraft, clearUndo: true)
         images = []
         files = []
+    }
+
+    func requestFocus() {
+        buffer.requestFocus()
+    }
+
+    func resignFocus() {
+        buffer.resignFocus()
     }
 }
 
@@ -60,7 +80,6 @@ struct IOSChatDock: View {
     let onSent: () -> Void
     let onStopped: () -> Void
 
-    @FocusState var composerFocused: Bool
     @Namespace var glassNS
     @State var showPhotoPicker = false
     @State var showFileImporter = false
@@ -87,26 +106,22 @@ struct IOSChatDock: View {
     var imageInput: Bool { model.agent(store.agent)?.imageInput ?? model.imageInput }
     var composerEnabled: Bool { model.isReady(store.agent) && store.attached }
 
-    var draftBinding: Binding<String> {
-        Binding(get: { composer.draft }, set: { composer.draft = $0 })
-    }
+    var draftBinding: Binding<String> { composer.buffer.binding }
 
-    var isShell: Bool { composer.draft.hasPrefix("!") }
-    var isBtw: Bool {
-        guard model.asksSideQuestions(store.agent), composer.draft.lowercased().hasPrefix("/btw") else { return false }
-        return composer.draft.count == 4 || composer.draft.dropFirst(4).first?.isWhitespace == true
-    }
+    var summary: ComposerDraftSummary { composer.summary }
+    var isShell: Bool { summary.isShell }
+    var isBtw: Bool { model.asksSideQuestions(store.agent) && summary.isBtwPrefix }
     var btwQuestion: String { String(composer.draft.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines) }
     var sideQuestionsFull: Bool { store.sideQuestions.count >= AppModel.maxSideQuestions }
     var shellCommand: String { String(composer.draft.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var hasDraft: Bool {
-        ComposerLogic.hasDraft(composer.draft, hasAttachments: !composer.images.isEmpty || !composer.files.isEmpty)
+        summary.hasText || !composer.images.isEmpty || !composer.files.isEmpty
     }
 
     var canSend: Bool {
-        if isBtw { return composerEnabled && !btwQuestion.isEmpty && !sideQuestionsFull }
-        if isShell { return composerEnabled && !shellCommand.isEmpty && !store.running && !store.shellRunning }
+        if isBtw { return composerEnabled && summary.hasBtwQuestion && !sideQuestionsFull }
+        if isShell { return composerEnabled && summary.hasShellCommand && !store.running && !store.shellRunning }
         return canWrite && hasDraft
     }
     /// Messages can be written and sent without a connection too; they go out later.
@@ -123,14 +138,12 @@ struct IOSChatDock: View {
     func acceptPromptSuggestion() {
         guard let s = activePromptSuggestion else { return }
         composer.draft = s
-        composerFocused = true
+        composer.requestFocus()
         Haptics.selection()
     }
 
     var paletteMatches: [AgentCommand] {
-        let d = composer.draft
-        guard composerFocused, d.hasPrefix("/"), !d.contains(where: \.isWhitespace) else { return [] }
-        let q = d.dropFirst().lowercased()
+        guard composer.isFocused, let q = summary.slashQuery else { return [] }
         var all: [AgentCommand] = []
         if model.asksSideQuestions(store.agent) {
             all.append(AgentCommand(name: "btw", description: String(localized: "Side question · not added to the conversation"), hint: String(localized: "question")))
@@ -140,9 +153,7 @@ struct IOSChatDock: View {
     }
 
     var pickedCommand: AgentCommand? {
-        let d = composer.draft
-        guard !isBtw, d.hasPrefix("/"), let space = d.firstIndex(where: \.isWhitespace) else { return nil }
-        let name = d[d.index(after: d.startIndex)..<space]
+        guard !isBtw, let name = summary.slashCommandName else { return nil }
         return store.commands.first { $0.name == name && !($0.hint ?? "").isEmpty }
     }
 
@@ -210,7 +221,7 @@ struct IOSChatDock: View {
                     if !store.queued.isEmpty || store.removedQueued != nil {
                         QueueTray(items: store.queued, running: store.running, canSteer: model.steers(store.agent), collapsed: showTray, enabled: composerEnabled,
                                   removed: store.removedQueued,
-                                  edit: { Haptics.selection(); model.unqueue(store, $0); composerFocused = true },
+                                  edit: { Haptics.selection(); model.unqueue(store, $0); composer.requestFocus() },
                                   delete: removeQueued,
                                   sendNow: sendQueuedNow,
                                   undo: { model.undoRemoveQueued(store); Haptics.selection() })
@@ -225,7 +236,7 @@ struct IOSChatDock: View {
                             .glassEffectTransition(.materialize)
                             .transition(Motion.tray)
                     }
-                    if (store.running || (!composerFocused && store.hasTelemetry)) && !showTray {
+                    if (store.running || (!composer.isFocused && store.hasTelemetry)) && !showTray {
                         IOSLiveTelemetryPill(store: store)
                             .glassEffectID("telemetry", in: glassNS)
                             .glassEffectTransition(.materialize)
@@ -252,7 +263,7 @@ struct IOSChatDock: View {
             .animation(Motion.layout, value: commands.isEmpty)
             .animation(Motion.layout, value: activePromptSuggestion)
             .animation(Motion.layout, value: store.running)
-            .animation(Motion.layout, value: composerFocused)
+            .animation(Motion.layout, value: composer.isFocused)
             .animation(Motion.disclose, value: store.removedQueued)
         }
         .haptic(.impact(weight: .light), trigger: sendTick)
@@ -264,16 +275,18 @@ struct IOSChatDock: View {
             if r == nil { undoManager?.removeAllActions(withTarget: store) }
         }
         .onChange(of: pickerItems) { _, items in loadPicked(items) }
-        .onChange(of: composer.focusTick) { _, _ in composerFocused = true }
-        .onChange(of: composer.draft.isEmpty) { _, empty in
+        .onChange(of: composer.focusTick) { _, _ in composer.requestFocus() }
+        .onChange(of: summary.isEmpty) { _, empty in
             if empty { model.setDraft("", for: store.sessionId) }
         }
         // goes in front of whatever is being typed
         .onChange(of: store.givenBack) { _, _ in
             guard let back = model.takeBack(store) else { return }
             if !back.text.isEmpty {
-                composer.draft = composer.draft.isEmpty ? back.text : back.text + "\n" + composer.draft
-                model.setDraft(composer.draft, for: store.sessionId)   // its only copy now
+                let current = composer.draft
+                let merged = current.isEmpty ? back.text : back.text + "\n" + current
+                composer.draft = merged
+                model.setDraft(merged, for: store.sessionId)   // its only copy now
             }
             composer.files.insert(contentsOf: back.files, at: 0)
             guard !back.images.isEmpty else { return }

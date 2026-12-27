@@ -156,6 +156,8 @@ enum Theme {
         static var codeMetaMono: Font { .system(size: 11.5 + zoom / 2, weight: .regular, design: .monospaced) }
         static var composer: Font { .system(size: 14.5 + zoom) }
         static var composerMono: Font { .system(size: 14 + zoom, design: .monospaced) }
+        static var composerNSFont: NSFont { .systemFont(ofSize: 14.5 + zoom) }
+        static var composerMonoNSFont: NSFont { .monospacedSystemFont(ofSize: 14 + zoom, weight: .regular) }
         static let composerControl = Font.system(size: 12, weight: .medium)
         static let composerStatus = Font.system(size: 12, weight: .medium)
         static var activityHeader: Font { .system(size: 12.5 + zoom / 2, weight: .medium) }
