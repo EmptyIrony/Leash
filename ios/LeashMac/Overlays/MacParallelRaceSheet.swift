@@ -16,24 +16,23 @@ struct MacParallelRaceSheet: View {
     @State private var isRacing = false
     @State private var selectedAgents: [String] = []
     @State private var canonicalWorkspace = "~"
-    @State private var prompt = ""
+    @State private var promptBuffer = ComposerTextBuffer()
     @State private var lanes: [RaceLane] = []
     @State private var nextRank = 1
     @State private var showWorkspacePopover = false
     @State private var showRemoteBrowser = false
-    @FocusState private var promptFocused: Bool
 
     init(initialPrompt: String = "", initialWorkspace: String = "~", onAdopt: @escaping (String) -> Void, onDismiss: @escaping () -> Void) {
         self.initialPrompt = initialPrompt; self.initialWorkspace = initialWorkspace
         self.onAdopt = onAdopt; self.onDismiss = onDismiss
-        _prompt = State(initialValue: initialPrompt)
+        _promptBuffer = State(initialValue: ComposerTextBuffer(initialPrompt))
         _canonicalWorkspace = State(initialValue: initialWorkspace)
     }
 
     init(snapshotPrompt: String, snapshotWorkspace: String = "~/workspace/Leash", snapshotLanes: [RaceLane]) {
         self.initialPrompt = snapshotPrompt; self.initialWorkspace = snapshotWorkspace
         self.onAdopt = { _ in }; self.onDismiss = {}
-        _isRacing = State(initialValue: true); _prompt = State(initialValue: snapshotPrompt)
+        _isRacing = State(initialValue: true); _promptBuffer = State(initialValue: ComposerTextBuffer(snapshotPrompt))
         _canonicalWorkspace = State(initialValue: snapshotWorkspace); _lanes = State(initialValue: snapshotLanes)
         _selectedAgents = State(initialValue: snapshotLanes.map(\.agentId))
     }
@@ -57,7 +56,7 @@ struct MacParallelRaceSheet: View {
         }
         return (nil, nil)
     }
-    private var canStartRace: Bool { !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selectedAgents.contains { model.isReady($0) } }
+    private var canStartRace: Bool { promptBuffer.summary.hasText && selectedAgents.contains { model.isReady($0) } }
     private var finishedCount: Int { lanes.filter(\.isFinished).count }
     private var anyRunning: Bool { lanes.contains { $0.isLaunching || ($0.sessionId.flatMap { model.existingStore($0)?.running } ?? $0.isRunningState) } }
     private var raceStatusText: String {
@@ -89,7 +88,7 @@ struct MacParallelRaceSheet: View {
             guard !isRacing, selectedAgents.isEmpty else { return }
             var tx = Transaction(); tx.disablesAnimations = true
             withTransaction(tx) {
-                promptFocused = true
+                promptBuffer.requestFocus()
                 canonicalWorkspace = MacWorkspaceMapper.canonicalize(initialWorkspace, agent: nil, model: model).canonicalPath
                 selectedAgents = Array(readyAgents.prefix(3).map(\.id))
             }
@@ -158,16 +157,25 @@ struct MacParallelRaceSheet: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     MacSheetSectionLabel("Prompt")
-                    ZStack(alignment: .topLeading) {
-                        TextEditor(text: $prompt).font(.system(size: 13.5)).foregroundStyle(Theme.textPrimary).scrollContentBackground(.hidden)
-                            .focused($promptFocused).padding(8).frame(minHeight: 112, maxHeight: 168)
-                        if prompt.isEmpty {
-                            Text("Ask a hard question, propose an architecture, or compare fixes across agents…")
-                                .font(.system(size: 13.5)).foregroundStyle(Theme.textTertiary).padding(.horizontal, 13).padding(.vertical, 10).allowsHitTesting(false)
-                        }
-                    }
-                    .macSheetSunken(cornerRadius: 12, stroke: promptFocused ? Theme.accent.opacity(0.55) : Theme.hairline)
-                    .animation(Motion.quick, value: promptFocused)
+                    MacComposerTextView(
+                        buffer: promptBuffer,
+                        placeholder: String(localized: "Ask a hard question, propose an architecture, or compare fixes across agents…"),
+                        accessibilityLabel: String(localized: "Prompt"),
+                        font: .systemFont(ofSize: 13.5),
+                        lineSpacing: 2,
+                        maxLines: 8,
+                        isEnabled: true,
+                        acceptsAttachmentPaste: false,
+                        submitOnReturn: false,
+                        onSubmit: { startRace() }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 112, maxHeight: 168, alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { promptBuffer.requestFocus() }
+                    .macSheetSunken(cornerRadius: 12, stroke: promptBuffer.isFocused ? Theme.accent.opacity(0.55) : Theme.hairline)
+                    .animation(Motion.quick, value: promptBuffer.isFocused)
                 }
             }.padding(.horizontal, 20).padding(.bottom, 18)
 
@@ -212,7 +220,7 @@ struct MacParallelRaceSheet: View {
                             .foregroundStyle(anyRunning ? Theme.running : Theme.success).padding(.horizontal, 8).padding(.vertical, 2)
                             .background((anyRunning ? Theme.running : Theme.success).opacity(0.12), in: Capsule()).contentTransition(.numericText())
                     }
-                    Text(verbatim: "\(workspaceCanonical.title) · \(prompt.trimmingCharacters(in: .whitespacesAndNewlines))")
+                    Text(verbatim: "\(workspaceCanonical.title) · \(promptBuffer.text.trimmingCharacters(in: .whitespacesAndNewlines))")
                         .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
                 }
                 Spacer(minLength: 12)
@@ -264,7 +272,7 @@ struct MacParallelRaceSheet: View {
     }
 
     private func startRace() {
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = promptBuffer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let activeAgents = selectedAgents.filter { model.isReady($0) }
         guard !trimmed.isEmpty, !activeAgents.isEmpty else { return }
         let now = Date(); nextRank = 1

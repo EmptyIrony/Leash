@@ -37,6 +37,8 @@ final class ProjectReplyState {
     /// Goes up when something wants the cursor in the field.
     private(set) var focusTick = 0
     #if os(macOS)
+    /// Native text buffer shared across `ProjectReplyField` and `ProjectReplyState` (`take`/`giveBack`) on Mac.
+    let draftBuffer = ComposerTextBuffer()
     /// The user asked for the field, which the Mac shows only then, or while something is in it.
     var isOpen = false
     /// The field that opens takes the cursor.
@@ -83,7 +85,7 @@ final class ProjectReplyState {
     /// Files go to the agent's computer first; until they are there the composer keeps everything. Then the words leave
     /// for the record, and come back if the bridge refuses them.
     func send(to task: ProjectTask, in project: String) {
-        let text = (projects.replyDrafts[task.id] ?? "").trimmed
+        let text = projects.replyDraft(for: task.id).trimmed
         guard !uploading, !text.isEmpty || hasAttachments else { return }
         let pictures = images, picked = files
         error = nil
@@ -150,21 +152,30 @@ final class ProjectReplyState {
 
     func takesImages(_ agent: String) -> Bool { projects.app.agent(agent)?.imageInput ?? projects.isSample }
 
-    private func take(_ task: String, text: String, pictures: [ProjectReplyImage], picked: [PendingFile]) {
+    func take(_ task: String, text: String, pictures: [ProjectReplyImage], picked: [PendingFile]) {
         let images = Set(pictures.map(\.id)), files = Set(picked.map(\.id))
         withAnimation(Motion.layout) {
-            if (projects.replyDrafts[task] ?? "").trimmed == text { projects.replyDrafts[task] = nil }
+            if projects.replyDraft(for: task).trimmed == text {
+                projects.setReplyDraft(nil, for: task)
+                #if os(macOS)
+                draftBuffer.setText("", clearUndo: true)
+                #endif
+            }
             self.images.removeAll { images.contains($0.id) }
             self.files.removeAll { files.contains($0.id) }
         }
     }
 
-    private func giveBack(_ item: ProjectSentReply, to task: String, pictures: [ProjectReplyImage], picked: [PendingFile]) {
+    func giveBack(_ item: ProjectSentReply, to task: String, pictures: [ProjectReplyImage], picked: [PendingFile]) {
         withAnimation(Motion.layout) {
             sent.removeAll { $0.id == item.id }
             // in front of what was typed meanwhile
-            let typed = projects.replyDrafts[task] ?? ""
-            projects.replyDrafts[task] = typed.trimmed.isEmpty ? item.text : item.text + "\n" + typed
+            let typed = projects.replyDraft(for: task)
+            let merged = ComposerLogic.hasText(typed) ? item.text + "\n" + typed : item.text
+            projects.setReplyDraft(merged, for: task)
+            #if os(macOS)
+            draftBuffer.setText(merged, clearUndo: false)
+            #endif
             images = pictures + images
             files = picked + files
         }

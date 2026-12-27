@@ -87,6 +87,17 @@ struct IOSVoiceInPlaceField: View {
         return out
     }
 
+    /// Splits a static text block into `(priorLines, trailingLine)` at its last newline so multi-paragraph drafts
+    /// render all prior paragraphs in a single `Text` view (O(1) SwiftUI subviews) while the trailing line flows
+    /// seamlessly inline with the emerging dictated words.
+    private static func splitStaticBase(_ text: String) -> (priorBlock: String, inlineTail: String) {
+        guard !text.isEmpty else { return ("", "") }
+        if let nl = text.lastIndex(of: "\n") {
+            return (String(text[..<nl]), String(text[text.index(after: nl)...]))
+        }
+        return ("", text)
+    }
+
     var body: some View {
         let prefix = voice.activeBasePrefix
         let settled = voice.liveSettledText
@@ -96,12 +107,7 @@ struct IOSVoiceInPlaceField: View {
         Group {
             if !hasAnyText {
                 HStack(spacing: 8) {
-                    Circle()
-                        .fill(Theme.danger)
-                        .frame(width: 7, height: 7)
-                        .scaleEffect(0.85 + voice.audioLevel * 0.45)
-                        .shadow(color: Theme.danger.opacity(0.55), radius: 4)
-                        .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: voice.audioLevel)
+                    IOSVoiceListeningDot()
                     Text(voice.isFinalizing ? "正在整理标点…" : (voice.isConnecting ? "正在连接 AI Studio…" : "正在聆听，请说话…"))
                         .font(font)
                         .foregroundStyle(Theme.textTertiary)
@@ -115,100 +121,99 @@ struct IOSVoiceInPlaceField: View {
                 let cascadeStart = voice.polishCascadeStartIndex
                 let tick = voice.polishSweepTick
                 let isScrollable = measuredHeight > maxHeight
-                // Split settled text into a static locked prefix (word-chunked) and an active tail (per-glyph animation)
+                // Show the full unshortened base text cheaply: unchanged prefix + locked settled text before the
+                // last newline render as a single `Text`, and only the short trailing line + new words enter wrap layout.
                 let firstAnimatedIdx = min(settledChars.count, min(cascadeStart, changedIndices.min() ?? settledChars.count))
                 let lockedSettledStr = firstAnimatedIdx > 0 ? String(settledChars[0..<firstAnimatedIdx]) : ""
-                let prefixChunks = prefix.isEmpty ? [] : Self.staticChunks(prefix)
-                let lockedChunks = lockedSettledStr.isEmpty ? [] : Self.staticChunks(lockedSettledStr)
+                let combinedStatic = prefix + lockedSettledStr
+                let (priorBlock, inlineTail) = Self.splitStaticBase(combinedStatic)
+                let tailAsSingleText = inlineTail.count > 200
+                let tailChunks = (inlineTail.isEmpty || tailAsSingleText) ? [] : Self.staticChunks(inlineTail)
 
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: isScrollable) {
-                        IOSVoiceWrapLayout(lineSpacing: 3) {
-                            if !prefixChunks.isEmpty {
-                                ForEach(prefixChunks) { chunk in
-                                    if chunk.isLineBreak {
-                                        Color.clear
-                                            .frame(width: 0, height: 0)
-                                            .layoutValue(key: IOSVoiceLineBreakKey.self, value: true)
-                                    } else {
-                                        Text(verbatim: chunk.text)
-                                            .font(font)
-                                            .foregroundStyle(Theme.textPrimary)
-                                    }
-                                }
+                        VStack(alignment: .leading, spacing: 3) {
+                            if !priorBlock.isEmpty {
+                                Text(verbatim: priorBlock)
+                                    .font(font)
+                                    .lineSpacing(3)
+                                    .foregroundStyle(Theme.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
 
-                            if !lockedChunks.isEmpty {
-                                ForEach(lockedChunks) { chunk in
-                                    if chunk.isLineBreak {
-                                        Color.clear
-                                            .frame(width: 0, height: 0)
-                                            .layoutValue(key: IOSVoiceLineBreakKey.self, value: true)
-                                    } else {
-                                        Text(verbatim: chunk.text)
-                                            .font(font)
-                                            .foregroundStyle(Theme.textPrimary)
+                            IOSVoiceWrapLayout(lineSpacing: 3) {
+                                if tailAsSingleText {
+                                    Text(verbatim: inlineTail)
+                                        .font(font)
+                                        .lineSpacing(3)
+                                        .foregroundStyle(Theme.textPrimary)
+                                } else if !tailChunks.isEmpty {
+                                    ForEach(tailChunks) { chunk in
+                                        if chunk.isLineBreak {
+                                            Color.clear
+                                                .frame(width: 0, height: 0)
+                                                .layoutValue(key: IOSVoiceLineBreakKey.self, value: true)
+                                        } else {
+                                            Text(verbatim: chunk.text)
+                                                .font(font)
+                                                .foregroundStyle(Theme.textPrimary)
+                                        }
                                     }
                                 }
-                            }
 
-                            if firstAnimatedIdx < settledChars.count {
-                                ForEach(firstAnimatedIdx..<settledChars.count, id: \.self) { idx in
-                                    let ch = settledChars[idx]
-                                    if ch == "\n" {
+                                if firstAnimatedIdx < settledChars.count {
+                                    ForEach(firstAnimatedIdx..<settledChars.count, id: \.self) { idx in
+                                        let ch = settledChars[idx]
+                                        if ch == "\n" {
+                                            Color.clear
+                                                .frame(width: 0, height: 0)
+                                                .layoutValue(key: IOSVoiceLineBreakKey.self, value: true)
+                                        } else {
+                                            let isRevised = changedIndices.contains(idx)
+                                            let isNewlySettled = idx >= cascadeStart
+                                            let relativeStep = max(0, idx - cascadeStart)
+                                            IOSSettledGlyph(
+                                                text: String(ch),
+                                                font: font,
+                                                tint: tint,
+                                                role: isRevised ? .revised : (isNewlySettled ? .newlySettled : .locked),
+                                                sweepTick: tick,
+                                                staggerStep: isRevised ? min(idx, relativeStep) : relativeStep
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if needsJoinSpace {
+                                    Text(verbatim: " ")
+                                        .font(font)
+                                }
+
+                                ForEach(Array(emerging.enumerated()), id: \.element.id) { idx, token in
+                                    if token.text == "\n" {
                                         Color.clear
                                             .frame(width: 0, height: 0)
                                             .layoutValue(key: IOSVoiceLineBreakKey.self, value: true)
                                     } else {
-                                        let isRevised = changedIndices.contains(idx)
-                                        let isNewlySettled = idx >= cascadeStart
-                                        let relativeStep = max(0, idx - cascadeStart)
-                                        IOSSettledGlyph(
-                                            text: String(ch),
+                                        IOSBlurRevealChar(
+                                            text: token.text,
                                             font: font,
                                             tint: tint,
-                                            role: isRevised ? .revised : (isNewlySettled ? .newlySettled : .locked),
-                                            sweepTick: tick,
-                                            staggerStep: isRevised ? min(idx, relativeStep) : relativeStep
+                                            settledOpacity: 0.68,
+                                            isFinalizing: voice.isFinalizing,
+                                            phaseIndex: idx
                                         )
                                     }
                                 }
-                            }
 
-                            if needsJoinSpace {
-                                Text(verbatim: " ")
-                                    .font(font)
-                            }
-
-                            ForEach(Array(emerging.enumerated()), id: \.element.id) { idx, token in
-                                if token.text == "\n" {
-                                    Color.clear
-                                        .frame(width: 0, height: 0)
-                                        .layoutValue(key: IOSVoiceLineBreakKey.self, value: true)
-                                } else {
-                                    IOSBlurRevealChar(
-                                        text: token.text,
-                                        font: font,
-                                        tint: tint,
-                                        settledOpacity: 0.68,
-                                        isFinalizing: voice.isFinalizing,
-                                        phaseIndex: idx
-                                    )
+                                if !voice.isShowingPolishCompletion {
+                                    IOSVoiceLiveCaret(color: voice.isFinalizing ? tint : Theme.danger)
+                                        .id("voiceCaret")
                                 }
                             }
-
-                            if !voice.isShowingPolishCompletion {
-                                Capsule()
-                                    .fill(voice.isFinalizing ? tint : Theme.danger)
-                                    .frame(width: 2, height: 18)
-                                    .opacity(0.55 + voice.audioLevel * 0.45)
-                                    .padding(.leading, 2)
-                                    .padding(.top, 2)
-                                    .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: voice.audioLevel)
-                                    .id("voiceCaret")
-                            }
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         }
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
                             measuredHeight = newHeight
                         }
@@ -454,6 +459,35 @@ private struct IOSVoiceWrapLayout: Layout {
             lineX += sz.width
             lineH = max(lineH, sz.height)
         }
+    }
+}
+
+/// Leaf audio-reactive dot so 60Hz `voice.audioLevel` ticks never re-evaluate `IOSVoiceInPlaceField`.
+private struct IOSVoiceListeningDot: View {
+    var body: some View {
+        let level = IOSVoiceInput.shared.audioLevel
+        Circle()
+            .fill(Theme.danger)
+            .frame(width: 7, height: 7)
+            .scaleEffect(0.85 + level * 0.45)
+            .shadow(color: Theme.danger.opacity(0.55), radius: 4)
+            .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: level)
+    }
+}
+
+/// Leaf sound-reactive live caret so 60Hz `voice.audioLevel` ticks never re-chunk `activeBasePrefix`.
+private struct IOSVoiceLiveCaret: View {
+    let color: Color
+
+    var body: some View {
+        let level = IOSVoiceInput.shared.audioLevel
+        Capsule()
+            .fill(color)
+            .frame(width: 2, height: 18)
+            .opacity(0.55 + level * 0.45)
+            .padding(.leading, 2)
+            .padding(.top, 2)
+            .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.72), value: level)
     }
 }
 #endif

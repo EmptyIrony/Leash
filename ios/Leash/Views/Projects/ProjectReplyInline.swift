@@ -32,7 +32,7 @@ struct ProjectReplyInline: View {
                 .padding(.leading, 12)
                 .padding(.vertical, 6)
                 .frame(minHeight: ProjectTaskMetrics.target)
-            ProjectSendButton(enabled: canReply && !busy && !draft.wrappedValue.trimmed.isEmpty, busy: busy, action: send)
+            ProjectSendButton(enabled: canReply && !busy && ComposerLogic.hasText(draft.wrappedValue), busy: busy, action: send)
         }
         .background(Theme.bgSunken, in: shape)
         .overlay { shape.strokeBorder(focused ? Theme.accent.opacity(0.55) : Theme.hairline, lineWidth: 1).allowsHitTesting(false) }

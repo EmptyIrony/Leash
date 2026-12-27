@@ -17,7 +17,7 @@ struct TeamThreadView: View {
         case session(agent: String, sessionId: String)
     }
 
-    @State var draft = ""
+    @State var draftBuffer = ComposerTextBuffer()
     @State var mode: ContentMode = .timeline
     /// Non-nil when the composer is in explicit Hand-Over Mode.
     @State var handOverTarget: String?
@@ -33,7 +33,6 @@ struct TeamThreadView: View {
     @AppStorage("macNativeTranscript") var macNativeTranscript = true
     @State var timelinePinned = true
     @State var timelineTick = 0
-    @FocusState var composerFocused: Bool
     /// What goes with the next message or hand-over: pictures (JPEG) and picked files (uploaded when it goes).
     @State var images: [Data] = []
     @State var files: [PendingFile] = []
@@ -134,7 +133,7 @@ struct TeamThreadView: View {
         // Return sends, Shift- or Option-Return starts a new line, ⌘V with files or a picture attaches them. Here, not
         // on the field: the field comes and goes with the mode, the monitor must not. (An embedded live conversation
         // has its own; this one's field is not focused then.)
-        .composerKeys(focused: composerFocused && composerEnabled, pastes: true) { takePasted($0) }
+        .composerKeys(focused: draftBuffer.isFocused && composerEnabled, pastes: true) { takePasted($0) }
     }
 
     var sideMargin: CGFloat { detailWidth < 560 ? 16 : 24 }

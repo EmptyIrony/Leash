@@ -10660,7 +10660,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "结束原因"
+            "value": "停止"
           }
         }
       }
@@ -18508,6 +18508,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "思考强度"
+          }
+        }
+      }
+    },
+    "stats.stopReason": {
+      "comment": "Turn statistics row label for stop reason",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束原因"
           }
         }
       }

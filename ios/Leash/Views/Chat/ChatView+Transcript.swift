@@ -273,14 +273,23 @@ extension ChatView {
 
     @ViewBuilder var bottomControls: some View {
         #if os(macOS)
-        let commands = paletteMatches
-        macDock(commands)
-            // the queue moved on (a turn ended or started, the queue went out): what was removed stays removed
-            .onChange(of: store.running) { _, _ in store.forgetRemovedQueued() }
-            .onChange(of: store.turnStartedAt) { _, _ in store.forgetRemovedQueued() }
-            .onChange(of: store.removedQueued) { _, r in
-                if r == nil { undoManager?.removeAllActions(withTarget: store) }
-            }
+        MacChatDock(
+            store: store,
+            composer: macComposer,
+            detailWidth: detailWidth,
+            sideMargin: sideMargin,
+            isDropTargeted: isDropTargeted,
+            embedded: embedded,
+            openFile: { fileToOpen = $0 },
+            onShowQuota: { showQuota = true },
+            onOpenUsage: onOpenUsage,
+            onPickMode: pickMode,
+            onSent: {
+                pinned = true
+                scrollToBottom(animated: true)
+            },
+            onStopped: { stopTick += 1 }
+        )
         #else
         IOSChatDock(
             store: store,

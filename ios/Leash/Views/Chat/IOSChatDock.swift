@@ -91,22 +91,20 @@ struct IOSChatDock: View {
         Binding(get: { composer.draft }, set: { composer.draft = $0 })
     }
 
-    var isShell: Bool { composer.draft.hasPrefix("!") }
-    var isBtw: Bool {
-        guard model.asksSideQuestions(store.agent), composer.draft.lowercased().hasPrefix("/btw") else { return false }
-        return composer.draft.count == 4 || composer.draft.dropFirst(4).first?.isWhitespace == true
-    }
+    var summary: ComposerDraftSummary { ComposerLogic.summarize(composer.draft) }
+    var isShell: Bool { summary.isShell }
+    var isBtw: Bool { model.asksSideQuestions(store.agent) && summary.isBtwPrefix }
     var btwQuestion: String { String(composer.draft.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines) }
     var sideQuestionsFull: Bool { store.sideQuestions.count >= AppModel.maxSideQuestions }
     var shellCommand: String { String(composer.draft.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var hasDraft: Bool {
-        ComposerLogic.hasDraft(composer.draft, hasAttachments: !composer.images.isEmpty || !composer.files.isEmpty)
+        summary.hasText || !composer.images.isEmpty || !composer.files.isEmpty
     }
 
     var canSend: Bool {
-        if isBtw { return composerEnabled && !btwQuestion.isEmpty && !sideQuestionsFull }
-        if isShell { return composerEnabled && !shellCommand.isEmpty && !store.running && !store.shellRunning }
+        if isBtw { return composerEnabled && summary.hasBtwQuestion && !sideQuestionsFull }
+        if isShell { return composerEnabled && summary.hasShellCommand && !store.running && !store.shellRunning }
         return canWrite && hasDraft
     }
     /// Messages can be written and sent without a connection too; they go out later.
@@ -128,9 +126,7 @@ struct IOSChatDock: View {
     }
 
     var paletteMatches: [AgentCommand] {
-        let d = composer.draft
-        guard composerFocused, d.hasPrefix("/"), !d.contains(where: \.isWhitespace) else { return [] }
-        let q = d.dropFirst().lowercased()
+        guard composerFocused, let q = summary.slashQuery else { return [] }
         var all: [AgentCommand] = []
         if model.asksSideQuestions(store.agent) {
             all.append(AgentCommand(name: "btw", description: String(localized: "Side question · not added to the conversation"), hint: String(localized: "question")))
@@ -140,9 +136,7 @@ struct IOSChatDock: View {
     }
 
     var pickedCommand: AgentCommand? {
-        let d = composer.draft
-        guard !isBtw, d.hasPrefix("/"), let space = d.firstIndex(where: \.isWhitespace) else { return nil }
-        let name = d[d.index(after: d.startIndex)..<space]
+        guard !isBtw, let name = summary.slashCommandName else { return nil }
         return store.commands.first { $0.name == name && !($0.hint ?? "").isEmpty }
     }
 

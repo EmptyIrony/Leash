@@ -29,7 +29,7 @@ struct MacWelcomeView: View {
     @State var copiedCommand = false
 
     // Instant Home Composer state
-    @State var draft = ""
+    @State var draftBuffer = ComposerTextBuffer()
     @State var images: [Data] = []
     @State var files: [PendingFile] = []
     @State var pickerItems: [PhotosPickerItem] = []
@@ -52,7 +52,6 @@ struct MacWelcomeView: View {
     @State var launchError: String?
     @State var sloganHovered = false
     @State var containerWidth: CGFloat = 760
-    @FocusState var composerFocused: Bool
 
     static let pairCommand = "leash pair"
     static let voiceOwnerID = "mac.home.composer"
@@ -72,7 +71,7 @@ struct MacWelcomeView: View {
     var canSend: Bool {
         guard !launching, model.isReady(selectedAgent) else { return false }
         if case .unmountedInCC = workspaceResolution { return false }
-        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty || !files.isEmpty
+        return draftBuffer.summary.hasText || !images.isEmpty || !files.isEmpty
     }
 
 
@@ -123,16 +122,16 @@ struct MacWelcomeView: View {
             checkClipboardForPairLink()
             initializeSelectionIfNeeded()
             slogans.refresh(model: model)
-            if model.isConfigured { composerFocused = true }
+            if model.isConfigured { draftBuffer.requestFocus() }
         }
         .onChange(of: model.agents.map(\.id)) { _, _ in
             initializeSelectionIfNeeded()
         }
         .onChange(of: navigation.voiceToggleTick) { _, _ in
             guard navigation.selection == nil, model.isConfigured else { return }
-            composerFocused = true
-            MacVoiceInput.shared.toggle(ownerID: Self.voiceOwnerID, currentDraft: draft) { updated in
-                draft = updated
+            draftBuffer.requestFocus()
+            MacVoiceInput.shared.toggle(ownerID: Self.voiceOwnerID, currentDraft: draftBuffer.text) { updated in
+                draftBuffer.text = updated
             }
         }
         .onChange(of: pickerItems) { _, items in loadPicked(items) }
@@ -145,7 +144,7 @@ struct MacWelcomeView: View {
             checkClipboardForPairLink()
             slogans.syncPermissionStates()
         }
-        .composerKeys(focused: composerFocused && !launching && model.isConfigured, pastes: true) { takePasted($0) }
+        .composerKeys(focused: draftBuffer.isFocused && !launching && model.isConfigured, pastes: true) { takePasted($0) }
         .sheet(isPresented: $showRemoteBrowser) {
             let startPath: String? = {
                 if case .mapped(let p, _) = workspaceResolution { return p }
@@ -300,7 +299,7 @@ struct MacWelcomeView: View {
                                     withAnimation(Motion.quick) {
                                         selectedCanonicalWorkspace = ws.canonicalPath
                                         persistDraftPreferences()
-                                        composerFocused = true
+                                        draftBuffer.requestFocus()
                                     }
                                 } label: {
                                     HStack(spacing: 8) {

@@ -201,4 +201,14 @@ extension ProjectTask {
         case .permission, .question, .agentDown: return "Reply to this task…"
         }
     }
+
+    var replyPromptText: String {
+        guard status == .waitingOnYou, let wait else { return String(localized: "Reply to this task…") }
+        switch wait.reason {
+        case .decision: return String(localized: "Your decision…")
+        case .failed: return String(localized: "Tell it how to continue…")
+        case .stopped: return String(localized: "Continue, or change course…")
+        case .permission, .question, .agentDown: return String(localized: "Reply to this task…")
+        }
+    }
 }

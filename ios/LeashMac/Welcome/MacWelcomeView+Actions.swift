@@ -13,7 +13,7 @@ extension MacWelcomeView {
         }
         guard case .mapped(let targetCwd, _) = workspaceResolution else { return }
 
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = draftBuffer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let imgs = images
         let pickedFiles = files
         let agentId = selectedAgent
@@ -56,7 +56,7 @@ extension MacWelcomeView {
                 }
 
                 model.send(store, text: text, images: imgs, files: pickedFiles)
-                draft = ""
+                draftBuffer.setText("", clearUndo: true)
                 images = []
                 files = []
                 navigation.select(sessionId)

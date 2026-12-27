@@ -156,6 +156,8 @@ enum Theme {
         static var codeMetaMono: Font { .system(size: 11.5 + zoom / 2, weight: .regular, design: .monospaced) }
         static var composer: Font { .system(size: 14.5 + zoom) }
         static var composerMono: Font { .system(size: 14 + zoom, design: .monospaced) }
+        static var composerNSFont: NSFont { .systemFont(ofSize: 14.5 + zoom) }
+        static var composerMonoNSFont: NSFont { .monospacedSystemFont(ofSize: 14 + zoom, weight: .regular) }
         static let composerControl = Font.system(size: 12, weight: .medium)
         static let composerStatus = Font.system(size: 12, weight: .medium)
         static var activityHeader: Font { .system(size: 12.5 + zoom / 2, weight: .medium) }
@@ -291,9 +293,10 @@ extension View {
 }
 #endif
 
-/// "12.4k", "1.2M"
+/// "12k", "1.2M", "13.8B", "124B"
 func compactNumber(_ n: Int) -> String {
     let d = Double(n)
+    if d >= 9_999_500_000 { return String(format: d >= 99_950_000_000 ? "%.0fB" : "%.1fB", d / 1_000_000_000) }
     if d >= 1_000_000 { return String(format: d >= 10_000_000 ? "%.0fM" : "%.1fM", d / 1_000_000) }
     if d >= 1_000 { return String(format: d >= 10_000 ? "%.0fk" : "%.1fk", d / 1_000) }
     return "\(n)"

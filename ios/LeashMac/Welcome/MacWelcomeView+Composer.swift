@@ -95,27 +95,28 @@ extension MacWelcomeView {
             // Multi-line prompt input (morphs seamlessly in-place into blur-reveal voice surface while recording)
             let voiceActive = MacVoiceInput.shared.isRecording(for: Self.voiceOwnerID)
             ZStack(alignment: .topLeading) {
-                TextField(homePlaceholder, text: $draft, axis: .vertical)
-                    .lineLimit(1...8)
-                    .font(Theme.MacFont.composer)
-                    .lineSpacing(4)
-                    .textFieldStyle(.plain)
-                    .focused($composerFocused)
-                    .disabled(launching)
-                    .onSubmit { launchAndSend() }
-                    .onKeyPress(.return, phases: .down) { press in
-                        if press.modifiers.contains(.command) { launchAndSend(); return .handled }
-                        return .ignored
-                    }
-                    .opacity(voiceActive ? 0 : 1)
-                    .allowsHitTesting(!voiceActive)
+                MacComposerTextView(
+                    buffer: draftBuffer,
+                    placeholder: homePlaceholder,
+                    accessibilityLabel: homePlaceholder,
+                    font: Theme.MacFont.composerNSFont,
+                    lineSpacing: 4,
+                    maxLines: 8,
+                    isEnabled: !launching,
+                    acceptsAttachmentPaste: true,
+                    onSubmit: { launchAndSend() },
+                    onPasteAttachment: { takePasted($0) }
+                )
+                .opacity(voiceActive ? 0 : 1)
+                .allowsHitTesting(!voiceActive)
 
                 if voiceActive {
                     MacVoiceInPlaceField(
                         ownerID: Self.voiceOwnerID,
                         font: Theme.MacFont.composer,
                         tint: aura,
-                        onTapToEdit: { composerFocused = true }
+                        initialHeight: 22,
+                        onTapToEdit: { draftBuffer.requestFocus() }
                     )
                 }
             }
@@ -124,7 +125,7 @@ extension MacWelcomeView {
             .padding(.bottom, 10)
             .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
             .background {
-                Color.clear.contentShape(Rectangle()).onTapGesture { composerFocused = true }
+                Color.clear.contentShape(Rectangle()).onTapGesture { draftBuffer.requestFocus() }
             }
 
             // Bottom integrated control bar (responsive for portrait widths)
@@ -138,7 +139,7 @@ extension MacWelcomeView {
                     if model.agents.filter(\.isReady).count >= 2 {
                         Divider()
                         Button {
-                            navigation.parallelRacePrompt = draft
+                            navigation.parallelRacePrompt = draftBuffer.text
                             navigation.parallelRaceWorkspace = selectedCanonicalWorkspace
                             navigation.showParallelRace = true
                         } label: {
@@ -249,9 +250,9 @@ extension MacWelcomeView {
                 // Voice Input (⌘⇧M)
                 MacVoiceButton(
                     ownerID: Self.voiceOwnerID,
-                    draft: $draft,
+                    draft: draftBuffer.binding,
                     enabled: !launching,
-                    onFocus: { composerFocused = true }
+                    onFocus: { draftBuffer.requestFocus() }
                 )
 
                 // Send button
@@ -282,21 +283,21 @@ extension MacWelcomeView {
         .overlay {
             if isDropTargeted {
                 shape.strokeBorder(aura, style: StrokeStyle(lineWidth: 2, dash: [6, 4])).allowsHitTesting(false)
-            } else if composerFocused {
+            } else if draftBuffer.isFocused {
                 shape.strokeBorder(aura.opacity(0.55), lineWidth: 1.4).allowsHitTesting(false)
             }
         }
         .macGlassShadow(
             cornerRadius: Theme.Radius.composer,
-            color: composerFocused ? aura.opacity(0.12) : .black.opacity(0.06),
-            radius: composerFocused ? 18 : 12,
+            color: draftBuffer.isFocused ? aura.opacity(0.12) : .black.opacity(0.06),
+            radius: draftBuffer.isFocused ? 18 : 12,
             y: 5
         )
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { handleDrop($0) }
         .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 4, matching: .images)
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { addFiles(PendingFile.load($0, agent: selectedAgent, model: model)) }
         .animation(Motion.quick, value: selectedAgent)
-        .animation(Motion.quick, value: composerFocused)
+        .animation(Motion.quick, value: draftBuffer.isFocused)
         .animation(Motion.quick, value: isDropTargeted)
     }
 
@@ -374,8 +375,8 @@ extension MacWelcomeView {
                 HStack(spacing: 8) {
                     ForEach(starters, id: \.label) { item in
                         Button {
-                            draft = item.prompt
-                            composerFocused = true
+                            draftBuffer.text = item.prompt
+                            draftBuffer.requestFocus()
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: item.icon)
