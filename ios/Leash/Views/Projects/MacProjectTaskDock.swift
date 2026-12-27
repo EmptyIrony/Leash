@@ -54,42 +54,57 @@ struct MacProjectTaskDock: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 8) {
-            if takesIn {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                if takesIn { stateBadge.fixedSize() }
+                Spacer(minLength: 0)
+                actionButtons
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                if takesIn { stateBadge }
                 HStack(spacing: 8) {
-                    Image(systemName: ProjectStatusStyle(task.status).symbol)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(ProjectStatusStyle(task.status).color)
-                        .accessibilityHidden(true)
-                    state
-                        .font(ProjectTaskFont.meta)
-                        .foregroundStyle(Theme.textSecondary)
-                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    actionButtons
                 }
-                .transition(.opacity)
-            }
-            Spacer(minLength: 0)
-            more
-            if task.running {
-                Button { commands.stop() } label: { Text("Stop").lineLimit(1).fixedSize() }
-                    .buttonStyle(.glass)
-                    .disabled(!commands.canStop || commands.isBusy)
-                    .help(Text("Stop Task"))
-                    .transition(Motion.pop)
-            }
-            if !replying {
-                Button { withAnimation(Motion.layout) { reply.write() } } label: { Text("Reply").lineLimit(1).fixedSize() }
-                    .buttonStyle(.glass)
-                    .disabled(!commands.canReply)
-                    .help(Text("Reply (R)"))
-                    .transition(Motion.pop)
-            }
-            if takesIn {
-                MacProjectTaskNextButton(project: project, task: task, prominent: true).transition(Motion.pop)
             }
         }
         .frame(minHeight: 28)
         .animation(Motion.layout, value: task.running)
+    }
+
+    private var stateBadge: some View {
+        HStack(spacing: 8) {
+            Image(systemName: ProjectStatusStyle(task.status).symbol)
+                .font(.system(size: 11.5))
+                .foregroundStyle(ProjectStatusStyle(task.status).color)
+                .accessibilityHidden(true)
+            state
+                .font(ProjectTaskFont.meta)
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+        }
+        .transition(.opacity)
+    }
+
+    @ViewBuilder private var actionButtons: some View {
+        more
+        if task.running {
+            Button { commands.stop() } label: { Text("Stop").lineLimit(1).fixedSize() }
+                .buttonStyle(.glass)
+                .disabled(!commands.canStop || commands.isBusy)
+                .help(Text("Stop Task"))
+                .transition(Motion.pop)
+        }
+        if !replying {
+            Button { withAnimation(Motion.layout) { reply.write() } } label: { Text("Reply").lineLimit(1).fixedSize() }
+                .buttonStyle(.glass)
+                .disabled(!commands.canReply)
+                .help(Text("Reply (R)"))
+                .transition(Motion.pop)
+        }
+        if takesIn {
+            MacProjectTaskNextButton(project: project, task: task, prominent: true).transition(Motion.pop)
+        }
     }
 
     private var state: Text {

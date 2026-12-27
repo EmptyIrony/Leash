@@ -39,7 +39,12 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     /// Measured heights at `measuredWidth`, by row id.
     var heights: [AnyHashable: CGFloat] = [:]
     var measuredWidth: CGFloat = 0
+    /// Row content max width: container resizes above this cap only move the centered column without changing heights.
+    var maxRowWidth: CGFloat = Theme.readingWidth
+    var liveResizing = false
     var lastClipHeight: CGFloat = 0
+
+    func effectiveWidth(_ containerWidth: CGFloat) -> CGFloat { min(containerWidth, maxRowWidth) }
     let sizer = NSHostingController(rootView: AnyView(EmptyView()))
 
     var pinned = true
@@ -132,7 +137,12 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         scroll.onWillUserScroll = { [weak self] in self?.userWillScroll() }
         scroll.onDidUserScroll = { [weak self] event in self?.userDidScroll(event) }
         scroll.onLayout = { [weak self] in self?.layoutChanged() }
-        scroll.onEndLiveResize = { [weak self] in self?.remeasureAll() }
+        scroll.onEndLiveResize = { [weak self] in
+            guard let self else { return }
+            if abs(self.effectiveWidth(self.width) - self.effectiveWidth(self.measuredWidth)) >= 0.5 {
+                self.remeasureAll()
+            }
+        }
         installWheelRouting()
 
         scrollView = scroll
@@ -178,7 +188,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
         pendingRestoredScrollY = nil
         hasWarmHeights = false
         if let next, let snap = conversationCache[next],
-           abs(snap.measuredWidth - width) < 0.5,
+           abs(effectiveWidth(snap.measuredWidth) - effectiveWidth(width)) < 0.5,
            snap.layoutVersion == currentLayoutVersion,
            !snap.heights.isEmpty {
             heights = snap.heights

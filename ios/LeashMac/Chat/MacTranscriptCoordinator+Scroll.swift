@@ -178,6 +178,14 @@ extension MacTranscriptCoordinator {
         scheduleRefine()
     }
 
+    func setLiveResizing(_ live: Bool) {
+        let ended = liveResizing && !live
+        liveResizing = live
+        if ended, loaded, abs(effectiveWidth(width) - effectiveWidth(measuredWidth)) >= 0.5 {
+            remeasureAll()
+        }
+    }
+
     func layoutChanged() {
         guard let scroll = scrollView else { return }
         let w = width
@@ -186,15 +194,17 @@ extension MacTranscriptCoordinator {
         syncColumnWidth()
         if !loaded {
             initialLoad()
-        } else if abs(w - measuredWidth) >= 0.5 {
-            ScrollDebug.log("mac width \(Int(measuredWidth)) -> \(Int(w)) liveResize=\(scroll.inLiveResize)")
-            if scroll.inLiveResize {
+        } else if abs(effectiveWidth(w) - effectiveWidth(measuredWidth)) >= 0.5 {
+            ScrollDebug.log("mac width \(Int(measuredWidth)) -> \(Int(w)) liveResize=\(scroll.inLiveResize || liveResizing)")
+            if scroll.inLiveResize || liveResizing {
                 // on-screen rows report their new heights themselves; the rest are measured when the resize ends
                 if pinned { scrollToEnd(animated: false) }
             } else if !remeasureScheduled {
                 remeasureScheduled = true
                 DispatchQueue.main.async { [weak self] in self?.remeasureAll() }
             }
+        } else {
+            measuredWidth = w
         }
         if !positioned && !ids.isEmpty {
             positioned = true

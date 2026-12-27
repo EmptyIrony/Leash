@@ -37,6 +37,8 @@ struct MacTranscriptList: NSViewRepresentable {
     var onNearTop: (() -> Void)? = nil
     /// Room under the title bar and above the composer bar: rows scroll beneath both.
     var insets: EdgeInsets
+    /// Max width of the centered reading column inside each row; changes above this width do not re-measure rows.
+    var maxRowWidth: CGFloat = Theme.readingWidth
 
     func makeCoordinator() -> MacTranscriptCoordinator { MacTranscriptCoordinator() }
 
@@ -63,6 +65,8 @@ struct MacTranscriptList: NSViewRepresentable {
             DispatchQueue.main.async { binding.wrappedValue = value }
         }
         c.environment = context.environment
+        c.maxRowWidth = maxRowWidth
+        c.setLiveResizing(context.environment.isLiveResizing)
         c.currentLayoutVersion = layoutVersion
         c.activeRowIDs = activeRowIDs
         c.loaderRowID = loaderRowID
@@ -156,5 +160,10 @@ struct TopFill: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
+}
+
+extension EnvironmentValues {
+    /// True while a surrounding split divider is being dragged, so the transcript defers off-screen re-measurement.
+    @Entry var isLiveResizing = false
 }
 

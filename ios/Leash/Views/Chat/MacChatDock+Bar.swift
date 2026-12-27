@@ -3,38 +3,35 @@ import PhotosUI
 import SwiftUI
 
 extension MacChatDock {
-    /// The bar beside a project's pane (about 480 pt): the quota and the context are only their marks, with the numbers
-    /// in their tooltips.
-    var macBarIsCompact: Bool { detailWidth < 560 }
+    /// The bar beside a project's pane when it gets tight: the quota and the context are only their marks, with the
+    /// numbers in their tooltips.
+    var macBarIsCompact: Bool { detailWidth < 620 }
     /// Narrower still, the permission mode is its symbol too; the model's name takes what is left.
     var macBarIsTight: Bool { detailWidth < 500 }
 
     var macComposerBar: some View {
-        HStack(spacing: 4) {
+        MacComposerBarLayout {
             macLeadingButton
             macShellToggleButton
             if !store.commands.isEmpty && !isShell && !isBtw { macSlashButton }
+        } model: {
             if store.modelOption != nil || store.effortOption != nil { macModelEffortButton }
+        } mode: {
             macModeMenu
-            Spacer(minLength: 6)
-            HStack(spacing: 5) {
-                macQuotaButton
-                macContextIndicator
-                ProjectComposerFreshButton(sessionId: store.sessionId)
-                if !isShell && !isBtw {
-                    MacVoiceButton(
-                        ownerID: "chat.\(store.sessionId)",
-                        draft: composer.buffer.binding,
-                        enabled: composerEnabled,
-                        onFocus: { composer.requestFocus() }
-                    )
-                }
-                actionButton
+        } trailing: {
+            macQuotaButton
+            macContextIndicator
+            ProjectComposerFreshButton(sessionId: store.sessionId)
+            if !isShell && !isBtw {
+                MacVoiceButton(
+                    ownerID: "chat.\(store.sessionId)",
+                    draft: composer.buffer.binding,
+                    enabled: composerEnabled,
+                    onFocus: { composer.requestFocus() }
+                )
             }
+            actionButton
         }
-        .padding(.horizontal, 8)
-        .frame(minHeight: 36)
-        .padding(.bottom, 7)
     }
 
     /// Explicit 1-click Shell mode toggle so users never have to guess `!` syntax.
@@ -153,9 +150,10 @@ extension MacChatDock {
                         .contentTransition(.symbolEffect(.replace))
                 }
                 if let e {
-                    if m != nil { Text(verbatim: "·").foregroundStyle(Theme.textTertiary) }
+                    if m != nil { Text(verbatim: "·").foregroundStyle(Theme.textTertiary).fixedSize() }
                     Text(verbatim: EffortNames.name(e.current.string ?? "", fallback: e.currentName))
                         .foregroundStyle(m == nil ? Theme.textPrimary : Theme.textSecondary)
+                        .fixedSize()
                 }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .bold))
@@ -206,9 +204,10 @@ extension MacChatDock {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: modeIcon(current)).font(.system(size: 12, weight: .semibold))
-                    if !macBarIsTight { Text(text).lineLimit(1) }
+                    if !macBarIsTight { Text(verbatim: text).lineLimit(1) }
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).opacity(0.6)
                 }
+                .lineLimit(1)
                 .font(Theme.MacFont.composerControl)
                 .foregroundStyle(ink)
                 .padding(.horizontal, 8).frame(height: 28)
@@ -247,6 +246,7 @@ extension MacChatDock {
                 }
                 .font(.system(size: 11.5).monospacedDigit())
                 .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, 7).frame(height: 28)
                 .macHover(cornerRadius: 7)
                 .contentShape(Rectangle())
@@ -261,22 +261,7 @@ extension MacChatDock {
 
     @ViewBuilder var macContextIndicator: some View {
         if let u = store.usage, u.size > 0 {
-            let f = Double(u.used) / Double(u.size)
-            Menu {
-                Text("Context: \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens")
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "text.alignleft").font(.system(size: 11))
-                    if !macBarIsCompact { Text(verbatim: "\(Int((f * 100).rounded()))%").font(.system(size: 11.5).monospacedDigit()) }
-                }
-                .foregroundStyle(f > 0.8 ? Theme.attention : Theme.textSecondary)
-                .padding(.horizontal, 6).frame(height: 28)
-                .macHover(cornerRadius: 7)
-                .contentShape(Rectangle())
-            }
-            .customLabelMenu()
-            .help(Text("Context: \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens"))
-            .accessibilityLabel("Context \(compactNumber(u.used)) of \(compactNumber(u.size)) tokens")
+            MacContextIndicator(used: u.used, size: u.size, compact: macBarIsCompact)
         }
     }
 
@@ -340,6 +325,66 @@ extension MacChatDock {
         .foregroundStyle(Theme.textSecondary)
         .lineLimit(1).truncationMode(.tail)
         .padding(.horizontal, 8).padding(.top, 4)
+    }
+}
+
+/// The Mac composer's control row: leading icon buttons, model/effort, permission mode, flexible gap, and fixed-size
+/// trailing status/action controls. `layoutPriority(1)` on model/mode and `.fixedSize()` on the trailing cluster
+/// prevent the outer `HStack` from proposing `R / N` to the trailing cluster and squeezing the context share while
+/// `Spacer` still has room to give.
+struct MacComposerBarLayout<Leading: View, Model: View, Mode: View, Trailing: View>: View {
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let model: Model
+    @ViewBuilder let mode: Mode
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 4) {
+            leading
+            model.layoutPriority(2)
+            mode.layoutPriority(1)
+            Spacer(minLength: 6)
+            HStack(spacing: 5) {
+                trailing
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 36)
+        .padding(.bottom, 7)
+    }
+}
+
+/// Context-window usage badge in the Mac composer bar: glyph plus single-line percentage when not compact.
+struct MacContextIndicator: View {
+    let used: Int
+    let size: Int
+    let compact: Bool
+
+    var body: some View {
+        let f = Double(used) / Double(size)
+        let pct = Int((f * 100).rounded())
+        Menu {
+            Text("Context: \(compactNumber(used)) of \(compactNumber(size)) tokens")
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "text.alignleft").font(.system(size: 11))
+                if !compact {
+                    Text(verbatim: "\(pct)%")
+                        .font(.system(size: 11.5).monospacedDigit())
+                }
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(f > 0.8 ? Theme.attention : Theme.textSecondary)
+            .padding(.horizontal, 6).frame(height: 28)
+            .macHover(cornerRadius: 7)
+            .contentShape(Rectangle())
+        }
+        .customLabelMenu()
+        .fixedSize()
+        .help(Text("Context: \(compactNumber(used)) of \(compactNumber(size)) tokens"))
+        .accessibilityLabel("Context \(compactNumber(used)) of \(compactNumber(size)) tokens")
     }
 }
 #endif

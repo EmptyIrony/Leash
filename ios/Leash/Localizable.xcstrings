@@ -4294,6 +4294,16 @@
         }
       }
     },
+    "Drag to resize pane · Double-click to reset": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖动调整右侧面板宽度 · 双击重置为默认宽度"
+          }
+        }
+      }
+    },
     "Duration": {
       "localizations": {
         "zh-Hans": {
@@ -8131,6 +8141,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "先配对电脑"
+          }
+        }
+      }
+    },
+    "Pane Divider": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "面板分隔线"
           }
         }
       }

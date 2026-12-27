@@ -29,10 +29,12 @@ struct MacProjectLayout: Equatable {
     var paneWidth: CGFloat = 0
 
     static let pagingBelow: CGFloat = 440
-    static let paneShare: CGFloat = 0.42
-    static let paneMin: CGFloat = 340
-    static let paneMax: CGFloat = 480
+    static let paneDefault: CGFloat = 360
+    static let paneMin: CGFloat = 300
+    static let paneMax: CGFloat = 560
     static let coordinatorMin: CGFloat = 460
+    /// Minimum workspace width for auto side-by-side (and for the Projects window's full list beside it).
+    static let sideMinWidth: CGFloat = 800
     /// Side by side is kept down to here when the user asked for it.
     static let forcedSideFrom: CGFloat = 760
     /// How far past the turning point a window goes before the pane moves beside the coordinator by itself. It leaves at
@@ -49,7 +51,7 @@ struct MacProjectLayout: Equatable {
     /// `size`: the workspace's own area, which says what fits. `window`: the whole window, whose shape says where the
     /// pane goes, so hiding the sidebar moves nothing. `current`: the layout on screen.
     static func resolve(size: CGSize, window: CGSize, placement: MacProjectPanePlacement, current: Kind? = nil,
-                        ownList: Bool = false, listCollapsed: Bool = false) -> MacProjectLayout {
+                        ownList: Bool = false, listCollapsed: Bool = false, preferredPaneWidth: CGFloat? = nil) -> MacProjectLayout {
         if size.width < pagingBelow { return MacProjectLayout(kind: .paging) }
         let beside = switch placement {
         case .top: false
@@ -57,24 +59,31 @@ struct MacProjectLayout: Equatable {
         case .auto: goesBeside(size: size, window: window, current: current, ownList: ownList)
         }
         guard beside else { return MacProjectLayout(kind: .stacked) }
-        return side(width: size.width, ownList: ownList, listCollapsed: listCollapsed)
+        return side(width: size.width, ownList: ownList, listCollapsed: listCollapsed, preferredPaneWidth: preferredPaneWidth)
     }
 
     private static func goesBeside(size: CGSize, window: CGSize, current: Kind?, ownList: Bool) -> Bool {
-        let room = paneMin + coordinatorMin + (ownList ? List.rail.width : 0)
+        let room = sideMinWidth + (ownList ? List.rail.width : 0)
         // the first layout has nothing to flip back to
         let entering = current == .stacked || current == .paging
         let shape = window.width > window.height * (entering ? squareSlack : 1)
         return shape && size.width >= room + (entering ? widthSlack : 0)
     }
 
-    /// Room runs out in this order: the list becomes a rail, then the pane goes to its minimum.
-    private static func side(width: CGFloat, ownList: Bool, listCollapsed: Bool) -> MacProjectLayout {
+    /// The pane's width beside the coordinator: `target` clamped to its bounds while leaving at least `coordinatorMin`
+    /// for the conversation.
+    static func clampedPaneWidth(_ target: CGFloat, available: CGFloat) -> CGFloat {
+        let ceiling = min(paneMax, max(0, available - coordinatorMin))
+        return min(max(target, paneMin), ceiling).rounded()
+    }
+
+    /// Room runs out in this order: the list becomes a rail, then the pane narrows down to its minimum.
+    private static func side(width: CGFloat, ownList: Bool, listCollapsed: Bool, preferredPaneWidth: CGFloat?) -> MacProjectLayout {
         var list: List = ownList ? (listCollapsed ? .rail : .full) : .none
-        if list == .full, width - list.width < paneMin + coordinatorMin { list = .rail }
+        if list == .full, width - list.width < sideMinWidth { list = .rail }
         let left = width - list.width
-        let pane = max(paneMin, min(left * paneShare, paneMax, left - coordinatorMin))
-        return MacProjectLayout(kind: .side, list: list, paneWidth: pane.rounded())
+        let pane = clampedPaneWidth(preferredPaneWidth ?? paneDefault, available: left)
+        return MacProjectLayout(kind: .side, list: list, paneWidth: pane)
     }
 
     /// What the pane over the coordinator shows, which says how much of the window it may take.
@@ -119,6 +128,17 @@ final class MacProjectPanePrefs {
         MacProjectPanePlacement(rawValue: UserDefaults.standard.string(forKey: "projectsPanePlacement") ?? "") ?? .auto
     }() {
         didSet { UserDefaults.standard.set(placement.rawValue, forKey: "projectsPanePlacement") }
+    }
+
+    /// The pane's width beside the coordinator, in points; nil: the default (`MacProjectLayout.paneDefault`).
+    var paneWidth: CGFloat? = {
+        let v = UserDefaults.standard.double(forKey: "projectsPaneWidth")
+        return v > 0 ? CGFloat(v) : nil
+    }() {
+        didSet {
+            guard paneWidth != oldValue else { return }
+            UserDefaults.standard.set(paneWidth.map(Double.init), forKey: "projectsPaneWidth")
+        }
     }
 
     /// The share of the height the user dragged the divider to, each kind of content for itself; none: as tall as needed.
