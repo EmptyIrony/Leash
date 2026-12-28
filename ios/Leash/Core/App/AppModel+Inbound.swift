@@ -34,6 +34,8 @@ extension AppModel {
             if info.team != teamBoard { withAnimation(Motion.layout) { teamBoard = info.team } }
             projectsBoardError = nil
             if info.projects != projectsBoard { withAnimation(Motion.layout) { projectsBoard = info.projects } }
+            let nextPeers = info.workspaces ?? []
+            if nextPeers != workspacePeers { withAnimation(Motion.layout) { workspacePeers = nextPeers } }
             settleAgents()
             deskAttended = info.desk
             // after deskAttended: whether this device alerts depends on it
@@ -45,6 +47,7 @@ extension AppModel {
             // A Mac often only watches: threads, schedules, turns started on the phone. Asking at the first send (as
             // the iPhone does) could mean never asking, so it asks once it is connected.
             notifier.askPermission()
+            onBridgeReadyForWorkspace?()
             #endif
             syncKeepRunning()
             Task { await refreshSessions() }
@@ -226,6 +229,18 @@ extension AppModel {
             Task { await attach(store) }
         case "session_created":
             if decodeOrReport(m, as: SessionCreatedPush.self, what: "session_created push") != nil { Task { await refreshSessions() } }
+        case "workspaces":
+            if let push = decodeOrReport(m, as: WorkspacesPush.self, what: "workspaces push"), push.peers != workspacePeers {
+                withAnimation(Motion.layout) { workspacePeers = push.peers }
+            }
+        case "workspace_request":
+            if let req = decodeOrReport(m, as: WorkspaceRequestPush.self, what: "workspace_request push") {
+                onWorkspaceRequest?(req)
+            }
+        case "workspace_cancel":
+            if let cancel = decodeOrReport(m, as: WorkspaceCancelPush.self, what: "workspace_cancel push") {
+                onWorkspaceCancel?(cancel)
+            }
         case "sessions":
             // the bridge sends its whole list when it changed (a conversation started on the computer, say)
             guard let list = decodeOrReport(m, as: SessionList.self, what: "sessions push") else { return }

@@ -1,0 +1,7 @@
+{
+  "id": "ws-req-1",
+  "kind": "workspaceTool",
+  "root": "D:\\Projects\\Leash",
+  "payload": "{\"tool\":\"Read\",\"arguments\":{\"path\":\"README.md\"}}",
+  "timeoutMs": 60000
+}

@@ -284,6 +284,7 @@ impl Hub {
             out
         }
         let has_workspace = ext.get("names").items().iter().any(|n| n.as_str() == Some(crate::workspace::WORKSPACE_SERVER));
+        let has_local_mcp = ext.get("names").items().iter().any(|n| n.as_str() == Some(crate::workspace::LOCAL_MCP_SERVER));
         let mut params = params;
         let base = if params.get("_meta").is_null() { Value::object() } else { params.get("_meta").clone() };
         // what config.json says wins over what the prompt cache's clock asks for
@@ -293,13 +294,30 @@ impl Hub {
         } else {
             self.session_meta.as_ref()
         };
-        let meta = match chosen { Some(sm) => merge(&own, sm), None => own };
+        let mut meta = match chosen { Some(sm) => merge(&own, sm), None => own };
+        if has_local_mcp && meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).is_array() {
+            let mut allow = meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).items().to_vec();
+            let rule = format!("mcp__{}__*", crate::workspace::LOCAL_MCP_SERVER);
+            if !allow.iter().any(|v| v.as_str() == Some(rule.as_str())) {
+                allow.push(Value::from(rule));
+                let patch = obj! { "claudeCode" => obj! { "options" => obj! { "settings" => obj! { "permissions" => obj! { "allow" => allow } } } } };
+                meta = merge(&meta, &patch);
+            }
+        }
         if meta.as_object().is_some_and(|m| !m.is_empty()) { params.set("_meta", meta); }
         params
     }
 
     /// What the extensions add to a conversation being created (or, with a session id, loaded); null without any.
-    pub(crate) fn extensions_for(&self, cwd: &str, session_id: Option<&str>, thread: bool, project: Option<&str>, client_id: Option<&str>) -> RpcResult {
+    pub(crate) fn extensions_for(
+        &self,
+        cwd: &str,
+        session_id: Option<&str>,
+        thread: bool,
+        project: Option<&str>,
+        client_id: Option<&str>,
+        workspace: Option<&crate::protocol::SessionWorkspaceRef>,
+    ) -> RpcResult {
         let Some(ext) = &self.extensions else { return Ok(Value::Null) };
         let (transport, in_mcp) = { let st = self.lock(); (self.extension_transport(&st), self.prompt_route(&st).is_none()) };
         let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp };
@@ -309,6 +327,7 @@ impl Hub {
                 args.set("thread", thread);
                 if let Some(p) = project { args.set("project", p); }
                 if let Some(cid) = client_id { args.set("clientId", cid); }
+                if let Some(ws) = workspace { args.set("workspace", crate::protocol::to_value(ws)); }
                 ext.declare(args)
             }
         }
@@ -321,6 +340,9 @@ impl Hub {
         let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp, "thread" => false, "forkedFrom" => from_sid };
         if let Some(p) = project { args.set("project", p); }
         if let Some(cid) = client_id { args.set("clientId", cid); }
+        if let Some(ws) = self.workspace_peers.as_ref().and_then(|p| p.session_workspace(from_sid)) {
+            args.set("workspace", crate::protocol::to_value(&ws));
+        }
         ext.declare(args)
     }
 

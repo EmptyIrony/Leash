@@ -36,14 +36,16 @@ const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 const TOOL_KEYS: [&str; 7] = ["name", "title", "description", "inputSchema", "outputSchema", "annotations", "_meta"];
 const MAX_REMEMBERED: usize = 500;
 /// Names of the bridge's own servers.
-pub const RESERVED: [&str; 3] = ["team", "project", "workspace"];
+pub const RESERVED: [&str; 4] = ["team", "project", "workspace", "local_mcp"];
 
 /// What attach() learns about a conversation about to be created.
 pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub cwd: &'a str, pub thread: bool,
     /// it is created for the coordinator of this project
     pub project: Option<&'a str>, pub client_id: Option<&'a str>,
     /// it is forked off this conversation (an undo that needs a new conversation keeps its system prompt)
-    pub forked_from: Option<&'a str> }
+    pub forked_from: Option<&'a str>,
+    /// desktop peer local workspace chosen for this conversation (None for normal cloud/bridge conversations)
+    pub workspace: Option<&'a crate::protocol::SessionWorkspaceRef> }
 
 /// A mutating tool call asking the conversation's hub for approval through the bridge's native permission flow
 /// (the same `session/request_permission` card, session permission mode and Turbo rules an agent's own tool call uses).

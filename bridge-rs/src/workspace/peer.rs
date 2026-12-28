@@ -1,0 +1,744 @@
+//! Dynamic desktop workspace peers over the existing bridge WebSocket (mirroring Phone Use):
+//!
+//!   agent harness ── mcp/message (ACP) ──▶ bridge (WorkspaceExtension / LocalMcpExtension)
+//!                                              │
+//!                                  workspace_request / workspace_response (WebSocket)
+//!                                              ▼
+//!                                   Desktop Leash (Windows / macOS)
+//!                                    ├── Confined project workspace (Read/Write/Edit/Glob/Grep/Bash)
+//!                                    ├── Local MCP servers (stdio / HTTP)
+//!                                    └── Local Skills (SKILL.md discovery & read)
+//!
+//! Zero extra tokens, ports, or bridge config.json edits are needed. Cloud sessions (created without `workspace`)
+//! do not attach a peer binding and remain 100% unchanged.
+
+use crate::client::ClientRef;
+use crate::ext::{AttachCtx, CallCtx, Extension, PermissionAsk, PermissionDecision};
+use crate::json::{self, Value};
+use crate::protocol::{
+    self, SessionWorkspaceRef, WorkspaceAnnounceFrame, WorkspaceCancelPush, WorkspaceMcpServerInfo,
+    WorkspacePeerSummary, WorkspaceRequestKind, WorkspaceRequestPush, WorkspaceResponseFrame,
+    WorkspaceSkillInfo, WorkspacesPush,
+};
+use crate::rt::{Cancel, Deferred};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+
+pub const LOCAL_MCP_SERVER: &str = "local_mcp";
+const MAX_REMEMBERED_SESSIONS: usize = 500;
+const MCP_LIST_TIMEOUT_MS: u64 = 8_000;
+const MCP_CALL_TIMEOUT_MS: u64 = 120_000;
+const MAX_PERMISSION_STRING: usize = 2000;
+const MAX_TITLE_CHARS: usize = 120;
+
+struct PeerConn {
+    client: ClientRef,
+    info: WorkspacePeerSummary,
+}
+
+struct PendingCall {
+    client_id: u64,
+    tx: Deferred<Result<Value, String>>,
+}
+
+#[derive(Default)]
+struct State {
+    peers: HashMap<String, PeerConn>,
+    waits: HashMap<String, PendingCall>,
+    /// Persisted sessionId -> desktop workspace binding (oldest first, capped at MAX_REMEMBERED_SESSIONS).
+    sessions: VecDeque<(String, SessionWorkspaceRef)>,
+}
+
+/// Shared registry of online desktop workspace peers and persisted per-session bindings.
+pub struct WorkspacePeers {
+    state_file: Option<String>,
+    st: Mutex<State>,
+}
+
+impl WorkspacePeers {
+    pub fn new(state_dir: Option<&str>) -> Arc<Self> {
+        let state_file = state_dir.map(|d| format!("{}/workspace-sessions.json", d));
+        let mut st = State::default();
+        if let Some(ref f) = state_file {
+            if let Ok(raw) = std::fs::read_to_string(f) {
+                if let Ok(v) = json::parse(&raw) {
+                    if let Some(map) = v.get("sessions").as_object() {
+                        for (sid, val) in map.iter() {
+                            if let Ok(binding) = protocol::from_value::<SessionWorkspaceRef>(val) {
+                                st.sessions.push_back((sid.clone(), binding));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Arc::new(WorkspacePeers { state_file, st: Mutex::new(st) })
+    }
+
+    /// Process a `workspace_announce` frame from a desktop client. Returns `true` if the online peer snapshot changed.
+    pub fn announce(&self, client: &ClientRef, frame: WorkspaceAnnounceFrame) -> bool {
+        let peer_id = frame.peer_id.trim().to_string();
+        if peer_id.is_empty() || peer_id.len() > 64 {
+            return false;
+        }
+        let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+        if !frame.enabled {
+            let before = st.peers.len();
+            st.peers.retain(|_, p| p.client.id != client.id);
+            return st.peers.len() != before;
+        }
+        // If this socket previously announced under a different peer_id, drop the stale entry.
+        st.peers.retain(|id, p| p.client.id != client.id || id == &peer_id);
+        let name = {
+            let trimmed = frame.name.trim();
+            if trimmed.is_empty() { peer_id.clone() } else { trimmed.to_string() }
+        };
+        let next = WorkspacePeerSummary {
+            peer_id: peer_id.clone(),
+            name,
+            platform: frame.platform,
+            home: frame.home,
+            roots: frame.roots,
+            mcp_servers: frame.mcp_servers,
+            skills: frame.skills,
+            online: true,
+        };
+        let changed = st.peers.get(&peer_id).map(|p| p.info != next || p.client.id != client.id).unwrap_or(true);
+        st.peers.insert(peer_id, PeerConn { client: client.clone(), info: next });
+        changed
+    }
+
+    /// Clean up peer registration and fail any in-flight requests owned by a disconnected socket.
+    /// Returns `true` if the online peer snapshot changed.
+    pub fn on_disconnect(&self, client_id: u64) -> bool {
+        let (changed, dropped) = {
+            let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+            let before = st.peers.len();
+            st.peers.retain(|_, p| p.client.id != client_id);
+            let mut dropped = Vec::new();
+            let keys: Vec<String> = st.waits.iter().filter(|(_, w)| w.client_id == client_id).map(|(k, _)| k.clone()).collect();
+            for k in keys {
+                if let Some(w) = st.waits.remove(&k) { dropped.push(w.tx); }
+            }
+            (st.peers.len() != before, dropped)
+        };
+        for tx in dropped {
+            tx.resolve(Err("the desktop workspace peer disconnected".into()));
+        }
+        changed
+    }
+
+    /// Resolve a pending request from a `workspace_response` frame sent by `client_id`.
+    pub fn on_response(&self, client_id: u64, frame: WorkspaceResponseFrame) {
+        let wait = {
+            let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+            if st.waits.get(&frame.id).is_some_and(|w| w.client_id == client_id) {
+                st.waits.remove(&frame.id)
+            } else {
+                None
+            }
+        };
+        let Some(wait) = wait else { return };
+        if frame.ok {
+            let val = match frame.payload {
+                Some(ref raw) if !raw.is_empty() => match json::parse(raw) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        wait.tx.resolve(Err(format!("workspace peer returned invalid JSON: {}", e)));
+                        return;
+                    }
+                },
+                _ => Value::object(),
+            };
+            wait.tx.resolve(Ok(val));
+        } else {
+            let msg = frame.error.filter(|e| !e.trim().is_empty()).unwrap_or_else(|| "workspace peer returned an error".into());
+            wait.tx.resolve(Err(msg));
+        }
+    }
+
+    /// Snapshot of currently online desktop peers, sorted deterministically.
+    pub fn peers(&self) -> Vec<WorkspacePeerSummary> {
+        let st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+        let mut out: Vec<WorkspacePeerSummary> = st.peers.values().map(|p| p.info.clone()).collect();
+        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.peer_id.cmp(&b.peer_id)));
+        out
+    }
+
+    pub fn peer(&self, peer_id: &str) -> Option<WorkspacePeerSummary> {
+        self.st.lock().unwrap_or_else(|p| p.into_inner()).peers.get(peer_id).map(|p| p.info.clone())
+    }
+
+    /// Wire push frame for broadcasting peer changes.
+    pub fn push_frame(&self) -> Value {
+        protocol::push("workspaces", &WorkspacesPush { peers: self.peers() })
+    }
+
+    /// Persist a conversation's desktop workspace binding.
+    pub fn bind_session(&self, session_id: &str, binding: SessionWorkspaceRef) {
+        if session_id.is_empty() { return; }
+        let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+        st.sessions.retain(|(sid, _)| sid != session_id);
+        st.sessions.push_back((session_id.to_string(), binding));
+        while st.sessions.len() > MAX_REMEMBERED_SESSIONS {
+            st.sessions.pop_front();
+        }
+        self.save_locked(&st);
+    }
+
+    pub fn session_workspace(&self, session_id: &str) -> Option<SessionWorkspaceRef> {
+        let st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+        st.sessions.iter().rev().find(|(sid, _)| sid == session_id).map(|(_, b)| b.clone())
+    }
+
+    /// Stamp `_leash.workspace` on every listed session that belongs to a desktop workspace peer.
+    pub fn mark_sessions(&self, list: &mut Value) {
+        let st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+        if st.sessions.is_empty() { return; }
+        let by_sid: HashMap<&str, &SessionWorkspaceRef> = st.sessions.iter().map(|(s, b)| (s.as_str(), b)).collect();
+        let Some(items) = list.as_array_mut() else { return };
+        for item in items.iter_mut() {
+            let sid = item.get("sessionId").str_or_empty();
+            if let Some(binding) = by_sid.get(sid) {
+                let mut enriched = (*binding).clone();
+                if let Some(online) = st.peers.get(&enriched.peer_id) {
+                    enriched.peer_name = Some(online.info.name.clone());
+                }
+                if !item.get("_leash").is_object() {
+                    item.set("_leash", Value::object());
+                }
+                if let Some(l) = item.get_mut("_leash") {
+                    l.set("workspace", protocol::to_value(&enriched));
+                }
+            }
+        }
+    }
+
+    fn save_locked(&self, st: &State) {
+        let Some(ref file) = self.state_file else { return };
+        let mut sessions = Value::object();
+        for (sid, b) in &st.sessions {
+            sessions.set(sid.clone(), protocol::to_value(b));
+        }
+        if let Some(dir) = std::path::Path::new(file).parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = crate::config::write_private(file, &(obj! { "sessions" => sessions }.to_json_pretty() + "\n"));
+    }
+
+    /// Send a request over WebSocket to a connected desktop peer and await its response (with cancellation support).
+    pub fn call_peer(
+        self: &Arc<Self>,
+        peer_id: &str,
+        kind: WorkspaceRequestKind,
+        root: Option<&str>,
+        payload: Value,
+        timeout_ms: u64,
+        cancel: Option<&Cancel>,
+    ) -> Result<Value, String> {
+        if cancel.is_some_and(Cancel::is_cancelled) {
+            return Err("cancelled".into());
+        }
+        let client = {
+            let st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+            st.peers.get(peer_id).map(|p| p.client.clone())
+        };
+        let Some(client) = client else {
+            return Err(format!(
+                "workspace peer '{}' is offline — open Leash on that computer with Local Workspace enabled",
+                peer_id
+            ));
+        };
+        let req_id = format!("ws-{}", crate::crypto::uuid());
+        let tx: Deferred<Result<Value, String>> = Deferred::new();
+        {
+            let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+            st.waits.insert(req_id.clone(), PendingCall { client_id: client.id, tx: tx.clone() });
+        }
+        if let Some(c) = cancel {
+            let peers_weak = Arc::downgrade(self);
+            let req_id_c = req_id.clone();
+            let client_c = client.clone();
+            let tx_c = tx.clone();
+            c.on_cancel(move || {
+                if let Some(p) = peers_weak.upgrade() {
+                    p.st.lock().unwrap_or_else(|e| e.into_inner()).waits.remove(&req_id_c);
+                }
+                client_c.send(protocol::push("workspace_cancel", &WorkspaceCancelPush { id: req_id_c }));
+                tx_c.resolve(Err("cancelled".into()));
+            });
+        }
+        client.send(protocol::push(
+            "workspace_request",
+            &WorkspaceRequestPush {
+                id: req_id.clone(),
+                kind,
+                root: root.map(String::from),
+                payload: payload.to_json(),
+                timeout_ms,
+            },
+        ));
+        match tx.wait_timeout(timeout_ms) {
+            Some(r) => r,
+            None => {
+                self.st.lock().unwrap_or_else(|p| p.into_inner()).waits.remove(&req_id);
+                client.send(protocol::push("workspace_cancel", &WorkspaceCancelPush { id: req_id }));
+                Err(format!("workspace peer '{}' timed out after {}s", peer_id, (timeout_ms / 1000).max(1)))
+            }
+        }
+    }
+}
+
+/// Filter a peer's advertised skills by an optional session allowlist.
+pub fn filter_skills(skills: &[WorkspaceSkillInfo], allow: Option<&[String]>) -> Vec<WorkspaceSkillInfo> {
+    match allow {
+        None => skills.to_vec(),
+        Some(list) => skills.iter().filter(|s| list.iter().any(|n| n == &s.name)).cloned().collect(),
+    }
+}
+
+/// Filter a peer's advertised MCP servers by an optional session allowlist (ignoring servers with errors or 0 tools unless still listed).
+pub fn filter_mcp_servers(servers: &[WorkspaceMcpServerInfo], allow: Option<&[String]>) -> Vec<WorkspaceMcpServerInfo> {
+    match allow {
+        None => servers.to_vec(),
+        Some(list) => servers.iter().filter(|s| list.iter().any(|id| id == &s.id)).cloned().collect(),
+    }
+}
+
+/// Build the `ReadSkill` tool schema exposed on peer-bound workspace sessions that have local Skills enabled.
+pub fn read_skill_tool_schema() -> Value {
+    obj! {
+        "name" => "ReadSkill",
+        "description" => "Read the full SKILL.md instructions (or a referenced file inside that skill's folder) for an enabled local Skill on the user's desktop computer.",
+        "inputSchema" => obj! {
+            "type" => "object",
+            "properties" => obj! {
+                "name" => obj! { "type" => "string", "description" => "Exact name of the local Skill to read." },
+                "file" => obj! { "type" => "string", "description" => "Optional relative path inside the skill folder (defaults to SKILL.md)." }
+            },
+            "required" => arr!["name"],
+            "additionalProperties" => false
+        },
+        "annotations" => obj! { "readOnlyHint" => true }
+    }
+}
+
+/// Build the system-prompt instructions for a conversation attached to a desktop peer workspace.
+pub fn peer_workspace_instructions(
+    peer_name: &str,
+    platform: &str,
+    root: &str,
+    skills: &[WorkspaceSkillInfo],
+) -> String {
+    let mut s = format!(
+        "This conversation is attached to the user's local desktop workspace on \"{}\" ({}) at root directory `{}`.\n\
+         All project files, git repositories, builds, and tests live on that computer — NOT on the bridge/container host.\n\
+         Always use the `workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) for file operations and commands. \
+         Paths are resolved relative to `{}` (or absolute paths within it). Do not attempt to access the bridge host's local filesystem for project files.",
+        peer_name, platform, root, root
+    );
+    if !skills.is_empty() {
+        s.push_str("\n\nAvailable local Skills on this desktop (call `ReadSkill` with the skill `name` to load full instructions when relevant):");
+        for sk in skills {
+            s.push_str(&format!("\n- **{}**: {}", sk.name, sk.description));
+        }
+    }
+    s
+}
+
+/// Extension `"local_mcp"` exposing MCP servers running locally on the conversation's bound desktop peer.
+pub struct LocalMcpExtension {
+    peers: Arc<WorkspacePeers>,
+    /// Cached readOnlyHint per `(peer_id, prefixed_tool_name)` from the latest `tools/list`.
+    read_only_cache: Mutex<HashMap<(String, String), bool>>,
+}
+
+impl LocalMcpExtension {
+    pub fn new(peers: Arc<WorkspacePeers>) -> Self {
+        LocalMcpExtension { peers, read_only_cache: Mutex::new(HashMap::new()) }
+    }
+
+    fn allowed_servers(binding: &Value) -> Option<Vec<String>> {
+        let arr = binding.get("servers").as_array()?;
+        Some(arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+    }
+
+    fn sanitize_segment(s: &str) -> String {
+        let out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+        if out.is_empty() { "server".into() } else { out }
+    }
+
+    fn fallback_tools(&self, peer_id: &str, allow: Option<&[String]>) -> Vec<Value> {
+        let Some(peer) = self.peers.peer(peer_id) else { return vec![] };
+        let servers = filter_mcp_servers(&peer.mcp_servers, allow);
+        let mut out = Vec::new();
+        let mut cache = self.read_only_cache.lock().unwrap_or_else(|p| p.into_inner());
+        for srv in servers {
+            let sid = Self::sanitize_segment(&srv.id);
+            for t in srv.tools.unwrap_or_default() {
+                let prefixed = format!("{}__{}", sid, t.name);
+                let ro = t.read_only.unwrap_or(false);
+                cache.insert((peer_id.to_string(), prefixed.clone()), ro);
+                let desc = match t.description {
+                    Some(d) if !d.is_empty() => format!("[Local MCP: {}] {}", srv.name, d),
+                    _ => format!("[Local MCP: {}]", srv.name),
+                };
+                let mut tool = obj! {
+                    "name" => prefixed,
+                    "description" => desc,
+                    "inputSchema" => obj! { "type" => "object", "properties" => Value::object() }
+                };
+                if ro {
+                    tool.set("annotations", obj! { "readOnlyHint" => true });
+                }
+                out.push(tool);
+            }
+        }
+        out
+    }
+
+    fn clip(s: &str, max: usize) -> String {
+        if s.chars().count() <= max { return s.to_string(); }
+        let mut out: String = s.chars().take(max).collect();
+        out.push('…');
+        out
+    }
+
+    fn cap_value(v: &Value) -> Value {
+        match v {
+            Value::String(s) => {
+                let total = s.chars().count();
+                if total > MAX_PERMISSION_STRING {
+                    let mut kept: String = s.chars().take(MAX_PERMISSION_STRING).collect();
+                    kept.push_str(&format!("\n… [truncated; {} characters total]", total));
+                    Value::from(kept)
+                } else {
+                    Value::from(s.clone())
+                }
+            }
+            Value::Array(items) => Value::Array(items.iter().map(Self::cap_value).collect()),
+            Value::Object(map) => {
+                let mut out = crate::json::Map::new();
+                for (k, x) in map.iter() { out.insert(k.clone(), Self::cap_value(x)); }
+                Value::Object(out)
+            }
+            other => other.clone(),
+        }
+    }
+}
+
+impl Extension for LocalMcpExtension {
+    fn name(&self) -> &str { LOCAL_MCP_SERVER }
+    fn title(&self) -> &str { "Local MCP" }
+
+    fn attach(&self, cx: &AttachCtx) -> Result<Value, String> {
+        let Some(ws) = cx.workspace else { return Ok(Value::Null) };
+        if let Some(ref allow) = ws.mcp_servers {
+            if allow.is_empty() { return Ok(Value::Null); }
+        }
+        let Some(peer) = self.peers.peer(&ws.peer_id) else { return Ok(Value::Null) };
+        let active = filter_mcp_servers(&peer.mcp_servers, ws.mcp_servers.as_deref());
+        if active.is_empty() { return Ok(Value::Null); }
+        let mut b = obj! {
+            "peerId" => ws.peer_id.as_str(),
+            "root" => ws.root.as_str(),
+        };
+        if let Some(ref servers) = ws.mcp_servers {
+            b.set("servers", Value::Array(servers.iter().map(|s| Value::from(s.as_str())).collect()));
+        }
+        Ok(b)
+    }
+
+    fn instructions(&self, binding: &Value) -> Result<Option<String>, String> {
+        let peer_id = binding.get("peerId").str_or_empty();
+        if peer_id.is_empty() { return Ok(None); }
+        let allow = Self::allowed_servers(binding);
+        let Some(peer) = self.peers.peer(peer_id) else { return Ok(None) };
+        let servers = filter_mcp_servers(&peer.mcp_servers, allow.as_deref());
+        if servers.is_empty() { return Ok(None); }
+        let names: Vec<String> = servers.iter().map(|s| format!("{} (`{}__*`)", s.name, Self::sanitize_segment(&s.id))).collect();
+        Ok(Some(format!(
+            "Local MCP servers from \"{}\" are attached via `local_mcp`: {}.",
+            peer.name,
+            names.join(", ")
+        )))
+    }
+
+    fn tools(&self, binding: &Value) -> Result<Vec<Value>, String> {
+        let peer_id = binding.get("peerId").str_or_empty();
+        if peer_id.is_empty() { return Ok(vec![]); }
+        let root = binding.get("root").as_str();
+        let allow = Self::allowed_servers(binding);
+        let payload = match &allow {
+            Some(list) => obj! { "servers" => Value::Array(list.iter().map(|s| Value::from(s.as_str())).collect()) },
+            None => Value::object(),
+        };
+        let live = self.peers.call_peer(peer_id, WorkspaceRequestKind::McpListTools, root, payload, MCP_LIST_TIMEOUT_MS, None);
+        let Ok(resp) = live else {
+            return Ok(self.fallback_tools(peer_id, allow.as_deref()));
+        };
+        let mut out = Vec::new();
+        let mut cache = self.read_only_cache.lock().unwrap_or_else(|p| p.into_inner());
+        for entry in resp.get("tools").items() {
+            let server_id = entry.get("serverId").str_or_empty();
+            let server_name = entry.get("serverName").as_str().unwrap_or(server_id);
+            let tool = entry.get("tool");
+            let Some(raw_name) = tool.get("name").as_str().filter(|s| !s.is_empty()) else { continue };
+            let prefixed = if server_id.is_empty() {
+                raw_name.to_string()
+            } else {
+                format!("{}__{}", Self::sanitize_segment(server_id), raw_name)
+            };
+            let ro = tool.get("annotations").get("readOnlyHint").as_bool().unwrap_or(false);
+            cache.insert((peer_id.to_string(), prefixed.clone()), ro);
+            let mut t = tool.clone();
+            t.set("name", prefixed);
+            let desc = tool.get("description").as_str().unwrap_or("");
+            let full_desc = if server_name.is_empty() {
+                desc.to_string()
+            } else if desc.is_empty() {
+                format!("[Local MCP: {}]", server_name)
+            } else {
+                format!("[Local MCP: {}] {}", server_name, desc)
+            };
+            t.set("description", full_desc);
+            if !t.get("inputSchema").is_object() {
+                t.set("inputSchema", obj! { "type" => "object", "properties" => Value::object() });
+            }
+            out.push(t);
+        }
+        if out.is_empty() {
+            drop(cache);
+            return Ok(self.fallback_tools(peer_id, allow.as_deref()));
+        }
+        Ok(out)
+    }
+
+    fn call(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<Value, String> {
+        let peer_id = cx.binding.get("peerId").str_or_empty();
+        if peer_id.is_empty() {
+            return Err("local_mcp binding is missing peerId".into());
+        }
+        let root = cx.binding.get("root").as_str();
+        let Some((server_id, tool_name)) = tool.split_once("__") else {
+            return Err(format!("invalid local MCP tool name: {}", tool));
+        };
+        let is_read_only = self.read_only_cache.lock().unwrap_or_else(|p| p.into_inner())
+            .get(&(peer_id.to_string(), tool.to_string())).copied().unwrap_or(false);
+        if !is_read_only {
+            let Some(permission) = cx.permission.clone() else {
+                return Err(format!("{} was not run: no approval gate wired for this conversation", tool));
+            };
+            if cancel.is_cancelled() {
+                return Err(format!("{} was not run: cancelled before approval", tool));
+            }
+            let tc = obj! {
+                "toolCallId" => format!("local-mcp-{}", crate::crypto::uuid()),
+                "name" => tool,
+                "title" => Self::clip(&format!("MCP {} · {}", server_id, tool_name), MAX_TITLE_CHARS),
+                "kind" => "execute",
+                "status" => "pending",
+                "rawInput" => Self::cap_value(args),
+            };
+            let ask = PermissionAsk {
+                hub_id: cx.hub_id.to_string(),
+                agent_id: cx.agent_id.to_string(),
+                session_id: cx.session_id.map(String::from),
+                tool_key: format!("{}:{}", LOCAL_MCP_SERVER, tool),
+                tool_call: tc,
+                cancel: cancel.clone(),
+            };
+            match permission(ask) {
+                Ok(PermissionDecision::Allow | PermissionDecision::AllowAlways) => {}
+                Ok(PermissionDecision::Deny(why)) => {
+                    return Err(if why.trim().is_empty() { format!("{} was denied by the user", tool) } else { format!("{} was denied: {}", tool, why) });
+                }
+                Err(why) => return Err(format!("{} was not approved: {}", tool, why)),
+            }
+        }
+        let payload = obj! {
+            "serverId" => server_id,
+            "tool" => tool_name,
+            "arguments" => args.clone(),
+        };
+        let res = self.peers.call_peer(peer_id, WorkspaceRequestKind::McpCallTool, root, payload, MCP_CALL_TIMEOUT_MS, Some(cancel))?;
+        Ok(res)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::Client;
+    use crate::json::Map;
+    use crate::protocol::{WorkspaceMcpToolSummary, WorkspacePeerPlatform};
+    use crate::workspace::WorkspaceExtension;
+
+    fn fake_client(id: u64, inbox: Arc<Mutex<Vec<Value>>>) -> ClientRef {
+        Client::new(
+            id,
+            Box::new(move |msg| {
+                inbox.lock().unwrap().push(msg);
+            }),
+            Map::new(),
+        )
+    }
+
+    fn announce_frame(peer_id: &str, name: &str, enabled: bool) -> WorkspaceAnnounceFrame {
+        WorkspaceAnnounceFrame {
+            enabled,
+            peer_id: peer_id.into(),
+            name: name.into(),
+            platform: WorkspacePeerPlatform::Windows,
+            home: "C:\\Users\\me".into(),
+            roots: vec!["D:\\Projects".into()],
+            mcp_servers: vec![WorkspaceMcpServerInfo {
+                id: "db".into(),
+                name: "Local DB".into(),
+                transport: "stdio".into(),
+                tool_count: 2,
+                tools: Some(vec![
+                    WorkspaceMcpToolSummary { name: "query".into(), description: Some("Run SQL".into()), read_only: Some(true) },
+                    WorkspaceMcpToolSummary { name: "migrate".into(), description: Some("Run migration".into()), read_only: Some(false) },
+                ]),
+                error: None,
+            }],
+            skills: vec![WorkspaceSkillInfo {
+                name: "win-build".into(),
+                description: "Build Windows target with MSVC".into(),
+                path: "C:\\Users\\me\\.claude\\skills\\win-build\\SKILL.md".into(),
+                source: "claude".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn peer_announce_reconnect_takeover_and_disconnect() {
+        let peers = WorkspacePeers::new(None);
+        let inbox1 = Arc::new(Mutex::new(Vec::new()));
+        let inbox2 = Arc::new(Mutex::new(Vec::new()));
+        let c1 = fake_client(1, inbox1);
+        let c2 = fake_client(2, inbox2);
+
+        assert!(peers.announce(&c1, announce_frame("win-1", "PC-14900K", true)));
+        assert_eq!(peers.peers().len(), 1);
+        assert_eq!(peers.peers()[0].name, "PC-14900K");
+
+        // Reconnect on a newer socket takes over peer_id; stale disconnect of c1 must NOT evict c2.
+        assert!(peers.announce(&c2, announce_frame("win-1", "PC-14900K", true)));
+        assert!(!peers.on_disconnect(1));
+        assert_eq!(peers.peers().len(), 1);
+
+        // Disconnecting c2 removes the peer.
+        assert!(peers.on_disconnect(2));
+        assert!(peers.peers().is_empty());
+    }
+
+    #[test]
+    fn call_peer_roundtrip_and_cancel_sends_cancel_frame() {
+        let peers = WorkspacePeers::new(None);
+        let inbox = Arc::new(Mutex::new(Vec::new()));
+        let peers_bg = peers.clone();
+        let inbox_c = inbox.clone();
+        let c = Client::new(
+            7,
+            Box::new(move |msg| {
+                inbox_c.lock().unwrap().push(msg.clone());
+                if msg.get("op").as_str() == Some("workspace_request") {
+                    let id = msg.get("id").str_or_empty().to_string();
+                    let payload = msg.get("payload").str_or_empty().to_string();
+                    if payload.contains("fast") {
+                        peers_bg.on_response(
+                            7,
+                            WorkspaceResponseFrame { id, ok: true, payload: Some("{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}".into()), error: None },
+                        );
+                    }
+                }
+            }),
+            Map::new(),
+        );
+        peers.announce(&c, announce_frame("win-1", "PC", true));
+
+        let res = peers
+            .call_peer("win-1", WorkspaceRequestKind::WorkspaceTool, Some("D:\\App"), obj! { "tool" => "fast" }, 5_000, None)
+            .expect("fast call succeeds");
+        assert_eq!(res.get("content").items()[0].get("text").as_str(), Some("ok"));
+
+        // Cancelled call returns immediately and sends workspace_cancel.
+        let cancel = Cancel::new();
+        let cancel_bg = cancel.clone();
+        crate::rt::spawn("cancel-test", move || {
+            crate::rt::sleep_ms(30);
+            cancel_bg.cancel();
+        });
+        let err = peers
+            .call_peer("win-1", WorkspaceRequestKind::WorkspaceTool, Some("D:\\App"), obj! { "tool" => "slow" }, 5_000, Some(&cancel))
+            .unwrap_err();
+        assert!(err.contains("cancelled"), "expected cancelled, got {}", err);
+        assert!(inbox.lock().unwrap().iter().any(|m| m.get("op").as_str() == Some("workspace_cancel")));
+    }
+
+    #[test]
+    fn workspace_and_local_mcp_extensions_leave_cloud_sessions_untouched() {
+        let peers = WorkspacePeers::new(None);
+        let inbox = Arc::new(Mutex::new(Vec::new()));
+        let c = fake_client(10, inbox);
+        peers.announce(&c, announce_frame("win-1", "PC-14900K", true));
+
+        let ws_ext = WorkspaceExtension::with_peers(None, None, peers.clone());
+        let mcp_ext = LocalMcpExtension::new(peers.clone());
+
+        // Cloud session (workspace: None): neither extension attaches!
+        let cloud_cx = AttachCtx {
+            agent_id: "claude", agent_label: "Claude Code", cwd: "/workspace/old",
+            thread: false, project: None, client_id: None, forked_from: None, workspace: None,
+        };
+        assert!(ws_ext.attach(&cloud_cx).unwrap().is_null());
+        assert!(mcp_ext.attach(&cloud_cx).unwrap().is_null());
+
+        // Desktop peer session: both attach, WorkspaceExtension includes ReadSkill + skills prompt,
+        // LocalMcpExtension exposes db__query (read-only) and db__migrate.
+        let ws_ref = SessionWorkspaceRef {
+            peer_id: "win-1".into(), peer_name: Some("PC-14900K".into()), root: "D:\\Projects\\Leash".into(),
+            mcp_servers: None, skills: None,
+        };
+        let local_cx = AttachCtx {
+            agent_id: "claude", agent_label: "Claude Code", cwd: "/home/claude",
+            thread: false, project: None, client_id: None, forked_from: None, workspace: Some(&ws_ref),
+        };
+        let ws_binding = ws_ext.attach(&local_cx).unwrap();
+        assert_eq!(ws_binding.get("mode").as_str(), Some("peer"));
+        let instr = ws_ext.instructions(&ws_binding).unwrap().unwrap();
+        assert!(instr.contains("PC-14900K"));
+        assert!(instr.contains("win-build"));
+        let ws_tools = ws_ext.tools(&ws_binding).unwrap();
+        assert!(ws_tools.iter().any(|t| t.get("name").as_str() == Some("ReadSkill")));
+
+        let mcp_binding = mcp_ext.attach(&local_cx).unwrap();
+        assert_eq!(mcp_binding.get("peerId").as_str(), Some("win-1"));
+        let mcp_tools = mcp_ext.fallback_tools("win-1", None);
+        assert!(mcp_tools.iter().any(|t| t.get("name").as_str() == Some("db__query")));
+        assert!(mcp_tools.iter().any(|t| t.get("name").as_str() == Some("db__migrate")));
+    }
+
+    #[test]
+    fn session_workspace_bindings_mark_lists_and_persist() {
+        let tmp = std::env::temp_dir().join(format!("leash-ws-peers-{}", crate::crypto::uuid()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dir = tmp.to_string_lossy().to_string();
+        let ws_ref = SessionWorkspaceRef {
+            peer_id: "win-1".into(), peer_name: Some("PC".into()), root: "D:\\App".into(),
+            mcp_servers: Some(vec!["db".into()]), skills: Some(vec!["win-build".into()]),
+        };
+        {
+            let peers = WorkspacePeers::new(Some(&dir));
+            peers.bind_session("s-1", ws_ref.clone());
+        }
+        let reloaded = WorkspacePeers::new(Some(&dir));
+        assert_eq!(reloaded.session_workspace("s-1"), Some(ws_ref));
+        let mut list = arr![obj! { "sessionId" => "s-1", "_leash" => obj! { "agent" => "claude" } }];
+        reloaded.mark_sessions(&mut list);
+        assert_eq!(list.items()[0].at(&["_leash", "workspace", "root"]).as_str(), Some("D:\\App"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

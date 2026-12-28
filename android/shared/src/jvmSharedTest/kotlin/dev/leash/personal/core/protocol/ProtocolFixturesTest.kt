@@ -150,6 +150,12 @@ class ProtocolFixturesTest {
         "PhoneResponse" to serializer<PhoneResponse>(),
         "PhoneRelayFrame" to serializer<PhoneRelayFrame>(),
         "PresenceFrame" to serializer<PresenceFrame>(),
+        "WorkspaceAnnounceFrame" to serializer<WorkspaceAnnounceFrame>(),
+        "WorkspacesPush" to serializer<WorkspacesPush>(),
+        "WorkspaceRequestPush" to serializer<WorkspaceRequestPush>(),
+        "WorkspaceResponseFrame" to serializer<WorkspaceResponseFrame>(),
+        "WorkspaceCancelPush" to serializer<WorkspaceCancelPush>(),
+        "SessionWorkspaceRef" to serializer<SessionWorkspaceRef>(),
         "LeashMeta" to serializer<LeashMeta>(),
         "CallProblem" to serializer<CallProblem>(),
     )

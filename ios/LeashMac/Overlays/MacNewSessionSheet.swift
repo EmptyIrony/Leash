@@ -1,15 +1,21 @@
+import AppKit
 import SwiftUI
 
-// The Mac's New Conversation sheet, in New Thread's grammar: agent pods with live state, a folder field that takes a
-// typed or pasted path (~ is the agent's home), and a well of that agent's recent folders. One click picks a folder,
-// a double click (or Return) starts there; ↑ / ↓ walk the list and ⌘1…⌘9 pick an agent, so ⌘N then Return starts a
-// conversation in the most recent folder.
+// The Mac's New Conversation sheet, in New Thread's grammar: agent pods with live state, an optional Location switcher
+// (connected desktop peer vs Cloud/Bridge), a folder field that takes a typed or pasted path (~ is the host's home),
+// and a well of recent folders. One click picks a folder, a double click (or Return) starts there; ↑ / ↓ walk the list
+// and ⌘1…⌘9 pick an agent, so ⌘N then Return starts a conversation in the most recent folder.
 
 struct MacNewSessionSheet: View {
     var onCreated: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
     @AppStorage("lastNewAgent") private var agent = "agy"
+    /// `nil` = Cloud (bridge host); non-nil = desktop workspace peerId.
+    @State private var selectedPeerId: String?
+    @State private var selectedMcpIds: Set<String> = []
+    @State private var selectedSkillNames: Set<String> = []
     /// What the field shows and you edit: a short path (~/…) or a full one.
     @State private var folderPath = ""
     /// The full path of the folder last picked from the list or the browser.
@@ -23,21 +29,43 @@ struct MacNewSessionSheet: View {
 
     private enum Field: Hashable { case folder, list }
 
+    private var localController: MacLocalWorkspaceController { MacLocalWorkspaceController.shared }
+    private var onlinePeers: [WorkspacePeerSummary] { model.workspacePeers.filter(\.online) }
+    private var activePeer: WorkspacePeerSummary? {
+        guard let id = selectedPeerId else { return nil }
+        return onlinePeers.first { $0.peerId == id }
+    }
+    private var isLocalPeerThisMac: Bool { activePeer?.peerId == localController.config.peerId }
     private var agentIds: [String] { model.agents.isEmpty ? ["agy"] : model.agents.map(\.id) }
-    private var recent: [String] { model.recentFolders(agent: agent) }
+    private var recent: [String] {
+        if let peer = activePeer {
+            var list = model.recentLocalFolders(peerId: peer.peerId)
+            for root in peer.roots where !list.contains(root) { list.append(root) }
+            return list
+        }
+        return model.recentFolders(agent: agent)
+    }
     private var ready: Bool { model.isReady(agent) }
-    private var canBrowse: Bool { model.isConnected && ready && creating == nil }
+    private var canBrowse: Bool {
+        if activePeer != nil { return isLocalPeerThisMac && creating == nil }
+        return model.isConnected && ready && creating == nil
+    }
     private var canStart: Bool { !resolvedPath.isEmpty && ready && creating == nil }
+
+    private func displayPath(_ cwd: String) -> String {
+        if let peer = activePeer { return model.shortLocalPath(cwd, home: peer.home) }
+        return model.shortPath(cwd, agent: agent)
+    }
 
     /// The folder Start uses: the picked one while the field still shows it, else the field with ~ expanded.
     private var resolvedPath: String {
-        if let s = selectedFolder, folderPath == model.shortPath(s, agent: agent) { return s }
+        if let s = selectedFolder, folderPath == displayPath(s) { return s }
         return expand(folderPath)
     }
 
     /// The well keeps one height across agents (switching never resizes the sheet); short only when no agent has any.
     private var wellHeight: CGFloat {
-        agentIds.contains { !model.recentFolders(agent: $0).isEmpty } ? 236 : 150
+        (agentIds.contains { !model.recentFolders(agent: $0).isEmpty } || !recent.isEmpty) ? 216 : 140
     }
 
     var body: some View {
@@ -45,6 +73,17 @@ struct MacNewSessionSheet: View {
             MacSheetHeader("New Conversation", subtitle: "Pick an agent and a working folder to start a standalone session") { dismiss() }
             VStack(alignment: .leading, spacing: 14) {
                 if agentIds.count > 1 || !ready { agentSection }
+                if !onlinePeers.isEmpty {
+                    MacNewSessionWorkspacePicker(
+                        peers: onlinePeers,
+                        localPeerId: localController.config.peerId,
+                        bridgeHostname: model.bridgeHostname,
+                        selectedPeerId: $selectedPeerId,
+                        selectedMcpIds: $selectedMcpIds,
+                        selectedSkillNames: $selectedSkillNames,
+                        onOpenLocalSettings: { openSettings() }
+                    )
+                }
                 folderSection
                 recentSection
                 if let error { MacSheetBanner.error(error) }
@@ -78,6 +117,7 @@ struct MacNewSessionSheet: View {
         .background(Theme.bgBase)
         .background { agentShortcuts }
         .animation(Motion.quick, value: agent)
+        .animation(Motion.quick, value: selectedPeerId)
         .animation(Motion.layout, value: ready)
         .animation(Motion.layout, value: error)
         .animation(Motion.quick, value: creating)
@@ -91,9 +131,14 @@ struct MacNewSessionSheet: View {
         // a sheet takes focus once it is on screen
         .task { focus = recent.isEmpty ? .folder : .list }
         .onChange(of: agent) { _, _ in
-            resetFolder()
+            if activePeer == nil { resetFolder() }
             error = nil
             focus = recent.isEmpty ? .folder : .list
+        }
+        .onChange(of: selectedPeerId) { _, _ in
+            syncCapabilitiesForActivePeer()
+            resetFolder()
+            error = nil
         }
     }
 
@@ -197,7 +242,13 @@ struct MacNewSessionSheet: View {
     }
 
     private func browseButton(_ title: LocalizedStringKey) -> some View {
-        Button { browsing = true } label: {
+        Button {
+            if isLocalPeerThisMac {
+                pickLocalMacFolder()
+            } else {
+                browsing = true
+            }
+        } label: {
             Label(title, systemImage: "folder.badge.plus")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.accent)
@@ -233,7 +284,7 @@ struct MacNewSessionSheet: View {
                     ForEach(recent, id: \.self) { cwd in
                         MacRecentFolderRow(
                             name: Self.folderName(of: cwd),
-                            path: model.shortPath(cwd, agent: agent),
+                            path: displayPath(cwd),
                             selected: isSelected(cwd),
                             busy: creating == cwd,
                             onSelect: {
@@ -269,32 +320,69 @@ struct MacNewSessionSheet: View {
             Text("No recent folders")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Theme.textSecondary)
-            Text("Type a path above or browse folders on \(model.agentLabel(agent)).")
+            Text(activePeer != nil
+                 ? "Type a folder path above or choose a folder on \(activePeer!.name)."
+                 : "Type a path above or browse folders on \(model.agentLabel(agent)).")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textTertiary)
                 .multilineTextAlignment(.center)
-            browseButton("Browse Folders…")
-                .padding(.top, 2)
+            if canBrowse {
+                browseButton("Browse Folders…")
+                    .padding(.top, 2)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func isSelected(_ cwd: String) -> Bool {
-        selectedFolder == cwd && folderPath == model.shortPath(cwd, agent: agent)
+        selectedFolder == cwd && folderPath == displayPath(cwd)
     }
 
     // MARK: Actions
 
     private func prepare() {
         if !agentIds.contains(agent) { agent = agentIds.first ?? "agy" }
+        if localController.config.enabled, onlinePeers.contains(where: { $0.peerId == localController.config.peerId }) {
+            selectedPeerId = localController.config.peerId
+        } else {
+            selectedPeerId = nil
+        }
+        syncCapabilitiesForActivePeer()
         resetFolder()
     }
 
-    /// The agent's most recent folder, or its home when it has none.
+    private func syncCapabilitiesForActivePeer() {
+        guard let peer = activePeer else {
+            selectedMcpIds = []
+            selectedSkillNames = []
+            return
+        }
+        selectedMcpIds = Set(peer.mcpServers.filter { $0.error == nil }.map(\.id))
+        selectedSkillNames = Set(peer.skills.map(\.name))
+    }
+
+    private func pickLocalMacFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = String(localized: "Choose Folder")
+        if !resolvedPath.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: resolvedPath)
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            choose(url.path)
+        }
+    }
+
+    /// The active host's most recent folder, or its home when it has none.
     private func resetFolder() {
         if let first = recent.first {
             choose(first)
+        } else if let peer = activePeer {
+            selectedFolder = nil
+            folderPath = peer.roots.first.map { displayPath($0) } ?? displayPath(peer.home)
         } else {
             selectedFolder = nil
             folderPath = model.home(for: agent).map { model.shortPath($0, agent: agent) } ?? ""
@@ -303,7 +391,7 @@ struct MacNewSessionSheet: View {
 
     private func choose(_ cwd: String) {
         selectedFolder = cwd
-        folderPath = model.shortPath(cwd, agent: agent)
+        folderPath = displayPath(cwd)
         error = nil
     }
 
@@ -317,10 +405,11 @@ struct MacNewSessionSheet: View {
         return true
     }
 
-    /// "~", "~/…" and "~\\…" are the agent's home (on its own computer); anything else is taken as typed.
+    /// "~", "~/…" and "~\\…" expand against the selected peer's home (or the cloud agent's home).
     private func expand(_ raw: String) -> String {
         let p = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard p == "~" || p.hasPrefix("~/") || p.hasPrefix("~\\"), let home = model.home(for: agent), !home.isEmpty else { return p }
+        let home = activePeer?.home ?? model.home(for: agent)
+        guard p == "~" || p.hasPrefix("~/") || p.hasPrefix("~\\"), let home, !home.isEmpty else { return p }
         if p == "~" { return home }
         let rest = String(p.dropFirst(2))
         if home.contains("\\") && !home.contains("/") {
@@ -347,11 +436,20 @@ struct MacNewSessionSheet: View {
         let cwd = folder ?? resolvedPath
         guard !cwd.isEmpty else { return }
         let a = agent
+        let wsRef: SessionWorkspaceRef? = activePeer.map { peer in
+            SessionWorkspaceRef(
+                peerId: peer.peerId,
+                peerName: peer.name,
+                root: cwd,
+                mcpServers: Array(selectedMcpIds).sorted(),
+                skills: Array(selectedSkillNames).sorted()
+            )
+        }
         creating = cwd
         error = nil
         Task {
             do {
-                let id = try await model.newSession(cwd: cwd, agent: a)
+                let id = try await model.newSession(cwd: cwd, agent: a, workspace: wsRef)
                 creating = nil
                 onCreated(id)
             } catch {

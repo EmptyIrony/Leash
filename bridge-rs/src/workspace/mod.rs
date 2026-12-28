@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 pub mod agentcfg;
 pub mod client;
 mod glob;
+pub mod peer;
 mod regex;
 pub mod settings;
 pub mod ext;
@@ -32,6 +33,7 @@ mod tests;
 
 pub use client::RemoteWorkspaceClient;
 pub use ext::WorkspaceExtension;
+pub use peer::{LocalMcpExtension, WorkspacePeers, LOCAL_MCP_SERVER};
 pub use server::WorkspaceServer;
 pub use settings::{agent_enabled, workspace_setting, TunnelConfig, WorkspaceConfig, WorkspaceSetting};
 
@@ -935,7 +937,8 @@ struct ShellRun { stdout: String, stderr: String, exit_code: Option<i32>, timed_
 
 /// How long to wait for a timed-out shell to exit after the kill request (never an unbounded wait).
 const REAP_AFTER_KILL_MS: u64 = 2_000;
-/// How long the external kill tool (`taskkill` / `kill`) may take before it is abandoned.
+/// How long the external kill tool (`taskkill`) may take before it is abandoned.
+#[cfg(windows)]
 const KILL_TOOL_TIMEOUT_MS: u64 = 1_500;
 
 struct CappedRead { bytes: Vec<u8>, truncated: bool }
@@ -1008,18 +1011,18 @@ fn kill_process_tree(child: &mut Child) -> Vec<String> {
 
 #[cfg(not(windows))]
 fn kill_process_tree(child: &mut Child) -> Vec<String> {
-    // The shell runs in its own process group (see run_shell), so a negative
-    // pid kills the shell and any children it spawned while waiting on pipes.
+    // The shell runs in its own process group (see run_shell), so signaling the
+    // process group stops the shell and any children it spawned while waiting on pipes.
     let mut notes = Vec::new();
     match child.try_wait() {
         Ok(Some(_)) => return notes,
         Ok(None) => {}
         Err(e) => notes.push(format!("could not check whether the shell already exited: {}", e)),
     }
-    let group = format!("-{}", child.id());
-    let mut cmd = Command::new("kill");
-    cmd.args(["-KILL", &group]);
-    run_kill_tool(&mut cmd, &format!("kill -KILL {}", group), &mut notes);
+    let pid = child.id();
+    if !crate::platform::signal(pid, crate::platform::SIGKILL, true) {
+        notes.push(format!("could not signal process group -{}", pid));
+    }
     match child.try_wait() {
         Ok(Some(_)) => {}
         Ok(None) => if let Err(e) = child.kill() { notes.push(format!("could not kill the shell process directly: {}", e)); },
@@ -1039,6 +1042,7 @@ fn wait_exit_bounded(child: &mut Child, timeout_ms: u64) -> std::io::Result<Opti
 }
 
 /// Runs the external kill tool with a bounded wait and reports every way it failed.
+#[cfg(windows)]
 fn run_kill_tool(cmd: &mut Command, what: &str, notes: &mut Vec<String>) {
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     match cmd.spawn() {

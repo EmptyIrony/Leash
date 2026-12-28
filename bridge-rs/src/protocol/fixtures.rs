@@ -236,6 +236,45 @@ fn codex_agent() -> AgentSummary {
     }
 }
 
+fn workspace_peer_summary() -> WorkspacePeerSummary {
+    WorkspacePeerSummary {
+        peer_id: "desktop-win-1".into(),
+        name: "DESKTOP-14900K".into(),
+        platform: WorkspacePeerPlatform::Windows,
+        home: "C:\\Users\\me".into(),
+        roots: vec!["D:\\Projects".into()],
+        mcp_servers: vec![WorkspaceMcpServerInfo {
+            id: "postgres".into(),
+            name: "Postgres".into(),
+            transport: "stdio".into(),
+            tool_count: 2,
+            tools: Some(vec![WorkspaceMcpToolSummary {
+                name: "query".into(),
+                description: Some("Run a read-only SQL query".into()),
+                read_only: Some(true),
+            }]),
+            error: None,
+        }],
+        skills: vec![WorkspaceSkillInfo {
+            name: "rust-audit".into(),
+            description: "Audit Rust invariants and safety boundaries".into(),
+            path: "C:\\Users\\me\\.claude\\skills\\rust-audit\\SKILL.md".into(),
+            source: "claude".into(),
+        }],
+        online: true,
+    }
+}
+
+fn session_workspace_ref() -> SessionWorkspaceRef {
+    SessionWorkspaceRef {
+        peer_id: "desktop-win-1".into(),
+        peer_name: Some("DESKTOP-14900K".into()),
+        root: "D:\\Projects\\Leash".into(),
+        mcp_servers: Some(vec!["postgres".into()]),
+        skills: Some(vec!["rust-audit".into()]),
+    }
+}
+
 fn session_entry() -> SessionEntry {
     SessionEntry {
         session_id: "s-claude-1".into(), agent: "claude".into(), cwd: Some("/Users/me/game".into()), title: Some("Fix the save migration".into()),
@@ -243,6 +282,7 @@ fn session_entry() -> SessionEntry {
         stop_reason: Some("end_turn".into()), turn_ended_at: Some(1797299000000), seen_at: Some(1797298000000), marked_unread: false,
         thread: Some(SessionThreadRef { id: "a1b2c3".into(), title: "Fix the save migration".into(), done: false, earlier: false }),
         project: Some(SessionProjectRef { id: "p1a2b3".into(), name: "Shop and UI".into(), task_id: Some("k7m2".into()), earlier: false, archived: false }),
+        workspace: Some(session_workspace_ref()),
     }
 }
 
@@ -435,6 +475,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             running: vec!["s-claude-1".into()],
             team: Some(BoardSnapshot { threads: vec![], done: vec![], done_today: 0, schedules: vec![], standing: BTreeMap::new(), ..board() }),
             projects: Some(projects_board()),
+            workspaces: Some(vec![workspace_peer_summary()]),
             desk: true,
         }),
         sample("AgentsResult", AgentsResult { agents: vec![agy_agent(), codex_agent()] }),
@@ -465,12 +506,12 @@ pub fn samples() -> Vec<(&'static str, Value)> {
                 SessionEntry {
                     session_id: "s-agy-9".into(), agent: "agy".into(), cwd: None, title: None, updated_at: None, running: true, subagents: 2, loaded: false, pending: 0,
                     locked_by: Some("claude-desktop".into()), stop_reason: None, turn_ended_at: None, seen_at: None, marked_unread: true,
-                    thread: Some(SessionThreadRef { id: "d4e5f6".into(), title: "Ship 1.2".into(), done: true, earlier: true }), project: None,
+                    thread: Some(SessionThreadRef { id: "d4e5f6".into(), title: "Ship 1.2".into(), done: true, earlier: true }), project: None, workspace: None,
                 },
             ],
             failed: vec!["codex".into()],
         }),
-        sample("SessionCreatedPush", SessionCreatedPush { agent_id: "claude".into(), session_id: "s-claude-2".into(), cwd: Some("/Users/me/game".into()) }),
+        sample("SessionCreatedPush", SessionCreatedPush { agent_id: "claude".into(), session_id: "s-claude-2".into(), cwd: Some("/Users/me/game".into()), workspace: Some(session_workspace_ref()) }),
         sample("SessionInfoPush", SessionInfoPush { agent_id: "claude".into(), session_id: "s-claude-1".into(), title: Some("Fix old saves".into()), updated_at: None }),
         sample("SessionFlagsPush", SessionFlagsPush { agent_id: "agy".into(), session_id: "s-agy-9".into(), auto_approve: true }),
         sample("SessionLockedPush", SessionLockedPush { agent_id: "claude".into(), session_id: "s-claude-1".into(), locked_by: "cli".into() }),
@@ -526,7 +567,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
         sample("QuotaParams", QuotaParams { force: Some(true), agent: Some("claude".into()) }),
         sample("MediaParams", MediaParams { session_id: "s-claude-1".into(), media_ref: "m_3".into(), offset: Some(131072), agent: Some("claude".into()) }),
         sample("MediaChunk", MediaChunk { media_ref: "m_3".into(), mime_type: "image/png".into(), offset: 131072, total: 180224, data: "iVBORw0KGgo=".into() }),
-        sample("BrowseParams", BrowseParams { path: Some("/Users/me/game".into()), agent: Some("claude".into()) }),
+        sample("BrowseParams", BrowseParams { path: Some("/Users/me/game".into()), session_id: Some("s-claude-1".into()), agent: Some("claude".into()) }),
         sample("BrowseResult", BrowseResult {
             path: "/Users/me/game".into(), parent: Some("/Users/me".into()), is_git: true, dirs: vec!["Assets".into(), "src".into()], files: vec!["README.md".into()],
         }),
@@ -586,6 +627,25 @@ pub fn samples() -> Vec<(&'static str, Value)> {
         sample("PhoneRelayFrame", PhoneRelayFrame { available: true }),
         sample("PresenceFrame", PresenceFrame { visible: true, desk: Some(false), why: Some("locked".into()) }),
         sample("LinkPathPush", LinkPathPush { kind: LinkPathKind::Relayed, relay: Some("tok".into()) }),
+        sample("WorkspaceAnnounceFrame", {
+            let p = workspace_peer_summary();
+            WorkspaceAnnounceFrame {
+                enabled: true, peer_id: p.peer_id, name: p.name, platform: p.platform,
+                home: p.home, roots: p.roots, mcp_servers: p.mcp_servers, skills: p.skills,
+            }
+        }),
+        sample("WorkspacesPush", WorkspacesPush { peers: vec![workspace_peer_summary()] }),
+        sample("WorkspaceRequestPush", WorkspaceRequestPush {
+            id: "ws-req-1".into(), kind: WorkspaceRequestKind::WorkspaceTool,
+            root: Some("D:\\Projects\\Leash".into()),
+            payload: "{\"tool\":\"Read\",\"arguments\":{\"path\":\"README.md\"}}".into(),
+            timeout_ms: 60000,
+        }),
+        sample("WorkspaceResponseFrame", WorkspaceResponseFrame {
+            id: "ws-req-1".into(), ok: true, payload: Some("{\"text\":\"# Leash\\n\"}".into()), error: None,
+        }),
+        sample("WorkspaceCancelPush", WorkspaceCancelPush { id: "ws-req-1".into() }),
+        sample("SessionWorkspaceRef", session_workspace_ref()),
         sample("LeashMeta", leash_meta()),
         sample("CallProblem", CallProblem {
             kind: CallFailure::AgentNotReady, agent: Some("codex".into()),

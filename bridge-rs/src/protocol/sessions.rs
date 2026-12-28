@@ -3,7 +3,7 @@
 //! `session_unlocked`, `session_rewound`), and who read what (`read`, `bridge/read`, `bridge/noticed`).
 //! The bridge keeps agents' list items as the agents send them and builds these where they go out (router/list.rs).
 
-use super::{Count, Millis, SessionProjectRef};
+use super::{Count, Millis, SessionProjectRef, SessionWorkspaceRef};
 use serde::{Deserialize, Serialize};
 use typeshare_annotation::typeshare;
 
@@ -61,6 +61,9 @@ pub struct SessionEntry {
     /// The project whose coordinator or task it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<SessionProjectRef>,
+    /// Desktop peer workspace binding when this conversation works on a desktop client's local folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<SessionWorkspaceRef>,
 }
 
 /// Every agent's conversations, newest first: the `sessions` push (when the list changed) and the `session/list`
@@ -82,6 +85,8 @@ pub struct SessionCreatedPush {
     pub session_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<SessionWorkspaceRef>,
 }
 
 /// The `session_info` push: the agent retitled a conversation.

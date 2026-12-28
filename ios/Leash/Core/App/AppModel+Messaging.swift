@@ -282,9 +282,23 @@ extension AppModel {
     }
 
     // MARK: files
-    func browse(_ path: String?, agent: String = "agy") async throws -> BrowseResult {
-        try await link.call("bridge/browse", JSON(encoding: BrowseParams(path: path, agent: agent)))
+    func browse(_ path: String?, agent: String = "agy", sessionId: String? = nil) async throws -> BrowseResult {
+        try await link.call("bridge/browse", JSON(encoding: BrowseParams(path: path, sessionId: sessionId, agent: agent)))
             .decoded(as: BrowseResult.self, what: "bridge/browse result")
+    }
+
+    func sendWorkspaceAnnounce(_ frame: WorkspaceAnnounceFrame) {
+        guard let encoded = try? JSON(encoding: frame) else { return }
+        try? link.send(encoded.with("op", "workspace_announce"))
+    }
+
+    func sendWorkspaceResponse(_ frame: WorkspaceResponseFrame) {
+        guard let encoded = try? JSON(encoding: frame) else { return }
+        try? link.send(encoded.with("op", "workspace_response"))
+    }
+
+    func workspacePeer(_ peerId: String) -> WorkspacePeerSummary? {
+        workspacePeers.first { $0.peerId == peerId }
     }
 
     func readFile(_ path: String, agent: String = "agy") async throws -> (text: String?, truncated: Bool, binary: Bool) {
@@ -317,7 +331,16 @@ extension AppModel {
 
     func recentFolders(agent: String) -> [String] {
         var seen = Set<String>(); var out: [String] = []
-        for s in sessions where s.agent == agent && !s.cwd.isEmpty && !s.isTaskWorktree && !seen.contains(s.cwd) {
+        for s in sessions where s.agent == agent && !s.isLocalWorkspace && !s.cwd.isEmpty && !s.isTaskWorktree && !seen.contains(s.cwd) {
+            seen.insert(s.cwd); out.append(s.cwd)
+            if out.count == 12 { break }
+        }
+        return out
+    }
+
+    func recentLocalFolders(peerId: String) -> [String] {
+        var seen = Set<String>(); var out: [String] = []
+        for s in sessions where s.workspace?.peerId == peerId && !s.cwd.isEmpty && !seen.contains(s.cwd) {
             seen.insert(s.cwd); out.append(s.cwd)
             if out.count == 12 { break }
         }
@@ -328,6 +351,12 @@ extension AppModel {
 
     func shortPath(_ p: String, agent: String = "agy") -> String {
         if let h = home(for: agent), p.hasPrefix(h) { return "~" + p.dropFirst(h.count) }
+        return p
+    }
+
+    func shortLocalPath(_ p: String, home: String?) -> String {
+        guard let h = home, !h.isEmpty else { return p }
+        if p.hasPrefix(h) { return "~" + p.dropFirst(h.count) }
         return p
     }
 }

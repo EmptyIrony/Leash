@@ -1364,6 +1364,91 @@ struct ProjectsBoard: Codable, Hashable, Sendable {
     }
 }
 
+/// Operating system of a desktop workspace peer.
+enum WorkspacePeerPlatform: String, Codable, Hashable, Sendable {
+    case macos
+    case windows
+    case linux
+}
+
+/// Summary of one tool exposed by a desktop peer's local MCP server.
+struct WorkspaceMcpToolSummary: Codable, Hashable, Sendable {
+    let name: String
+    let description: String?
+    /// True when the MCP tool carries `annotations.readOnlyHint == true`.
+    let readOnly: Bool?
+
+    init(name: String, description: String?, readOnly: Bool?) {
+        self.name = name
+        self.description = description
+        self.readOnly = readOnly
+    }
+}
+
+/// One local MCP server advertised by a desktop workspace peer.
+struct WorkspaceMcpServerInfo: Codable, Hashable, Sendable {
+    /// Stable identifier for the server (used as namespace prefix on tool names).
+    let id: String
+    let name: String
+    /// `"stdio"` or `"http"`.
+    let transport: String
+    let toolCount: Int
+    let tools: [WorkspaceMcpToolSummary]?
+    /// Last startup or discovery error, if the server failed to load.
+    let error: String?
+
+    init(id: String, name: String, transport: String, toolCount: Int, tools: [WorkspaceMcpToolSummary]?, error: String?) {
+        self.id = id
+        self.name = name
+        self.transport = transport
+        self.toolCount = toolCount
+        self.tools = tools
+        self.error = error
+    }
+}
+
+/// One local Skill (`SKILL.md`) advertised by a desktop workspace peer.
+struct WorkspaceSkillInfo: Codable, Hashable, Sendable {
+    let name: String
+    let description: String
+    /// Path to the skill's `SKILL.md` on the peer computer.
+    let path: String
+    /// Where the skill was discovered (`"claude"`, `"agents"`, `"codex"`, `"project"`, `"custom"`).
+    let source: String
+
+    init(name: String, description: String, path: String, source: String) {
+        self.name = name
+        self.description = description
+        self.path = path
+        self.source = source
+    }
+}
+
+/// A desktop client acting as a local workspace host, as all clients see it in `BridgeInfo.workspaces` and `workspaces`.
+struct WorkspacePeerSummary: Codable, Hashable, Sendable {
+    let peerId: String
+    let name: String
+    let platform: WorkspacePeerPlatform
+    /// Home folder on the peer computer (for `~` shortening).
+    let home: String
+    /// Optional root allowlist; empty means any directory chosen by the user is accepted.
+    let roots: [String]
+    let mcpServers: [WorkspaceMcpServerInfo]
+    let skills: [WorkspaceSkillInfo]
+    let online: Bool
+
+    init(peerId: String, name: String, platform: WorkspacePeerPlatform, home: String, roots: [String], mcpServers: [WorkspaceMcpServerInfo], skills: [WorkspaceSkillInfo], online: Bool) {
+        self.peerId = peerId
+        self.name = name
+        self.platform = platform
+        self.home = home
+        self.roots = roots
+        self.mcpServers = mcpServers
+        self.skills = skills
+        self.online = online
+    }
+}
+
 /// The `ready` push (sent on connect, plus `pending`: the `request` pushes still waiting) and the `bridge/info` result.
 struct BridgeInfo: Codable, Hashable, Sendable {
     let bridge: BridgeHost
@@ -1374,15 +1459,18 @@ struct BridgeInfo: Codable, Hashable, Sendable {
     let team: BoardSnapshot?
     /// The projects (`projects/*`); absent on a bridge without them.
     let projects: ProjectsBoard?
+    /// Connected desktop local workspace peers; absent when none are registered.
+    let workspaces: [WorkspacePeerSummary]?
     /// A Mac with someone at it is connected: it alerts, the phones hold back.
     let desk: Bool
 
-    init(bridge: BridgeHost, agents: [AgentSummary], running: [String], team: BoardSnapshot?, projects: ProjectsBoard?, desk: Bool) {
+    init(bridge: BridgeHost, agents: [AgentSummary], running: [String], team: BoardSnapshot?, projects: ProjectsBoard?, workspaces: [WorkspacePeerSummary]?, desk: Bool) {
         self.bridge = bridge
         self.agents = agents
         self.running = running
         self.team = team
         self.projects = projects
+        self.workspaces = workspaces
         self.desk = desk
     }
 }
@@ -1457,10 +1545,12 @@ struct BridgeNotice: Codable, Hashable, Sendable {
 /// `bridge/browse` params: a folder under the home folder (the home folder itself when absent).
 struct BrowseParams: Codable, Hashable, Sendable {
     let path: String?
+    let sessionId: String?
     let agent: String?
 
-    init(path: String?, agent: String?) {
+    init(path: String?, sessionId: String?, agent: String?) {
         self.path = path
+        self.sessionId = sessionId
         self.agent = agent
     }
 }
@@ -2809,16 +2899,38 @@ struct ResolvedPush: Codable, Hashable, Sendable {
     }
 }
 
+/// Binding of a conversation to a desktop peer's local project directory (and optional MCP/Skill subset).
+/// Passed in `session/new` as `workspace` and carried back on [`SessionEntry`] and [`SessionCreatedPush`].
+struct SessionWorkspaceRef: Codable, Hashable, Sendable {
+    let peerId: String
+    let peerName: String?
+    let root: String
+    /// Optional subset of peer MCP server IDs enabled for this conversation; absent uses all advertised servers.
+    let mcpServers: [String]?
+    /// Optional subset of peer Skill names enabled for this conversation; absent uses all advertised skills.
+    let skills: [String]?
+
+    init(peerId: String, peerName: String?, root: String, mcpServers: [String]?, skills: [String]?) {
+        self.peerId = peerId
+        self.peerName = peerName
+        self.root = root
+        self.mcpServers = mcpServers
+        self.skills = skills
+    }
+}
+
 /// The `session_created` push: a conversation started here (or branched off by undo).
 struct SessionCreatedPush: Codable, Hashable, Sendable {
     let agentId: String
     let sessionId: String
     let cwd: String?
+    let workspace: SessionWorkspaceRef?
 
-    init(agentId: String, sessionId: String, cwd: String?) {
+    init(agentId: String, sessionId: String, cwd: String?, workspace: SessionWorkspaceRef?) {
         self.agentId = agentId
         self.sessionId = sessionId
         self.cwd = cwd
+        self.workspace = workspace
     }
 }
 
@@ -2887,8 +2999,10 @@ struct SessionEntry: Codable, Hashable, Sendable {
     let thread: SessionThreadRef?
     /// The project whose coordinator or task it is.
     let project: SessionProjectRef?
+    /// Desktop peer workspace binding when this conversation works on a desktop client's local folder.
+    let workspace: SessionWorkspaceRef?
 
-    init(sessionId: String, agent: String, cwd: String?, title: String?, updatedAt: String?, running: Bool, subagents: Int, loaded: Bool, pending: Int, lockedBy: String?, stopReason: String?, turnEndedAt: Double?, seenAt: Double?, markedUnread: Bool, thread: SessionThreadRef?, project: SessionProjectRef?) {
+    init(sessionId: String, agent: String, cwd: String?, title: String?, updatedAt: String?, running: Bool, subagents: Int, loaded: Bool, pending: Int, lockedBy: String?, stopReason: String?, turnEndedAt: Double?, seenAt: Double?, markedUnread: Bool, thread: SessionThreadRef?, project: SessionProjectRef?, workspace: SessionWorkspaceRef?) {
         self.sessionId = sessionId
         self.agent = agent
         self.cwd = cwd
@@ -2905,6 +3019,7 @@ struct SessionEntry: Codable, Hashable, Sendable {
         self.markedUnread = markedUnread
         self.thread = thread
         self.project = project
+        self.workspace = workspace
     }
 }
 
@@ -3763,5 +3878,103 @@ struct UsageReport: Codable, Hashable, Sendable {
         self.byModel = byModel
         self.quotaWindows = quotaWindows
         self.pricing = pricing
+    }
+}
+
+/// The `workspace_announce` frame from a desktop client: enables, updates, or disables local workspace hosting on this
+/// WebSocket connection.
+struct WorkspaceAnnounceFrame: Codable, Hashable, Sendable {
+    let enabled: Bool
+    let peerId: String
+    let name: String
+    let platform: WorkspacePeerPlatform
+    let home: String
+    let roots: [String]
+    let mcpServers: [WorkspaceMcpServerInfo]
+    let skills: [WorkspaceSkillInfo]
+
+    init(enabled: Bool, peerId: String, name: String, platform: WorkspacePeerPlatform, home: String, roots: [String], mcpServers: [WorkspaceMcpServerInfo], skills: [WorkspaceSkillInfo]) {
+        self.enabled = enabled
+        self.peerId = peerId
+        self.name = name
+        self.platform = platform
+        self.home = home
+        self.roots = roots
+        self.mcpServers = mcpServers
+        self.skills = skills
+    }
+}
+
+/// The `workspace_cancel` push, to one desktop peer: abort an in-flight [`WorkspaceRequestPush`] (such as a running shell command).
+struct WorkspaceCancelPush: Codable, Hashable, Sendable {
+    let id: String
+
+    init(id: String) {
+        self.id = id
+    }
+}
+
+/// What a [`WorkspaceRequestPush`] asks a desktop peer to execute.
+enum WorkspaceRequestKind: String, Codable, Hashable, Sendable {
+    /// Core confined workspace tool (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`).
+    case workspaceTool
+    /// Return full MCP `tools/list` definitions for the requested local MCP server(s).
+    case mcpListTools
+    /// Invoke a tool on one local MCP server (`serverId`, `tool`, `arguments`).
+    case mcpCallTool
+    /// Read a local Skill's `SKILL.md` (or a file inside that skill's directory).
+    case readSkill
+    /// Browse a folder on the peer (returns `BrowseResult`).
+    case browse
+    /// Read a file on the peer for the Inspector (returns `FileText` or `FileData`).
+    case readFile
+    /// Stream a file chunk on the peer (returns `FileChunk`).
+    case readFileChunk
+    /// Execute a `!` shell command in the session's root on the peer.
+    case shell
+}
+
+/// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a
+/// [`WorkspaceResponseFrame`] of the same `id` within `timeoutMs`.
+struct WorkspaceRequestPush: Codable, Hashable, Sendable {
+    let id: String
+    let kind: WorkspaceRequestKind
+    let root: String?
+    /// JSON-encoded parameters for `kind`.
+    let payload: String
+    let timeoutMs: Double
+
+    init(id: String, kind: WorkspaceRequestKind, root: String?, payload: String, timeoutMs: Double) {
+        self.id = id
+        self.kind = kind
+        self.root = root
+        self.payload = payload
+        self.timeoutMs = timeoutMs
+    }
+}
+
+/// The `workspace_response` frame from a desktop peer answering a [`WorkspaceRequestPush`].
+struct WorkspaceResponseFrame: Codable, Hashable, Sendable {
+    let id: String
+    let ok: Bool
+    /// JSON-encoded result when `ok` is true.
+    let payload: String?
+    /// Error detail when `ok` is false.
+    let error: String?
+
+    init(id: String, ok: Bool, payload: String?, error: String?) {
+        self.id = id
+        self.ok = ok
+        self.payload = payload
+        self.error = error
+    }
+}
+
+/// The `workspaces` push: current online desktop workspace peers connected to this bridge.
+struct WorkspacesPush: Codable, Hashable, Sendable {
+    let peers: [WorkspacePeerSummary]
+
+    init(peers: [WorkspacePeerSummary]) {
+        self.peers = peers
     }
 }

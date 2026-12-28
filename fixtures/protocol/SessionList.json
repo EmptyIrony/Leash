@@ -26,6 +26,17 @@
         "taskId": "k7m2",
         "earlier": false,
         "archived": false
+      },
+      "workspace": {
+        "peerId": "desktop-win-1",
+        "peerName": "DESKTOP-14900K",
+        "root": "D:\\Projects\\Leash",
+        "mcpServers": [
+          "postgres"
+        ],
+        "skills": [
+          "rust-audit"
+        ]
       }
     },
     {

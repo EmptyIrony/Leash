@@ -1,0 +1,37 @@
+{
+  "peers": [
+    {
+      "peerId": "desktop-win-1",
+      "name": "DESKTOP-14900K",
+      "platform": "windows",
+      "home": "C:\\Users\\me",
+      "roots": [
+        "D:\\Projects"
+      ],
+      "mcpServers": [
+        {
+          "id": "postgres",
+          "name": "Postgres",
+          "transport": "stdio",
+          "toolCount": 2,
+          "tools": [
+            {
+              "name": "query",
+              "description": "Run a read-only SQL query",
+              "readOnly": true
+            }
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "rust-audit",
+          "description": "Audit Rust invariants and safety boundaries",
+          "path": "C:\\Users\\me\\.claude\\skills\\rust-audit\\SKILL.md",
+          "source": "claude"
+        }
+      ],
+      "online": true
+    }
+  ]
+}

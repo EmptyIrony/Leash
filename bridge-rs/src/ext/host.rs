@@ -218,9 +218,18 @@ impl ExtensionsApi for ExtensionHost {
         let label = a.get("agentLabel").as_str().unwrap_or(agent_id);
         let client_id = a.get("clientId").as_str().filter(|s| !s.is_empty());
         let forked_from = a.get("forkedFrom").as_str().filter(|s| !s.is_empty());
+        let workspace: Option<crate::protocol::SessionWorkspaceRef> = if a.get("workspace").is_object() {
+            crate::protocol::from_value(a.get("workspace")).ok()
+        } else {
+            None
+        };
         let mut picked = vec![];
         for ext in &self.exts {
-            let cx = AttachCtx { agent_id, agent_label: label, cwd, thread: a.get("thread").truthy(), project: a.get("project").as_str(), client_id, forked_from };
+            let cx = AttachCtx {
+                agent_id, agent_label: label, cwd, thread: a.get("thread").truthy(),
+                project: a.get("project").as_str(), client_id, forked_from,
+                workspace: workspace.as_ref(),
+            };
             let binding = ext.attach(&cx).unwrap_or_else(|e| { self.log(format!("extension {}: attach failed: {}", ext.name(), e)); Value::Null });
             if binding.is_null() || binding.as_bool() == Some(false) { continue; }
             if transport.is_empty() {

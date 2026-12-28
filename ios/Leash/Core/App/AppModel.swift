@@ -57,6 +57,12 @@ final class AppModel {
     /// Every project as the bridge last sent them ({op: "projects"}); nil on a bridge without them. ProjectsModel draws it.
     var projectsBoard: ProjectsBoard?
     var projectsBoardError: String?
+    /// Online desktop local workspace peers connected to this bridge (`ready.workspaces`, `{op: "workspaces"}`).
+    var workspacePeers: [WorkspacePeerSummary] = []
+    /// Desktop shell hooks for handling local workspace requests/cancellations over the bridge WebSocket.
+    @ObservationIgnored var onWorkspaceRequest: ((WorkspaceRequestPush) -> Void)?
+    @ObservationIgnored var onWorkspaceCancel: ((WorkspaceCancelPush) -> Void)?
+    @ObservationIgnored var onBridgeReadyForWorkspace: (() -> Void)?
     var quotas: [String: QuotaInfo] = [:]
     var quotaErrors: [String: String] = [:]
     var usageSupported = false
