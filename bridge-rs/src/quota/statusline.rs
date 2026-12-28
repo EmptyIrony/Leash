@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 const CONPTY: &str = include_str!("conpty.ps1");
 
-/// What to start: the TUI's output goes to `log` (or nowhere); `detached` puts it in a process group of its own.
+/// What to start: the TUI's output goes to `log` (or nowhere); `detached` starts it in a session/process group of its own.
 pub struct SpawnReq<'a> { pub cmd: &'a str, pub args: &'a [String], pub cwd: &'a str, pub env: &'a [(String, String)], pub stdin_pipe: bool, pub log: Option<&'a str>, pub detached: bool }
 /// A started child: its pid, and "exit N" / "signal SIGTERM" once it is gone.
 pub struct Spawned { pub pid: u32, pub exited: Deferred<String> }
@@ -37,9 +37,8 @@ pub fn spawn_real() -> SpawnFn {
         { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }
         let out = |log: Option<&str>| -> std::process::Stdio { log.and_then(|f| std::fs::OpenOptions::new().append(true).open(f).ok()).map(Into::into).unwrap_or(std::process::Stdio::null()) };
         c.stdin(if r.stdin_pipe { std::process::Stdio::piped() } else { std::process::Stdio::null() }).stdout(out(r.log)).stderr(out(r.log));
-        if r.detached { platform::detach(&mut c); }
-        let mut child = c.spawn().map_err(|e| format!("spawn {} {}", r.cmd, crate::acp::io_code(&e)))?;
-        let stdin = child.stdin.take(); // kept open until it exits, as Node's 'pipe' is
+        let mut child = platform::spawn(c, r.detached).map_err(|e| format!("spawn {} {}", r.cmd, crate::acp::io_code(&e)))?;
+        let stdin = child.take_stdin(); // kept open until it exits, as Node's 'pipe' is
         let exited = Deferred::new();
         let d = exited.clone();
         let pid = child.id();

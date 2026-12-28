@@ -15,6 +15,7 @@ use crate::rt;
 use crate::server::Server;
 use crate::usage::cache::{CachePolicy, GEMINI_TTL_MS};
 use std::collections::HashSet;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -261,11 +262,65 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
     hub
 }
 
+/// Ctrl+C / SIGINT, SIGTERM (and SIGHUP on Unix), and Windows console close: stop the main loop and shut down cleanly.
+///
+/// Unix: `ctrlc` with the `termination` feature catches SIGINT, SIGTERM and SIGHUP and sets `STOP` from its
+/// signal-handling thread (the registration error is logged, not discarded).
+///
+/// Windows: `ctrlc` 3.5.4 only calls `ReleaseSemaphore` from its console control handler and returns `TRUE` right away;
+/// the user closure runs on a separate thread. For `CTRL_CLOSE_EVENT` Windows ends the process as soon as the handler
+/// returns, so cleanup could never finish. `signal-mod`'s console handler instead delivers the event synchronously
+/// inside `SetConsoleCtrlHandler` (waking `wait_for_stop`), and for `CTRL_CLOSE_EVENT`/`CTRL_SHUTDOWN_EVENT` keeps the
+/// handler parked for the OS's ~5 s grace period so the main thread can finish cleanup and exit normally.
+#[cfg(unix)]
 static STOP: AtomicBool = AtomicBool::new(false);
 
-/// Ctrl+C / SIGINT, SIGTERM (and SIGHUP on Unix), and Windows console close: stop the main loop and shut down cleanly.
-fn on_signals() {
-    let _ = ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst));
+#[cfg(unix)]
+struct SignalWatch;
+
+#[cfg(unix)]
+fn on_signals() -> Option<SignalWatch> {
+    match ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst)) {
+        Ok(()) => Some(SignalWatch),
+        Err(e) => {
+            log(format!("cannot install SIGINT/SIGTERM/SIGHUP handler: {}; signals will not shut down the bridge cleanly", e));
+            None
+        }
+    }
+}
+
+#[cfg(unix)]
+fn wait_for_stop(_watch: &Option<SignalWatch>) {
+    while !STOP.load(Ordering::SeqCst) { rt::sleep_ms(200); }
+}
+
+/// Windows console control events: Ctrl+C (`Interrupt`), Ctrl+Break (`Quit`), console close / shutdown (`Terminate`).
+#[cfg(windows)]
+struct SignalWatch {
+    token: signal_mod::ShutdownToken,
+    _coord: signal_mod::Coordinator, // dropping it removes the console handler; keep it alive while serving
+}
+
+#[cfg(windows)]
+fn on_signals() -> Option<SignalWatch> {
+    use signal_mod::{Coordinator, Signal, SignalSet};
+    let signals = SignalSet::empty().with(Signal::Interrupt).with(Signal::Quit).with(Signal::Terminate);
+    let coord = Coordinator::builder().signals(signals).build();
+    match coord.install() {
+        Ok(()) => Some(SignalWatch { token: coord.token(), _coord: coord }),
+        Err(e) => {
+            log(format!("cannot install Windows console control handler: {}; Ctrl+C or console close will not shut down cleanly", e));
+            None
+        }
+    }
+}
+
+#[cfg(windows)]
+fn wait_for_stop(watch: &Option<SignalWatch>) {
+    match watch {
+        Some(w) => w.token.wait_blocking(),
+        None => loop { rt::sleep_ms(60_000); },
+    }
 }
 
 pub fn serve(cfg: Value, d: Deps) -> i32 {
@@ -428,8 +483,8 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     rt::set_interval(24 * 60 * 60 * 1000, sync_pricing_task);
     if std::io::IsTerminal::is_terminal(&std::io::stdout()) { super::pair::print_pairing(&cfg, &shared.d); }
 
-    on_signals();
-    while !STOP.load(Ordering::SeqCst) { rt::sleep_ms(200); }
+    let watch = on_signals();
+    wait_for_stop(&watch);
     log("shutting down");
     if let Some(sc) = &sidecar { sc.close_extensions(); }
     router.stop();

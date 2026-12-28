@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Child, Command};
+#[cfg(unix)]
+use process_wrap::std::ChildWrapper;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform { Posix, Win32 }
@@ -283,15 +285,51 @@ pub fn command_for(spec: &SpawnSpec) -> Command {
     c
 }
 
-/// Put a Unix child in a process group of its own (out of the terminal's), so killing the group stops what it started.
-pub fn detach(c: &mut Command) {
+/// A spawned child: a plain `std` child, or on Unix a `process-wrap` session child for a detached spawn.
+pub enum SpawnedChild {
+    Std(Child),
     #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        c.process_group(0);
+    Session(Box<dyn ChildWrapper>),
+}
+
+impl SpawnedChild {
+    pub fn id(&self) -> u32 {
+        match self {
+            Self::Std(c) => c.id(),
+            #[cfg(unix)]
+            Self::Session(c) => c.id(),
+        }
+    }
+    pub fn take_stdin(&mut self) -> Option<std::process::ChildStdin> {
+        match self {
+            Self::Std(c) => c.stdin.take(),
+            #[cfg(unix)]
+            Self::Session(c) => c.stdin().take(),
+        }
+    }
+    pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        match self {
+            Self::Std(c) => c.wait(),
+            #[cfg(unix)]
+            Self::Session(c) => c.wait(),
+        }
+    }
+}
+
+/// Spawn `c`; on Unix with `detached`, start it in a new session (`setsid(2)`: new session and process group, no
+/// controlling terminal) through `process-wrap`'s safe `ProcessSession` wrapper (`pre_exec` itself is unsafe, which
+/// this crate forbids), so killing the group stops everything it started.
+pub fn spawn(mut c: Command, detached: bool) -> std::io::Result<SpawnedChild> {
+    #[cfg(unix)]
+    if detached {
+        use process_wrap::std::{CommandWrap, ProcessSession};
+        let mut wrapped = CommandWrap::from(c);
+        wrapped.wrap(ProcessSession);
+        return wrapped.spawn().map(SpawnedChild::Session);
     }
     #[cfg(not(unix))]
-    let _ = c;
+    let _ = detached;
+    c.spawn().map(SpawnedChild::Std)
 }
 
 pub fn own_pid() -> u32 {
@@ -439,6 +477,32 @@ mod tests {
     use super::*;
     const W: Platform = Platform::Win32;
     const P: Platform = Platform::Posix;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn detached_child_leads_its_own_session() {
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", "sleep 30"]);
+        let mut child = spawn(c, true).unwrap();
+        // /proc/<pid>/stat: "pid (comm) state ppid pgrp session ..."; comm can hold ')' so split after the last one
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id())).unwrap();
+        let rest = stat.rsplit_once(')').unwrap().1.to_string();
+        let f: Vec<&str> = rest.split_whitespace().collect();
+        let (pgrp, session): (u32, u32) = (f[2].parse().unwrap(), f[3].parse().unwrap());
+        assert_eq!(pgrp, child.id(), "detached child must lead its own process group");
+        assert_eq!(session, child.id(), "detached child must lead its own session (setsid)");
+        assert!(signal(child.id(), SIGKILL, true));
+        let _ = child.wait();
+        // a non-detached child stays in the test process's session
+        let mut plain = Command::new("/bin/sh");
+        plain.args(["-c", "sleep 30"]);
+        let mut p = spawn(plain, false).unwrap();
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", p.id())).unwrap();
+        let rest = stat.rsplit_once(')').unwrap().1.to_string();
+        let pf: Vec<&str> = rest.split_whitespace().collect();
+        assert_ne!(pf[3].parse::<u32>().unwrap(), p.id(), "plain child shares our session");
+        assert!(signal(p.id(), SIGKILL, false));
+        let _ = p.wait();
+    }
     #[test]
     fn posix_paths() {
         assert_eq!(resolve(P, &["/home/u", "a/../b"]), "/home/u/b");
