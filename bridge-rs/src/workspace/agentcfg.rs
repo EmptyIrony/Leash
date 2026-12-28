@@ -7,6 +7,7 @@
 
 use super::WORKSPACE_SERVER;
 use crate::json::Value;
+use crate::platform::{self, Platform};
 
 /// The paragraph every agent gets (the reference appendix in docs/remote-workspace.md).
 pub const PROMPT_APPENDIX: &str = "You are connected to the user's remote workspace via the `workspace` MCP server. Your local working directory is an isolated empty stub on the server and does NOT contain the user's files. Always use the `workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) to inspect and modify files or run commands in the user's workspace.";
@@ -62,5 +63,123 @@ pub fn guidance_for(agent_id: &str) -> Value {
         }
     } else {
         obj! { "agent" => agent_id, "promptAppendix" => appendix, "disallowedTools" => claude_disallowed_tools(), "settings" => claude_settings_fragment() }
+    }
+}
+
+// ---------------------------------------------------------------- Phase 3: launch wiring
+
+/// The harness family an agent hub runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentFamily { Claude, Antigravity, Codex, Other }
+
+/// Classifies a hub from its id, label, config `kind` (`claude-local`, `codex-local`), and whether its command is `agy`.
+pub fn family_of(agent_id: &str, agent_label: &str, kind: &str, is_agy: bool) -> AgentFamily {
+    let id = agent_id.to_ascii_lowercase();
+    let label = agent_label.to_ascii_lowercase();
+    if kind == "codex-local" || id.contains("codex") || label.contains("codex") {
+        AgentFamily::Codex
+    } else if is_agy || id == "agy" || id.contains("antigravity") || label.contains("antigravity") {
+        AgentFamily::Antigravity
+    } else if kind == "claude-local" || id.contains("claude") || label.contains("claude") {
+        AgentFamily::Claude
+    } else {
+        AgentFamily::Other
+    }
+}
+
+/// `base` (a hub's config.json `sessionMeta`) with the remote-workspace `disallowedTools` merged into
+/// `claudeCode.options.settings`, keeping every other key (for example the `env` a `--code-mode` Claude entry carries).
+pub fn claude_session_meta_with_workspace(base: Option<&Value>) -> Value {
+    let mut out = match base { Some(v) if v.is_object() => v.clone(), _ => Value::object() };
+    let mut cc = match out.get("claudeCode") { Value::Object(_) => out.get("claudeCode").clone(), _ => Value::object() };
+    let mut opts = match cc.get("options") { Value::Object(_) => cc.get("options").clone(), _ => Value::object() };
+    let mut settings = match opts.get("settings") { Value::Object(_) => opts.get("settings").clone(), _ => Value::object() };
+    let mut tools: Vec<Value> = settings.get("disallowedTools").items().iter().filter_map(|v| v.as_str().map(Value::from)).collect();
+    for t in claude_disallowed_tools() {
+        if !tools.iter().any(|v| v.as_str() == Some(t.as_str())) { tools.push(Value::from(t)); }
+    }
+    settings.set("disallowedTools", Value::Array(tools));
+    opts.set("settings", settings);
+    cc.set("options", opts);
+    out.set("claudeCode", cc);
+    out
+}
+
+/// Where an Antigravity custom agent definition is written, under the CLI's data dir. The exact location and
+/// frontmatter keys still need a live check on Jerry's `agy` version before `antigravityAgent` is turned on.
+pub fn antigravity_agent_path(data_dir: &str, name: &str) -> String {
+    platform::join(Platform::current(), &[data_dir, "agents", &format!("{}.md", name)])
+}
+
+/// Antigravity launch args with `--agent <name>` appended (unchanged when the args already choose an `--agent`).
+pub fn antigravity_args_with_agent(args: &[String], name: &str) -> Vec<String> {
+    if args.iter().any(|a| a == "--agent" || a.starts_with("--agent=")) { return args.to_vec(); }
+    let mut out = args.to_vec();
+    out.push("--agent".into());
+    out.push(name.to_string());
+    out
+}
+
+/// What the bridge applies to one hub's launch args / session preferences.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaunchPlan {
+    pub args: Vec<String>,
+    /// The hub's sessionMeta after the workspace changes (None: the configured value, unchanged).
+    pub session_meta: Option<Value>,
+    /// An Antigravity agent definition file to write: (path, markdown).
+    pub agent_file: Option<(String, String)>,
+    pub notes: Vec<String>,
+}
+
+/// Plans the per-agent wiring for one hub. With `workspace_enabled == false` (and `antigravity_agent_enabled`
+/// irrelevant) the plan is exactly the input: same args, same sessionMeta, no file, no notes.
+pub fn launch_plan(
+    family: AgentFamily,
+    args: &[String],
+    existing_session_meta: Option<&Value>,
+    agy_data_dir: Option<&str>,
+    workspace_enabled: bool,
+    antigravity_agent_enabled: bool,
+) -> LaunchPlan {
+    if !workspace_enabled {
+        return LaunchPlan { args: args.to_vec(), session_meta: existing_session_meta.cloned(), agent_file: None, notes: vec![] };
+    }
+    match family {
+        AgentFamily::Claude => LaunchPlan {
+            args: args.to_vec(),
+            session_meta: Some(claude_session_meta_with_workspace(existing_session_meta)),
+            agent_file: None,
+            notes: vec![format!("sessionMeta disallowedTools: {} local tools disabled; the workspace MCP tools stay available", CLAUDE_CONFLICTING_TOOLS.join(", "))],
+        },
+        AgentFamily::Antigravity => {
+            if !antigravity_agent_enabled {
+                return LaunchPlan {
+                    args: args.to_vec(),
+                    session_meta: existing_session_meta.cloned(),
+                    agent_file: None,
+                    notes: vec!["Antigravity launch args unchanged; set \"workspace\": {\"antigravityAgent\": true} after checking --agent and the agent frontmatter keys on your agy version".into()],
+                };
+            }
+            let Some(dir) = agy_data_dir.filter(|d| !d.is_empty()) else {
+                return LaunchPlan { args: args.to_vec(), session_meta: existing_session_meta.cloned(), agent_file: None, notes: vec!["Antigravity data dir is unknown; --agent workspace was not added".into()] };
+            };
+            if args.iter().any(|a| a == "--agent" || a.starts_with("--agent=")) {
+                return LaunchPlan { args: args.to_vec(), session_meta: existing_session_meta.cloned(), agent_file: None, notes: vec!["Antigravity args already set --agent; left unchanged".into()] };
+            }
+            let path = antigravity_agent_path(dir, WORKSPACE_SERVER);
+            LaunchPlan {
+                args: antigravity_args_with_agent(args, WORKSPACE_SERVER),
+                session_meta: existing_session_meta.cloned(),
+                agent_file: Some((path.clone(), antigravity_agent_markdown(WORKSPACE_SERVER))),
+                notes: vec![format!("Antigravity custom agent written to {} and --agent {} added (verify the frontmatter keys on your agy version)", path, WORKSPACE_SERVER)],
+            }
+        }
+        AgentFamily::Codex => LaunchPlan {
+            args: args.to_vec(),
+            session_meta: existing_session_meta.cloned(),
+            agent_file: None,
+            notes: vec!["Codex gets the prompt appendix only (no disallowedTools denylist)".into()],
+        },
+        AgentFamily::Other => LaunchPlan { args: args.to_vec(), session_meta: existing_session_meta.cloned(), agent_file: None, notes: vec![] },
     }
 }

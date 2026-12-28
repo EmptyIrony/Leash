@@ -64,16 +64,23 @@ pub fn quota(cfg: &Value, d: &Deps) -> i32 {
     }
 }
 
-/// process.env plus the entry's env overrides, minus any user-configured envUnset.
-fn run_env(def: &Value) -> Env {
-    let mut env = platform::process_env();
+/// Every environment variable with this prefix belongs to the bridge's remote workspace (URL, token and any
+/// tunnel secret). Agent subprocesses must never inherit them: an agent could read its own environment.
+const WORKSPACE_ENV_PREFIX: &str = "LEASH_WORKSPACE";
+
+/// process.env plus the entry's env overrides, minus any user-configured envUnset and minus the bridge's own
+/// workspace settings/secrets (`LEASH_WORKSPACE_*`).
+fn run_env(def: &Value) -> Env { run_env_from(platform::process_env(), def) }
+
+fn run_env_from(mut env: Env, def: &Value) -> Env {
     for (k, v) in def.get("env").as_object().into_iter().flat_map(|m| m.iter()) { env.insert(k.clone(), v.to_js_string()); }
     for k in def.get("envUnset").items() { env.remove(k.str_or_empty()); }
+    env.retain(|k, _| !k.starts_with(WORKSPACE_ENV_PREFIX));
     env
 }
 fn env_json(env: &Env) -> Value { let mut o = Value::object(); for (k, v) in env { o.set(k.as_str(), v.as_str()); } o }
 
-struct Shared { d: Deps, cfg: Value, log_once: Arc<dyn Fn(String) + Send + Sync>, host: Arc<ExtensionHost>, fetch: FetchFn, phone: crate::hub::PhoneFactory, usage: crate::usage::UsageStore }
+struct Shared { d: Deps, cfg: Value, log_once: Arc<dyn Fn(String) + Send + Sync>, host: Arc<ExtensionHost>, fetch: FetchFn, phone: crate::hub::PhoneFactory, usage: crate::usage::UsageStore, workspace: Option<crate::workspace::WorkspaceConfig> }
 
 fn make_hub(p: &Planned, s: &Shared) -> Hub {
     let (a, d) = (&p.def, &s.d);
@@ -83,7 +90,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
         v[0] = config::resolve_command(&v[0]);
         v
     });
-    let args: Vec<String> = a.get("args").items().iter().map(|x| x.to_js_string()).collect();
+    let mut args: Vec<String> = a.get("args").items().iter().map(|x| x.to_js_string()).collect();
     if p.ok { log(format!("leash-bridge {}; agent {}: {} {}", BRIDGE_VERSION, p.id, command, args.join(" "))); }
     else { log(format!("agent {} unavailable. {}", p.id, p.hint.clone().unwrap_or_default())); }   // once; the hub then stays down and the phone shows this text
     // agy runs on this computer: lock conversations the Antigravity desktop app is busy with (agylock)
@@ -103,6 +110,24 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
         } else { Locks::Default };
     let home = a.get("home").as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(platform::home_dir);
     let agy_dir = is_agy.then(|| crate::agylock::resolve_agy_data_dir(&args, &home, a.get("dataDir").as_str(), d.platform()));
+    // Remote workspace per-agent wiring (Phase 3): applied only when the workspace is enabled for this agent.
+    // The plan with the workspace off is the exact identity (same args, same sessionMeta, no files written).
+    let ws_enabled = s.workspace.as_ref().is_some_and(|w| crate::workspace::agent_enabled(w.agents.as_deref(), &p.id));
+    let antigravity_opt_in = s.workspace.as_ref().is_some_and(|w| w.antigravity_agent);
+    let family = crate::workspace::agentcfg::family_of(&p.id, &p.label, a.get("kind").str_or_empty(), is_agy);
+    let existing_meta = a.get("sessionMeta").clone();
+    let existing_meta = if existing_meta.is_null() { None } else { Some(existing_meta) };
+    let mut launch = crate::workspace::agentcfg::launch_plan(family, &args, existing_meta.as_ref(), agy_dir.as_deref(), ws_enabled, antigravity_opt_in);
+    if let Some((path, markdown)) = &launch.agent_file {
+        let written = std::path::Path::new(path).parent().map(std::fs::create_dir_all).transpose().and_then(|_| config::write_private(path, markdown));
+        if let Err(e) = written {
+            log(format!("remote workspace [{}]: could not write the Antigravity agent definition {}: {}; keeping the original args", p.id, path, e));
+            launch.args = args.clone();
+        }
+    }
+    for note in &launch.notes { log(format!("remote workspace [{}]: {}", p.id, note)); }
+    args = launch.args;
+    let session_meta = launch.session_meta;
     // agy acp emits no subagent completion events: poll conversation_summaries.db while synthetic subagents are running
     let subagent_status: Option<crate::hub::SubagentStatusFn> = if is_agy && p.ok {
         Some(crate::agylock::subagent_status_fn(agy_dir.clone().unwrap(), d.platform(), Arc::new(|db: &str, q| crate::agylock::read_subagents(db, q))))
@@ -220,7 +245,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
     let hub = Hub::new(HubOptions {
         id: p.id.clone(), label: p.label.clone(), agent_command: command.clone(), agent_args: args,
         agent_cwd: a.get("cwd").as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(platform::home_dir), agent_env,
-        log: log_fn(), home, session_meta: Some(a.get("sessionMeta").clone()).filter(|v| !v.is_null()), helper: helper.clone(),
+        log: log_fn(), home, session_meta, helper: helper.clone(),
         max_listed: a.get("maxListed").as_f64().unwrap_or(0.0) as usize,
         // Claude Code (reached through a helper) drops photo-first sessions from an unscoped list
         list_per_cwd: a.get("listPerCwd").as_bool().unwrap_or(helper.is_some()),
@@ -295,14 +320,40 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     let (team_ext, project_ext) = (Arc::new(TeamExtension::new()), Arc::new(ProjectExtension::new()));
     let mut exts: Vec<Arc<dyn crate::ext::Extension>> = vec![team_ext.clone(), project_ext.clone()];
     // Remote workspace (opt-in): conversations get the workspace machine's tools through the bridge, which keeps the
-    // URL and the Bearer token. Inert unless config.json "workspace" or LEASH_WORKSPACE_URL / LEASH_WORKSPACE_TOKEN
-    // names both a URL and a token.
-    match crate::workspace::workspace_setting(&cfg, &platform::process_env()) {
+    // URL and the token. Inert unless config.json "workspace" or LEASH_WORKSPACE_URL / LEASH_WORKSPACE_TOKEN
+    // names both a URL and a token. A `tunnel://` URL additionally starts the reverse tunnel listener (only when
+    // `workspace.tunnel.listen` is configured) and routes requests over it instead of the HTTP fetch.
+    let ws_setting = crate::workspace::workspace_setting(&cfg, &platform::process_env());
+    let mut workspace_run: Option<crate::workspace::WorkspaceConfig> = None;
+    let mut tunnel_keep: Option<crate::workspace::tunnel::TunnelServer> = None;
+    match &ws_setting {
         crate::workspace::WorkspaceSetting::On(ws) => {
             log(format!("remote workspace: {} (token kept by the bridge)", ws.url));
             if let Some(agents) = &ws.agents { log(format!("remote workspace: agents {}", agents.join(", "))); }
-            let client = crate::workspace::RemoteWorkspaceClient::new(ws.url, ws.token, fetch.clone());
-            exts.push(Arc::new(crate::workspace::WorkspaceExtension::new(Arc::new(client), ws.agents)));
+            let ws_fetch: Result<FetchFn, String> = if crate::workspace::tunnel::is_tunnel_url(&ws.url) {
+                match &ws.tunnel {
+                    Some(t) => match crate::workspace::tunnel::TunnelServer::start(&t.listen, ws.token.clone(), log_fn()) {
+                        Ok(srv) => {
+                            log(format!("remote workspace tunnel: listening on ws://{}{} (Bearer token required; peers dial in)", srv.addr(), crate::workspace::tunnel::TUNNEL_PATH));
+                            let registry = srv.registry();
+                            tunnel_keep = Some(srv);
+                            Ok(registry.fetch_fn())
+                        }
+                        Err(e) => Err(e),
+                    },
+                    None => Err("a tunnel:// URL needs workspace.tunnel.listen".into()),
+                }
+            } else {
+                Ok(fetch.clone())
+            };
+            match ws_fetch {
+                Ok(ws_fetch) => {
+                    let client = crate::workspace::RemoteWorkspaceClient::new(ws.url.clone(), ws.token.clone(), ws_fetch);
+                    exts.push(Arc::new(crate::workspace::WorkspaceExtension::new(Arc::new(client), ws.agents.clone())));
+                    workspace_run = Some(ws.clone());
+                }
+                Err(e) => log(format!("remote workspace off: {}", e)),
+            }
         }
         crate::workspace::WorkspaceSetting::Invalid(why) => log(format!("remote workspace off: {}", why)),
         crate::workspace::WorkspaceSetting::Off => {}
@@ -312,7 +363,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     // Phone Use's operate tool: config.json "typesafe": {"key", "model"}, else TYPESAFE_API_KEY
     let jev = crate::jev::jev_settings(&cfg, &platform::process_env());
     let usage = crate::usage::UsageStore::open_with_jsonl(Some(&dir), crate::usage::JsonlScanConfig::default_local(), log_fn());
-    let shared = Shared { phone: crate::phone::PhoneUse::factory(jev.clone(), Some(fetch.clone())), d, cfg: cfg.clone(), log_once, host: host.clone(), fetch: fetch.clone(), usage: usage.clone() };
+    let shared = Shared { phone: crate::phone::PhoneUse::factory(jev.clone(), Some(fetch.clone())), d, cfg: cfg.clone(), log_once, host: host.clone(), fetch: fetch.clone(), usage: usage.clone(), workspace: workspace_run };
     let hubs: Vec<Hub> = plan.agents.iter().map(|p| make_hub(p, &shared)).collect();
 
     let router = match Router::new(RouterOptions { log: log_fn(), team_file: Some(platform::join(Platform::current(), &[&dir, "team.json"])), projects_dir: Some(dir.clone()), read_file: Some(platform::join(Platform::current(), &[&dir, "reads.json"])), usage: Some(usage.clone()), ..RouterOptions::new(hubs.clone()) }) {
@@ -456,7 +507,32 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     router.stop();
     server.close();
     host.close();
+    if let Some(t) = &tunnel_keep { t.close(); }
     if let Some(sc) = &sidecar { sc.stop(); }
     rt::sleep_ms(500);
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_env_strips_workspace_secrets_and_keeps_other_vars() {
+        let mut base = Env::new();
+        base.insert("PATH".into(), "/usr/bin".into());
+        base.insert("LEASH_WORKSPACE_TOKEN".into(), "secret-workspace-token".into());
+        base.insert("LEASH_WORKSPACE_URL".into(), "http://100.64.0.2:7345/mcp".into());
+        base.insert("LEASH_WORKSPACE_TUNNEL_TOKEN".into(), "tunnel-secret".into());
+        base.insert("DROP_ME".into(), "x".into());
+        let def = obj! { "env" => obj! { "AGENT_FLAG" => "1", "LEASH_WORKSPACE_URL" => "http://injected" }, "envUnset" => arr!["DROP_ME"] };
+        let env = run_env_from(base, &def);
+        assert_eq!(env.get("PATH").map(String::as_str), Some("/usr/bin"));
+        assert_eq!(env.get("AGENT_FLAG").map(String::as_str), Some("1"));
+        assert!(env.get("DROP_ME").is_none(), "envUnset is still honored");
+        for k in ["LEASH_WORKSPACE_TOKEN", "LEASH_WORKSPACE_URL", "LEASH_WORKSPACE_TUNNEL_TOKEN"] {
+            assert!(!env.contains_key(k), "an agent subprocess must not inherit {}", k);
+        }
+        assert!(!env.keys().any(|k| k.starts_with("LEASH_WORKSPACE")));
+    }
 }

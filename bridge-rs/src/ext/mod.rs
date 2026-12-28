@@ -61,6 +61,11 @@ pub trait Extension: Send + Sync {
     fn tools(&self, binding: &Value) -> Result<Vec<Value>, String>;
     /// A string is the tool's text; {content, isError} is passed on; anything else is shown as JSON.
     fn call(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<Value, String>;
+    /// Whether a saved binding may still be served to a conversation of this hub/agent when it is resumed
+    /// (`declarations`). The default keeps every existing extension unchanged; an extension whose policy can
+    /// narrow after a session was bound (the workspace allowlist) overrides it so resuming never re-attaches
+    /// something the current configuration no longer allows.
+    fn allows(&self, _hub_id: &str, _agent_id: &str, _binding: &Value) -> bool { true }
     fn close(&self) {}
 }
 

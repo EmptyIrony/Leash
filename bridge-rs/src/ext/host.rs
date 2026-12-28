@@ -229,8 +229,10 @@ impl ExtensionsApi for ExtensionHost {
         let sid = a.get("sessionId").str_or_empty();
         let kept = self.st.lock().unwrap().hubs.get(hub_id).get(sid).clone();
         let empty = || obj! { "mcpServers" => arr![], "prompts" => arr![], "ids" => arr![], "names" => arr![] };
-        if !kept.is_object() || transport.is_empty() { return Ok(empty()); }
-        let picked = kept.as_object().unwrap().iter().filter_map(|(n, b)| self.ext(n).map(|e| (e.clone(), b.clone()))).collect();
+        if transport.is_empty() { return Ok(empty()); }
+        let Some(kept_map) = kept.as_object() else { return Ok(empty()); };
+        // a binding saved by an earlier session is only re-served when the extension still allows it for this agent
+        let picked = kept_map.iter().filter_map(|(n, b)| self.ext(n).filter(|e| e.allows(hub_id, agent_id, b)).map(|e| (e.clone(), b.clone()))).collect();
         self.open(Open { hub_id, agent_id, cwd, transport, in_mcp, session_id: Some(sid) }, picked)
     }
 

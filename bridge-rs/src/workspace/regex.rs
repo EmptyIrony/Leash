@@ -291,21 +291,24 @@ struct Compiler {
 impl Compiler {
     fn new() -> Compiler { Compiler { insts: Vec::new() } }
 
-    fn emit(&mut self, inst: Inst) -> usize {
+    /// Every instruction emitted goes through here, so the hard cap also holds inside
+    /// repetition loops (not only on entry to `compile`).
+    fn emit(&mut self, inst: Inst) -> Result<usize, String> {
+        if self.insts.len() >= MAX_INSTRUCTIONS { return Err("pattern is too complex".into()); }
         let i = self.insts.len();
         self.insts.push(inst);
-        i
+        Ok(i)
     }
 
     fn compile(&mut self, node: &Node, next: usize) -> Result<usize, String> {
         if self.insts.len() > MAX_INSTRUCTIONS { return Err("pattern is too complex".into()); }
         match node {
             Node::Empty => Ok(next),
-            Node::Char(c) => Ok(self.emit(Inst::Char(CharMatcher::Char(*c), next))),
-            Node::Any => Ok(self.emit(Inst::Char(CharMatcher::Any, next))),
-            Node::Class(cc) => Ok(self.emit(Inst::Char(CharMatcher::Class(cc.clone()), next))),
-            Node::Start => Ok(self.emit(Inst::Start(next))),
-            Node::End => Ok(self.emit(Inst::End(next))),
+            Node::Char(c) => self.emit(Inst::Char(CharMatcher::Char(*c), next)),
+            Node::Any => self.emit(Inst::Char(CharMatcher::Any, next)),
+            Node::Class(cc) => self.emit(Inst::Char(CharMatcher::Class(cc.clone()), next)),
+            Node::Start => self.emit(Inst::Start(next)),
+            Node::End => self.emit(Inst::End(next)),
             Node::Seq(nodes) => {
                 let mut cur = next;
                 for n in nodes.iter().rev() { cur = self.compile(n, cur)?; }
@@ -316,7 +319,7 @@ impl Compiler {
                 for a in alts { starts.push(self.compile(a, next)?); }
                 let Some((&last, rest)) = starts.split_last() else { return Ok(next); };
                 let mut cur = last;
-                for s in rest.iter().rev() { cur = self.emit(Inst::Split(*s, cur)); }
+                for s in rest.iter().rev() { cur = self.emit(Inst::Split(*s, cur))?; }
                 Ok(cur)
             }
             Node::Repeat(inner, min, max) => self.compile_repeat(inner, *min, *max, next),
@@ -330,12 +333,12 @@ impl Compiler {
                 let mut cur = next;
                 for _ in 0..(m - min) {
                     let body = self.compile(inner, cur)?;
-                    cur = self.emit(Inst::Split(body, cur));
+                    cur = self.emit(Inst::Split(body, cur))?;
                 }
                 cur
             }
             None => {
-                let split = self.emit(Inst::Split(0, 0));
+                let split = self.emit(Inst::Split(0, 0))?;
                 let body = self.compile(inner, split)?;
                 self.insts[split] = Inst::Split(body, next);
                 split
@@ -360,15 +363,16 @@ impl Regex {
     pub fn new(pattern: &str, case_insensitive: bool) -> Result<Regex, String> {
         let ast = Parser::new(pattern).parse()?;
         let mut compiler = Compiler::new();
-        let match_idx = compiler.emit(Inst::Match);
+        let match_idx = compiler.emit(Inst::Match)?;
         let start = compiler.compile(&ast, match_idx)?;
         Ok(Regex { insts: compiler.insts, start, case_insensitive })
     }
 
     /// Follows Split/Start/End without recursion and adds the instructions that consume input to `list`.
     /// `seen[pc] == generation` marks a pc already visited for this position (generation is bumped per position).
-    fn add_thread(&self, list: &mut Vec<usize>, seen: &mut [u32], generation: u32, start_pc: usize, pos: usize, len: usize) {
-        let mut stack = vec![start_pc];
+    fn add_thread(&self, list: &mut Vec<usize>, seen: &mut [u32], generation: u32, start_pc: usize, pos: usize, len: usize, stack: &mut Vec<usize>) {
+        stack.clear();
+        stack.push(start_pc);
         while let Some(pc) = stack.pop() {
             if pc >= self.insts.len() || seen[pc] == generation { continue; }
             seen[pc] = generation;
@@ -390,9 +394,10 @@ impl Regex {
         let len = text.chars().count();
         let mut current = Vec::new();
         let mut next = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
         let mut seen = vec![0u32; self.insts.len()];
         let mut generation = 1u32;
-        self.add_thread(&mut current, &mut seen, generation, self.start, 0, len);
+        self.add_thread(&mut current, &mut seen, generation, self.start, 0, len, &mut stack);
         if self.has_match(&current) { return true; }
         for (pos, ch) in text.chars().enumerate() {
             next.clear();
@@ -401,12 +406,12 @@ impl Regex {
             for &pc in &current {
                 if let Inst::Char(m, to) = &self.insts[pc] {
                     if m.matches(ch, self.case_insensitive) {
-                        self.add_thread(&mut next, &mut seen, generation, *to, pos + 1, len);
+                        self.add_thread(&mut next, &mut seen, generation, *to, pos + 1, len, &mut stack);
                     }
                 }
             }
             // Unanchored search: every position is also a possible start.
-            self.add_thread(&mut next, &mut seen, generation, self.start, pos + 1, len);
+            self.add_thread(&mut next, &mut seen, generation, self.start, pos + 1, len, &mut stack);
             if self.has_match(&next) { return true; }
             std::mem::swap(&mut current, &mut next);
         }

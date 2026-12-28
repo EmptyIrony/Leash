@@ -1,21 +1,25 @@
 use super::{finish_reader, parse_cli_args, read_capped, CliParse, Workspace, WorkspaceServer};
-use super::agentcfg;
+use super::agentcfg::{self, AgentFamily};
 use super::client::RemoteWorkspaceClient;
 use super::ext::WorkspaceExtension;
 use super::settings::{workspace_setting, WorkspaceSetting};
+use super::tunnel::{self, TunnelClient, TunnelServer, TUNNEL_PATH};
 use crate::crypto;
 use crate::ext::{ExtensionHost, HostOptions};
-use crate::hub::ExtensionsApi;
+use crate::hub::{ExtensionsApi, LogFn};
 use crate::json::Value;
 use crate::net::{HttpRequest, HttpResponse};
 use crate::rt::Cancel;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
+use tungstenite::protocol::{Role, WebSocket, WebSocketConfig};
+use tungstenite::Message;
 
 struct TempDir { path: PathBuf }
 
@@ -110,7 +114,7 @@ fn read_write_and_edit_work_and_enforce_limits() {
     let many = (1..=30).map(|i| format!("line {}", i)).collect::<Vec<_>>().join("\n");
     tool(&ws, "Write", obj! { "path" => "many.txt", "content" => many }).unwrap();
     let truncated = tool(&ws, "Read", obj! { "path" => "many.txt", "limit" => 10 }).unwrap();
-    assert!(truncated.contains("[truncated: showed lines 1-10 of 30]"), "{}", truncated);
+    assert!(truncated.contains("[truncated: showed lines 1-10; more lines follow]"), "{}", truncated);
 }
 
 #[test]
@@ -350,12 +354,14 @@ fn workspace_settings_come_from_config_or_env_and_stay_off_without_both() {
         }
         _ => panic!("env URL + token must turn the workspace on"),
     }
-    let cfg = obj! { "workspace" => obj! { "url" => " http://100.64.0.2:7345/mcp ", "token" => "cfg-token", "agents" => arr!["claude", " ", "codex"] } };
+    let cfg = obj! { "workspace" => obj! { "url" => " http://100.64.0.2:7345/mcp ", "token" => "cfg-token", "agents" => arr!["claude", " codex "] } };
     match workspace_setting(&cfg, &env(&[("LEASH_WORKSPACE_TOKEN", "env-token")])) {
         WorkspaceSetting::On(ws) => {
             assert_eq!(ws.url, "http://100.64.0.2:7345/mcp");
             assert_eq!(ws.token, "cfg-token", "config.json wins over the environment");
             assert_eq!(ws.agents, Some(vec!["claude".to_string(), "codex".to_string()]));
+            assert!(ws.tunnel.is_none(), "no tunnel listener unless workspace.tunnel.listen is configured");
+            assert!(!ws.antigravity_agent, "Antigravity --agent wiring is opt-in");
         }
         _ => panic!("config entry must turn the workspace on"),
     }
@@ -518,4 +524,584 @@ fn oversized_files_are_refused_or_skipped_and_paths_reject_nul() {
     fs::write(ws.root().join("small.txt"), "anything here\n").unwrap();
     let grep = tool(&ws, "Grep", obj! { "pattern" => "anything" }).unwrap();
     assert!(grep.contains("small.txt:1:anything here") && grep.contains("skipped 1 file(s)"), "{}", grep);
+}
+
+// ---------------------------------------------------------------- bug fixes (PR #6 review)
+
+#[test]
+fn a_failed_replace_never_loses_the_original_file() {
+    let dir = TempDir::new("atomic");
+    let target = dir.path.join("data.txt");
+    let tmp = dir.path.join(".data.txt.tmp");
+    fs::write(&target, "original contents").unwrap();
+    fs::write(&tmp, "new contents").unwrap();
+
+    // Scenario A (Windows-style): replacing rename fails while the target exists; moving the target
+    // aside works; moving the new file into place fails again; the backup is restored.
+    let calls = AtomicUsize::new(0);
+    let rename_a = |from: &std::path::Path, to: &std::path::Path| -> std::io::Result<()> {
+        if from == tmp && to == target {
+            calls.fetch_add(1, Ordering::SeqCst);
+            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "simulated locked target"));
+        }
+        fs::rename(from, to)
+    };
+    let err = Workspace::replace_file(&tmp, &target, &rename_a).unwrap_err();
+    assert!(calls.load(Ordering::SeqCst) >= 2, "both renames into place were attempted");
+    assert!(!err.contains("left at"), "the original was restored: {}", err);
+    assert_eq!(fs::read_to_string(&target).unwrap(), "original contents", "the original file survives a failed replace");
+    assert!(!tmp.exists(), "the temporary file is cleaned up");
+    let leftovers: Vec<_> = fs::read_dir(&dir.path).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(leftovers, vec!["data.txt".to_string()], "no backup is left behind after a clean restore: {:?}", leftovers);
+
+    // Scenario B: the restore also fails: the original stays in the backup and the error names it.
+    fs::write(&tmp, "new contents again").unwrap();
+    let backup_path: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+    let bp = backup_path.clone();
+    let (tmp_b, target_b) = (tmp.clone(), target.clone());
+    let rename_b = move |from: &std::path::Path, to: &std::path::Path| -> std::io::Result<()> {
+        if from == tmp_b && to == target_b {
+            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "simulated locked target"));
+        }
+        if from.extension().and_then(|e| e.to_str()) == Some("bak") && to == target_b {
+            *bp.lock().unwrap() = Some(from.to_path_buf());
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "simulated restore failure"));
+        }
+        fs::rename(from, to)
+    };
+    let err = Workspace::replace_file(&tmp, &target, &rename_b).unwrap_err();
+    let bak = backup_path.lock().unwrap().clone().expect("the backup path was used");
+    assert!(err.contains("left at") && err.contains(&bak.to_string_lossy().to_string()), "{}", err);
+    assert_eq!(fs::read_to_string(&bak).unwrap(), "original contents", "the backup keeps the original bytes");
+    assert!(!target.exists() || fs::read_to_string(&target).unwrap() == "original contents", "the original is never deleted");
+    fs::remove_file(&bak).unwrap();
+
+    // Scenario C: the usual Windows path: replace fails once, backup succeeds, second replace succeeds.
+    let target2 = dir.path.join("data2.txt");
+    let tmp2 = dir.path.join(".data2.txt.tmp");
+    fs::write(&target2, "old").unwrap();
+    fs::write(&tmp2, "new").unwrap();
+    let first = AtomicUsize::new(0);
+    let rename_c = |from: &std::path::Path, to: &std::path::Path| -> std::io::Result<()> {
+        if from == tmp2 && to == target2 && first.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "Windows refuses to rename onto an existing file"));
+        }
+        fs::rename(from, to)
+    };
+    assert_eq!(Workspace::replace_file(&tmp2, &target2, &rename_c).unwrap(), None);
+    assert_eq!(fs::read_to_string(&target2).unwrap(), "new");
+    assert!(!tmp2.exists());
+    let baks: Vec<_> = fs::read_dir(&dir.path).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".bak")).collect();
+    assert!(baks.is_empty(), "backups are removed after a successful replace: {:?}", baks);
+}
+
+#[test]
+fn bash_timeout_is_bounded_and_reports_cleanup_problems() {
+    let dir = TempDir::new("timeout-bound");
+    let ws = workspace(&dir);
+    let slow = if cfg!(windows) { "ping -n 30 127.0.0.1 > nul" } else { "sleep 30" };
+    let started = Instant::now();
+    let out = bash_text(&ws, obj! { "command" => slow, "timeout_ms" => 120 });
+    let elapsed = started.elapsed();
+    assert!(out.contains("timedOut: true"), "{}", out);
+    assert!(out.contains("exitCode: null"), "{}", out);
+    assert!(elapsed < Duration::from_secs(5), "a timed-out shell must not hang: took {:?}", elapsed);
+}
+
+#[test]
+fn concurrent_edits_on_the_same_file_are_all_preserved() {
+    let dir = TempDir::new("concurrent-edit");
+    let ws = workspace(&dir);
+    let lines: Vec<String> = (0..8).map(|i| format!("line-{}", i)).collect();
+    tool(&ws, "Write", obj! { "path" => "shared.txt", "content" => lines.join("\n") + "\n" }).unwrap();
+    let threads = 4usize;
+    let barrier = Arc::new(Barrier::new(threads));
+    let mut handles = Vec::new();
+    for t in 0..threads {
+        let ws = ws.clone();
+        let barrier = barrier.clone();
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            let from = format!("line-{}", t);
+            let to = format!("LINE-{}", t);
+            tool(&ws, "Edit", obj! { "path" => "shared.txt", "old_string" => from, "new_string" => to })
+        }));
+    }
+    for h in handles {
+        h.join().unwrap().expect("each concurrent edit must succeed (serialized per path)");
+    }
+    let final_text = fs::read_to_string(ws.root().join("shared.txt")).unwrap();
+    let expected: Vec<String> = (0..8).map(|i| format!("{}-{}", if i < threads { "LINE" } else { "line" }, i)).collect();
+    assert_eq!(final_text, expected.join("\n") + "\n", "no edit may be lost to a lost-update race");
+}
+
+#[test]
+fn read_and_grep_stream_files_without_loading_them_whole() {
+    let dir = TempDir::new("stream");
+    let ws = workspace(&dir);
+
+    // limit stops early; the note says more lines follow (no need to read the rest of the file)
+    let many: String = (1..=5000).map(|i| format!("row {}\n", i)).collect();
+    fs::write(ws.root().join("many.txt"), &many).unwrap();
+    let head = tool(&ws, "Read", obj! { "path" => "many.txt", "limit" => 3 }).unwrap();
+    assert_eq!(head, "1\trow 1\n2\trow 2\n3\trow 3\n[truncated: showed lines 1-3; more lines follow]");
+    let tail = tool(&ws, "Read", obj! { "path" => "many.txt", "offset" => 4999 }).unwrap();
+    assert_eq!(tail, "4999\trow 4999\n5000\trow 5000");
+
+    // a single gigantic line (no newline at all) is handled without buffering it whole
+    let huge_line = "x".repeat(3 * 1024 * 1024);
+    fs::write(ws.root().join("one-line.txt"), &huge_line).unwrap();
+    let started = Instant::now();
+    let out = tool(&ws, "Read", obj! { "path" => "one-line.txt" }).unwrap();
+    assert_eq!(out, "[truncated: output byte cap reached before line 1]");
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    // the 128 KiB output cap stops in the middle of a file with many medium lines
+    let medium: String = (0..2000).map(|_| format!("{}\n", "y".repeat(1000))).collect();
+    fs::write(ws.root().join("medium.txt"), &medium).unwrap();
+    let capped = tool(&ws, "Read", obj! { "path" => "medium.txt", "limit" => 2000 }).unwrap();
+    assert!(capped.contains("[truncated: showed lines 1-"), "{}", &capped[capped.len().saturating_sub(120)..]);
+    assert!(capped.len() < 129 * 1024, "output stays within the cap: {}", capped.len());
+
+    // Grep streams lines too: binary files are skipped from the first bytes, long lines are bounded
+    let mut binary = vec![0u8, 1, 2, 3];
+    binary.extend_from_slice(b"needle-in-binary\n");
+    fs::write(ws.root().join("binary.dat"), binary).unwrap();
+    let long_line = format!("needle {}\n", "z".repeat(100 * 1024));
+    fs::write(ws.root().join("long.txt"), long_line).unwrap();
+    fs::write(ws.root().join("plain.txt"), "first line\nneedle here\nlast needle\n").unwrap();
+    let hits = tool(&ws, "Grep", obj! { "pattern" => "needle" }).unwrap();
+    assert!(hits.contains("plain.txt:2:needle here"), "{}", hits);
+    assert!(hits.contains("plain.txt:3:last needle"), "{}", hits);
+    assert!(!hits.contains("binary.dat"), "binary files are skipped: {}", hits);
+    assert!(hits.contains("long.txt:1:needle ") && hits.contains("[line truncated]"), "{}", hits);
+}
+
+#[test]
+fn edit_with_lf_old_string_matches_a_crlf_file_and_keeps_crlf() {
+    let dir = TempDir::new("crlf");
+    let ws = workspace(&dir);
+    let path = ws.root().join("windows.txt");
+    fs::write(&path, "first\r\nsecond\r\nthird\r\nfourth\r\n").unwrap();
+
+    // Read shows lines without the \r, so an agent builds a multi-line old_string with \n
+    let read = tool(&ws, "Read", obj! { "path" => "windows.txt" }).unwrap();
+    assert_eq!(read, "1\tfirst\n2\tsecond\n3\tthird\n4\tfourth");
+
+    let edited = tool(&ws, "Edit", obj! { "path" => "windows.txt", "old_string" => "second\nthird", "new_string" => "SECOND\nTHIRD" }).unwrap();
+    assert!(edited.starts_with("Edited windows.txt (line 2)"), "{}", edited);
+    let bytes = fs::read(&path).unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(text, "first\r\nSECOND\r\nTHIRD\r\nfourth\r\n", "the edit applies and every CRLF is preserved");
+    assert!(!text.contains("\r\r\n"), "no doubled CR is introduced");
+
+    // an exact CRLF old_string still matches first
+    tool(&ws, "Edit", obj! { "path" => "windows.txt", "old_string" => "THIRD\r\nfourth", "new_string" => "THIRD\r\nFOURTH" }).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "first\r\nSECOND\r\nTHIRD\r\nFOURTH\r\n");
+
+    // ambiguous after normalization: strictly refused like the exact path
+    fs::write(&path, "a\r\nb\r\na\r\nb\r\n").unwrap();
+    let err = tool(&ws, "Edit", obj! { "path" => "windows.txt", "old_string" => "a\nb", "new_string" => "x" }).unwrap_err();
+    assert!(err.contains("matched 2 times"), "{}", err);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "a\r\nb\r\na\r\nb\r\n", "a refused edit leaves the file untouched");
+
+    // not found even after normalization
+    fs::write(&path, "only\r\nlines\r\n").unwrap();
+    let err = tool(&ws, "Edit", obj! { "path" => "windows.txt", "old_string" => "missing\nline", "new_string" => "x" }).unwrap_err();
+    assert!(err.contains("not found"), "{}", err);
+}
+
+#[test]
+fn workspace_agents_allowlist_is_strict_and_never_fails_open() {
+    let env: HashMap<String, String> = HashMap::new();
+    let base = |extra: Value| -> Value {
+        let mut w = obj! { "url" => "http://100.64.0.2:7345/mcp", "token" => "t" };
+        for (k, v) in extra.as_object().into_iter().flat_map(|m| m.iter()) { w.set(k.as_str(), v.clone()); }
+        obj! { "workspace" => w }
+    };
+    // absent agents: every agent
+    match workspace_setting(&base(Value::object()), &env) { WorkspaceSetting::On(c) => assert_eq!(c.agents, None), _ => panic!("absent agents must be on") }
+    // explicit empty list: invalid, never "all agents"
+    match workspace_setting(&base(obj! { "agents" => arr![] }), &env) {
+        WorkspaceSetting::Invalid(why) => assert!(why.contains("agents"), "{}", why),
+        _ => panic!("an empty agents allowlist must be refused, not treated as all agents"),
+    }
+    // blank or non-string entries: invalid
+    for bad in [obj! { "agents" => arr!["claude", "  "] }, obj! { "agents" => arr!["claude", 7] }, obj! { "agents" => "claude" }, obj! { "agents" => obj! { "claude" => true } }] {
+        assert!(matches!(workspace_setting(&base(bad), &env), WorkspaceSetting::Invalid(_)), "malformed agents must be invalid");
+    }
+    // valid allowlist
+    match workspace_setting(&base(obj! { "agents" => arr![" claude ", "codex"] }), &env) {
+        WorkspaceSetting::On(c) => assert_eq!(c.agents, Some(vec!["claude".to_string(), "codex".to_string()])),
+        _ => panic!("valid allowlist must be on"),
+    }
+    assert!(super::agent_enabled(None, "anyone"));
+    assert!(super::agent_enabled(Some(&["claude".to_string()]), "claude"));
+    assert!(!super::agent_enabled(Some(&["claude".to_string()]), "codex"));
+    assert!(!super::agent_enabled(Some(&[]), "claude"), "an empty slice allows nobody");
+}
+
+#[test]
+fn resuming_a_session_does_not_reattach_workspace_excluded_by_agents() {
+    let state = TempDir::new("resume-state");
+    let state_dir = Some(state.path.to_string_lossy().into_owned());
+    let make_ext = |agents: Option<Vec<String>>| -> Arc<dyn crate::ext::Extension> {
+        let client = Arc::new(RemoteWorkspaceClient::new("http://127.0.0.1:9/mcp", "tok", Arc::new(|_| Err("unused".into()))));
+        Arc::new(WorkspaceExtension::new(client, agents))
+    };
+    // Session s1 was created while "claude" was in the allowlist, so extensions.json records the binding.
+    let host_a = ExtensionHost::new(HostOptions { extensions: vec![make_ext(Some(vec!["claude".into()]))], state_dir: state_dir.clone(), version: "0".into(), log: Arc::new(|_| {}), relay_command: vec![] });
+    let declared = host_a.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/w", "transport" => "acp" }).unwrap();
+    assert_eq!(declared.get("names").to_json(), r#"["workspace"]"#);
+    host_a.bind(&declared.get("ids"), "s1");
+    host_a.close();
+
+    // The allowlist is later narrowed to exclude claude: resuming s1 must not bring workspace back.
+    let host_b = ExtensionHost::new(HostOptions { extensions: vec![make_ext(Some(vec!["codex".into()]))], state_dir: state_dir.clone(), version: "0".into(), log: Arc::new(|_| {}), relay_command: vec![] });
+    let resumed = host_b.declarations(obj! { "hubId" => "claude", "agentId" => "claude", "sessionId" => "s1", "transport" => "acp" }).unwrap();
+    assert!(resumed.get("names").items().is_empty(), "{}", resumed.to_json());
+    assert!(resumed.get("mcpServers").items().is_empty(), "{}", resumed.to_json());
+    assert!(resumed.get("prompts").items().is_empty(), "{}", resumed.to_json());
+    host_b.close();
+
+    // Still allowed: the same resume attaches workspace as before.
+    let host_c = ExtensionHost::new(HostOptions { extensions: vec![make_ext(Some(vec!["claude".into()]))], state_dir, version: "0".into(), log: Arc::new(|_| {}), relay_command: vec![] });
+    let resumed = host_c.declarations(obj! { "hubId" => "claude", "agentId" => "claude", "sessionId" => "s1", "transport" => "acp" }).unwrap();
+    assert_eq!(resumed.get("names").to_json(), r#"["workspace"]"#);
+    host_c.close();
+}
+
+// ---------------------------------------------------------------- Phase 3: reverse tunnel
+
+fn wait_until(timeout_ms: u64, mut cond: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(timeout_ms) {
+        if cond() { return true; }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    cond()
+}
+
+fn capture_log() -> (LogFn, Arc<Mutex<Vec<String>>>) {
+    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+    let l2 = logs.clone();
+    let log: LogFn = Arc::new(move |s: String| l2.lock().unwrap().push(s));
+    (log, logs)
+}
+
+#[test]
+fn tunnel_settings_parse_and_the_listener_stays_off_by_default() {
+    let env: HashMap<String, String> = HashMap::new();
+    assert!(tunnel::is_tunnel_url("tunnel://windows/mcp"));
+    assert_eq!(tunnel::tunnel_peer_id("tunnel://windows/mcp").as_deref(), Some("windows"));
+    assert_eq!(tunnel::tunnel_peer_id("tunnel://win-box.local"), Some("win-box.local".to_string()));
+    assert!(tunnel::tunnel_peer_id("tunnel:///mcp").is_none());
+    assert!(tunnel::tunnel_peer_id("tunnel://bad peer/mcp").is_none());
+    assert!(tunnel::valid_peer_id("windows-1.a_b"));
+
+    let cfg = obj! { "workspace" => obj! { "url" => "tunnel://windows/mcp", "token" => "s", "tunnel" => obj! { "listen" => " 127.0.0.1:7346 " } } };
+    match workspace_setting(&cfg, &env) {
+        WorkspaceSetting::On(ws) => {
+            assert_eq!(ws.url, "tunnel://windows/mcp");
+            assert_eq!(ws.tunnel, Some(super::TunnelConfig { listen: "127.0.0.1:7346".into() }));
+            assert_eq!(ws.agents, None);
+            assert!(!ws.antigravity_agent);
+        }
+        _ => panic!("tunnel URL + tunnel.listen must be valid"),
+    }
+    // tunnel URL without the explicit listener is invalid (no listener is ever started implicitly)
+    let no_listener = obj! { "workspace" => obj! { "url" => "tunnel://windows/mcp", "token" => "s" } };
+    match workspace_setting(&no_listener, &env) { WorkspaceSetting::Invalid(why) => assert!(why.contains("tunnel"), "{}", why), _ => panic!("must be invalid") }
+    // listener without a tunnel URL
+    let stray = obj! { "workspace" => obj! { "url" => "http://100.64.0.2:7345/mcp", "token" => "s", "tunnel" => obj! { "listen" => "127.0.0.1:7346" } } };
+    assert!(matches!(workspace_setting(&stray, &env), WorkspaceSetting::Invalid(_)));
+    // missing listen / bad peer id
+    assert!(matches!(workspace_setting(&obj! { "workspace" => obj! { "url" => "tunnel://windows/mcp", "token" => "s", "tunnel" => obj! { "listen" => " " } } }, &env), WorkspaceSetting::Invalid(_)));
+    assert!(matches!(workspace_setting(&obj! { "workspace" => obj! { "url" => "tunnel://bad peer/mcp", "token" => "s", "tunnel" => obj! { "listen" => "127.0.0.1:7346" } } }, &env), WorkspaceSetting::Invalid(_)));
+    // antigravityAgent must be a boolean
+    assert!(matches!(workspace_setting(&obj! { "workspace" => obj! { "url" => "http://x/mcp", "token" => "t", "antigravityAgent" => "yes" } }, &env), WorkspaceSetting::Invalid(_)));
+    match workspace_setting(&obj! { "workspace" => obj! { "url" => "http://x/mcp", "token" => "t", "antigravityAgent" => true } }, &env) {
+        WorkspaceSetting::On(ws) => assert!(ws.antigravity_agent && ws.tunnel.is_none()),
+        _ => panic!("antigravityAgent: true must parse"),
+    }
+    // TunnelClient validates its arguments before starting any thread
+    let log: LogFn = Arc::new(|_| {});
+    let dir = TempDir::new("tunnel-args");
+    assert!(TunnelClient::start(&dir.path, "http://127.0.0.1:1/x", "t".into(), "windows".into(), log.clone()).err().expect("error").contains("ws://"));
+    assert!(TunnelClient::start(&dir.path, "ws://127.0.0.1:1/x", "t".into(), "bad peer".into(), log.clone()).err().expect("error").contains("peer id"));
+    assert!(TunnelClient::start(&dir.path, "ws://127.0.0.1:1/x", "".into(), "windows".into(), log).err().expect("error").contains("token"));
+}
+
+#[test]
+fn reverse_tunnel_end_to_end_tools_list_and_calls() {
+    let dir = TempDir::new("tunnel-ws");
+    let (log, logs) = capture_log();
+    let token = "tunnel-secret-token-xyz";
+    let server = TunnelServer::start("127.0.0.1:0", token.to_string(), log.clone()).unwrap();
+    let registry = server.registry();
+    let ws_url = format!("ws://{}{}", server.addr(), TUNNEL_PATH);
+    let client = TunnelClient::start(&dir.path, &ws_url, token.to_string(), "windows".to_string(), log.clone()).unwrap();
+    assert_eq!(client.root(), fs::canonicalize(&dir.path).unwrap());
+    assert!(wait_until(5000, || registry.is_connected("windows")), "the Windows peer must register over its outbound WebSocket");
+
+    let ws_client = Arc::new(RemoteWorkspaceClient::new("tunnel://windows/mcp", token, registry.fetch_fn()));
+    let ext = Arc::new(WorkspaceExtension::new(ws_client.clone(), None));
+    let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: log.clone(), relay_command: vec![] });
+    let declared = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/stub", "transport" => "acp" }).unwrap();
+    assert_eq!(declared.get("names").to_json(), r#"["workspace"]"#);
+    assert!(!declared.to_json().contains(token));
+    let server_id = declared.get("mcpServers").idx(0).get("serverId").to_js_string();
+    host.bind(&declared.get("ids"), "s1");
+
+    let listed = host.handle("claude", obj! { "serverId" => server_id.as_str(), "method" => "tools/list", "params" => Value::object() }, Cancel::new()).unwrap();
+    let tools: Vec<String> = listed.at(&["result", "tools"]).items().iter().map(|t| t.get("name").to_js_string()).collect();
+    assert_eq!(tools, ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]);
+    assert!(!listed.to_json().contains(token));
+    assert!(registry.completed_requests() >= 3, "initialize, initialized and tools/list all went through the tunnel");
+
+    let write = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Write", "arguments" => obj! { "path" => "tunnel/hello.txt", "content" => "tunnel hi\n" } } };
+    let wrote = host.handle("claude", write, Cancel::new()).unwrap();
+    assert_eq!(wrote.at(&["result", "isError"]).as_bool(), Some(false), "{}", wrote.to_json());
+    assert!(wrote.at(&["result", "content"]).idx(0).get("text").str_or_empty().contains("Wrote 10 bytes to tunnel/hello.txt"), "{}", wrote.to_json());
+    assert_eq!(fs::read_to_string(dir.path.join("tunnel/hello.txt")).unwrap(), "tunnel hi\n");
+
+    let read = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Read", "arguments" => obj! { "path" => "tunnel/hello.txt" } } };
+    let got = host.handle("claude", read, Cancel::new()).unwrap();
+    assert!(got.at(&["result", "content"]).idx(0).get("text").str_or_empty().contains("1\ttunnel hi"), "{}", got.to_json());
+    assert!(!got.to_json().contains(token));
+
+    let bash = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Bash", "arguments" => obj! { "command" => "echo tunnel-bash" } } };
+    let ran = host.handle("claude", bash, Cancel::new()).unwrap();
+    let bash_text = ran.at(&["result", "content"]).idx(0).get("text").str_or_empty().to_string();
+    assert_eq!(ran.at(&["result", "isError"]).as_bool(), Some(false), "{}", bash_text);
+    assert!(bash_text.contains("exitCode: 0") && bash_text.contains("tunnel-bash"), "{}", bash_text);
+    assert!(registry.completed_requests() >= 6, "each MCP call crossed the tunnel");
+
+    // a wrong token is refused at the bridge's tunnel seam (HTTP 401) without echoing it
+    let bad = RemoteWorkspaceClient::new("tunnel://windows/mcp", "wrong-secret-token-abc", registry.fetch_fn());
+    let err = bad.list_tools().unwrap_err();
+    assert!(err.contains("HTTP 401") && !err.contains("wrong-secret-token-abc"), "{}", err);
+    let err = bad.call_tool("Read", &obj! { "path" => "x" }, &Cancel::new()).unwrap_err();
+    assert!(err.contains("HTTP 401") && !err.contains("wrong-secret-token-abc"), "{}", err);
+
+    // a peer that is not connected fails cleanly too
+    let missing = RemoteWorkspaceClient::new("tunnel://nowhere/mcp", token, registry.fetch_fn());
+    let err = missing.list_tools().unwrap_err();
+    assert!(err.contains("no workspace peer \"nowhere\"") && !err.contains(token), "{}", err);
+
+    host.close();
+    client.close();
+    assert!(wait_until(5000, || !registry.is_connected("windows")), "closing the Windows client unregisters the peer");
+    assert_eq!(registry.peer_ids(), Vec::<String>::new());
+    server.close();
+    let all_logs = logs.lock().unwrap().join("\n");
+    assert!(!all_logs.contains(token), "the token must never appear in the logs: {}", all_logs);
+}
+
+#[test]
+fn reverse_tunnel_rejects_a_wrong_or_missing_token_without_echoing_it() {
+    let (log, logs) = capture_log();
+    let right = "right-secret-token-123";
+    let wrong = "wrong-secret-token-456";
+    let server = TunnelServer::start("127.0.0.1:0", right.to_string(), log.clone()).unwrap();
+    let registry = server.registry();
+
+    // raw upgrade attempts: no token and a wrong token both get 401
+    for auth in [None, Some("Bearer nope")] {
+        let mut stream = TcpStream::connect(server.addr()).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let key = crypto::base64(&crypto::random_bytes(16));
+        let mut req = format!("GET {} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n", TUNNEL_PATH, key);
+        if let Some(a) = auth { req.push_str(&format!("Authorization: {}\r\n", a)); }
+        req.push_str("\r\n");
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut r = std::io::BufReader::new(stream);
+        let (status, _) = crate::ws::read_response(&mut r).unwrap();
+        assert_eq!(status, 401);
+    }
+
+    let ws_url = format!("ws://{}{}", server.addr(), TUNNEL_PATH);
+    let dir = TempDir::new("tunnel-wrong");
+    let client = TunnelClient::start(&dir.path, &ws_url, wrong.to_string(), "windows".to_string(), log.clone()).unwrap();
+    assert!(wait_until(5000, || logs.lock().unwrap().iter().any(|l| l.contains("refused the workspace token (HTTP 401)"))), "the wrong token must be reported: {:?}", logs.lock().unwrap());
+    assert_eq!(registry.peer_ids(), Vec::<String>::new(), "a refused peer never registers");
+    client.close();
+    server.close();
+    let all_logs = logs.lock().unwrap().join("\n");
+    assert!(!all_logs.contains(wrong) && !all_logs.contains(right), "neither token may appear in the logs: {}", all_logs);
+}
+
+fn fake_tunnel_peer(addr: SocketAddr, token: &str, peer_id: &str) -> WebSocket<TcpStream> {
+    let stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let key = crypto::base64(&crypto::random_bytes(16));
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {}\r\n\r\n",
+        TUNNEL_PATH, key, token
+    );
+    let mut w = &stream;
+    w.write_all(req.as_bytes()).unwrap();
+    let mut r = std::io::BufReader::new(stream.try_clone().unwrap());
+    let (status, _) = crate::ws::read_response(&mut r).unwrap();
+    assert_eq!(status, 101, "the fake peer's upgrade must succeed");
+    let early = r.buffer().to_vec();
+    let stream = r.into_inner();
+    let cfg = WebSocketConfig::default().max_message_size(Some(24 << 20)).max_frame_size(Some(24 << 20));
+    let mut ws = WebSocket::from_partially_read(stream, early, Role::Client, Some(cfg));
+    ws.send(Message::text(obj! { "type" => "workspace_register", "id" => peer_id, "root" => "/fake", "version" => "test" }.to_json())).unwrap();
+    ws
+}
+
+#[test]
+fn reverse_tunnel_timeout_and_disconnect_fail_cleanly() {
+    let (log, logs) = capture_log();
+    let token = "tunnel-timeout-token";
+    let server = TunnelServer::start("127.0.0.1:0", token.to_string(), log.clone()).unwrap();
+    let registry = server.registry();
+    let fetch = registry.fetch_fn();
+    let init_body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#.to_string();
+
+    // 1) a peer that never answers: the request times out promptly and the pending entry is removed
+    let mut slow = fake_tunnel_peer(server.addr(), token, "slow");
+    assert!(wait_until(3000, || registry.is_connected("slow")));
+    let req = HttpRequest::post("tunnel://slow/mcp", init_body.clone()).header("authorization", format!("Bearer {}", token)).timeout(250);
+    let started = Instant::now();
+    let err = fetch(req).unwrap_err();
+    assert!(err.contains("timed out") && err.contains("250"), "{}", err);
+    assert!(!err.contains(token), "{}", err);
+    assert!(started.elapsed() < Duration::from_millis(3000), "timeout must be prompt (not the 60 s heartbeat): {:?}", started.elapsed());
+    assert_eq!(registry.pending_count("slow"), 0, "a timed-out request is removed from the pending map");
+    // the late answer arrives and is ignored without touching the pending map
+    let sent = slow.read().unwrap();
+    let req_msg = crate::json::parse(sent.to_text().unwrap()).unwrap();
+    assert_eq!(req_msg.get("type").as_str(), Some("workspace_request"));
+    assert_eq!(req_msg.get("body").as_str(), Some(init_body.as_str()));
+    let late = obj! { "type" => "workspace_response", "id" => req_msg.get("id").as_u64().unwrap(), "status" => 200, "body" => "{}", "contentType" => "application/json" };
+    slow.send(Message::text(late.to_json())).unwrap();
+    assert!(wait_until(2000, || logs.lock().unwrap().iter().any(|l| l.contains("unknown or late request") || l.contains("stopped waiting"))), "a late answer must be ignored: {:?}", logs.lock().unwrap());
+    assert_eq!(registry.pending_count("slow"), 0);
+    drop(slow);
+    assert!(wait_until(3000, || !registry.is_connected("slow")));
+
+    // 2) a peer that disconnects mid-request: the caller is woken with a clear error, the peer is dropped
+    let mut flaky = fake_tunnel_peer(server.addr(), token, "flaky");
+    assert!(wait_until(3000, || registry.is_connected("flaky")));
+    let (tx, rx) = mpsc::channel();
+    let fetch2 = fetch.clone();
+    let body2 = init_body.clone();
+    let token2 = token.to_string();
+    let waiting = std::thread::spawn(move || {
+        let req = HttpRequest::post("tunnel://flaky/mcp", body2).header("authorization", format!("Bearer {}", token2)).timeout(5000);
+        let _ = tx.send(fetch2(req));
+    });
+    let sent = flaky.read().unwrap();
+    let req_msg = crate::json::parse(sent.to_text().unwrap()).unwrap();
+    assert_eq!(req_msg.get("type").as_str(), Some("workspace_request"));
+    assert_eq!(registry.pending_count("flaky"), 1);
+    drop(flaky); // disconnect without answering
+    let result = rx.recv_timeout(Duration::from_secs(5)).expect("the waiting caller must be woken by the disconnect");
+    let err = result.unwrap_err();
+    assert!(err.contains("disconnected") && !err.contains(token), "{}", err);
+    waiting.join().unwrap();
+    assert!(wait_until(3000, || !registry.is_connected("flaky")));
+    assert_eq!(registry.pending_count("flaky"), 0, "a disconnect clears the pending map");
+    assert_eq!(registry.completed_requests(), 0);
+
+    server.close();
+    // after close the seam refuses new work instead of hanging
+    let req = HttpRequest::post("tunnel://slow/mcp", init_body).header("authorization", format!("Bearer {}", token)).timeout(100);
+    let err = fetch(req).unwrap_err();
+    assert!(err.contains("closed"), "{}", err);
+    assert!(!logs.lock().unwrap().join("\n").contains(token));
+}
+
+#[test]
+fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
+    let agy_args: Vec<String> = ["acp", "--app-data-dir", "antigravity"].iter().map(|s| s.to_string()).collect();
+    let claude_args: Vec<String> = vec![];
+    let codex_args: Vec<String> = vec![];
+    let existing = obj! { "claudeCode" => obj! { "options" => obj! { "settings" => obj! { "env" => obj! { "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE" => "1" }, "disallowedTools" => arr!["CustomTool"] } } } };
+
+    // workspace OFF: the plan is the exact identity for every family (same args, same sessionMeta, no file, no notes)
+    for (family, args, meta) in [(AgentFamily::Claude, &claude_args, Some(&existing)), (AgentFamily::Antigravity, &agy_args, None), (AgentFamily::Codex, &codex_args, None), (AgentFamily::Other, &claude_args, None)] {
+        let plan = agentcfg::launch_plan(family, args, meta, Some("/home/u/.gemini/antigravity"), false, true);
+        assert_eq!(&plan.args, args, "{:?} args must be unchanged when the workspace is off", family);
+        assert_eq!(plan.session_meta.as_ref(), meta, "{:?} sessionMeta must be unchanged when the workspace is off", family);
+        assert!(plan.agent_file.is_none());
+        assert!(plan.notes.is_empty());
+    }
+
+    // Claude ON: args stay the same; disallowedTools is merged into _meta.claudeCode.options.settings
+    let plan = agentcfg::launch_plan(AgentFamily::Claude, &claude_args, Some(&existing), None, true, false);
+    assert_eq!(plan.args, claude_args);
+    let meta = plan.session_meta.expect("Claude gets a sessionMeta");
+    let tools: Vec<String> = meta.at(&["claudeCode", "options", "settings", "disallowedTools"]).items().iter().map(|v| v.to_js_string()).collect();
+    assert_eq!(tools.first().map(String::as_str), Some("CustomTool"), "an existing entry is kept");
+    for t in agentcfg::CLAUDE_CONFLICTING_TOOLS { assert!(tools.iter().any(|x| x == t), "missing {}: {:?}", t, tools); }
+    assert_eq!(meta.at(&["claudeCode", "options", "settings", "env", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]).as_str(), Some("1"), "other settings are preserved");
+    assert!(plan.agent_file.is_none());
+    let fresh = agentcfg::launch_plan(AgentFamily::Claude, &claude_args, None, None, true, false);
+    assert_eq!(fresh.session_meta.unwrap().at(&["claudeCode", "options", "settings", "disallowedTools"]).items().len(), 8);
+
+    // Antigravity ON without opt-in: unchanged args, no file, a note explains the opt-in gate
+    let plan = agentcfg::launch_plan(AgentFamily::Antigravity, &agy_args, None, Some("/home/u/.gemini/antigravity"), true, false);
+    assert_eq!(plan.args, agy_args, "unverified --agent must not be added without the opt-in");
+    assert!(plan.agent_file.is_none());
+    assert!(plan.notes.iter().any(|n| n.contains("antigravityAgent")), "{:?}", plan.notes);
+
+    // Antigravity ON with opt-in: definition file + --agent workspace
+    let data_dir = "/home/u/.gemini/antigravity";
+    let plan = agentcfg::launch_plan(AgentFamily::Antigravity, &agy_args, None, Some(data_dir), true, true);
+    let mut expected = agy_args.clone();
+    expected.extend(["--agent".to_string(), "workspace".to_string()]);
+    assert_eq!(plan.args, expected);
+    let (path, markdown) = plan.agent_file.expect("the agent definition is planned");
+    assert_eq!(path, agentcfg::antigravity_agent_path(data_dir, "workspace"));
+    assert!(path.ends_with(&format!("agents{}workspace.md", std::path::MAIN_SEPARATOR)), "{}", path);
+    assert!(markdown.contains("excludeDefaultComponents: false") && markdown.contains("tools: []") && markdown.contains("inheritMcp: true"), "{}", markdown);
+    assert!(markdown.contains(agentcfg::PROMPT_APPENDIX));
+
+    // an explicit --agent is left alone; unknown data dir adds nothing
+    let custom: Vec<String> = vec!["acp".into(), "--agent".into(), "mine".into()];
+    let plan = agentcfg::launch_plan(AgentFamily::Antigravity, &custom, None, Some(data_dir), true, true);
+    assert_eq!(plan.args, custom);
+    assert!(plan.agent_file.is_none());
+    let plan = agentcfg::launch_plan(AgentFamily::Antigravity, &agy_args, None, None, true, true);
+    assert_eq!(plan.args, agy_args);
+    assert!(plan.agent_file.is_none());
+
+    // Codex ON: no denylist, no args change, prompt appendix only
+    let plan = agentcfg::launch_plan(AgentFamily::Codex, &codex_args, None, None, true, true);
+    assert_eq!(plan.args, codex_args);
+    assert!(plan.session_meta.is_none(), "Codex gets no disallowedTools denylist");
+    assert!(plan.notes.iter().any(|n| n.contains("prompt appendix")), "{:?}", plan.notes);
+
+    // family classification
+    assert_eq!(agentcfg::family_of("claude", "Claude Code", "claude-local", false), AgentFamily::Claude);
+    assert_eq!(agentcfg::family_of("agy", "Antigravity", "", true), AgentFamily::Antigravity);
+    assert_eq!(agentcfg::family_of("codex", "Codex", "codex-local", false), AgentFamily::Codex);
+    assert_eq!(agentcfg::family_of("other", "Other", "", false), AgentFamily::Other);
+}
+
+#[test]
+fn cli_parses_tunnel_options_and_rejects_conflicts() {
+    let strs = |v: &[&str]| -> Vec<String> { v.iter().map(|s| s.to_string()).collect() };
+    match parse_cli_args(&strs(&["--root", "D:\\work", "--connect", "ws://100.64.0.1:7346/workspace-tunnel", "--id", "windows", "--token", "abc"])).unwrap() {
+        CliParse::Run(o) => {
+            assert_eq!(o.root, "D:\\work");
+            assert_eq!(o.connect.as_deref(), Some("ws://100.64.0.1:7346/workspace-tunnel"));
+            assert_eq!(o.id, "windows");
+            assert_eq!(o.token.as_deref(), Some("abc"));
+            assert_eq!(o.bind, "127.0.0.1:0");
+        }
+        CliParse::Help => panic!("expected run"),
+    }
+    match parse_cli_args(&strs(&["--root", "D:\\work", "--connect", "ws://100.64.0.1:7346/workspace-tunnel"])).unwrap() {
+        CliParse::Run(o) => assert_eq!(o.id, "workspace", "the peer id defaults to workspace"),
+        CliParse::Help => panic!("expected run"),
+    }
+    assert!(parse_cli_args(&strs(&["--root", "D:\\work", "--connect", "ws://h:1/x", "--bind", "127.0.0.1:0"])).is_err(), "--bind conflicts with --connect");
+    assert!(parse_cli_args(&strs(&["--root", "D:\\work", "--id", "windows"])).is_err(), "--id needs --connect");
+    assert!(parse_cli_args(&strs(&["--root", "D:\\work", "--connect", "http://h:1/x"])).is_err(), "--connect must be ws://");
+    assert!(parse_cli_args(&strs(&["--root", "D:\\work", "--connect", "ws://h:1/x", "--id", "bad id"])).is_err(), "invalid peer id");
 }

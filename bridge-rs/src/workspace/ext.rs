@@ -52,4 +52,8 @@ impl Extension for WorkspaceExtension {
     fn call(&self, tool: &str, args: &Value, _cx: &CallCtx, cancel: &Cancel) -> Result<Value, String> {
         self.client.call_tool(tool, args, cancel)
     }
+
+    /// A resumed session only gets the workspace again when the current configuration still allows this agent
+    /// (e.g. after `workspace.agents` was narrowed to exclude it).
+    fn allows(&self, _hub_id: &str, agent_id: &str, _binding: &Value) -> bool { self.serves(agent_id) }
 }

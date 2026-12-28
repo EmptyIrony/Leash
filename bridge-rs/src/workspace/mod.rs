@@ -9,14 +9,15 @@
 use crate::crypto;
 use crate::json::Value;
 use crate::rt;
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub mod agentcfg;
@@ -25,13 +26,19 @@ mod glob;
 mod regex;
 pub mod settings;
 pub mod ext;
+pub mod tunnel;
 #[cfg(test)]
 mod tests;
 
 pub use client::RemoteWorkspaceClient;
 pub use ext::WorkspaceExtension;
 pub use server::WorkspaceServer;
-pub use settings::{workspace_setting, WorkspaceConfig, WorkspaceSetting};
+pub use settings::{agent_enabled, workspace_setting, TunnelConfig, WorkspaceConfig, WorkspaceSetting};
+
+/// Locks a mutex without ever panicking on poisoning (our critical sections hold no panicking code).
+pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// The MCP server name agents and the bridge's configuration use for the remote workspace.
 pub const WORKSPACE_SERVER: &str = "workspace";
@@ -174,6 +181,21 @@ mod server {
         Ok(Some(jsonrpc_result(id, result)))
     }
 
+    /// Handles one raw MCP JSON-RPC body exactly like `POST /mcp` does after its auth check, for the
+    /// reverse tunnel (where the transport auth happened at the WebSocket upgrade). Returns
+    /// `(status, body, content_type)`; the tunnel peer sends them back as a `workspace_response`.
+    pub(super) fn handle_body(ws: &Workspace, body: &str) -> (u16, String, &'static str) {
+        if body.len() > MAX_BODY { return (413, String::new(), ""); }
+        if body.is_empty() { return (400, jsonrpc_error(Value::Null, -32700, "Parse error").to_json(), "application/json"); }
+        let parsed = crate::json::parse(body);
+        let Ok(msg) = parsed else { return (400, jsonrpc_error(Value::Null, -32700, "Parse error").to_json(), "application/json"); };
+        match handle_message(ws, &msg) {
+            Ok(Some(answer)) => (200, answer.to_json(), "application/json"),
+            Ok(None) => (202, String::new(), ""),
+            Err((status, answer)) => (status as u16, answer.to_json(), "application/json"),
+        }
+    }
+
     fn serve_connection(ws: &Workspace, token: &str, stream: TcpStream) {
         // an idle peer must not hold a connection thread forever (per-read timeout, reset by each read)
         let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
@@ -219,6 +241,8 @@ const MAX_READ_BYTES: usize = 128 * 1024;
 /// oversized log from exhausting the bridge's memory.
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_GREP_BYTES: usize = 128 * 1024;
+/// Longest line Grep keeps for matching (the rest of a longer line is drained, not buffered).
+const MAX_GREP_LINE_BYTES: usize = 64 * 1024;
 const MAX_GLOB_BYTES: usize = 128 * 1024;
 const MAX_BASH_BYTES: usize = 128 * 1024;
 const DEFAULT_READ_LIMIT: usize = 500;
@@ -230,15 +254,40 @@ const DEFAULT_BASH_TIMEOUT_MS: u64 = 30_000;
 const MIN_BASH_TIMEOUT_MS: u64 = 100;
 const MAX_BASH_TIMEOUT_MS: u64 = 300_000;
 
+/// Per-file locks so concurrent `Write` and `Edit` requests on the same path serialize their whole
+/// read/validate/replace section (a lost-update race otherwise lets two edits overwrite each other). The
+/// table lock is only held to look up or prune an entry, never during disk I/O; an entry is removed
+/// once no other thread holds or waits for it.
+#[derive(Default)]
+struct PathLocks { map: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>> }
+
+impl PathLocks {
+    fn with_lock<R>(&self, path: &Path, f: impl FnOnce() -> R) -> R {
+        let arc: Arc<Mutex<()>> = {
+            let mut g = lock(&self.map);
+            g.entry(path.to_path_buf()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
+        };
+        let out = { let _guard = lock(&arc); f() };
+        {
+            let mut g = lock(&self.map);
+            // map + our local `arc` only: nobody else is waiting on or using this entry
+            if Arc::strong_count(&arc) == 2 && g.get(path).is_some_and(|cur| Arc::ptr_eq(cur, &arc)) {
+                g.remove(path);
+            }
+        }
+        out
+    }
+}
+
 #[derive(Clone)]
-struct Workspace { root: PathBuf }
+struct Workspace { root: PathBuf, locks: Arc<PathLocks> }
 
 impl Workspace {
     fn new(root: impl AsRef<Path>) -> Result<Workspace, String> {
         let canonical = fs::canonicalize(root.as_ref()).map_err(|e| format!("cannot open workspace root {}: {}", root.as_ref().display(), e))?;
         let metadata = fs::metadata(&canonical).map_err(|e| format!("cannot stat workspace root {}: {}", canonical.display(), e))?;
         if !metadata.is_dir() { return Err(format!("workspace root is not a directory: {}", canonical.display())); }
-        Ok(Workspace { root: canonical })
+        Ok(Workspace { root: canonical, locks: Arc::new(PathLocks::default()) })
     }
 
     fn root(&self) -> &Path { &self.root }
@@ -401,33 +450,122 @@ impl Workspace {
         String::from_utf8(bytes.to_vec()).map_err(|_| format!("File is not valid UTF-8 text: {}", display))
     }
 
-    fn atomic_write(target: &Path, bytes: &[u8]) -> Result<(), String> {
-        let dir = target.parent().ok_or_else(|| format!("cannot write {}: no parent directory", target.display()))?;
+    fn remove_quietly(path: &Path) -> Option<String> {
+        match fs::remove_file(path) {
+            Ok(()) => None,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => Some(format!("could not remove temporary file {}: {}", path.display(), e)),
+        }
+    }
+
+    /// Replaces `target` with `tmp` without ever deleting the original before the new file is in place.
+    /// A plain rename is used where the OS replaces atomically (Unix). Where that fails because a target
+    /// exists (Windows refuses to rename onto an existing file), the original is moved to a backup beside
+    /// it first; if the new file still cannot be moved into place the backup is moved back untouched. The
+    /// backup is only removed after the new file is in place; if restoring or cleaning up fails, the error
+    /// names the backup path and the backup is kept.
+    fn replace_file(tmp: &Path, target: &Path, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Result<Option<String>, String> {
+        let first = match rename(tmp, target) {
+            Ok(()) => return Ok(None),
+            Err(e) => e,
+        };
+        let had_target = match fs::symlink_metadata(target) {
+            Ok(m) => !m.is_dir(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => {
+                let cleanup = Self::remove_quietly(tmp);
+                return Err(format!("cannot write {}: {} (could not check the existing file: {}{})", target.display(), first, e, cleanup.map(|c| format!("; {}", c)).unwrap_or_default()));
+            }
+        };
+        if !had_target {
+            let cleanup = Self::remove_quietly(tmp);
+            return Err(format!("cannot write {}: {}{}", target.display(), first, cleanup.map(|c| format!("; {}", c)).unwrap_or_default()));
+        }
+        let dir = target.parent().unwrap_or_else(|| Path::new("."));
         let name = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
-        let tmp = dir.join(format!(".{}.{}.tmp", name, crypto::random_hex(6)));
-        fs::write(&tmp, bytes).map_err(|e| format!("cannot write {}: {}", tmp.display(), e))?;
-        match fs::rename(&tmp, target) {
-            Ok(()) => Ok(()),
-            Err(first) => {
-                if cfg!(windows) {
-                    // Windows rename refuses to replace an existing file.
-                    let _ = fs::remove_file(target);
-                    match fs::rename(&tmp, target) {
-                        Ok(()) => Ok(()),
-                        Err(e) => {
-                            let _ = fs::remove_file(&tmp);
-                            Err(format!("cannot write {}: {} (initial rename: {})", target.display(), e, first))
-                        }
-                    }
-                } else {
-                    let _ = fs::remove_file(&tmp);
-                    Err(format!("cannot write {}: {}", target.display(), first))
+        let bak = dir.join(format!(".{}.{}.bak", name, crypto::random_hex(6)));
+        if let Err(e) = rename(target, &bak) {
+            let cleanup = Self::remove_quietly(tmp);
+            return Err(format!("cannot write {}: could not move the existing file aside: {} (rename into place failed: {}{})", target.display(), e, first, cleanup.map(|c| format!("; {}", c)).unwrap_or_default()));
+        }
+        match rename(tmp, target) {
+            Ok(()) => match fs::remove_file(&bak) {
+                Ok(()) => Ok(None),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                // the new file is in place; surface the leftover backup rather than hiding it
+                Err(e) => Ok(Some(format!("backup left at {}: could not remove it: {}", bak.display(), e))),
+            },
+            Err(e) => {
+                let cleanup = Self::remove_quietly(tmp);
+                let extra = cleanup.map(|c| format!("; {}", c)).unwrap_or_default();
+                match rename(&bak, target) {
+                    Ok(()) => Err(format!("cannot write {}: {}{}", target.display(), e, extra)),
+                    Err(re) => Err(format!("cannot write {}: {}; the original file was left at {} because restoring it failed: {}{}", target.display(), e, bak.display(), re, extra)),
                 }
             }
         }
     }
 
+    /// Writes through an exclusively created temporary file (synced before it replaces the target). The
+    /// `Ok` note carries a warning when a leftover backup could not be removed after a successful write.
+    fn atomic_write(target: &Path, bytes: &[u8]) -> Result<Option<String>, String> {
+        if let Ok(meta) = fs::symlink_metadata(target) {
+            if meta.is_dir() { return Err(format!("cannot write {}: it is a directory", target.display())); }
+        }
+        let dir = target.parent().ok_or_else(|| format!("cannot write {}: no parent directory", target.display()))?;
+        let name = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+        let tmp = dir.join(format!(".{}.{}.tmp", name, crypto::random_hex(6)));
+        let written = (|| -> Result<(), String> {
+            let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)
+                .map_err(|e| format!("cannot create temporary file {}: {}", tmp.display(), e))?;
+            f.write_all(bytes).map_err(|e| format!("cannot write {}: {}", tmp.display(), e))?;
+            f.sync_all().map_err(|e| format!("cannot sync {}: {}", tmp.display(), e))
+        })();
+        if let Err(e) = written {
+            let cleanup = Self::remove_quietly(&tmp);
+            return Err(match cleanup { Some(c) => format!("{} (also: {})", e, c), None => e });
+        }
+        Self::replace_file(&tmp, target, &|from, to| fs::rename(from, to))
+    }
+
     // ---------- tools ----------
+
+    /// Reads one line from `reader` keeping at most `cap` bytes in `line` (the rest of that line is drained and
+    /// counted in `total`), so a gigantic single-line file cannot exhaust memory. Returns `Ok(None)` at EOF (no
+    /// bytes read) or `Ok(Some(line_truncated))`. A trailing `\r` of a CRLF line is stripped like `Read` always did.
+    fn read_line_bounded<R: BufRead>(reader: &mut R, line: &mut Vec<u8>, cap: usize, total: &mut u64, max_total: u64) -> Result<Option<bool>, String> {
+        line.clear();
+        let mut truncated = false;
+        let mut read_any = false;
+        loop {
+            let (take, newline) = {
+                let chunk = reader.fill_buf().map_err(|e| format!("read failed: {}", e))?;
+                if chunk.is_empty() { break; }
+                read_any = true;
+                let (take, newline) = match chunk.iter().position(|&b| b == b'\n') {
+                    Some(i) => (i + 1, true),
+                    None => (chunk.len(), false),
+                };
+                *total = total.saturating_add(take as u64);
+                if *total > max_total { return Err(format!("file grew past the {} byte limit while reading", max_total)); }
+                let body_len = if newline { take - 1 } else { take };
+                if line.len() < cap {
+                    let room = cap - line.len();
+                    let copy = room.min(body_len);
+                    line.extend_from_slice(&chunk[..copy]);
+                    if copy < body_len { truncated = true; }
+                } else if body_len > 0 {
+                    truncated = true;
+                }
+                (take, newline)
+            };
+            reader.consume(take);
+            if newline { break; }
+        }
+        if !read_any { return Ok(None); }
+        if !truncated && line.last() == Some(&b'\r') { line.pop(); }
+        Ok(Some(truncated))
+    }
 
     fn read(&self, args: &Value) -> Result<String, String> {
         let input = Self::non_empty_arg(args, "path")?;
@@ -438,33 +576,69 @@ impl Workspace {
         if metadata.len() > MAX_FILE_BYTES as u64 {
             return Err(format!("File is too large to read ({} bytes; limit {} bytes)", metadata.len(), MAX_FILE_BYTES));
         }
-        let raw = fs::read(&target).map_err(|e| format!("cannot read {}: {}", input, e))?;
-        let text = Self::decode_text(&raw, input)?;
         let offset = Self::int_arg(args, "offset", 1, 1, 100_000_000)? as usize;
         let limit = Self::int_arg(args, "limit", DEFAULT_READ_LIMIT as u64, 1, MAX_READ_LIMIT as u64)? as usize;
-        let lines: Vec<&str> = text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).collect();
-        let start = (offset - 1).min(lines.len());
-        let end = start.saturating_add(limit).min(lines.len());
+        let mut file = fs::File::open(&target).map_err(|e| format!("cannot read {}: {}", input, e))?;
+        // binary check on the first 8192 bytes, then stream the rest line by line (never loading the whole file)
+        let mut prefix = Vec::with_capacity(8192);
+        let mut chunk = [0u8; 8192];
+        while prefix.len() < 8192 {
+            let want = 8192 - prefix.len();
+            let n = file.read(&mut chunk[..want]).map_err(|e| format!("cannot read {}: {}", input, e))?;
+            if n == 0 { break; }
+            prefix.extend_from_slice(&chunk[..n]);
+        }
+        if prefix.iter().any(|&b| b == 0) { return Err(format!("Refusing to read binary file: {}", input)); }
+        let mut reader = BufReader::with_capacity(8192, std::io::Cursor::new(prefix).chain(file));
+        let mut total_bytes: u64 = 0;
+        let mut line_no: usize = 0;
         let mut out = String::new();
         let mut shown = 0usize;
-        let mut truncated = false;
-        for i in start..end {
-            let formatted = format!("{}\t{}", i + 1, lines[i]);
-            if out.len() + formatted.len() + 1 > MAX_READ_BYTES {
-                truncated = true;
+        let mut more_lines = false;
+        let mut stopped_at: Option<usize> = None;
+        let mut line: Vec<u8> = Vec::new();
+        loop {
+            let got = Self::read_line_bounded(&mut reader, &mut line, MAX_READ_BYTES, &mut total_bytes, MAX_FILE_BYTES as u64)
+                .map_err(|e| format!("cannot read {}: {}", input, e))?;
+            let Some(line_truncated) = got else { break; };
+            line_no += 1;
+            if line_no < offset { continue; }
+            let text = std::str::from_utf8(&line).map_err(|_| format!("File is not valid UTF-8 text: {}", input))?;
+            // a single line longer than the whole output cap can never be shown in full
+            let formatted = if line_truncated { String::new() } else { format!("{}\t{}", line_no, text) };
+            if line_truncated || out.len() + formatted.len() + 1 > MAX_READ_BYTES {
+                stopped_at = Some(line_no);
                 break;
             }
             if shown > 0 { out.push('\n'); }
             out.push_str(&formatted);
             shown += 1;
-        }
-        if truncated || end < lines.len() {
-            if !out.is_empty() { out.push('\n'); }
-            if shown == 0 {
-                out.push_str(&format!("[truncated: output byte cap reached before line {} of {}]", start + 1, lines.len()));
-            } else {
-                out.push_str(&format!("[truncated: showed lines {}-{} of {}]", start + 1, start + shown, lines.len()));
+            if shown >= limit {
+                // peek one more line so a file that ends right at `limit` is not reported as truncated
+                let more = Self::read_line_bounded(&mut reader, &mut line, MAX_READ_BYTES, &mut total_bytes, MAX_FILE_BYTES as u64)
+                    .map_err(|e| format!("cannot read {}: {}", input, e))?;
+                more_lines = more.is_some();
+                break;
             }
+        }
+        let note = if let Some(before) = stopped_at {
+            if shown == 0 {
+                Some(format!("[truncated: output byte cap reached before line {}]", before))
+            } else {
+                Some(format!("[truncated: showed lines {}-{}; more lines follow]", offset, offset.saturating_add(shown).saturating_sub(1)))
+            }
+        } else if more_lines {
+            if shown == 0 {
+                Some(format!("[truncated: offset {} is past the last line]", offset))
+            } else {
+                Some(format!("[truncated: showed lines {}-{}; more lines follow]", offset, offset.saturating_add(shown).saturating_sub(1)))
+            }
+        } else {
+            None
+        };
+        if let Some(note) = note {
+            if !out.is_empty() { out.push('\n'); }
+            out.push_str(&note);
         }
         Ok(out)
     }
@@ -473,14 +647,55 @@ impl Workspace {
         let input = Self::non_empty_arg(args, "path")?;
         let content = Self::string_arg(args, "content")?;
         let target = self.resolve(input)?;
-        if let Ok(metadata) = fs::metadata(&target) {
-            if metadata.is_dir() { return Err(format!("Cannot write to a directory: {}", input)); }
+        self.locks.with_lock(&target, || {
+            if let Ok(metadata) = fs::metadata(&target) {
+                if metadata.is_dir() { return Err(format!("Cannot write to a directory: {}", input)); }
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("cannot create parent directory for {}: {}", input, e))?;
+            }
+            let note = Self::atomic_write(&target, content.as_bytes())?;
+            Ok(format!("Wrote {} bytes to {}{}", content.len(), self.rel_string(&target), note.map(|n| format!(" ({})", n)).unwrap_or_default()))
+        })
+    }
+
+    /// Finds `needle` in `haystack` where every `\n` in `needle` matches either `\n` or `\r\n` in `haystack`
+    /// (so an Edit written from `Read`'s LF output matches a CRLF file). Returns (match count, first byte range).
+    fn find_newline_flexible(haystack: &str, needle: &str) -> (usize, Option<(usize, usize)>) {
+        let hb = haystack.as_bytes();
+        let nb = needle.as_bytes();
+        let (n, m) = (hb.len(), nb.len());
+        if m == 0 { return (0, None); }
+        let mut count = 0usize;
+        let mut first = None;
+        let mut i = 0usize;
+        while i < n {
+            let starts = hb[i] == nb[0] || (nb[0] == b'\n' && hb[i] == b'\r' && i + 1 < n && hb[i + 1] == b'\n');
+            if starts {
+                let (mut hi, mut ni) = (i, 0usize);
+                while ni < m {
+                    if nb[ni] == b'\n' {
+                        if hi + 1 < n && hb[hi] == b'\r' && hb[hi + 1] == b'\n' { hi += 2; }
+                        else if hi < n && hb[hi] == b'\n' { hi += 1; }
+                        else { break; }
+                        ni += 1;
+                    } else if hi < n && hb[hi] == nb[ni] {
+                        hi += 1;
+                        ni += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if ni == m {
+                    count += 1;
+                    if first.is_none() { first = Some((i, hi)); }
+                    i = hi.max(i + 1);
+                    continue;
+                }
+            }
+            i += 1;
         }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("cannot create parent directory for {}: {}", input, e))?;
-        }
-        Self::atomic_write(&target, content.as_bytes())?;
-        Ok(format!("Wrote {} bytes to {}", content.len(), self.rel_string(&target)))
+        (count, first)
     }
 
     fn edit(&self, args: &Value) -> Result<String, String> {
@@ -488,24 +703,45 @@ impl Workspace {
         let old_string = Self::non_empty_arg(args, "old_string")?;
         let new_string = Self::string_arg(args, "new_string")?;
         let target = self.resolve(input)?;
-        let metadata = fs::metadata(&target).map_err(|e| format!("cannot edit {}: {}", input, e))?;
-        if metadata.is_dir() { return Err(format!("Cannot edit directory as file: {}", input)); }
-        if !metadata.is_file() { return Err(format!("Cannot edit {}: not a regular file", input)); }
-        if metadata.len() > MAX_FILE_BYTES as u64 {
-            return Err(format!("Cannot edit {}: file is too large ({} bytes; limit {} bytes)", input, metadata.len(), MAX_FILE_BYTES));
-        }
-        let raw = fs::read(&target).map_err(|e| format!("cannot edit {}: {}", input, e))?;
-        let original = Self::decode_text(&raw, input)?;
-        let count = original.matches(old_string).count();
-        if count == 0 { return Err(format!("old_string not found in {}", input)); }
-        if count > 1 {
-            return Err(format!("old_string matched {} times in {}; provide more surrounding context so it is unique", count, input));
-        }
-        let pos = original.find(old_string).unwrap_or(0);
-        let line = 1 + original[..pos].matches('\n').count();
-        let updated = original.replacen(old_string, new_string, 1);
-        Self::atomic_write(&target, updated.as_bytes())?;
-        Ok(format!("Edited {} (line {})", self.rel_string(&target), line))
+        self.locks.with_lock(&target, || {
+            let metadata = fs::metadata(&target).map_err(|e| format!("cannot edit {}: {}", input, e))?;
+            if metadata.is_dir() { return Err(format!("Cannot edit directory as file: {}", input)); }
+            if !metadata.is_file() { return Err(format!("Cannot edit {}: not a regular file", input)); }
+            if metadata.len() > MAX_FILE_BYTES as u64 {
+                return Err(format!("Cannot edit {}: file is too large ({} bytes; limit {} bytes)", input, metadata.len(), MAX_FILE_BYTES));
+            }
+            let raw = fs::read(&target).map_err(|e| format!("cannot edit {}: {}", input, e))?;
+            let original = Self::decode_text(&raw, input)?;
+            let exact = original.matches(old_string).count();
+            let (line, updated) = if exact == 1 {
+                let pos = original.find(old_string).unwrap_or(0);
+                let line = 1 + original[..pos].matches('\n').count();
+                (line, original.replacen(old_string, new_string, 1))
+            } else if exact == 0 && old_string.contains('\n') && !old_string.contains("\r\n") && original.contains("\r\n") {
+                // Read shows a CRLF file's lines without the \r, so multi-line edits written from that output
+                // use \n. Match newline-flexibly and replace only the exact byte range, keeping every other
+                // CRLF in the file untouched; the replacement text gets this file's \r\n line endings.
+                match Self::find_newline_flexible(&original, old_string) {
+                    (0, _) => return Err(format!("old_string not found in {}", input)),
+                    (1, Some((start, end))) => {
+                        let line = 1 + original[..start].matches('\n').count();
+                        let new_crlf = new_string.replace("\r\n", "\n").replace('\n', "\r\n");
+                        let mut updated = String::with_capacity(original.len() + new_crlf.len());
+                        updated.push_str(&original[..start]);
+                        updated.push_str(&new_crlf);
+                        updated.push_str(&original[end..]);
+                        (line, updated)
+                    }
+                    (n, _) => return Err(format!("old_string matched {} times in {}; provide more surrounding context so it is unique", n, input)),
+                }
+            } else if exact > 1 {
+                return Err(format!("old_string matched {} times in {}; provide more surrounding context so it is unique", exact, input));
+            } else {
+                return Err(format!("old_string not found in {}", input));
+            };
+            let note = Self::atomic_write(&target, updated.as_bytes())?;
+            Ok(format!("Edited {} (line {}){}", self.rel_string(&target), line, note.map(|n| format!(" ({})", n)).unwrap_or_default()))
+        })
     }
 
     fn glob(&self, args: &Value) -> Result<String, String> {
@@ -568,16 +804,34 @@ impl Workspace {
                 let target = if g.contains('/') { rel_base } else { file.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string() };
                 if !glob::matches(g, &target) { continue; }
             }
-            let size = fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
-            if size > MAX_FILE_BYTES as u64 { skipped_large += 1; continue; }
-            let Ok(bytes) = fs::read(&file) else { continue };
-            if bytes.iter().take(8192).any(|&b| b == 0) { continue; }
-            let text = String::from_utf8_lossy(&bytes);
+            let Ok(meta) = fs::metadata(&file) else { continue };
+            if meta.len() > MAX_FILE_BYTES as u64 { skipped_large += 1; continue; }
+            let Ok(mut f) = fs::File::open(&file) else { continue };
+            // binary check on the first 8192 bytes, then stream the file line by line
+            let mut prefix = Vec::with_capacity(8192);
+            let mut buf = [0u8; 8192];
+            while prefix.len() < 8192 {
+                let want = 8192 - prefix.len();
+                let Ok(n) = f.read(&mut buf[..want]) else { break };
+                if n == 0 { break; }
+                prefix.extend_from_slice(&buf[..n]);
+            }
+            if prefix.iter().any(|&b| b == 0) { continue; }
+            let mut reader = BufReader::with_capacity(8192, std::io::Cursor::new(prefix).chain(f));
+            let mut total_read: u64 = 0;
+            let mut line: Vec<u8> = Vec::new();
             let rel_root = self.rel_string(&file);
-            for (index, raw_line) in text.split('\n').enumerate() {
-                let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-                if !re.is_match(line) { continue; }
-                let entry = format!("{}:{}:{}", rel_root, index + 1, line);
+            let mut index = 0usize;
+            loop {
+                let got = match Self::read_line_bounded(&mut reader, &mut line, MAX_GREP_LINE_BYTES, &mut total_read, MAX_FILE_BYTES as u64) {
+                    Ok(g) => g,
+                    Err(_) => break, // file grew past the limit or a read error: stop this file, keep going
+                };
+                let Some(line_truncated) = got else { break };
+                index += 1;
+                let text = String::from_utf8_lossy(&line);
+                if !re.is_match(&text) { continue; }
+                let entry = if line_truncated { format!("{}:{}:{} …[line truncated]", rel_root, index, text) } else { format!("{}:{}:{}", rel_root, index, text) };
                 if hits.len() >= limit || total_bytes + entry.len() + 1 > MAX_GREP_BYTES {
                     truncated = true;
                     break 'files;
@@ -601,6 +855,7 @@ impl Workspace {
         let run = run_shell(command, &cwd, timeout_ms)?;
         let mut parts = vec![format!("exitCode: {}", run.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "null".into()))];
         if run.timed_out { parts.push("timedOut: true".into()); }
+        for note in &run.notes { parts.push(format!("note: {}", note)); }
         if !run.stdout.is_empty() { parts.push(format!("stdout:\n{}", run.stdout)); }
         if !run.stderr.is_empty() { parts.push(format!("stderr:\n{}", run.stderr)); }
         let text = parts.join("\n");
@@ -608,7 +863,12 @@ impl Workspace {
     }
 }
 
-struct ShellRun { stdout: String, stderr: String, exit_code: Option<i32>, timed_out: bool }
+struct ShellRun { stdout: String, stderr: String, exit_code: Option<i32>, timed_out: bool, notes: Vec<String> }
+
+/// How long to wait for a timed-out shell to exit after the kill request (never an unbounded wait).
+const REAP_AFTER_KILL_MS: u64 = 2_000;
+/// How long the external kill tool (`taskkill` / `kill`) may take before it is abandoned.
+const KILL_TOOL_TIMEOUT_MS: u64 = 1_500;
 
 struct CappedRead { bytes: Vec<u8>, truncated: bool }
 
@@ -658,19 +918,74 @@ fn capped_text(capped: CappedRead, label: &str) -> String {
 }
 
 #[cfg(windows)]
-fn kill_process_tree(child: &mut Child) {
+fn kill_process_tree(child: &mut Child) -> Vec<String> {
+    let mut notes = Vec::new();
+    match child.try_wait() {
+        Ok(Some(_)) => return notes,
+        Ok(None) => {}
+        Err(e) => notes.push(format!("could not check whether the shell already exited: {}", e)),
+    }
     let pid = child.id().to_string();
-    let _ = Command::new("taskkill").args(["/PID", &pid, "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    let _ = child.kill();
+    let mut cmd = Command::new("taskkill");
+    cmd.args(["/PID", &pid, "/T", "/F"]);
+    run_kill_tool(&mut cmd, &format!("taskkill for pid {}", pid), &mut notes);
+    match child.try_wait() {
+        Ok(Some(_)) => {}
+        Ok(None) => if let Err(e) = child.kill() { notes.push(format!("could not kill the shell process directly: {}", e)); },
+        Err(e) => notes.push(format!("could not check the shell process after taskkill: {}", e)),
+    }
+    notes
 }
 
 #[cfg(not(windows))]
-fn kill_process_tree(child: &mut Child) {
+fn kill_process_tree(child: &mut Child) -> Vec<String> {
     // The shell runs in its own process group (see run_shell), so a negative
     // pid kills the shell and any children it spawned while waiting on pipes.
+    let mut notes = Vec::new();
+    match child.try_wait() {
+        Ok(Some(_)) => return notes,
+        Ok(None) => {}
+        Err(e) => notes.push(format!("could not check whether the shell already exited: {}", e)),
+    }
     let group = format!("-{}", child.id());
-    let killed_group = Command::new("kill").args(["-KILL", &group]).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
-    if !killed_group { let _ = child.kill(); }
+    let mut cmd = Command::new("kill");
+    cmd.args(["-KILL", &group]);
+    run_kill_tool(&mut cmd, &format!("kill -KILL {}", group), &mut notes);
+    match child.try_wait() {
+        Ok(Some(_)) => {}
+        Ok(None) => if let Err(e) = child.kill() { notes.push(format!("could not kill the shell process directly: {}", e)); },
+        Err(e) => notes.push(format!("could not check the shell process after kill: {}", e)),
+    }
+    notes
+}
+
+/// Waits up to `timeout_ms` for `child` to exit: Ok(Some(status)) exited, Ok(None) still running, Err(io error).
+fn wait_exit_bounded(child: &mut Child, timeout_ms: u64) -> std::io::Result<Option<std::process::ExitStatus>> {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        if let Some(status) = child.try_wait()? { return Ok(Some(status)); }
+        if Instant::now() >= deadline { return Ok(None); }
+        rt::sleep_ms(10);
+    }
+}
+
+/// Runs the external kill tool with a bounded wait and reports every way it failed.
+fn run_kill_tool(cmd: &mut Command, what: &str, notes: &mut Vec<String>) {
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    match cmd.spawn() {
+        Ok(mut tool) => match wait_exit_bounded(&mut tool, KILL_TOOL_TIMEOUT_MS) {
+            Ok(Some(status)) => {
+                if !status.success() { notes.push(format!("{} exited with {}", what, status.code().map(|c| c.to_string()).unwrap_or_else(|| "no exit code".into()))); }
+            }
+            Ok(None) => {
+                notes.push(format!("{} did not finish within {} ms", what, KILL_TOOL_TIMEOUT_MS));
+                if let Err(e) = tool.kill() { notes.push(format!("could not stop {}: {}", what, e)); }
+                if let Err(e) = tool.try_wait() { notes.push(format!("could not reap {}: {}", what, e)); }
+            }
+            Err(e) => notes.push(format!("could not wait for {}: {}", what, e)),
+        },
+        Err(e) => notes.push(format!("could not start {}: {}", what, e)),
+    }
 }
 
 fn run_shell(command: &str, cwd: &Path, timeout_ms: u64) -> Result<ShellRun, String> {
@@ -696,22 +1011,36 @@ fn run_shell(command: &str, cwd: &Path, timeout_ms: u64) -> Result<ShellRun, Str
     let (stderr_shared, stderr_thread) = read_capped(stderr, MAX_BASH_BYTES);
     let start = Instant::now();
     let mut timed_out = false;
+    let mut notes: Vec<String> = Vec::new();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if start.elapsed() >= Duration::from_millis(timeout_ms) {
                     timed_out = true;
-                    kill_process_tree(&mut child);
-                    let _ = child.wait();
-                    break None;
+                    notes.extend(kill_process_tree(&mut child));
+                    match wait_exit_bounded(&mut child, REAP_AFTER_KILL_MS) {
+                        Ok(Some(status)) => break Some(status),
+                        Ok(None) => {
+                            notes.push(format!("the shell process did not exit within {} ms after the kill request", REAP_AFTER_KILL_MS));
+                            break None;
+                        }
+                        Err(e) => {
+                            notes.push(format!("could not check the shell process after the kill request: {}", e));
+                            break None;
+                        }
+                    }
                 }
                 rt::sleep_ms(10);
             }
             Err(e) => {
-                kill_process_tree(&mut child);
-                let _ = child.wait();
-                return Err(format!("failed to wait for command: {}", e));
+                notes.extend(kill_process_tree(&mut child));
+                match wait_exit_bounded(&mut child, REAP_AFTER_KILL_MS) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => notes.push(format!("the shell process did not exit within {} ms after the kill request", REAP_AFTER_KILL_MS)),
+                    Err(we) => notes.push(format!("could not check the shell process after the kill request: {}", we)),
+                }
+                return Err(format!("failed to wait for command: {}{}", e, if notes.is_empty() { String::new() } else { format!(" ({})", notes.join("; ")) }));
             }
         }
     };
@@ -720,8 +1049,9 @@ fn run_shell(command: &str, cwd: &Path, timeout_ms: u64) -> Result<ShellRun, Str
     Ok(ShellRun {
         stdout: capped_text(stdout, "stdout"),
         stderr: capped_text(stderr, "stderr"),
-        exit_code: status.and_then(|s| s.code()),
+        exit_code: if timed_out { None } else { status.and_then(|s| s.code()) },
         timed_out,
+        notes,
     })
 }
 
@@ -831,16 +1161,20 @@ fn tool_definitions() -> Vec<Value> {
 
 // ---------------------------------------------------------------- CLI
 
-const CLI_USAGE: &str = "usage: leash-bridge workspace --root <dir> [--bind 127.0.0.1:0] [--token <token>]";
+const CLI_USAGE: &str = "usage: leash-bridge workspace --root <dir> [--bind 127.0.0.1:0] [--token <token>]\n       leash-bridge workspace --root <dir> --connect <ws://host:port/workspace-tunnel> [--id <peer-id>] [--token <token>]";
 
-struct CliOptions { root: String, bind: String, token: Option<String> }
+struct CliOptions { root: String, bind: String, token: Option<String>, connect: Option<String>, id: String }
 
 enum CliParse { Help, Run(CliOptions) }
 
 fn parse_cli_args(args: &[String]) -> Result<CliParse, String> {
     let mut root: Option<String> = None;
     let mut bind = "127.0.0.1:0".to_string();
+    let mut bind_given = false;
     let mut token: Option<String> = None;
+    let mut connect: Option<String> = None;
+    let mut id = "workspace".to_string();
+    let mut id_given = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -856,6 +1190,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliParse, String> {
                 let value = args.get(i).ok_or_else(|| "missing value for --bind".to_string())?;
                 if value.is_empty() { return Err("--bind must not be empty".into()); }
                 bind = value.clone();
+                bind_given = true;
             }
             "--token" => {
                 i += 1;
@@ -863,15 +1198,32 @@ fn parse_cli_args(args: &[String]) -> Result<CliParse, String> {
                 if value.is_empty() { return Err("--token must not be empty".into()); }
                 token = Some(value.clone());
             }
+            "--connect" => {
+                i += 1;
+                let value = args.get(i).ok_or_else(|| "missing value for --connect".to_string())?;
+                if value.is_empty() { return Err("--connect must not be empty".into()); }
+                if !value.starts_with("ws://") { return Err("--connect must be a ws:// URL (this bridge has no TLS; run it over Tailscale/LAN)".into()); }
+                connect = Some(value.clone());
+            }
+            "--id" => {
+                i += 1;
+                let value = args.get(i).ok_or_else(|| "missing value for --id".to_string())?;
+                if !tunnel::valid_peer_id(value) { return Err("--id must be 1-64 letters, digits, '.', '_' or '-'".into()); }
+                id = value.clone();
+                id_given = true;
+            }
             other => return Err(format!("unknown workspace option: {}", other)),
         }
         i += 1;
     }
     let root = root.ok_or_else(|| "missing required --root <dir>".to_string())?;
-    Ok(CliParse::Run(CliOptions { root, bind, token }))
+    if connect.is_some() && bind_given { return Err("--bind cannot be combined with --connect (tunnel mode opens no inbound listener)".into()); }
+    if connect.is_none() && id_given { return Err("--id is only used with --connect".into()); }
+    Ok(CliParse::Run(CliOptions { root, bind, token, connect, id }))
 }
 
-/// `leash-bridge workspace --root <dir> [--bind 127.0.0.1:0] [--token <token>]`
+/// `leash-bridge workspace --root <dir> [--bind 127.0.0.1:0] [--token <token>]` or, with `--connect`,
+/// `leash-bridge workspace --root <dir> --connect <ws://host:port/workspace-tunnel> [--id <peer-id>] [--token <token>]`
 pub fn cli_main(args: &[String]) -> i32 {
     let options = match parse_cli_args(args) {
         Ok(CliParse::Help) => { crate::cli::out(CLI_USAGE); return 0; }
@@ -879,6 +1231,20 @@ pub fn cli_main(args: &[String]) -> i32 {
         Err(e) => { crate::cli::err(format!("{}: {}", CLI_USAGE, e)); return 2; }
     };
     let generated = options.token.is_none();
+    if let Some(connect) = &options.connect {
+        let token = options.token.clone().unwrap_or_else(|| crypto::random_b64url(32));
+        let log: crate::hub::LogFn = Arc::new(|m: String| crate::cli::out(m));
+        let client = match tunnel::TunnelClient::start(&options.root, connect, token.clone(), options.id.clone(), log) {
+            Ok(c) => c,
+            Err(e) => { crate::cli::err(format!("workspace: {}", e)); return 1; }
+        };
+        crate::cli::out(format!("workspace root: {}", client.root().display()));
+        crate::cli::out(format!("connecting to {} as \"{}\" (reverse tunnel; no inbound listener)", connect, options.id));
+        // a generated token is shown once so it can be configured on the bridge; a supplied one is never echoed
+        if generated { crate::cli::out(format!("token: {}", token)); }
+        else { crate::cli::out("token: (from --token; not printed)"); }
+        loop { std::thread::park(); }
+    }
     let server = match WorkspaceServer::start(&options.root, &options.bind, options.token) {
         Ok(s) => s,
         Err(e) => { crate::cli::err(format!("workspace: {}", e)); return 1; }
