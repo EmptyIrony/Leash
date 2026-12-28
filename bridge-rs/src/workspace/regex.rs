@@ -279,7 +279,6 @@ impl CharMatcher {
 enum Inst {
     Char(CharMatcher, usize),
     Split(usize, usize),
-    Jump(usize),
     Start(usize),
     End(usize),
     Match,
@@ -366,7 +365,7 @@ impl Regex {
         Ok(Regex { insts: compiler.insts, start, case_insensitive })
     }
 
-    /// Follows Jump/Split/Start/End without recursion and adds the instructions that consume input to `list`.
+    /// Follows Split/Start/End without recursion and adds the instructions that consume input to `list`.
     /// `seen[pc] == generation` marks a pc already visited for this position (generation is bumped per position).
     fn add_thread(&self, list: &mut Vec<usize>, seen: &mut [u32], generation: u32, start_pc: usize, pos: usize, len: usize) {
         let mut stack = vec![start_pc];
@@ -374,7 +373,6 @@ impl Regex {
             if pc >= self.insts.len() || seen[pc] == generation { continue; }
             seen[pc] = generation;
             match &self.insts[pc] {
-                Inst::Jump(n) => stack.push(*n),
                 Inst::Split(a, b) => { stack.push(*b); stack.push(*a); }
                 Inst::Start(n) => if pos == 0 { stack.push(*n); },
                 Inst::End(n) => if pos == len { stack.push(*n); },
