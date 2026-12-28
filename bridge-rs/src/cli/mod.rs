@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 mod pair;
 mod serve;
 
-pub const USAGE: &str = "usage: leash-bridge [serve|doctor|pair|rotate|quota|bark [key|off|encrypt [key|off]]|add-claude [--fn f|prefix…] [--repo p --home h]|add-agy [command]|add-codex|remove-claude|remove-codex|version]";
+pub const USAGE: &str = "usage: leash-bridge [serve|doctor|pair|rotate|quota|bark [key|off|encrypt [key|off]]|add-claude [--fn f|prefix…] [--repo p --home h]|add-agy [command]|add-codex|remove-claude|remove-codex|workspace --root dir [--bind addr] [--token token]|version]";
 
 // ---------------------------------------------------------------- output
 
@@ -115,6 +115,7 @@ pub fn run(args: Vec<String>) -> i32 {
     // the two the bridge starts itself: no config, no log file
     if cmd == "mcp-relay" { return crate::ext::relay::main(); }
     if cmd == "quota-sink" { return args.get(1).map(|f| crate::quota::sink_main(f)).unwrap_or(2); }
+    if cmd == "workspace" { return crate::workspace::cli_main(&args[1..]); }
     if matches!(cmd.as_str(), "version" | "--version" | "-V") {
         out(format!("leash-bridge {}", crate::hub::BRIDGE_VERSION));
         return 0;

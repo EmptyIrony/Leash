@@ -21,6 +21,7 @@ pub mod net;
 pub mod jev;
 pub mod operate;
 pub mod phone;
+pub mod workspace;
 pub mod ext;
 pub mod notify;
 pub mod agylock;
