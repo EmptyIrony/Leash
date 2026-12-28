@@ -15,7 +15,7 @@ use super::calls::params_of;
 use crate::rt::{self, Deferred};
 use std::collections::HashSet;
 
-fn mode_option(config_options: &Value) -> Value {
+pub(super) fn mode_option(config_options: &Value) -> Value {
     config_options.items().iter().find(|o| o.get("category").as_str() == Some("mode") || o.get("id").as_str() == Some("mode")).cloned().unwrap_or(Value::Null)
 }
 

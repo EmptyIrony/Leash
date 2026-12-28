@@ -64,7 +64,7 @@ impl RemoteWorkspaceClient {
     pub fn url(&self) -> &str { &self.url }
 
     /// Never let the token out through an error message, even if a server echoed it back.
-    fn redact(&self, s: &str) -> String {
+    pub fn redact(&self, s: &str) -> String {
         if self.token.is_empty() { s.to_string() } else { s.replace(&self.token, "[redacted]") }
     }
 

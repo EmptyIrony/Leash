@@ -1,6 +1,6 @@
 //! One per bridge: the extensions, which conversation has which, and the answers to their MCP requests.
 
-use super::{clean_tool, listener::Listener, text_result, to_result, AttachCtx, CallCtx, Extension, MAX_REMEMBERED, MCP_VERSION, META_SERVER_INFO, STDIO_VERSIONS};
+use super::{clean_tool, listener::Listener, text_result, to_result, AttachCtx, CallCtx, Extension, PermissionFn, MAX_REMEMBERED, MCP_VERSION, META_SERVER_INFO, STDIO_VERSIONS};
 use crate::acp::{RpcError, RpcResult};
 use crate::hub::{ExtensionsApi, LogFn};
 use crate::json::{self, Value};
@@ -50,6 +50,8 @@ pub struct ExtensionHost {
     /// relay key + ' ' + request id (JSON) -> its Stop
     calls: Mutex<HashMap<String, Cancel>>,
     listener: Mutex<Option<Listener>>,
+    /// the hub's native approval gate for mutating bridge-run extension tools (unset: mutating tools fail closed)
+    permission: Mutex<Option<PermissionFn>>,
     me: Weak<ExtensionHost>,
 }
 
@@ -64,9 +66,14 @@ impl ExtensionHost {
         }
         Arc::new_cyclic(|me| ExtensionHost {
             exts: o.extensions, version: o.version, log: o.log, state_file, relay: o.relay_command,
-            st: Mutex::new(St { hubs, ..Default::default() }), calls: Mutex::new(HashMap::new()), listener: Mutex::new(None), me: me.clone(),
+            st: Mutex::new(St { hubs, ..Default::default() }), calls: Mutex::new(HashMap::new()), listener: Mutex::new(None),
+            permission: Mutex::new(None), me: me.clone(),
         })
     }
+
+    /// Wire the hub's native approval gate (permission card, session mode and Turbo rules) for extensions that run
+    /// mutating tools on the bridge's behalf (the remote workspace extension).
+    pub fn set_permission(&self, f: PermissionFn) { *self.permission.lock().unwrap() = Some(f); }
 
     fn log(&self, s: String) { (self.log)(s) }
     fn ext(&self, name: &str) -> Option<&Arc<dyn Extension>> { self.exts.iter().find(|e| e.name() == name) }
@@ -173,7 +180,8 @@ impl ExtensionHost {
             return obj! { "error" => obj! { "code" => -32602, "message" => format!("Unknown tool: {}", name) } };
         }
         let started = rt::now_ms();
-        let cx = CallCtx { binding: &e.binding, agent_id: &e.agent_id, session_id: e.session_id.as_deref(), cwd: &e.cwd };
+        let cx = CallCtx { binding: &e.binding, agent_id: &e.agent_id, session_id: e.session_id.as_deref(), cwd: &e.cwd,
+            hub_id: &e.hub_id, permission: self.permission.lock().unwrap().clone() };
         let (ext, ms) = (e.ext.name(), || rt::now_ms() - started);
         match e.ext.call(&name, &args, &cx, cancel) {
             Ok(r) => {

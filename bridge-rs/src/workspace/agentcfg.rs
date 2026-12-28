@@ -18,8 +18,16 @@ pub const CLAUDE_CONFLICTING_TOOLS: [&str; 8] = ["Read", "Write", "Edit", "Multi
 /// The `disallowedTools` list for a Claude Code session attached to a remote workspace.
 pub fn claude_disallowed_tools() -> Vec<String> { CLAUDE_CONFLICTING_TOOLS.iter().map(|s| s.to_string()).collect() }
 
-/// The Claude Code settings fragment (`{"disallowedTools": [...]}`), for a session's `_meta.claudeCode.options.settings`.
-pub fn claude_settings_fragment() -> Value { obj! { "disallowedTools" => claude_disallowed_tools() } }
+/// Claude Code's MCP permission rule for the remote workspace server: Claude does not ask for the `workspace` tools
+/// itself, because the bridge raises the native Leash approval card for the mutating ones (`Write`, `Edit`, `Bash`)
+/// and never asks for `Read`/`Glob`/`Grep`. Letting Claude ask too would show two cards for one tool call.
+pub const CLAUDE_WORKSPACE_ALLOW_RULE: &str = "mcp__workspace__*";
+
+/// The Claude Code settings fragment (`{"disallowedTools": [...], "permissions": {"allow": ["mcp__workspace__*"]}}`),
+/// for a session's `_meta.claudeCode.options.settings`.
+pub fn claude_settings_fragment() -> Value {
+    obj! { "disallowedTools" => claude_disallowed_tools(), "permissions" => obj! { "allow" => arr![CLAUDE_WORKSPACE_ALLOW_RULE] } }
+}
 
 /// The Antigravity custom agent fields for `--agent`: `excludeDefaultComponents: false` keeps Antigravity's own
 /// system prompt, `tools: []` exposes no built-in file/shell tools, `inheritMcp: true` brings in the bridge's MCP
@@ -99,6 +107,11 @@ pub fn claude_session_meta_with_workspace(base: Option<&Value>) -> Value {
         if !tools.iter().any(|v| v.as_str() == Some(t.as_str())) { tools.push(Value::from(t)); }
     }
     settings.set("disallowedTools", Value::Array(tools));
+    let mut perms = match settings.get("permissions") { Value::Object(_) => settings.get("permissions").clone(), _ => Value::object() };
+    let mut allow: Vec<Value> = perms.get("allow").items().to_vec();
+    if !allow.iter().any(|v| v.as_str() == Some(CLAUDE_WORKSPACE_ALLOW_RULE)) { allow.push(Value::from(CLAUDE_WORKSPACE_ALLOW_RULE)); }
+    perms.set("allow", Value::Array(allow));
+    settings.set("permissions", perms);
     opts.set("settings", settings);
     cc.set("options", opts);
     out.set("claudeCode", cc);

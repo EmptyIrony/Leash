@@ -333,6 +333,11 @@ fn recording_fetch(seen: Arc<Mutex<Vec<HttpRequest>>>) -> crate::net::FetchFn {
     Arc::new(move |req: HttpRequest| { seen.lock().unwrap().push(req.clone()); loopback_post(req) })
 }
 
+/// The hub's approval gate for tests that only exercise forwarding: allow every tool call without a prompt.
+fn allow_all_permissions(host: &ExtensionHost) {
+    host.set_permission(Arc::new(|_| Ok(crate::ext::PermissionDecision::Allow)));
+}
+
 #[test]
 fn workspace_settings_come_from_config_or_env_and_stay_off_without_both() {
     let env = |pairs: &[(&str, &str)]| -> HashMap<String, String> { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
@@ -371,7 +376,7 @@ fn workspace_settings_come_from_config_or_env_and_stay_off_without_both() {
 #[test]
 fn per_agent_workspace_guidance_matches_each_harness() {
     assert_eq!(agentcfg::claude_disallowed_tools(), vec!["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "NotebookEdit"]);
-    assert_eq!(agentcfg::claude_settings_fragment().to_json(), r#"{"disallowedTools":["Read","Write","Edit","MultiEdit","Glob","Grep","Bash","NotebookEdit"]}"#);
+    assert_eq!(agentcfg::claude_settings_fragment().to_json(), r#"{"disallowedTools":["Read","Write","Edit","MultiEdit","Glob","Grep","Bash","NotebookEdit"],"permissions":{"allow":["mcp__workspace__*"]}}"#, "Claude's own MCP prompt is turned off for workspace: the bridge gate is the single approval card");
     let fields = agentcfg::antigravity_agent_fields();
     assert_eq!(fields.get("excludeDefaultComponents").as_bool(), Some(false), "the native system prompt stays");
     assert!(fields.get("tools").is_array() && fields.get("tools").items().is_empty(), "no built-in file/shell tools");
@@ -405,6 +410,7 @@ fn the_workspace_extension_forwards_tools_with_the_bearer_token_and_never_shows_
     let logs = Arc::new(Mutex::new(Vec::<String>::new()));
     let l2 = logs.clone();
     let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: Arc::new(move |s| l2.lock().unwrap().push(s)), relay_command: vec![] });
+    allow_all_permissions(&host);
 
     let declared = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "agentLabel" => "Claude Code", "cwd" => "/stub", "transport" => "acp" }).unwrap();
     assert_eq!(declared.get("names").to_json(), r#"["workspace"]"#);
@@ -847,6 +853,7 @@ fn reverse_tunnel_end_to_end_tools_list_and_calls() {
     let ws_client = Arc::new(RemoteWorkspaceClient::new("tunnel://windows/mcp", token, registry.fetch_fn()));
     let ext = Arc::new(WorkspaceExtension::new(ws_client.clone(), None));
     let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: log.clone(), relay_command: vec![] });
+    allow_all_permissions(&host);
     let declared = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/stub", "transport" => "acp" }).unwrap();
     assert_eq!(declared.get("names").to_json(), r#"["workspace"]"#);
     assert!(!declared.to_json().contains(token));
@@ -1038,10 +1045,24 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
     let tools: Vec<String> = meta.at(&["claudeCode", "options", "settings", "disallowedTools"]).items().iter().map(|v| v.to_js_string()).collect();
     assert_eq!(tools.first().map(String::as_str), Some("CustomTool"), "an existing entry is kept");
     for t in agentcfg::CLAUDE_CONFLICTING_TOOLS { assert!(tools.iter().any(|x| x == t), "missing {}: {:?}", t, tools); }
+    assert_eq!(meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).to_json(), r#"["mcp__workspace__*"]"#);
     assert_eq!(meta.at(&["claudeCode", "options", "settings", "env", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]).as_str(), Some("1"), "other settings are preserved");
     assert!(plan.agent_file.is_none());
     let fresh = agentcfg::launch_plan(AgentFamily::Claude, &claude_args, None, None, true, false);
-    assert_eq!(fresh.session_meta.unwrap().at(&["claudeCode", "options", "settings", "disallowedTools"]).items().len(), 8);
+    let fresh_meta = fresh.session_meta.unwrap();
+    assert_eq!(fresh_meta.at(&["claudeCode", "options", "settings", "disallowedTools"]).items().len(), 8);
+    assert_eq!(fresh_meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).to_json(), r#"["mcp__workspace__*"]"#);
+
+    // existing Claude permissions (allow/deny/other keys) are kept and the workspace rule is added once
+    let with_perms = obj! { "claudeCode" => obj! { "options" => obj! { "settings" => obj! {
+        "permissions" => obj! { "allow" => arr!["Read(~/.zshrc)"], "deny" => arr!["Bash(rm *)"] }, "model" => "sonnet" } } } };
+    let merged = agentcfg::claude_session_meta_with_workspace(Some(&with_perms));
+    let s = merged.at(&["claudeCode", "options", "settings"]);
+    assert_eq!(s.at(&["permissions", "allow"]).to_json(), r#"["Read(~/.zshrc)","mcp__workspace__*"]"#);
+    assert_eq!(s.at(&["permissions", "deny"]).to_json(), r#"["Bash(rm *)"]"#);
+    assert_eq!(s.get("model").as_str(), Some("sonnet"));
+    let twice = agentcfg::claude_session_meta_with_workspace(Some(&merged));
+    assert_eq!(twice.at(&["claudeCode", "options", "settings", "permissions", "allow"]).items().len(), 2, "the workspace allow rule is never duplicated");
 
     // Antigravity ON without opt-in: unchanged args, no file, a note explains the opt-in gate
     let plan = agentcfg::launch_plan(AgentFamily::Antigravity, &agy_args, None, Some("/home/u/.gemini/antigravity"), true, false);
@@ -1104,4 +1125,323 @@ fn cli_parses_tunnel_options_and_rejects_conflicts() {
     assert!(parse_cli_args(&strs(&["--root", "D:\\work", "--id", "windows"])).is_err(), "--id needs --connect");
     assert!(parse_cli_args(&strs(&["--root", "D:\\work", "--connect", "http://h:1/x"])).is_err(), "--connect must be ws://");
     assert!(parse_cli_args(&strs(&["--root", "D:\\work", "--connect", "ws://h:1/x", "--id", "bad id"])).is_err(), "invalid peer id");
+}
+
+// ---------------------------------------------------------------- native approval gate (Write / Edit / Bash)
+
+/// An ExtensionHost with the workspace extension bound to conversation `s1` of hub/agent `claude`, with an optional
+/// approval gate wired the way serve.rs wires one.
+fn gated_host(server: &WorkspaceServer, token: &str, permission: Option<crate::ext::PermissionFn>)
+    -> (Arc<ExtensionHost>, String, Arc<Mutex<Vec<HttpRequest>>>, Arc<Mutex<Vec<String>>>)
+{
+    let seen = Arc::new(Mutex::new(Vec::<HttpRequest>::new()));
+    let client = Arc::new(RemoteWorkspaceClient::new(server.url().to_string(), token.to_string(), recording_fetch(seen.clone())));
+    let ext = Arc::new(WorkspaceExtension::new(client, None));
+    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+    let l2 = logs.clone();
+    let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: Arc::new(move |s| l2.lock().unwrap().push(s)), relay_command: vec![] });
+    if let Some(p) = permission { host.set_permission(p); }
+    let declared = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/stub", "transport" => "acp" }).unwrap();
+    let server_id = declared.get("mcpServers").idx(0).get("serverId").to_js_string();
+    host.bind(&declared.get("ids"), "s1");
+    (host, server_id, seen, logs)
+}
+
+fn tool_call_msg(server_id: &str, tool: &str, args: Value) -> Value {
+    obj! { "serverId" => server_id, "method" => "tools/call", "params" => obj! { "name" => tool, "arguments" => args } }
+}
+
+fn call_text(r: &Value) -> String {
+    r.at(&["result", "content"]).items().iter().map(|b| b.get("text").str_or_empty().to_string()).collect()
+}
+
+/// Bodies of every MCP request that reached the workspace server as a `tools/call` (initialize/list are not calls).
+fn remote_tool_calls(seen: &Arc<Mutex<Vec<HttpRequest>>>) -> Vec<String> {
+    seen.lock().unwrap().iter().filter_map(|r| r.body.clone()).filter(|b| b.contains("\"tools/call\"")).collect()
+}
+
+#[test]
+fn workspace_read_only_tools_run_without_approval_and_mutations_fail_closed() {
+    let dir = TempDir::new("gate");
+    let token = "gate-secret-token";
+    let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some(token.into())).unwrap();
+    fs::write(dir.path.join("notes.txt"), "hello\n").unwrap();
+    let asks = Arc::new(Mutex::new(Vec::<crate::ext::PermissionAsk>::new()));
+    let decision: Arc<Mutex<Result<crate::ext::PermissionDecision, String>>> = Arc::new(Mutex::new(Ok(crate::ext::PermissionDecision::Deny("the user denied the request".into()))));
+    let d2 = decision.clone();
+    let a2 = asks.clone();
+    let permission: crate::ext::PermissionFn = Arc::new(move |ask| {
+        a2.lock().unwrap().push(ask.clone());
+        let d = d2.lock().unwrap().clone();
+        d
+    });
+    let (host, server_id, seen, _logs) = gated_host(&server, token, Some(permission));
+
+    // Read / Glob / Grep never ask, even with a deny-by-default gate
+    for (tool, args) in [("Read", obj! { "path" => "notes.txt" }), ("Glob", obj! { "pattern" => "*.txt" }), ("Grep", obj! { "pattern" => "hello" })] {
+        let r = host.handle("claude", tool_call_msg(&server_id, tool, args), Cancel::new()).unwrap();
+        assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}: {}", tool, r.to_json());
+        assert!(!r.to_json().contains(token));
+    }
+    assert!(asks.lock().unwrap().is_empty(), "read-only tools must not ask for approval");
+    assert_eq!(remote_tool_calls(&seen).len(), 3);
+
+    // Write denied -> never reaches the remote machine, the file does not exist
+    let r = host.handle("claude", tool_call_msg(&server_id, "Write", obj! { "path" => "denied.txt", "content" => "no" }), Cancel::new()).unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true), "{}", r.to_json());
+    assert!(call_text(&r).contains("was not run") && call_text(&r).contains("denied"), "{}", call_text(&r));
+    assert!(!dir.path.join("denied.txt").exists());
+    assert_eq!(remote_tool_calls(&seen).len(), 3, "a denied Write must not reach the workspace server");
+    let ask = asks.lock().unwrap()[0].clone();
+    assert_eq!(ask.tool_key, "workspace:Write");
+    assert_eq!(ask.hub_id, "claude");
+    assert_eq!(ask.agent_id, "claude");
+    assert_eq!(ask.session_id.as_deref(), Some("s1"));
+    assert_eq!(ask.tool_call.get("title").as_str(), Some("Write denied.txt"));
+    assert_eq!(ask.tool_call.get("kind").as_str(), Some("edit"));
+    assert_eq!(ask.tool_call.at(&["rawInput", "path"]).as_str(), Some("denied.txt"));
+    assert_eq!(ask.tool_call.get("locations").idx(0).get("path").as_str(), Some("denied.txt"));
+
+    // Edit denied -> the file stays as it was, nothing reached the remote machine
+    let r = host.handle("claude", tool_call_msg(&server_id, "Edit", obj! { "path" => "notes.txt", "old_string" => "hello", "new_string" => "changed" }), Cancel::new()).unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true), "{}", r.to_json());
+    assert_eq!(fs::read_to_string(dir.path.join("notes.txt")).unwrap(), "hello\n");
+    assert_eq!(remote_tool_calls(&seen).len(), 3);
+
+    // Bash denied -> the command does not run on the remote machine
+    let r = host.handle("claude", tool_call_msg(&server_id, "Bash", obj! { "command" => "echo ran > bash-denied.txt" }), Cancel::new()).unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true), "{}", r.to_json());
+    assert!(!dir.path.join("bash-denied.txt").exists());
+    assert_eq!(remote_tool_calls(&seen).len(), 3);
+    let bash_ask = asks.lock().unwrap()[2].clone();
+    assert_eq!(bash_ask.tool_key, "workspace:Bash");
+    assert_eq!(bash_ask.tool_call.get("kind").as_str(), Some("execute"));
+    assert!(bash_ask.tool_call.get("title").str_or_empty().starts_with("Run echo ran"), "{}", bash_ask.tool_call.to_json());
+
+    // a gate error (cancel / disconnect / closed) fails closed too: remote not called
+    *decision.lock().unwrap() = Err("the approval request was closed before it was answered".into());
+    let r = host.handle("claude", tool_call_msg(&server_id, "Write", obj! { "path" => "errored.txt", "content" => "no" }), Cancel::new()).unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true), "{}", r.to_json());
+    assert!(call_text(&r).contains("was not run") && call_text(&r).contains("closed before"), "{}", call_text(&r));
+    assert!(!dir.path.join("errored.txt").exists());
+    assert_eq!(remote_tool_calls(&seen).len(), 3);
+
+    // a pre-cancelled call asks nothing and never reaches the remote machine
+    let before = asks.lock().unwrap().len();
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let r = host.handle("claude", tool_call_msg(&server_id, "Bash", obj! { "command" => "echo cancelled > cancelled.txt" }), cancel).unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true), "{}", r.to_json());
+    assert_eq!(asks.lock().unwrap().len(), before, "a cancelled call asks nothing");
+    assert!(!dir.path.join("cancelled.txt").exists());
+    assert_eq!(remote_tool_calls(&seen).len(), 3);
+    host.close();
+}
+
+#[test]
+fn workspace_mutation_without_a_gate_fails_closed_while_read_still_works() {
+    let dir = TempDir::new("no-gate");
+    let token = "no-gate-token";
+    let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some(token.into())).unwrap();
+    fs::write(dir.path.join("readme.txt"), "hi\n").unwrap();
+    let (host, server_id, seen, _logs) = gated_host(&server, token, None);
+    let read = host.handle("claude", tool_call_msg(&server_id, "Read", obj! { "path" => "readme.txt" }), Cancel::new()).unwrap();
+    assert_eq!(read.at(&["result", "isError"]).as_bool(), Some(false), "{}", read.to_json());
+    for (tool, args) in [
+        ("Write", obj! { "path" => "ungated.txt", "content" => "no" }),
+        ("Edit", obj! { "path" => "readme.txt", "old_string" => "hi", "new_string" => "bye" }),
+        ("Bash", obj! { "command" => "echo ungated > ungated-bash.txt" }),
+    ] {
+        let r = host.handle("claude", tool_call_msg(&server_id, tool, args), Cancel::new()).unwrap();
+        assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true), "{}: {}", tool, r.to_json());
+        assert!(call_text(&r).contains("no approval gate"), "{}", call_text(&r));
+    }
+    assert!(!dir.path.join("ungated.txt").exists() && !dir.path.join("ungated-bash.txt").exists());
+    assert_eq!(fs::read_to_string(dir.path.join("readme.txt")).unwrap(), "hi\n");
+    assert_eq!(remote_tool_calls(&seen).len(), 1, "without a gate only the Read ran on the remote machine");
+    host.close();
+}
+
+#[test]
+fn workspace_permission_payload_redacts_the_token_and_is_bounded() {
+    let dir = TempDir::new("gate-token");
+    let token = "super-secret-workspace-token-123";
+    let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some(token.into())).unwrap();
+    let asks = Arc::new(Mutex::new(Vec::<crate::ext::PermissionAsk>::new()));
+    let a2 = asks.clone();
+    let permission: crate::ext::PermissionFn = Arc::new(move |ask| {
+        a2.lock().unwrap().push(ask);
+        Ok(crate::ext::PermissionDecision::Allow)
+    });
+    let (host, server_id, _seen, logs) = gated_host(&server, token, Some(permission));
+
+    let big = format!("{} {}", "x".repeat(5000), token);
+    let path = format!("tok-{}.txt", token);
+    let r = host.handle("claude", tool_call_msg(&server_id, "Write", obj! { "path" => path.clone(), "content" => big.clone() }), Cancel::new()).unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}", r.to_json());
+    let ask = asks.lock().unwrap()[0].clone();
+    let payload = ask.tool_call.to_json();
+    assert!(!payload.contains(token), "the workspace token must never appear in the permission card: {}", payload);
+    assert!(payload.contains("[redacted]"), "{}", payload);
+    assert!(payload.chars().count() < 6000, "a giant Write is bounded in the card: {} chars", payload.chars().count());
+    assert!(payload.contains("truncated"), "{}", payload);
+    assert_eq!(ask.tool_call.at(&["rawInput", "path"]).as_str(), Some("tok-[redacted].txt"));
+    assert_eq!(ask.tool_call.get("title").as_str(), Some("Write tok-[redacted].txt"));
+    // the actual tool call got the original arguments: redaction is only for the approval card
+    assert_eq!(fs::read_to_string(dir.path.join(&path)).unwrap(), big);
+
+    // Bash command preview is redacted in both the title and rawInput
+    let r = host.handle("claude", tool_call_msg(&server_id, "Bash", obj! { "command" => format!("echo {} done", token) }), Cancel::new()).unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}", r.to_json());
+    let bash_ask = asks.lock().unwrap()[1].clone();
+    let bash_payload = bash_ask.tool_call.to_json();
+    assert!(!bash_payload.contains(token), "{}", bash_payload);
+    assert!(bash_ask.tool_call.get("title").str_or_empty().contains("[redacted]"), "{}", bash_payload);
+    assert!(!logs.lock().unwrap().join("\n").contains(token), "logs never contain the token: {:?}", logs.lock().unwrap());
+    host.close();
+}
+
+fn test_node() -> String {
+    std::env::var("LEASH_NODE").unwrap_or_else(|_| if crate::platform::exists("/opt/node22/bin/node") { "/opt/node22/bin/node".into() } else { "node".into() })
+}
+
+#[test]
+fn workspace_extension_uses_the_hubs_native_permission_card_end_to_end() {
+    use crate::client::Client;
+    use crate::hub::{Hub, HubOptions, Locks};
+    use crate::json::Map;
+
+    let dir = TempDir::new("gate-e2e");
+    let token = "e2e-workspace-token-xyz";
+    let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some(token.into())).unwrap();
+    let mut agent_env = crate::platform::process_env();
+    agent_env.insert("MOCK_MODES".into(), "1".into());
+    let hub = Hub::new(HubOptions {
+        id: "claude".into(), label: "Claude Code".into(),
+        agent_command: test_node(), agent_args: vec![format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"))],
+        agent_env, log: Arc::new(|_| {}), home: dir.path.to_string_lossy().into_owned(),
+        locks: Locks::Off, idle_close_ms: 0, ..Default::default()
+    });
+    hub.start_agent();
+    assert_eq!(hub.agent_state(), "ready");
+    let got = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let g2 = got.clone();
+    let client = Client::new(1, Box::new(move |v| g2.lock().unwrap().push(v)), Map::new());
+    hub.add_client(&client);
+    let new = hub.handle_call(Some(&client), "session/new", obj! { "cwd" => "/tmp" }).unwrap();
+    let sid = new.get("sessionId").to_js_string();
+    assert_eq!(new.get("modes").get("currentModeId").as_str(), Some("default"));
+
+    // ExtensionHost with the workspace extension, wired to the hub's native approval gate the way serve.rs wires it
+    let seen = Arc::new(Mutex::new(Vec::<HttpRequest>::new()));
+    let ws_client = Arc::new(RemoteWorkspaceClient::new(server.url().to_string(), token.to_string(), recording_fetch(seen.clone())));
+    let ext = Arc::new(WorkspaceExtension::new(ws_client, None));
+    let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let l2 = logs.clone();
+    let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: Arc::new(move |s| l2.lock().unwrap().push(s)), relay_command: vec![] });
+    let h2 = hub.clone();
+    host.set_permission(Arc::new(move |ask: crate::ext::PermissionAsk| -> Result<crate::ext::PermissionDecision, String> {
+        let s = ask.session_id.clone().filter(|s| !s.is_empty()).ok_or_else(|| "no conversation to ask approval for".to_string())?;
+        h2.request_tool_permission(&s, &ask.tool_key, ask.tool_call, &ask.cancel)
+    }));
+    let declared = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/stub", "transport" => "acp" }).unwrap();
+    let server_id = declared.get("mcpServers").idx(0).get("serverId").to_js_string();
+    host.bind(&declared.get("ids"), &sid);
+
+    let request_count = || -> usize {
+        got.lock().unwrap().iter().filter(|m| m.get("op").as_str() == Some("request")).count()
+    };
+    let wait_request = |before: usize| -> Value {
+        for _ in 0..600 {
+            let reqs: Vec<Value> = got.lock().unwrap().iter().filter(|m| m.get("op").as_str() == Some("request")).cloned().collect();
+            if reqs.len() > before { return reqs[before].clone(); }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("no permission request reached the phone");
+    };
+    let spawn_call = |host: Arc<ExtensionHost>, msg: Value| {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || { tx.send(host.handle("claude", msg, Cancel::new())).expect("receiver"); });
+        rx
+    };
+    let reply = |key: &str, option: &str| {
+        hub.reply(Some(&client), key, obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => option } }, Value::Null).unwrap();
+    };
+
+    // 1) default mode: Write raises ONE native session/request_permission card; allow_once runs it once
+    let n = request_count();
+    let rx = spawn_call(host.clone(), tool_call_msg(&server_id, "Write", obj! { "path" => "e2e1.txt", "content" => "one" }));
+    let req = wait_request(n);
+    assert_eq!(req.get("method").as_str(), Some("session/request_permission"));
+    assert_eq!(req.get("agentId").as_str(), Some("claude"));
+    assert_eq!(req.get("sessionId").as_str(), Some(sid.as_str()));
+    assert_eq!(req.at(&["params", "toolCall", "title"]).as_str(), Some("Write e2e1.txt"));
+    assert_eq!(req.at(&["params", "toolCall", "kind"]).as_str(), Some("edit"));
+    let kinds: Vec<String> = req.at(&["params", "options"]).items().iter().map(|o| o.get("kind").to_js_string()).collect();
+    assert_eq!(kinds, ["allow_once", "allow_always", "reject_once"]);
+    assert!(!req.to_json().contains(token), "no token in the card: {}", req.to_json());
+    reply(req.get("key").str_or_empty(), "allow_once");
+    let r = rx.recv_timeout(Duration::from_secs(10)).expect("write result").unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}", r.to_json());
+    assert_eq!(fs::read_to_string(dir.path.join("e2e1.txt")).unwrap(), "one");
+
+    // 2) another Write asks again (allow_once was one call only); allow_always now remembers Write for this session
+    let n = request_count();
+    let rx = spawn_call(host.clone(), tool_call_msg(&server_id, "Write", obj! { "path" => "e2e2.txt", "content" => "two" }));
+    let req = wait_request(n);
+    reply(req.get("key").str_or_empty(), "allow_always");
+    let r = rx.recv_timeout(Duration::from_secs(10)).expect("write result").unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}", r.to_json());
+    assert_eq!(fs::read_to_string(dir.path.join("e2e2.txt")).unwrap(), "two");
+
+    // 3) the next Write runs with NO new card
+    let n = request_count();
+    let rx = spawn_call(host.clone(), tool_call_msg(&server_id, "Write", obj! { "path" => "e2e3.txt", "content" => "three" }));
+    let r = rx.recv_timeout(Duration::from_secs(10)).expect("write result").unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}", r.to_json());
+    assert_eq!(request_count(), n, "allow_always Write asked no card");
+    assert_eq!(fs::read_to_string(dir.path.join("e2e3.txt")).unwrap(), "three");
+
+    // 4) accept-edits: Edit/Write proceed with no card, but Bash still asks (and a deny runs nothing)
+    hub.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "accept-edits" }).unwrap();
+    let n = request_count();
+    let r = host.handle("claude", tool_call_msg(&server_id, "Edit", obj! { "path" => "e2e3.txt", "old_string" => "three", "new_string" => "FOUR" }), Cancel::new()).unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}", r.to_json());
+    assert_eq!(request_count(), n, "accept-edits does not ask for Edit");
+    assert_eq!(fs::read_to_string(dir.path.join("e2e3.txt")).unwrap(), "FOUR");
+    let rx = spawn_call(host.clone(), tool_call_msg(&server_id, "Bash", obj! { "command" => "echo nope > bash-accept.txt" }));
+    let req = wait_request(n);
+    assert_eq!(req.at(&["params", "toolCall", "kind"]).as_str(), Some("execute"));
+    reply(req.get("key").str_or_empty(), "reject_once");
+    let r = rx.recv_timeout(Duration::from_secs(10)).expect("bash result").unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true), "{}", r.to_json());
+    assert!(!dir.path.join("bash-accept.txt").exists(), "a denied Bash must not run on the remote machine");
+
+    // 5) auto mode (Antigravity/Claude/Codex): edits and commands proceed with no card at all
+    hub.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "auto" }).unwrap();
+    let n = request_count();
+    let r = host.handle("claude", tool_call_msg(&server_id, "Bash", obj! { "command" => "echo auto-ok > auto.txt" }), Cancel::new()).unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}", r.to_json());
+    assert!(dir.path.join("auto.txt").exists());
+    let r = host.handle("claude", tool_call_msg(&server_id, "Bash", obj! { "command" => "echo auto-write > auto-write.txt" }), Cancel::new()).unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}", r.to_json());
+    assert_eq!(request_count(), n, "auto mode adds no approval card");
+
+    // 6) back in default mode, a denied Bash never reaches the remote machine
+    hub.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "default" }).unwrap();
+    let n = request_count();
+    let rx = spawn_call(host.clone(), tool_call_msg(&server_id, "Bash", obj! { "command" => "echo no > denied.txt" }));
+    let req = wait_request(n);
+    assert_eq!(req.at(&["params", "toolCall", "title"]).as_str(), Some("Run echo no > denied.txt"));
+    assert_eq!(req.at(&["params", "toolCall", "kind"]).as_str(), Some("execute"));
+    reply(req.get("key").str_or_empty(), "reject_once");
+    let r = rx.recv_timeout(Duration::from_secs(10)).expect("bash result").unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true), "{}", r.to_json());
+    assert!(!dir.path.join("denied.txt").exists());
+    assert!(!seen.lock().unwrap().iter().filter_map(|q| q.body.clone()).any(|b| b.contains("denied.txt")), "the denied Bash never crossed to the workspace server");
+    assert!(!logs.lock().unwrap().join("\n").contains(token), "logs never contain the token");
+    assert!(!got.lock().unwrap().iter().any(|m| m.to_json().contains(token)), "no push to the phone contains the token");
+
+    host.close();
+    hub.stop();
 }

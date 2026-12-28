@@ -12,6 +12,7 @@
 
 use crate::json::Value;
 use crate::rt::Cancel;
+use std::sync::Arc;
 
 mod host;
 mod listener;
@@ -44,8 +45,45 @@ pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub 
     /// it is forked off this conversation (an undo that needs a new conversation keeps its system prompt)
     pub forked_from: Option<&'a str> }
 
+/// A mutating tool call asking the conversation's hub for approval through the bridge's native permission flow
+/// (the same `session/request_permission` card, session permission mode and Turbo rules an agent's own tool call uses).
+#[derive(Clone, Debug)]
+pub struct PermissionAsk {
+    pub hub_id: String,
+    pub agent_id: String,
+    pub session_id: Option<String>,
+    /// What `allow_always` remembers for this conversation (e.g. `workspace:Write`).
+    pub tool_key: String,
+    /// ACP `toolCall` metadata: title, kind, status, rawInput (already redacted and bounded by the caller).
+    pub tool_call: Value,
+    pub cancel: Cancel,
+}
+
+/// The answer to a `PermissionAsk`. `Deny` means the tool must not run; an `Err` from the function means approval
+/// could not be asked or was cancelled (both fail closed).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PermissionDecision {
+    /// Allowed: once, by the session's permission mode / Turbo, or by an earlier `allow_always`.
+    Allow,
+    /// Allowed and remembered as `allow_always` for this conversation and `tool_key`.
+    AllowAlways,
+    /// Explicitly refused; the text is shown to the model.
+    Deny(String),
+}
+
+/// The hub's native approval gate, wired by serve.rs; `None` means no gate is available and mutating tools fail closed.
+pub type PermissionFn = Arc<dyn Fn(PermissionAsk) -> Result<PermissionDecision, String> + Send + Sync>;
+
 /// Who calls a tool.
-pub struct CallCtx<'a> { pub binding: &'a Value, pub agent_id: &'a str, pub session_id: Option<&'a str>, pub cwd: &'a str }
+pub struct CallCtx<'a> {
+    pub binding: &'a Value,
+    pub agent_id: &'a str,
+    pub session_id: Option<&'a str>,
+    pub cwd: &'a str,
+    pub hub_id: &'a str,
+    /// Set when the bridge has a hub approval gate; extensions that run mutating tools on the bridge's behalf ask it.
+    pub permission: Option<PermissionFn>,
+}
 
 /// One extension. Errors are text the log (or, for call, the agent) reads.
 pub trait Extension: Send + Sync {

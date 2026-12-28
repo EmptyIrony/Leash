@@ -156,6 +156,35 @@ or the tunnel form shown above. Fields:
 
 Timeouts: `initialize` / `tools/list` 20 s; `tools/call` 360 s by default, or the call's own `timeout_ms` (capped at 330 s) + 30 s slack. Errors: HTTP 401/403 → `the remote workspace refused the bridge's token (HTTP 401)`; transport failures and remote response excerpts are clipped to 200 chars and the token is redacted (`[redacted]`) if a server ever echoed it back.
 
+### Native approval gate (`Write` / `Edit` / `Bash`) and Auto Mode
+
+Mutating workspace tools are gated inside the bridge before anything is sent to the Windows workspace server. The gate raises the same `session/request_permission` pending request (`request` push → `reply` → `resolved` push, with its own key) the phone already shows for a harness tool call, so Leash's native approval card/UI is reused unchanged. `serve.rs` wires it into `ExtensionHost::set_permission` only when the workspace extension exists; with the workspace off nothing is registered and behavior is unchanged.
+
+- **Read-only tools never prompt:** `Read`, `Glob` and `Grep` run directly.
+- **Mutating tools:** `Write`/`Edit` (`kind: "edit"`, title `Write <path>` / `Edit <path>`, `locations: [{path}]`) and `Bash` (`kind: "execute"`, title `Run <command preview>`) raise one pending permission request with options `allow_once` ("Allow once"), `allow_always` ("Always allow in this conversation") and `reject_once` ("Deny"). The card's `rawInput` is the tool's arguments with the workspace Bearer token replaced by `[redacted]` in every string (keys included) and strings over 2000 characters clipped with a `… [truncated; N characters total]` marker; the command/path preview in `title` is clipped to 120 characters. The real arguments — not the redacted copy — reach the workspace server only after approval.
+- **Decision:** `allow_once` runs this call only (the next call asks again); `allow_always` runs it and remembers `workspace:<Tool>` for that conversation only (`Session.allowed_tools`; another conversation still asks, and `Write` / `Edit` / `Bash` are remembered separately); `reject_once` returns an `isError` tool result (`<tool> was not run: the user denied the request`) and never forwards the call.
+- **Fail closed:** a cancelled prompt (`session/cancel`, the tool call's Cancel/Stop, relay disconnect), the agent exiting, a malformed reply, a missing approval gate, or any gate error returns an `isError` tool result naming the reason; the remote `WorkspaceServer` is never called and no file or shell change happens.
+- **Session permission mode and Turbo are honored first** (no extra card when the conversation already lets those operations run):
+
+  | Conversation state / mode | `Write`, `Edit` (`kind: edit`) | `Bash` (`kind: execute`) |
+  | --- | --- | --- |
+  | `auto_approve` (Turbo / `bridge/setAutoApprove`) | allow, no card | allow, no card |
+  | `allow_always` already chosen for this tool in this conversation | allow, no card | allow, no card |
+  | `auto` (Antigravity Auto; Claude `auto`; Codex `auto` / `workspace-write`) | allow, no card | allow, no card |
+  | `accept-edits` / `acceptEdits` / `auto-edit` | allow, no card | **asks** (native card) |
+  | Codex `agent` (Auto review) / `auto-review`, `full-access` / `agent-full-access`; Claude `bypassPermissions`; wildcard `full-auto`, `yolo` | allow, no card | allow, no card |
+  | `plan` | refused, no card | refused, no card |
+  | `dontAsk` | refused, no card | refused, no card |
+  | `default`, Codex `read-only`, unknown mode, no mode | asks (native card) | asks (native card) |
+
+  Mode ids are normalized (case-insensitive, separators ignored), so `acceptEdits`, `accept-edits` and `ACCEPT_EDITS` are the same mode. `plan` runs no tools; `dontAsk` ("Don't prompt for permissions, deny if not pre-approved") refuses instead of showing a card. The mode is read from the session's mode config option (`configOptions[id=mode].currentValue`), else `modes.currentModeId`, else the last mode chosen on this bridge.
+
+**Per harness:**
+
+- **Claude Code:** when the workspace is enabled for a Claude hub, `claude_session_meta_with_workspace` also adds `"permissions": {"allow": ["mcp__workspace__*"]}` to Claude Code's settings (existing `permissions` keys and `allow` entries are preserved; the rule is never duplicated). Claude Code then does not raise its own MCP prompt for the six `workspace` tools, so there is exactly one card — Leash's native bridge gate above — and Claude's `acceptEdits` / `auto` / `bypassPermissions` / `dontAsk` / `plan` modes line up with the table. An explicit Claude `ask` rule or connector rule still wins in Claude Code (deny > ask > allow) and can add Claude's own prompt; the bridge gate still applies independently.
+- **Antigravity (`agy`):** modes are `default`, `accept-edits`, `auto`, `plan` (Leash switches new `agy` sessions to its `auto` default). In `auto`, `Write`/`Edit`/`Bash` proceed without an extra bridge card (agy's own Auto review decides its own tools, and the bridge cannot run agy's classifier on bridge-run tools); in `accept-edits`, edits proceed and `Bash` still raises the card; `default` asks for all three. `agy` versions that still emit their own `session/request_permission` for MCP tool calls show that harness card as well; answering it allow lets the bridge gate apply its mode / allow-always rules.
+- **Codex:** modes are `read-only`, `auto` / `workspace-write` (workspace access), `agent` / `auto-review` (Auto review), `full-access` / `agent-full-access`. Workspace access, Auto review and full access let `Write`/`Edit`/`Bash` run without a bridge card; `read-only` asks for all three (the user chose read-only, so the card is the place to allow a one-off change); `plan`/`dontAsk` are refused if a harness ever reports them.
+
 ### Why native `Read/Write/Edit/Bash` on the Mac mini cannot do this — and why SMB does not solve it
 
 - **Native tools run where the agent process runs.** Claude Code, Antigravity and Codex execute their built-in `Read` / `Write` / `Edit` / `Glob` / `Grep` / `Bash` inside their own process (or a child it spawns) on the Mac mini. A Leash bridge on the Mac mini cannot intercept or relocate those syscalls; the ACP connection only carries session/prompt/permission traffic, not tool execution.
@@ -164,7 +193,7 @@ Timeouts: `initialize` / `tools/list` 20 s; `tools/call` 360 s by default, or th
   - **Native prompts:** Antigravity keeps its built-in system prompt (`excludeDefaultComponents: false`); Claude Code and Codex keep their own system prompt with only one appended paragraph.
   - **Tool schemas and names:** the six MCP tools mirror the native names and core arguments (`Read` with `offset`/`limit`, `Write`, `Edit` with `old_string`/`new_string`, `Glob`, `Grep`, `Bash`), so the models' training on those tools carries over.
   - **Session history:** conversations stay in the agents' normal ACP sessions and in Leash's existing history — nothing new to store.
-  - **Approval flow:** no second approval UI. Decisions about `workspace` tool calls use the harness's existing permission handling, and Leash's ACP `session/request_permission` path to the phone is unchanged. (Destructive-tool approval gating when a harness never asks for MCP tool approvals is still open; see below.)
+  - **Approval flow:** Leash's native `session/request_permission` card is the single gate. Mutating `workspace` tools (`Write`/`Edit`/`Bash`) are gated by the bridge itself through the same hub pending/request/reply/resolved path and the same session mode/Turbo/allow-always rules as a harness tool call; read-only tools never ask. Claude Code gets `permissions.allow: ["mcp__workspace__*"]` so it does not add a second prompt of its own.
 
 ### Per-agent guidance helpers and launch wiring (`workspace/agentcfg.rs`)
 
@@ -174,7 +203,7 @@ Pure, unit-tested functions; the reference appendix is `PROMPT_APPENDIX`:
 
 `cli/serve.rs` classifies each hub (`family_of`: id/label/kind/`is_agy`) and applies `launch_plan(...)` only when the workspace is enabled for that agent (`workspace.agents` absent or contains the agent id). When the workspace is off or the agent is not allowed, the plan is the identity — identical launch args and `sessionMeta` to `main`, no files written.
 
-- **Claude Code** — `claude_disallowed_tools()` returns `["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "NotebookEdit"]`. When the workspace is enabled for a Claude hub, `claude_session_meta_with_workspace` merges `disallowedTools` into the hub's `sessionMeta.claudeCode.options.settings` (the same place `config.rs` already puts Claude Code settings, e.g. `--code-mode` `env`); existing keys are preserved and an existing `disallowedTools` list is kept with our entries appended if missing. `ExtensionHost` passes that `_meta` on `session/new`, `session/load`/`resume` and undo forks. The `workspace` MCP tools remain allowed and take over file/shell work. Launch args are unchanged.
+- **Claude Code** — `claude_disallowed_tools()` returns `["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "NotebookEdit"]`, and `CLAUDE_WORKSPACE_ALLOW_RULE` is `"mcp__workspace__*"`. When the workspace is enabled for a Claude hub, `claude_session_meta_with_workspace` merges `disallowedTools` and `permissions.allow` (appending the workspace rule once, keeping existing `permissions` keys and `allow` entries) into the hub's `sessionMeta.claudeCode.options.settings` (the same place `config.rs` already puts Claude Code settings, e.g. `--code-mode` `env`); existing keys are preserved and an existing `disallowedTools` list is kept with our entries appended if missing. `ExtensionHost` passes that `_meta` on `session/new`, `session/load`/`resume` and undo forks. The `workspace` MCP tools remain allowed and take over file/shell work; Claude's own MCP prompt is suppressed so the bridge's native gate is the single approval card. Launch args are unchanged.
 - **Antigravity** — `antigravity_agent_fields()` returns `{"excludeDefaultComponents": false, "tools": [], "inheritMcp": true}`, and `antigravity_agent_markdown("workspace")` wraps it as a custom agent definition for `--agent workspace`:
 
   ```markdown
@@ -196,6 +225,6 @@ Pure, unit-tested functions; the reference appendix is `PROMPT_APPENDIX`:
 ## Still open / needs live verification
 
 1. **Live check on Jerry's machines (Mac mini + Windows PC):** run the tunnel over Tailscale (`--connect` on Windows, `tunnel://` + `workspace.tunnel.listen` on the Mac mini), confirm reconnect after a network drop, and confirm `agy`'s `--agent` flag and the `agents/workspace.md` location/frontmatter keys before enabling `"antigravityAgent": true`.
-2. **Approval gating for destructive tools (`Write`, `Edit`, `Bash`)** via the existing ACP permission path when a harness does not ask for MCP tool approvals itself (not implemented in this PR).
+2. **Harness-level MCP prompts in live runs:** verify on Jerry's `agy` / Claude Code / Codex versions whether the harness itself still asks permission for `workspace` MCP calls (for example `agy` issues #1450/#1488 where Auto mode still sends a permission request for MCP calls, or a Claude org `ask` rule). Claude Code's settings now carry the `mcp__workspace__*` allow rule; if a harness still asks before calling the MCP tool, that prompt comes first and the bridge gate follows its session mode / allow-always rules.
 3. A Relay-relayed tunnel variant (no Tailscale at all) and any UI status/approval additions would be a separate protocol change (`protocol/` is untouched here).
 4. Keep the Phase 1 HTTP contract stable; the tunnel carries the same JSON-RPC bodies, so both transports share one contract.

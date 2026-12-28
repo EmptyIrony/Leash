@@ -14,7 +14,7 @@ use crate::router::{Router, RouterOptions};
 use crate::rt;
 use crate::server::Server;
 use crate::usage::cache::{CachePolicy, GEMINI_TTL_MS};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -365,6 +365,27 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     let usage = crate::usage::UsageStore::open_with_jsonl(Some(&dir), crate::usage::JsonlScanConfig::default_local(), log_fn());
     let shared = Shared { phone: crate::phone::PhoneUse::factory(jev.clone(), Some(fetch.clone())), d, cfg: cfg.clone(), log_once, host: host.clone(), fetch: fetch.clone(), usage: usage.clone(), workspace: workspace_run };
     let hubs: Vec<Hub> = plan.agents.iter().map(|p| make_hub(p, &shared)).collect();
+
+    // Remote workspace approval gate: a mutating workspace tool (Write/Edit/Bash) asks through the hub's native
+    // session/request_permission path (same card, permission-mode and Turbo rules as a harness tool call). Wired only
+    // when the workspace extension exists; with the workspace off nothing registers and the bridge behaves as before.
+    if shared.workspace.is_some() {
+        let registry: Arc<Mutex<HashMap<String, crate::hub::WeakHub>>> = Arc::new(Mutex::new(HashMap::new()));
+        match registry.lock() {
+            Ok(mut m) => { for h in &hubs { m.insert(h.id.clone(), h.downgrade()); } }
+            Err(_) => log("remote workspace approval gate: the hub registry lock is poisoned"),
+        }
+        host.set_permission(Arc::new(move |ask: crate::ext::PermissionAsk| -> Result<crate::ext::PermissionDecision, String> {
+            let sid = ask.session_id.as_deref().filter(|s| !s.is_empty())
+                .ok_or_else(|| "this tool call has no conversation to ask approval for".to_string())?;
+            let hub = {
+                let m = registry.lock().map_err(|_| "the bridge's hub registry is unavailable".to_string())?;
+                m.get(&ask.hub_id).and_then(|w| w.upgrade())
+                    .ok_or_else(|| format!("no running hub \"{}\" to ask approval for", ask.hub_id))?
+            };
+            hub.request_tool_permission(sid, &ask.tool_key, ask.tool_call, &ask.cancel)
+        }));
+    }
 
     let router = match Router::new(RouterOptions { log: log_fn(), team_file: Some(platform::join(Platform::current(), &[&dir, "team.json"])), projects_dir: Some(dir.clone()), read_file: Some(platform::join(Platform::current(), &[&dir, "reads.json"])), usage: Some(usage.clone()), ..RouterOptions::new(hubs.clone()) }) {
         Ok(r) => r, Err(e) => { err(e); return 1; }

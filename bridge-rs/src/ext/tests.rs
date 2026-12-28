@@ -280,7 +280,7 @@ fn the_team_extension_is_for_threads_and_says_so_when_there_is_no_board() {
     assert!(team.instructions(&Value::Null).unwrap().unwrap().starts_with("This is a thread of the Leash team."));
     assert!(team.tools(&Value::Null).unwrap().is_empty());
     let b = Value::Null;
-    let e = team.call("finish", &Value::object(), &CallCtx { binding: &b, agent_id: "codex", session_id: Some("s"), cwd: "/" }, &Cancel::new()).unwrap_err();
+    let e = team.call("finish", &Value::object(), &CallCtx { binding: &b, agent_id: "codex", session_id: Some("s"), cwd: "/", hub_id: "codex", permission: None }, &Cancel::new()).unwrap_err();
     assert_eq!(e, "the Team board is not running");
 }
 
@@ -338,7 +338,7 @@ fn the_sidecar_loads_the_users_extensions_runs_them_and_fetches() {
     assert_eq!(demo.instructions(&b).unwrap().as_deref(), Some("You are the reviewer."));
     assert_eq!(exts[0].instructions(&b).unwrap(), None);
     assert_eq!(demo.tools(&b).unwrap().len(), 3);
-    let cx = CallCtx { binding: &b, agent_id: "codex", session_id: Some("s1"), cwd: "/w" };
+    let cx = CallCtx { binding: &b, agent_id: "codex", session_id: Some("s1"), cwd: "/w", hub_id: "codex", permission: None };
     let who = demo.call("whoami", &obj! { "y" => 2 }, &cx, &Cancel::new()).unwrap();
     assert_eq!(json::parse(who.as_str().unwrap()).unwrap(), obj! { "role" => "reviewer", "agentId" => "codex", "sessionId" => "s1", "cwd" => "/w", "args" => obj! { "y" => 2 } });
     assert_eq!(demo.call("boom", &Value::object(), &cx, &Cancel::new()).unwrap_err(), "kaboom");
