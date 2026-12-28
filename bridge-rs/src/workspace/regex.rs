@@ -367,12 +367,12 @@ impl Regex {
     }
 
     /// Follows Jump/Split/Start/End without recursion and adds the instructions that consume input to `list`.
-    /// `seen[pc] == gen` marks a pc already visited for this position (gen is bumped per position).
-    fn add_thread(&self, list: &mut Vec<usize>, seen: &mut [u32], gen: u32, start_pc: usize, pos: usize, len: usize) {
+    /// `seen[pc] == generation` marks a pc already visited for this position (generation is bumped per position).
+    fn add_thread(&self, list: &mut Vec<usize>, seen: &mut [u32], generation: u32, start_pc: usize, pos: usize, len: usize) {
         let mut stack = vec![start_pc];
         while let Some(pc) = stack.pop() {
-            if pc >= self.insts.len() || seen[pc] == gen { continue; }
-            seen[pc] = gen;
+            if pc >= self.insts.len() || seen[pc] == generation { continue; }
+            seen[pc] = generation;
             match &self.insts[pc] {
                 Inst::Jump(n) => stack.push(*n),
                 Inst::Split(a, b) => { stack.push(*b); stack.push(*a); }
@@ -393,22 +393,22 @@ impl Regex {
         let mut current = Vec::new();
         let mut next = Vec::new();
         let mut seen = vec![0u32; self.insts.len()];
-        let mut gen = 1u32;
-        self.add_thread(&mut current, &mut seen, gen, self.start, 0, len);
+        let mut generation = 1u32;
+        self.add_thread(&mut current, &mut seen, generation, self.start, 0, len);
         if self.has_match(&current) { return true; }
         for (pos, ch) in text.chars().enumerate() {
             next.clear();
-            gen = gen.wrapping_add(1);
-            if gen == 0 { seen.fill(0); gen = 1; }
+            generation = generation.wrapping_add(1);
+            if generation == 0 { seen.fill(0); generation = 1; }
             for &pc in &current {
                 if let Inst::Char(m, to) = &self.insts[pc] {
                     if m.matches(ch, self.case_insensitive) {
-                        self.add_thread(&mut next, &mut seen, gen, *to, pos + 1, len);
+                        self.add_thread(&mut next, &mut seen, generation, *to, pos + 1, len);
                     }
                 }
             }
             // Unanchored search: every position is also a possible start.
-            self.add_thread(&mut next, &mut seen, gen, self.start, pos + 1, len);
+            self.add_thread(&mut next, &mut seen, generation, self.start, pos + 1, len);
             if self.has_match(&next) { return true; }
             std::mem::swap(&mut current, &mut next);
         }

@@ -501,7 +501,7 @@ fn the_workspace_extension_attaches_only_to_the_configured_agents_and_no_workspa
 }
 
 #[test]
-oversized_files_are_refused_or_skipped_and_paths_reject_nul() {
+fn oversized_files_are_refused_or_skipped_and_paths_reject_nul() {
     let dir = TempDir::new("limits");
     let ws = workspace(&dir);
     assert!(ws.resolve("a\0b").is_err());
