@@ -1,0 +1,39 @@
+# Go vet + unit tests for the built-in Tailscale module (tailnet/: tsnet in-process stack, built into the Android AAR
+# and iOS xcframework in release.yml). The tests run Tailscale's in-process control + DERP/STUN servers on loopback
+# only (no network access). The ts_omit_* tags in tailnet/build-tags.txt are for the gomobile bind builds only, not
+# for the tests; tailnet/android.go is GOOS=android and excluded on Linux.
+name: tailnet
+
+on:
+  pull_request:
+    paths: ['tailnet/**', '.github/workflows/tailnet.yml']
+  push:
+    branches: [main]
+    paths: ['tailnet/**', '.github/workflows/tailnet.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: tailnet
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go (pinned by tailnet/go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: tailnet/go.mod
+          cache: true
+          cache-dependency-path: tailnet/go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -v -timeout 10m ./...
