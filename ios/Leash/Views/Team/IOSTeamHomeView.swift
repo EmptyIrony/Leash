@@ -40,9 +40,6 @@ struct IOSTeamHomeView: View {
     @State var menuError: String?
     var team: TeamModel { .shared }
 
-    var boardReady: Bool { model.teamSupported || team.forcesSample }
-
-
     init(
         showSettings: Binding<Bool>,
         openThread: @escaping (String) -> Void,
@@ -56,16 +53,11 @@ struct IOSTeamHomeView: View {
     var body: some View {
         let b = team.board
         content(b)
-            .safeAreaBar(edge: .top, spacing: 0) {
-                if boardReady { segmentPicker }
-            }
             .overlay(alignment: .bottom) { undoPill }
             .navigationTitle("Team")
             .navigationSubtitle(summary(b))
             .inlineNavigationTitle()
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Text("Search threads"))
             .toolbar { toolbar(b) }
-            .refreshable { await model.refreshTeamBoard() }
             .sheet(item: $handOver) { mode in
                 IOSTeamHandoverSheet(mode: mode) { tid in
                     if case .escalate = mode { openThread(tid) }
@@ -124,7 +116,7 @@ struct IOSTeamHomeView: View {
         case .board:
             boardList(b)
         case .schedules:
-            IOSTeamSchedulesList(board: b, search: search, edit: { scheduleEditor = $0 }, openThread: openThread)
+            IOSTeamSchedulesList(board: b, segment: $segment, search: $search, edit: { scheduleEditor = $0 }, openThread: openThread)
                 .scrollContentBackground(.hidden)
                 .background { SpaceBackground() }
                 .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
@@ -134,18 +126,6 @@ struct IOSTeamHomeView: View {
     }
 
     // MARK: Chrome
-
-    var segmentPicker: some View {
-        Picker("View", selection: $segment) {
-            Text("Board").tag(IOSTeamSegment.board)
-            Text("Schedules").tag(IOSTeamSegment.schedules)
-            Text("Done").tag(IOSTeamSegment.done)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-    }
 
     func summary(_ b: TeamBoard) -> String {
         switch segment {
@@ -231,6 +211,8 @@ struct IOSTeamHomeView: View {
         let items = orderedThreads(b)
         let showNeedsYou = b.needsYouCount > 0 && search.isEmpty
         return List {
+            IOSTeamSegmentPicker(segment: $segment)
+                .iosTeamSegmentRow()
             if !team.isSample, case .failed(let msg) = model.connection {
                 Label(msg, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
@@ -299,6 +281,7 @@ struct IOSTeamHomeView: View {
         .scrollContentBackground(.hidden)
         .background { SpaceBackground() }
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+        .iosTeamListChrome(search: $search)
         .overlay {
             if !search.isEmpty && items.isEmpty { ContentUnavailableView.search(text: search) }
         }

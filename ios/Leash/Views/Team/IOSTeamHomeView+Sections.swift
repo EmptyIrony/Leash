@@ -178,6 +178,8 @@ extension IOSTeamHomeView {
     func doneList(_ b: TeamBoard) -> some View {
         let done = b.done.filter { matches($0, b) }
         return List {
+            IOSTeamSegmentPicker(segment: $segment)
+                .iosTeamSegmentRow()
             ForEach(done) { t in
                 doneRow(t, b)
                     .cardRow()
@@ -200,6 +202,7 @@ extension IOSTeamHomeView {
         .scrollContentBackground(.hidden)
         .background { SpaceBackground() }
         .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+        .iosTeamListChrome(search: $search)
         .overlay {
             if !search.isEmpty && done.isEmpty { ContentUnavailableView.search(text: search) }
         }

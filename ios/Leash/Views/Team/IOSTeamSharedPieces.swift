@@ -252,7 +252,48 @@ enum IOSTeamLive {
     }
 }
 
+/// The Board / Schedules / Done switch. Each segment shows it as the first row of its own List rather than in a
+/// pinned top safe-area bar, so it scrolls away with the content and never fights the navigation bar's search drawer.
+struct IOSTeamSegmentPicker: View {
+    @Binding var segment: IOSTeamSegment
+
+    var body: some View {
+        Picker("View", selection: $segment) {
+            Text("Board").tag(IOSTeamSegment.board)
+            Text("Schedules").tag(IOSTeamSegment.schedules)
+            Text("Done").tag(IOSTeamSegment.done)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+}
+
+/// Search field and pull-to-refresh for a Team segment's List. Attached to the List itself (as Projects and Chats
+/// do), not to a view outside a pinned top bar, so the automatic search drawer never fights a top safe-area inset.
+private struct IOSTeamListChrome: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var search: String
+
+    func body(content: Content) -> some View {
+        content
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Text("Search threads"))
+            .refreshable { await model.refreshTeamBoard() }
+    }
+}
+
 extension View {
+    /// The segment switch's row at the head of each segment's List: card-width, no separator, clear background.
+    func iosTeamSegmentRow(horizontal: CGFloat = 16) -> some View {
+        listRowInsets(EdgeInsets(top: 8, leading: horizontal, bottom: 8, trailing: horizontal))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
+    /// Search threads and pull to refresh on a Team segment's List.
+    func iosTeamListChrome(search: Binding<String>) -> some View {
+        modifier(IOSTeamListChrome(search: search))
+    }
+
     /// A Team card's surface: raised, continuous corners, a hairline (or an attention edge).
     func iosTeamCard(radius: CGFloat = Theme.Radius.card, attention: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
