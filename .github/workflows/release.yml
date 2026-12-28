@@ -330,6 +330,11 @@ jobs:
           CLEANUP: ${{ steps.xcode.outputs.cleanup }}
         run: bash "$CLEANUP"
 
+      - name: Install Linux signing tools (rcodesign + codesign shim, no Apple SDK)
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@v1
+        with:
+          skip-sdk: "true"
+
       - name: Prepare output directory
         run: mkdir -p dist
 
