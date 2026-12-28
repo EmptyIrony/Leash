@@ -336,14 +336,22 @@ pub fn own_pid() -> u32 {
     std::process::id()
 }
 
-/// Send a signal to a pid (Unix) or a process group when `group`.
+/// Send a signal to a pid (Unix) or a process group when `group`. `sig == 0` performs a POSIX existence/permission
+/// probe without delivering a signal. `pid == 0` and values outside `1..=i32::MAX` are rejected so a caller can
+/// never accidentally signal our own process group (`0`) or every process (`-1`).
 pub fn signal(pid: u32, sig: i32, group: bool) -> bool {
     #[cfg(unix)]
     {
         use nix::sys::signal::{kill, killpg, Signal};
         use nix::unistd::Pid;
-        let Ok(sig) = Signal::try_from(sig) else { return false };
-        let pid = Pid::from_raw(pid as i32);
+        let Some(raw_pid) = i32::try_from(pid).ok().filter(|&p| p > 0) else { return false };
+        let sig: Option<Signal> = if sig == 0 {
+            None
+        } else {
+            let Ok(s) = Signal::try_from(sig) else { return false };
+            Some(s)
+        };
+        let pid = Pid::from_raw(raw_pid);
         if group { killpg(pid, sig).is_ok() } else { kill(pid, sig).is_ok() }
     }
     #[cfg(not(unix))]
@@ -502,6 +510,15 @@ mod tests {
         assert_ne!(pf[3].parse::<u32>().unwrap(), p.id(), "plain child shares our session");
         assert!(signal(p.id(), SIGKILL, false));
         let _ = p.wait();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn signal_rejects_invalid_pids_and_supports_liveness_probe() {
+        assert!(!signal(0, SIGTERM, false), "pid 0 must never signal our own process group");
+        assert!(!signal(0, SIGKILL, true), "pid 0 must never signal our own process group");
+        assert!(!signal(u32::MAX, SIGTERM, false), "pid > i32::MAX must never wrap to -1");
+        assert!(!signal((i32::MAX as u32) + 1, SIGTERM, false));
+        assert!(signal(own_pid(), 0, false), "sig == 0 probes process existence without delivering a signal");
     }
     #[test]
     fn posix_paths() {
