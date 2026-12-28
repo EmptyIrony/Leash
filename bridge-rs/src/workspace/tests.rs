@@ -179,7 +179,7 @@ fn bash_runs_reports_exit_codes_timeouts_and_truncation() {
     assert!(started.elapsed() < Duration::from_secs(4), "timeout took {:?}", started.elapsed());
 
     let big = if cfg!(windows) {
-        r#"powershell -NoProfile -Command "[Console]::Out.Write('a' * 140000)""#.to_string()
+        "for /L %i in (1,1,6000) do @echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string()
     } else {
         "yes a | head -c 140000".to_string()
     };
