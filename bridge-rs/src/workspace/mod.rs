@@ -61,7 +61,7 @@ mod server {
         pub fn start(root: impl AsRef<Path>, bind: &str, token: Option<String>) -> Result<WorkspaceServer, String> {
             let workspace = Workspace::new(root)?;
             let token = match token {
-                Some(t) if t.is_empty() => return Err("token must not be empty".into()),
+                Some(t) if !tunnel::valid_token(&t) => return Err("token must be non-empty and must not contain control characters or newlines".into()),
                 Some(t) => t,
                 None => crypto::random_b64url(32),
             };
@@ -92,7 +92,7 @@ mod server {
 
         pub fn close(&self) {
             self.closed.store(true, Ordering::SeqCst);
-            let _ = TcpStream::connect(self.addr); // wakes the accept loop
+            let _ = TcpStream::connect(tunnel::loopback_wake_addr(self.addr)); // wakes the accept loop
         }
     }
 
@@ -148,7 +148,13 @@ mod server {
             return Ok(None);
         };
         let has_id = msg.has("id") && !msg.get("id").is_null();
-        if !has_id { return Ok(None); } // notification (notifications/initialized, notifications/cancelled, ...)
+        if !has_id {
+            if method == "notifications/cancelled" {
+                let req_id = msg.get("params").get("requestId");
+                if !req_id.is_null() { ws.cancel_request(&req_id.to_json()); }
+            }
+            return Ok(None);
+        }
         let id = msg.get("id").clone();
         let params = if msg.get("params").is_object() { msg.get("params").clone() } else { Value::object() };
         let result = match method {
@@ -170,7 +176,8 @@ mod server {
                     return Ok(Some(jsonrpc_error(id, -32602, &format!("Unknown tool: {}", name))));
                 }
                 let args = if params.get("arguments").is_object() { params.get("arguments").clone() } else { Value::object() };
-                match ws.invoke(name, &args) {
+                let (cancel, _guard) = ws.track_request(id.to_json());
+                match ws.invoke_with_cancel(name, &args, &cancel) {
                     Some(Ok(text)) => mcp_text(&text, false),
                     Some(Err(text)) => mcp_text(&text, true),
                     None => return Ok(Some(jsonrpc_error(id, -32602, &format!("Unknown tool: {}", name)))),
@@ -254,6 +261,15 @@ const DEFAULT_BASH_TIMEOUT_MS: u64 = 30_000;
 const MIN_BASH_TIMEOUT_MS: u64 = 100;
 const MAX_BASH_TIMEOUT_MS: u64 = 300_000;
 
+/// Key used by `PathLocks`: case-folded on Windows and macOS so concurrent writes to `src/Foo.rs` and
+/// `src/foo.rs` before the file exists serialize on the same mutex rather than racing on the same inode.
+fn lock_key(path: &Path) -> PathBuf {
+    #[cfg(any(windows, target_os = "macos"))]
+    { PathBuf::from(path.to_string_lossy().to_lowercase()) }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    { path.to_path_buf() }
+}
+
 /// Per-file locks so concurrent `Write` and `Edit` requests on the same path serialize their whole
 /// read/validate/replace section (a lost-update race otherwise lets two edits overwrite each other). The
 /// table lock is only held to look up or prune an entry, never during disk I/O; an entry is removed
@@ -263,34 +279,66 @@ struct PathLocks { map: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>> }
 
 impl PathLocks {
     fn with_lock<R>(&self, path: &Path, f: impl FnOnce() -> R) -> R {
+        let key = lock_key(path);
         let arc: Arc<Mutex<()>> = {
             let mut g = lock(&self.map);
-            g.entry(path.to_path_buf()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
+            g.entry(key.clone()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
         };
         let out = { let _guard = lock(&arc); f() };
         {
             let mut g = lock(&self.map);
             // map + our local `arc` only: nobody else is waiting on or using this entry
-            if Arc::strong_count(&arc) == 2 && g.get(path).is_some_and(|cur| Arc::ptr_eq(cur, &arc)) {
-                g.remove(path);
+            if Arc::strong_count(&arc) == 2 && g.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &arc)) {
+                g.remove(&key);
             }
         }
         out
     }
 }
 
+struct RequestGuard {
+    map: Arc<Mutex<HashMap<String, rt::Cancel>>>,
+    key: String,
+    cancel: rt::Cancel,
+}
+
+impl Drop for RequestGuard {
+    fn drop(&mut self) {
+        let mut g = lock(&self.map);
+        if g.get(&self.key).is_some_and(|c| c.same(&self.cancel)) {
+            g.remove(&self.key);
+        }
+    }
+}
+
 #[derive(Clone)]
-struct Workspace { root: PathBuf, locks: Arc<PathLocks> }
+struct Workspace {
+    root: PathBuf,
+    locks: Arc<PathLocks>,
+    inflight: Arc<Mutex<HashMap<String, rt::Cancel>>>,
+}
 
 impl Workspace {
     fn new(root: impl AsRef<Path>) -> Result<Workspace, String> {
         let canonical = fs::canonicalize(root.as_ref()).map_err(|e| format!("cannot open workspace root {}: {}", root.as_ref().display(), e))?;
         let metadata = fs::metadata(&canonical).map_err(|e| format!("cannot stat workspace root {}: {}", canonical.display(), e))?;
         if !metadata.is_dir() { return Err(format!("workspace root is not a directory: {}", canonical.display())); }
-        Ok(Workspace { root: canonical, locks: Arc::new(PathLocks::default()) })
+        Ok(Workspace { root: canonical, locks: Arc::new(PathLocks::default()), inflight: Arc::new(Mutex::new(HashMap::new())) })
     }
 
     fn root(&self) -> &Path { &self.root }
+
+    fn track_request(&self, id_key: String) -> (rt::Cancel, RequestGuard) {
+        let cancel = rt::Cancel::new();
+        lock(&self.inflight).insert(id_key.clone(), cancel.clone());
+        (cancel.clone(), RequestGuard { map: self.inflight.clone(), key: id_key, cancel })
+    }
+
+    fn cancel_request(&self, id_key: &str) {
+        if let Some(c) = lock(&self.inflight).get(id_key).cloned() {
+            c.cancel();
+        }
+    }
 
     fn instructions(&self) -> String {
         format!(
@@ -303,14 +351,19 @@ impl Workspace {
         matches!(name, "Read" | "Write" | "Edit" | "Glob" | "Grep" | "Bash")
     }
 
+    #[cfg(test)]
     fn invoke(&self, name: &str, args: &Value) -> Option<Result<String, String>> {
+        self.invoke_with_cancel(name, args, &rt::Cancel::new())
+    }
+
+    fn invoke_with_cancel(&self, name: &str, args: &Value, cancel: &rt::Cancel) -> Option<Result<String, String>> {
         Some(match name {
             "Read" => self.read(args),
             "Write" => self.write(args),
             "Edit" => self.edit(args),
             "Glob" => self.glob(args),
             "Grep" => self.grep(args),
-            "Bash" => self.bash(args),
+            "Bash" => self.bash(args, cancel),
             _ => return None,
         })
     }
@@ -603,10 +656,15 @@ impl Workspace {
             let Some(line_truncated) = got else { break; };
             line_no += 1;
             if line_no < offset { continue; }
+            // Check truncation before UTF-8 decoding: a multi-byte UTF-8 character cut at MAX_READ_BYTES
+            // is still a valid UTF-8 file, just one whose line exceeded the output byte cap.
+            if line_truncated {
+                stopped_at = Some(line_no);
+                break;
+            }
             let text = std::str::from_utf8(&line).map_err(|_| format!("File is not valid UTF-8 text: {}", input))?;
-            // a single line longer than the whole output cap can never be shown in full
-            let formatted = if line_truncated { String::new() } else { format!("{}\t{}", line_no, text) };
-            if line_truncated || out.len() + formatted.len() + 1 > MAX_READ_BYTES {
+            let formatted = format!("{}\t{}", line_no, text);
+            if out.len() + formatted.len() + 1 > MAX_READ_BYTES {
                 stopped_at = Some(line_no);
                 break;
             }
@@ -628,11 +686,9 @@ impl Workspace {
                 Some(format!("[truncated: showed lines {}-{}; more lines follow]", offset, offset.saturating_add(shown).saturating_sub(1)))
             }
         } else if more_lines {
-            if shown == 0 {
-                Some(format!("[truncated: offset {} is past the last line]", offset))
-            } else {
-                Some(format!("[truncated: showed lines {}-{}; more lines follow]", offset, offset.saturating_add(shown).saturating_sub(1)))
-            }
+            Some(format!("[truncated: showed lines {}-{}; more lines follow]", offset, offset.saturating_add(shown).saturating_sub(1)))
+        } else if shown == 0 && offset > line_no && line_no > 0 {
+            Some(format!("[truncated: offset {} is past the last line ({})]", offset, line_no))
         } else {
             None
         };
@@ -646,14 +702,17 @@ impl Workspace {
     fn write(&self, args: &Value) -> Result<String, String> {
         let input = Self::non_empty_arg(args, "path")?;
         let content = Self::string_arg(args, "content")?;
-        let target = self.resolve(input)?;
-        self.locks.with_lock(&target, || {
+        let initial = self.resolve(input)?;
+        self.locks.with_lock(&initial, || {
+            // Re-resolve inside the lock so a concurrent symlink swap between initial resolve and I/O is caught.
+            let target = self.resolve(input)?;
             if let Ok(metadata) = fs::metadata(&target) {
                 if metadata.is_dir() { return Err(format!("Cannot write to a directory: {}", input)); }
             }
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("cannot create parent directory for {}: {}", input, e))?;
             }
+            let target = self.resolve(input)?;
             let note = Self::atomic_write(&target, content.as_bytes())?;
             Ok(format!("Wrote {} bytes to {}{}", content.len(), self.rel_string(&target), note.map(|n| format!(" ({})", n)).unwrap_or_default()))
         })
@@ -702,8 +761,9 @@ impl Workspace {
         let input = Self::non_empty_arg(args, "path")?;
         let old_string = Self::non_empty_arg(args, "old_string")?;
         let new_string = Self::string_arg(args, "new_string")?;
-        let target = self.resolve(input)?;
-        self.locks.with_lock(&target, || {
+        let initial = self.resolve(input)?;
+        self.locks.with_lock(&initial, || {
+            let target = self.resolve(input)?;
             let metadata = fs::metadata(&target).map_err(|e| format!("cannot edit {}: {}", input, e))?;
             if metadata.is_dir() { return Err(format!("Cannot edit directory as file: {}", input)); }
             if !metadata.is_file() { return Err(format!("Cannot edit {}: not a regular file", input)); }
@@ -716,7 +776,13 @@ impl Workspace {
             let (line, updated) = if exact == 1 {
                 let pos = original.find(old_string).unwrap_or(0);
                 let line = 1 + original[..pos].matches('\n').count();
-                (line, original.replacen(old_string, new_string, 1))
+                // Keep CRLF consistent when replacing a single-line match with multi-line LF text.
+                let replacement = if original.contains("\r\n") && new_string.contains('\n') && !new_string.contains("\r\n") {
+                    std::borrow::Cow::Owned(new_string.replace('\n', "\r\n"))
+                } else {
+                    std::borrow::Cow::Borrowed(new_string)
+                };
+                (line, original.replacen(old_string, &replacement, 1))
             } else if exact == 0 && old_string.contains('\n') && !old_string.contains("\r\n") && original.contains("\r\n") {
                 // Read shows a CRLF file's lines without the \r, so multi-line edits written from that output
                 // use \n. Match newline-flexibly and replace only the exact byte range, keeping every other
@@ -845,25 +911,27 @@ impl Workspace {
         Ok(hits.join("\n"))
     }
 
-    fn bash(&self, args: &Value) -> Result<String, String> {
+    fn bash(&self, args: &Value, cancel: &rt::Cancel) -> Result<String, String> {
+        if cancel.is_cancelled() { return Err("cancelled: true".into()); }
         let command = Self::non_empty_arg(args, "command")?;
         let cwd_arg = Self::optional_path(args, "cwd")?;
         let cwd = self.resolve(cwd_arg)?;
         let metadata = fs::metadata(&cwd).map_err(|e| format!("cannot stat Bash cwd {}: {}", cwd_arg, e))?;
         if !metadata.is_dir() { return Err(format!("Bash cwd is not a directory: {}", cwd_arg)); }
         let timeout_ms = Self::int_arg(args, "timeout_ms", DEFAULT_BASH_TIMEOUT_MS, MIN_BASH_TIMEOUT_MS, MAX_BASH_TIMEOUT_MS)?;
-        let run = run_shell(command, &cwd, timeout_ms)?;
+        let run = run_shell(command, &cwd, timeout_ms, cancel)?;
         let mut parts = vec![format!("exitCode: {}", run.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "null".into()))];
         if run.timed_out { parts.push("timedOut: true".into()); }
+        if run.cancelled { parts.push("cancelled: true".into()); }
         for note in &run.notes { parts.push(format!("note: {}", note)); }
         if !run.stdout.is_empty() { parts.push(format!("stdout:\n{}", run.stdout)); }
         if !run.stderr.is_empty() { parts.push(format!("stderr:\n{}", run.stderr)); }
         let text = parts.join("\n");
-        if run.timed_out || run.exit_code != Some(0) { Err(text) } else { Ok(text) }
+        if run.timed_out || run.cancelled || run.exit_code != Some(0) { Err(text) } else { Ok(text) }
     }
 }
 
-struct ShellRun { stdout: String, stderr: String, exit_code: Option<i32>, timed_out: bool, notes: Vec<String> }
+struct ShellRun { stdout: String, stderr: String, exit_code: Option<i32>, timed_out: bool, cancelled: bool, notes: Vec<String> }
 
 /// How long to wait for a timed-out shell to exit after the kill request (never an unbounded wait).
 const REAP_AFTER_KILL_MS: u64 = 2_000;
@@ -919,6 +987,7 @@ fn capped_text(capped: CappedRead, label: &str) -> String {
 
 #[cfg(windows)]
 fn kill_process_tree(child: &mut Child) -> Vec<String> {
+    use std::os::windows::process::CommandExt;
     let mut notes = Vec::new();
     match child.try_wait() {
         Ok(Some(_)) => return notes,
@@ -927,7 +996,7 @@ fn kill_process_tree(child: &mut Child) -> Vec<String> {
     }
     let pid = child.id().to_string();
     let mut cmd = Command::new("taskkill");
-    cmd.args(["/PID", &pid, "/T", "/F"]);
+    cmd.args(["/PID", &pid, "/T", "/F"]).creation_flags(0x0800_0000);
     run_kill_tool(&mut cmd, &format!("taskkill for pid {}", pid), &mut notes);
     match child.try_wait() {
         Ok(Some(_)) => {}
@@ -988,22 +1057,25 @@ fn run_kill_tool(cmd: &mut Command, what: &str, notes: &mut Vec<String>) {
     }
 }
 
-fn run_shell(command: &str, cwd: &Path, timeout_ms: u64) -> Result<ShellRun, String> {
-    let mut cmd = if cfg!(windows) {
+fn run_shell(command: &str, cwd: &Path, timeout_ms: u64, cancel: &rt::Cancel) -> Result<ShellRun, String> {
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
         let mut c = Command::new("cmd");
-        c.arg("/C").arg(command);
+        // /S unconditionally strips only the outer quotes so embedded quotes (e.g. git commit -m "fix")
+        // are passed verbatim instead of being mangled with MSVC \" escaping by std::process::Command::arg.
+        c.arg("/S").arg("/C").raw_arg(format!("\"{}\"", command)).creation_flags(0x0800_0000);
         c
-    } else {
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        use std::os::unix::process::CommandExt;
         let mut c = Command::new("sh");
         c.arg("-c").arg(command);
+        c.process_group(0);
         c
     };
     cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
     let mut child = cmd.spawn().map_err(|e| format!("failed to start shell: {}", e))?;
     let stdout = child.stdout.take().ok_or_else(|| "failed to capture stdout".to_string())?;
     let stderr = child.stderr.take().ok_or_else(|| "failed to capture stderr".to_string())?;
@@ -1011,13 +1083,16 @@ fn run_shell(command: &str, cwd: &Path, timeout_ms: u64) -> Result<ShellRun, Str
     let (stderr_shared, stderr_thread) = read_capped(stderr, MAX_BASH_BYTES);
     let start = Instant::now();
     let mut timed_out = false;
+    let mut cancelled = false;
     let mut notes: Vec<String> = Vec::new();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
-                if start.elapsed() >= Duration::from_millis(timeout_ms) {
-                    timed_out = true;
+                let hit_cancel = cancel.is_cancelled();
+                let hit_timeout = !hit_cancel && start.elapsed() >= Duration::from_millis(timeout_ms);
+                if hit_cancel || hit_timeout {
+                    if hit_cancel { cancelled = true; } else { timed_out = true; }
                     notes.extend(kill_process_tree(&mut child));
                     match wait_exit_bounded(&mut child, REAP_AFTER_KILL_MS) {
                         Ok(Some(status)) => break Some(status),
@@ -1049,13 +1124,16 @@ fn run_shell(command: &str, cwd: &Path, timeout_ms: u64) -> Result<ShellRun, Str
     Ok(ShellRun {
         stdout: capped_text(stdout, "stdout"),
         stderr: capped_text(stderr, "stderr"),
-        exit_code: if timed_out { None } else { status.and_then(|s| s.code()) },
+        exit_code: if timed_out || cancelled { None } else { status.and_then(|s| s.code()) },
         timed_out,
+        cancelled,
         notes,
     })
 }
 
 // ---------------------------------------------------------------- tool schemas
+
+pub(super) fn default_tool_definitions() -> Vec<Value> { tool_definitions() }
 
 fn tool_definitions() -> Vec<Value> {
     vec![
@@ -1125,7 +1203,7 @@ fn tool_definitions() -> Vec<Value> {
         obj! {
             "name" => "Grep",
             "title" => "Search workspace files",
-            "description" => "Search text files inside the workspace with a small regular expression (literals, ., ^, $, *, +, ?, {m,n}, (...), |, [classes], \\d \\w \\s). Returns path:line:text.",
+            "description" => "Search text files inside the workspace with a small regular expression (literals, ., ^, $, \\b, \\B, *, +, ?, {m,n}, (...), |, [classes], \\d \\w \\s). Returns path:line:text.",
             "inputSchema" => obj! {
                 "type" => "object",
                 "properties" => obj! {
@@ -1143,7 +1221,7 @@ fn tool_definitions() -> Vec<Value> {
         obj! {
             "name" => "Bash",
             "title" => "Run workspace shell command",
-            "description" => "Execute a shell command in the workspace (sh -c on Unix, cmd /C on Windows). Truncates stdout/stderr at 128 KiB and reports the exit code.",
+            "description" => "Execute a shell command in the workspace (sh -c on Unix, cmd /S /C on Windows). Truncates stdout/stderr at 128 KiB and reports the exit code.",
             "inputSchema" => obj! {
                 "type" => "object",
                 "properties" => obj! {
@@ -1196,6 +1274,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliParse, String> {
                 i += 1;
                 let value = args.get(i).ok_or_else(|| "missing value for --token".to_string())?;
                 if value.is_empty() { return Err("--token must not be empty".into()); }
+                if !tunnel::valid_token(value) { return Err("--token must not contain control characters or newlines".into()); }
                 token = Some(value.clone());
             }
             "--connect" => {
@@ -1224,15 +1303,34 @@ fn parse_cli_args(args: &[String]) -> Result<CliParse, String> {
 
 /// `leash-bridge workspace --root <dir> [--bind 127.0.0.1:0] [--token <token>]` or, with `--connect`,
 /// `leash-bridge workspace --root <dir> --connect <ws://host:port/workspace-tunnel> [--id <peer-id>] [--token <token>]`
+/// When `--token` is omitted, `LEASH_WORKSPACE_TOKEN` is used if set (avoiding putting the secret in process argv).
 pub fn cli_main(args: &[String]) -> i32 {
     let options = match parse_cli_args(args) {
         Ok(CliParse::Help) => { crate::cli::out(CLI_USAGE); return 0; }
         Ok(CliParse::Run(o)) => o,
         Err(e) => { crate::cli::err(format!("{}: {}", CLI_USAGE, e)); return 2; }
     };
-    let generated = options.token.is_none();
+    let env_token = if options.token.is_none() {
+        std::env::var("LEASH_WORKSPACE_TOKEN").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    if let Some(t) = &env_token {
+        if !tunnel::valid_token(t) {
+            crate::cli::err("workspace: LEASH_WORKSPACE_TOKEN must not contain control characters or newlines");
+            return 2;
+        }
+    }
+    let token_source = if options.token.is_some() {
+        Some("--token")
+    } else if env_token.is_some() {
+        Some("LEASH_WORKSPACE_TOKEN")
+    } else {
+        None
+    };
+    let supplied_token = options.token.or(env_token);
     if let Some(connect) = &options.connect {
-        let token = options.token.clone().unwrap_or_else(|| crypto::random_b64url(32));
+        let token = supplied_token.unwrap_or_else(|| crypto::random_b64url(32));
         let log: crate::hub::LogFn = Arc::new(|m: String| crate::cli::out(m));
         let client = match tunnel::TunnelClient::start(&options.root, connect, token.clone(), options.id.clone(), log) {
             Ok(c) => c,
@@ -1241,11 +1339,13 @@ pub fn cli_main(args: &[String]) -> i32 {
         crate::cli::out(format!("workspace root: {}", client.root().display()));
         crate::cli::out(format!("connecting to {} as \"{}\" (reverse tunnel; no inbound listener)", connect, options.id));
         // a generated token is shown once so it can be configured on the bridge; a supplied one is never echoed
-        if generated { crate::cli::out(format!("token: {}", token)); }
-        else { crate::cli::out("token: (from --token; not printed)"); }
+        match token_source {
+            None => crate::cli::out(format!("token: {}", token)),
+            Some(src) => crate::cli::out(format!("token: (from {}; not printed)", src)),
+        }
         loop { std::thread::park(); }
     }
-    let server = match WorkspaceServer::start(&options.root, &options.bind, options.token) {
+    let server = match WorkspaceServer::start(&options.root, &options.bind, supplied_token) {
         Ok(s) => s,
         Err(e) => { crate::cli::err(format!("workspace: {}", e)); return 1; }
     };
@@ -1253,7 +1353,9 @@ pub fn cli_main(args: &[String]) -> i32 {
     crate::cli::out(format!("listening on {}", server.url()));
     // a generated token is shown once so it can be configured on the other machine; a supplied one is never echoed
     // (this output may go to a log file)
-    if generated { crate::cli::out(format!("token: {}", server.token())); }
-    else { crate::cli::out("token: (from --token; not printed)"); }
+    match token_source {
+        None => crate::cli::out(format!("token: {}", server.token())),
+        Some(src) => crate::cli::out(format!("token: (from {}; not printed)", src)),
+    }
     loop { std::thread::park(); }
 }

@@ -127,7 +127,11 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
     }
     for note in &launch.notes { log(format!("remote workspace [{}]: {}", p.id, note)); }
     args = launch.args;
-    let session_meta = launch.session_meta;
+    // Keep the base session_meta untouched and pass the workspace-augmented meta separately so Hub only applies
+    // Claude's disallowedTools / permissions.allow to sessions where the workspace MCP server actually attached.
+    let session_meta = existing_meta;
+    let workspace_session_meta = if ws_enabled { launch.session_meta } else { None };
+    let agy_dir_recheck = agy_dir.clone();
     // agy acp emits no subagent completion events: poll conversation_summaries.db while synthetic subagents are running
     let subagent_status: Option<crate::hub::SubagentStatusFn> = if is_agy && p.ok {
         Some(crate::agylock::subagent_status_fn(agy_dir.clone().unwrap(), d.platform(), Arc::new(|db: &str, q| crate::agylock::read_subagents(db, q))))
@@ -245,7 +249,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
     let hub = Hub::new(HubOptions {
         id: p.id.clone(), label: p.label.clone(), agent_command: command.clone(), agent_args: args,
         agent_cwd: a.get("cwd").as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(platform::home_dir), agent_env,
-        log: log_fn(), home, session_meta, helper: helper.clone(),
+        log: log_fn(), home, session_meta, workspace_session_meta, helper: helper.clone(),
         max_listed: a.get("maxListed").as_f64().unwrap_or(0.0) as usize,
         // Claude Code (reached through a helper) drops photo-first sessions from an unscoped list
         list_per_cwd: a.get("listPerCwd").as_bool().unwrap_or(helper.is_some()),
@@ -256,7 +260,14 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
         recheck: Some(Arc::new(move || {
             let m = materialize(&entry, &d2);
             let found = m.get("command").as_str().filter(|c| !c.is_empty()).and_then(|c| (d2.find)(c))?;
-            Some(obj! { "command" => found, "args" => if m.get("args").is_array() { m.get("args").clone() } else { arr![] }, "env" => env_json(&run_env(&m)) })
+            let raw_args: Vec<String> = m.get("args").items().iter().map(|x| x.to_js_string()).collect();
+            let mut plan = crate::workspace::agentcfg::launch_plan(family, &raw_args, None, agy_dir_recheck.as_deref(), ws_enabled, antigravity_opt_in);
+            if let Some((path, markdown)) = &plan.agent_file {
+                if std::path::Path::new(path).parent().map(std::fs::create_dir_all).transpose().and_then(|_| config::write_private(path, markdown)).is_err() {
+                    plan.args = raw_args;
+                }
+            }
+            Some(obj! { "command" => found, "args" => plan.args, "env" => env_json(&run_env(&m)) })
         })),
         state_dir: Some(config::config_dir()), extensions: Some(s.host.clone()), prompt_via: is_agy.then(|| "antigravity".into()), default_mode, orchestrator, on_orchestrator_change,
         remote: Some(is_remote), phone: Some(s.phone.clone()), usage: Some(s.usage.clone()), prompt_cache, update_agent, local_helper,

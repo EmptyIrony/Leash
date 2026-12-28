@@ -58,6 +58,9 @@ pub fn workspace_setting(cfg: &Value, env: &Env) -> WorkspaceSetting {
     let (Some(url), Some(token)) = (url, token) else {
         return WorkspaceSetting::Invalid("both the URL and the token are needed (config.json \"workspace\": {\"url\", \"token\"}, or LEASH_WORKSPACE_URL and LEASH_WORKSPACE_TOKEN)".into());
     };
+    if !tunnel::valid_token(&token) {
+        return WorkspaceSetting::Invalid("the workspace token must not contain control characters or newlines".into());
+    }
     let is_tunnel_url = tunnel::is_tunnel_url(&url);
     if !is_tunnel_url && !url.starts_with("http://") && !url.starts_with("https://") {
         return WorkspaceSetting::Invalid("the workspace URL must start with http://, https:// or tunnel://".into());

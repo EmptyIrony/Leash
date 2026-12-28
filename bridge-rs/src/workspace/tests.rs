@@ -1445,3 +1445,131 @@ fn workspace_extension_uses_the_hubs_native_permission_card_end_to_end() {
     host.close();
     hub.stop();
 }
+
+#[test]
+fn registered_tunnel_peer_survives_past_register_timeout_while_unregistered_closes() {
+    let dir = TempDir::new("tunnel-reg-timeout");
+    fs::write(dir.path.join("alive.txt"), "still connected\n").unwrap();
+    let (log, logs) = capture_log();
+    let token = "reg-timeout-token";
+    // Short 120 ms registration timeout: a registered peer must NOT be killed when it elapses.
+    let server = TunnelServer::start_with_timeouts("127.0.0.1:0", token.to_string(), 120, Duration::from_secs(2), log.clone()).unwrap();
+    let registry = server.registry();
+    let ws_url = format!("ws://{}{}", server.addr(), tunnel::TUNNEL_PATH);
+    let client = TunnelClient::start(&dir.path, &ws_url, token.to_string(), "win".into(), log.clone()).unwrap();
+    assert!(wait_until(3000, || registry.is_connected("win")));
+
+    // Wait well past 3x the registration timeout (360 ms > 120 ms): the peer must stay connected and serve calls.
+    crate::rt::sleep_ms(350);
+    assert!(registry.is_connected("win"), "registered peer must not be killed by register_timeout: {:?}", logs.lock().unwrap());
+    let mcp = RemoteWorkspaceClient::new("tunnel://win/mcp", token, registry.fetch_fn());
+    let res = mcp.call_tool("Read", &obj! { "path" => "alive.txt" }, &Cancel::new()).unwrap();
+    assert!(res.to_json().contains("still connected"), "{}", res.to_json());
+
+    // An upgraded peer that never sends workspace_register IS closed once register_timeout elapses.
+    let mut tcp = TcpStream::connect(server.addr()).unwrap();
+    let key = "dGhlIHNhbXBsZSBub25jZQ==";
+    let upgrade = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {}\r\n\r\n",
+        tunnel::TUNNEL_PATH, server.addr(), key, token
+    );
+    tcp.write_all(upgrade.as_bytes()).unwrap();
+    let mut buf = [0u8; 512];
+    let n = tcp.read(&mut buf).unwrap();
+    assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 101"));
+    assert!(wait_until(2000, || logs.lock().unwrap().iter().any(|l| l.contains("did not send workspace_register"))), "unregistered peer must be closed: {:?}", logs.lock().unwrap());
+    drop(tcp);
+
+    client.close();
+    assert!(wait_until(3000, || !registry.is_connected("win") && registry.tracked_conns() == 0), "tracked_conns must drop to 0 without leaking FDs: {}", registry.tracked_conns());
+    server.close();
+}
+
+#[test]
+fn tunnel_handshake_timeout_token_crlf_and_loopback_wake_addr() {
+    // 1) Half-open TCP connection that sends nothing is closed by handshake_timeout and untracked cleanly.
+    let (log, logs) = capture_log();
+    let token = "handshake-token";
+    let server = TunnelServer::start_with_timeouts("127.0.0.1:0", token.to_string(), 1000, Duration::from_millis(120), log).unwrap();
+    let registry = server.registry();
+    let _stalled = TcpStream::connect(server.addr()).unwrap();
+    assert!(wait_until(2000, || logs.lock().unwrap().iter().any(|l| l.contains("bad request"))), "stalled upgrade must time out: {:?}", logs.lock().unwrap());
+    assert!(wait_until(2000, || registry.tracked_conns() == 0), "timed-out handshake must be untracked: {}", registry.tracked_conns());
+    server.close();
+
+    // 2) CR/LF/NUL in tokens are rejected across CLI, settings, HTTP server, and tunnel endpoints.
+    let dir = TempDir::new("bad-token");
+    assert!(WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some("abc\r\nX-Injected: 1".into())).is_err());
+    assert!(TunnelServer::start("127.0.0.1:0", "abc\ndef".into(), Arc::new(|_| {})).is_err());
+    assert!(TunnelClient::start(&dir.path, "ws://127.0.0.1:1/workspace-tunnel", "abc\r\ndef".into(), "w".into(), Arc::new(|_| {})).is_err());
+    assert!(parse_cli_args(&["--root".into(), ".".into(), "--token".into(), "a\nb".into()]).is_err());
+    let cfg = obj! { "workspace" => obj! { "url" => "http://127.0.0.1:9/mcp", "token" => "a\r\nb" } };
+    assert!(matches!(workspace_setting(&cfg, &crate::platform::Env::new()), WorkspaceSetting::Invalid(_)));
+
+    // 3) Loopback wake addresses handle both IPv4 0.0.0.0 and IPv6 [::].
+    let v4: SocketAddr = "0.0.0.0:7346".parse().unwrap();
+    assert_eq!(tunnel::loopback_wake_addr(v4), "127.0.0.1:7346".parse::<SocketAddr>().unwrap());
+    let v6: SocketAddr = "[::]:7346".parse().unwrap();
+    assert_eq!(tunnel::loopback_wake_addr(v6), "[::1]:7346".parse::<SocketAddr>().unwrap());
+}
+
+#[test]
+fn read_multibyte_utf8_truncation_offset_past_eof_and_crlf_single_to_multiline_edit() {
+    let dir = TempDir::new("utf8-crlf");
+    // 1) A single line > MAX_READ_BYTES made of 3-byte UTF-8 chars ('中') so the byte cap lands mid-character:
+    // Read must report output-cap truncation, NOT "not valid UTF-8 text".
+    let long_utf8 = "中".repeat(super::MAX_READ_BYTES / 3 + 100);
+    fs::write(dir.path.join("utf8_long.txt"), &long_utf8).unwrap();
+    let ws = workspace(&dir);
+    let out = tool(&ws, "Read", obj! { "path" => "utf8_long.txt" }).expect("valid UTF-8 long line must not error as invalid UTF-8");
+    assert!(out.contains("[truncated: output byte cap reached before line 1]"), "{}", out);
+
+    // 2) offset past the last line emits an explicit truncation/EOF note instead of an empty string.
+    fs::write(dir.path.join("short.txt"), "one\ntwo\n").unwrap();
+    let past = tool(&ws, "Read", obj! { "path" => "short.txt", "offset" => 50 }).unwrap();
+    assert!(past.contains("offset 50 is past the last line (2)"), "{}", past);
+
+    // 3) Single-line old_string -> multi-line LF new_string on a CRLF file preserves CRLF throughout.
+    fs::write(dir.path.join("win.txt"), "alpha\r\nbeta\r\ngamma\r\n").unwrap();
+    tool(&ws, "Edit", obj! { "path" => "win.txt", "old_string" => "beta", "new_string" => "beta1\nbeta2" }).unwrap();
+    let raw = fs::read_to_string(dir.path.join("win.txt")).unwrap();
+    assert_eq!(raw, "alpha\r\nbeta1\r\nbeta2\r\ngamma\r\n", "single-line to multiline edit must keep CRLF");
+}
+
+#[test]
+fn notifications_cancelled_aborts_running_bash_promptly() {
+    let dir = TempDir::new("bash-cancel");
+    let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some("cancel-tok".into())).unwrap();
+    let addr = server.addr();
+    let slow = if cfg!(windows) { "ping -n 30 127.0.0.1 > nul" } else { "sleep 30" };
+    let call_body = obj! {
+        "jsonrpc" => "2.0", "id" => 77, "method" => "tools/call",
+        "params" => obj! { "name" => "Bash", "arguments" => obj! { "command" => slow, "timeout_ms" => 30000 } }
+    }.to_json();
+    let started = Instant::now();
+    let call_handle = std::thread::spawn(move || http_post(addr, Some("cancel-tok"), &call_body));
+    crate::rt::sleep_ms(200);
+    let cancel_body = obj! {
+        "jsonrpc" => "2.0", "method" => "notifications/cancelled",
+        "params" => obj! { "requestId" => 77, "reason" => "stopped" }
+    }.to_json();
+    let (c_status, _) = http_post(addr, Some("cancel-tok"), &cancel_body);
+    assert_eq!(c_status, 202);
+    let (status, body) = call_handle.join().unwrap();
+    assert_eq!(status, 200);
+    assert!(body.contains("cancelled: true"), "expected cancelled Bash result, got: {}", body);
+    assert!(started.elapsed() < Duration::from_secs(5), "cancelled Bash took too long: {:?}", started.elapsed());
+    server.close();
+}
+
+#[test]
+fn workspace_extension_falls_back_to_builtin_schemas_when_offline() {
+    use crate::ext::Extension;
+    let offline_fetch: crate::net::FetchFn = Arc::new(|_| Err("peer offline".into()));
+    let client = Arc::new(RemoteWorkspaceClient::new("tunnel://win/mcp", "tok", offline_fetch));
+    let ext = WorkspaceExtension::new(client, None);
+    let tools = ext.tools(&obj! { "agent" => "claude" }).unwrap();
+    let names: Vec<&str> = tools.iter().filter_map(|t| t.get("name").as_str()).collect();
+    assert_eq!(names, vec!["Read", "Write", "Edit", "Glob", "Grep", "Bash"]);
+}
+

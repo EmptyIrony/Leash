@@ -149,7 +149,17 @@ impl Extension for WorkspaceExtension {
         Ok(Some(prompt_appendix_for(binding.get("agent").str_or_empty())))
     }
 
-    fn tools(&self, _binding: &Value) -> Result<Vec<Value>, String> { self.client.list_tools() }
+    fn tools(&self, _binding: &Value) -> Result<Vec<Value>, String> {
+        match self.client.list_tools() {
+            Ok(tools) if !tools.is_empty() => Ok(tools),
+            // Auth rejections fail closed so ExtensionHost logs the misconfiguration and exposes no tools.
+            Err(e) if e.contains("refused the bridge's token") || e.contains("HTTP 401") || e.contains("HTTP 403") => Err(e),
+            // Transient cold-start unreachability (Windows asleep / tunnel peer not yet connected) falls back
+            // to the built-in schemas so the agent does not cache an empty tool list; tools/call still reports
+            // the live error until the peer connects.
+            Ok(_) | Err(_) => Ok(super::default_tool_definitions()),
+        }
+    }
 
     fn call(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<Value, String> {
         self.approve(tool, args, cx, cancel)?;

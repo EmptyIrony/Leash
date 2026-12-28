@@ -375,11 +375,16 @@ impl Hub {
         let Some(s) = st.sessions.get(sid) else {
             return Err(format!("no conversation {} to ask approval for", sid));
         };
+        let mode = session_mode(s);
+        let kind = tool_call.get("kind").as_str().unwrap_or("");
+        // Plan mode is a hard read-only invariant: it must never be bypassed by Turbo or an earlier allow_always.
+        if mode.as_deref().is_some_and(|m| normalized_mode(m) == "plan") {
+            let m = mode.unwrap_or_else(|| "plan".into());
+            return Ok(PermissionDecision::Deny(format!("the conversation is in Plan mode ({}) and does not run tools", m)));
+        }
         if s.auto_approve || s.allowed_tools.contains(tool_key) {
             return Ok(PermissionDecision::Allow);
         }
-        let mode = session_mode(s);
-        let kind = tool_call.get("kind").as_str().unwrap_or("");
         match permission_mode_rule(mode.as_deref(), kind) {
             PermissionModeRule::Allow => return Ok(PermissionDecision::Allow),
             PermissionModeRule::Deny => {

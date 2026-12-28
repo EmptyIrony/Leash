@@ -1656,3 +1656,53 @@ fn workspace_tool_permission_fails_closed_on_cancel_and_agent_exit() {
     let outcome = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("agent exit wakes the waiting call");
     assert!(outcome.is_err(), "an approval waiting when the agent exits must fail closed: {:?}", outcome);
 }
+
+#[test]
+fn plan_mode_denies_even_after_allow_always_and_turbo() {
+    let h = hub(&[("MOCK_MODES", "1")]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    let call = |kind: &str, title: &str| obj! {
+        "toolCallId" => "workspace-plan", "name" => if kind == "execute" { "Bash" } else { "Write" },
+        "title" => title, "kind" => kind, "status" => "pending", "rawInput" => obj! {}
+    };
+    let mut seen = p.ops("request").len();
+    // Grant allow_always for Write and turn on Turbo in default mode.
+    let h2 = h.clone(); let s2 = sid.clone();
+    let ask = rt::background("perm", move || h2.request_tool_permission(&s2, "workspace:Write", call("edit", "Write a.txt"), &Cancel::new()));
+    let req = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow_always" } }, Value::Null).unwrap();
+    assert_eq!(ask.wait(), Ok(PermissionDecision::AllowAlways));
+    h.handle_call(None, "bridge/setAutoApprove", obj! { "sessionId" => sid.as_str(), "enabled" => true }).unwrap();
+
+    // Switching to Plan mode must still refuse both Write (despite allow_always) and Bash (despite Turbo).
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "plan" }).unwrap();
+    assert!(matches!(h.request_tool_permission(&sid, "workspace:Write", call("edit", "Write b.txt"), &Cancel::new()), Ok(PermissionDecision::Deny(_))));
+    assert!(matches!(h.request_tool_permission(&sid, "workspace:Bash", call("execute", "Run ls"), &Cancel::new()), Ok(PermissionDecision::Deny(_))));
+    assert_eq!(p.ops("request").len(), seen, "Plan mode refuses without raising a card");
+    h.stop();
+}
+
+#[test]
+fn workspace_session_meta_only_applies_when_workspace_extension_attached() {
+    let base = obj! { "claudeCode" => obj! { "options" => obj! { "settings" => obj! { "env" => obj! { "KEEP" => "1" } } } } };
+    let ws_meta = crate::workspace::agentcfg::claude_session_meta_with_workspace(Some(&base));
+    let h = Hub::new(HubOptions {
+        id: "claude".into(), label: "Claude Code".into(),
+        session_meta: Some(base.clone()),
+        workspace_session_meta: Some(ws_meta),
+        ..Default::default()
+    });
+    // Without workspace attached (e.g. Docker adapter lacking mcpCapabilities.acp), disallowedTools must NOT be sent.
+    let without = h.with_session_meta_for(obj! { "cwd" => "/tmp" }, &obj! { "names" => arr!["team"] });
+    assert_eq!(without.at(&["_meta", "claudeCode", "options", "settings", "env", "KEEP"]).as_str(), Some("1"));
+    assert!(without.at(&["_meta", "claudeCode", "options", "settings", "disallowedTools"]).is_null(), "disallowedTools must not leak when workspace did not attach: {}", without.to_json());
+
+    // With workspace attached, disallowedTools and permissions.allow ARE merged alongside existing env.
+    let with = h.with_session_meta_for(obj! { "cwd" => "/tmp" }, &obj! { "names" => arr!["workspace"] });
+    assert_eq!(with.at(&["_meta", "claudeCode", "options", "settings", "env", "KEEP"]).as_str(), Some("1"));
+    assert!(with.at(&["_meta", "claudeCode", "options", "settings", "disallowedTools"]).items().iter().any(|v| v.as_str() == Some("Bash")));
+    assert!(with.at(&["_meta", "claudeCode", "options", "settings", "permissions", "allow"]).items().iter().any(|v| v.as_str() == Some("mcp__workspace__*")));
+}
+

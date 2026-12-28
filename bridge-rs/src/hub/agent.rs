@@ -266,6 +266,12 @@ impl Hub {
 
     /// Merge this agent's _meta (e.g. Claude Code settings) into session/new|load|resume params.
     pub(crate) fn with_session_meta(&self, params: Value) -> Value {
+        self.with_session_meta_for(params, &Value::Null)
+    }
+
+    /// Like `with_session_meta`, applying `workspace_session_meta` (e.g. Claude `disallowedTools`) ONLY when the
+    /// `workspace` extension is actually attached to this session (`ext.names` contains `"workspace"`).
+    pub(crate) fn with_session_meta_for(&self, params: Value, ext: &Value) -> Value {
         fn merge(a: &Value, b: &Value) -> Value {
             if !a.is_object() { return b.clone(); }
             let mut out = a.clone();
@@ -277,11 +283,17 @@ impl Hub {
             }
             out
         }
+        let has_workspace = ext.get("names").items().iter().any(|n| n.as_str() == Some(crate::workspace::WORKSPACE_SERVER));
         let mut params = params;
         let base = if params.get("_meta").is_null() { Value::object() } else { params.get("_meta").clone() };
         // what config.json says wins over what the prompt cache's clock asks for
         let own = if self.cache_policy == crate::usage::cache::CachePolicy::Reported { merge(&base, &super::promptcache::raw_messages_meta()) } else { base };
-        let meta = match &self.session_meta { Some(sm) => merge(&own, sm), None => own };
+        let chosen = if has_workspace {
+            self.workspace_session_meta.as_ref().or(self.session_meta.as_ref())
+        } else {
+            self.session_meta.as_ref()
+        };
+        let meta = match chosen { Some(sm) => merge(&own, sm), None => own };
         if meta.as_object().is_some_and(|m| !m.is_empty()) { params.set("_meta", meta); }
         params
     }

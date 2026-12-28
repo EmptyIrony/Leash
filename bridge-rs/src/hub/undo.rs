@@ -761,7 +761,7 @@ impl Hub {
 
         let call = {
             let st = self.lock();
-            self.with_session_meta(self.with_prompts(&st, fork_params, ext.get("prompts")))
+            self.with_session_meta_for(self.with_prompts(&st, fork_params, ext.get("prompts")), &ext)
         };
         let forked = match agent.call("session/fork", call, 30000) {
             Ok(r) => r,

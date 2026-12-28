@@ -60,6 +60,8 @@ const REGISTER_TIMEOUT_MS: u64 = 10_000;
 const RECONNECT_MIN_MS: u64 = 1_000;
 const RECONNECT_MAX_MS: u64 = 30_000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Per-read/write timeout during the initial HTTP/WebSocket upgrade handshake (cleared once upgraded).
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 // ---------------------------------------------------------------- URL / id helpers
 
@@ -75,6 +77,11 @@ pub fn tunnel_peer_id(url: &str) -> Option<String> {
 /// 1-64 chars of letters, digits, `.`, `_`, `-` (used for peer ids on the wire and in `tunnel://` URLs).
 pub fn valid_peer_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Non-empty token with no CR/LF/NUL or other ASCII control characters (safe in an Authorization header).
+pub fn valid_token(token: &str) -> bool {
+    !token.is_empty() && !token.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
 
 fn bearer_token(header_value: &str) -> &str {
@@ -274,7 +281,8 @@ pub struct TunnelRegistry {
     token: String,
     log: LogFn,
     peers: Mutex<std::collections::HashMap<String, Arc<PeerConn>>>,
-    conns: Mutex<Vec<TcpStream>>,
+    conns: Mutex<std::collections::HashMap<u64, TcpStream>>,
+    next_conn_id: AtomicU64,
     closed: AtomicBool,
     completed: AtomicU64,
 }
@@ -282,7 +290,8 @@ pub struct TunnelRegistry {
 impl TunnelRegistry {
     fn new(token: String, log: LogFn) -> Arc<TunnelRegistry> {
         Arc::new(TunnelRegistry {
-            token, log, peers: Mutex::new(std::collections::HashMap::new()), conns: Mutex::new(Vec::new()),
+            token, log, peers: Mutex::new(std::collections::HashMap::new()),
+            conns: Mutex::new(std::collections::HashMap::new()), next_conn_id: AtomicU64::new(1),
             closed: AtomicBool::new(false), completed: AtomicU64::new(0),
         })
     }
@@ -301,16 +310,22 @@ impl TunnelRegistry {
         lock(&self.peers).get(peer_id).map(|p| lock(&p.pending).len()).unwrap_or(0)
     }
 
+    /// Number of tracked raw sockets (for tests / leak checks).
+    #[cfg(test)]
+    pub(crate) fn tracked_conns(&self) -> usize { lock(&self.conns).len() }
+
     /// Number of requests the tunnel carried end to end (for tests / diagnostics).
     pub fn completed_requests(&self) -> u64 { self.completed.load(Ordering::SeqCst) }
 
-    fn track_conn(&self, s: &TcpStream) {
-        if let Ok(clone) = s.try_clone() { lock(&self.conns).push(clone); }
+    fn track_conn(&self, s: &TcpStream) -> Option<u64> {
+        let clone = s.try_clone().ok()?;
+        let id = self.next_conn_id.fetch_add(1, Ordering::SeqCst);
+        lock(&self.conns).insert(id, clone);
+        Some(id)
     }
 
-    fn untrack_conn(&self, s: &TcpStream) {
-        let (peer, local) = (s.peer_addr().ok(), s.local_addr().ok());
-        lock(&self.conns).retain(|c| c.peer_addr().ok() != peer || c.local_addr().ok() != local);
+    fn untrack_conn(&self, id: Option<u64>) {
+        if let Some(id) = id { lock(&self.conns).remove(&id); }
     }
 
     fn register(&self, id: &str, root: &str, version: &str, tx: mpsc::Sender<TunnelOut>, sock: TcpStream, peer_addr: &str) -> Result<Arc<PeerConn>, String> {
@@ -390,8 +405,18 @@ impl TunnelRegistry {
         if self.closed.swap(true, Ordering::SeqCst) { return; }
         let peers: Vec<Arc<PeerConn>> = lock(&self.peers).drain().map(|(_, p)| p).collect();
         for p in &peers { p.close("the bridge tunnel is closing"); }
-        let conns: Vec<TcpStream> = lock(&self.conns).drain(..).collect();
+        let conns: Vec<TcpStream> = lock(&self.conns).drain().map(|(_, c)| c).collect();
         for c in &conns { shutdown_logged(c, &self.log, "tunnel connection"); }
+    }
+}
+
+/// Maps `0.0.0.0:p` -> `127.0.0.1:p` and `[::]:p` -> `[::1]:p` so a close wake-up connect works on
+/// IPv4, IPv6-only listeners, and Windows (where connecting to `0.0.0.0` fails with WSAEADDRNOTAVAIL).
+pub(super) fn loopback_wake_addr(addr: SocketAddr) -> SocketAddr {
+    match addr.ip() {
+        std::net::IpAddr::V4(ip) if ip.is_unspecified() => SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), addr.port()),
+        std::net::IpAddr::V6(ip) if ip.is_unspecified() => SocketAddr::new(std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), addr.port()),
+        _ => addr,
     }
 }
 
@@ -405,7 +430,11 @@ pub struct TunnelServer {
 
 impl TunnelServer {
     pub fn start(listen: &str, token: String, log: LogFn) -> Result<TunnelServer, String> {
-        if token.is_empty() { return Err("the tunnel token must not be empty".into()); }
+        Self::start_with_timeouts(listen, token, REGISTER_TIMEOUT_MS, HANDSHAKE_TIMEOUT, log)
+    }
+
+    pub(crate) fn start_with_timeouts(listen: &str, token: String, register_timeout_ms: u64, handshake_timeout: Duration, log: LogFn) -> Result<TunnelServer, String> {
+        if !valid_token(&token) { return Err("the tunnel token must be non-empty and must not contain control characters or newlines".into()); }
         let listener = TcpListener::bind(listen).map_err(|e| format!("cannot bind the tunnel listener {}: {}", listen, e))?;
         let addr = listener.local_addr().map_err(|e| format!("cannot read the tunnel listener address: {}", e))?;
         let registry = TunnelRegistry::new(token, log.clone());
@@ -417,7 +446,7 @@ impl TunnelServer {
                 match stream {
                     Ok(stream) => {
                         let reg = reg_loop.clone();
-                        rt::spawn("workspace-tunnel-conn", move || serve_conn(reg, stream));
+                        rt::spawn("workspace-tunnel-conn", move || serve_conn(reg, stream, register_timeout_ms, handshake_timeout));
                     }
                     Err(e) => (log_loop)(format!("workspace tunnel: accept failed: {}", e)),
                 }
@@ -432,12 +461,7 @@ impl TunnelServer {
     pub fn close(&self) {
         if self.closed.swap(true, Ordering::SeqCst) { return; }
         self.registry.close();
-        // wake the accept loop, also when bound to 0.0.0.0 / ::
-        let wake = if self.addr.ip().is_unspecified() {
-            SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), self.addr.port())
-        } else {
-            self.addr
-        };
+        let wake = loopback_wake_addr(self.addr);
         if let Err(e) = TcpStream::connect(wake) {
             if e.kind() != io::ErrorKind::ConnectionRefused {
                 (self.log)(format!("workspace tunnel: could not wake the listener to stop it: {}", e));
@@ -461,29 +485,32 @@ fn reply_http(reg: &TunnelRegistry, w: &mut TcpStream, text: &str) {
     }
 }
 
-fn serve_conn(reg: Arc<TunnelRegistry>, stream: TcpStream) {
+fn serve_conn(reg: Arc<TunnelRegistry>, stream: TcpStream, register_timeout_ms: u64, handshake_timeout: Duration) {
     let peer_addr = stream.peer_addr().map(|a| a.to_string()).unwrap_or_else(|_| "unknown".into());
     if let Err(e) = stream.set_nodelay(true) { (reg.log)(format!("workspace tunnel: could not set no-delay for {}: {}", peer_addr, e)); }
-    reg.track_conn(&stream);
+    let conn_id = reg.track_conn(&stream);
+    // Bound the HTTP upgrade handshake so a half-open TCP connection cannot hold a thread forever.
+    let _ = stream.set_read_timeout(Some(handshake_timeout));
+    let _ = stream.set_write_timeout(Some(handshake_timeout));
     let Ok(rs) = stream.try_clone() else {
         (reg.log)(format!("workspace tunnel: could not clone the socket for {}", peer_addr));
-        reg.untrack_conn(&stream);
+        reg.untrack_conn(conn_id);
         return;
     };
     let mut r = BufReader::new(rs);
     let mut w = stream;
     let req = match ws::read_request(&mut r) {
         Ok(Some(req)) => req,
-        Ok(None) => { reg.untrack_conn(&w); return; }
+        Ok(None) => { reg.untrack_conn(conn_id); return; }
         Err(e) => {
             (reg.log)(format!("workspace tunnel: bad request from {}: {}", peer_addr, e));
-            reg.untrack_conn(&w);
+            reg.untrack_conn(conn_id);
             return;
         }
     };
     if req.path() != TUNNEL_PATH {
         reply_http(&reg, &mut w, "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
-        reg.untrack_conn(&w);
+        reg.untrack_conn(conn_id);
         return;
     }
     let auth = req.header("authorization").unwrap_or("").trim();
@@ -491,25 +518,29 @@ fn serve_conn(reg: Arc<TunnelRegistry>, stream: TcpStream) {
     if given.is_empty() || !crypto::timing_safe_eq(given.as_bytes(), reg.token.as_bytes()) {
         (reg.log)(format!("workspace tunnel: rejected upgrade from {} (bad or missing token)", peer_addr));
         reply_http(&reg, &mut w, "HTTP/1.1 401 Unauthorized\r\nwww-authenticate: Bearer\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
-        reg.untrack_conn(&w);
+        reg.untrack_conn(conn_id);
         return;
     }
     let Some(answer) = ws::handshake(&req) else {
         (reg.log)(format!("workspace tunnel: invalid WebSocket upgrade from {}", peer_addr));
         reply_http(&reg, &mut w, "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
-        reg.untrack_conn(&w);
+        reg.untrack_conn(conn_id);
         return;
     };
     if let Err(e) = w.write_all(answer.as_bytes()) {
         (reg.log)(format!("workspace tunnel: could not answer the upgrade from {}: {}", peer_addr, e));
-        reg.untrack_conn(&w);
+        reg.untrack_conn(conn_id);
         return;
     }
     let early = r.buffer().to_vec();
     let read_stream = r.into_inner();
+    // Clear handshake timeouts once upgraded: liveness is governed by register_timeout_ms and the heartbeat timer.
+    let _ = read_stream.set_read_timeout(None);
+    let _ = w.set_read_timeout(None);
+    let _ = w.set_write_timeout(None);
     let Ok(sock) = w.try_clone() else {
         (reg.log)(format!("workspace tunnel: could not split the socket for {}", peer_addr));
-        reg.untrack_conn(&w);
+        reg.untrack_conn(conn_id);
         return;
     };
     let last_heard = Arc::new(AtomicU64::new(rt::now_ms()));
@@ -523,17 +554,17 @@ fn serve_conn(reg: Arc<TunnelRegistry>, stream: TcpStream) {
         Err(e) => {
             (reg.log)(format!("workspace tunnel: {}: {}", peer_addr, e));
             shutdown_logged(&sock, &reg.log, &peer_addr);
-            reg.untrack_conn(&sock);
+            reg.untrack_conn(conn_id);
             return;
         }
     };
 
-    let reg_state: Arc<Mutex<Option<Arc<PeerConn>>>> = Arc::new(Mutex::new(None));
+    let registered = Arc::new(AtomicBool::new(false));
     let reg_timer = {
-        let (reg, reg_state, sock, peer_addr) = (reg.clone(), reg_state.clone(), sock.try_clone().ok(), peer_addr.clone());
-        rt::set_timeout(REGISTER_TIMEOUT_MS, move || {
-            if lock(&reg_state).is_none() {
-                (reg.log)(format!("workspace tunnel: {} did not send workspace_register within {} ms; closing", peer_addr, REGISTER_TIMEOUT_MS));
+        let (reg, registered, sock, peer_addr) = (reg.clone(), registered.clone(), sock.try_clone().ok(), peer_addr.clone());
+        rt::set_timeout(register_timeout_ms, move || {
+            if !registered.load(Ordering::SeqCst) {
+                (reg.log)(format!("workspace tunnel: {} did not send workspace_register within {} ms; closing", peer_addr, register_timeout_ms));
                 if let Some(s) = &sock { shutdown_logged(s, &reg.log, &peer_addr); }
             }
         })
@@ -564,8 +595,8 @@ fn serve_conn(reg: Arc<TunnelRegistry>, stream: TcpStream) {
             Err(e) => { end_reason = describe_read_err(&e); break; }
         };
         match msg {
-            Message::Text(t) => process_peer_text(&reg, &mut peer, &peer_addr, t.as_str(), &tx, &sock),
-            Message::Binary(b) => process_peer_text(&reg, &mut peer, &peer_addr, &String::from_utf8_lossy(&b), &tx, &sock),
+            Message::Text(t) => process_peer_text(&reg, &mut peer, &registered, reg_timer, &peer_addr, t.as_str(), &tx, &sock),
+            Message::Binary(b) => process_peer_text(&reg, &mut peer, &registered, reg_timer, &peer_addr, &String::from_utf8_lossy(&b), &tx, &sock),
             Message::Ping(d) => {
                 if let Err(e) = tx.send(TunnelOut::Pong(d)) {
                     end_reason = format!("writer closed: {}", e);
@@ -590,7 +621,7 @@ fn serve_conn(reg: Arc<TunnelRegistry>, stream: TcpStream) {
     shutdown_logged(&sock, &reg.log, &peer_addr);
     drop(tx);
     if writer.join().is_err() { (reg.log)(format!("workspace tunnel: writer thread for {} panicked", peer_addr)); }
-    reg.untrack_conn(&sock);
+    reg.untrack_conn(conn_id);
     if !end_reason.is_empty() && !reg.closed.load(Ordering::SeqCst) {
         (reg.log)(format!("workspace tunnel: {} closed: {}", peer_addr, end_reason));
     }
@@ -604,7 +635,8 @@ fn parse_register(msg: &Value) -> Result<(String, String, String), String> {
     Ok((id.to_string(), root, version))
 }
 
-fn process_peer_text(reg: &Arc<TunnelRegistry>, peer: &mut Option<Arc<PeerConn>>, peer_addr: &str, text: &str, tx: &mpsc::Sender<TunnelOut>, sock: &TcpStream) {
+#[allow(clippy::too_many_arguments)]
+fn process_peer_text(reg: &Arc<TunnelRegistry>, peer: &mut Option<Arc<PeerConn>>, registered: &AtomicBool, reg_timer: rt::TimerId, peer_addr: &str, text: &str, tx: &mpsc::Sender<TunnelOut>, sock: &TcpStream) {
     let Ok(msg) = crate::json::parse(text) else {
         (reg.log)(format!("workspace tunnel: {} sent malformed JSON; ignoring", peer_addr));
         return;
@@ -618,7 +650,11 @@ fn process_peer_text(reg: &Arc<TunnelRegistry>, peer: &mut Option<Arc<PeerConn>>
             match parse_register(&msg) {
                 Ok((id, root, version)) => match sock.try_clone() {
                     Ok(cloned) => match reg.register(&id, &root, &version, tx.clone(), cloned, peer_addr) {
-                        Ok(pc) => *peer = Some(pc),
+                        Ok(pc) => {
+                            *peer = Some(pc);
+                            registered.store(true, Ordering::SeqCst);
+                            rt::clear_timer(reg_timer);
+                        }
                         Err(e) => (reg.log)(format!("workspace tunnel: could not register peer \"{}\": {}", id, e)),
                     },
                     Err(e) => (reg.log)(format!("workspace tunnel: could not keep a socket handle for peer \"{}\": {}", id, e)),
@@ -662,7 +698,7 @@ pub struct TunnelClient {
 impl TunnelClient {
     pub fn start(root: impl AsRef<Path>, connect_url: &str, token: String, peer_id: String, log: LogFn) -> Result<TunnelClient, String> {
         let workspace = Workspace::new(root)?;
-        if token.is_empty() { return Err("the tunnel token must not be empty".into()); }
+        if !valid_token(&token) { return Err("the tunnel token must be non-empty and must not contain control characters or newlines".into()); }
         if !valid_peer_id(&peer_id) { return Err("the peer id must be 1-64 letters, digits, '.', '_' or '-'".into()); }
         let (authority, path) = parse_ws_url(connect_url)?;
         let root_path = workspace.root().to_path_buf();
@@ -746,6 +782,9 @@ fn run_session(workspace: &Arc<Workspace>, shared: &Arc<TunnelClientShared>, aut
 
 #[allow(clippy::too_many_arguments)]
 fn session_with_stream(workspace: &Arc<Workspace>, shared: &Arc<TunnelClientShared>, stream: TcpStream, authority: &str, path: &str, token: &str, peer_id: &str, root: &str, log: &LogFn) -> Result<(), String> {
+    // Bound the initial HTTP upgrade exchange so a stalled middlebox/server cannot wedge reconnects forever.
+    let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT));
     let key = crypto::base64(&crypto::random_bytes(16));
     let request = format!(
         "GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {}\r\n\r\n",
@@ -771,6 +810,9 @@ fn session_with_stream(workspace: &Arc<Workspace>, shared: &Arc<TunnelClientShar
     if accept != ws::accept_key(&key) { return Err("the bridge tunnel answered with a wrong Sec-WebSocket-Accept".into()); }
     let early = r.buffer().to_vec();
     let read_stream = r.into_inner();
+    let _ = read_stream.set_read_timeout(None);
+    let _ = stream.set_read_timeout(None);
+    let _ = stream.set_write_timeout(None);
     let Ok(w_stream) = stream.try_clone() else { return Err("cannot clone the tunnel socket".into()) };
     let last_heard = Arc::new(AtomicU64::new(rt::now_ms()));
     let mut reader = WebSocket::from_partially_read(ReadHalf(read_stream, last_heard.clone()), early, Role::Client, Some(ws_config()));

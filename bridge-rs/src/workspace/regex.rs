@@ -22,6 +22,8 @@ struct CharClass {
 
 fn lower(c: char) -> char { c.to_lowercase().next().unwrap_or(c) }
 
+fn is_word_char(c: char) -> bool { c.is_alphanumeric() || c == '_' }
+
 impl CharClass {
     fn matches(&self, c: char, case_insensitive: bool) -> bool {
         let lc = if case_insensitive { lower(c) } else { c };
@@ -31,11 +33,17 @@ impl CharClass {
                 lc == lx
             }
             ClassItem::Range(lo, hi) => {
-                let (lo, hi) = if case_insensitive { (lower(*lo), lower(*hi)) } else { (*lo, *hi) };
-                lc >= lo && lc <= hi
+                if c >= *lo && c <= *hi {
+                    true
+                } else if case_insensitive {
+                    c.to_lowercase().any(|x| x >= *lo && x <= *hi)
+                        || c.to_uppercase().any(|x| x >= *lo && x <= *hi)
+                } else {
+                    false
+                }
             }
             ClassItem::Digit => c.is_ascii_digit(),
-            ClassItem::Word => c.is_alphanumeric() || c == '_',
+            ClassItem::Word => is_word_char(c),
             ClassItem::Space => c.is_whitespace(),
         });
         inside != self.negated
@@ -50,6 +58,7 @@ enum Node {
     Class(CharClass),
     Start,
     End,
+    WordBoundary(bool),
     Seq(Vec<Node>),
     Alt(Vec<Node>),
     Repeat(Box<Node>, usize, Option<usize>),
@@ -149,6 +158,8 @@ impl Parser {
             'D' => Node::Class(CharClass { negated: true, items: vec![ClassItem::Digit] }),
             'W' => Node::Class(CharClass { negated: true, items: vec![ClassItem::Word] }),
             'S' => Node::Class(CharClass { negated: true, items: vec![ClassItem::Space] }),
+            'b' => Node::WordBoundary(true),
+            'B' => Node::WordBoundary(false),
             'n' => Node::Char('\n'),
             't' => Node::Char('\t'),
             'r' => Node::Char('\r'),
@@ -176,7 +187,7 @@ impl Parser {
 
     fn parse_class(&mut self) -> Result<Node, String> {
         let negated = match self.peek() {
-            Some('^') | Some('!') => { self.pos += 1; true }
+            Some('^') => { self.pos += 1; true }
             _ => false,
         };
         let mut items = Vec::new();
@@ -281,6 +292,7 @@ enum Inst {
     Split(usize, usize),
     Start(usize),
     End(usize),
+    WordBoundary(bool, usize),
     Match,
 }
 
@@ -309,6 +321,7 @@ impl Compiler {
             Node::Class(cc) => self.emit(Inst::Char(CharMatcher::Class(cc.clone()), next)),
             Node::Start => self.emit(Inst::Start(next)),
             Node::End => self.emit(Inst::End(next)),
+            Node::WordBoundary(want) => self.emit(Inst::WordBoundary(*want, next)),
             Node::Seq(nodes) => {
                 let mut cur = next;
                 for n in nodes.iter().rev() { cur = self.compile(n, cur)?; }
@@ -368,9 +381,12 @@ impl Regex {
         Ok(Regex { insts: compiler.insts, start, case_insensitive })
     }
 
-    /// Follows Split/Start/End without recursion and adds the instructions that consume input to `list`.
+    /// Follows Split/Start/End/WordBoundary without recursion and adds the instructions that consume input to `list`.
     /// `seen[pc] == generation` marks a pc already visited for this position (generation is bumped per position).
-    fn add_thread(&self, list: &mut Vec<usize>, seen: &mut [u32], generation: u32, start_pc: usize, pos: usize, len: usize, stack: &mut Vec<usize>) {
+    #[allow(clippy::too_many_arguments)]
+    fn add_thread(&self, list: &mut Vec<usize>, seen: &mut [u32], generation: u32, start_pc: usize, pos: usize, chars: &[char], stack: &mut Vec<usize>) {
+        let len = chars.len();
+        let at_word_boundary = (pos > 0 && is_word_char(chars[pos - 1])) != (pos < len && is_word_char(chars[pos]));
         stack.clear();
         stack.push(start_pc);
         while let Some(pc) = stack.pop() {
@@ -380,6 +396,7 @@ impl Regex {
                 Inst::Split(a, b) => { stack.push(*b); stack.push(*a); }
                 Inst::Start(n) => if pos == 0 { stack.push(*n); },
                 Inst::End(n) => if pos == len { stack.push(*n); },
+                Inst::WordBoundary(want, n) => if at_word_boundary == *want { stack.push(*n); },
                 _ => list.push(pc),
             }
         }
@@ -391,27 +408,27 @@ impl Regex {
 
     /// Whether the pattern matches anywhere in `text`.
     pub fn is_match(&self, text: &str) -> bool {
-        let len = text.chars().count();
+        let chars: Vec<char> = text.chars().collect();
         let mut current = Vec::new();
         let mut next = Vec::new();
         let mut stack: Vec<usize> = Vec::new();
         let mut seen = vec![0u32; self.insts.len()];
         let mut generation = 1u32;
-        self.add_thread(&mut current, &mut seen, generation, self.start, 0, len, &mut stack);
+        self.add_thread(&mut current, &mut seen, generation, self.start, 0, &chars, &mut stack);
         if self.has_match(&current) { return true; }
-        for (pos, ch) in text.chars().enumerate() {
+        for (pos, &ch) in chars.iter().enumerate() {
             next.clear();
             generation = generation.wrapping_add(1);
             if generation == 0 { seen.fill(0); generation = 1; }
             for &pc in &current {
                 if let Inst::Char(m, to) = &self.insts[pc] {
                     if m.matches(ch, self.case_insensitive) {
-                        self.add_thread(&mut next, &mut seen, generation, *to, pos + 1, len, &mut stack);
+                        self.add_thread(&mut next, &mut seen, generation, *to, pos + 1, &chars, &mut stack);
                     }
                 }
             }
             // Unanchored search: every position is also a possible start.
-            self.add_thread(&mut next, &mut seen, generation, self.start, pos + 1, len, &mut stack);
+            self.add_thread(&mut next, &mut seen, generation, self.start, pos + 1, &chars, &mut stack);
             if self.has_match(&next) { return true; }
             std::mem::swap(&mut current, &mut next);
         }
@@ -447,6 +464,36 @@ mod tests {
         assert!(Regex::new("\\d+", false).unwrap().is_match("v2"));
         assert!(Regex::new("^$", false).unwrap().is_match(""));
         assert!(Regex::new("$", false).unwrap().is_match("abc"));
+    }
+
+    #[test]
+    fn word_boundaries_literal_bang_class_and_cross_case_ranges() {
+        // \b / \B word boundary anchors (not literal 'b' / 'B')
+        let whole = Regex::new(r"\bfoo\b", false).unwrap();
+        assert!(whole.is_match("foo"));
+        assert!(whole.is_match("bar foo baz"));
+        assert!(whole.is_match("(foo)"));
+        assert!(!whole.is_match("foobar"));
+        assert!(!whole.is_match("a_foo"));
+        assert!(!whole.is_match("bfoob"));
+        let non_bound = Regex::new(r"\Bfoo\B", false).unwrap();
+        assert!(non_bound.is_match("xfooy"));
+        assert!(!non_bound.is_match("foo"));
+        assert!(Regex::new(r"\B", false).unwrap().is_match(""));
+        assert!(!Regex::new(r"\b", false).unwrap().is_match(""));
+        // [!...] is a literal '!' in regex character classes (only [^...] negates)
+        let punct = Regex::new("[!?:]", false).unwrap();
+        assert!(punct.is_match("!"));
+        assert!(punct.is_match("?"));
+        assert!(!punct.is_match("abc"));
+        assert!(Regex::new("[^a]", false).unwrap().is_match("b"));
+        assert!(!Regex::new("[^a]", false).unwrap().is_match("a"));
+        // Case-insensitive range spanning ASCII uppercase..lowercase ([Z-a] includes '_')
+        let span = Regex::new("[Z-a]", true).unwrap();
+        assert!(span.is_match("_"));
+        assert!(span.is_match("z"));
+        assert!(span.is_match("A"));
+        assert!(!span.is_match("m"));
     }
 
     #[test]
