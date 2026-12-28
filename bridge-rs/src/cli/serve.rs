@@ -263,17 +263,9 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
-#[cfg(unix)]
+/// Ctrl+C / SIGINT, SIGTERM (and SIGHUP on Unix), and Windows console close: stop the main loop and shut down cleanly.
 fn on_signals() {
-    unsafe extern "C" { fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize; }
-    extern "C" fn h(_: i32) { STOP.store(true, Ordering::SeqCst); }
-    unsafe { signal(2, h); signal(15, h); }
-}
-#[cfg(windows)]
-fn on_signals() {
-    unsafe extern "system" { fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32; }
-    extern "system" fn h(_: u32) -> i32 { STOP.store(true, Ordering::SeqCst); 1 }
-    unsafe { SetConsoleCtrlHandler(h, 1); }
+    let _ = ctrlc::set_handler(|| STOP.store(true, Ordering::SeqCst));
 }
 
 pub fn serve(cfg: Value, d: Deps) -> i32 {

@@ -23,14 +23,9 @@ pub type Env = HashMap<String, String>;
 
 /// `os.hostname()`
 pub fn hostname() -> String {
-    #[cfg(unix)]
-    {
-        unsafe extern "C" { fn gethostname(name: *mut u8, len: usize) -> i32; }
-        let mut buf = [0u8; 256];
-        if unsafe { gethostname(buf.as_mut_ptr(), buf.len()) } == 0 {
-            let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-            return String::from_utf8_lossy(&buf[..n]).into_owned();
-        }
+    if let Ok(name) = hostname::get() {
+        let name = name.to_string_lossy().into_owned();
+        if !name.is_empty() { return name; }
     }
     std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "localhost".into())
 }
@@ -288,35 +283,31 @@ pub fn command_for(spec: &SpawnSpec) -> Command {
     c
 }
 
-#[cfg(unix)]
-unsafe extern "C" {
-    fn kill(pid: i32, sig: i32) -> i32;
-    fn setsid() -> i32;
-    fn getpid() -> i32;
-}
-
-/// Put a Unix child in a session of its own, so killing the group stops what it started.
+/// Put a Unix child in a process group of its own (out of the terminal's), so killing the group stops what it started.
 pub fn detach(c: &mut Command) {
     #[cfg(unix)]
-    unsafe {
+    {
         use std::os::unix::process::CommandExt;
-        c.pre_exec(|| { setsid(); Ok(()) });
+        c.process_group(0);
     }
     #[cfg(not(unix))]
     let _ = c;
 }
 
 pub fn own_pid() -> u32 {
-    #[cfg(unix)]
-    unsafe { getpid() as u32 }
-    #[cfg(not(unix))]
     std::process::id()
 }
 
-/// Send a signal to a pid (Unix) or a process group when `group` (negative pid).
+/// Send a signal to a pid (Unix) or a process group when `group`.
 pub fn signal(pid: u32, sig: i32, group: bool) -> bool {
     #[cfg(unix)]
-    unsafe { kill(if group { -(pid as i32) } else { pid as i32 }, sig) == 0 }
+    {
+        use nix::sys::signal::{kill, killpg, Signal};
+        use nix::unistd::Pid;
+        let Ok(sig) = Signal::try_from(sig) else { return false };
+        let pid = Pid::from_raw(pid as i32);
+        if group { killpg(pid, sig).is_ok() } else { kill(pid, sig).is_ok() }
+    }
     #[cfg(not(unix))]
     { let _ = (pid, sig, group); false }
 }

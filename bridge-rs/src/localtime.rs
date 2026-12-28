@@ -1,70 +1,42 @@
-//! This computer's clock in local time, as JavaScript's Date sees it (schedules run "at 08:30 here"). std has no time
-//! zones, so this asks the C library: localtime_r / mktime on unix, _localtime64_s / _mktime64 on Windows.
+//! This computer's clock in local time, as JavaScript's Date sees it (schedules run "at 08:30 here"). The standard
+//! library has no time zones, so this asks chrono's `Local` (this computer's zone: $TZ, /etc/localtime, or the
+//! Windows time zone), which is safe Rust throughout.
+
+use chrono::{Datelike, LocalResult, TimeZone, Timelike};
 
 /// A moment broken down in local time (month 0-11 and weekday 0 = Sunday, as in JS).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Local { pub year: i32, pub month: u32, pub day: u32, pub hour: u32, pub minute: u32, pub second: u32, pub weekday: u32 }
 
-#[cfg(unix)]
-mod sys {
-    use std::os::raw::{c_int, c_long};
-    #[repr(C)]
-    #[derive(Default)]
-    pub struct Tm {
-        pub tm_sec: c_int, pub tm_min: c_int, pub tm_hour: c_int, pub tm_mday: c_int, pub tm_mon: c_int, pub tm_year: c_int,
-        pub tm_wday: c_int, pub tm_yday: c_int, pub tm_isdst: c_int, pub tm_gmtoff: c_long, pub tm_zone: usize,
-    }
-    unsafe extern "C" {
-        fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
-        fn mktime(tm: *mut Tm) -> i64;
-        fn tzset();
-    }
-    pub fn local(secs: i64) -> Option<Tm> {
-        let mut tm = Tm::default();
-        // SAFETY: both pointers are valid for the call; localtime_r writes only into `tm`
-        let r = unsafe { tzset(); localtime_r(&secs, &mut tm) };
-        if r.is_null() { None } else { Some(tm) }
-    }
-    pub fn make(tm: &mut Tm) -> i64 { unsafe { mktime(tm) } }
-}
-
-#[cfg(windows)]
-mod sys {
-    use std::os::raw::c_int;
-    #[repr(C)]
-    #[derive(Default)]
-    pub struct Tm { pub tm_sec: c_int, pub tm_min: c_int, pub tm_hour: c_int, pub tm_mday: c_int, pub tm_mon: c_int, pub tm_year: c_int, pub tm_wday: c_int, pub tm_yday: c_int, pub tm_isdst: c_int }
-    unsafe extern "C" {
-        fn _localtime64_s(out: *mut Tm, t: *const i64) -> c_int;
-        fn _mktime64(tm: *mut Tm) -> i64;
-    }
-    pub fn local(secs: i64) -> Option<Tm> {
-        let mut tm = Tm::default();
-        let r = unsafe { _localtime64_s(&mut tm, &secs) };
-        if r != 0 { None } else { Some(tm) }
-    }
-    pub fn make(tm: &mut Tm) -> i64 { unsafe { _mktime64(tm) } }
-}
-
 /// `new Date(ms)` read in local time.
 pub fn local(ms: u64) -> Local {
     let secs = (ms / 1000) as i64;
-    match sys::local(secs) {
-        Some(t) => Local { year: t.tm_year + 1900, month: t.tm_mon as u32, day: t.tm_mday as u32, hour: t.tm_hour as u32, minute: t.tm_min as u32, second: t.tm_sec as u32, weekday: t.tm_wday as u32 },
+    match chrono::Local.timestamp_opt(secs, 0).earliest() {
+        Some(t) => Local { year: t.year(), month: t.month0(), day: t.day(), hour: t.hour(), minute: t.minute(), second: t.second(),
+            weekday: t.weekday().num_days_from_sunday() },
         None => Local { year: 1970, month: 0, day: 1, hour: 0, minute: 0, second: 0, weekday: 4 },
     }
 }
 
 /// `d.setDate(d.getDate() + days); d.setHours(h, m, 0, 0)` for d = new Date(ms): the local time h:m, `days` days on.
 pub fn at_local(ms: u64, days: i32, h: u32, m: u32) -> u64 {
-    let Some(mut t) = sys::local((ms / 1000) as i64) else { return ms };
-    t.tm_mday += days;
-    t.tm_hour = h as _;
-    t.tm_min = m as _;
-    t.tm_sec = 0;
-    t.tm_isdst = -1;
-    let s = sys::make(&mut t);
-    if s < 0 { 0 } else { s as u64 * 1000 }
+    let Some(base) = chrono::Local.timestamp_opt((ms / 1000) as i64, 0).earliest() else { return ms };
+    let Some(naive) = chrono::Duration::try_days(days as i64)
+        .and_then(|d| base.date_naive().and_hms_opt(0, 0, 0)?.checked_add_signed(d))
+        .and_then(|d| d.checked_add_signed(chrono::Duration::try_hours(h as i64)?))
+        .and_then(|d| d.checked_add_signed(chrono::Duration::try_minutes(m as i64)?))
+    else { return ms };
+    let secs = match chrono::Local.from_local_datetime(&naive) {
+        LocalResult::Single(t) => t.timestamp(),
+        // the hour happens twice when DST ends: take the earlier one
+        LocalResult::Ambiguous(earliest, _) => earliest.timestamp(),
+        // skipped by a DST jump (spring forward): read the wall clock with the offset in effect just before, as mktime does
+        LocalResult::None => {
+            let Some(before) = chrono::Local.from_local_datetime(&(naive - chrono::Duration::hours(24))).earliest() else { return ms };
+            naive.and_utc().timestamp() - before.offset().local_minus_utc() as i64
+        }
+    };
+    if secs < 0 { 0 } else { secs as u64 * 1000 }
 }
 
 /// Local midnight of the day of ms.
