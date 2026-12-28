@@ -1,0 +1,61 @@
+# Protocol codegen drift check: bridge-rs/src/protocol (Rust + typeshare) -> the apps' generated copies
+# (ios/Leash/Core/Protocol/BridgeProtocol.swift, android/shared/.../protocol/BridgeProtocol.kt), via
+# `node tools/gen-protocol.mjs --check` (Required Verification in AGENTS.md). The app builds do not need typeshare,
+# only this check does.
+name: protocol
+
+on:
+  pull_request:
+    paths:
+      - 'bridge-rs/src/protocol/**'
+      - 'typeshare.toml'
+      - 'tools/gen-protocol.mjs'
+      - 'ios/Leash/Core/Protocol/BridgeProtocol.swift'
+      - 'android/shared/src/commonMain/kotlin/dev/leash/personal/core/protocol/BridgeProtocol.kt'
+      - '.github/workflows/protocol.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'bridge-rs/src/protocol/**'
+      - 'typeshare.toml'
+      - 'tools/gen-protocol.mjs'
+      - 'ios/Leash/Core/Protocol/BridgeProtocol.swift'
+      - 'android/shared/src/commonMain/kotlin/dev/leash/personal/core/protocol/BridgeProtocol.kt'
+      - '.github/workflows/protocol.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # typeshare-cli 1.13.4 ships no Linux prebuilt binary (the v1.13.4 GitHub release only has a Windows zip), so
+      # build it from crates.io with its lockfile once and cache the binary keyed by the exact version the script checks.
+      - name: Cache typeshare-cli 1.13.4
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/typeshare
+          key: typeshare-cli-1.13.4-${{ runner.os }}-${{ runner.arch }}
+
+      # gen-protocol.mjs requires `typeshare --version` to be exactly "typeshare 1.13.4".
+      - name: Install typeshare-cli 1.13.4
+        run: |
+          set -euo pipefail
+          if ! command -v typeshare >/dev/null 2>&1 || [ "$(typeshare --version)" != "typeshare 1.13.4" ]; then
+            rustup update stable --no-self-update
+            rustup default stable
+            cargo install typeshare-cli --version 1.13.4 --locked
+          fi
+          typeshare --version
+
+      - name: Check generated protocol types are up to date
+        run: node tools/gen-protocol.mjs --check
