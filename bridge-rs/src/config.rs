@@ -109,29 +109,13 @@ pub fn claude_agent_config(prefix: Option<Vec<String>>, shell_function: Option<S
 /// (interface name, IPv4 address, internal) for every interface up.
 #[cfg(unix)]
 pub fn ipv4_interfaces() -> Vec<(String, [u8; 4], bool)> {
-    #[repr(C)]
-    struct IfAddrs { next: *mut IfAddrs, name: *const std::ffi::c_char, flags: std::ffi::c_uint, addr: *const u8, netmask: *const u8, dst: *const u8, data: *const u8 }
-    unsafe extern "C" { fn getifaddrs(out: *mut *mut IfAddrs) -> i32; fn freeifaddrs(p: *mut IfAddrs); }
-    const IFF_LOOPBACK: u32 = 0x8;
-    let mut out = Vec::new();
-    let mut head: *mut IfAddrs = std::ptr::null_mut();
-    if unsafe { getifaddrs(&mut head) } != 0 { return out; }
-    let mut p = head;
-    while !p.is_null() {
-        let ifa = unsafe { &*p };
-        if !ifa.addr.is_null() {
-            // sockaddr: BSDs (macOS) lead with a length byte, Linux with a 16-bit family
-            let family = if cfg!(any(target_os = "macos", target_os = "ios", target_os = "freebsd")) { (unsafe { *ifa.addr.add(1) }) as u16 } else { unsafe { *(ifa.addr as *const u16) } };
-            if family == 2 {
-                let a = unsafe { [*ifa.addr.add(4), *ifa.addr.add(5), *ifa.addr.add(6), *ifa.addr.add(7)] };
-                let name = unsafe { std::ffi::CStr::from_ptr(ifa.name) }.to_string_lossy().into_owned();
-                out.push((name, a, ifa.flags & IFF_LOOPBACK != 0));
-            }
+    if_addrs::get_if_addrs().map(|ifs| ifs.into_iter().filter_map(|i| {
+        let if_addrs::Interface { name, addr, .. } = i;
+        match addr {
+            if_addrs::IfAddr::V4(a) => Some((name, a.ip.octets(), a.ip.is_loopback())),
+            if_addrs::IfAddr::V6(_) => None,
         }
-        p = ifa.next;
-    }
-    unsafe { freeifaddrs(head) };
-    out
+    }).collect()).unwrap_or_default()
 }
 
 /// Windows: what `ipconfig` prints (no adapter API without a crate).

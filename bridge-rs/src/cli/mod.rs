@@ -94,11 +94,15 @@ fn system_deps_for(cfg_dir: &str, persist: bool) -> Deps {
 /// keep it open so the reason can be read (not for the background task, which logs to LEASH_LOG_FILE).
 #[cfg(windows)]
 pub fn hold_console_on_failure(code: i32) {
-    unsafe extern "system" { fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32; }
     use std::io::IsTerminal;
     if code == 0 || std::env::var_os("LEASH_LOG_FILE").is_some() || !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() { return; }
-    let mut pids = [0u32; 2];
-    if unsafe { GetConsoleProcessList(pids.as_mut_ptr(), 2) } == 1 {
+    // A console created for this process alone (a double-click in Explorer) closes when the bridge exits; a console
+    // shared with a terminal the user started us from stays open. The wrapper hands back a fixed four-slot buffer
+    // with the unused slots zero, so count the pids it filled in.
+    let alone = win32console::console::WinConsole::get_process_list()
+        .map(|pids| pids.iter().filter(|&&pid| pid != 0).count() == 1)
+        .unwrap_or(false);
+    if alone {
         err("Press Enter to close this window.");
         let _ = std::io::stdin().read_line(&mut String::new());
     }
