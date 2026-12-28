@@ -294,6 +294,19 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     // (the router is made below)
     let (team_ext, project_ext) = (Arc::new(TeamExtension::new()), Arc::new(ProjectExtension::new()));
     let mut exts: Vec<Arc<dyn crate::ext::Extension>> = vec![team_ext.clone(), project_ext.clone()];
+    // Remote workspace (opt-in): conversations get the workspace machine's tools through the bridge, which keeps the
+    // URL and the Bearer token. Inert unless config.json "workspace" or LEASH_WORKSPACE_URL / LEASH_WORKSPACE_TOKEN
+    // names both a URL and a token.
+    match crate::workspace::workspace_setting(&cfg, &platform::process_env()) {
+        crate::workspace::WorkspaceSetting::On(ws) => {
+            log(format!("remote workspace: {} (token kept by the bridge)", ws.url));
+            if let Some(agents) = &ws.agents { log(format!("remote workspace: agents {}", agents.join(", "))); }
+            let client = crate::workspace::RemoteWorkspaceClient::new(ws.url, ws.token, fetch.clone());
+            exts.push(Arc::new(crate::workspace::WorkspaceExtension::new(Arc::new(client), ws.agents)));
+        }
+        crate::workspace::WorkspaceSetting::Invalid(why) => log(format!("remote workspace off: {}", why)),
+        crate::workspace::WorkspaceSetting::Off => {}
+    }
     if let Some(sc) = &sidecar { exts.extend(sc.load(cfg.get("extensions"), &platform::join(Platform::current(), &[&dir, "extensions"]), BRIDGE_VERSION)); }
     let host = ExtensionHost::new(HostOptions { extensions: exts, state_dir: Some(dir.clone()), version: BRIDGE_VERSION.into(), log: log_fn(), relay_command: vec![this_exe(), "mcp-relay".into()] });
     // Phone Use's operate tool: config.json "typesafe": {"key", "model"}, else TYPESAFE_API_KEY

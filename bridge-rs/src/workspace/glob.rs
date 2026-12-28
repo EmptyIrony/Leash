@@ -96,48 +96,40 @@ fn class_matches(negated: bool, ranges: &[(char, char)], c: char) -> bool {
     inside != negated
 }
 
-fn matches_from(tokens: &[Token], text: &[char], ti: usize, si: usize, memo: &mut Vec<Vec<Option<bool>>>) -> bool {
-    if let Some(v) = memo[ti][si] { return v; }
-    let result = if ti == tokens.len() {
-        si == text.len()
-    } else {
-        match &tokens[ti] {
-            Token::Literal(c) => si < text.len() && text[si] == *c && matches_from(tokens, text, ti + 1, si + 1, memo),
-            Token::AnyOne => si < text.len() && text[si] != '/' && matches_from(tokens, text, ti + 1, si + 1, memo),
-            Token::AnySegment => {
-                (si < text.len() && text[si] != '/' && matches_from(tokens, text, ti, si + 1, memo))
-                    || matches_from(tokens, text, ti + 1, si, memo)
-            }
-            Token::AnyDepth => {
-                (si < text.len() && matches_from(tokens, text, ti, si + 1, memo))
-                    || matches_from(tokens, text, ti + 1, si, memo)
-            }
-            Token::AnyDirs => {
-                if matches_from(tokens, text, ti + 1, si, memo) {
-                    true
-                } else {
-                    match text[si..].iter().position(|&c| c == '/') {
-                        Some(offset) => matches_from(tokens, text, ti, si + offset + 1, memo),
-                        None => false,
-                    }
-                }
-            }
-            Token::Class { negated, ranges } => {
-                si < text.len() && text[si] != '/' && class_matches(*negated, ranges, text[si])
-                    && matches_from(tokens, text, ti + 1, si + 1, memo)
-            }
-        }
-    };
-    memo[ti][si] = Some(result);
-    result
-}
-
-/// Whether `/`-normalized `path` matches `/`-normalized `pattern`.
+/// Whether `/`-normalized `path` matches `/`-normalized `pattern`. Bottom-up table (no recursion, so no pattern
+/// or path can overflow the stack); inputs far beyond any real path or pattern are refused.
 pub fn matches(pattern: &str, path: &str) -> bool {
+    if pattern.len() > 1024 || path.len() > 4096 { return false; }
     let tokens = tokenize(pattern);
     let text: Vec<char> = path.replace('\\', "/").chars().collect();
-    let mut memo = vec![vec![None; text.len() + 1]; tokens.len() + 1];
-    matches_from(&tokens, &text, 0, 0, &mut memo)
+    let (nt, ns) = (tokens.len(), text.len());
+    // dp[ti][si]: tokens[ti..] matches text[si..]; every dependency is in row ti + 1 or a later column of row ti
+    let mut dp = vec![vec![false; ns + 1]; nt + 1];
+    dp[nt][ns] = true;
+    for ti in (0..nt).rev() {
+        for si in (0..=ns).rev() {
+            dp[ti][si] = match &tokens[ti] {
+                Token::Literal(c) => si < ns && text[si] == *c && dp[ti + 1][si + 1],
+                Token::AnyOne => si < ns && text[si] != '/' && dp[ti + 1][si + 1],
+                Token::AnySegment => (si < ns && text[si] != '/' && dp[ti][si + 1]) || dp[ti + 1][si],
+                Token::AnyDepth => (si < ns && dp[ti][si + 1]) || dp[ti + 1][si],
+                Token::AnyDirs => {
+                    if dp[ti + 1][si] {
+                        true
+                    } else {
+                        match text[si..].iter().position(|&c| c == '/') {
+                            Some(offset) => dp[ti][si + offset + 1],
+                            None => false,
+                        }
+                    }
+                }
+                Token::Class { negated, ranges } => {
+                    si < ns && text[si] != '/' && class_matches(*negated, ranges, text[si]) && dp[ti + 1][si + 1]
+                }
+            };
+        }
+    }
+    dp[0][0]
 }
 
 #[cfg(test)]
@@ -161,5 +153,8 @@ mod tests {
         assert!(matches("src/[ab].rs", "src/a.rs"));
         assert!(!matches("src/[ab].rs", "src/c.rs"));
         assert!(matches("src/file[0-9].txt", "src/file7.txt"));
+        // absurd pattern/path sizes are refused rather than matched recursively
+        assert!(!matches(&"a".repeat(2000), "a"));
+        assert!(!matches("**", &"a".repeat(5000)));
     }
 }

@@ -58,11 +58,17 @@ enum Node {
 struct Parser {
     chars: Vec<char>,
     pos: usize,
+    depth: usize,
 }
+
+/// Deepest nesting of groups a pattern may use (keeps the recursive parser well inside the stack).
+const MAX_DEPTH: usize = 64;
+/// Most instructions a compiled pattern may have (keeps repetition such as `((a{1000}){1000}){1000}` bounded).
+const MAX_INSTRUCTIONS: usize = 100_000;
 
 impl Parser {
     fn new(pattern: &str) -> Parser {
-        Parser { chars: pattern.chars().collect(), pos: 0 }
+        Parser { chars: pattern.chars().collect(), pos: 0, depth: 0 }
     }
 
     fn peek(&self) -> Option<char> { self.chars.get(self.pos).copied() }
@@ -87,7 +93,7 @@ impl Parser {
             self.pos += 1;
             alts.push(self.parse_seq()?);
         }
-        Ok(if alts.len() == 1 { alts.pop().unwrap() } else { Node::Alt(alts) })
+        Ok(if alts.len() == 1 { alts.remove(0) } else { Node::Alt(alts) })
     }
 
     fn parse_seq(&mut self) -> Result<Node, String> {
@@ -99,7 +105,7 @@ impl Parser {
         }
         Ok(match nodes.len() {
             0 => Node::Empty,
-            1 => nodes.pop().unwrap(),
+            1 => nodes.remove(0),
             _ => Node::Seq(nodes),
         })
     }
@@ -116,7 +122,10 @@ impl Parser {
                         return Err("unsupported group flag; use (...) or (?:...)".into());
                     }
                 }
+                self.depth += 1;
+                if self.depth > MAX_DEPTH { return Err("pattern is nested too deeply".into()); }
                 let node = self.parse_alt()?;
+                self.depth -= 1;
                 if self.next() != Some(')') { return Err("unclosed group: missing ')'".into()); }
                 Ok(node)
             }
@@ -290,6 +299,7 @@ impl Compiler {
     }
 
     fn compile(&mut self, node: &Node, next: usize) -> Result<usize, String> {
+        if self.insts.len() > MAX_INSTRUCTIONS { return Err("pattern is too complex".into()); }
         match node {
             Node::Empty => Ok(next),
             Node::Char(c) => Ok(self.emit(Inst::Char(CharMatcher::Char(*c), next))),
@@ -303,13 +313,11 @@ impl Compiler {
                 Ok(cur)
             }
             Node::Alt(alts) => {
-                if alts.is_empty() { return Ok(next); }
                 let mut starts = Vec::with_capacity(alts.len());
                 for a in alts { starts.push(self.compile(a, next)?); }
-                let mut cur = *starts.last().unwrap();
-                for s in starts[..starts.len() - 1].iter().rev() {
-                    cur = self.emit(Inst::Split(*s, cur));
-                }
+                let Some((&last, rest)) = starts.split_last() else { return Ok(next); };
+                let mut cur = last;
+                for s in rest.iter().rev() { cur = self.emit(Inst::Split(*s, cur)); }
                 Ok(cur)
             }
             Node::Repeat(inner, min, max) => self.compile_repeat(inner, *min, *max, next),
@@ -358,18 +366,20 @@ impl Regex {
         Ok(Regex { insts: compiler.insts, start, case_insensitive })
     }
 
-    fn add_thread(&self, list: &mut Vec<usize>, seen: &mut [bool], pc: usize, pos: usize, len: usize) {
-        if pc >= self.insts.len() || seen[pc] { return; }
-        seen[pc] = true;
-        match &self.insts[pc] {
-            Inst::Jump(n) => self.add_thread(list, seen, *n, pos, len),
-            Inst::Split(a, b) => {
-                self.add_thread(list, seen, *a, pos, len);
-                self.add_thread(list, seen, *b, pos, len);
+    /// Follows Jump/Split/Start/End without recursion and adds the instructions that consume input to `list`.
+    /// `seen[pc] == gen` marks a pc already visited for this position (gen is bumped per position).
+    fn add_thread(&self, list: &mut Vec<usize>, seen: &mut [u32], gen: u32, start_pc: usize, pos: usize, len: usize) {
+        let mut stack = vec![start_pc];
+        while let Some(pc) = stack.pop() {
+            if pc >= self.insts.len() || seen[pc] == gen { continue; }
+            seen[pc] = gen;
+            match &self.insts[pc] {
+                Inst::Jump(n) => stack.push(*n),
+                Inst::Split(a, b) => { stack.push(*b); stack.push(*a); }
+                Inst::Start(n) => if pos == 0 { stack.push(*n); },
+                Inst::End(n) => if pos == len { stack.push(*n); },
+                _ => list.push(pc),
             }
-            Inst::Start(n) => if pos == 0 { self.add_thread(list, seen, *n, pos, len); },
-            Inst::End(n) => if pos == len { self.add_thread(list, seen, *n, pos, len); },
-            _ => list.push(pc),
         }
     }
 
@@ -379,26 +389,28 @@ impl Regex {
 
     /// Whether the pattern matches anywhere in `text`.
     pub fn is_match(&self, text: &str) -> bool {
-        let chars: Vec<char> = text.chars().collect();
-        let len = chars.len();
+        let len = text.chars().count();
         let mut current = Vec::new();
-        let mut seen = vec![false; self.insts.len()];
-        self.add_thread(&mut current, &mut seen, self.start, 0, len);
+        let mut next = Vec::new();
+        let mut seen = vec![0u32; self.insts.len()];
+        let mut gen = 1u32;
+        self.add_thread(&mut current, &mut seen, gen, self.start, 0, len);
         if self.has_match(&current) { return true; }
-        for pos in 0..len {
-            let mut next = Vec::new();
-            let mut next_seen = vec![false; self.insts.len()];
+        for (pos, ch) in text.chars().enumerate() {
+            next.clear();
+            gen = gen.wrapping_add(1);
+            if gen == 0 { seen.fill(0); gen = 1; }
             for &pc in &current {
                 if let Inst::Char(m, to) = &self.insts[pc] {
-                    if m.matches(chars[pos], self.case_insensitive) {
-                        self.add_thread(&mut next, &mut next_seen, *to, pos + 1, len);
+                    if m.matches(ch, self.case_insensitive) {
+                        self.add_thread(&mut next, &mut seen, gen, *to, pos + 1, len);
                     }
                 }
             }
             // Unanchored search: every position is also a possible start.
-            self.add_thread(&mut next, &mut next_seen, self.start, pos + 1, len);
+            self.add_thread(&mut next, &mut seen, gen, self.start, pos + 1, len);
             if self.has_match(&next) { return true; }
-            current = next;
+            std::mem::swap(&mut current, &mut next);
         }
         false
     }
@@ -441,5 +453,16 @@ mod tests {
         assert!(Regex::new("*abc", false).is_err());
         assert!(Regex::new("abc\\", false).is_err());
         assert!(Regex::new("", false).is_err());
+    }
+
+    #[test]
+    fn pathological_patterns_are_refused_instead_of_exhausting_the_stack() {
+        let deep = "(".repeat(200) + "a" + &")".repeat(200);
+        assert!(Regex::new(&deep, false).unwrap_err().contains("nested too deeply"));
+        let huge = "((((a{100}){100}){100}){100})";
+        assert!(Regex::new(huge, false).unwrap_err().contains("too complex"));
+        // a long alternation still compiles and matches without recursion
+        let many = (0..500).map(|i| format!("w{}", i)).collect::<Vec<_>>().join("|");
+        assert!(Regex::new(&many, false).unwrap().is_match("xx w499 yy"));
     }
 }

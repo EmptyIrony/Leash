@@ -1,10 +1,20 @@
-use super::{parse_cli_args, read_capped, CliParse, Workspace, WorkspaceServer};
+use super::{finish_reader, parse_cli_args, read_capped, CliParse, Workspace, WorkspaceServer};
+use super::agentcfg;
+use super::client::RemoteWorkspaceClient;
+use super::ext::WorkspaceExtension;
+use super::settings::{workspace_setting, WorkspaceSetting};
 use crate::crypto;
+use crate::ext::{ExtensionHost, HostOptions};
+use crate::hub::ExtensionsApi;
 use crate::json::Value;
+use crate::net::{HttpRequest, HttpResponse};
+use crate::rt::Cancel;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 struct TempDir { path: PathBuf }
@@ -191,9 +201,18 @@ fn bash_runs_reports_exit_codes_timeouts_and_truncation() {
 #[test]
 fn read_capped_truncates_streams_and_keeps_draining() {
     let data = vec![b'x'; 50_000];
-    let capped = read_capped(std::io::Cursor::new(data), 1024).join().unwrap();
+    let (shared, handle) = read_capped(std::io::Cursor::new(data), 1024);
+    let capped = finish_reader(&shared, handle, 5000);
     assert_eq!(capped.bytes.len(), 1024);
     assert!(capped.truncated);
+    // a reader that never ends (a background process still holding the pipe) does not hang the caller
+    let (pipe_read, pipe_write) = std::io::pipe().unwrap();
+    let (shared, handle) = read_capped(pipe_read, 1024);
+    let started = Instant::now();
+    let capped = finish_reader(&shared, handle, 150);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(capped.bytes.is_empty() && capped.truncated);
+    drop(pipe_write);
 }
 
 // ---------------------------------------------------------------- HTTP MCP
@@ -281,4 +300,222 @@ fn cli_parses_workspace_options() {
     let generated = WorkspaceServer::start(&dir.path, "127.0.0.1:0", None).unwrap();
     assert!(!generated.token().is_empty());
     assert!(generated.url().ends_with("/mcp"));
+}
+
+// ---------------------------------------------------------------- Phase 2: remote workspace extension
+
+/// A FetchFn that does a real loopback HTTP POST (the test stand-in for the sidecar's Bun fetch).
+fn loopback_post(req: HttpRequest) -> Result<HttpResponse, String> {
+    let rest = req.url.strip_prefix("http://").ok_or_else(|| "only http:// in tests".to_string())?;
+    let (addr, path) = rest.split_once('/').map(|(a, p)| (a.to_string(), format!("/{}", p))).unwrap_or((rest.to_string(), "/".into()));
+    let mut stream = TcpStream::connect(&addr).map_err(|e| e.to_string())?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let body = req.body.clone().unwrap_or_default();
+    let mut raw = format!("{} {} HTTP/1.1\r\nhost: {}\r\ncontent-length: {}\r\nconnection: close\r\n", req.method, path, addr, body.len());
+    for (k, v) in &req.headers { raw.push_str(&format!("{}: {}\r\n", k, v)); }
+    raw.push_str("\r\n");
+    raw.push_str(&body);
+    stream.write_all(raw.as_bytes()).map_err(|e| e.to_string())?;
+    let mut reader = std::io::BufReader::new(stream);
+    let (status, headers) = crate::ws::read_response(&mut reader).map_err(|e| e.to_string())?;
+    let mut text = String::new();
+    let _ = reader.read_to_string(&mut text);
+    let mut map = crate::json::Map::new();
+    for (k, v) in headers { map.insert(k.to_lowercase(), v); }
+    Ok(HttpResponse { status, headers: map, body: text })
+}
+
+fn recording_fetch(seen: Arc<Mutex<Vec<HttpRequest>>>) -> crate::net::FetchFn {
+    Arc::new(move |req: HttpRequest| { seen.lock().unwrap().push(req.clone()); loopback_post(req) })
+}
+
+#[test]
+fn workspace_settings_come_from_config_or_env_and_stay_off_without_both() {
+    let env = |pairs: &[(&str, &str)]| -> HashMap<String, String> { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+    assert!(matches!(workspace_setting(&Value::object(), &env(&[])), WorkspaceSetting::Off));
+    assert!(matches!(workspace_setting(&obj! { "port" => 8787 }, &env(&[])), WorkspaceSetting::Off));
+    match workspace_setting(&Value::object(), &env(&[("LEASH_WORKSPACE_URL", "http://100.64.0.2:7345/mcp")])) {
+        WorkspaceSetting::Invalid(why) => assert!(why.contains("token"), "{}", why),
+        _ => panic!("only a URL must stay off as invalid"),
+    }
+    match workspace_setting(&obj! { "workspace" => obj! { "url" => "ftp://box/mcp", "token" => "t" } }, &env(&[])) {
+        WorkspaceSetting::Invalid(why) => assert!(why.contains("http://"), "{}", why),
+        _ => panic!("a non-HTTP URL must be invalid"),
+    }
+    match workspace_setting(&Value::object(), &env(&[("LEASH_WORKSPACE_URL", "http://100.64.0.2:7345/mcp"), ("LEASH_WORKSPACE_TOKEN", "tok")])) {
+        WorkspaceSetting::On(ws) => {
+            assert_eq!(ws.url, "http://100.64.0.2:7345/mcp");
+            assert_eq!(ws.token, "tok");
+            assert!(ws.agents.is_none());
+        }
+        _ => panic!("env URL + token must turn the workspace on"),
+    }
+    let cfg = obj! { "workspace" => obj! { "url" => " http://100.64.0.2:7345/mcp ", "token" => "cfg-token", "agents" => arr!["claude", " ", "codex"] } };
+    match workspace_setting(&cfg, &env(&[("LEASH_WORKSPACE_TOKEN", "env-token")])) {
+        WorkspaceSetting::On(ws) => {
+            assert_eq!(ws.url, "http://100.64.0.2:7345/mcp");
+            assert_eq!(ws.token, "cfg-token", "config.json wins over the environment");
+            assert_eq!(ws.agents, Some(vec!["claude".to_string(), "codex".to_string()]));
+        }
+        _ => panic!("config entry must turn the workspace on"),
+    }
+    assert!(matches!(workspace_setting(&obj! { "workspace" => obj! { "enabled" => false, "url" => "http://x/mcp", "token" => "t" } }, &env(&[("LEASH_WORKSPACE_URL", "http://x/mcp"), ("LEASH_WORKSPACE_TOKEN", "t")])), WorkspaceSetting::Off));
+}
+
+#[test]
+fn per_agent_workspace_guidance_matches_each_harness() {
+    assert_eq!(agentcfg::claude_disallowed_tools(), vec!["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "NotebookEdit"]);
+    assert_eq!(agentcfg::claude_settings_fragment().to_json(), r#"{"disallowedTools":["Read","Write","Edit","MultiEdit","Glob","Grep","Bash","NotebookEdit"]}"#);
+    let fields = agentcfg::antigravity_agent_fields();
+    assert_eq!(fields.get("excludeDefaultComponents").as_bool(), Some(false), "the native system prompt stays");
+    assert!(fields.get("tools").is_array() && fields.get("tools").items().is_empty(), "no built-in file/shell tools");
+    assert_eq!(fields.get("inheritMcp").as_bool(), Some(true));
+    let md = agentcfg::antigravity_agent_markdown("workspace");
+    assert!(md.starts_with("---\nname: workspace\n"), "{}", md);
+    assert!(md.contains("excludeDefaultComponents: false\n") && md.contains("tools: []\n") && md.contains("inheritMcp: true\n"), "{}", md);
+    assert!(md.contains(agentcfg::PROMPT_APPENDIX));
+    assert_eq!(agentcfg::prompt_appendix_for("claude"), agentcfg::PROMPT_APPENDIX);
+    assert_eq!(agentcfg::prompt_appendix_for("agy"), agentcfg::PROMPT_APPENDIX);
+    let codex = agentcfg::prompt_appendix_for("codex");
+    assert!(codex.starts_with(agentcfg::PROMPT_APPENDIX), "{}", codex);
+    assert!(codex.contains("Do not use local file or shell tools") && codex.contains("`workspace` MCP tools"), "{}", codex);
+    let claude = agentcfg::guidance_for("claude");
+    assert_eq!(claude.get("disallowedTools").items().len(), 8);
+    assert_eq!(claude.get("settings").get("disallowedTools").items().len(), 8);
+    let agy = agentcfg::guidance_for("agy");
+    assert_eq!(agy.at(&["agentFields", "excludeDefaultComponents"]).as_bool(), Some(false));
+    let c = agentcfg::guidance_for("codex");
+    assert!(c.get("disallowedTools").is_null(), "Codex gets no disallowedTools deny that would hide the workspace tools");
+    assert!(c.get("promptAppendix").str_or_empty().contains("`workspace` MCP tools"));
+}
+
+#[test]
+fn the_workspace_extension_forwards_tools_with_the_bearer_token_and_never_shows_it_to_the_agent() {
+    let dir = TempDir::new("remote-ext");
+    let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some("workspace-secret-token".into())).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::<HttpRequest>::new()));
+    let client = Arc::new(RemoteWorkspaceClient::new(server.url().to_string(), "workspace-secret-token".to_string(), recording_fetch(seen.clone())));
+    let ext = Arc::new(WorkspaceExtension::new(client, None));
+    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+    let l2 = logs.clone();
+    let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: Arc::new(move |s| l2.lock().unwrap().push(s)), relay_command: vec![] });
+
+    let declared = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "agentLabel" => "Claude Code", "cwd" => "/stub", "transport" => "acp" }).unwrap();
+    assert_eq!(declared.get("names").to_json(), r#"["workspace"]"#);
+    let servers = declared.get("mcpServers");
+    assert_eq!(servers.idx(0).get("type").as_str(), Some("acp"));
+    assert_eq!(servers.idx(0).get("name").as_str(), Some("workspace"));
+    assert!(!declared.to_json().contains("workspace-secret-token"), "the token is not in what the agent is given");
+    assert!(!declared.to_json().contains(server.url()), "nor the remote URL");
+    let prompts = declared.get("prompts").items().iter().map(|p| p.to_js_string()).collect::<Vec<_>>().join("\n");
+    assert!(prompts.contains("remote workspace via the `workspace` MCP server"), "{}", prompts);
+    let server_id = servers.idx(0).get("serverId").to_js_string();
+    assert!(seen.lock().unwrap().is_empty(), "declaring a conversation makes no remote call");
+    host.bind(&declared.get("ids"), "s1");
+    assert_eq!(host.binding("claude", "s1", "workspace"), Some(obj! { "agent" => "claude" }), "the kept binding holds only the agent id");
+
+    // tools/list: initialize + notifications/initialized + tools/list, each with the Bearer token
+    let listed = host.handle("claude", obj! { "serverId" => server_id.as_str(), "method" => "tools/list", "params" => Value::object() }, Cancel::new()).unwrap();
+    let tools: Vec<String> = listed.at(&["result", "tools"]).items().iter().map(|t| t.get("name").to_js_string()).collect();
+    assert_eq!(tools, ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]);
+    assert!(!listed.to_json().contains("workspace-secret-token"));
+    assert_eq!(seen.lock().unwrap().len(), 3);
+
+    // tools/call: forwarded; the file is written on the remote workspace, not locally
+    let write = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Write", "arguments" => obj! { "path" => "hello.txt", "content" => "hi from remote\n" } } };
+    let wrote = host.handle("claude", write, Cancel::new()).unwrap();
+    assert_eq!(wrote.at(&["result", "isError"]).as_bool(), Some(false), "{}", wrote.to_json());
+    assert!(wrote.at(&["result", "content"]).idx(0).get("text").str_or_empty().contains("Wrote 15 bytes to hello.txt"), "{}", wrote.to_json());
+    assert!(!wrote.to_json().contains("workspace-secret-token"));
+    assert_eq!(fs::read_to_string(dir.path.join("hello.txt")).unwrap(), "hi from remote\n");
+    let read = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Read", "arguments" => obj! { "path" => "hello.txt" } } };
+    let got = host.handle("claude", read, Cancel::new()).unwrap();
+    assert!(got.at(&["result", "content"]).idx(0).get("text").str_or_empty().contains("1\thi from remote"), "{}", got.to_json());
+    assert!(!got.to_json().contains("workspace-secret-token"));
+    // only the remote server's own six tools can be called
+    let nope = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Nope", "arguments" => Value::object() } };
+    assert_eq!(host.handle("claude", nope, Cancel::new()).unwrap().at(&["error", "code"]).as_i64(), Some(-32602));
+    // every request that went out carried the Bearer token; the agent-facing answers and the log never did
+    for req in seen.lock().unwrap().iter() {
+        let auth = req.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("authorization")).map(|(_, v)| v.as_str());
+        assert_eq!(auth, Some("Bearer workspace-secret-token"));
+        assert_eq!(req.url, server.url());
+    }
+    assert!(!logs.lock().unwrap().join("\n").contains("workspace-secret-token"));
+    host.close();
+}
+
+#[test]
+fn a_refused_token_is_reported_without_echoing_it() {
+    let dir = TempDir::new("remote-auth");
+    let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some("right-token".into())).unwrap();
+    let client = RemoteWorkspaceClient::new(server.url().to_string(), "wrong-secret-token".to_string(), Arc::new(loopback_post));
+    let err = client.list_tools().unwrap_err();
+    assert!(err.contains("HTTP 401"), "{}", err);
+    assert!(!err.contains("wrong-secret-token"), "{}", err);
+    let err = client.call_tool("Read", &obj! { "path" => "x" }, &Cancel::new()).unwrap_err();
+    assert!(err.contains("HTTP 401") && !err.contains("wrong-secret-token"), "{}", err);
+    // through ExtensionHost the agent gets an empty tool list and the log names the reason (still no token)
+    let ext = Arc::new(WorkspaceExtension::new(Arc::new(client), None));
+    let logs = Arc::new(Mutex::new(Vec::<String>::new()));
+    let l2 = logs.clone();
+    let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: Arc::new(move |s| l2.lock().unwrap().push(s)), relay_command: vec![] });
+    let declared = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/", "transport" => "acp" }).unwrap();
+    let server_id = declared.get("mcpServers").idx(0).get("serverId").to_js_string();
+    let listed = host.handle("claude", obj! { "serverId" => server_id.as_str(), "method" => "tools/list", "params" => Value::object() }, Cancel::new()).unwrap();
+    assert!(listed.at(&["result", "tools"]).items().is_empty());
+    let logged = logs.lock().unwrap().join("\n");
+    assert!(logged.contains("HTTP 401"), "{}", logged);
+    assert!(!logged.contains("wrong-secret-token"), "{}", logged);
+    host.close();
+}
+
+#[test]
+fn the_workspace_extension_attaches_only_to_the_configured_agents_and_no_workspace_means_no_change() {
+    let env: HashMap<String, String> = HashMap::new();
+    assert!(matches!(workspace_setting(&obj! { "port" => 8787, "token" => "x" }, &env), WorkspaceSetting::Off));
+    let plain = ExtensionHost::new(HostOptions { extensions: vec![], state_dir: None, version: "0".into(), log: Arc::new(|_| {}), relay_command: vec![] });
+    assert!(plain.extension_names().is_empty());
+    let declared = plain.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/w", "transport" => "stdio" }).unwrap();
+    assert!(declared.get("mcpServers").items().is_empty() && declared.get("prompts").items().is_empty());
+    plain.close();
+
+    let dir = TempDir::new("remote-agents");
+    let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some("agent-token".into())).unwrap();
+    let client = Arc::new(RemoteWorkspaceClient::new(server.url().to_string(), "agent-token".to_string(), Arc::new(loopback_post)));
+    let ext = Arc::new(WorkspaceExtension::new(client, Some(vec!["claude".to_string()])));
+    let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: Arc::new(|_| {}), relay_command: vec!["leash-bridge".into(), "mcp-relay".into()] });
+    let claude = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/w", "transport" => "stdio" }).unwrap();
+    assert_eq!(claude.get("names").to_json(), r#"["workspace"]"#);
+    let decl = claude.get("mcpServers").idx(0);
+    assert_eq!(decl.get("name").as_str(), Some("workspace"));
+    assert_eq!(decl.get("command").as_str(), Some("leash-bridge"));
+    let env_names: Vec<String> = decl.get("env").items().iter().map(|e| e.get("name").to_js_string()).collect();
+    assert_eq!(env_names, ["LEASH_MCP_URL", "LEASH_MCP_KEY"], "a stdio agent gets the bridge relay key, not the workspace token");
+    assert!(!claude.to_json().contains("agent-token"));
+    host.bind(&claude.get("ids"), "s1");
+    assert_eq!(host.binding("claude", "s1", "workspace"), Some(obj! { "agent" => "claude" }));
+    let codex = host.declare(obj! { "hubId" => "codex", "agentId" => "codex", "cwd" => "/w", "transport" => "stdio" }).unwrap();
+    assert!(codex.get("names").items().is_empty() && codex.get("mcpServers").items().is_empty());
+    host.close();
+}
+
+#[test]
+oversized_files_are_refused_or_skipped_and_paths_reject_nul() {
+    let dir = TempDir::new("limits");
+    let ws = workspace(&dir);
+    assert!(ws.resolve("a\0b").is_err());
+    let big = ws.root().join("big.log");
+    let f = fs::File::create(&big).unwrap();
+    f.set_len((super::MAX_FILE_BYTES + 1) as u64).unwrap();
+    drop(f);
+    let err = tool(&ws, "Read", obj! { "path" => "big.log" }).unwrap_err();
+    assert!(err.contains("too large"), "{}", err);
+    let err = tool(&ws, "Edit", obj! { "path" => "big.log", "old_string" => "a", "new_string" => "b" }).unwrap_err();
+    assert!(err.contains("too large"), "{}", err);
+    let grep = tool(&ws, "Grep", obj! { "pattern" => "anything" }).unwrap();
+    assert!(grep.contains("skipped 1 file(s) larger than 16 MiB"), "{}", grep);
+    fs::write(ws.root().join("small.txt"), "anything here\n").unwrap();
+    let grep = tool(&ws, "Grep", obj! { "pattern" => "anything" }).unwrap();
+    assert!(grep.contains("small.txt:1:anything here") && grep.contains("skipped 1 file(s)"), "{}", grep);
 }

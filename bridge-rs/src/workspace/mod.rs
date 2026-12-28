@@ -16,15 +16,25 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+pub mod agentcfg;
+pub mod client;
 mod glob;
 mod regex;
+pub mod settings;
+pub mod ext;
 #[cfg(test)]
 mod tests;
 
+pub use client::RemoteWorkspaceClient;
+pub use ext::WorkspaceExtension;
 pub use server::WorkspaceServer;
+pub use settings::{workspace_setting, WorkspaceConfig, WorkspaceSetting};
+
+/// The MCP server name agents and the bridge's configuration use for the remote workspace.
+pub const WORKSPACE_SERVER: &str = "workspace";
 
 mod server {
     use super::*;
@@ -165,6 +175,8 @@ mod server {
     }
 
     fn serve_connection(ws: &Workspace, token: &str, stream: TcpStream) {
+        // an idle peer must not hold a connection thread forever (per-read timeout, reset by each read)
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
         let Ok(rs) = stream.try_clone() else { return };
         let mut r = BufReader::new(rs);
         let mut w = stream;
@@ -203,6 +215,9 @@ mod server {
 // ---------------------------------------------------------------- workspace tools
 
 const MAX_READ_BYTES: usize = 128 * 1024;
+/// Largest file Read and Edit will load whole (Grep skips larger files and says so); keeps one
+/// oversized log from exhausting the bridge's memory.
+const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_GREP_BYTES: usize = 128 * 1024;
 const MAX_GLOB_BYTES: usize = 128 * 1024;
 const MAX_BASH_BYTES: usize = 128 * 1024;
@@ -255,6 +270,7 @@ impl Workspace {
 
     fn normalize_relative(input: &str) -> Result<PathBuf, String> {
         if input.is_empty() { return Err("path must not be empty".into()); }
+        if input.contains('\0') { return Err("path must not contain a NUL byte".into()); }
         let path = Path::new(input);
         if path.is_absolute() { return Err(format!("path must be relative to the workspace root: {}", input)); }
         let mut out = PathBuf::new();
@@ -418,6 +434,10 @@ impl Workspace {
         let target = self.resolve(input)?;
         let metadata = fs::metadata(&target).map_err(|e| format!("cannot read {}: {}", input, e))?;
         if metadata.is_dir() { return Err(format!("Cannot read directory as file: {}", input)); }
+        if !metadata.is_file() { return Err(format!("Cannot read {}: not a regular file", input)); }
+        if metadata.len() > MAX_FILE_BYTES as u64 {
+            return Err(format!("File is too large to read ({} bytes; limit {} bytes)", metadata.len(), MAX_FILE_BYTES));
+        }
         let raw = fs::read(&target).map_err(|e| format!("cannot read {}: {}", input, e))?;
         let text = Self::decode_text(&raw, input)?;
         let offset = Self::int_arg(args, "offset", 1, 1, 100_000_000)? as usize;
@@ -470,6 +490,10 @@ impl Workspace {
         let target = self.resolve(input)?;
         let metadata = fs::metadata(&target).map_err(|e| format!("cannot edit {}: {}", input, e))?;
         if metadata.is_dir() { return Err(format!("Cannot edit directory as file: {}", input)); }
+        if !metadata.is_file() { return Err(format!("Cannot edit {}: not a regular file", input)); }
+        if metadata.len() > MAX_FILE_BYTES as u64 {
+            return Err(format!("Cannot edit {}: file is too large ({} bytes; limit {} bytes)", input, metadata.len(), MAX_FILE_BYTES));
+        }
         let raw = fs::read(&target).map_err(|e| format!("cannot edit {}: {}", input, e))?;
         let original = Self::decode_text(&raw, input)?;
         let count = original.matches(old_string).count();
@@ -537,12 +561,15 @@ impl Workspace {
         let mut hits: Vec<String> = Vec::new();
         let mut total_bytes = 0usize;
         let mut truncated = false;
+        let mut skipped_large = 0usize;
         'files: for file in files {
             if let Some(g) = filter {
                 let rel_base = Self::rel_to(&base, &file);
                 let target = if g.contains('/') { rel_base } else { file.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string() };
                 if !glob::matches(g, &target) { continue; }
             }
+            let size = fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+            if size > MAX_FILE_BYTES as u64 { skipped_large += 1; continue; }
             let Ok(bytes) = fs::read(&file) else { continue };
             if bytes.iter().take(8192).any(|&b| b == 0) { continue; }
             let text = String::from_utf8_lossy(&bytes);
@@ -560,6 +587,7 @@ impl Workspace {
             }
         }
         if truncated { hits.push(format!("[truncated: showed {} lines]", hits.len().min(limit))); }
+        if skipped_large > 0 { hits.push(format!("[skipped {} file(s) larger than {} MiB]", skipped_large, MAX_FILE_BYTES / (1024 * 1024))); }
         Ok(hits.join("\n"))
     }
 
@@ -584,28 +612,43 @@ struct ShellRun { stdout: String, stderr: String, exit_code: Option<i32>, timed_
 
 struct CappedRead { bytes: Vec<u8>, truncated: bool }
 
-fn read_capped<R: Read + Send + 'static>(mut reader: R, cap: usize) -> std::thread::JoinHandle<CappedRead> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let mut truncated = false;
+/// Reads `reader` on its own thread up to `cap` bytes (keeping draining after the cap so the child never blocks on a
+/// full pipe). The buffer is shared so a still-running reader can be read without joining it forever.
+fn read_capped<R: Read + Send + 'static>(mut reader: R, cap: usize) -> (Arc<Mutex<CappedRead>>, std::thread::JoinHandle<()>) {
+    let shared = Arc::new(Mutex::new(CappedRead { bytes: Vec::new(), truncated: false }));
+    let out = shared.clone();
+    let handle = std::thread::spawn(move || {
         let mut buf = [0u8; 8192];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    if bytes.len() < cap {
-                        let take = (cap - bytes.len()).min(n);
-                        bytes.extend_from_slice(&buf[..take]);
-                        if take < n { truncated = true; }
+                    let mut g = out.lock().unwrap();
+                    if g.bytes.len() < cap {
+                        let take = (cap - g.bytes.len()).min(n);
+                        g.bytes.extend_from_slice(&buf[..take]);
+                        if take < n { g.truncated = true; }
                     } else {
-                        truncated = true;
+                        g.truncated = true;
                     }
                 }
                 Err(_) => break,
             }
         }
-        CappedRead { bytes, truncated }
-    })
+    });
+    (shared, handle)
+}
+
+/// Waits up to `grace_ms` for the reader thread to finish, then takes what it has. A background process the shell
+/// left behind can keep the pipe open after the shell exits; the thread is then detached and its output marked
+/// truncated instead of hanging the whole call.
+fn finish_reader(shared: &Arc<Mutex<CappedRead>>, handle: std::thread::JoinHandle<()>, grace_ms: u64) -> CappedRead {
+    let start = Instant::now();
+    while !handle.is_finished() && start.elapsed() < Duration::from_millis(grace_ms) { rt::sleep_ms(5); }
+    let finished = handle.is_finished();
+    if finished { let _ = handle.join(); }
+    let g = shared.lock().unwrap();
+    CappedRead { bytes: g.bytes.clone(), truncated: g.truncated || !finished }
 }
 
 fn capped_text(capped: CappedRead, label: &str) -> String {
@@ -649,8 +692,8 @@ fn run_shell(command: &str, cwd: &Path, timeout_ms: u64) -> Result<ShellRun, Str
     let mut child = cmd.spawn().map_err(|e| format!("failed to start shell: {}", e))?;
     let stdout = child.stdout.take().ok_or_else(|| "failed to capture stdout".to_string())?;
     let stderr = child.stderr.take().ok_or_else(|| "failed to capture stderr".to_string())?;
-    let stdout_thread = read_capped(stdout, MAX_BASH_BYTES);
-    let stderr_thread = read_capped(stderr, MAX_BASH_BYTES);
+    let (stdout_shared, stdout_thread) = read_capped(stdout, MAX_BASH_BYTES);
+    let (stderr_shared, stderr_thread) = read_capped(stderr, MAX_BASH_BYTES);
     let start = Instant::now();
     let mut timed_out = false;
     let status = loop {
@@ -672,8 +715,8 @@ fn run_shell(command: &str, cwd: &Path, timeout_ms: u64) -> Result<ShellRun, Str
             }
         }
     };
-    let stdout = stdout_thread.join().unwrap_or(CappedRead { bytes: Vec::new(), truncated: false });
-    let stderr = stderr_thread.join().unwrap_or(CappedRead { bytes: Vec::new(), truncated: false });
+    let stdout = finish_reader(&stdout_shared, stdout_thread, 1000);
+    let stderr = finish_reader(&stderr_shared, stderr_thread, 1000);
     Ok(ShellRun {
         stdout: capped_text(stdout, "stdout"),
         stderr: capped_text(stderr, "stderr"),
@@ -835,12 +878,16 @@ pub fn cli_main(args: &[String]) -> i32 {
         Ok(CliParse::Run(o)) => o,
         Err(e) => { crate::cli::err(format!("{}: {}", CLI_USAGE, e)); return 2; }
     };
+    let generated = options.token.is_none();
     let server = match WorkspaceServer::start(&options.root, &options.bind, options.token) {
         Ok(s) => s,
         Err(e) => { crate::cli::err(format!("workspace: {}", e)); return 1; }
     };
     crate::cli::out(format!("workspace root: {}", server.root().display()));
     crate::cli::out(format!("listening on {}", server.url()));
-    crate::cli::out(format!("token: {}", server.token()));
+    // a generated token is shown once so it can be configured on the other machine; a supplied one is never echoed
+    // (this output may go to a log file)
+    if generated { crate::cli::out(format!("token: {}", server.token())); }
+    else { crate::cli::out("token: (from --token; not printed)"); }
     loop { std::thread::park(); }
 }

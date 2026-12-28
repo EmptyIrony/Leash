@@ -35,7 +35,7 @@ const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 const TOOL_KEYS: [&str; 7] = ["name", "title", "description", "inputSchema", "outputSchema", "annotations", "_meta"];
 const MAX_REMEMBERED: usize = 500;
 /// Names of the bridge's own servers.
-pub const RESERVED: [&str; 2] = ["team", "project"];
+pub const RESERVED: [&str; 3] = ["team", "project", "workspace"];
 
 /// What attach() learns about a conversation about to be created.
 pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub cwd: &'a str, pub thread: bool,
