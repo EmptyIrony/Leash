@@ -1,6 +1,10 @@
-# Apple (macOS LeashMac + iOS Leash) build & unit tests on ARM64 Linux: unmodified Xcode 27.3 runs inside
-# headless macOS (tiann/iDroid) via owngoal-dev/xcodebuild-linux-action-arm64 on ubuntu-24.04-arm — no macOS runners.
-# The full iOS build with built-in Tailscale (gomobile -> Tailnet.xcframework) is release.yml's build-ios job.
+# Apple (macOS LeashMac + iOS Leash) build & unit-test compilation on ARM64 Linux: unmodified Xcode 27.3 runs
+# inside headless macOS (tiann/iDroid) via owngoal-dev/xcodebuild-linux-action-arm64 on ubuntu-24.04-arm — no macOS
+# runners. The full iOS build with built-in Tailscale (gomobile -> Tailnet.xcframework) is release.yml's build-ios job.
+#
+# The LeashMac unit tests are compiled (build-for-testing) but not executed here: headless iDroid has no
+# com.apple.testmanagerd.control (XCTest runner daemon), so `xcodebuild test` fails with "Failed to establish
+# communication with the test runner". Running LeashMacTests needs a real macOS session.
 name: apple
 
 on:
@@ -16,13 +20,13 @@ permissions:
 
 jobs:
   macos:
-    name: LeashMac build & unit tests
+    name: LeashMac build & test compilation
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build LeashMac and run LeashMacTests with Xcode inside iDroid
+      - name: Build LeashMac and compile LeashMacTests with Xcode inside iDroid
         id: xcode
         uses: owngoal-dev/xcodebuild-linux-action-arm64@v1
         with:
@@ -38,11 +42,12 @@ jobs:
               -derivedDataPath build/macos-ci \
               CODE_SIGNING_ALLOWED=NO \
               build
-            xcodebuild test \
+            # Compiles LeashMacTests into Leash.app/Contents/PlugIns (no test execution: testmanagerd is absent in iDroid).
+            xcodebuild build-for-testing \
               -project ios/Leash.xcodeproj \
               -scheme LeashMac \
               -configuration Debug \
-              -destination 'platform=macOS' \
+              -destination 'platform=macOS,arch=arm64' \
               -derivedDataPath build/macos-ci \
               CODE_SIGNING_ALLOWED=NO
 
