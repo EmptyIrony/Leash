@@ -167,6 +167,9 @@ class DesktopLocalWorkspaceTest {
         }
         try {
             git(repo, "init", "-b", "main")
+            git(repo, "config", "user.name", "Test")
+            git(repo, "config", "user.email", "test@example.com")
+            git(repo, "config", "core.autocrlf", "false")
             File(repo, "README.md").writeText("hello\n")
             git(repo, "add", "README.md")
             git(repo, "commit", "-m", "init")
@@ -304,6 +307,96 @@ class DesktopLocalWorkspaceTest {
         } finally {
             File(DesktopLocalWorktree.worktreesBaseDir(), projectId).deleteRecursively()
             repo.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun writeRejectsExistingSymlinkEscapeAndDanglingSymlink() {
+        val root = Files.createTempDirectory("leash-desk-sym-root-").toFile()
+        val outside = Files.createTempDirectory("leash-desk-sym-out-").toFile()
+        try {
+            val secret = File(outside, "secret.txt").apply { writeText("keep-me") }
+            val linkToOutside = File(root, "escape.txt").toPath()
+            val danglingLink = File(root, "dangling.txt").toPath()
+            Files.createSymbolicLink(linkToOutside, secret.toPath())
+            Files.createSymbolicLink(danglingLink, File(outside, "new-outside.txt").toPath())
+
+            val executor = DesktopLocalWorkspaceExecutor()
+            val mcp = DesktopLocalMcpManager()
+            val cfg = DesktopLocalWorkspaceConfig(enabled = true, allowedRoots = listOf(root.absolutePath))
+
+            val r1 = executor.execute(
+                WorkspaceRequestPush(
+                    id = "sym-1",
+                    kind = WorkspaceRequestKind.WorkspaceTool,
+                    root = root.absolutePath,
+                    payload = """{"tool":"Write","arguments":{"path":"escape.txt","content":"pwned"}}""",
+                    timeoutMs = 10_000L,
+                ),
+                cfg,
+                mcp,
+            )
+            assertFalse("Write through outside symlink must fail", r1.ok)
+            assertEquals("keep-me", secret.readText())
+
+            val r2 = executor.execute(
+                WorkspaceRequestPush(
+                    id = "sym-2",
+                    kind = WorkspaceRequestKind.WorkspaceTool,
+                    root = root.absolutePath,
+                    payload = """{"tool":"Write","arguments":{"path":"dangling.txt","content":"pwned"}}""",
+                    timeoutMs = 10_000L,
+                ),
+                cfg,
+                mcp,
+            )
+            assertFalse("Write through dangling symlink must fail", r2.ok)
+            assertFalse("Outside target must not be created", File(outside, "new-outside.txt").exists())
+        } finally {
+            root.deleteRecursively()
+            outside.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun concurrentEditsOnSameFilePreserveAllUpdates() {
+        val root = Files.createTempDirectory("leash-desk-conc-").toFile()
+        try {
+            val n = 8
+            val target = File(root, "shared.txt")
+            target.writeText((0 until n).joinToString("\n") { "item_$it=old" } + "\n")
+
+            val executor = DesktopLocalWorkspaceExecutor()
+            val mcp = DesktopLocalMcpManager()
+            val cfg = DesktopLocalWorkspaceConfig(enabled = true, allowedRoots = listOf(root.absolutePath))
+
+            val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val threads = (0 until n).map { i ->
+                Thread {
+                    val res = executor.execute(
+                        WorkspaceRequestPush(
+                            id = "edit-$i",
+                            kind = WorkspaceRequestKind.WorkspaceTool,
+                            root = root.absolutePath,
+                            payload = """{"tool":"Edit","arguments":{"path":"shared.txt","old_string":"item_$i=old","new_string":"item_$i=new"}}""",
+                            timeoutMs = 10_000L,
+                        ),
+                        cfg,
+                        mcp,
+                    )
+                    if (!res.ok) errors.add("edit $i failed: ${res.error}")
+                }
+            }
+            threads.forEach { it.start() }
+            threads.forEach { it.join(10_000) }
+
+            assertTrue("All concurrent edits must succeed: $errors", errors.isEmpty())
+            val finalContent = target.readText()
+            for (i in 0 until n) {
+                assertTrue("Missing update for item_$i in:\n$finalContent", "item_$i=new" in finalContent)
+            }
+        } finally {
+            root.deleteRecursively()
         }
     }
 

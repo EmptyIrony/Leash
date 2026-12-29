@@ -11,9 +11,15 @@ import dev.leash.personal.core.protocol.WorkspaceResponseFrame
 import dev.leash.personal.core.protocol.toProtocolJson
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -40,6 +46,7 @@ import kotlinx.serialization.json.put
 class DesktopLocalWorkspaceExecutor {
     private val json = Json { ignoreUnknownKeys = true }
     private val runningProcs = ConcurrentHashMap<String, Process>()
+    private val pathLocks = ConcurrentHashMap<Path, Any>()
 
     fun cancel(id: String) {
         val proc = runningProcs.remove(id) ?: return
@@ -138,21 +145,58 @@ class DesktopLocalWorkspaceExecutor {
             if (!Files.exists(candidate)) error("file not found: $raw")
             candidate.toRealPath()
         } else {
-            // Walk up to deepest existing ancestor and resolve symlinks there to block symlink escapes.
-            var ancestor = candidate.parent
-            val suffix = ArrayDeque<Path>()
-            suffix.addFirst(candidate.fileName)
-            while (ancestor != null && !Files.exists(ancestor)) {
-                ancestor.fileName?.let { suffix.addFirst(it) }
-                ancestor = ancestor.parent
+            // Walk up from candidate itself (using NOFOLLOW_LINKS) to the deepest existing node so existing
+            // symlinks and dangling symlinks at the target path are resolved and rejected if they escape root.
+            var probe: Path? = candidate
+            val missing = ArrayDeque<Path>()
+            while (probe != null && !Files.exists(probe, LinkOption.NOFOLLOW_LINKS)) {
+                probe.fileName?.let { missing.addFirst(it) }
+                probe = probe.parent
             }
-            val base = ancestor?.toRealPath() ?: error("invalid parent path: $raw")
-            var out = base
-            for (seg in suffix) out = out.resolve(seg)
+            val existing = probe ?: error("invalid parent path: $raw")
+            val canonical = try {
+                existing.toRealPath()
+            } catch (e: Exception) {
+                error("cannot resolve path '$raw': ${e.message ?: e.javaClass.simpleName}")
+            }
+            if (!canonical.startsWith(root)) error("path '$raw' escapes workspace root")
+            var out = canonical
+            for (seg in missing) out = out.resolve(seg)
             out.normalize()
         }
         if (!resolved.startsWith(root)) error("path '$raw' escapes workspace root")
         return resolved
+    }
+
+    private fun <T> withPathLock(path: Path, block: () -> T): T {
+        val key = path.toAbsolutePath().normalize()
+        val monitor = pathLocks.computeIfAbsent(key) { Any() }
+        return synchronized(monitor) { block() }
+    }
+
+    private fun atomicWriteBytes(target: Path, bytes: ByteArray) {
+        if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+            error("cannot write to a directory: $target")
+        }
+        val parent = target.parent ?: error("cannot write $target: no parent directory")
+        Files.createDirectories(parent)
+        val tmp = Files.createTempFile(parent, ".leash-", ".tmp")
+        var moved = false
+        try {
+            FileChannel.open(tmp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { ch ->
+                val buf = ByteBuffer.wrap(bytes)
+                while (buf.hasRemaining()) ch.write(buf)
+                ch.force(true)
+            }
+            try {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+            moved = true
+        } finally {
+            if (!moved) runCatching { Files.deleteIfExists(tmp) }
+        }
     }
 
     // MARK: - Workspace Tools
@@ -180,34 +224,43 @@ class DesktopLocalWorkspaceExecutor {
             "Write" -> {
                 val p = (args["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("path required")
                 val content = (args["content"] as? JsonPrimitive)?.content.orEmpty()
-                val target = confinedPath(p, root, mustExist = false).toFile()
-                target.parentFile?.mkdirs()
-                val bytes = content.toByteArray(Charsets.UTF_8)
-                target.writeBytes(bytes)
-                "Wrote ${bytes.size} bytes to $p"
+                val initial = confinedPath(p, root, mustExist = false)
+                withPathLock(initial) {
+                    // Re-resolve inside the lock to defeat concurrent symlink swaps.
+                    val target = confinedPath(p, root, mustExist = false)
+                    if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) error("cannot write to a directory: $p")
+                    target.parent?.let { Files.createDirectories(it) }
+                    val finalTarget = confinedPath(p, root, mustExist = false)
+                    val bytes = content.toByteArray(Charsets.UTF_8)
+                    atomicWriteBytes(finalTarget, bytes)
+                    "Wrote ${bytes.size} bytes to $p"
+                }
             }
             "Edit" -> {
                 val p = (args["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("path required")
                 val oldStr = (args["old_string"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("old_string required")
                 val newStr = (args["new_string"] as? JsonPrimitive)?.content ?: error("new_string required")
                 val replaceAll = (args["replace_all"] as? JsonPrimitive)?.booleanOrNull ?: false
-                val target = confinedPath(p, root, mustExist = true).toFile()
-                val original = target.readText(Charsets.UTF_8)
-                val usesCrlf = "\r\n" in original
-                val effOld = if (usesCrlf && "\r\n" !in oldStr && '\n' in oldStr) oldStr.replace("\n", "\r\n") else oldStr
-                val effNew = if (usesCrlf && "\r\n" !in newStr && '\n' in newStr) newStr.replace("\n", "\r\n") else newStr
-                var count = 0
-                var idx = original.indexOf(effOld)
-                while (idx >= 0) {
-                    count++
-                    idx = original.indexOf(effOld, idx + effOld.length)
+                val initial = confinedPath(p, root, mustExist = true)
+                withPathLock(initial) {
+                    val target = confinedPath(p, root, mustExist = true)
+                    val original = Files.readString(target, Charsets.UTF_8)
+                    val usesCrlf = "\r\n" in original
+                    val effOld = if (usesCrlf && "\r\n" !in oldStr && '\n' in oldStr) oldStr.replace("\n", "\r\n") else oldStr
+                    val effNew = if (usesCrlf && "\r\n" !in newStr && '\n' in newStr) newStr.replace("\n", "\r\n") else newStr
+                    var count = 0
+                    var idx = original.indexOf(effOld)
+                    while (idx >= 0) {
+                        count++
+                        idx = original.indexOf(effOld, idx + effOld.length)
+                    }
+                    if (count == 0) error("old_string not found in $p")
+                    if (!replaceAll && count > 1) error("old_string matched $count times in $p; set replace_all or provide more context")
+                    val updated = if (replaceAll) original.replace(effOld, effNew) else original.replaceFirst(effOld, effNew)
+                    atomicWriteBytes(target, updated.toByteArray(Charsets.UTF_8))
+                    val n = if (replaceAll) count else 1
+                    "Updated $p ($n replacement${if (n > 1) "s" else ""})"
                 }
-                if (count == 0) error("old_string not found in $p")
-                if (!replaceAll && count > 1) error("old_string matched $count times in $p; set replace_all or provide more context")
-                val updated = if (replaceAll) original.replace(effOld, effNew) else original.replaceFirst(effOld, effNew)
-                target.writeText(updated, Charsets.UTF_8)
-                val n = if (replaceAll) count else 1
-                "Updated $p ($n replacement${if (n > 1) "s" else ""})"
             }
             "Glob" -> {
                 val pattern = (args["pattern"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: "*"

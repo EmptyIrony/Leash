@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Executes path-confined workspace tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`), Inspector file ops
@@ -5,6 +6,20 @@ import Foundation
 final class MacLocalWorkspaceExecutor: @unchecked Sendable {
     private let lock = NSLock()
     private var runningProcs: [String: Process] = [:]
+    private var pathLocks: [String: NSLock] = [:]
+
+    private func withPathLock<T>(_ path: String, _ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        let pl = pathLocks[path] ?? {
+            let l = NSLock()
+            pathLocks[path] = l
+            return l
+        }()
+        lock.unlock()
+        pl.lock()
+        defer { pl.unlock() }
+        return try body()
+    }
 
     func cancel(id: String) {
         lock.lock()
@@ -100,6 +115,11 @@ final class MacLocalWorkspaceExecutor: @unchecked Sendable {
         return resolved
     }
 
+    private func lstatExists(_ path: String) -> Bool {
+        var st = Darwin.stat()
+        return Darwin.lstat(path, &st) == 0
+    }
+
     private func confinedURL(_ path: String, root: URL, mustExist: Bool) throws -> URL {
         guard !path.contains("\0") else { throw wsError("invalid path") }
         let candidate: URL
@@ -108,9 +128,36 @@ final class MacLocalWorkspaceExecutor: @unchecked Sendable {
         } else {
             candidate = root.appendingPathComponent(path).standardizedFileURL
         }
-        let resolved = mustExist ? candidate.resolvingSymlinksInPath()
-            : candidate.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(candidate.lastPathComponent)
         let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        let resolved: URL
+        if mustExist {
+            guard FileManager.default.fileExists(atPath: candidate.path) else {
+                throw wsError("file not found: \(path)")
+            }
+            resolved = candidate.resolvingSymlinksInPath()
+        } else {
+            // Walk up from candidate itself using lstat so existing symlinks and dangling symlinks at the target
+            // path are caught and cannot escape the workspace root.
+            var probe = candidate
+            var missing: [String] = []
+            while !lstatExists(probe.path) {
+                let name = probe.lastPathComponent
+                let parent = probe.deletingLastPathComponent()
+                if parent.path == probe.path { throw wsError("path '\(path)' escapes workspace root") }
+                missing.append(name)
+                probe = parent
+            }
+            guard FileManager.default.fileExists(atPath: probe.path) else {
+                throw wsError("cannot resolve path '\(path)'")
+            }
+            let canonical = probe.resolvingSymlinksInPath()
+            guard canonical.path == root.path || canonical.path.hasPrefix(rootPrefix) else {
+                throw wsError("path '\(path)' escapes workspace root")
+            }
+            var out = canonical
+            for seg in missing.reversed() { out = out.appendingPathComponent(seg) }
+            resolved = out.standardizedFileURL
+        }
         guard resolved.path == root.path || resolved.path.hasPrefix(rootPrefix) else {
             throw wsError("path '\(path)' escapes workspace root")
         }
@@ -137,10 +184,18 @@ final class MacLocalWorkspaceExecutor: @unchecked Sendable {
         case "Write":
             guard let p = args["path"] as? String, !p.isEmpty else { throw wsError("path required") }
             let content = (args["content"] as? String) ?? ""
-            let url = try confinedURL(p, root: root, mustExist: false)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(content.utf8).write(to: url, options: .atomic)
-            return "Wrote \(content.utf8.count) bytes to \(p)"
+            let initial = try confinedURL(p, root: root, mustExist: false)
+            return try withPathLock(initial.path) {
+                let url = try confinedURL(p, root: root, mustExist: false)
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                    throw wsError("cannot write to a directory: \(p)")
+                }
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let finalUrl = try confinedURL(p, root: root, mustExist: false)
+                try Data(content.utf8).write(to: finalUrl, options: .atomic)
+                return "Wrote \(content.utf8.count) bytes to \(p)"
+            }
 
         case "Edit":
             guard let p = args["path"] as? String, !p.isEmpty,
@@ -148,16 +203,19 @@ final class MacLocalWorkspaceExecutor: @unchecked Sendable {
                   let newStr = args["new_string"] as? String
             else { throw wsError("path, old_string, and new_string required") }
             let replaceAll = (args["replace_all"] as? Bool) ?? false
-            let url = try confinedURL(p, root: root, mustExist: true)
-            let original = try String(contentsOf: url, encoding: .utf8)
-            let parts = original.components(separatedBy: oldStr)
-            let count = parts.count - 1
-            guard count > 0 else { throw wsError("old_string not found in \(p)") }
-            if !replaceAll && count > 1 { throw wsError("old_string matched \(count) times in \(p); set replace_all or provide more context") }
-            let updated = replaceAll ? original.replacingOccurrences(of: oldStr, with: newStr)
-                : parts[0] + newStr + parts.dropFirst().joined(separator: oldStr)
-            try Data(updated.utf8).write(to: url, options: .atomic)
-            return "Updated \(p) (\(replaceAll ? count : 1) replacement\(count > 1 && replaceAll ? "s" : ""))"
+            let initial = try confinedURL(p, root: root, mustExist: true)
+            return try withPathLock(initial.path) {
+                let url = try confinedURL(p, root: root, mustExist: true)
+                let original = try String(contentsOf: url, encoding: .utf8)
+                let parts = original.components(separatedBy: oldStr)
+                let count = parts.count - 1
+                guard count > 0 else { throw wsError("old_string not found in \(p)") }
+                if !replaceAll && count > 1 { throw wsError("old_string matched \(count) times in \(p); set replace_all or provide more context") }
+                let updated = replaceAll ? original.replacingOccurrences(of: oldStr, with: newStr)
+                    : parts[0] + newStr + parts.dropFirst().joined(separator: oldStr)
+                try Data(updated.utf8).write(to: url, options: .atomic)
+                return "Updated \(p) (\(replaceAll ? count : 1) replacement\(count > 1 && replaceAll ? "s" : ""))"
+            }
 
         case "Glob":
             let pattern = (args["pattern"] as? String) ?? "*"

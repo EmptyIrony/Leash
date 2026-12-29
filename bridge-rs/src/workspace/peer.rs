@@ -49,6 +49,17 @@ struct State {
     sessions: VecDeque<(String, SessionWorkspaceRef)>,
 }
 
+fn drain_client_waits(st: &mut State, client_id: u64) -> Vec<Deferred<Result<Value, String>>> {
+    let mut dropped = Vec::new();
+    let keys: Vec<String> = st.waits.iter().filter(|(_, w)| w.client_id == client_id).map(|(k, _)| k.clone()).collect();
+    for k in keys {
+        if let Some(w) = st.waits.remove(&k) {
+            dropped.push(w.tx);
+        }
+    }
+    dropped
+}
+
 /// Shared registry of online desktop workspace peers and persisted per-session bindings.
 pub struct WorkspacePeers {
     state_file: Option<String>,
@@ -81,30 +92,42 @@ impl WorkspacePeers {
         if peer_id.is_empty() || peer_id.len() > 64 {
             return false;
         }
-        let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
-        if !frame.enabled {
-            let before = st.peers.len();
-            st.peers.retain(|_, p| p.client.id != client.id);
-            return st.peers.len() != before;
+        let (changed, dropped, reason) = {
+            let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+            if !frame.enabled {
+                let before = st.peers.len();
+                st.peers.retain(|_, p| p.client.id != client.id);
+                let dropped = drain_client_waits(&mut st, client.id);
+                (st.peers.len() != before, dropped, "the desktop workspace peer disabled local workspace hosting")
+            } else {
+                // If this socket previously announced under a different peer_id, drop the stale entry.
+                st.peers.retain(|id, p| p.client.id != client.id || id == &peer_id);
+                let name = {
+                    let trimmed = frame.name.trim();
+                    if trimmed.is_empty() { peer_id.clone() } else { trimmed.to_string() }
+                };
+                let next = WorkspacePeerSummary {
+                    peer_id: peer_id.clone(),
+                    name,
+                    platform: frame.platform,
+                    home: frame.home,
+                    roots: frame.roots,
+                    mcp_servers: frame.mcp_servers,
+                    skills: frame.skills,
+                    online: true,
+                };
+                let displaced_client = st.peers.get(&peer_id).and_then(|old| {
+                    if old.client.id != client.id { Some(old.client.id) } else { None }
+                });
+                let changed = st.peers.get(&peer_id).map(|p| p.info != next || p.client.id != client.id).unwrap_or(true);
+                st.peers.insert(peer_id, PeerConn { client: client.clone(), info: next });
+                let dropped = displaced_client.map(|old_id| drain_client_waits(&mut st, old_id)).unwrap_or_default();
+                (changed, dropped, "the desktop workspace peer reconnected")
+            }
+        };
+        for tx in dropped {
+            tx.resolve(Err(reason.into()));
         }
-        // If this socket previously announced under a different peer_id, drop the stale entry.
-        st.peers.retain(|id, p| p.client.id != client.id || id == &peer_id);
-        let name = {
-            let trimmed = frame.name.trim();
-            if trimmed.is_empty() { peer_id.clone() } else { trimmed.to_string() }
-        };
-        let next = WorkspacePeerSummary {
-            peer_id: peer_id.clone(),
-            name,
-            platform: frame.platform,
-            home: frame.home,
-            roots: frame.roots,
-            mcp_servers: frame.mcp_servers,
-            skills: frame.skills,
-            online: true,
-        };
-        let changed = st.peers.get(&peer_id).map(|p| p.info != next || p.client.id != client.id).unwrap_or(true);
-        st.peers.insert(peer_id, PeerConn { client: client.clone(), info: next });
         changed
     }
 
@@ -115,11 +138,7 @@ impl WorkspacePeers {
             let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
             let before = st.peers.len();
             st.peers.retain(|_, p| p.client.id != client_id);
-            let mut dropped = Vec::new();
-            let keys: Vec<String> = st.waits.iter().filter(|(_, w)| w.client_id == client_id).map(|(k, _)| k.clone()).collect();
-            for k in keys {
-                if let Some(w) = st.waits.remove(&k) { dropped.push(w.tx); }
-            }
+            let dropped = drain_client_waits(&mut st, client_id);
             (st.peers.len() != before, dropped)
         };
         for tx in dropped {
@@ -740,5 +759,42 @@ mod tests {
         reloaded.mark_sessions(&mut list);
         assert_eq!(list.items()[0].at(&["_leash", "workspace", "root"]).as_str(), Some("D:\\App"));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn disabling_or_taking_over_peer_fails_inflight_requests_promptly() {
+        let peers = WorkspacePeers::new(None);
+        let c1 = fake_client(21, Arc::new(Mutex::new(Vec::new())));
+        let c2 = fake_client(22, Arc::new(Mutex::new(Vec::new())));
+        peers.announce(&c1, announce_frame("win-1", "PC", true));
+
+        // 1. Disabling hosting (enabled = false) fails in-flight calls immediately instead of timing out.
+        let peers_bg = peers.clone();
+        let c1_bg = c1.clone();
+        crate::rt::spawn("disable-peer", move || {
+            crate::rt::sleep_ms(30);
+            peers_bg.announce(&c1_bg, announce_frame("win-1", "PC", false));
+        });
+        let t0 = std::time::Instant::now();
+        let err = peers
+            .call_peer("win-1", WorkspaceRequestKind::WorkspaceTool, Some("D:\\App"), obj! { "tool" => "slow" }, 10_000, None)
+            .unwrap_err();
+        assert!(t0.elapsed() < std::time::Duration::from_secs(2), "disable took too long: {:?}", t0.elapsed());
+        assert!(err.contains("disabled"), "expected disabled error, got {}", err);
+
+        // 2. Reconnect takeover by a new socket fails the old socket's in-flight calls immediately.
+        peers.announce(&c1, announce_frame("win-1", "PC", true));
+        let peers_bg2 = peers.clone();
+        let c2_bg = c2.clone();
+        crate::rt::spawn("takeover-peer", move || {
+            crate::rt::sleep_ms(30);
+            peers_bg2.announce(&c2_bg, announce_frame("win-1", "PC", true));
+        });
+        let t1 = std::time::Instant::now();
+        let err2 = peers
+            .call_peer("win-1", WorkspaceRequestKind::WorkspaceTool, Some("D:\\App"), obj! { "tool" => "slow" }, 10_000, None)
+            .unwrap_err();
+        assert!(t1.elapsed() < std::time::Duration::from_secs(2), "takeover took too long: {:?}", t1.elapsed());
+        assert!(err2.contains("reconnected"), "expected reconnected error, got {}", err2);
     }
 }
