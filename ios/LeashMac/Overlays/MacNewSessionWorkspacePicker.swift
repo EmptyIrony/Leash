@@ -80,7 +80,7 @@ struct MacNewSessionWorkspacePicker: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(selected ? Theme.accent.opacity(0.11) : Theme.bgElevated.opacity(0.6))
+                    .fill(selected ? Theme.accent.opacity(0.11) : Theme.bgRaised.opacity(0.6))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -119,7 +119,7 @@ struct MacNewSessionWorkspacePicker: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(Theme.bgElevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(Theme.bgRaised.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
@@ -142,7 +142,7 @@ struct MacNewSessionWorkspacePicker: View {
                     }
                 }
                 .padding(8)
-                .background(Theme.bgElevated.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Theme.bgRaised.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }

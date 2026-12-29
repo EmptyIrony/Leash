@@ -162,7 +162,7 @@ struct MacInspectorFilesTab: View {
         error = nil
         Task {
             defer { loading = false }
-            do { result = try await model.browse(path, agent: agent, sessionId: store.sessionId) }
+            do { result = try await model.browse(path, agent: agent, sessionId: sessionId) }
             catch { self.error = error.localizedDescription }
         }
     }
