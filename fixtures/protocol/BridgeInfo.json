@@ -350,6 +350,17 @@
         "tint": "amber",
         "agent": "codex",
         "cwd": "/Users/me/game",
+        "workspace": {
+          "peerId": "win-14900k",
+          "peerName": "Windows Workstation",
+          "root": "D:\\Projects\\Notes",
+          "mcpServers": [
+            "postgres"
+          ],
+          "skills": [
+            "win-build"
+          ]
+        },
         "coordinator": {
           "since": 1797299500000,
           "running": false,

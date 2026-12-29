@@ -165,21 +165,26 @@ impl Projects {
     fn with(&self, pid: &str, f: impl FnOnce(&super::ProjRec) -> String) -> Result<String, String> { self.lock().project(pid).map(f).ok_or_else(|| "The project is gone.".into()) }
 
     fn spawn_task(&self, pid: &str, title: String, brief: String, agent: &str, isolation: &str, folder: &str) -> Result<String, String> {
-        let (own, home, tid) = {
+        let (own, home, peer_id, tid) = {
             let st = self.lock();
             room(&st, pid)?;
             let p = st.project(pid).ok_or("The project is gone.")?;
-            (p.agent.clone(), p.cwd.clone(), Self::new_task_id(p))
+            (p.agent.clone(), p.cwd.clone(), p.workspace.as_ref().map(|w| w.peer_id.clone()), Self::new_task_id(p))
         };
         let agent = if agent.is_empty() { own.clone() } else { self.order.iter().find(|id| id.eq_ignore_ascii_case(agent) || self.label(id).eq_ignore_ascii_case(agent)).cloned().ok_or_else(|| format!("No agent \"{}\". The agents: {}.", agent, self.order.join(", ")))? };
         let h = self.hub(&agent).map_err(|e| e.message)?;
-        let (cwd, learned) = self.folder_for((&own, &home), (&own, &home), &h, Some(folder)).map_err(|_| format!("{} works on another computer. Ask the user which folder there has this project, then pass it as folder.", h.label))?;
+        let (cwd, learned) = if peer_id.is_some() {
+            let dir = if folder.trim().is_empty() { home.clone() } else { folder.trim().to_string() };
+            (dir, false)
+        } else {
+            self.folder_for((&own, &home), (&own, &home), &h, Some(folder)).map_err(|_| format!("{} works on another computer. Ask the user which folder there has this project, then pass it as folder.", h.label))?
+        };
         if learned { self.places.keep(); }
         let title = clip_str(&title, 120);
         let (mut tree, mut note) = (None, String::new());
         match isolation {
             "" | "shared" => {}
-            "worktree" => match self.make_worktree(&h, pid, &tid, &title, &cwd) {
+            "worktree" => match self.make_worktree(&h, peer_id.as_deref(), pid, &tid, &title, &cwd) {
                 Ok((t, w, dirty)) => {
                     note = format!(" It works on the branch {} (from {}).", w.branch, w.base);
                     if dirty { note += " The project's folder has uncommitted changes, which are not in that branch."; }

@@ -473,7 +473,8 @@ impl Hub {
         mcp.extend(ext.get("mcpServers").items().iter().cloned());
         let method = if caps.get("loadSession").truthy() { "session/load" } else if caps.at(&["sessionCapabilities", "resume"]).truthy() { "session/resume" } else { "" };
         if method.is_empty() { return Err(RpcError::of(-32003, CallProblem::new(CallFailure::CannotResume).agent(&self.id), "agent cannot load or resume sessions")); }
-        let params = self.with_session_meta_for(obj! { "sessionId" => sid, "cwd" => cwd, "mcpServers" => mcp }, &ext);
+        let agent_cwd = if self.workspace_peers.as_ref().and_then(|wp| wp.session_workspace(sid)).is_some() { self.home.as_str() } else { cwd };
+        let params = self.with_session_meta_for(obj! { "sessionId" => sid, "cwd" => agent_cwd, "mcpServers" => mcp }, &ext);
         let drop_ext = || if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } };
         let with = { let st = self.lock(); self.with_prompts(&st, params.clone(), ext.get("prompts")) };
         let r = match agent.call(method, with, 0) {

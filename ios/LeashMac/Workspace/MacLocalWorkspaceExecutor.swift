@@ -66,6 +66,11 @@ final class MacLocalWorkspaceExecutor: @unchecked Sendable {
                 let res = try runShellDict(reqId: req.id, command: cmd, root: root, timeoutSec: 120, shellPref: config.shellPreference)
                 let data = try JSONSerialization.data(withJSONObject: res)
                 return WorkspaceResponseFrame(id: req.id, ok: true, payload: String(decoding: data, as: UTF8.self), error: nil)
+            case .worktree:
+                let out = try MacLocalWorktree.execute(payload: payloadObj, allowedRoots: config.allowedRoots) { raw, allow in
+                    try self.validatedRoot(raw, allowedRoots: allow)
+                }
+                return WorkspaceResponseFrame(id: req.id, ok: true, payload: out, error: nil)
             }
         } catch {
             return WorkspaceResponseFrame(id: req.id, ok: false, payload: nil, error: error.localizedDescription)
@@ -84,7 +89,7 @@ final class MacLocalWorkspaceExecutor: @unchecked Sendable {
         guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDir), isDir.boolValue else {
             throw wsError("workspace root does not exist: \(raw)")
         }
-        if !allowedRoots.isEmpty {
+        if !allowedRoots.isEmpty && !MacLocalWorktree.isManagedWorktreeDir(resolved) {
             let permitted = allowedRoots.contains { allow in
                 let a = URL(fileURLWithPath: MacLocalWorkspaceConfig.expandTilde(allow)).standardizedFileURL.resolvingSymlinksInPath().path
                 let prefix = a.hasSuffix("/") ? a : a + "/"

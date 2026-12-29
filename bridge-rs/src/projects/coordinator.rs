@@ -98,11 +98,16 @@ impl Projects {
 
     fn new_coordinator(&self, agent: &str, cwd: &str, pid: &str) -> RpcResult<(Hub, String, String, Count)> {
         let h = self.hub(agent)?;
-        let fallback = {
+        let (fallback, workspace) = {
             let st = self.lock();
-            st.project(pid).map(|p| (words::clip_notes(&p.notes), p.context.revision)).unwrap_or_default()
+            let p = st.project(pid);
+            let fb = p.map(|p| (words::clip_notes(&p.notes), p.context.revision)).unwrap_or_default();
+            let ws = p.and_then(|p| p.workspace_for(cwd));
+            (fb, ws)
         };
-        let r = h.new_session(Some(&self.client), obj! { "cwd" => cwd, "projectCoordinator" => pid })?;
+        let mut req = obj! { "cwd" => cwd, "projectCoordinator" => pid };
+        if let Some(ws) = &workspace { req.set("workspace", to_value(ws)); }
+        let r = h.new_session(Some(&self.client), req)?;
         if h.extensions.is_some() && !r.get("extensions").items().iter().any(|e| e.as_str() == Some(PROJECT_SERVER)) {
             return Err(RpcError::internal(format!("{} takes no tools from this bridge (it runs on another computer and has no MCP over ACP), so it cannot coordinate", h.label)));
         }

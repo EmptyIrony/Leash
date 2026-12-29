@@ -42,7 +42,20 @@ struct ProjectSettingsForm: View {
                 LabeledContent("Color") { NewProjectTints(tint: $tint) }
             }
             Section {
-                NewProjectFolderRow(agent: project.agent, folder: folder, fallback: "Agent's home folder", browsing: $browsing)
+                if let ws = project.workspace {
+                    let online = projects.app.workspacePeers.contains { $0.peerId == ws.peerId && $0.online }
+                    LabeledContent("Location") {
+                        HStack(spacing: 6) {
+                            Circle().fill(online ? Theme.success : Theme.attention).frame(width: 7, height: 7)
+                            Image(systemName: "desktopcomputer").font(.caption).foregroundStyle(Theme.accent)
+                            Text(verbatim: ws.peerName ?? ws.peerId).foregroundStyle(Theme.textPrimary)
+                        }
+                    }
+                    TextField("Folder", text: $folder)
+                        .font(.system(.body, design: .monospaced))
+                } else {
+                    NewProjectFolderRow(agent: project.agent, folder: folder, fallback: "Agent's home folder", browsing: $browsing)
+                }
             } footer: {
                 Text("Applies to tasks started from now on")
             }

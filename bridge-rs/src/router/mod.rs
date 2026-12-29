@@ -88,13 +88,13 @@ impl Router {
         // threads that agents pass between them (the Team board), across every hub
         let team = Team::new(TeamOptions { file: o.team_file, log: o.log.clone(), note_timeout_ms: o.note_timeout_ms,
             broadcast: Arc::new(move |m| c2.send_all(&m)), places: places.clone(), ..TeamOptions::new(o.hubs.clone()) });
-        // coordinators and the tasks they hand out; the Team keeps the folders both have learned
-        let projects = Projects::new(ProjectsOptions { dir: o.projects_dir, log: o.log.clone(), broadcast: Arc::new(move |m| c3.send_all(&m)), places,
-            timing: Timing { note_ms: o.note_timeout_ms, ..o.projects_timing }, ..ProjectsOptions::new(o.hubs.clone()) });
-        let usage = o.usage.or_else(|| o.hubs.iter().find_map(|h| h.usage.clone())).unwrap_or_else(UsageStore::memory);
         let workspace_peers = o.workspace_peers
             .or_else(|| o.hubs.iter().find_map(|h| h.workspace_peers.clone()))
             .unwrap_or_else(|| crate::workspace::WorkspacePeers::new(None));
+        // coordinators and the tasks they hand out; the Team keeps the folders both have learned
+        let projects = Projects::new(ProjectsOptions { dir: o.projects_dir, log: o.log.clone(), broadcast: Arc::new(move |m| c3.send_all(&m)), places,
+            timing: Timing { note_ms: o.note_timeout_ms, ..o.projects_timing }, workspace_peers: Some(workspace_peers.clone()), ..ProjectsOptions::new(o.hubs.clone()) });
+        let usage = o.usage.or_else(|| o.hubs.iter().find_map(|h| h.usage.clone())).unwrap_or_else(UsageStore::memory);
         let r = Router(Arc::new(RouterCore {
             hubs: o.hubs.iter().map(|h| (h.id.clone(), h.clone())).collect(), order: o.hubs.iter().map(|h| h.id.clone()).collect(),
             clients, owner: Mutex::new(HashMap::new()), log: o.log, team, projects, usage, workspace_peers, reads: Reads::new(o.read_file), soon_ms: o.session_sync_soon_ms, sync: Mutex::new(Sync::default()),

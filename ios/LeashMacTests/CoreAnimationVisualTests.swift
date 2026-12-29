@@ -427,7 +427,7 @@ final class CoreAnimationVisualTests: XCTestCase {
             createdAt: ago(20), updatedAt: ago(1)
         )
         let project = Project(
-            id: "p1", name: "Leash", tint: .indigo, agent: "claude", cwd: "/tmp",
+            id: "p1", name: "Leash", tint: .indigo, agent: "claude", cwd: "/tmp", workspace: nil,
             coordinator: ProjectCoordinator(sessionId: "c1", since: ago(60), running: false, pending: 0, step: "", contextUsed: 0, contextSize: 0, crowded: false, earlier: [], error: nil),
             tasks: [task], counts: ProjectCounts(working: 1, waiting: 0, review: 0, done: 0),
             stats: task.stats, context: ProjectContextInfo(revision: 1, chars: 0, preview: "", updatedAt: nil, by: nil),

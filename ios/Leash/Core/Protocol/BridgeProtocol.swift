@@ -959,6 +959,26 @@ struct BridgeHost: Codable, Hashable, Sendable {
     }
 }
 
+/// Binding of a conversation to a desktop peer's local project directory (and optional MCP/Skill subset).
+/// Passed in `session/new` as `workspace` and carried back on [`SessionEntry`] and [`SessionCreatedPush`].
+struct SessionWorkspaceRef: Codable, Hashable, Sendable {
+    let peerId: String
+    let peerName: String?
+    let root: String
+    /// Optional subset of peer MCP server IDs enabled for this conversation; absent uses all advertised servers.
+    let mcpServers: [String]?
+    /// Optional subset of peer Skill names enabled for this conversation; absent uses all advertised skills.
+    let skills: [String]?
+
+    init(peerId: String, peerName: String?, root: String, mcpServers: [String]?, skills: [String]?) {
+        self.peerId = peerId
+        self.peerName = peerName
+        self.root = root
+        self.mcpServers = mcpServers
+        self.skills = skills
+    }
+}
+
 /// A conversation a task or a coordinator moved on from.
 struct ProjectPastSession: Codable, Hashable, Sendable {
     let agent: String
@@ -1313,8 +1333,10 @@ struct Project: Codable, Hashable, Sendable {
     let tint: ProjectTint
     /// The coordinator's agent, and its tasks' unless the user names another.
     let agent: String
-    /// Its folder on that agent's computer.
+    /// Its folder on that agent's computer (or on `workspace`'s desktop peer when bound to a local workspace).
     let cwd: String
+    /// Desktop local workspace binding when this project runs on a desktop client's local folder.
+    let workspace: SessionWorkspaceRef?
     let coordinator: ProjectCoordinator
     /// In the order they were started.
     let tasks: [ProjectTask]
@@ -1328,12 +1350,13 @@ struct Project: Codable, Hashable, Sendable {
     /// The last change worth noticing (a task's status, a report, a message; not every step).
     let updatedAt: Double
 
-    init(id: String, name: String, tint: ProjectTint, agent: String, cwd: String, coordinator: ProjectCoordinator, tasks: [ProjectTask], counts: ProjectCounts, stats: ProjectStats, context: ProjectContextInfo, reports: [ProjectReportHead], wakes: ProjectWakes, createdAt: Double, updatedAt: Double) {
+    init(id: String, name: String, tint: ProjectTint, agent: String, cwd: String, workspace: SessionWorkspaceRef?, coordinator: ProjectCoordinator, tasks: [ProjectTask], counts: ProjectCounts, stats: ProjectStats, context: ProjectContextInfo, reports: [ProjectReportHead], wakes: ProjectWakes, createdAt: Double, updatedAt: Double) {
         self.id = id
         self.name = name
         self.tint = tint
         self.agent = agent
         self.cwd = cwd
+        self.workspace = workspace
         self.coordinator = coordinator
         self.tasks = tasks
         self.counts = counts
@@ -2283,15 +2306,18 @@ struct ProjectCreateParams: Codable, Hashable, Sendable {
     let agent: String
     /// The agent's home when absent.
     let cwd: String?
+    /// Bind this project (its coordinator and all tasks) to a desktop peer's local workspace.
+    let workspace: SessionWorkspaceRef?
     let tint: ProjectTint?
     /// The shared notes to start with (Markdown).
     let context: String?
     let goal: String?
 
-    init(name: String, agent: String, cwd: String?, tint: ProjectTint?, context: String?, goal: String?) {
+    init(name: String, agent: String, cwd: String?, workspace: SessionWorkspaceRef?, tint: ProjectTint?, context: String?, goal: String?) {
         self.name = name
         self.agent = agent
         self.cwd = cwd
+        self.workspace = workspace
         self.tint = tint
         self.context = context
         self.goal = goal
@@ -2568,14 +2594,17 @@ struct ProjectUpdateParams: Codable, Hashable, Sendable {
     let name: String?
     let tint: ProjectTint?
     let cwd: String?
+    /// Updated desktop workspace binding (root, MCP servers, Skills) for tasks started from now on.
+    let workspace: SessionWorkspaceRef?
     /// Task news reaches the coordinator on its own.
     let wakes: Bool?
 
-    init(projectId: String, name: String?, tint: ProjectTint?, cwd: String?, wakes: Bool?) {
+    init(projectId: String, name: String?, tint: ProjectTint?, cwd: String?, workspace: SessionWorkspaceRef?, wakes: Bool?) {
         self.projectId = projectId
         self.name = name
         self.tint = tint
         self.cwd = cwd
+        self.workspace = workspace
         self.wakes = wakes
     }
 }
@@ -2896,26 +2925,6 @@ struct ResolvedPush: Codable, Hashable, Sendable {
         self.key = key
         self.sessionId = sessionId
         self.reason = reason
-    }
-}
-
-/// Binding of a conversation to a desktop peer's local project directory (and optional MCP/Skill subset).
-/// Passed in `session/new` as `workspace` and carried back on [`SessionEntry`] and [`SessionCreatedPush`].
-struct SessionWorkspaceRef: Codable, Hashable, Sendable {
-    let peerId: String
-    let peerName: String?
-    let root: String
-    /// Optional subset of peer MCP server IDs enabled for this conversation; absent uses all advertised servers.
-    let mcpServers: [String]?
-    /// Optional subset of peer Skill names enabled for this conversation; absent uses all advertised skills.
-    let skills: [String]?
-
-    init(peerId: String, peerName: String?, root: String, mcpServers: [String]?, skills: [String]?) {
-        self.peerId = peerId
-        self.peerName = peerName
-        self.root = root
-        self.mcpServers = mcpServers
-        self.skills = skills
     }
 }
 
@@ -3932,6 +3941,8 @@ enum WorkspaceRequestKind: String, Codable, Hashable, Sendable {
     case readFileChunk
     /// Execute a `!` shell command in the session's root on the peer.
     case shell
+    /// Manage a project task's git worktree on the peer (`create`, `status`, `merge`, `remove`).
+    case worktree
 }
 
 /// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a

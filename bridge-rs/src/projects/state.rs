@@ -22,6 +22,9 @@ pub const MAX_NOTES: usize = 64 * 1024;
 #[serde(rename_all = "camelCase")]
 pub struct Tree {
     pub agent: String,
+    /// Desktop peer id when the worktree lives on a desktop local workspace instead of the agent host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_id: Option<String>,
     /// the project's checkout it belongs to
     pub root: String,
     /// where the task works in it
@@ -162,6 +165,8 @@ pub struct ProjRec {
     pub tint: ProjectTint,
     pub agent: String,
     pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<SessionWorkspaceRef>,
     pub coordinator: CoordRec,
     pub tasks: Vec<TaskRec>,
     pub context: ProjectContextInfo,
@@ -189,6 +194,12 @@ impl ProjRec {
     pub fn archived(&self) -> bool { self.archived_at.is_some() }
     /// Something worth noticing happened (the board's order goes by it).
     pub fn touch(&mut self) { self.updated_at = rt::now_ms(); }
+    /// Session workspace binding for a conversation working in `cwd` (either the project root or a task's worktree).
+    pub fn workspace_for(&self, cwd: &str) -> Option<SessionWorkspaceRef> {
+        let ws = self.workspace.as_ref()?;
+        let root = if cwd.trim().is_empty() { ws.root.clone() } else { cwd.to_string() };
+        Some(SessionWorkspaceRef { root, ..ws.clone() })
+    }
 }
 
 /// The notes' info for a new text.

@@ -340,6 +340,7 @@ fn report_head() -> ProjectReportHead {
 fn project() -> Project {
     Project {
         id: "p1a2b3".into(), name: "Shop and UI".into(), tint: ProjectTint::Cyan, agent: "claude".into(), cwd: "/Users/me/game".into(),
+        workspace: None,
         coordinator: ProjectCoordinator {
             session_id: Some("s-claude-4".into()), since: 1797289000000, running: false, pending: 1, step: "Two tasks are out; one waits for you.".into(),
             context_used: Some(148000), context_size: Some(200000), crowded: true,
@@ -357,6 +358,10 @@ fn project() -> Project {
 fn projects_board() -> ProjectsBoard {
     let bare = Project {
         id: "p4d5e6".into(), name: "Notes".into(), tint: ProjectTint::Amber, agent: "codex".into(),
+        workspace: Some(SessionWorkspaceRef {
+            peer_id: "win-14900k".into(), peer_name: Some("Windows Workstation".into()), root: "D:\\Projects\\Notes".into(),
+            mcp_servers: Some(vec!["postgres".into()]), skills: Some(vec!["win-build".into()]),
+        }),
         coordinator: ProjectCoordinator {
             session_id: None, since: 1797299500000, running: false, pending: 0, step: "".into(), context_used: None, context_size: None, crowded: false,
             earlier: vec![], error: None,
@@ -406,10 +411,10 @@ fn project_samples() -> Vec<(&'static str, Value)> {
             outputs: project_task().outputs[..2].to_vec(),
         }),
         sample("ProjectCreateParams", ProjectCreateParams {
-            name: "Shop and UI".into(), agent: "claude".into(), cwd: Some("/Users/me/game".into()), tint: Some(ProjectTint::Magenta),
+            name: "Shop and UI".into(), agent: "claude".into(), cwd: Some("/Users/me/game".into()), workspace: None, tint: Some(ProjectTint::Magenta),
             context: Some("Godot 4, C#.".into()), goal: Some("Make the shop shine".into()),
         }),
-        sample("ProjectUpdateParams", ProjectUpdateParams { project_id: p.clone(), name: Some("Shop".into()), tint: Some(ProjectTint::Coral), cwd: Some("/Users/me/game2".into()), wakes: Some(false) }),
+        sample("ProjectUpdateParams", ProjectUpdateParams { project_id: p.clone(), name: Some("Shop".into()), tint: Some(ProjectTint::Coral), cwd: Some("/Users/me/game2".into()), workspace: None, wakes: Some(false) }),
         sample("ProjectIdParams", ProjectIdParams { project_id: p.clone() }),
         sample("ProjectContextSetParams", ProjectContextSetParams { project_id: p.clone(), markdown: "Godot 4, C#.".into(), revision: 4 }),
         sample("ProjectTaskParams", ProjectTaskParams { project_id: p.clone(), task_id: k.clone() }),

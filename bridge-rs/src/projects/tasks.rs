@@ -68,11 +68,14 @@ impl Projects {
         t.stand(ProjectTaskStatus::Working, None);
         t.task.updated_at = rt::now_ms();
         let (agent, cwd) = (t.task.agent.clone(), t.cwd.clone());
+        let workspace = p.workspace_for(&cwd);
         self.changed(st);
         let (me, pid, tid) = (self.clone(), pid.to_string(), tid.to_string());
         rt::spawn("project-task", move || {
             drop(me.lock());   // the call that asked for it answers first
-            let made = me.hub(&agent).and_then(|h| h.new_session(Some(&me.client), obj! { "cwd" => cwd.as_str() }).map(|r| (h, r.get("sessionId").to_js_string())));
+            let mut req = obj! { "cwd" => cwd.as_str() };
+            if let Some(ws) = &workspace { req.set("workspace", to_value(ws)); }
+            let made = me.hub(&agent).and_then(|h| h.new_session(Some(&me.client), req).map(|r| (h, r.get("sessionId").to_js_string())));
             let mut st = me.lock();
             let key = st.key.clone();
             let Some(p) = st.project_mut(&pid) else { return };

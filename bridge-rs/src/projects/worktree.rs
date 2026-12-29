@@ -24,16 +24,24 @@ pub fn branch_name(title: &str, id: &str) -> String {
 }
 
 impl Projects {
-    fn git(&self, h: &Hub, args: &[&str]) -> RpcResult {
+    fn git(&self, h: &Hub, peer_id: Option<&str>, root: Option<&str>, args: &[&str]) -> RpcResult {
         let _one = self.git.lock().unwrap();
+        if let Some(pid) = peer_id {
+            let peers = self.workspace_peers.as_ref()
+                .ok_or_else(|| RpcError::internal("workspace peers not configured on this bridge"))?;
+            let op = args.first().and_then(|s| s.strip_prefix("worktree-")).unwrap_or("");
+            let rest: Vec<Value> = args.iter().skip(1).map(|a| Value::from(*a)).collect();
+            return peers.call_peer(pid, WorkspaceRequestKind::Worktree, root, obj! { "op" => op, "args" => rest }, GIT_TIMEOUT_MS, None)
+                .map_err(RpcError::internal);
+        }
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         h.run_helper(&args, GIT_TIMEOUT_MS, Some(&h.helper_or_local()), None)
     }
 
     /// A worktree for a task that will work in `cwd`; Err: why there is none, for the coordinator. The last of the three:
     /// the folder has changes that are not in it.
-    pub(super) fn make_worktree(&self, h: &Hub, pid: &str, tid: &str, title: &str, cwd: &str) -> Result<(Tree, ProjectWorktree, bool), String> {
-        let r = self.git(h, &["worktree-create", cwd, pid, tid, &branch_name(title, tid)]).map_err(|e| e.message)?;
+    pub(super) fn make_worktree(&self, h: &Hub, peer_id: Option<&str>, pid: &str, tid: &str, title: &str, cwd: &str) -> Result<(Tree, ProjectWorktree, bool), String> {
+        let r = self.git(h, peer_id, Some(cwd), &["worktree-create", cwd, pid, tid, &branch_name(title, tid)]).map_err(|e| e.message)?;
         if !r.get("supported").truthy() {
             return Err(match r.get("reason").as_str() {
                 Some("not_git") => format!("{} is not a git repository", cwd),
@@ -42,14 +50,16 @@ impl Projects {
             });
         }
         let s = |k: &str| r.get(k).to_js_string();
-        let tree = Tree { agent: h.id.clone(), root: s("root"), cwd: s("cwd"), base_head: s("baseHead") };
+        let tree = Tree { agent: h.id.clone(), peer_id: peer_id.map(String::from), root: s("root"), cwd: s("cwd"), base_head: s("baseHead") };
         let w = ProjectWorktree { path: s("path"), branch: s("branch"), base: s("base"), state: ProjectWorktreeState::Active, ahead: 0, dirty: false };
         Ok((tree, w, r.get("dirty").truthy()))
     }
 
     /// Takes one back that no task got.
     pub(super) fn drop_worktree(&self, h: &Hub, tree: &Tree, w: &ProjectWorktree) {
-        if let Err(e) = self.git(h, &["worktree-remove", &tree.root, &w.path, &w.branch, &w.base, &tree.base_head]) { self.log(format!("projects: {} is left over: {}", w.path, e.message)); }
+        if let Err(e) = self.git(h, tree.peer_id.as_deref(), Some(&tree.root), &["worktree-remove", &tree.root, &w.path, &w.branch, &w.base, &tree.base_head]) {
+            self.log(format!("projects: {} is left over: {}", w.path, e.message));
+        }
     }
 
     /// After a turn, in the background: what its worktree has come to, or the commit it made without naming it.
@@ -62,7 +72,8 @@ impl Projects {
                 Some((tree, w)) => me.refresh_worktree(&pid, &tid, &tree, &w),
                 None => {
                     let Some(h) = me.hubs.get(&agent) else { return };
-                    let r = me.git(h, &["worktree-status", &cwd]).unwrap_or_default();
+                    let peer_id = me.lock().project(&pid).and_then(|p| p.workspace.as_ref().map(|w| w.peer_id.clone()));
+                    let r = me.git(h, peer_id.as_deref(), Some(&cwd), &["worktree-status", &cwd]).unwrap_or_default();
                     let Some(hash) = r.get("head").as_str().filter(|x| !x.is_empty()) else { return };
                     let mut st = me.lock();
                     if let Some(t) = st.task_mut(&pid, &tid) { t.produced(Made::Commit { hash: hash.to_string(), subject: r.get("subject").str_or_empty().to_string() }); }
@@ -74,7 +85,9 @@ impl Projects {
 
     fn refresh_worktree(&self, pid: &str, tid: &str, tree: &Tree, w: &ProjectWorktree) {
         let Some(h) = self.hubs.get(&tree.agent) else { return };
-        let r = match self.git(h, &["worktree-status", &w.path, &w.base, &tree.base_head]) { Ok(r) => r, Err(e) => return self.log(format!("projects: {}: {}", w.path, e.message)) };
+        let r = match self.git(h, tree.peer_id.as_deref(), Some(&tree.root), &["worktree-status", &w.path, &w.base, &tree.base_head]) {
+            Ok(r) => r, Err(e) => return self.log(format!("projects: {}: {}", w.path, e.message)),
+        };
         let mut st = self.lock();
         let Some(t) = st.task_mut(pid, tid).filter(|t| t.tree_is_active()) else { return };
         for c in r.get("commits").items().iter().rev() { t.produced(Made::Commit { hash: c.get("hash").to_js_string(), subject: c.get("subject").str_or_empty().to_string() }); }
@@ -103,7 +116,7 @@ impl Projects {
             (h, tree, w)
         };
         let r = match p.action {
-            ProjectWorktreeAction::Merge => self.git(&h, &["worktree-merge", &tree.root, &w.path, &w.branch]).and_then(|r| {
+            ProjectWorktreeAction::Merge => self.git(&h, tree.peer_id.as_deref(), Some(&tree.root), &["worktree-merge", &tree.root, &w.path, &w.branch]).and_then(|r| {
                 let text = r.get("message").as_str().unwrap_or("").to_string();
                 match r.get("reason").as_str() {
                     _ if r.get("merged").truthy() => Ok(r),
@@ -115,7 +128,7 @@ impl Projects {
             ProjectWorktreeAction::Remove => {
                 let mut args = vec!["worktree-remove", &tree.root, &w.path, &w.branch, &w.base, &tree.base_head];
                 if p.force == Some(true) { args.push("force"); }
-                self.git(&h, &args).and_then(|r| {
+                self.git(&h, tree.peer_id.as_deref(), Some(&tree.root), &args).and_then(|r| {
                     if r.get("removed").truthy() { return Ok(r); }
                     Err(match r.get("reason").as_str() {
                         Some("unmerged") => RpcError::of(-32058, CallFailure::WorktreeUnmerged, "the worktree has work that is not merged"),

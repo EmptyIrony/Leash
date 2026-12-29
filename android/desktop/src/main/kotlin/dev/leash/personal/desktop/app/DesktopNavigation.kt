@@ -48,7 +48,7 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
         set(value) {
             val old = _selection
             _selection = value
-            if (value == null || isTeamArea(value) || isUsage(value)) focusedPane = SplitPane.Primary
+            if (value == null || isTeamArea(value) || isProjectsArea(value) || isUsage(value)) focusedPane = SplitPane.Primary
             if (navigatingHistory || value == old) return
             if (old != null) {
                 backStack.addLast(old)
@@ -59,6 +59,7 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
         }
 
     var showNew by mutableStateOf(false)
+    var showNewProject by mutableStateOf(false)
     /** The quick switcher and command bar (Ctrl+K). */
     var showQuickSwitcher by mutableStateOf(false)
     /** Quota & Capacity (Ctrl+Shift+Q). */
@@ -225,6 +226,14 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
         selection = USAGE_TAG
     }
 
+    fun openProjects() {
+        selection = PROJECTS_TAG
+    }
+
+    fun openProject(id: String) {
+        selection = projectTag(id)
+    }
+
     fun openThread(id: String) {
         if (teamTab == TeamTab.Schedules) teamTab = TeamTab.Board
         selection = threadTag(id)
@@ -278,13 +287,19 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
     companion object {
         const val HISTORY_CAP = 40
         const val TEAM_TAG = "leash.team"
+        const val PROJECTS_TAG = "leash.projects"
         const val USAGE_TAG = "leash.usage"
         const val THREAD_TAG_PREFIX = "leash.thread:"
+        const val PROJECT_TAG_PREFIX = "leash.project:"
 
         fun isTeam(selection: String?) = selection == TEAM_TAG
+        fun isProjects(selection: String?) = selection == PROJECTS_TAG
         fun isUsage(selection: String?) = selection == USAGE_TAG
         fun threadTag(id: String) = THREAD_TAG_PREFIX + id
         fun threadId(selection: String?): String? = selection?.takeIf { it.startsWith(THREAD_TAG_PREFIX) }?.removePrefix(THREAD_TAG_PREFIX)
         fun isTeamArea(selection: String?) = isTeam(selection) || threadId(selection) != null
+        fun projectTag(id: String) = PROJECT_TAG_PREFIX + id
+        fun projectId(selection: String?): String? = selection?.takeIf { it.startsWith(PROJECT_TAG_PREFIX) }?.removePrefix(PROJECT_TAG_PREFIX)
+        fun isProjectsArea(selection: String?) = isProjects(selection) || projectId(selection) != null
     }
 }

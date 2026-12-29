@@ -134,6 +134,8 @@ pub enum WorkspaceRequestKind {
     ReadFileChunk,
     /// Execute a `!` shell command in the session's root on the peer.
     Shell,
+    /// Manage a project task's git worktree on the peer (`create`, `status`, `merge`, `remove`).
+    Worktree,
 }
 
 /// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a

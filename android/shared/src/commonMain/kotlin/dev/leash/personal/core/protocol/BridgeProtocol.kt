@@ -731,6 +731,19 @@ data class BridgeHost (
     val boot: String
 )
 
+/// Binding of a conversation to a desktop peer's local project directory (and optional MCP/Skill subset).
+/// Passed in `session/new` as `workspace` and carried back on [`SessionEntry`] and [`SessionCreatedPush`].
+@Serializable
+data class SessionWorkspaceRef (
+    val peerId: String,
+    val peerName: String? = null,
+    val root: String,
+    /// Optional subset of peer MCP server IDs enabled for this conversation; absent uses all advertised servers.
+    val mcpServers: List<String>? = null,
+    /// Optional subset of peer Skill names enabled for this conversation; absent uses all advertised skills.
+    val skills: List<String>? = null
+)
+
 /// A conversation a task or a coordinator moved on from.
 @Serializable
 data class ProjectPastSession (
@@ -1008,8 +1021,10 @@ data class Project (
     val tint: ProjectTint,
     /// The coordinator's agent, and its tasks' unless the user names another.
     val agent: String,
-    /// Its folder on that agent's computer.
+    /// Its folder on that agent's computer (or on `workspace`'s desktop peer when bound to a local workspace).
     val cwd: String,
+    /// Desktop local workspace binding when this project runs on a desktop client's local folder.
+    val workspace: SessionWorkspaceRef? = null,
     val coordinator: ProjectCoordinator,
     /// In the order they were started.
     val tasks: List<ProjectTask>,
@@ -1797,6 +1812,8 @@ data class ProjectCreateParams (
     val agent: String,
     /// The agent's home when absent.
     val cwd: String? = null,
+    /// Bind this project (its coordinator and all tasks) to a desktop peer's local workspace.
+    val workspace: SessionWorkspaceRef? = null,
     val tint: ProjectTint? = null,
     /// The shared notes to start with (Markdown).
     val context: String? = null,
@@ -2001,6 +2018,8 @@ data class ProjectUpdateParams (
     val name: String? = null,
     val tint: ProjectTint? = null,
     val cwd: String? = null,
+    /// Updated desktop workspace binding (root, MCP servers, Skills) for tasks started from now on.
+    val workspace: SessionWorkspaceRef? = null,
     /// Task news reaches the coordinator on its own.
     val wakes: Boolean? = null
 )
@@ -2236,19 +2255,6 @@ data class ResolvedPush (
     val key: String,
     val sessionId: String,
     val reason: ResolveReason
-)
-
-/// Binding of a conversation to a desktop peer's local project directory (and optional MCP/Skill subset).
-/// Passed in `session/new` as `workspace` and carried back on [`SessionEntry`] and [`SessionCreatedPush`].
-@Serializable
-data class SessionWorkspaceRef (
-    val peerId: String,
-    val peerName: String? = null,
-    val root: String,
-    /// Optional subset of peer MCP server IDs enabled for this conversation; absent uses all advertised servers.
-    val mcpServers: List<String>? = null,
-    /// Optional subset of peer Skill names enabled for this conversation; absent uses all advertised skills.
-    val skills: List<String>? = null
 )
 
 /// The `session_created` push: a conversation started here (or branched off by undo).
@@ -2951,6 +2957,9 @@ enum class WorkspaceRequestKind(val string: String) {
     /// Execute a `!` shell command in the session's root on the peer.
     @SerialName("shell")
     Shell("shell"),
+    /// Manage a project task's git worktree on the peer (`create`, `status`, `merge`, `remove`).
+    @SerialName("worktree")
+    Worktree("worktree"),
 }
 
 /// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a

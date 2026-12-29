@@ -147,4 +147,166 @@ class DesktopLocalWorkspaceTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun worktreeExecutorCreatesStatusesMergesAndRemovesManagedWorktrees() {
+        val repo = Files.createTempDirectory("leash-desk-wt-repo-").toFile()
+        val projectId = "proj_${System.nanoTime()}"
+        val taskA = "task_a"
+        val taskB = "task_b"
+        fun git(dir: File, vararg args: String) {
+            val pb = ProcessBuilder(listOf("git") + args).directory(dir)
+            pb.environment()["LC_ALL"] = "C"
+            pb.environment()["GIT_AUTHOR_NAME"] = "Test"
+            pb.environment()["GIT_AUTHOR_EMAIL"] = "test@example.com"
+            pb.environment()["GIT_COMMITTER_NAME"] = "Test"
+            pb.environment()["GIT_COMMITTER_EMAIL"] = "test@example.com"
+            val p = pb.start()
+            val out = p.inputStream.bufferedReader().readText() + p.errorStream.bufferedReader().readText()
+            assertEquals("git ${args.joinToString(" ")} failed: $out", 0, p.waitFor())
+        }
+        try {
+            git(repo, "init", "-b", "main")
+            File(repo, "README.md").writeText("hello\n")
+            git(repo, "add", "README.md")
+            git(repo, "commit", "-m", "init")
+
+            val executor = DesktopLocalWorkspaceExecutor()
+            val mcp = DesktopLocalMcpManager()
+            // Notice allowedRoots ONLY contains the repo root; managed worktrees under ~/.leash/worktrees/<proj>/<task> must still be allowed.
+            val cfg = DesktopLocalWorkspaceConfig(enabled = true, allowedRoots = listOf(repo.absolutePath))
+
+            // 1. Create worktree for taskA.
+            val createResp = executor.execute(
+                WorkspaceRequestPush(
+                    id = "wt-create-a",
+                    kind = WorkspaceRequestKind.Worktree,
+                    root = repo.absolutePath,
+                    payload = """{"op":"create","args":[${jsonString(repo.absolutePath)},"$projectId","$taskA","leash/task-a"]}""",
+                    timeoutMs = 30_000L,
+                ),
+                cfg,
+                mcp,
+            )
+            assertTrue("worktree create ok: ${createResp.error}", createResp.ok)
+            val created = json.parseToJsonElement(createResp.payload!!).jsonObject
+            assertTrue("supported", created["supported"]!!.jsonPrimitive.content == "true")
+            val wtPath = created["path"]!!.jsonPrimitive.content
+            val wtRoot = created["root"]!!.jsonPrimitive.content
+            val wtBranch = created["branch"]!!.jsonPrimitive.content
+            val base = created["base"]!!.jsonPrimitive.content
+            val baseHead = created["baseHead"]!!.jsonPrimitive.content
+            assertTrue("worktree dir exists", File(wtPath).isDirectory)
+
+            // 2. Writing a file inside the managed worktree succeeds via WorkspaceTool even though allowedRoots only has repo.
+            val writeResp = executor.execute(
+                WorkspaceRequestPush(
+                    id = "wt-write-a",
+                    kind = WorkspaceRequestKind.WorkspaceTool,
+                    root = wtPath,
+                    payload = """{"tool":"Write","arguments":{"path":"feature.txt","content":"from-worktree\n"}}""",
+                    timeoutMs = 10_000L,
+                ),
+                cfg,
+                mcp,
+            )
+            assertTrue("write in managed worktree ok: ${writeResp.error}", writeResp.ok)
+            git(File(wtPath), "add", "feature.txt")
+            git(File(wtPath), "commit", "-m", "add feature")
+
+            // 3. Status reports ahead == 1 and clean.
+            val statusResp = executor.execute(
+                WorkspaceRequestPush(
+                    id = "wt-status-a",
+                    kind = WorkspaceRequestKind.Worktree,
+                    root = wtPath,
+                    payload = """{"op":"status","args":[${jsonString(wtPath)},${jsonString(base)},${jsonString(baseHead)}]}""",
+                    timeoutMs = 30_000L,
+                ),
+                cfg,
+                mcp,
+            )
+            assertTrue("status ok: ${statusResp.error}", statusResp.ok)
+            val statusObj = json.parseToJsonElement(statusResp.payload!!).jsonObject
+            assertEquals("1", statusObj["ahead"]!!.jsonPrimitive.content)
+            assertEquals("false", statusObj["dirty"]!!.jsonPrimitive.content)
+
+            // 4. Non-force remove refuses while unmerged.
+            val unmergedResp = executor.execute(
+                WorkspaceRequestPush(
+                    id = "wt-rm-a",
+                    kind = WorkspaceRequestKind.Worktree,
+                    root = wtRoot,
+                    payload = """{"op":"remove","args":[${jsonString(wtRoot)},${jsonString(wtPath)},${jsonString(wtBranch)},${jsonString(base)},${jsonString(baseHead)},""]}""",
+                    timeoutMs = 30_000L,
+                ),
+                cfg,
+                mcp,
+            )
+            assertTrue(unmergedResp.ok)
+            val unmergedObj = json.parseToJsonElement(unmergedResp.payload!!).jsonObject
+            assertEquals("false", unmergedObj["removed"]!!.jsonPrimitive.content)
+            assertEquals("unmerged", unmergedObj["reason"]!!.jsonPrimitive.content)
+
+            // 5. Merge integrates commit into main and removes the worktree.
+            val mergeResp = executor.execute(
+                WorkspaceRequestPush(
+                    id = "wt-merge-a",
+                    kind = WorkspaceRequestKind.Worktree,
+                    root = wtRoot,
+                    payload = """{"op":"merge","args":[${jsonString(wtRoot)},${jsonString(wtPath)},${jsonString(wtBranch)}]}""",
+                    timeoutMs = 30_000L,
+                ),
+                cfg,
+                mcp,
+            )
+            assertTrue("merge ok: ${mergeResp.error}", mergeResp.ok)
+            val mergeObj = json.parseToJsonElement(mergeResp.payload!!).jsonObject
+            assertEquals("true", mergeObj["merged"]!!.jsonPrimitive.content)
+            assertEquals("true", mergeObj["removed"]!!.jsonPrimitive.content)
+            assertTrue("merged file present in repo", File(repo, "feature.txt").readText().contains("from-worktree"))
+            assertFalse("worktree directory removed", File(wtPath).exists())
+
+            // 6. Create taskB, make dirty file, force remove cleans up both directory and branch.
+            val createB = executor.execute(
+                WorkspaceRequestPush(
+                    id = "wt-create-b",
+                    kind = WorkspaceRequestKind.Worktree,
+                    root = repo.absolutePath,
+                    payload = """{"op":"create","args":[${jsonString(repo.absolutePath)},"$projectId","$taskB","leash/task-b"]}""",
+                    timeoutMs = 30_000L,
+                ),
+                cfg,
+                mcp,
+            )
+            assertTrue(createB.ok)
+            val createdB = json.parseToJsonElement(createB.payload!!).jsonObject
+            val wtPathB = createdB["path"]!!.jsonPrimitive.content
+            val wtBranchB = createdB["branch"]!!.jsonPrimitive.content
+            File(wtPathB, "scratch.txt").writeText("dirty")
+
+            val forceRm = executor.execute(
+                WorkspaceRequestPush(
+                    id = "wt-rm-b",
+                    kind = WorkspaceRequestKind.Worktree,
+                    root = wtRoot,
+                    payload = """{"op":"remove","args":[${jsonString(wtRoot)},${jsonString(wtPathB)},${jsonString(wtBranchB)},${jsonString(base)},${jsonString(baseHead)},"force"]}""",
+                    timeoutMs = 30_000L,
+                ),
+                cfg,
+                mcp,
+            )
+            assertTrue("force remove ok: ${forceRm.error}", forceRm.ok)
+            val forceRmObj = json.parseToJsonElement(forceRm.payload!!).jsonObject
+            assertEquals("true", forceRmObj["removed"]!!.jsonPrimitive.content)
+            assertEquals("true", forceRmObj["branchGone"]!!.jsonPrimitive.content)
+            assertFalse("taskB worktree removed", File(wtPathB).exists())
+        } finally {
+            File(DesktopLocalWorktree.worktreesBaseDir(), projectId).deleteRecursively()
+            repo.deleteRecursively()
+        }
+    }
+
+    private fun jsonString(s: String): String =
+        "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }

@@ -19345,6 +19345,26 @@
           }
         }
       }
+    },
+    "%lld MCP · %lld Skills": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个 MCP · %lld 个 Skills"
+          }
+        }
+      }
+    },
+    "Tasks and git worktrees run locally on %@.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子任务和 git worktree 将在 %@ 本机运行。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

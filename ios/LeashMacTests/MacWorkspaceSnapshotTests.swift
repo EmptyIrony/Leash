@@ -47,7 +47,7 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
         let tasks = p.tasks.filter(keep)
         let count = { (s: ProjectTaskStatus) in tasks.filter { $0.status == s }.count }
         let counts = ProjectCounts(working: count(.working), waiting: count(.waitingOnYou), review: count(.readyForReview), done: count(.done))
-        projects[0] = Project(id: p.id, name: p.name, tint: p.tint, agent: p.agent, cwd: p.cwd, coordinator: talking, tasks: tasks, counts: counts,
+        projects[0] = Project(id: p.id, name: p.name, tint: p.tint, agent: p.agent, cwd: p.cwd, workspace: p.workspace, coordinator: talking, tasks: tasks, counts: counts,
                               stats: p.stats, context: p.context, reports: p.reports, wakes: p.wakes, createdAt: p.createdAt, updatedAt: p.updatedAt)
         return ProjectsBoard(projects: projects, archived: b.archived, waiting: b.waiting, updatedAt: b.updatedAt)
     }

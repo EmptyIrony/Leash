@@ -101,6 +101,9 @@ class DesktopLocalWorkspaceExecutor {
                     val cmd = (payloadObj["command"] as? JsonPrimitive)?.content.orEmpty()
                     runShellJson(req.id, cmd, root, 120_000L, config.shellPreference).toString()
                 }
+                WorkspaceRequestKind.Worktree -> {
+                    DesktopLocalWorktree.execute(payloadObj, config.allowedRoots, ::validatedRoot)
+                }
             }
             WorkspaceResponseFrame(id = req.id, ok = true, payload = resultJson, error = null)
         } catch (e: Exception) {
@@ -117,7 +120,7 @@ class DesktopLocalWorkspaceExecutor {
         val file = File(expanded)
         if (!file.isDirectory) error("workspace root does not exist: $raw")
         val resolved = file.toPath().toRealPath()
-        if (allowedRoots.isNotEmpty()) {
+        if (allowedRoots.isNotEmpty() && !DesktopLocalWorktree.isManagedWorktreeDir(resolved)) {
             val ok = allowedRoots.any { allow ->
                 val allowPath = runCatching { File(DesktopLocalWorkspaceConfig.expandHome(allow)).toPath().toRealPath() }.getOrNull()
                 allowPath != null && resolved.startsWith(allowPath)
