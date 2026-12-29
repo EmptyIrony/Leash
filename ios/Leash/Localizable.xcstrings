@@ -19335,6 +19335,16 @@
           }
         }
       }
+    },
+    "Expose a local stdio or Streamable HTTP MCP server to bridge-hosted agents": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将本机 stdio 或 Streamable HTTP MCP 服务暴露给桥接端代理"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

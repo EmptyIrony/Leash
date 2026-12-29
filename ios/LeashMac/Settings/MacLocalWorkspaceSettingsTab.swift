@@ -420,7 +420,10 @@ private struct MacMcpServerEditorSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            MacSheetHeader(server == nil ? "Add MCP Server" : "Edit MCP Server") { dismiss() }
+            MacSheetHeader(
+                server == nil ? "Add MCP Server" : "Edit MCP Server",
+                subtitle: "Expose a local stdio or Streamable HTTP MCP server to bridge-hosted agents"
+            ) { dismiss() }
             Form {
                 TextField("Name", text: $name, prompt: Text(verbatim: "postgres"))
                 Picker("Transport", selection: $transport) {
