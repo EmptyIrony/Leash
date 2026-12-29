@@ -51,7 +51,7 @@ final class MacLocalWorkspaceExecutor: @unchecked Sendable {
                 let root = try validatedRoot(req.root, allowedRoots: config.allowedRoots)
                 let targetPath = (payloadObj["path"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? root.path
                 let res = try runBrowse(path: targetPath, root: root)
-                return WorkspaceResponseFrame(id: req.id, ok: true, payload: encodeJson(res), error: nil)
+                return WorkspaceResponseFrame(id: req.id, ok: true, payload: try encodeJson(res), error: nil)
             case .readFile:
                 let root = try validatedRoot(req.root, allowedRoots: config.allowedRoots)
                 let res = try runReadFile(payload: payloadObj, root: root)
@@ -59,7 +59,7 @@ final class MacLocalWorkspaceExecutor: @unchecked Sendable {
             case .readFileChunk:
                 let root = try validatedRoot(req.root, allowedRoots: config.allowedRoots)
                 let res = try runReadFileChunk(payload: payloadObj, root: root)
-                return WorkspaceResponseFrame(id: req.id, ok: true, payload: encodeJson(res), error: nil)
+                return WorkspaceResponseFrame(id: req.id, ok: true, payload: try encodeJson(res), error: nil)
             case .shell:
                 let root = try validatedRoot(req.root, allowedRoots: config.allowedRoots)
                 let cmd = (payloadObj["command"] as? String) ?? ""
