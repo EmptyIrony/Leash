@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import dev.leash.personal.core.ThoughtTranslationBackend
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.settings.SettingsTab
@@ -25,6 +26,8 @@ import kotlinx.coroutines.CoroutineScope
 class ScreenSpec(
     val name: String,
     val prepare: suspend (DesktopShell) -> Unit = {},
+    /** What translates thoughts; null: nothing does. */
+    val translation: ThoughtTranslationBackend? = null,
     /** A shell of its own instead of one on the plain demo bridge. */
     val shell: ((CoroutineScope) -> DesktopShell)? = null,
     /** How long what the page asks the bridge for takes to arrive. */
@@ -86,6 +89,12 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("settings-general-end", content = { SettingsScreen(it, SettingsTab.General, scrolledToEnd = true) }),
     ScreenSpec("settings-connection-end", content = { SettingsScreen(it, SettingsTab.Connection, scrolledToEnd = true) }),
     ScreenSpec("settings-shortcuts", content = { SettingsScreen(it, SettingsTab.Shortcuts) }),
+    // on-device thought translation: the settings section off, downloading, after a failure and ready; then thoughts themselves
+    ScreenSpec("translation-off", TranslationScreens::off, TranslationScreens.missing) { TranslationScreens.Settings(it) },
+    ScreenSpec("translation-downloading", TranslationScreens::turnOn, TranslationScreens.downloading) { TranslationScreens.Settings(it) },
+    ScreenSpec("translation-failed", TranslationScreens::turnOn, TranslationScreens.failing) { TranslationScreens.Settings(it) },
+    ScreenSpec("translation-ready", TranslationScreens::turnOn, TranslationScreens.ready) { TranslationScreens.Settings(it) },
+    ScreenSpec("translation-thoughts", TranslationScreens::translateThoughts, TranslationScreens.ready) { TranslationScreens.Thoughts(it) },
     ScreenSpec("team-board", prepare = { it.navigation.openTeam() }),
     // the narrowest window with the widest sidebar: the orbit's agent cards at their smallest
     ScreenSpec("team-board-narrow", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MAX; it.navigation.openTeam() }, content = { MinimumWindow(it) }),

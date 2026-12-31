@@ -81,13 +81,14 @@ private const val AI_STUDIO_KEY_URL = "https://aistudio.google.com/apikey"
 private const val WINDOWS_NOTIFICATION_SETTINGS = "ms-settings:notifications"
 
 /**
- * General (ios MacGeneralSettingsTab): reading size, voice input (AI Studio live transcription), the launch ignition,
- * notifications. The Mac's local SenseVoice engine, thought translation and sidebar thread toggle are not here.
+ * General (ios MacGeneralSettingsTab): reading size, voice input (AI Studio live transcription), thought translation, the launch
+ * ignition, notifications. The Mac's local SenseVoice engine and sidebar thread toggle are not here.
  */
 @Composable
 internal fun GeneralSettingsTab() {
     ReadingSection()
     VoiceSection()
+    ThoughtTranslationSection()
     FeelSection()
     NotificationsSection()
 }
