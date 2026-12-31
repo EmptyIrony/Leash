@@ -332,7 +332,7 @@ internal class SidebarContext(
     }
 
     fun selectConversation(id: String) {
-        nav.openConversation(id, resolvedSplitSessionId)
+        shell.openOwner(id, fallbackSplitId = resolvedSplitSessionId)
         runCatching { focus.requestFocus() }
     }
 }

@@ -39,6 +39,19 @@ class DesktopShell(
     /** The unsent replies and notes of a project. */
     internal fun projectDrafts(projectId: String) = projectDrafts.getOrPut(projectId) { dev.leash.personal.desktop.projects.ProjectDrafts() }
 
+    /**
+     * Opens [sessionId]'s owning active project (at its task, when it is a task's), else the conversation itself
+     * (ios `MacNavigation.openOwner(ofSession:)`).
+     */
+    fun openOwner(sessionId: String, fallbackSplitId: String? = null) {
+        navigation.openOwner(
+            sessionId = sessionId,
+            projectsBoard = model.state.value.projectsBoard,
+            openTask = { projectId, taskId -> projectDrafts(projectId).openTask(taskId) },
+            fallbackSplitId = fallbackSplitId,
+        )
+    }
+
     private val transcriptPlaces = LinkedHashMap<String, dev.leash.personal.desktop.chat.TranscriptPlace>()
 
     /** Where a conversation's transcript was left, so switching back lands there (ios MacTranscriptCoordinator). */

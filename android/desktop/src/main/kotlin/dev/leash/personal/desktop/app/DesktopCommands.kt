@@ -132,7 +132,7 @@ fun DesktopShell.run(cmd: ShellCommand) {
         ShellCommand.NextPending -> {
             showWindow()
             val board = team.board(model.state.value)
-            if (nav.jumpToNextPending(model.state.value, board) == PendingJump.Nothing) {
+            if (nav.jumpToNextPending(model.state.value, board) { pid, tid -> projectDrafts(pid).openTask(tid) } == PendingJump.Nothing) {
                 scope.launch { DesktopToasts.show(getString(Res.string.toast_all_caught_up), LeashIcons.doneFilled, ToastTint.Success) }
             }
         }

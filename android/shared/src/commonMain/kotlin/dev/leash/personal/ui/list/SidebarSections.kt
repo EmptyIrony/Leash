@@ -50,16 +50,15 @@ object SidebarSections {
     }
 
     /**
-     * The sections for [search]. A Team thread's conversations ([threadSessionIds]) and task worktrees are left out
-     * unless searching, the setting shows them, the row is the [selection] or it waits on you. The agent filter narrows the
-     * folders only: it never hides a request or a running conversation.
+     * The sections for [search]. A Team thread's conversations ([threadSessionIds]), active projects' conversations
+     * (coordinator and tasks, current and earlier), and task worktrees are left out unless searching, the setting shows
+     * them, the row is the [selection] or it waits on you. The agent filter narrows the folders only: it never hides a
+     * request or a running conversation.
      */
     fun snapshot(state: AppState, threadSessionIds: Set<String>, selection: String?, search: String): SidebarSnapshot {
         val searching = search.isNotBlank()
-        val hideBackground = !searching && !state.showThreadSessions
-        val hidden = if (hideBackground) threadSessionIds else emptySet()
-        val shown = state.sessions.filter { s ->
-            s.pendingCount > 0 || s.id == selection || (s.id !in hidden && (!hideBackground || !s.isTaskWorktree))
+        val shown = state.sessions.filterNot { s ->
+            s.hiddenInConversationList(threadSessionIds, searching, state.showThreadSessions, selection)
         }
         val agent = filterAgent(state)
         var filtered = false
