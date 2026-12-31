@@ -10,7 +10,8 @@
 //!    `"workspace": {"url", "token", ...}` backed by [`RemoteWorkspaceClient`].
 //!
 //! Mutating workspace tools (`Write`, `Edit`, `Bash`) ask the hub's native approval gate before reaching the remote
-//! machine; read-only tools (`Read`, `Glob`, `Grep`, `ReadSkill`) run directly.
+//! machine; read-only tools (`Read`, `Glob`, `Grep`, `ReadSkill`) run directly, except that Antigravity's Auto asks before
+//! credentials are read (risk/mod.rs).
 
 use super::agentcfg::prompt_appendix_for;
 use super::args::{self, ToolCall};
@@ -20,13 +21,14 @@ use super::client::RemoteWorkspaceClient;
 use super::kept::KeptTexts;
 use super::peer::{filter_skills, peer_workspace_instructions, read_skill_tool_schema, PeerCallError, WorkspacePeers};
 use super::render;
+use super::risk;
 use super::schema::tool_definitions;
 use super::{CONTEXT_METHOD, WORKSPACE_SERVER};
 use crate::ext::{text_result, AttachCtx, CallCtx, Extension, InstructionsCtx, PermissionAsk, PermissionDecision};
 use crate::json::Value;
-use crate::protocol::{self, WorkspaceAbility, WorkspaceContext, WorkspaceContextArgs, WorkspaceInstructionSet, WorkspaceRequestKind};
+use crate::protocol::{self, WorkspaceAbility, WorkspaceContext, WorkspaceContextArgs, WorkspaceInstructionSet, WorkspaceRequestKind, WorkspaceShellKind};
 use crate::rt::{self, Cancel};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 /// Longest non-command string kept in a permission request's `rawInput` (the full arguments still go to the remote machine).
@@ -56,6 +58,9 @@ pub struct WorkspaceExtension {
     kept: KeptTexts,
     /// Commands that went into the background since the bridge started, oldest first; some have ended long ago.
     started: Mutex<VecDeque<Started>>,
+    /// The shell of each computer (its peer id, "" for the static one) that has told about its project since the bridge
+    /// started.
+    shells: Mutex<HashMap<String, WorkspaceShellKind>>,
 }
 
 /// A command in the background. Its computer knows it under the conversation that started it (`owner`), also after an undo
@@ -104,7 +109,7 @@ fn command_preview(command: &str) -> String {
 impl WorkspaceExtension {
     /// Static remote workspace (PR #6 CLI/config mode).
     pub fn new(client: Arc<RemoteWorkspaceClient>, agents: Option<Vec<String>>) -> WorkspaceExtension {
-        WorkspaceExtension { client: Some(client), agents, peers: None, kept: KeptTexts::default(), started: Mutex::default() }
+        WorkspaceExtension { client: Some(client), agents, peers: None, kept: KeptTexts::default(), started: Mutex::default(), shells: Mutex::default() }
     }
 
     /// Full workspace extension: supports per-session desktop peers over WebSocket, plus an optional static fallback.
@@ -113,7 +118,7 @@ impl WorkspaceExtension {
         agents: Option<Vec<String>>,
         peers: Arc<WorkspacePeers>,
     ) -> WorkspaceExtension {
-        WorkspaceExtension { client, agents, peers: Some(peers), kept: KeptTexts::default(), started: Mutex::default() }
+        WorkspaceExtension { client, agents, peers: Some(peers), kept: KeptTexts::default(), started: Mutex::default(), shells: Mutex::default() }
     }
 
     /// Remember in `dir` what each conversation was told when it was opened (kept.rs).
@@ -166,7 +171,7 @@ impl WorkspaceExtension {
     /// The `toolCall` a native approval card shows: a descriptive title, the ACP kind (`edit` or `execute`), and the
     /// arguments redacted of any static workspace token and bounded in size.
     fn permission_tool_call(&self, tool: &str, args: &Value) -> Value {
-        let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
+        let kind = cards::kind(tool);
         let path = args.get("file_path").as_str().map(str::trim).filter(|p| !p.is_empty())
             .map(|p| clip_path(&self.redact(p), MAX_TITLE_CHARS));
         // The title is the tool call's own English text, as every harness writes it (claude-agent-acp: "Read a.rs (from line
@@ -175,6 +180,7 @@ impl WorkspaceExtension {
             "Write" | "Edit" => cards::change_title(tool, path.as_deref().unwrap_or("(unknown path)"), args),
             "Bash" if cards::in_background(args) => format!("Run in the background: {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
             "Bash" => format!("Run {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
+            _ if needs_no_approval(tool) => clip_chars(&cards::title(tool, &self.redact_capped(args)), MAX_TITLE_CHARS),
             _ => format!("Run {}", tool),
         };
         let raw_input = if tool == "Bash" {
@@ -190,7 +196,7 @@ impl WorkspaceExtension {
             "status" => "pending",
             "rawInput" => raw_input,
         };
-        if let (Some(p), true) = (path, matches!(tool, "Write" | "Edit")) {
+        if let (Some(p), true) = (path, matches!(tool, "Write" | "Edit" | "Read")) {
             tc.set("locations", arr![obj! { "path" => p }]);
         }
         if let Some(mut d) = cards::diff_of(tool, args) {
@@ -253,7 +259,10 @@ impl WorkspaceExtension {
     /// Gate a mutating tool through the hub's native approval flow. Every non-allow answer fails closed with a clear
     /// tool error, so the remote workspace is never called without approval.
     fn approve(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<(), String> {
-        if needs_no_approval(tool) { return Ok(()); }
+        let reads = needs_no_approval(tool);
+        let shell = super::lock(&self.shells).get(cx.binding.get("peerId").str_or_empty()).copied();
+        let risk = risk::of(tool, args, &risk::shells(shell, cx.binding.get("root").str_or_empty()));
+        if reads && (risk.is_none() || cx.session_id.is_none()) { return Ok(()); }
         if tool == "Bash" {
             if let Some(cmd) = args.get("command").as_str() && cmd.chars().count() > MAX_BASH_APPROVAL_CHARS {
                 return Err(format!(
@@ -272,6 +281,8 @@ impl WorkspaceExtension {
             session_id: cx.session_id.map(String::from),
             tool_key: format!("{}:{}", WORKSPACE_SERVER, tool),
             tool_call: self.permission_tool_call(tool, args),
+            risk,
+            reads,
             cancel: cancel.clone(),
         };
         match permission(ask) {
@@ -393,7 +404,10 @@ impl Extension for WorkspaceExtension {
         // Codex refuses to go on with another text than the one the conversation started with
         if had.is_some() && (cx.cached || asked.instructions == WorkspaceInstructionSet::Codex) { return Ok(had); }
         let about = match self.read_context(binding, &asked) {
-            Ok(c) => brief::text(&c, asked.instructions),
+            Ok(c) => {
+                super::lock(&self.shells).insert(binding.get("peerId").str_or_empty().to_string(), c.shell);
+                brief::text(&c, asked.instructions)
+            }
             Err(_) if had.is_some() => return Ok(had),
             Err(why) => brief::unread(&why, asked.instructions),
         };

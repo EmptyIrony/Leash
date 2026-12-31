@@ -721,6 +721,8 @@ impl Extension for LocalMcpExtension {
                 session_id: cx.session_id.map(String::from),
                 tool_key: format!("{}:{}", LOCAL_MCP_SERVER, tool),
                 tool_call: tc,
+                risk: None,
+                reads: false,
                 cancel: cancel.clone(),
             };
             match permission(ask) {

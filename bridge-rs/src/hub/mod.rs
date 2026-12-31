@@ -375,7 +375,10 @@ impl Core {
     pub fn phone_use(st: &State) -> bool { st.agent_info.at(&["agentCapabilities", "mcpCapabilities", "acp"]).truthy() }
     pub fn protocol_steers(st: &State) -> bool { st.agent_info.at(&["_meta", "steering", "supported"]).truthy() && !st.steering_broken }
     pub fn prompt_steers(&self, st: &State) -> bool {
-        (self.prompt_via.as_deref() == Some("antigravity") || st.agent_info.at(&["agentCapabilities", "_meta", "antigravity"]).truthy()) && !st.steering_broken
+        self.is_antigravity(st) && !st.steering_broken
+    }
+    pub fn is_antigravity(&self, st: &State) -> bool {
+        self.prompt_via.as_deref() == Some("antigravity") || st.agent_info.at(&["agentCapabilities", "_meta", "antigravity"]).truthy()
     }
     pub fn steers(&self, st: &State) -> bool { Self::protocol_steers(st) || self.prompt_steers(st) }
     pub fn caps(st: &State) -> &Value { st.agent_info.get("agentCapabilities") }
@@ -526,7 +529,7 @@ impl Hub {
                     agent_args: o.agent_args, agent_env: o.agent_env, unavailable: o.unavailable, restart_delay: 1000, restart_timer: None,
                     stopping: false, steering_broken: false, native_subagents: false, stderr_tail: VecDeque::new(), sessions: OMap::default(),
                     pending: OMap::default(), next_key: 1, sent, known_cwds: OMap::default(), known_titles: OMap::default(), listed_at: OMap::default(), children: OMap::default(),
-                    synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(),
+                    synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(), agy_calls: Default::default(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
                     btw_forks: HashMap::new(), hidden_sessions, interrupted_on_restart,
                     orchestrator: o.orchestrator, project_key: String::new(), project_sessions: HashMap::new(), last_standalone_model: None, checkpoints, agent_update: None, bytes_per_token,

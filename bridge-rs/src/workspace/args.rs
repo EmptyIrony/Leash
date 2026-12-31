@@ -31,7 +31,7 @@ const COMMAND_TAIL_BYTES: u64 = 8_000;
 const MAX_WAIT_MS: u64 = 600_000;
 
 /// What Antigravity writes into the arguments of any tool, for its own cards.
-const AGY_NOTES: [&str; 3] = ["toolSummary", "toolAction", "waitForPreviousTools"];
+pub(super) const AGY_NOTES: [&str; 3] = ["toolSummary", "toolAction", "waitForPreviousTools"];
 
 /// A checked call: what the computer gets, and what only the wording of the answer needs.
 #[derive(Clone, Debug, PartialEq)]

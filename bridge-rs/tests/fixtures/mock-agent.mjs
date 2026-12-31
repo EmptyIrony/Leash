@@ -62,7 +62,9 @@ const activePrompt = new Map(); // sessionId -> { reply: fn, pendingAsk: number 
 // like its harness, ask each one what it is and what tools it has while the session is set up.
 const MCP_ACP = process.env.MOCK_MCP_ACP === '1';
 // MOCK_MCP_PERMISSION: ask for permission before an "ext:" tool call, named as "agy" (name: mcp_<server>_<tool>) or
-// "claude" (_meta.claudeCode.toolName: mcp__<server>__<tool>) names it; a call that is not allowed does not happen
+// "claude" (_meta.claudeCode.toolName: mcp__<server>__<tool>) names it; a call that is not allowed does not happen. As agy
+// asks since 1.5.26, through call_mcp_tool: "agy-lazy"; "agy-before" names the tool only in the tool_call before the
+// request, "agy-title" in a title alone
 const MCP_PERMISSION = process.env.MOCK_MCP_PERMISSION || '';
 const MCP_META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientInfo': { name: 'mock-harness', version: '0' }, 'io.modelcontextprotocol/clientCapabilities': {} };
 let mcpRequests = 0;
@@ -435,7 +437,11 @@ async function prompt(m, p, r) {
         let call = null;
         let allowed = true;
         if (MCP_PERMISSION && decl) {
-          const toolCall = MCP_PERMISSION === 'claude'
+          const lazy = { name: 'call_mcp_tool', rawInput: { ServerName: server, ToolName: tool, Arguments: args } };
+          if (MCP_PERMISSION === 'agy-before') update(sid, { sessionUpdate: 'tool_call', toolCallId: 'mcp1', title: 'MCP Tool ' + tool, kind: 'other', status: 'pending', ...lazy });
+          const toolCall = MCP_PERMISSION.startsWith('agy-')
+            ? { toolCallId: 'mcp1', title: 'MCP Tool ' + tool, kind: 'other', status: 'pending', ...(MCP_PERMISSION === 'agy-lazy' ? lazy : {}) }
+            : MCP_PERMISSION === 'claude'
             ? { toolCallId: 'mcp1', title: tool, kind: 'other', rawInput: args, _meta: { claudeCode: { toolName: 'mcp__' + server + '__' + tool, mcpServer: { name: server, source: 'dynamic' } } } }
             : { toolCallId: 'mcp1', name: 'mcp_' + server + '_' + tool, title: 'Run mcp_' + server + '_' + tool, kind: 'other', status: 'pending', rawInput: args, args };
           const res = await ask('session/request_permission', { sessionId: sid, toolCall, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });

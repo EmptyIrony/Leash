@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub mod agentcfg;
+pub mod agycall;
 mod args;
 mod brief;
 pub(crate) mod cards;
@@ -40,6 +41,7 @@ mod kept;
 pub mod peer;
 mod regex;
 mod render;
+pub mod risk;
 mod schema;
 pub mod settings;
 mod shell;

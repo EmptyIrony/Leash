@@ -326,6 +326,8 @@ pub struct State {
     pub synth_manage_tools: HashMap<String, SynthManageAction>,
     pub subagent_poll_inflight: bool,
     pub mcp_calls: HashMap<String, rt::Cancel>,
+    /// Antigravity's running calls of workspace tools, whatever it names them
+    pub agy_calls: crate::workspace::agycall::Calls,
     pub locks_cache: Option<LocksCache>,
     pub locks_inflight: Option<Deferred<Value>>,
     pub lock_own_writes: bool,

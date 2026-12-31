@@ -69,6 +69,10 @@ pub struct PermissionAsk {
     pub tool_key: String,
     /// ACP `toolCall` metadata: title, kind, status, rawInput (already redacted and bounded by the caller).
     pub tool_call: Value,
+    /// Why it asks in a mode that would let it run unseen (workspace/risk/mod.rs); only Antigravity's Auto looks at it.
+    pub risk: Option<crate::workspace::risk::Risk>,
+    /// A tool that only reads: without a risk that counts, no mode asks about it or refuses it.
+    pub reads: bool,
     pub cancel: Cancel,
 }
 

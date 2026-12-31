@@ -27,7 +27,7 @@ fn tool_of(u: &Value) -> Option<String> {
     None
 }
 
-fn kind(tool: &str) -> &'static str {
+pub(super) fn kind(tool: &str) -> &'static str {
     match tool {
         "Read" => "read",
         "Write" | "Edit" => "edit",
@@ -37,7 +37,7 @@ fn kind(tool: &str) -> &'static str {
 }
 
 /// The title a call gets from its input, worded as claude-agent-acp words it: a path, a command, a pattern.
-fn title(tool: &str, input: &Value) -> String {
+pub(super) fn title(tool: &str, input: &Value) -> String {
     let path = input.get("file_path").as_str().filter(|p| !p.is_empty());
     match tool {
         "Read" => {
