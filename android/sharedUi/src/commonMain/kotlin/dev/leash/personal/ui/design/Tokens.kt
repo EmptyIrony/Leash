@@ -259,3 +259,6 @@ object Leash {
 
 /** Text without Android's legacy font padding (line heights as iOS); the desktop has none to turn off. */
 internal expect val noFontPadding: PlatformTextStyle?
+
+/** True on the desktop JVM target (matches Swift's `#if os(macOS)` sizing branches). */
+internal expect val isDesktopPlatform: Boolean

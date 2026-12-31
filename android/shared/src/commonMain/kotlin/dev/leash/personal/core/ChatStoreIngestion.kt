@@ -255,9 +255,20 @@ internal fun ChatStore.applyUpdate(u: JsonElement, live: Boolean = false, seq: I
             u["toolCallId"].string?.let { toolIndex[it]?.autoApproved = true }
             true
         }
-        "notice" -> { entries += ChatEntry.Notice(NoticeItem.from(u)); true }
+        "notice" -> { appendNotice(u); true }
         else -> false
     }
+}
+
+/** A notice of the bridge. A compaction's takes the place of the tool call that showed it running. */
+private fun ChatStore.appendNotice(u: JsonElement) {
+    val notice = NoticeItem.from(u)
+    val id = notice.compaction?.toolCallId
+    val running = if (id != null) toolIndex.remove(id) else null
+    if (running != null) {
+        entries.removeAll { it is ChatEntry.Tool && it.item === running }
+    }
+    entries += ChatEntry.Notice(notice)
 }
 
 private fun ChatStore.addTool(id: String, u: JsonElement, leash: LeashMeta?, live: Boolean) {

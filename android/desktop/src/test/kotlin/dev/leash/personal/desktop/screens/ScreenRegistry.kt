@@ -51,6 +51,9 @@ val screens: List<ScreenSpec> = listOf(
     },
     // a conversation: toolbar, transcript and composer card
     ScreenSpec("chat-demo", prepare = { ChatScreens.open(it, "demo-refactor") }),
+    // context compaction dividers: idle, automatic and manual (wide conversation + 400 dp narrow chat pane)
+    ScreenSpec("chat-compaction", prepare = { ChatScreens.compaction(it) }),
+    ScreenSpec("chat-compaction-narrow", content = { ChatScreens.CompactionNarrow() }),
     // the agent asks several questions: the compact question tray
     ScreenSpec("chat-question", prepare = { ChatScreens.question(it) }),
     // the last message written without a connection, not sent, and one the bridge cannot account for
