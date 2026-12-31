@@ -352,7 +352,7 @@ internal class DesktopLocalWorktree(
     }
 
     private fun runGit(cwd: File, args: List<String>): GitResult {
-        val pb = ProcessBuilder(listOf("git") + args).directory(cwd)
+        val pb = DesktopLocalProcess.builder(listOf("git") + args).directory(cwd)
         pb.environment()["LC_ALL"] = "C"
         pb.environment()["GIT_TERMINAL_PROMPT"] = "0"
         pb.environment()["GIT_EDITOR"] = "true"

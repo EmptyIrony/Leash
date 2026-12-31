@@ -300,7 +300,7 @@ class DesktopLocalWorkspaceExecutor(
 
     private fun runShellJson(job: DesktopLocalJobs.Job, command: String, root: Path, timeoutMs: Long, shellPref: String): JsonObject {
         job.check()
-        val proc = ProcessBuilder(DesktopLocalShell.line(command, shellPref)).directory(root.toFile()).start()
+        val proc = DesktopLocalShell.start(command, root, shellPref, apart = true)
         val tree = ProcessTree(proc)
         return job.during(tree::kill) {
             try {

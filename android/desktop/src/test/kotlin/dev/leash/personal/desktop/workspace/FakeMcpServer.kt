@@ -1,13 +1,14 @@
 package dev.leash.personal.desktop.workspace
 
 import java.io.File
+import java.util.Base64
 import kotlin.system.exitProcess
 
 /** A stdio MCP server for the tests, run as a process of its own; the first argument says how it behaves. */
 object FakeMcpServer {
-    private val launcher = File(System.getProperty("java.home"), if (File.separatorChar == '\\') "bin/java.exe" else "bin/java").path
+    val launcher = File(System.getProperty("java.home"), if (File.separatorChar == '\\') "bin/java.exe" else "bin/java").path
 
-    private fun arguments(vararg mode: String): List<String> {
+    fun arguments(vararg mode: String): List<String> {
         fun source(type: Class<*>) = File(type.protectionDomain.codeSource.location.toURI()).path
         // The launcher looks up every type in this object's functions, so the config class has to be there too.
         val classpath = listOf(source(FakeMcpServer::class.java), source(DesktopLocalMcpServerConfig::class.java), source(Unit::class.java)).distinct().joinToString(File.pathSeparator)
@@ -43,6 +44,8 @@ object FakeMcpServer {
                 child(File(args[1]))
                 Thread.sleep(1_000)
             }
+            // Says what came after its mode.
+            "arguments" -> answer(args.drop(1).joinToString(",") { "\"" + Base64.getEncoder().encodeToString(it.toByteArray()) + "\"" })
             "sleep" -> Thread.sleep(300_000)
         }
     }
@@ -52,12 +55,12 @@ object FakeMcpServer {
         pids.writeText("${ProcessHandle.current().pid()} ${started.pid()}")
     }
 
-    private fun answer() {
+    private fun answer(content: String = "") {
         while (true) {
             val line = readLine() ?: return
             if ("\"id\":2" !in line) continue
             println("not json, just a greeting")
-            println("""{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","annotations":{"readOnlyHint":true}}],"content":[]}}""")
+            println("""{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","annotations":{"readOnlyHint":true}}],"content":[$content]}}""")
             System.out.flush()
         }
     }

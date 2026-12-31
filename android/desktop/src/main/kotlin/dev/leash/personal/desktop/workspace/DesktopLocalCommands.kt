@@ -73,6 +73,9 @@ class DesktopLocalCommands(private val dir: File = File(DesktopLocalWorkspaceCon
         val command = find(conversation, args.id)
         command.stop()
         command.wait(10_000) {}
+        // what it started was ended with it, but may take a moment to be gone: until then its folder counts as in use
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (command.alive && System.nanoTime() < until) Thread.sleep(20)
         return command.state(args.maxBytes)
     }
 
