@@ -98,7 +98,8 @@ struct DispatchGraphLayout: Equatable {
         let nowMs = now.timeIntervalSince1970 * 1000
         let x0 = m.leading
         let x1 = max(x0 + 1, size.width - m.headRadius - (m.hasTicks ? 4 : 2))
-        let trunkY = max(m.topPad + m.gap(lanes: plan.lanes), size.height - m.axisHeight)
+        let topSpan = m.topPad + m.gap(lanes: plan.lanes) + CGFloat(max(0, plan.lanes - 1)) * m.pitch(lanes: plan.lanes)
+        let trunkY = max(topSpan, size.height - m.axisHeight)
         let (axis, ticks) = makeAxis(plan: plan, nowMs: nowMs, x0: x0, x1: x1, metrics: m, width: size.width, calendar: calendar)
         let doneMarks = makeDoneMarks(plan.done, axis: axis, x0: x0, x1: x1, metrics: m)
         let rightmostDone = doneMarks.map { $0.x + ($0.count > 1 ? 13 : 6) }.max() ?? x0
