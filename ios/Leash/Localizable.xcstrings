@@ -17947,6 +17947,24 @@
     },
     "%lld tools": {
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld tool"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld tools"
+                }
+              }
+            }
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -18537,7 +18555,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 尚未允许 Agent 使用这个目录。请先在那台电脑上用它新建一次对话或项目，或在“设置 › 本机 › 允许访问的目录”中添加。"
+            "value": "%@ 尚未允许 Agent 使用这个文件夹。请先在那台电脑上用它新建一次对话或项目，或在“设置 › 本机 › 允许访问的文件夹”中添加。"
           }
         }
       }
@@ -18995,7 +19013,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加目录…"
+            "value": "添加文件夹…"
           }
         }
       }
@@ -19005,7 +19023,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加 MCP 服务器"
+            "value": "添加 MCP server"
           }
         }
       }
@@ -19015,7 +19033,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加服务器…"
+            "value": "添加 MCP server…"
           }
         }
       }
@@ -19025,7 +19043,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加技能目录"
+            "value": "添加 Skills 文件夹"
           }
         }
       }
@@ -19035,7 +19053,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许目录"
+            "value": "允许此文件夹"
           }
         }
       }
@@ -19045,7 +19063,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许访问的目录"
+            "value": "允许访问的文件夹"
           }
         }
       }
@@ -19065,7 +19083,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开后，Bridge 上的 Agent 可以用你的用户权限在这台 Mac 上执行 shell 命令，在你允许的目录里工作，并使用下面的 MCP server 和 Skills。目录列表限制不了 Bash：你能访问的，命令都能访问。"
+            "value": "打开后，Bridge 上的 Agent 可以用你的用户权限在这台 Mac 上执行 shell 命令，在你允许的文件夹里工作，并使用下面的 MCP server 和 Skills。文件夹列表限制不了 Bash：你能访问的，命令都能访问。"
           }
         }
       }
@@ -19075,7 +19093,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件工具可以访问你在这台 Mac 上新建对话或项目时选过的目录。在这里添加目录后，就只允许访问添加的目录。"
+            "value": "文件工具可以访问你在这台 Mac 上新建对话或项目时选过的文件夹。在这里添加后，就只允许访问列表里的文件夹。"
           }
         }
       }
@@ -19085,7 +19103,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件工具只能访问这些目录及其中的内容。"
+            "value": "文件工具只能访问这些文件夹及其中的内容。"
           }
         }
       }
@@ -19245,7 +19263,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许 Agent 使用整个目录？"
+            "value": "允许 Agent 使用整个文件夹？"
           }
         }
       }
@@ -19265,7 +19283,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 是你的主目录或整个磁盘。允许后，Agent 无需询问就能读取其中的所有内容，包括保存在里面的密钥和密码。只选择项目所在的目录会更安全。"
+            "value": "%@ 是你的主目录或整个磁盘。允许后，Agent 无需询问就能读取其中的所有内容，包括保存在里面的密钥和密码。只选择项目所在的文件夹会更安全。"
           }
         }
       }
@@ -19280,12 +19298,12 @@
         }
       }
     },
-    "Cloud projects on your bridge stay completely untouched. Choose between this computer and the bridge when starting a new conversation.": {
+    "Projects on the bridge are not affected. Choose the computer when you start a conversation.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "云端（Bridge）上的原有项目完全不受影响。新建对话时可自由切换本机项目或云端项目。"
+            "value": "Bridge 上的项目不受影响。新建对话时可以选择在哪台电脑上工作。"
           }
         }
       }
@@ -19325,7 +19343,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "编辑 MCP 服务器"
+            "value": "编辑 MCP server"
           }
         }
       }
@@ -19345,7 +19363,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已启用的本机技能会在本机工作区会话中建立索引，触发时通过 ReadSkill 按需读取。"
+            "value": "已启用的 Skills 会在本机工作区会话中建立索引，触发时通过 ReadSkill 按需读取。"
           }
         }
       }
@@ -19395,17 +19413,35 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "可从 Claude Code 一键导入，或手动添加 stdio / HTTP MCP 供云端 Agent 调用。"
+            "value": "可从 Claude Code 导入，或手动添加 stdio / HTTP MCP server，供 Bridge 上的 Agent 使用。"
           }
         }
       }
     },
     "Imported %lld MCP server(s)": {
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Imported %lld MCP server"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Imported %lld MCP servers"
+                }
+              }
+            }
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已导入 %lld 个 MCP 服务器"
+            "value": "已导入 %lld 个 MCP server"
           }
         }
       }
@@ -19425,7 +19461,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "本机 MCP 服务器"
+            "value": "本机 MCP server"
           }
         }
       }
@@ -19475,7 +19511,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在已配置的目录中未找到 SKILL.md 文件。"
+            "value": "在已配置的文件夹中未找到 SKILL.md 文件。"
           }
         }
       }
@@ -19485,7 +19521,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚未配置本机 MCP 服务器"
+            "value": "尚未配置本机 MCP server"
           }
         }
       }
@@ -19495,7 +19531,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 ~/.claude.json 中未发现新的 MCP 服务器"
+            "value": "在 ~/.claude.json 中未发现新的 MCP server"
           }
         }
       }
@@ -19530,12 +19566,12 @@
         }
       }
     },
-    "Skill Directories": {
+    "Skills Folders": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "技能扫描目录"
+            "value": "Skills 文件夹"
           }
         }
       }
@@ -19575,7 +19611,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在上方输入路径，或选择 %@ 上的本机目录。"
+            "value": "在上方输入路径，或选择 %@ 上的文件夹。"
           }
         }
       }
@@ -19595,7 +19631,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将本机 stdio 或 Streamable HTTP MCP 服务暴露给 Bridge 上的 Agent"
+            "value": "将本机 stdio 或 Streamable HTTP MCP server 开放给 Bridge 上的 Agent"
           }
         }
       }

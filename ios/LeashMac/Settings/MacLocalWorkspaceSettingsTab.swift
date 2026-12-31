@@ -145,7 +145,7 @@ struct MacLocalWorkspaceSettingsTab: View {
         } header: {
             Text("Local Workspace")
         } footer: {
-            Text("Cloud projects on your bridge stay completely untouched. Choose between this computer and the bridge when starting a new conversation.")
+            Text("Projects on the bridge are not affected. Choose the computer when you start a conversation.")
         }
     }
 
@@ -299,7 +299,7 @@ struct MacLocalWorkspaceSettingsTab: View {
         Section {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Skill Directories")
+                    Text("Skills Folders")
                         .font(.callout.weight(.medium))
                     Spacer()
                     Button("Add Folder…") { addSkillPath() }

@@ -104,6 +104,7 @@ import dev.leash.personal.ui.design.components.LeashSwitch
 import dev.leash.personal.ui.design.pressable
 import java.io.File
 import javax.swing.JFileChooser
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Opens the OS folder picker dialog synchronously on Swing EDT and returns the chosen path, or null. */
@@ -287,7 +288,7 @@ internal fun LocalWorkspaceSettingsTab() {
                             Text(cmdLine, style = DeskType.of(11f, mono = true), color = c.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (live != null && live.error == null && srv.enabled) {
-                            Text(stringResource(Res.string.ws_mcp_tools_count, live.toolCount.toInt()), style = DeskType.of(11.5f), color = c.textSecondary)
+                            Text(pluralStringResource(Res.plurals.ws_mcp_tools_count, live.toolCount.toInt(), live.toolCount.toInt()), style = DeskType.of(11.5f), color = c.textSecondary)
                         }
                         LeashButton(stringResource(Res.string.ws_mcp_edit), { editingServer = srv }, style = ButtonStyle.Plain, size = ButtonSize.Small)
                         IconButtonSmall(Icons.Outlined.Delete, stringResource(Res.string.ws_remove)) {
@@ -323,7 +324,7 @@ internal fun LocalWorkspaceSettingsTab() {
                 Spacer(Modifier.weight(1f))
                 importResultCount?.let { n ->
                     Text(
-                        if (n > 0) stringResource(Res.string.ws_mcp_imported, n) else stringResource(Res.string.ws_mcp_import_none),
+                        if (n > 0) pluralStringResource(Res.plurals.ws_mcp_imported, n, n) else stringResource(Res.string.ws_mcp_import_none),
                         style = DeskType.of(11.5f),
                         color = c.textSecondary,
                     )

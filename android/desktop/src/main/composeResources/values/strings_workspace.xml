@@ -1,7 +1,7 @@
 <resources>
     <string name="set_tab_local">Local</string>
     <string name="ws_section_title">Local Workspace</string>
-    <string name="ws_section_footer">Cloud projects on the bridge stay completely untouched. Choose between this computer and the bridge when starting a new conversation.</string>
+    <string name="ws_section_footer">Projects on the bridge are not affected. Choose the computer when you start a conversation.</string>
     <string name="ws_enable_title">Enable Local Workspace</string>
     <string name="ws_enable_detail">Agents running on the bridge can read and edit files, run shell commands, and use the MCP servers and Skills on this computer. Allowed Folders limits where they work, but a shell command can reach anything your account can.</string>
     <string name="ws_status_off">Off</string>
@@ -27,9 +27,15 @@
     <string name="ws_mcp_empty_hint">Import servers from Claude Code or add stdio / HTTP MCP endpoints to expose them to bridge-hosted agents.</string>
     <string name="ws_mcp_add">Add Server…</string>
     <string name="ws_mcp_import">Import from Claude</string>
-    <string name="ws_mcp_imported">Imported %1$d MCP server(s)</string>
+    <plurals name="ws_mcp_imported">
+        <item quantity="one">Imported %1$d MCP server</item>
+        <item quantity="other">Imported %1$d MCP servers</item>
+    </plurals>
     <string name="ws_mcp_import_none">No new MCP servers found in Claude config</string>
-    <string name="ws_mcp_tools_count">%1$d tools</string>
+    <plurals name="ws_mcp_tools_count">
+        <item quantity="one">%1$d tool</item>
+        <item quantity="other">%1$d tools</item>
+    </plurals>
     <string name="ws_mcp_edit">Edit</string>
     <string name="ws_mcp_editor_add_title">Add MCP Server</string>
     <string name="ws_mcp_editor_edit_title">Edit MCP Server</string>
@@ -45,7 +51,7 @@
     <string name="ws_mcp_save">Save</string>
     <string name="ws_skills_title">Local Skills</string>
     <string name="ws_skills_footer">Enabled Skills are indexed for local workspace sessions and read on demand via ReadSkill.</string>
-    <string name="ws_skills_dirs">Skill Directories</string>
+    <string name="ws_skills_dirs">Skills Folders</string>
     <string name="ws_skills_rescan">Rescan</string>
     <string name="ws_skills_empty">No SKILL.md files found in the configured folders.</string>
     <string name="ws_location_label">Location</string>
