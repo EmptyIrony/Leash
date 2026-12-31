@@ -33,7 +33,7 @@ fn read_within(root: &Path, home: &Path, max_folders: usize) -> Option<Workspace
     let top = root.ancestors().find(|d| fs::symlink_metadata(d.join(".git")).is_ok())?;
     let top = PathBuf::from(inside::plain(&fs::canonicalize(top).ok()?));
     let now = Instant::now();
-    let look = Look { top, home: home.to_path_buf(), max_folders, until: now + ALL, folders_until: now + FOLDERS, checked: RefCell::default() };
+    let look = Look { top, home: PathBuf::from(inside::plain(home)), max_folders, until: now + ALL, folders_until: now + FOLDERS, checked: RefCell::default() };
     let runs_programs = look.runs_programs(&look.top).ok()??;
     let lines = |s: String| s.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect::<Vec<_>>();
     let mut status = if runs_programs { None } else { look.status().ok().flatten().map(lines) };
@@ -317,7 +317,7 @@ mod tests {
             if i == 3 { r.put("proj/.git/config.worktree", &filter); }
             r.put("proj/.git/config", config);
             r.put("proj/a.txt", &format!("changed {}", i));
-            let g = r.state().unwrap();
+            let g = r.state().unwrap_or_else(|| panic!("case {} returned None:\n{}", i, config));
             assert_eq!((g.branch.as_deref(), g.status, g.commits.len()), (Some("trunk"), None, 1), "{}", config);
             assert!(!ran.exists(), "{}", config);
         }
