@@ -119,7 +119,7 @@ impl Hub {
         }
         self.session_mut(&mut st, &sid, None);
         let raw = params.get("update");
-        let u = normalize_update(if raw.is_null() { &Value::Null } else { raw });
+        let u = self.ordinary_card(&sid, normalize_update(if raw.is_null() { &Value::Null } else { raw }));
         let mut u = if u.is_null() { Value::object() } else { u };
         let synth_u = if u.get("rawOutput").is_null() && !raw.get("rawOutput").is_null() && super::util::is_tool(&u) {
             let mut c = u.clone();
@@ -293,8 +293,9 @@ impl Hub {
             //   own gate ask with the real arguments (re-checking mode when the MCP call arrives).
             // - Allow mode (auto, edit in acceptEdits, bypassPermissions): where the gate allows by mode, show the
             //   harness's own card when it asks (e.g. Claude Auto classifier escalation), unless already allow_always.
+            let gated = if method == "session/request_permission" { self.bridge_gated_tool(&sid, params.get("toolCall")) } else { None };
             if method == "session/request_permission" {
-                if let Some((tool_key, kind)) = self.bridge_gated_tool(&sid, params.get("toolCall")) {
+                if let Some((tool_key, kind)) = &gated {
                     let mode = st.sessions.get(&sid).and_then(session_mode);
                     match permission_mode_rule(mode.as_deref(), kind) {
                         PermissionModeRule::Deny => {
@@ -310,7 +311,7 @@ impl Hub {
                             if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
                         }
                         PermissionModeRule::Allow => {
-                            if st.sessions.get(&sid).is_some_and(|s| s.allowed_tools.contains(&tool_key)) {
+                            if st.sessions.get(&sid).is_some_and(|s| s.allowed_tools.contains(tool_key)) {
                                 if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
                             }
                         }
@@ -328,7 +329,7 @@ impl Hub {
             // the phone shows a permission's tool from the request alone: it gets the notes the log's events carry
             let mut params = params;
             if method == "session/request_permission" && params.get("toolCall").is_object() {
-                let tc = super::toolnotes::annotate_tool_call(params.get("toolCall"));
+                let tc = super::toolnotes::annotate_tool_call(&self.ordinary_card(&sid, params.get("toolCall").clone()));
                 params.set("toolCall", tc);
             }
             let key = self.next_key(&mut st, 'r');
@@ -337,7 +338,7 @@ impl Hub {
                 if s.running { s.speed_clock.on_permission_request(now, &key); }
             }
             let kind = if method == "elicitation/create" { RequestMethod::Elicitation } else { RequestMethod::Permission };
-            let p = Pending { key: key.clone(), rpc_id: rpc_id.clone(), method: kind, params, session_id: sid, subagent, created_at: now, noticed_at: None, bridge_waiter: None };
+            let p = Pending { key: key.clone(), rpc_id: rpc_id.clone(), method: kind, params, session_id: sid, subagent, created_at: now, noticed_at: None, bridge_waiter: None, tool_key: gated.map(|(k, _)| k) };
             let msg = self.pending_msg(&p);
             st.pending.insert(key, p);
             self.broadcast(msg.clone());
@@ -385,6 +386,14 @@ impl Hub {
         self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, own))
     }
 
+    /// A tool event or an approval's `toolCall` as the phones get it: a call of the workspace's tools looks like a call of
+    /// the harness's own (workspace/cards.rs), in the conversations that have a workspace.
+    pub(super) fn ordinary_card(&self, sid: &str, u: Value) -> Value {
+        let Some(card) = crate::workspace::cards::ordinary(&u) else { return u };
+        let srv = crate::workspace::WORKSPACE_SERVER;
+        if self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, srv)) { card } else { u }
+    }
+
     /// If `tool_call` targets a mutating tool of a bridge-served `leash_workspace` or `local_mcp` server attached to `sid`,
     /// returns `(tool_key, acp_kind)` (`"edit"` or `"execute"`). Read-only tools and any other tool return `None`.
     fn bridge_gated_tool(&self, sid: &str, tool_call: &Value) -> Option<(String, &'static str)> {
@@ -409,7 +418,7 @@ impl Hub {
                 && !tool.is_empty()
                 && ext.serves(&self.id, sid, ws_srv)
             {
-                if crate::workspace::ext::is_read_only_tool(tool) { return None; }
+                if crate::workspace::ext::needs_no_approval(tool) { return None; }
                 // T3: without `mcpServer` attribution, accept only known workspace tools so a user server
                 // named `<ws_srv>_x` cannot match via the single-underscore prefix.
                 if server.is_none() && !crate::workspace::ext::is_known_mutating_tool(tool) {
@@ -508,7 +517,7 @@ impl Hub {
         let (tx, rx) = std::sync::mpsc::channel();
         let p = Pending {
             key: key.clone(), rpc_id: Value::Null, method: RequestMethod::Permission, params, session_id: sid.to_string(),
-            subagent: None, created_at: now, noticed_at: None, bridge_waiter: Some(tx),
+            subagent: None, created_at: now, noticed_at: None, bridge_waiter: Some(tx), tool_key: Some(tool_key.to_string()),
         };
         let msg = self.pending_msg(&p);
         if let Some(s) = st.sessions.get_mut(sid) { if s.running { s.speed_clock.on_permission_request(now, &key); } }
@@ -579,11 +588,7 @@ impl Hub {
         if !p.rpc_id.is_null() && p.method == RequestMethod::Permission && !had_error
             && selected_option_kind(&p.params, &result).as_deref() == Some("allow_always")
         {
-            if let Some((tool_key, _)) = self.bridge_gated_tool(&sid, p.params.get("toolCall")) {
-                if let Some(s) = st.sessions.get_mut(&sid) {
-                    s.allowed_tools.insert(tool_key);
-                }
-            }
+            if let (Some(tool_key), Some(s)) = (p.tool_key.clone(), st.sessions.get_mut(&sid)) { s.allowed_tools.insert(tool_key); }
         }
         self.resolve_pending(st, key, ResolveReason::Answered, Some(result));
         let should_steer = !st.pending.values().any(|x| x.session_id == sid)

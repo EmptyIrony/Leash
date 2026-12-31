@@ -567,6 +567,18 @@ class AppModelTest {
         "pending" to listOf(permission("claude:5", "a")),
         *extra.toList().toTypedArray())
 
+    @Test fun aConversationInADesktopsFolderKeepsThatFolder() = runTest {
+        val r = Rig(this)
+        r.link.on("bridge/attach") { attachResult() }
+        connect(r)
+        val st = r.model.store("a")
+        val workspace = dev.leash.personal.core.protocol.SessionWorkspaceRef(peerId = "pc", root = "C:\\Users\\me\\app")
+        r.model.applySessions(listOf(SessionSummary("a", "agy", workspace.root, null, 1L, false, 0, workspace = workspace)), emptySet())
+        assertEquals(workspace.root, st.cwd)
+        r.model.attach(st)
+        assertEquals("not the agent's own folder on the bridge", workspace.root, st.cwd)
+    }
+
     @Test fun attachLoadsTheTranscriptAndSessionState() = runTest {
         val r = Rig(this)
         r.link.on("bridge/attach") { attachResult(listOf(

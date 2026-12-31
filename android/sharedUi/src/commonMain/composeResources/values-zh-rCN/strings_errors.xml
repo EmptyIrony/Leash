@@ -106,4 +106,5 @@
     <string name="call_task_busy">任务正在启动或转交，稍后再试。</string>
     <string name="call_worktree_unmerged">这个 worktree 里还有没合并的改动。</string>
     <string name="call_merge_conflict">这个 branch 没法干净合并，什么都没动。</string>
+    <string name="call_command_running">worktree 里还有命令在跑：%1$s。先停掉它，或等它结束。</string>
 </resources>

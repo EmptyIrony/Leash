@@ -637,17 +637,18 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             WorkspaceAnnounceFrame {
                 enabled: true, peer_id: p.peer_id, name: p.name, platform: p.platform,
                 home: p.home, roots: p.roots, mcp_servers: p.mcp_servers, skills: p.skills,
+                abilities: Some(vec![WorkspaceAbility::Tools, WorkspaceAbility::BackgroundCommands, WorkspaceAbility::ProjectContext]),
             }
         }),
         sample("WorkspacesPush", WorkspacesPush { peers: vec![workspace_peer_summary()] }),
         sample("WorkspaceRequestPush", WorkspaceRequestPush {
             id: "ws-req-1".into(), kind: WorkspaceRequestKind::WorkspaceTool,
             root: Some("D:\\Projects\\Leash".into()),
-            payload: "{\"tool\":\"Read\",\"arguments\":{\"path\":\"README.md\"}}".into(),
+            payload: to_value(&workspace_read_payload()).to_json(),
             timeout_ms: 60000,
         }),
         sample("WorkspaceResponseFrame", WorkspaceResponseFrame {
-            id: "ws-req-1".into(), ok: true, payload: Some("{\"text\":\"# Leash\\n\"}".into()), error: None,
+            id: "ws-req-1".into(), ok: true, payload: Some("{\"text\":\"# Leash\\n\",\"lines\":1,\"totalLines\":1,\"more\":false}".into()), error: None,
         }),
         sample("WorkspaceCancelPush", WorkspaceCancelPush { id: "ws-req-1".into() }),
         sample("SessionWorkspaceRef", session_workspace_ref()),
@@ -658,10 +659,67 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             holder: Some(LockHolder { entrypoint: Some("cli".into()), pid: Some(4242) }), feature: Some(AgentFeature::ForkMidway),
             rewind: Some(RewindRefusal::BackgroundWork), size: Some(40_000_000), limit: Some(33_554_432),
             path: Some("/Users/me/game/build".into()), io: Some("EACCES".into()),
+            command: Some("npm run watch".into()),
         }),
     ];
     all.extend(project_samples());
+    all.extend(workspace_tool_samples());
     all
+}
+
+fn workspace_read_payload() -> WorkspaceToolPayload {
+    WorkspaceToolPayload {
+        tool: WorkspaceToolKind::Read,
+        read: Some(WorkspaceReadArgs { file_path: "README.md".into(), offset: 1, limit: 2000, max_bytes: 100_000 }),
+        write: None, edit: None, glob: None, grep: None, bash: None, command: None, conversation: None,
+    }
+}
+
+/// The payload carries one tool's arguments; the sample sets all of them, so that each type is held to its copy.
+fn workspace_tool_samples() -> Vec<(&'static str, Value)> {
+    vec![
+        sample("WorkspaceToolPayload", WorkspaceToolPayload {
+            tool: WorkspaceToolKind::Bash,
+            write: Some(WorkspaceWriteArgs { file_path: "notes/a.txt".into(), content: "hello\n".into() }),
+            edit: Some(WorkspaceEditArgs { file_path: "D:\\Projects\\Leash\\a.rs".into(), old_string: "old".into(), new_string: "new".into(), replace_all: true }),
+            glob: Some(WorkspaceGlobArgs { pattern: "**/*.kt".into(), path: Some("android".into()), limit: 100 }),
+            grep: Some(WorkspaceGrepArgs {
+                pattern: "fun \\w+".into(), path: Some("android".into()), globs: vec!["*.kt".into(), "!build/**".into()], mode: WorkspaceGrepMode::Content,
+                ignore_case: true, multiline: false, only_matching: false, before: 1, after: 2, skip: 0, limit: 250, max_bytes: 100_000,
+            }),
+            bash: Some(WorkspaceBashArgs { command: "gradlew test".into(), timeout_ms: 120_000, max_bytes: 30_000, background: true }),
+            command: Some(WorkspaceCommandArgs { id: "9f2c4e6a8b0d1f35".into(), wait_ms: 60_000, max_bytes: 8_000 }),
+            conversation: Some("claude:sess-1".into()),
+            ..workspace_read_payload()
+        }),
+        sample("WorkspaceReadResult", WorkspaceReadResult {
+            text: "# Leash\n\nAn agent client".into(), lines: 3, total_lines: Some(9), more: true,
+            image: Some(WorkspaceImage { mime_type: "image/png".into(), data: "iVBORw0KGgo=".into() }),
+        }),
+        sample("WorkspaceChangeResult", WorkspaceChangeResult { created: false, replaced: 2, warning: Some("the old copy could not be removed".into()) }),
+        sample("WorkspaceGlobResult", WorkspaceGlobResult { files: vec!["src/Main.kt".into()], more: true, unfinished: false }),
+        sample("WorkspaceGrepResult", WorkspaceGrepResult {
+            lines: vec![WorkspaceGrepLine { file: "src/Main.kt".into(), line: 12, text: "fun main() {".into(), matched: true }],
+            files: vec![WorkspaceGrepFile { file: "src/Main.kt".into(), count: 1 }], more: false, too_large: 1, unfinished: false,
+        }),
+        sample("WorkspaceBashResult", WorkspaceBashResult {
+            output: "start".into(), tail: Some("end".into()), left_out: 4096, exit_code: Some(-1), timed_out: false,
+        }),
+        sample("WorkspaceCommandState", WorkspaceCommandState {
+            id: "9f2c4e6a8b0d1f35".into(), output_file: "C:\\Users\\me\\.leash\\commands\\9f2c4e6a8b0d1f35.txt".into(), running: false, exit_code: Some(1),
+            timed_out: false, stopped: false, run_ms: 95_000, lines: 412, tail: "BUILD FAILED\n".into(), left_out: 0,
+        }),
+        sample("WorkspaceContextArgs", WorkspaceContextArgs { instructions: WorkspaceInstructionSet::Claude, max_file_chars: 40_000, max_chars: 100_000 }),
+        sample("WorkspaceContext", WorkspaceContext {
+            root: "D:\\Projects\\Leash".into(), system: "Windows 11 10.0".into(), shell: WorkspaceShellKind::PowerShell, shell_program: "powershell.exe".into(),
+            git: Some(WorkspaceGitState { branch: Some("main".into()), status: Some(vec![" M README.md".into()]), more_status: 3, commits: vec!["12313f39 feat: more".into()] }),
+            files: vec![WorkspaceInstructionFile {
+                path: "D:\\Projects\\Leash\\.claude\\rules\\kotlin.md".into(), scope: WorkspaceInstructionScope::Project, text: "Use tabs.".into(), cut: true,
+                only_for: Some("android/**".into()),
+            }],
+            omitted: vec!["D:\\Projects\\Leash\\CLAUDE.local.md".into()],
+        }),
+    ]
 }
 
 /// Every field set, so the apps' hand-written reader is held to the generated decoder on each.

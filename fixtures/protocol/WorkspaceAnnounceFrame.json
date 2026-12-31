@@ -29,5 +29,10 @@
       "path": "C:\\Users\\me\\.claude\\skills\\rust-audit\\SKILL.md",
       "source": "claude"
     }
+  ],
+  "abilities": [
+    "tools",
+    "backgroundCommands",
+    "projectContext"
   ]
 }

@@ -48,6 +48,7 @@ import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.Haptic
+import dev.leash.personal.core.folderShown
 import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.components.topBarSpace
@@ -227,7 +228,7 @@ internal fun ChatTranscriptList(
             Column(Modifier.fillMaxWidth().padding(top = 120.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AgentIcon(agent, 32.dp)
                 Text(stringResource(when (agent) { "claude" -> R.string.ask_claude; "codex" -> R.string.ask_codex; else -> R.string.ask_agent }), style = Leash.type.title3, color = c.textPrimary)
-                cwd?.let { Text(state.shortPath(it, agent), style = Leash.type.mono, color = c.textSecondary) }
+                state.folderShown(store)?.let { Text(it, style = Leash.type.mono, color = c.textSecondary) }
             }
         }
         itemsIndexed(items, key = { _, it -> it.id }) { idx, item ->

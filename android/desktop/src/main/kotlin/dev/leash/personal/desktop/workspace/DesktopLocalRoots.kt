@@ -39,7 +39,11 @@ internal class DesktopLocalRoots(private val config: DesktopLocalWorkspaceConfig
     private fun existing(raw: String?): Path {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty() || '\u0000' in text) error("workspace root is missing")
-        val file = File(DesktopLocalWorkspaceConfig.expandHome(text))
+        val name = DesktopLocalWorkspaceConfig.expandHome(text)
+        val file = File(name)
+        // only to look at another computer signs the user in there, so somebody must have picked a folder on one
+        val onlyHere = permitted.none { DesktopLocalPaths.isNetwork(it.toString()) }
+        if (onlyHere && (DesktopLocalPaths.isNetwork(name) || DesktopLocalPaths.withoutLinks(file.toPath().toAbsolutePath().normalize()) == null)) error(refusal())
         if (!file.isDirectory) error("workspace root does not exist: $raw")
         return file.toPath().toRealPath()
     }

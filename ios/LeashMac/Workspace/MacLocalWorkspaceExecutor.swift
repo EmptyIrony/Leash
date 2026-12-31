@@ -86,6 +86,8 @@ final class MacLocalWorkspaceExecutor: @unchecked Sendable {
                     try self.validatedRoot(raw, allowedRoots: allow)
                 }
                 return WorkspaceResponseFrame(id: req.id, ok: true, payload: out, error: nil)
+            case .projectContext:
+                throw wsError("projectContext is not supported by this version of Leash on macOS")
             }
         } catch {
             return WorkspaceResponseFrame(id: req.id, ok: false, payload: nil, error: error.localizedDescription)

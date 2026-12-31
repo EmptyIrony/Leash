@@ -45,6 +45,7 @@ import dev.leash.personal.core.AppState
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.protocol.ProjectNoteKind
+import dev.leash.personal.core.folderShown
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.chatd_continue_turn
 import dev.leash.personal.desktop.res.chatd_empty_agent
@@ -353,13 +354,13 @@ private fun EmptyStarter(state: AppState, store: ChatStore, enabled: Boolean, on
                 stringResource(when (agent) { "claude" -> Res.string.chatd_empty_claude; "codex" -> Res.string.chatd_empty_codex; else -> Res.string.chatd_empty_agent }),
                 style = DeskType.of(22f, FontWeight.Bold), color = c.textPrimary, textAlign = TextAlign.Center,
             )
-            store.cwd?.takeIf { it.isNotEmpty() }?.let { cwd ->
+            state.folderShown(store)?.takeIf { it.isNotEmpty() }?.let { folder ->
                 Row(
                     Modifier.background(Desk.colors.sunkenBg, ContinuousShape(100.dp)).border(1.dp, Desk.colors.sunkenBorder, ContinuousShape(100.dp)).padding(horizontal = 11.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(LeashIcons.folder, null, Modifier.size(12.dp), tint = c.accent)
-                    Text(state.shortPath(cwd, agent), style = DeskType.of(12f, mono = true), color = c.textSecondary)
+                    Text(folder, style = DeskType.of(12f, mono = true), color = c.textSecondary)
                 }
             }
         }

@@ -33,13 +33,15 @@ object DesktopLocalSkillScanner {
         }
         val byName = linkedMapOf<String, DiscoveredSkill>()
         for ((dirPath, source) in roots) {
+            // a project's links are the repository's, and none may lead to another computer
+            val local = { file: File -> source != "project" || DesktopLocalPaths.withoutLinks(file.toPath().toAbsolutePath()) != null }
             val dir = File(dirPath)
-            if (!dir.isDirectory) continue
+            if (!local(dir) || !dir.isDirectory) continue
             val children = dir.listFiles()?.sortedBy { it.name.lowercase() }.orEmpty()
             for (child in children) {
-                if (!child.isDirectory || child.name.startsWith(".")) continue
+                if (child.name.startsWith(".") || !local(child) || !child.isDirectory) continue
                 val skillFile = File(child, "SKILL.md")
-                if (!skillFile.isFile) continue
+                if (!local(skillFile) || !skillFile.isFile) continue
                 val text = runCatching { skillFile.readText(Charsets.UTF_8) }.getOrNull() ?: continue
                 val (name, desc) = parseFrontmatter(text, child.name)
                 if (name !in byName || source == "project") {
@@ -69,7 +71,7 @@ object DesktopLocalSkillScanner {
         val targetRel = relativeFile?.trim()?.takeIf { it.isNotEmpty() } ?: "SKILL.md"
         if ('\u0000' in targetRel) error("invalid skill file path")
         val base = File(skill.directory).toPath().toRealPath()
-        val target = base.resolve(targetRel).normalize().toRealPath()
+        val target = (DesktopLocalPaths.withoutLinks(base.resolve(targetRel).normalize()) ?: error("path escapes skill directory")).toRealPath()
         if (!target.startsWith(base)) error("path escapes skill directory")
         val bytes = target.toFile().readBytes()
         val cap = 512 * 1024

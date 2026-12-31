@@ -65,6 +65,30 @@ fun AppState.workspaceOf(sessionId: String?): SessionWorkspaceRef? {
 fun AppState.fileSession(path: String, sessionId: String?): String? =
     sessionId?.takeIf { id -> workspaceOf(id)?.let { isInsideFolder(path, it.root) } == true }
 
+/** A conversation's folder as the screens show it: `~` stands for the home folder of the computer it is on. */
+fun AppState.folderShown(s: SessionSummary): String = folderShown(s.cwd, s.agent, s.workspace)
+
+/** The same for an open conversation; null while its folder is not known. */
+fun AppState.folderShown(store: ChatStore): String? {
+    val workspace = workspaceOf(store.sessionId)
+    return (workspace?.root ?: store.cwd)?.let { folderShown(it, store.agent, workspace) }
+}
+
+fun AppState.folderShown(folder: String, agent: String, workspace: SessionWorkspaceRef?): String {
+    if (workspace == null) return shortPath(folder, agent)
+    // a computer that is not connected does not say where its home is, but the usual places tell
+    val home = workspacePeer(workspace.peerId)?.home ?: USUAL_HOME.find(folder)?.value
+    return shortLocalPath(folder, home)
+}
+
+private val USUAL_HOME = Regex("^([A-Za-z]:[/\\\\]Users|/Users|/home)[/\\\\][^/\\\\]+", RegexOption.IGNORE_CASE)
+
+/** [path] with `~` for [home], when it is that folder or in it. */
+internal fun withTilde(path: String, home: String?): String {
+    val base = home?.trimEnd('/', '\\').orEmpty()
+    return if (base.isNotEmpty() && isInsideFolder(path, base)) "~" + path.substring(minOf(base.length, path.length)) else path
+}
+
 /** Whether [path] is [folder] or in it, going by the text alone. Windows paths take either slash and any case. */
 fun isInsideFolder(path: String, folder: String): Boolean {
     val windows = isWindowsPath(folder)

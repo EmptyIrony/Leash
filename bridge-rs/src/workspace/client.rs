@@ -5,6 +5,8 @@
 //! Outbound HTTP goes through the bridge's `FetchFn` (net.rs): the sidecar's Bun `fetch` in production, a test's own
 //! closure in unit tests. No new crate, no TLS code here.
 
+use super::args::MAX_BASH_TIMEOUT_MS;
+use super::CONVERSATION_META;
 use crate::json::Value;
 use crate::net::{FetchFn, HttpRequest, HttpResponse};
 use crate::phone::swipt::mcp_answer;
@@ -16,12 +18,10 @@ use std::sync::{Arc, Mutex};
 const MCP_VERSION: &str = "2025-06-18";
 const INIT_TIMEOUT_MS: u64 = 5_000;
 const LIST_TIMEOUT_MS: u64 = 5_000;
-/// A tool call without a `timeout_ms` of its own (Bash allows up to 300 s).
+/// A tool call without a `timeout` of its own (Bash takes 120 s then).
 const CALL_TIMEOUT_MS: u64 = 360_000;
-/// On top of a tool's own `timeout_ms`: the way to the workspace machine and back.
+/// On top of a command's own `timeout`: the way to the workspace machine and back.
 const CALL_SLACK_MS: u64 = 30_000;
-/// The longest `timeout_ms` forwarded for a Bash call (Phase 1 caps at 300 s).
-const MAX_TOOL_TIMEOUT_MS: f64 = 330_000.0;
 /// How long a tools/list answer is reused before asking the remote server again.
 const TOOLS_TTL_MS: u64 = 30_000;
 
@@ -158,6 +158,9 @@ impl RemoteWorkspaceClient {
         self.exchange(method, Some(params), timeout_ms.max(1), cancel)
     }
 
+    /// The last tool list the server gave, without asking it.
+    pub fn known_tools(&self) -> Option<Vec<Value>> { self.tools.lock().unwrap().last_ok.as_ref().map(|(_, t)| t.clone()) }
+
     /// The remote server's tool list (Refresh: at most every TOOLS_TTL_MS). Both successes and failures are cached
     /// for TOOLS_TTL_MS so an unreachable host does not stall every subsequent tool call or queue callers.
     pub fn list_tools(&self) -> Result<Vec<Value>, String> {
@@ -194,11 +197,13 @@ impl RemoteWorkspaceClient {
     }
 
     /// Forward one tools/call to the remote server and return its MCP result ({content, isError}) as is.
-    pub fn call_tool(&self, name: &str, arguments: &Value, cancel: &Cancel) -> Result<Value, String> {
+    /// `conversation` is the one the call is from, for what stays after it (background commands).
+    pub fn call_tool(&self, name: &str, arguments: &Value, conversation: Option<&str>, cancel: &Cancel) -> Result<Value, String> {
         if cancel.is_cancelled() { return Err("cancelled before it reached the remote workspace".into()); }
-        let own = arguments.get("timeout_ms").as_f64().filter(|n| n.is_finite() && *n > 0.0);
-        let timeout_ms = own.map(|n| n.min(MAX_TOOL_TIMEOUT_MS) as u64 + CALL_SLACK_MS).unwrap_or(CALL_TIMEOUT_MS);
-        let params = obj! { "name" => name, "arguments" => arguments.clone() };
+        let own = arguments.get(if name == "BashOutput" { "wait" } else { "timeout" }).as_f64().filter(|n| n.is_finite() && *n > 0.0);
+        let timeout_ms = own.map(|n| (n as u64).min(MAX_BASH_TIMEOUT_MS) + CALL_SLACK_MS).unwrap_or(CALL_TIMEOUT_MS);
+        let mut params = obj! { "name" => name, "arguments" => arguments.clone() };
+        if let Some(c) = conversation { params.set("_meta", obj! { CONVERSATION_META => c }); }
         let r = self.request("tools/call", params, timeout_ms, Some(cancel)).map_err(|e| e.0)?;
         self.tools.lock().unwrap().last_err = None;
         if r.get("content").is_array() { Ok(r) } else { Ok(Value::from(format!("the remote workspace answered: {}", r.to_json()))) }

@@ -148,6 +148,7 @@ extension CallProblem {
         case .taskBusy: return String(localized: "The task is starting or changing hands. Try again in a moment.")
         case .worktreeUnmerged: return String(localized: "The worktree has work that is not merged yet.")
         case .mergeConflict: return String(localized: "The branch does not merge cleanly. Nothing was changed.")
+        case .commandRunning: return String(localized: "A command is still running in the worktree: \(command ?? ""). Stop it or wait for it.")
         case .workspaceOffline: return String(localized: "The desktop workspace computer is offline. Open Leash there with Local Workspace enabled.")
         }
     }

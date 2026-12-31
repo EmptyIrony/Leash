@@ -48,6 +48,7 @@ import dev.leash.personal.core.protocol.Project
 import dev.leash.personal.core.resetProjectCoordinator
 import dev.leash.personal.core.restoreProject
 import dev.leash.personal.core.resumeProject
+import dev.leash.personal.core.folderShown
 import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.chat.DesktopChatView
@@ -204,7 +205,7 @@ private fun ProjectsHome(onNew: () -> Unit) {
                             }
                         }
                         Text(
-                            p.coordinator.step.ifBlank { p.cwd },
+                            p.coordinator.step.ifBlank { state.folderShown(p.cwd, p.agent, ws) },
                             style = DeskType.of(12f),
                             color = c.textSecondary,
                             maxLines = 1,

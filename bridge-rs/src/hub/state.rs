@@ -285,6 +285,8 @@ pub struct Pending {
     /// Set for a permission the bridge itself asks for (a bridge-run mutating tool): the waiting thread gets the final
     /// outcome here; `rpc_id` is null so nothing is answered on the agent's connection.
     pub bridge_waiter: Option<std::sync::mpsc::Sender<Value>>,
+    /// The bridge-gated tool this permission is about ("server:tool"): "always allow" is kept under this name.
+    pub tool_key: Option<String>,
 }
 
 pub struct LocksCache { pub at: u64, pub value: Value }

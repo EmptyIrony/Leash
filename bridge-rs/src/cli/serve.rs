@@ -336,6 +336,9 @@ fn wait_for_stop(watch: &Option<SignalWatch>) {
     }
 }
 
+/// Returns when this program is asked to end, for a command that serves until then.
+pub(crate) fn wait_until_stopped() { wait_for_stop(&on_signals()); }
+
 pub fn serve(cfg: Value, d: Deps) -> i32 {
     let plan = match plan_agents(&cfg, &d) { Ok(p) => p, Err(e) => { err(e); return 2; } };
     let logged = Arc::new(Mutex::new(HashSet::<String>::new()));
@@ -396,7 +399,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
         crate::workspace::WorkspaceSetting::Invalid(why) => log(format!("remote workspace off: {}", why)),
         crate::workspace::WorkspaceSetting::Off => {}
     }
-    exts.push(Arc::new(crate::workspace::WorkspaceExtension::with_peers(static_ws_client, static_ws_agents, workspace_peers.clone())));
+    exts.push(Arc::new(crate::workspace::WorkspaceExtension::with_peers(static_ws_client, static_ws_agents, workspace_peers.clone()).keeping_texts_in(std::path::Path::new(&dir).join("workspace-context"))));
     exts.push(Arc::new(crate::workspace::LocalMcpExtension::new(workspace_peers.clone())));
     if let Some(sc) = &sidecar { exts.extend(sc.load(cfg.get("extensions"), &platform::join(Platform::current(), &[&dir, "extensions"]), BRIDGE_VERSION)); }
     let host = ExtensionHost::new(HostOptions { extensions: exts, state_dir: Some(dir.clone()), version: BRIDGE_VERSION.into(), log: log_fn(), relay_command: vec![this_exe(), "mcp-relay".into()] });

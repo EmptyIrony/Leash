@@ -1,4 +1,5 @@
-# Android app + Kotlin Multiplatform (shared / sharedUi / desktop JVM) build and unit tests on Linux.
+# Android app + Kotlin Multiplatform (shared / sharedUi / desktop JVM) build and unit tests on Linux,
+# plus desktop and shared JVM unit tests on Windows (Windows paths, shells and process trees).
 # Built-in Tailscale (the :tailnet AAR, gomobile + NDK) is off here: release.yml builds it on Linux with the
 # go.mod-pinned Go toolchain; PR CI checks the KMP/Android/desktop code paths that build without the NDK.
 # Pull requests also get the Windows app's installer, tried on a Windows runner: artifact "windows-msi" of the run.
@@ -54,6 +55,43 @@ jobs:
           path: |
             android/*/build/test-results/**
             android/*/build/reports/tests/**
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows-test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Desktop and shared JVM unit tests (:shared:jvmTest, :desktop:test)
+        working-directory: android
+        run: |
+          .\gradlew.bat --no-daemon --console=plain "-Ptailnet=off" :shared:jvmTest :desktop:test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-reports
+          path: |
+            android/shared/build/test-results/**
+            android/shared/build/reports/tests/**
+            android/desktop/build/test-results/**
+            android/desktop/build/reports/tests/**
           if-no-files-found: ignore
           retention-days: 7
 

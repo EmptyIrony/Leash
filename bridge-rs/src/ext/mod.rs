@@ -21,7 +21,7 @@ mod sidecar;
 mod project;
 mod team;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use host::{ExtensionHost, HostOptions};
 pub use sidecar::Sidecar;
@@ -46,6 +46,17 @@ pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub 
     pub forked_from: Option<&'a str>,
     /// desktop peer local workspace chosen for this conversation (None for normal cloud/bridge conversations)
     pub workspace: Option<&'a crate::protocol::SessionWorkspaceRef> }
+
+/// The conversation that instructions are for.
+pub struct InstructionsCtx<'a> {
+    pub hub_id: &'a str,
+    /// It is being loaded; None on create and fork.
+    pub session_id: Option<&'a str>,
+    pub forked_from: Option<&'a str>,
+    /// The provider still has the last request of that conversation in its prompt cache, which other instructions would
+    /// make useless.
+    pub cached: bool,
+}
 
 /// A mutating tool call asking the conversation's hub for approval through the bridge's native permission flow
 /// (the same `session/request_permission` card, session permission mode and Turbo rules an agent's own tool call uses).
@@ -95,8 +106,10 @@ pub trait Extension: Send + Sync {
     fn attach(&self, cx: &AttachCtx) -> Result<Value, String>;
     /// The skill text, for the agent's system prompt where it takes one.
     fn instructions(&self, _binding: &Value) -> Result<Option<String>, String> { Ok(None) }
-    /// The same, when the extension also needs which conversation is being loaded (None on create/fork).
-    fn instructions_for(&self, binding: &Value, _session_id: Option<&str>) -> Result<Option<String>, String> { self.instructions(binding) }
+    /// The same, when the extension also needs to know which conversation it is for.
+    fn instructions_for(&self, binding: &Value, _cx: &InstructionsCtx) -> Result<Option<String>, String> { self.instructions(binding) }
+    /// The conversation opened with `binding` and `instructions` got its id.
+    fn bound(&self, _binding: &Value, _hub_id: &str, _session_id: &str, _instructions: Option<&str>) {}
     /// MCP tool definitions; only these can be called.
     fn tools(&self, binding: &Value) -> Result<Vec<Value>, String>;
     /// A string is the tool's text; {content, isError} is passed on; anything else is shown as JSON.
@@ -106,6 +119,10 @@ pub trait Extension: Send + Sync {
     /// narrow after a session was bound (the workspace allowlist) overrides it so resuming never re-attaches
     /// something the current configuration no longer allows.
     fn allows(&self, _hub_id: &str, _agent_id: &str, _binding: &Value) -> bool { true }
+    /// Nobody goes on with this conversation any more: its project was archived, or all of it was undone. With `gone` only
+    /// its end was undone, and `gone` tells whether a text was in there; the rest goes on, in the conversation `heir` if
+    /// there is one.
+    fn abandoned(&self, _hub_id: &str, _session_id: &str, _gone: Option<&dyn Fn(&str) -> bool>, _heir: Option<&str>) {}
     fn close(&self) {}
 }
 

@@ -36,6 +36,7 @@ import dev.leash.personal.core.Problem
 import dev.leash.personal.core.protocol.UndoKind
 import dev.leash.personal.core.workspaceOf
 import dev.leash.personal.desktop.app.DesktopNavigation
+import dev.leash.personal.core.folderShown
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.chatd_btw_command_hint
 import dev.leash.personal.desktop.res.chatd_btw_full
@@ -179,7 +180,7 @@ internal fun DesktopChatView(
         DraftKind.Shell -> when {
             shellRunning -> ModeStatus(stringResource(Res.string.chatd_shell_running), LeashIcons.terminal, Leash.colors.shell, busy = true)
             running -> ModeStatus(stringResource(Res.string.chatd_shell_waits), LeashIcons.waiting, Leash.colors.textSecondary)
-            else -> ModeStatus(stringResource(Res.string.chatd_shell_in, cwd?.let { state.shortPath(it, agent) } ?: "~"), LeashIcons.terminal, Leash.colors.shell)
+            else -> ModeStatus(stringResource(Res.string.chatd_shell_in, state.folderShown(store) ?: "~"), LeashIcons.terminal, Leash.colors.shell)
         }
         DraftKind.SideQuestion ->
             if (sideQuestionsFull) ModeStatus(stringResource(Res.string.chatd_btw_full), LeashIcons.waiting, Leash.colors.textSecondary)

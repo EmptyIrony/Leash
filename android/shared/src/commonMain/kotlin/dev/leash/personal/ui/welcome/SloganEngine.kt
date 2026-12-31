@@ -50,7 +50,7 @@ data class SloganContext(
 object SloganEngine {
     fun context(state: AppState, hour: Int, minute: Int, isoDayOfWeek: Int, battery: BatteryState?): SloganContext {
         val recent = state.sessions.firstOrNull { !it.isTaskWorktree }?.let { s ->
-            val (title, general) = SessionGrouping.folderTitle(s.cwd, state.home(s.agent))
+            val (title, general) = SessionGrouping.folderTitle(s.cwd, if (s.isLocalWorkspace) null else state.home(s.agent))
             title.takeIf { !general && it.isNotEmpty() }
         }
         return SloganContext(

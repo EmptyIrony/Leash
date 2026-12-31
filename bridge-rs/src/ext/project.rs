@@ -1,7 +1,7 @@
 //! The bridge's own extension for projects: the coordinator's tools (projects/tools.rs) and its instructions, in the
 //! conversations created for a project's coordinator. The projects are made after the hubs, so they are set later.
 
-use super::{AttachCtx, CallCtx, Extension};
+use super::{AttachCtx, CallCtx, Extension, InstructionsCtx};
 use crate::json::Value;
 use crate::projects::{Projects, WeakProjects, PROJECT_SERVER};
 use crate::rt::Cancel;
@@ -23,8 +23,8 @@ impl Extension for ProjectExtension {
         let Some(pid) = cx.project else { return Ok(Value::Null) };
         Ok(self.projects().and_then(|p| p.attach_binding(pid, cx.forked_from)).unwrap_or_else(|| obj! { "project" => pid }))
     }
-    fn instructions_for(&self, b: &Value, session_id: Option<&str>) -> Result<Option<String>, String> {
-        Ok(self.projects().and_then(|p| p.instructions_for(b, session_id)))
+    fn instructions_for(&self, b: &Value, cx: &InstructionsCtx) -> Result<Option<String>, String> {
+        Ok(self.projects().and_then(|p| p.instructions_for(b, cx.session_id)))
     }
     fn tools(&self, b: &Value) -> Result<Vec<Value>, String> { Ok(self.projects().map(|p| p.tool_defs(b.get("project").str_or_empty())).unwrap_or_default()) }
     fn call(&self, tool: &str, args: &Value, cx: &CallCtx, _: &Cancel) -> Result<Value, String> {

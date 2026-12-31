@@ -14,6 +14,7 @@ use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, RewindRefusa
 use crate::rt;
 use crate::text::js_trim;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 const MAX_CHECKPOINT_SESSIONS: usize = 200;
 const MAX_CHECKPOINTS_PER_SESSION: usize = 40;
@@ -565,6 +566,7 @@ impl Hub {
             return Err(RpcError::of(-32025, CallProblem { rewind: Some(why), ..CallFailure::RewindRefused.into() }, msg));
         }
 
+        let gone;
         let (epoch, last_seq, cp_snapshot) = {
             let mut st = self.lock();
             if !Self::same_agent(&st, agent) {
@@ -573,6 +575,7 @@ impl Hub {
             let Some(s) = st.sessions.get_mut(sid) else {
                 return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session"));
             };
+            gone = updates_from(s, target.first_seq);
             truncate_session_before(s, target.first_seq);
             let epoch = s.epoch.clone();
             let last_seq = s.seq;
@@ -585,6 +588,7 @@ impl Hub {
             self.broadcast(protocol::push("session_rewound", &SessionRewoundPush { agent_id: self.id.clone(), session_id: sid.to_string(), epoch: epoch.clone(), last_seq }));
             (epoch, last_seq, snap)
         };
+        self.abandoned(sid, Some(&gone), None);
 
         let h = self.clone();
         rt::spawn("save-checkpoints", move || h.persist_checkpoints_snapshot(cp_snapshot));
@@ -701,6 +705,8 @@ impl Hub {
             air_message_id,
             true,
         )?;
+        let gone = self.lock().sessions.get(sid).map(|s| updates_from(s, target.first_seq)).unwrap_or_default();
+        self.abandoned(sid, Some(&gone), Some(&new_sid));
         Ok(protocol::to_value(&UndoResult {
             mode: UndoKind::Fork,
             session_id: sid.to_string(),
@@ -942,6 +948,8 @@ impl Hub {
             }
         }
         self.sync_session_options(agent, &new_sid, &parent_cfg, &parent_modes);
+        // from its first prompt on: the new conversation knows nothing of it
+        self.abandoned(sid, None, None);
 
         Ok(protocol::to_value(&UndoResult {
             mode: UndoKind::NewSession,
@@ -953,6 +961,14 @@ impl Hub {
             files_reverted,
             reverted_file_count,
         }))
+    }
+
+    /// The extensions hear that nobody goes on with a conversation, or with the part of it that was undone (`gone`); `heir` is
+    /// the new conversation that has the rest. A plain fork is none of that: the conversation it came from goes on.
+    pub(crate) fn abandoned(&self, sid: &str, gone: Option<&[Arc<Value>]>, heir: Option<&str>) {
+        let Some(e) = &self.extensions else { return };
+        let undone = |text: &str| gone.unwrap_or_default().iter().any(|u| u.to_json().contains(text));
+        e.abandoned(&self.id, sid, gone.map(|_| &undone as &dyn Fn(&str) -> bool), heir);
     }
 
     /// A conversation branched off a project's one is read the same way; projects/ hears of it.
@@ -1005,6 +1021,12 @@ impl Hub {
             }
         }
     }
+}
+
+/// What the conversation got from `first_seq` on.
+fn updates_from(s: &Session, first_seq: u64) -> Vec<Arc<Value>> {
+    let old = s.archive.iter().filter(|a| a.first_seq >= first_seq).map(|a| Arc::new(a.ev.update.clone()));
+    old.chain(s.events.iter().filter(|e| e.seq >= first_seq).map(|e| e.update.clone())).collect()
 }
 
 /// Truncate a session's in-memory archive, live event log, and media references strictly before `cut_seq`.

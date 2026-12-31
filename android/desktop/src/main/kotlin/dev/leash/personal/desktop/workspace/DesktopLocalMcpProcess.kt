@@ -1,6 +1,5 @@
 package dev.leash.personal.desktop.workspace
 
-import dev.leash.personal.core.protocol.WorkspacePeerPlatform
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.CompletableFuture
@@ -29,9 +28,7 @@ internal class DesktopLocalMcpProcess(
     fun ask(messages: List<String>, id: Int, method: String): JsonObject {
         val command = config.command.trim()
         if (command.isEmpty()) error("MCP server '${config.name}' has no command")
-        val builder = ProcessBuilder(commandLine(command, config.args))
-        builder.environment().putAll(config.env)
-        val proc = builder.start()
+        val proc = DesktopLocalProcess.configured(command, config.args, config.env).start()
         val tree = ProcessTree(proc)
         return job.during(tree::kill) {
             try {
@@ -122,14 +119,6 @@ internal class DesktopLocalMcpProcess(
                 }
             }
         }
-    }
-
-    private fun commandLine(command: String, args: List<String>): List<String> {
-        val isWin = DesktopLocalWorkspaceConfig.detectPlatform() == WorkspacePeerPlatform.Windows
-        if (isWin && !command.endsWith(".exe", ignoreCase = true) && !command.contains('\\') && !command.contains('/')) {
-            return listOf("cmd.exe", "/c", command) + args
-        }
-        return listOf(DesktopLocalWorkspaceConfig.expandHome(command)) + args
     }
 
     /** Reads a stream to its end and keeps only the last `limit` bytes. */

@@ -17,6 +17,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -56,6 +57,25 @@ class DesktopLocalRootsTest {
         assertFalse(read(beside, config).ok)
     }
 
+    /** What a link says decides, before anything follows it: a `..` behind a name stands for all that may not be looked at. */
+    @Test fun aLinkIsReadBeforeItIsFollowed() {
+        val root = folder("picked")
+        File(folder("picked/other"), "a.txt").writeText("needle")
+        File(folder("picked/docs"), "a.txt").writeText("needle")
+        File(home, "x.txt").writeText("not yours")
+        fun link(name: String, target: String) = Files.createSymbolicLink(File(root, name).toPath(), java.nio.file.Path.of(target))
+        assumeTrue("Windows lets only some users make links", runCatching { link("bad", "docs/../other"); link("good", "docs"); link("away", home.path) }.isSuccess)
+        val config = DesktopLocalWorkspaceConfig(enabled = true).withPickedRoot(root.path)
+        assertTrue(read(root, config, "good/a.txt").ok)
+        assertTrue(request(WorkspaceRequestKind.WorkspaceTool, root, ToolCalls.write("good/new/b.txt", "b"), config).ok && File(root, "docs/new/b.txt").exists())
+        for (name in listOf("bad/a.txt", "away/x.txt")) assertTrue(read(root, config, name).error!!.contains("escapes"))
+        for (name in listOf("bad/b.txt", "away/x.txt")) assertFalse(request(WorkspaceRequestKind.WorkspaceTool, root, ToolCalls.write(name, "b"), config).ok)
+        val seen = Json.parseToJsonElement(request(WorkspaceRequestKind.Browse, root, "{}", config).payload!!).jsonObject["dirs"].toString()
+        assertTrue(seen, "good" in seen && "bad" !in seen)
+        assertFalse("nor as the folder to work in", read(File(root, "bad"), config).ok)
+        assertFalse(read(File("//host.invalid/share"), config).error!!.isEmpty())
+    }
+
     @Test fun aListInSettingsCountsInsteadOfThePickedFolders() {
         val picked = folder("picked")
         val listed = folder("listed")
@@ -87,7 +107,7 @@ class DesktopLocalRootsTest {
         val path = made.text("path")
         val cwd = made.text("cwd")
         assertTrue(File(cwd).path != File(path).path)
-        val write = request(WorkspaceRequestKind.WorkspaceTool, File(cwd), """{"tool":"Write","arguments":{"path":"new.txt","content":"from the task"}}""", config)
+        val write = request(WorkspaceRequestKind.WorkspaceTool, File(cwd), ToolCalls.write("new.txt", "from the task"), config)
         assertTrue("${write.error}", write.ok)
         git(File(path), "add", ".")
         git(File(path), "commit", "-m", "work")
@@ -144,14 +164,14 @@ class DesktopLocalRootsTest {
     }
 
     private fun payloadFor(kind: WorkspaceRequestKind, folder: File): String = when (kind) {
-        WorkspaceRequestKind.WorkspaceTool -> """{"tool":"Read","arguments":{"path":"a.txt"}}"""
+        WorkspaceRequestKind.WorkspaceTool -> ToolCalls.read("a.txt")
         WorkspaceRequestKind.Shell -> """{"command":"echo hi"}"""
         WorkspaceRequestKind.Worktree -> worktreePayload("create", listOf(folder.path, "p", "t", "leash/t"))
         else -> "{}"
     }
 
     private fun read(folder: File, config: DesktopLocalWorkspaceConfig, path: String = "a.txt") =
-        request(WorkspaceRequestKind.WorkspaceTool, folder, """{"tool":"Read","arguments":{"path":"$path"}}""", config)
+        request(WorkspaceRequestKind.WorkspaceTool, folder, ToolCalls.read("$path"), config)
 
     private fun worktree(op: String, root: File, config: DesktopLocalWorkspaceConfig, vararg args: String) =
         request(WorkspaceRequestKind.Worktree, root, worktreePayload(op, args.toList()), config)

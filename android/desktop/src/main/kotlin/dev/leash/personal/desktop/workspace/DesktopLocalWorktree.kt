@@ -15,7 +15,11 @@ import kotlinx.serialization.json.put
  * Runs Leash's project task git worktree operations (`create`, `status`, `merge`, `remove`) locally on this desktop
  * computer, matching the exact JSON contract and safety invariants of `bridge/remote/helper.mjs`.
  */
-internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()) {
+internal class DesktopLocalWorktree(
+    private val baseDir: File = defaultBaseDir(),
+    /** A command that still runs in a folder. */
+    private val runningIn: (Path) -> String? = { null },
+) {
     companion object {
         private const val GIT_TIMEOUT_MS = 120_000L
         private val ID_RE = Regex("^[\\w-]+$")
@@ -204,6 +208,7 @@ internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()
 
     internal fun merge(root: File, wtDir: File, branch: String): JsonObject {
         val dir = verifyOwnWorktree(root, wtDir)
+        busy(dir, "merged")?.let { return it }
         val head = gitOut(dir, listOf("rev-parse", "--verify", "HEAD"))
             ?: return buildJsonObject { put("merged", false); put("reason", "failed"); put("message", "the worktree has no commit") }
         if (isDirty(dir)) return buildJsonObject { put("merged", false); put("reason", "dirty") }
@@ -229,7 +234,8 @@ internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()
                 return buildJsonObject { put("merged", false); put("reason", reason); put("message", msg) }
             }
         }
-        val dropped = dropWorktree(root, dir, branch, force = false)
+        // once more: a command may have started there meanwhile
+        val dropped = runningIn(dir.toPath())?.let { false to "a command still runs in it: ${oneLine(it)}" } ?: dropWorktree(root, dir, branch, force = false)
         val newHead = gitOut(root, listOf("rev-parse", "--verify", "HEAD")).orEmpty()
         return buildJsonObject {
             put("merged", true)
@@ -242,6 +248,7 @@ internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()
 
     internal fun remove(root: File, wtDir: File, branch: String, base: String, baseHead: String, force: Boolean): JsonObject {
         val dir = verifyOwnWorktree(root, wtDir)
+        busy(dir, "removed")?.let { return it }
         val exists = dir.exists()
         val dirty = exists && isDirty(dir)
         val ref = "refs/heads/$branch"
@@ -264,6 +271,7 @@ internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()
                 put("dirty", dirty)
             }
         }
+        busy(dir, "removed")?.let { return it }
         val (removed, msg) = dropWorktree(root, dir, "", force = dirty || force)
         val branchGone = removed && hasBranch && gitOk(root, listOf("branch", "-D", "--", branch))
         return buildJsonObject {
@@ -272,6 +280,13 @@ internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()
             msg?.let { put("message", it) }
         }
     }
+
+    /** The refusal while a command in the background still writes to the worktree, whether or not work may be lost. */
+    private fun busy(dir: File, what: String): JsonObject? = runningIn(dir.toPath())?.let { command ->
+        buildJsonObject { put(what, false); put("reason", "busy"); put("message", oneLine(command)) }
+    }
+
+    private fun oneLine(command: String) = command.lineSequence().joinToString(" ").take(200)
 
     private fun verifyOwnWorktree(root: File, wtDir: File): File {
         val base = realPath(baseDir)
@@ -337,7 +352,7 @@ internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()
     }
 
     private fun runGit(cwd: File, args: List<String>): GitResult {
-        val pb = ProcessBuilder(listOf("git") + args).directory(cwd)
+        val pb = DesktopLocalProcess.builder(listOf("git") + args).directory(cwd)
         pb.environment()["LC_ALL"] = "C"
         pb.environment()["GIT_TERMINAL_PROMPT"] = "0"
         pb.environment()["GIT_EDITOR"] = "true"

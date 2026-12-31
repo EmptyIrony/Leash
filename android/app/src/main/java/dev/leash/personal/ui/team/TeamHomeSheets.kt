@@ -36,6 +36,7 @@ import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.Haptic
 import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.core.folderShown
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.team.TeamMember
 import dev.leash.personal.core.team.TeamPresence
@@ -239,7 +240,7 @@ fun TeamNewThreadSheet(
                                     Text(s.displayTitle ?: s.shortId, style = Leash.type.body, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                         if (s.running) Box(Modifier.size(6.dp).clip(CircleShape).background(c.running))
-                                        Text(state.shortPath(s.cwd, s.agent), style = Leash.type.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f, fill = false))
+                                        Text(state.folderShown(s), style = Leash.type.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f, fill = false))
                                         s.updatedAtMs?.let { ts ->
                                             Text("· ${TeamScheduleText.relativeTime(ts)}", style = Leash.type.caption, color = c.textSecondary, maxLines = 1)
                                         }
