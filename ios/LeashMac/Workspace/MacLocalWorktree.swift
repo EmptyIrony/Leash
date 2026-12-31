@@ -29,7 +29,7 @@ struct MacLocalWorktree {
         case "status":
             guard !args.isEmpty else { throw MacWorkspaceError("missing worktree status path") }
             // one that is gone is an answer, not an error
-            if MacPath.canonical(roots.home.expandTilde(args[0])) == nil {
+            if MacPathWalk.canonical(roots.home.expandTilde(args[0]), near: [roots.home.path]) == nil {
                 obj = ["exists": false]
             } else {
                 obj = try status(dir: try roots.validated(args[0]), base: arg(1), baseHead: arg(2))
@@ -193,8 +193,8 @@ struct MacLocalWorktree {
     private func verifyOwnWorktree(root: String, tree: String) throws -> String {
         let asked = roots.home.expandTilde(tree)
         let name = (asked as NSString).lastPathComponent
-        let parent = MacPath.canonical((asked as NSString).deletingLastPathComponent)
-        let dir = MacPath.canonical(asked) ?? parent.map { "\($0)/\(name)" } ?? asked
+        let parent = MacPathWalk.canonical((asked as NSString).deletingLastPathComponent, near: [root, roots.home.path])
+        let dir = MacPathWalk.canonical(asked, near: [root, roots.home.path]) ?? parent.map { "\($0)/\(name)" } ?? asked
         guard MacWorkspaceRoots.managedWorktree(dir, home: roots.home) == dir else {
             throw MacWorkspaceError("not a worktree of a project: \(dir)")
         }
@@ -202,7 +202,7 @@ struct MacLocalWorktree {
         let found = list.split(whereSeparator: \.isNewline).contains { line in
             guard line.hasPrefix("worktree ") else { return false }
             let listed = String(line.dropFirst("worktree ".count))
-            return listed == dir || MacPath.canonical(listed) == dir
+            return listed == dir || MacPathWalk.canonical(listed, near: [root]) == dir
         }
         guard found else { throw MacWorkspaceError("this repository has no worktree \(dir)") }
         return dir

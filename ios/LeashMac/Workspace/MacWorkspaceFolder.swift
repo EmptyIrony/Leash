@@ -14,26 +14,39 @@ struct MacWorkspaceFolder: Sendable {
     /// Where `input` really is, links followed. It need not exist, but what does exist of it must be inside the root.
     /// Relative to the root; an absolute path is taken as well, when it is inside.
     func resolve(_ input: String) throws -> String {
+        switch try follow(input) {
+        case .found(let path): return path
+        case .missing(let existing, let rest): return rest.reduce(existing) { ($0 == "/" ? "" : $0) + "/" + $1 }
+        case .deadLink, .elsewhere: throw MacWorkspaceError("path escapes workspace root: \(input)")
+        }
+    }
+
+    /// The same for something that must be there.
+    func existing(_ input: String) throws -> String {
+        guard case .found(let path) = try follow(input) else { throw MacWorkspaceError("File does not exist: \(input)") }
+        return path
+    }
+
+    private func follow(_ input: String) throws -> MacPathWalk.End {
         guard !input.isEmpty else { throw MacWorkspaceError("path must not be empty") }
         guard !input.contains("\0") else { throw MacWorkspaceError("path must not contain a NUL byte") }
         let escapes = MacWorkspaceError("path escapes workspace root: \(input)")
-        let absolute = input.hasPrefix("/")
-        var parts: [Substring] = []
-        for part in input.split(separator: "/") where part != "." {
-            guard part == ".." else { parts.append(part); continue }
-            if parts.popLast() == nil, !absolute { throw escapes }
+        var spelled = input
+        if !input.hasPrefix("/") {
+            var depth = 0
+            for part in input.split(separator: "/") where part != "." {
+                depth += part == ".." ? -1 : 1
+                if depth < 0 { throw escapes }
+            }
+            spelled = root + "/" + input
         }
-        var probe = (absolute ? "" : root == "/" ? "" : root) + parts.map { "/" + $0 }.joined()
-        var missing: [String] = []
-        while !probe.isEmpty, !MacPath.hasEntry(probe) {
-            missing.append((probe as NSString).lastPathComponent)
-            probe = String(probe[..<(probe.lastIndex(of: "/") ?? probe.startIndex)])
+        let end = MacPathWalk.follow(MacPathWalk.normalized(spelled), near: [root])
+        switch end {
+        case .found(let real), .missing(let real, _): guard MacPath.isInside(real, root) else { throw escapes }
+        case .deadLink: throw MacWorkspaceError("cannot resolve path '\(input)': a link in it leads nowhere")
+        case .elsewhere: throw escapes
         }
-        guard let canonical = MacPath.canonical(probe.isEmpty ? "/" : probe) else {
-            throw MacWorkspaceError("cannot resolve path '\(input)': a link in it leads nowhere")
-        }
-        guard MacPath.isInside(canonical, root) else { throw escapes }
-        return missing.reversed().reduce(canonical) { ($0 == "/" ? "" : $0) + "/" + $1 }
+        return end
     }
 
     /// Relative to the root, "." for the root itself.
@@ -44,14 +57,41 @@ struct MacWorkspaceFolder: Sendable {
         return String(path.dropFirst(base == "/" ? 1 : base.count + 1))
     }
 
-    enum Kind { case file, folder, other }
+    enum Kind { case file, folder, link, other }
 
-    /// Follows a link at the end.
-    static func info(_ path: String) -> (kind: Kind, size: Int, mode: mode_t)? {
+    struct Info {
+        let kind: Kind
+        let size: Int
+        let mode: mode_t
+        /// Seconds since 1970.
+        let modified: TimeInterval
+        /// See `MacCloudFiles`.
+        let isNotHere: Bool
+
+        init(_ info: stat) {
+            switch info.st_mode & S_IFMT {
+            case S_IFREG: kind = .file
+            case S_IFDIR: kind = .folder
+            case S_IFLNK: kind = .link
+            default: kind = .other
+            }
+            size = Int(info.st_size)
+            mode = info.st_mode & 0o7777
+            modified = TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9
+            isNotHere = MacCloudFiles.isNotHere(info)
+        }
+    }
+
+    /// Follows a link at the end, unless `link` asks for the link itself.
+    static func info(_ path: String, link: Bool = false) -> Info? {
         var info = stat()
-        guard stat(path, &info) == 0 else { return nil }
-        let type = info.st_mode & S_IFMT
-        return (type == S_IFREG ? .file : type == S_IFDIR ? .folder : .other, Int(info.st_size), info.st_mode & 0o7777)
+        return (link ? lstat(path, &info) : stat(path, &info)) == 0 ? Info(info) : nil
+    }
+
+    /// Refuses a file that would have to be downloaded first.
+    static func checkIsHere(_ info: Info, _ name: String) throws {
+        guard info.isNotHere else { return }
+        throw MacWorkspaceError("\(name) is in the cloud and not downloaded to this Mac. Download it first: `brctl download <path>` through Bash for iCloud Drive, or the user does it in Finder.")
     }
 
     // MARK: walking

@@ -73,7 +73,10 @@ final class MacRequestRegistry: @unchecked Sendable {
 enum MacWorkerThread {
     static func run<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
-            let thread = Thread { continuation.resume(with: Result(catching: body)) }
+            let thread = Thread {
+                MacCloudFiles.neverDownload()
+                continuation.resume(with: Result(catching: body))
+            }
             thread.name = "dev.leash.workspace"
             thread.qualityOfService = .userInitiated
             thread.stackSize = 1 << 20

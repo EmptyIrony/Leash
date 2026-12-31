@@ -113,8 +113,10 @@ struct MacInspectorFiles {
         var dirs: [String] = []
         var files: [String] = []
         for name in try FileManager.default.contentsOfDirectory(atPath: shown) where !name.hasPrefix(".") {
-            guard let info = MacWorkspaceFolder.info(shown + "/" + name) else { continue }
-            if info.kind == .folder { dirs.append(name) } else { files.append(name) }
+            // what a link leads to is looked at only when it is in this workspace
+            guard let info = MacWorkspaceFolder.info(shown + "/" + name, link: true) else { continue }
+            let isFolder = info.kind == .folder || (info.kind == .link && (try? folder.existing(shown + "/" + name)).map(MacPath.isFolder) == true)
+            if isFolder { dirs.append(name) } else { files.append(name) }
         }
         dirs.sort { $0.localizedStandardCompare($1) == .orderedAscending }
         files.sort { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -153,6 +155,7 @@ struct MacInspectorFiles {
         let path = try folder.resolve(input)
         guard let info = MacWorkspaceFolder.info(path) else { throw MacWorkspaceError("file not found: \(input)") }
         guard info.kind == .file else { throw MacWorkspaceError("not a regular file: \(input)") }
+        try MacWorkspaceFolder.checkIsHere(info, input)
         return (path, info.size)
     }
 

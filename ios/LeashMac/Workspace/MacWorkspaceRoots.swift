@@ -4,12 +4,21 @@ import Foundation
 /// those the user picked on this Mac. The bridge's word alone opens nothing.
 struct MacWorkspaceRoots: Sendable {
     let home: MacLocalHome
-    /// Canonical paths of the folders that exist.
-    private let permitted: [String]
+    private let chosen: [String]
 
     init(home: MacLocalHome, config: MacLocalWorkspaceConfig) {
         self.home = home
-        permitted = config.permittedRoots.compactMap { MacPath.canonical(home.expandTilde($0)) }
+        chosen = config.permittedRoots.map(home.expandTilde)
+    }
+
+    /// Canonical paths of the folders that exist. One on another volume counts only for a folder on that volume: a share
+    /// that does not answer must not hold up the work on this Mac's own disk.
+    private func permitted(near folder: String) -> [String] {
+        let place = MacPathWalk.remotePlace(folder)
+        return chosen.compactMap { root in
+            guard let other = MacPathWalk.remotePlace(root) else { return MacPath.canonical(root) }
+            return other == place ? MacPath.canonical(root) : nil
+        }
     }
 
     /// The canonical path of the folder a request works in.
@@ -30,7 +39,7 @@ struct MacWorkspaceRoots: Sendable {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             throw MacWorkspaceError("workspace root is missing")
         }
-        guard let folder = MacPath.canonical(home.expandTilde(raw)), MacPath.isFolder(folder) else {
+        guard let folder = MacPathWalk.canonical(home.expandTilde(raw), near: chosen), MacPath.isFolder(folder) else {
             throw MacWorkspaceError("workspace root does not exist: \(raw)")
         }
         return folder
@@ -40,7 +49,7 @@ struct MacWorkspaceRoots: Sendable {
         MacWorkspaceError("\(folder) is not a folder the user allowed on this Mac: they can start a conversation in it on the Mac, or add it to Allowed Folders in Leash's settings there")
     }
 
-    private func isPermitted(_ folder: String) -> Bool { permitted.contains { MacPath.isInside(folder, $0) } }
+    private func isPermitted(_ folder: String) -> Bool { permitted(near: folder).contains { MacPath.isInside(folder, $0) } }
 
     // MARK: worktrees
 
@@ -59,27 +68,27 @@ struct MacWorkspaceRoots: Sendable {
     /// A task's worktree is as good as the repository it was made from.
     private func belongsToPermitted(worktree folder: String) -> Bool {
         guard let tree = Self.managedWorktree(folder, home: home), let git = Self.gitFolder(of: tree) else { return false }
-        return isPermitted(git) || permitted.contains { Self.gitFolder(around: $0) == git }
+        return isPermitted(git) || permitted(near: git).contains { Self.gitFolder(around: $0) == git }
     }
 
     private func sharesRepository(_ folder: String) -> Bool {
         guard let git = Self.gitFolder(of: folder) else { return false }
-        return permitted.contains { Self.gitFolder(around: $0) == git }
+        return permitted(near: git).contains { Self.gitFolder(around: $0) == git }
     }
 
     /// The git folder all worktrees of a repository share, read from `.git` in `folder` itself.
     static func gitFolder(of folder: String) -> String? {
-        let entry = folder + "/.git"
-        if MacPath.isFolder(entry) { return MacPath.canonical(entry) }
+        guard let entry = MacPathWalk.canonical(folder + "/.git", near: [folder]) else { return nil }
+        if MacPath.isFolder(entry) { return entry }
         // a worktree or submodule: a file that says where to look
         guard let line = firstLine(entry), line.hasPrefix("gitdir:") else { return nil }
         let target = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
-        guard let own = MacPath.canonical(target.hasPrefix("/") ? target : folder + "/" + target) else { return nil }
+        guard let own = MacPathWalk.canonical(target.hasPrefix("/") ? target : folder + "/" + target, near: [folder]) else { return nil }
         guard let common = firstLine(own + "/commondir") else { return own }
-        return MacPath.canonical(common.hasPrefix("/") ? common : own + "/" + common)
+        return MacPathWalk.canonical(common.hasPrefix("/") ? common : own + "/" + common, near: [folder])
     }
 
-    private static func gitFolder(around folder: String) -> String? {
+    static func gitFolder(around folder: String) -> String? {
         var at = folder
         while true {
             if let git = gitFolder(of: at) { return git }

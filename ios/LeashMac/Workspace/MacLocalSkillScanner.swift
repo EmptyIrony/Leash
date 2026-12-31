@@ -27,13 +27,19 @@ enum MacLocalSkillScanner {
         var byName: [String: DiscoveredSkill] = [:]
         let fm = FileManager.default
         for (dirPath, source) in roots where !dirPath.isEmpty {
+            // a repository's links may not lead out of it
+            func mayRead(_ path: String) -> Bool {
+                guard source == "project", let projectRoot else { return true }
+                return MacPathWalk.canonical(path, near: [projectRoot]).map { MacPath.isInside($0, projectRoot) } ?? false
+            }
+            guard mayRead(dirPath) else { continue }
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: dirPath, isDirectory: &isDir), isDir.boolValue else { continue }
             guard let children = try? fm.contentsOfDirectory(atPath: dirPath) else { continue }
             for child in children.sorted() where !child.hasPrefix(".") {
                 let skillDir = (dirPath as NSString).appendingPathComponent(child)
                 let skillFile = (skillDir as NSString).appendingPathComponent("SKILL.md")
-                guard fm.fileExists(atPath: skillFile),
+                guard mayRead(skillFile), fm.fileExists(atPath: skillFile),
                       let text = try? String(contentsOfFile: skillFile, encoding: .utf8)
                 else { continue }
                 let (name, desc) = parseSkillFrontmatter(text: text, fallbackName: child)
