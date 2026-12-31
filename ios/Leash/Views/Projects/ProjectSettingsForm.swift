@@ -13,6 +13,14 @@ struct ProjectSettingsForm: View {
 
     private var projects: ProjectsModel { .shared }
     private var card: String { project.id + ".settings" }
+    /// The computer the project works on, when it would refuse the folder in the field.
+    private var refusingPeer: WorkspacePeerSummary? {
+        guard let id = project.workspace?.peerId, let peer = projects.app.workspacePeers.first(where: { $0.peerId == id && $0.online }) else { return nil }
+        #if os(macOS)
+        if id == MacLocalWorkspaceController.shared.config.peerId { return nil }
+        #endif
+        return peer.permits(folder) ? nil : peer
+    }
     private var changed: Bool {
         name.trimmed != project.name || tint != project.tint || folder != project.cwd || wakes != project.wakes.enabled
     }
@@ -60,7 +68,12 @@ struct ProjectSettingsForm: View {
                     NewProjectFolderRow(agent: project.agent, folder: folder, fallback: "Agent's home folder", browsing: $browsing)
                 }
             } footer: {
-                Text("Applies to tasks started from now on")
+                VStack(alignment: .leading, spacing: 6) {
+                    if let peer = refusingPeer {
+                        Text(verbatim: peer.notPermittedHint).foregroundStyle(Theme.attention)
+                    }
+                    Text("Applies to tasks started from now on")
+                }
             }
             Section {
                 Toggle("Tell the coordinator when tasks change", isOn: $wakes)

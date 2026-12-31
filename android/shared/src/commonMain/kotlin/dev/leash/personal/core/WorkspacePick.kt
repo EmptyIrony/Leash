@@ -3,6 +3,7 @@ package dev.leash.personal.core
 import dev.leash.personal.core.protocol.SessionWorkspaceRef
 import dev.leash.personal.core.protocol.WorkspaceMcpServerInfo
 import dev.leash.personal.core.protocol.WorkspacePeerSummary
+import dev.leash.personal.ui.welcome.FolderPaths
 
 /**
  * Where a form starts its conversation or project: on the bridge's computer ([id] null) or in the local workspace of a
@@ -38,6 +39,15 @@ data class WorkspacePick(val id: String?, val peer: WorkspacePeerSummary?, val o
             return WorkspacePick(id, peer, online = peer?.online == true)
         }
     }
+}
+
+/**
+ * Whether agents may work in [folder] on this computer, as far as its announced folders tell: it lies in one of them. A
+ * task's worktree is left to that computer, which knows the repository it belongs to; so is an empty field.
+ */
+fun WorkspacePeerSummary.permits(folder: String): Boolean {
+    val path = FolderPaths.expandHome(folder, home)
+    return path.isEmpty() || SessionSummary.isTaskWorktreePath(path) || roots.any { isInsideFolder(path, it) }
 }
 
 /** The desktop folder a conversation works in; null when it runs on the bridge's computer. */

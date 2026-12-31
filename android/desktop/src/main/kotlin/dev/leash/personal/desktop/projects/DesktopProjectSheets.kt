@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.WorkspacePick
 import dev.leash.personal.core.createProject
+import dev.leash.personal.core.permits
 import dev.leash.personal.core.protocol.Project
 import dev.leash.personal.core.protocol.ProjectTint
 import dev.leash.personal.core.protocol.WorkspacePeerSummary
@@ -63,6 +64,7 @@ import dev.leash.personal.desktop.res.proj_new
 import dev.leash.personal.desktop.res.proj_settings
 import dev.leash.personal.desktop.res.ws_choose_folder
 import dev.leash.personal.desktop.res.ws_location_label
+import dev.leash.personal.desktop.res.ws_not_permitted
 import dev.leash.personal.desktop.res.ws_peer_offline
 import dev.leash.personal.desktop.settings.FormField
 import dev.leash.personal.desktop.settings.pickLocalDirectory
@@ -290,6 +292,9 @@ internal fun DesktopNewProjectSheet(
                     }
                 }
                 FormField(folder, { folder = it }, if (activePeer != null) "~/…" else state.home(agent).orEmpty(), mono = true)
+                if (activePeer != null && !isThisPc && pick.online && !activePeer.permits(folder)) {
+                    SheetBanner(stringResource(Res.string.ws_not_permitted, activePeer.name), Icons.Outlined.ErrorOutline, c.attention)
+                }
                 if (activePeer != null) {
                     Text(stringResource(Res.string.proj_local_footer, activePeer.name), style = DeskType.of(11f), color = c.textTertiary)
                 }
@@ -412,6 +417,10 @@ internal fun DesktopProjectSettingsSheet(
                     }
                 }
                 FormField(folder, { folder = it }, p.cwd, mono = true)
+                val peer = ws?.let { w -> state.workspacePeers.firstOrNull { it.peerId == w.peerId && it.online } }
+                if (peer != null && !isThisPc && !peer.permits(folder)) {
+                    SheetBanner(stringResource(Res.string.ws_not_permitted, peer.name), Icons.Outlined.ErrorOutline, c.attention)
+                }
                 Text(stringResource(Res.string.proj_form_folder_footer), style = DeskType.of(11f), color = c.textTertiary)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -35,6 +35,14 @@ struct NewProjectForm: View {
     private var pick: WorkspacePick { WorkspacePick(id: selectedPeerId, peers: peers, last: lastPeer) }
     private var peerChoices: [WorkspacePeerSummary] { pick.choices(from: peers) }
     private var activePeer: WorkspacePeerSummary? { pick.peer }
+    /// The computer that would refuse the folder in the field: it is none of those its user allowed there.
+    private var refusingPeer: WorkspacePeerSummary? {
+        guard let peer = activePeer, !pick.isOffline, !peer.permits(localFolder) else { return nil }
+        #if os(macOS)
+        if isThisMac(peer) { return nil }
+        #endif
+        return peer
+    }
     private var canCreate: Bool {
         let hasFolder = activePeer == nil || !localFolder.trimmed.isEmpty
         return !name.trimmed.isEmpty && ready(agent) && hasFolder && !pick.isOffline && !projects.isStale
@@ -158,7 +166,7 @@ struct NewProjectForm: View {
         let recents = projects.app.recentLocalFolders(peerId: peer.peerId) + peer.roots.filter { !projects.app.recentLocalFolders(peerId: peer.peerId).contains($0) }
         return Section {
             HStack(spacing: 8) {
-                TextField("Folder", text: $localFolder, prompt: Text(verbatim: peer.home))
+                TextField("Folder", text: $localFolder, prompt: Text(verbatim: "~/…"))
                     .font(.system(.body, design: .monospaced))
                     #if os(iOS)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -211,7 +219,12 @@ struct NewProjectForm: View {
         } header: {
             Text("Folder")
         } footer: {
-            Text("Tasks and git worktrees run locally on \(peer.name).")
+            VStack(alignment: .leading, spacing: 6) {
+                if let peer = refusingPeer {
+                    Text(verbatim: peer.notPermittedHint).foregroundStyle(Theme.attention)
+                }
+                Text("Tasks and git worktrees run locally on \(peer.name).")
+            }
         }
     }
 
@@ -251,7 +264,7 @@ struct NewProjectForm: View {
         selectedMcpIds = Set(peer.mcpServers.filter { $0.error == nil }.map(\.id))
         selectedSkillNames = Set(peer.skills.map(\.name))
         if localFolder.trimmed.isEmpty {
-            localFolder = projects.app.recentLocalFolders(peerId: peer.peerId).first ?? peer.roots.first ?? peer.home
+            localFolder = projects.app.recentLocalFolders(peerId: peer.peerId).first ?? peer.roots.first ?? ""
         }
     }
 

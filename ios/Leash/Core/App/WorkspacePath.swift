@@ -15,6 +15,19 @@ enum WorkspacePath {
         parts(path, windows: isWindows(path)).last ?? path
     }
 
+    /// "~", "~/…" and "~\\…" in full, for the desktop whose home folder is `home`.
+    static func expandHome(_ raw: String, home: String?) -> String {
+        let path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard path == "~" || path.hasPrefix("~/") || path.hasPrefix("~\\"), let home, !home.isEmpty else { return path }
+        if path == "~" { return home }
+        let rest = String(path.dropFirst(2))
+        if home.contains("\\") && !home.contains("/") {
+            let tail = rest.replacingOccurrences(of: "/", with: "\\")
+            return home.hasSuffix("\\") ? home + tail : home + "\\" + tail
+        }
+        return (home as NSString).appendingPathComponent(rest)
+    }
+
     /// Whether `path` is `folder` or in it. Windows paths take either slash and any case.
     static func contains(_ path: String, in folder: String) -> Bool {
         let windows = isWindows(folder)

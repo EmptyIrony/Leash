@@ -55,6 +55,22 @@ class WorkspacePickTest {
         assertEquals(emptyList<String>(), after.ref("C:\\x", off, setOf("build"))?.skills)
     }
 
+    @Test fun aFolderOutsideTheAnnouncedOnesIsNotPermitted() {
+        val nothing = peer("a")
+        assertFalse(nothing.permits("C:\\Work\\App"))
+        assertFalse(nothing.permits("~"))
+        assertTrue("nothing entered yet", nothing.permits(" "))
+        val some = nothing.copy(roots = listOf("C:\\Work\\App", "C:\\Users\\me\\code"))
+        assertTrue(some.permits("c:/work/app"))
+        assertTrue(some.permits("C:\\Work\\App\\src"))
+        assertTrue(some.permits("~\\code\\x"))
+        assertTrue(some.permits("~/code"))
+        assertFalse(some.permits("C:\\Work"))
+        assertFalse(some.permits("C:\\Work\\App2"))
+        assertTrue("a whole drive", nothing.copy(roots = listOf("D:\\")).permits("D:\\x"))
+        assertTrue("that computer knows whose worktree it is", nothing.permits("C:\\Users\\me\\.leash\\worktrees\\p\\t"))
+    }
+
     @Test fun aTasksWorktreeIsNoRecentFolder() {
         fun session(id: String, root: String) = SessionSummary(id, "claude", root, null, 0L, false, 0, workspace = SessionWorkspaceRef(peerId = "a", root = root))
         val state = AppState(sessions = listOf(session("task", "C:\\Users\\me\\.leash\\worktrees\\p\\t"), session("own", "C:\\Work\\App")))

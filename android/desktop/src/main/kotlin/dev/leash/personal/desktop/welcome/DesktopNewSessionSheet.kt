@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.WorkspacePick
+import dev.leash.personal.core.permits
 import dev.leash.personal.core.protocol.WorkspacePeerSummary
 import dev.leash.personal.core.toProblem
 import dev.leash.personal.desktop.app.LocalDesktopShell
@@ -71,6 +72,7 @@ import dev.leash.personal.desktop.res.newsession_subtitle
 import dev.leash.personal.desktop.res.newsession_title
 import dev.leash.personal.desktop.res.ws_choose_folder
 import dev.leash.personal.desktop.res.ws_no_recent_local_hint
+import dev.leash.personal.desktop.res.ws_not_permitted
 import dev.leash.personal.desktop.res.ws_peer_offline
 import dev.leash.personal.desktop.settings.pickLocalDirectory
 import dev.leash.personal.desktop.ui.DeskTooltip
@@ -181,6 +183,7 @@ private fun NewSessionContent(
     val activeHome = activePeer?.home ?: state.home(agent)
     val resolvedPath = selectedFolder?.takeIf { folderPath == displayPath(it) } ?: FolderPaths.expandHome(folderPath, activeHome)
     val canStart = resolvedPath.isNotEmpty() && ready && creating == null && !pick.blocked
+    val notPermitted = activePeer != null && !isLocalThisComputer && pick.online && !activePeer.permits(resolvedPath)
     // one height across agents, so switching never resizes the sheet; short only when no agent has any
     val wellHeight = if (agentIds.any { state.recentFolders(it).isNotEmpty() } || recent.isNotEmpty()) 216.dp else 140.dp
 
@@ -348,6 +351,9 @@ private fun NewSessionContent(
                             runCatching { fieldFocus.requestFocus() }
                         }
                     }
+                }
+                AnimatedVisibility(notPermitted) {
+                    SheetBanner(stringResource(Res.string.ws_not_permitted, activePeer?.name.orEmpty()), LeashIcons.warning, c.attention)
                 }
             }
 
