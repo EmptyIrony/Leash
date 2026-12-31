@@ -260,7 +260,9 @@ the markdown image loading; now 0).
 - 2027-01-01 (thought translation): `translation/` translates Gemini's thoughts on this PC. The models are Mozilla's Firefox
   Translations ones (MPL 2.0, credited in the section's footer), downloaded from Firefox's own CDN into
   `%APPDATA%\Leash\Models\translation` (about 52 MB for Chinese) once the user turns it on; off by default, as on Android. They
-  are run by our own Kotlin code (`MarianTranslator`, floats, one low-priority thread), so no native library ships. Versions, sizes
+  are run by our own Kotlin code (`MarianTranslator`, floats, one low-priority thread), so no native library ships. In
+  Chinese, the words of `DeveloperTerms` stay English (`TermKeeper`: they go through the model as "X1", "X2", and a sentence that
+  loses or doubles one is translated plainly); try the model on a word before adding it. Versions, sizes
   and SHA-256 are pinned in the generated `TranslationPackTable.kt` (`node tools/gen-translation-packs.mjs`; a new version is
   downloaded in place of the old one). `MozillaTranslationBackendTest` translates for real when `LEASH_TRANSLATION_MODELS` names a
   folder with an installed model, and skips that otherwise. Screens: `translation-*`.

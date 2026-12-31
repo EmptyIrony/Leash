@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Thought translation on Windows: Mozilla's Firefox Translations models (MPL 2.0), run by [MarianTranslator] on this PC, which the
- * text never leaves. One thread of the lowest priority does all the work, so the window stays smooth. The model (about 130 MB in
+ * text never leaves; in Chinese, [DeveloperTerms] stay English. One thread of the lowest priority does all the work, so the window stays smooth. The model (about 130 MB in
  * memory) is loaded for the first text and dropped after [idle] without one.
  */
 internal class MozillaTranslationBackend(
