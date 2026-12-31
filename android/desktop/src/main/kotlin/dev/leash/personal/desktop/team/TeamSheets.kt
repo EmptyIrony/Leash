@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.core.folderShown
 import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamMember
 import dev.leash.personal.core.team.TeamPresence
@@ -272,7 +273,7 @@ private fun NewThreadForm(members: List<TeamMember>, initialAgent: String?, onDi
                     } else {
                         LazyColumn(Modifier.fillMaxSize().padding(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             items(conversations, key = { it.id }) { s ->
-                                ConversationRow(s, state.shortPath(s.cwd, s.agent), s.lockedBy != null, s.id == existing && s.lockedBy == null, onSelect = { existing = s.id })
+                                ConversationRow(s, state.folderShown(s), s.lockedBy != null, s.id == existing && s.lockedBy == null, onSelect = { existing = s.id })
                             }
                         }
                     }

@@ -2,6 +2,7 @@ package dev.leash.personal.ui.list
 
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.core.folderShown
 import dev.leash.personal.core.team.TeamThread
 
 /**
@@ -43,7 +44,7 @@ object QuickJump {
                     out += Entry("ses:" + s.id, Kind.Session(s), boost - i)
                 }
             } else {
-                val text = (s.displayTitle ?: "") + " " + state.shortPath(s.cwd, s.agent) + " " + state.agentLabel(s.agent)
+                val text = (s.displayTitle ?: "") + " " + state.folderShown(s) + " " + state.agentLabel(s.agent)
                 fuzzyScore(q, text)?.let {
                     val boost = if (s.pendingCount > 0) 40 else if (s.running) 20 else 0
                     out += Entry("ses:" + s.id, Kind.Session(s), it + boost)

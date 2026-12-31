@@ -444,6 +444,8 @@ class ChatStoreTest {
         assertEquals(3, c.adds)
         assertEquals(1, c.dels)
         assertEquals("new.txt", c.files[0].relative("/p"))
+        assertEquals("/p/new.txt", c.files[0].relative("/p/n"))
+        assertEquals("src\\a b.kt", TurnChanges.File("C:\\App\\src\\a b.kt", created = false).relative("c:\\app"))
         assertTrue(c.canCommit)
         s.feed(jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "g", "title" to "git commit", "kind" to "execute", "status" to "completed", "rawInput" to jsonObj("command" to "git -C /p commit -m x"), "_meta" to notes(commit = true)))
         assertFalse(s.displayItems().filterIsInstance<DisplayItem.Changes>().single().changes.canCommit)
