@@ -138,8 +138,8 @@ import dev.leash.personal.ui.res.Res as SharedRes
  */
 internal suspend fun startSecondOpinion(model: AppModel, state: AppState, store: ChatStore, peer: String, focus: ReviewFocus = ReviewFocus.FullReview, note: String = ""): String? {
     val exchange = SecondOpinion.extractLatestExchange(store) ?: return null
-    val cwd = SecondOpinion.resolveWorkspace(store.cwd, store.agent, peer, state)
-    val newId = model.newSession(cwd, peer)
+    val place = SecondOpinion.placeFor(store, peer, state)
+    val newId = model.newSession(place.cwd, peer, workspace = place.workspace)
     model.send(model.store(newId), SecondOpinion.buildReviewPrompt(state.agentLabel(store.agent), exchange, focus, note))
     return newId
 }

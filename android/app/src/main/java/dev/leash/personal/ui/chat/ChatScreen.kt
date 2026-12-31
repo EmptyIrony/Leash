@@ -50,6 +50,7 @@ import dev.leash.personal.core.PendingFile
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.voice.AndroidVoiceInput
+import dev.leash.personal.core.workspaceOf
 import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.components.LocalChatVersion
 import dev.leash.personal.ui.components.LocalContentGrew
@@ -303,7 +304,8 @@ fun ChatScreen(
         startingNew = true
         scope.launch {
             try {
-                val id = model.newSession(folder, agent)
+                val workspace = model.state.value.workspaceOf(sessionId)
+                val id = model.newSession(workspace?.root ?: folder, agent, workspace = workspace)
                 startingNew = false
                 buzz(Haptic.Medium)
                 if (model.visibleSessionId == sessionId) onOpenChat(id)
