@@ -6,6 +6,7 @@
 //! - log.rs: recording updates, trimming, bridge/media
 //! - subagents.rs: child sessions, and the ones made up from agy's invoke_subagent
 //! - inbound.rs: what the agent sends (notifications, permission and MCP requests)
+//! - working.rs: keeps the agent waiting for an MCP call that takes long
 //! - locks.rs: "open elsewhere" locks and idle closing
 //! - sessions.rs: session/new, load, list and attach
 //! - turns.rs: prompts, steering, the queue
@@ -31,6 +32,7 @@ mod turns;
 mod extras;
 mod undo;
 pub mod update;
+mod working;
 mod calls;
 pub mod toolnotes;
 pub mod projectnotes;

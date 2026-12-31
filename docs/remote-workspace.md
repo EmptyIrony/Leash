@@ -61,8 +61,8 @@ The arguments are those of Claude Code's own tools, for every agent (`workspace/
 | `Edit` | `file_path`, `old_string`, `new_string`, optional `replace_all` | One occurrence, or all with `replace_all`. Files over 16 MiB are refused. In a file with CRLF, an `old_string` written with LF matches too, only the matched places change, and the new text gets the file's line ends. An empty `old_string` creates a file. |
 | `Glob` | `pattern`, optional `path` | The 100 newest files that fit, relative to the root. Hidden files are included; `.git`, `node_modules`, `target` (and in the apps other build folders) only when the pattern or the path names them. An absolute pattern is a folder and a pattern in it. Links are not followed. |
 | `Grep` | `pattern`, optional `path`, `glob`, `type`, `output_mode` (`files_with_matches`, `content`, `count`), `-A`, `-B`, `-C`, `context`, `-n`, `-i`, `-o`, `multiline`, `head_limit` (default 250, 0 for all), `offset` | Regular expression search in the format of ripgrep; about 100 KB in one go. `type` and `glob` together are refused. The CLI has a small regex engine of its own and refuses `-o` and `multiline`. Files over 16 MiB are left out and counted. |
-| `Bash` | `command`, optional `timeout` (ms, default 120000, at most 600000), `description`, `run_in_background` | With `run_in_background` see below. Runs in the root with the shell of the computer (Windows app: PowerShell, Git Bash or cmd as set there; CLI: `cmd` or `sh`). stdout and stderr come together, in order, 30 KB at most: the start and the end. A failed command is an error that starts with `Exit code N`. On timeout or Stop the whole process tree is stopped, with bounded waits. |
-| `BashOutput` | `bash_id`, optional `wait` (ms, at most 600000) | How a background command stands: running or its exit code, the last lines of output; `wait` answers when it has ended. Asks nobody. |
+| `Bash` | `command`, optional `timeout` (ms, default 120000, at most 600000, less for some agents: see below), `description`, `run_in_background` | With `run_in_background` see below. Runs in the root with the shell of the computer (Windows app: PowerShell, Git Bash or cmd as set there; CLI: `cmd` or `sh`). stdout and stderr come together, in order, 30 KB at most: the start and the end. A failed command is an error that starts with `Exit code N`. On timeout or Stop the whole process tree is stopped, with bounded waits. |
+| `BashOutput` | `bash_id`, optional `wait` (ms, at most 600000, less for some agents: see below) | How a background command stands: running or its exit code, the last lines of output; `wait` answers when it has ended. Asks nobody. |
 | `KillShell` | `shell_id` | Stops a background command and all it started. Asks nobody: it reaches only what the same conversation started with approval. |
 
 ### Commands in the background
@@ -78,6 +78,27 @@ The arguments are those of Claude Code's own tools, for every agent (`workspace/
 - At most 8 run per conversation and 16 per computer. The file takes 8 MB from the start; of a longer output it gets the last 64 KB when the command ends, with a note of what is missing. The 40 last finished ones can still be asked about; files of an earlier run are removed after a day.
 - `Read` opens the file although it lies outside the root, by exactly the path that was told and for that conversation alone. Nothing else in that folder, no link put in its place, and no other tool.
 - The bridge names the conversation in each call (`WorkspaceToolPayload.conversation`; for the CLI `_meta["leash/conversation"]` of `tools/call`). A desktop app that does not announce `backgroundCommands` is not asked: the agent is told to run the command in the foreground or to have Leash updated.
+
+### How long a call may last
+
+A command in the foreground and `BashOutput` with `wait` take up to 10 minutes, and before that the user may take their time over the approval. The agent's harness has to wait that long. Each one has limits of its own, and they count from the start of the call, the approval included:
+
+- **Claude Code through claude-agent-acp** (MCP over ACP: Claude on another computer). The adapter serves the bridge's servers to Claude Code as HTTP on 127.0.0.1 and sends the headers of an answer only with the first notification or the result. Claude Code gives up on a request without headers after **60 s** (`The operation timed out.`), and on a tool call without progress after **5 minutes** (`sent no response or progress for 300s; aborting`). So the bridge sends `notifications/progress` every 15 s while it works on a call (`hub/working.rs`), for all servers that it serves this way: this one, `local_mcp`, the project's, the team's and the phone's. Stop still ends the call at once.
+- **Any agent through the stdio relay** (agents on the bridge's own computer). The relay passes no progress on. Claude Code gives up on a silent stdio server after 30 minutes, and does not tell the server. The bridge ends a call 10 s before that.
+- **Codex** gives up after **300 s**, with a cancel. Progress does not extend it.
+- **Antigravity** gives up after **180 s** by its documentation. What it does with progress, and whether it sends a cancel, is not known.
+
+For Codex and Antigravity (`ext/patience.rs`) the bridge cancels a call of its own servers 10 s earlier (after 290 s and 170 s), which withdraws an open approval card and stops the command. The workspace's tools stay another 10 s below that (280 s and 160 s): the descriptions of `Bash.timeout` and `BashOutput.wait` name that number, a longer value is shortened to what is left after the approval, and `BashOutput` answers "still running" in time instead of failing. When the user has not answered in time, or so late that less than 10 s are left for a command in the foreground, nothing runs and the agent is told to ask again when they can answer.
+
+**Nothing runs for a call whose caller is gone.** A cancel withdraws the card; an answer that crosses it is looked at once more before anything goes to the computer.
+
+Measured on 2026-12-31 with claude-agent-acp 0.119.0, Claude Code 2.1.353 and codex 0.172.0, against a scripted model and an MCP server whose tool answers late:
+
+- Claude over ACP, no message: fails at 60.0 s, `$/cancel_request` reaches the bridge at the same moment. One progress after 1 s or after 50 s: a call of 90 s gets through, one after 1 s even carried a call of 330 s (the 5 minutes seem to be looked at only every 30 s). Progress every 20 s: 610 s get through. `session/cancel` with progress going on: cancelled at once.
+- `MCP_TOOL_TIMEOUT` or `MCP_TIMEOUT` of 700 s in the adapter's environment, no message: 90 s get through; with the first, 330 s fail at 300 s. When that second limit strikes (shortened to 20 s with `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`), **no cancel is sent**: a card answered later would have run the command for nobody. That is why the bridge sends progress and sets no variable. A timeout in the `acp` server declaration is ignored by the adapter.
+- Claude over stdio: 90 s without a message get through; the same silent limit, shortened to 20 s, sends no `notifications/cancelled` either.
+- Codex over stdio, with and without progress every 20 s: fails at 300.0 s, with `notifications/cancelled`.
+- Read, not measured: the 30 minutes for stdio (Claude Code's documentation) and everything about Antigravity (https://antigravity.google/docs/mcp).
 
 ### The project's context
 
