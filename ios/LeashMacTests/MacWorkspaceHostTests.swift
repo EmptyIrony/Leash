@@ -113,6 +113,28 @@ final class MacWorkspaceHostTests: MacWorkspaceTestCase {
         XCTAssertFalse(outside.ok)
     }
 
+    /// As the bridge asks for it: Read opens the output file of this conversation, and nothing beside it.
+    func testTheOutputOfACommandIsReadThroughTheConfinedRead() async throws {
+        let config = config(picked: [project])
+        let started: WorkspaceCommandState = try decoded(try await ask(call(.bash, bash: bashArgs("echo built", background: true), conversation: "a"), root: project, config).payload)
+        let look = call(.commandOutput, command: commandArgs(started.id, waitMs: 20_000), conversation: "a")
+        let ended: WorkspaceCommandState = try decoded(try await ask(look, root: project, config).payload)
+        XCTAssertEqual(ended.exitCode, 0)
+        func read(_ path: String, _ conversation: String?) async throws -> WorkspaceResponseFrame {
+            try await ask(call(.read, read: readArgs(path), conversation: conversation), root: project, config)
+        }
+        let shown: WorkspaceReadResult = try decoded(try await read(started.outputFile, "a").payload)
+        XCTAssertEqual(shown.text, "built")
+        let beside = home.commandsPath + "/other.txt"
+        try write("x", to: beside)
+        for (path, conversation) in [(started.outputFile, "b"), (started.outputFile, nil), (beside, "a"), (home.commandsPath + "/./\((started.outputFile as NSString).lastPathComponent)", "a")] {
+            let refused = try await read(path, conversation)
+            XCTAssertTrue(refused.error?.contains("escapes workspace root") == true, path)
+        }
+        let stopped: WorkspaceCommandState = try decoded(try await ask(call(.stopCommand, command: commandArgs(started.id), conversation: "a"), root: project, config).payload)
+        XCTAssertFalse(stopped.stopped, "it had ended by itself")
+    }
+
     // MARK: worktrees
 
     /// A repository in the project folder, with `app/` in it.
@@ -181,7 +203,7 @@ final class MacWorkspaceHostTests: MacWorkspaceTestCase {
         try makeRepository()
         try write("#!/bin/sh\nsleep 60\n", to: project + "/.git/hooks/post-checkout", mode: 0o755)
         let roots = MacWorkspaceRoots(home: home, config: config(picked: [project]))
-        let slow = MacLocalWorktree(roots: roots, path: path, cancel: MacCancelToken(), limit: 1.5)
+        let slow = MacLocalWorktree(roots: roots, path: path, commands: commands, cancel: MacCancelToken(), limit: 1.5)
         assertThrows("git did not finish") {
             try within(12) { try slow.execute(payload: ["op": "create", "args": [project, "p1", "t1", "leash/t1"]]) }
         }

@@ -21,6 +21,8 @@ struct MacLocalHome: Hashable, Sendable {
     /// This app's own folder: other copies of Leash have theirs, and the bridge has ~/.leash (see `AppFolder`).
     var supportPath: String { path + "/Library/Application Support/" + bundleId }
     var configPath: String { supportPath + "/desktop-workspace.json" }
+    /// The output of commands that run in the background. No blank in it: an agent gives it to a shell as it is.
+    var commandsPath: String { path + "/Library/Caches/" + bundleId + "/commands" }
     /// Where the worktrees of project tasks live, as on every computer: `<project>/<task>`.
     var worktreesPath: String { path + "/.leash/worktrees" }
 

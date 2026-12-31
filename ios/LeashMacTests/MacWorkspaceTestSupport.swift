@@ -8,6 +8,7 @@ class MacWorkspaceTestCase: XCTestCase {
     private(set) var path: MacToolPath!
     /// An empty folder in that home, canonical.
     private(set) var project = ""
+    private(set) var commands: MacBackgroundCommands!
 
     override func setUpWithError() throws {
         let raw = NSTemporaryDirectory() + "leash-workspace-\(UUID().uuidString)"
@@ -15,10 +16,15 @@ class MacWorkspaceTestCase: XCTestCase {
         home = MacLocalHome(path: try XCTUnwrap(MacPath.canonical(raw)))
         project = home.path + "/project"
         path = MacToolPath(home: home, base: environment, shell: nil)
+        commands = MacBackgroundCommands(folder: home.commandsPath)
         try write("[user]\n\tname = Test\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n", to: home.path + "/.gitconfig")
     }
 
-    override func tearDownWithError() throws { try FileManager.default.removeItem(atPath: home.path) }
+    override func tearDownWithError() throws {
+        commands.stopAll()
+        for _ in 0..<500 where !commands.isIdle { usleep(10_000) }
+        try FileManager.default.removeItem(atPath: home.path)
+    }
 
     var environment: [String: String] {
         ["HOME": home.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": home.path]
@@ -79,12 +85,14 @@ class MacWorkspaceTestCase: XCTestCase {
         WorkspaceBashArgs(command: command, timeoutMs: timeoutMs, maxBytes: maxBytes, background: background)
     }
 
+    func commandArgs(_ id: String, waitMs: Double = 0, maxBytes: Int = 8000) -> WorkspaceCommandArgs { WorkspaceCommandArgs(id: id, waitMs: waitMs, maxBytes: maxBytes) }
+
     func json<T: Encodable>(_ value: T) throws -> String { String(decoding: try JSONEncoder().encode(value), as: UTF8.self) }
 
     func decoded<T: Decodable>(_ json: String?) throws -> T { try JSONDecoder().decode(T.self, from: Data(try XCTUnwrap(json).utf8)) }
 
     func tools(cancel: MacCancelToken = MacCancelToken()) -> MacWorkspaceTools {
-        MacWorkspaceTools(folder: MacWorkspaceFolder(root: project), locks: MacPathLocks(), shell: MacWorkspaceShell(path: path), cancel: cancel)
+        MacWorkspaceTools(folder: MacWorkspaceFolder(root: project), locks: MacPathLocks(), shell: MacWorkspaceShell(path: path), commands: commands, cancel: cancel)
     }
 
     func config(allowed: [String] = [], picked: [String] = []) -> MacLocalWorkspaceConfig {

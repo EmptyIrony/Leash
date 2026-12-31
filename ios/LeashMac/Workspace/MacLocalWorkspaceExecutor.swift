@@ -7,10 +7,12 @@ final class MacLocalWorkspaceExecutor: Sendable {
     private let path: MacToolPath
     private let requests = MacRequestRegistry()
     private let locks = MacPathLocks()
+    private let commands: MacBackgroundCommands
 
     init(home: MacLocalHome = .user, path: MacToolPath = .user) {
         self.home = home
         self.path = path
+        commands = MacBackgroundCommands(folder: home.commandsPath)
     }
 
     /// Call as the request arrives, before anything else can: a cancel right behind it then finds it.
@@ -18,8 +20,27 @@ final class MacLocalWorkspaceExecutor: Sendable {
 
     func cancel(id: String) { requests.cancel(id) }
 
-    /// Nobody waits for the answers any more.
+    /// Nobody waits for the answers any more. Commands in the background go on.
     func cancelAll() { requests.cancelAll() }
+
+    /// The requests and the commands in the background, with everything they started.
+    func stopAll() {
+        // first those that may be starting one
+        requests.cancelAll()
+        commands.stopAll()
+    }
+
+    /// Stops the commands in folders the user does not allow any more. Looks at the disk.
+    func stopCommands(notAllowedBy config: MacLocalWorkspaceConfig) {
+        let roots = MacWorkspaceRoots(home: home, config: config)
+        commands.stop { (try? roots.validated($0)) != $0 }
+    }
+
+    /// Nothing that was started runs any more, or `seconds` have passed.
+    func waitUntilIdle(_ seconds: TimeInterval) {
+        let deadline = MacProcessRunner.now() + seconds
+        while !(requests.isEmpty && commands.isIdle), MacProcessRunner.now() < deadline { usleep(20_000) }
+    }
 
     func execute(req: WorkspaceRequestPush, config: MacLocalWorkspaceConfig, mcp: MacLocalMcpManager) async -> WorkspaceResponseFrame {
         let cancel = requests.begin(req.id)
@@ -54,7 +75,7 @@ final class MacLocalWorkspaceExecutor: Sendable {
         let shell = MacWorkspaceShell(preference: config.shellPreference, path: path)
         switch req.kind {
         case .worktree:
-            return try MacLocalWorktree(roots: roots, path: path, cancel: cancel).execute(payload: payload)
+            return try MacLocalWorktree(roots: roots, path: path, commands: commands, cancel: cancel).execute(payload: payload)
         case .readSkill:
             guard let name = payload["name"] as? String, !name.isEmpty else { throw MacWorkspaceError("missing skill name") }
             // the project's own skills only from a folder that is allowed; those in the home folder in any case
@@ -64,7 +85,7 @@ final class MacLocalWorkspaceExecutor: Sendable {
             ))
         case .workspaceTool:
             let folder = MacWorkspaceFolder(root: try roots.validated(req.root))
-            return try MacWorkspaceTools(folder: folder, locks: locks, shell: shell, cancel: cancel)
+            return try MacWorkspaceTools(folder: folder, locks: locks, shell: shell, commands: commands, cancel: cancel)
                 .run(Self.decoded(req.payload, what: "workspace tool call"))
         case .shell:
             let root = try roots.validated(req.root)

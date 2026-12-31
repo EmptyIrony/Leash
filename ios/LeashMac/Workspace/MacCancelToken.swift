@@ -60,6 +60,12 @@ final class MacRequestRegistry: @unchecked Sendable {
         token?.cancel()
     }
 
+    var isEmpty: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return tokens.isEmpty
+    }
+
     func cancelAll() {
         lock.lock()
         let all = Array(tokens.values)

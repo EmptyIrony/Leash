@@ -19,7 +19,7 @@ final class MacLocalWorkspaceController {
     private(set) var damagedConfig: (aside: String?, found: Bool) = (nil, false)
 
     /// What the bridge may ask of this version of the app.
-    static let abilities: [WorkspaceAbility] = [.tools]
+    static let abilities: [WorkspaceAbility] = [.tools, .backgroundCommands]
 
     var configPath: String { home.configPath }
 
@@ -82,6 +82,9 @@ final class MacLocalWorkspaceController {
         let before = config
         mutate(&config)
         save()
+        if config.permittedRoots != before.permittedRoots {
+            Task { [config, executor] in try? await MacWorkerThread.run { executor.stopCommands(notAllowedBy: config) } }
+        }
         if reloadRuntime {
             Task { await refreshAll() }
         } else if config.skillPaths != before.skillPaths {
@@ -97,11 +100,17 @@ final class MacLocalWorkspaceController {
         if on {
             Task { await refreshAll() }
         } else {
-            executor.cancelAll()
+            executor.stopAll()
             announceCurrentState()
             // stops the questions to MCP servers that are still open
             Task { await refreshAll() }
         }
+    }
+
+    /// The app quits. Holds it up for as long as what runs for agents takes to end, a few seconds at most.
+    func quit() {
+        executor.stopAll()
+        executor.waitUntilIdle(5)
     }
 
     private func save() {
@@ -212,7 +221,8 @@ final class MacLocalWorkspaceController {
 
     // MARK: requests
 
-    /// The bridge drops what it asked when the connection goes; nobody would get the answers.
+    /// The bridge drops what it asked when the connection goes; nobody would get the answers. Commands in the background go
+    /// on: the agent finds them again.
     private func stopWorkWhenDisconnected() {
         guard let model = boundModel else { return }
         let connected = withObservationTracking { model.isConnected } onChange: { [weak self] in

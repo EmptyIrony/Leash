@@ -15,8 +15,9 @@ final class MacWorkspaceControllerTests: MacWorkspaceTestCase {
         return (controller, model)
     }
 
-    private func bash(_ command: String) throws -> WorkspaceRequestPush {
-        WorkspaceRequestPush(id: UUID().uuidString, kind: .workspaceTool, root: project, payload: try json(call(.bash, bash: bashArgs(command))), timeoutMs: 60_000)
+    private func bash(_ command: String, background: Bool = false) throws -> WorkspaceRequestPush {
+        let call = call(.bash, bash: bashArgs(command, background: background), conversation: "a")
+        return WorkspaceRequestPush(id: UUID().uuidString, kind: .workspaceTool, root: project, payload: try json(call), timeoutMs: 60_000)
     }
 
     @MainActor
@@ -55,6 +56,48 @@ final class MacWorkspaceControllerTests: MacWorkspaceTestCase {
         model.connection = .idle
         try await waits(for: "it still runs") { try !isRunning(marker) }
         withExtendedLifetime(_controller) {}
+    }
+
+    @MainActor
+    func testACommandInTheBackgroundOutlivesALostConnectionButNotTheSwitch() async throws {
+        let (controller, model) = try makeController()
+        let marker = "sleep 69.\(UInt16.random(in: 1000...9999))"
+        model.onWorkspaceRequest?(try bash("\(marker) & \(marker)", background: true))
+        try await waits(for: "it never started") { try isRunning(marker) }
+        model.connection = .idle
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        model.connection = .connected
+        model.onBridgeReadyForWorkspace?()
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertTrue(try isRunning(marker), "a network fault must not end a build")
+        controller.setEnabled(false)
+        try await waits(for: "it still runs") { try !isRunning(marker) }
+    }
+
+    @MainActor
+    func testQuittingEndsWhatRunsInTheBackground() async throws {
+        let (controller, model) = try makeController()
+        let marker = "sleep 70.\(UInt16.random(in: 1000...9999))"
+        model.onWorkspaceRequest?(try bash("trap '' TERM; \(marker) & \(marker); \(marker)", background: true))
+        try await waits(for: "it never started") { try isRunning(marker) }
+        // on the main thread, as the app does it
+        within(4) { controller.quit() }
+        XCTAssertFalse(try isRunning(marker))
+    }
+
+    @MainActor
+    func testAFolderThatIsNotAllowedAnyMoreEndsItsCommands() async throws {
+        let (controller, model) = try makeController()
+        let marker = "sleep 72.\(UInt16.random(in: 1000...9999))"
+        model.onWorkspaceRequest?(try bash(marker, background: true))
+        try await waits(for: "it never started") { try isRunning(marker) }
+        controller.update { $0.name = "Another name" }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertTrue(try isRunning(marker))
+        let other = home.path + "/other"
+        try FileManager.default.createDirectory(atPath: other, withIntermediateDirectories: true)
+        controller.update { $0.allowedRoots = [other] }
+        try await waits(for: "it still runs") { try !isRunning(marker) }
     }
 
     @MainActor

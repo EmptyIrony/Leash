@@ -6,13 +6,15 @@ struct MacWorkspaceTools {
     let folder: MacWorkspaceFolder
     let locks: MacPathLocks
     let shell: MacWorkspaceShell
+    let commands: MacBackgroundCommands
     let cancel: MacCancelToken
 
     func run(_ call: WorkspaceToolPayload) throws -> String {
         switch call.tool {
         case .read:
             let args = try given(call.read)
-            return try answer(MacReadTool.read(folder.existing(args.filePath), args))
+            // the output of a command is outside of the root
+            return try answer(MacReadTool.read(commands.file(args.filePath, of: call.conversation) ?? folder.existing(args.filePath), args))
         case .write:
             let args = try given(call.write)
             return try answer(write(args.filePath, args.content))
@@ -21,10 +23,10 @@ struct MacWorkspaceTools {
         case .grep: return try answer(MacSearchTools(folder: folder, cancel: cancel).grep(given(call.grep)))
         case .bash:
             let args = try given(call.bash)
-            guard !args.background else { throw MacWorkspaceError("commands in the background are not supported by this version of Leash on macOS") }
+            if args.background { return try answer(commands.start(args, conversation: call.conversation, in: folder.root, shell: shell, cancel: cancel)) }
             return try answer(shell.bash(args, in: folder.root, cancel: cancel))
-        case .commandOutput, .stopCommand:
-            throw MacWorkspaceError("commands in the background are not supported by this version of Leash on macOS")
+        case .commandOutput: return try answer(commands.look(given(call.command), conversation: call.conversation, cancel: cancel))
+        case .stopCommand: return try answer(commands.stop(given(call.command), conversation: call.conversation, cancel: cancel))
         }
     }
 

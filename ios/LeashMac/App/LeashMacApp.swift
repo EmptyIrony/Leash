@@ -198,6 +198,11 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) { AppModel.shared.refreshActivity() }
     func applicationDidResignActive(_ notification: Notification) { AppModel.shared.refreshActivity() }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        guard MacFeatures.hostsLocalWorkspace, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        MacLocalWorkspaceController.shared.quit()
+    }
+
     /// Leash watches agents and posts notifications, like Mail or Messages: closing the window leaves it running.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 

@@ -101,7 +101,7 @@ enum MacProcessRunner {
                 }
             }
 
-            let ready = child.wait(milliseconds: child.outputsClosed ? 10 : Int32(command.patience * 1000), wantsToWrite: !unsent.isEmpty)
+            let ready = child.wait(milliseconds: Int32(command.patience * (child.outputsClosed ? 200 : 1000)), wantsToWrite: !unsent.isEmpty)
             if ready.err, let data = child.read(.err) { keep(data, in: &output.stderr, cap: command.cap) }
             if ready.out, let data = child.read(.out) {
                 if let talk, stoppedAt == nil {

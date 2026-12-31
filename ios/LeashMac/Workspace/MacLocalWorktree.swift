@@ -5,14 +5,16 @@ import Foundation
 struct MacLocalWorktree {
     let roots: MacWorkspaceRoots
     let path: MacToolPath
+    let commands: MacBackgroundCommands
     let cancel: MacCancelToken
     /// The bridge waits 120 s for the whole operation, and holds up the git work of every project meanwhile.
     var limit: TimeInterval = 110
     private let start = MacProcessRunner.now()
 
-    init(roots: MacWorkspaceRoots, path: MacToolPath, cancel: MacCancelToken, limit: TimeInterval = 110) {
+    init(roots: MacWorkspaceRoots, path: MacToolPath, commands: MacBackgroundCommands, cancel: MacCancelToken, limit: TimeInterval = 110) {
         self.roots = roots
         self.path = path
+        self.commands = commands
         self.cancel = cancel
         self.limit = limit
     }
@@ -36,10 +38,16 @@ struct MacLocalWorktree {
             }
         case "merge":
             guard args.count >= 3 else { throw MacWorkspaceError("missing worktree merge arguments") }
-            obj = try merge(root: try roots.validatedRepository(args[0]), tree: args[1], branch: args[2])
+            let root = try roots.validatedRepository(args[0])
+            let dir = try verifyOwnWorktree(root: root, tree: args[1])
+            obj = try commands.whileNothingRuns(in: dir) { try merge(root: root, dir: dir, branch: args[2]) }
         case "remove":
             guard args.count >= 2 else { throw MacWorkspaceError("missing worktree remove arguments") }
-            obj = try remove(root: try roots.validatedRepository(args[0]), tree: args[1], branch: arg(2), base: arg(3), baseHead: arg(4), force: arg(5) == "force")
+            let root = try roots.validatedRepository(args[0])
+            let dir = try verifyOwnWorktree(root: root, tree: args[1])
+            obj = try commands.whileNothingRuns(in: dir) {
+                try remove(root: root, dir: dir, branch: arg(2), base: arg(3), baseHead: arg(4), force: arg(5) == "force")
+            }
         default:
             throw MacWorkspaceError("unknown worktree op: \(op)")
         }
@@ -124,8 +132,7 @@ struct MacLocalWorktree {
         ]
     }
 
-    private func merge(root: String, tree: String, branch: String) throws -> [String: Any] {
-        let dir = try verifyOwnWorktree(root: root, tree: tree)
+    private func merge(root: String, dir: String, branch: String) throws -> [String: Any] {
         guard let head = try gitOut(cwd: dir, args: ["rev-parse", "--verify", "HEAD"]) else {
             return ["merged": false, "reason": "failed", "message": "the worktree has no commit"]
         }
@@ -164,8 +171,7 @@ struct MacLocalWorktree {
         return out
     }
 
-    private func remove(root: String, tree: String, branch: String, base: String, baseHead: String, force: Bool) throws -> [String: Any] {
-        let dir = try verifyOwnWorktree(root: root, tree: tree)
+    private func remove(root: String, dir: String, branch: String, base: String, baseHead: String, force: Bool) throws -> [String: Any] {
         let exists = MacPath.isFolder(dir)
         let dirty = try exists && isDirty(cwd: dir)
         let ref = "refs/heads/\(branch)"
